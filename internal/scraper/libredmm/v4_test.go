@@ -65,13 +65,16 @@ func TestSearchV4_Disabled(t *testing.T) {
 }
 
 func TestSearchV4_Success(t *testing.T) {
-	payload := moviePayload{
-		NormalizedID:  "ABC-123",
-		Title:         "Search Movie",
-		Date:          "2024-03-20",
-		CoverImageURL: "https://pics.dmm.co.jp/cover2.jpg",
-		Makers:        []string{"Studio X"},
-		Genres:        []string{"Action"},
+	payload := apiResponse{
+		Movie: &moviePayload{
+			Code:        "ABC-123",
+			BaseCode:    "ABC-123",
+			Title:       "Search Movie",
+			ReleaseDate: "2024-03-20",
+			Cover:       &coverPayload{URL: "https://pics.dmm.co.jp/cover2.jpg"},
+			Makers:      []namedEntity{{ID: 1, Name: "Studio X"}},
+			Genres:      []namedEntity{{ID: 2, Name: "Action"}},
+		},
 	}
 	payloadBytes, _ := json.Marshal(payload)
 

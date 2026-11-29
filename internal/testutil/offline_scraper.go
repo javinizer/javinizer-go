@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -99,27 +100,27 @@ func ConfigureLocalScraper(t *testing.T, cfg *config.Config, withMedia bool) *Lo
 // tested without deliberately failing its caller. ConfigureLocalScraper always
 // supplies the real *testing.T, so unexpected requests still fail command tests.
 func (f *LocalScraperFixture) serveHTTP(t assert.TestingT, withMedia bool, baseURL string, w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case "/search":
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/v1/movies/"):
 		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "json", r.URL.Query().Get("format"))
-		id := r.URL.Query().Get("q")
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/movies/")
 		assert.NotEmpty(t, id)
 		f.mu.Lock()
 		f.searches = append(f.searches, id)
 		f.mu.Unlock()
-		payload := map[string]any{
-			"normalized_id": id,
-			"title":         "Synthetic fixture " + id,
-			"description":   "Synthetic fixture plot",
-			"makers":        []string{"Synthetic fixture studio"},
+		movie := map[string]any{
+			"code":        id,
+			"base_code":   id,
+			"title":       "Synthetic fixture " + id,
+			"description": "Synthetic fixture plot",
+			"makers":      []map[string]any{{"id": 1, "name": "Synthetic fixture studio"}},
 		}
 		if withMedia {
-			payload["sample_image_urls"] = []string{baseURL + "/synthetic.jpg"}
+			movie["sample_images"] = []string{baseURL + "/synthetic.jpg"}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		assert.NoError(t, json.NewEncoder(w).Encode(payload))
-	case "/synthetic.jpg":
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"movie": movie}))
+	case r.URL.Path == "/synthetic.jpg":
 		assert.True(t, withMedia, "unexpected media fetch for metadata-only fixture")
 		assert.Contains(t, []string{http.MethodGet, http.MethodHead}, r.Method)
 		w.Header().Set("Content-Type", "image/jpeg")

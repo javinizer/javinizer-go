@@ -19,22 +19,23 @@ import (
 // TestSearchV5_FullE2E tests Search with httptest JSON server
 func TestSearchV5_FullE2E(t *testing.T) {
 	var screenshotRequests atomic.Int32
-	payload := moviePayload{
-		NormalizedID:  "IPX-999",
-		Title:         "Test Movie",
-		Date:          "2024-01-15T00:00:00Z",
-		Description:   "A great movie",
-		Volume:        7200, // 120 min
-		Directors:     []string{"DirectorA"},
-		Makers:        []string{"MakerA"},
-		Labels:        []string{"LabelA"},
-		Genres:        []string{"Action", "Drama"},
-		CoverImageURL: "https://pics.dmm.co.jp/cover.jpg",
+	movie := moviePayload{
+		Code:           "IPX-999",
+		BaseCode:       "IPX-999",
+		Title:          "Test Movie",
+		ReleaseDate:    "2024-01-15",
+		Description:    "A great movie",
+		RuntimeMinutes: 120,
+		Directors:      []namedEntity{{ID: 1, Name: "DirectorA"}},
+		Makers:         []namedEntity{{ID: 2, Name: "MakerA"}},
+		Labels:         []namedEntity{{ID: 3, Name: "LabelA"}},
+		Genres:         []namedEntity{{ID: 4, Name: "Action"}, {ID: 5, Name: "Drama"}},
+		Cover:          &coverPayload{URL: "https://pics.dmm.co.jp/cover.jpg"},
 		Actresses: []actressPayload{
-			{Name: "Actress A", ImageURL: "https://pics.dmm.co.jp/actress.jpg"},
+			{ID: 10, Name: "Actress A", ImageURL: "https://pics.dmm.co.jp/actress.jpg"},
 		},
-		Review: 4.5,
-		SampleImageURLs: []string{
+		Review: &reviewPayload{Average: 4.5, Count: 11},
+		SampleImages: []string{
 			"https://pics.dmm.co.jp/sample1.jpg",
 			"https://pics.dmm.co.jp/sample2.jpg",
 		},
@@ -47,9 +48,7 @@ func TestSearchV5_FullE2E(t *testing.T) {
 			screenshotRequests.Add(1)
 			w.Header().Set("Content-Length", "16384")
 			return
-		case "/search":
-			assert.Equal(t, "IPX-999", r.URL.Query().Get("q"))
-			assert.Equal(t, "json", r.URL.Query().Get("format"))
+		case "/api/v1/movies/IPX-999":
 		default:
 			t.Errorf("unexpected fixture path: %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -57,13 +56,13 @@ func TestSearchV5_FullE2E(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
-		data, _ := json.Marshal(payload)
+		data, _ := json.Marshal(apiResponse{Movie: &movie})
 		w.Write(data)
 	}))
 	defer ts.Close()
 
 	s := &scraper{
-		client:          resty.New().SetTransport(fixtureTransport(t, ts, payload.SampleImageURLs...)),
+		client:          resty.New().SetTransport(fixtureTransport(t, ts, movie.SampleImages...)),
 		enabled:         true,
 		baseURL:         ts.URL,
 		rateLimiter:     ratelimit.NewLimiter(0),
@@ -85,7 +84,7 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	assert.Len(t, result.Actresses, 1)
 	assert.NotNil(t, result.Rating)
 	assert.Equal(t, 4.5, result.Rating.Score)
-	assert.Equal(t, payload.SampleImageURLs, result.ScreenshotURL)
+	assert.Equal(t, movie.SampleImages, result.ScreenshotURL)
 	assert.Equal(t, int32(2), screenshotRequests.Load())
 }
 
@@ -143,7 +142,7 @@ func TestSearchV5_Processing202(t *testing.T) {
 			return
 		}
 		w.WriteHeader(200)
-		w.Write([]byte(`{"normalized_id":"IPX-001","title":"Found Movie","date":"2024-01-15","makers":["TestMaker"],"volume":5400}`))
+		w.Write([]byte(`{"movie":{"code":"IPX-001","base_code":"IPX-001","title":"Found Movie","release_date":"2024-01-15","makers":[{"id":1,"name":"TestMaker"}],"runtime_minutes":90}}`))
 	}))
 	defer ts.Close()
 
@@ -215,17 +214,16 @@ func TestGetURLV5(t *testing.T) {
 		assert.Error(t, err)
 	})
 
-	t.Run("valid ID builds search URL", func(t *testing.T) {
+	t.Run("valid ID builds API URL", func(t *testing.T) {
 		url, err := s.GetURL(context.Background(), "IPX-999")
 		require.NoError(t, err)
-		assert.Contains(t, url, "search")
-		assert.Contains(t, url, "IPX-999")
+		assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-999", url)
 	})
 
 	t.Run("HTTP URL normalizes", func(t *testing.T) {
 		url, err := s.GetURL(context.Background(), "https://www.libredmm.com/movies/IPX-999")
 		require.NoError(t, err)
-		assert.Contains(t, url, "/movies/")
+		assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-999", url)
 	})
 }
 
@@ -288,21 +286,22 @@ func TestExtractIDFromURLV5(t *testing.T) {
 // TestPayloadToResultV5 tests payload to result conversion
 func TestPayloadToResultV5(t *testing.T) {
 	payload := &moviePayload{
-		NormalizedID:  "IPX-001",
-		Title:         "Payload Movie",
-		Date:          "2024-06-01",
-		Description:   "Test description",
-		Volume:        5400, // 90 min
-		Directors:     []string{"DirA"},
-		Makers:        []string{"MakerA"},
-		Labels:        []string{"LabelA"},
-		Genres:        []string{"Action", "Drama"},
-		CoverImageURL: "https://pics.dmm.co.jp/cover.jpg",
+		Code:           "IPX-001",
+		BaseCode:       "IPX-001",
+		Title:          "Payload Movie",
+		ReleaseDate:    "2024-06-01",
+		Description:    "Test description",
+		RuntimeMinutes: 90,
+		Directors:      []namedEntity{{ID: 1, Name: "DirA"}},
+		Makers:         []namedEntity{{ID: 2, Name: "MakerA"}},
+		Labels:         []namedEntity{{ID: 3, Name: "LabelA"}},
+		Genres:         []namedEntity{{ID: 4, Name: "Action"}, {ID: 5, Name: "Drama"}},
+		Cover:          &coverPayload{URL: "https://pics.dmm.co.jp/cover.jpg"},
 		Actresses: []actressPayload{
 			{Name: "Actress A"},
 		},
-		Review:          3.5,
-		SampleImageURLs: []string{"https://pics.dmm.co.jp/s1.jpg"},
+		Review:       &reviewPayload{Average: 3.5, Count: 4},
+		SampleImages: []string{"https://pics.dmm.co.jp/s1.jpg"},
 	}
 
 	result := payloadToResult(payload, "https://www.libredmm.com/movies/IPX-001", "IPX-001", nil)
@@ -399,11 +398,11 @@ func TestDedupeStringsV5(t *testing.T) {
 }
 
 // TestFirstNonEmptyV5 tests first non-empty extraction
-func TestFirstNonEmptyV5(t *testing.T) {
-	assert.Equal(t, "first", firstNonEmpty([]string{"first", "second"}))
-	assert.Equal(t, "second", firstNonEmpty([]string{"", "second"}))
-	assert.Equal(t, "", firstNonEmpty([]string{}))
-	assert.Equal(t, "", firstNonEmpty(nil))
+func TestFirstNamedEntityV5(t *testing.T) {
+	assert.Equal(t, "first", firstNamedEntity([]namedEntity{{Name: "first"}, {Name: "second"}}))
+	assert.Equal(t, "second", firstNamedEntity([]namedEntity{{Name: ""}, {Name: "second"}}))
+	assert.Equal(t, "", firstNamedEntity([]namedEntity{}))
+	assert.Equal(t, "", firstNamedEntity(nil))
 }
 
 // TestNormalizeMovieURLV5 tests URL normalization
@@ -431,9 +430,7 @@ func TestNormalizeMovieURLV5(t *testing.T) {
 // TestBuildSearchURLV5 tests search URL building
 func TestBuildSearchURLV5(t *testing.T) {
 	result := buildSearchURL("https://www.libredmm.com", "IPX-999")
-	assert.Contains(t, result, "/search")
-	assert.Contains(t, result, "IPX-999")
-	assert.Contains(t, result, "format=json")
+	assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-999", result)
 }
 
 // TestExtractIDFromURLV5_Function tests the extractIDFromURL function

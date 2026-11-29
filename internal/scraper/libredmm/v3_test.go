@@ -17,20 +17,23 @@ import (
 
 // TestSearchV3_SuccessWithMockServer tests Search with a mock JSON server
 func TestSearchV3_SuccessWithMockServer(t *testing.T) {
-	payload := moviePayload{
-		NormalizedID:  "AB-123",
-		Title:         "Test Movie Title",
-		Date:          "2024-01-15",
-		Volume:        7200,
-		Directors:     []string{"Director A"},
-		Makers:        []string{"Studio X"},
-		Labels:        []string{"Label Y"},
-		Genres:        []string{"Drama", "Romance"},
-		CoverImageURL: "https://example.com/cover.jpg",
-		Actresses: []actressPayload{
-			{Name: "山田花子", ImageURL: "https://example.com/actress.jpg"},
+	payload := apiResponse{
+		Movie: &moviePayload{
+			Code:           "AB-123",
+			BaseCode:       "AB-123",
+			Title:          "Test Movie Title",
+			ReleaseDate:    "2024-01-15",
+			RuntimeMinutes: 120,
+			Directors:      []namedEntity{{ID: 1, Name: "Director A"}},
+			Makers:         []namedEntity{{ID: 2, Name: "Studio X"}},
+			Labels:         []namedEntity{{ID: 3, Name: "Label Y"}},
+			Genres:         []namedEntity{{ID: 4, Name: "Drama"}, {ID: 5, Name: "Romance"}},
+			Cover:          &coverPayload{URL: "https://example.com/cover.jpg"},
+			Actresses: []actressPayload{
+				{ID: 10, Name: "山田花子", ImageURL: "https://example.com/actress.jpg"},
+			},
+			Review: &reviewPayload{Average: 4.5, Count: 7},
 		},
-		Review: 4.5,
 	}
 	payloadJSON, _ := json.Marshal(payload)
 
@@ -58,19 +61,22 @@ func TestSearchV3_SuccessWithMockServer(t *testing.T) {
 	assert.Equal(t, "Test Movie Title", result.Title)
 	assert.Equal(t, "Studio X", result.Maker)
 	assert.Equal(t, "Director A", result.Director)
-	assert.Equal(t, 120, result.Runtime) // 7200 / 60 = 120
+	assert.Equal(t, 120, result.Runtime)
 }
 
 // TestScrapeURLV3_SuccessWithMockServer tests ScrapeURL with a mock JSON server
 func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
-	payload := moviePayload{
-		NormalizedID:  "CD-456",
-		Title:         "ScrapeURL Movie",
-		Date:          "2024-02-20",
-		Volume:        5400,
-		Makers:        []string{"Studio Z"},
-		Genres:        []string{"Action"},
-		CoverImageURL: "https://example.com/cover2.jpg",
+	payload := apiResponse{
+		Movie: &moviePayload{
+			Code:           "CD-456",
+			BaseCode:       "CD-456",
+			Title:          "ScrapeURL Movie",
+			ReleaseDate:    "2024-02-20",
+			RuntimeMinutes: 90,
+			Makers:         []namedEntity{{ID: 1, Name: "Studio Z"}},
+			Genres:         []namedEntity{{ID: 2, Name: "Action"}},
+			Cover:          &coverPayload{URL: "https://example.com/cover2.jpg"},
+		},
 	}
 	payloadJSON, _ := json.Marshal(payload)
 
@@ -189,7 +195,7 @@ func TestSearchV3_202Polling(t *testing.T) {
 			fmt.Fprint(w, `{"err":"processing"}`)
 		} else {
 			w.WriteHeader(http.StatusOK)
-			fmt.Fprintf(w, `{"normalized_id":"AB-789","title":"Polled Movie","makers":["Studio P"]}`)
+			fmt.Fprintf(w, `{"movie":{"code":"AB-789","base_code":"AB-789","title":"Polled Movie","makers":[{"id":1,"name":"Studio P"}]}}`)
 		}
 	}))
 	defer ts.Close()

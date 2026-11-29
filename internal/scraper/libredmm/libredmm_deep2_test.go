@@ -10,40 +10,44 @@ import (
 
 func TestPayloadToResultDeep2_FullPayload(t *testing.T) {
 	payload := &moviePayload{
-		NormalizedID:      "IPX-123",
-		Title:             "Test Movie Title",
-		Description:       "Test Description",
-		Date:              "2024-03-15",
-		Volume:            7200,
-		Directors:         []string{"Director A"},
-		Makers:            []string{"Maker A"},
-		Labels:            []string{"Label A"},
-		Genres:            []string{"Genre1", "Genre2", "Genre1"},
-		CoverImageURL:     "https://example.com/cover.jpg",
-		ThumbnailImageURL: "https://example.com/thumb.jpg",
-		SampleImageURLs:   []string{"https://example.com/s1.jpg", "https://example.com/s2.jpg"},
-		Review:            7.5,
-		URL:               "https://www.libredmm.com/movies/IPX-123",
+		Code:           "IPX-123",
+		BaseCode:       "IPX-123",
+		Title:          "Test Movie Title",
+		Description:    "Test Description",
+		ReleaseDate:    "2024-03-15",
+		RuntimeMinutes: 120,
+		Directors:      []namedEntity{{ID: 1, Name: "Director A"}},
+		Makers:         []namedEntity{{ID: 2, Name: "Maker A"}},
+		Labels:         []namedEntity{{ID: 3, Name: "Label A"}},
+		Genres:         []namedEntity{{ID: 4, Name: "Genre1"}, {ID: 5, Name: "Genre2"}, {ID: 6, Name: "Genre1"}},
+		Cover: &coverPayload{
+			URL:      "https://example.com/cover.jpg",
+			ThumbURL: "https://example.com/thumb.jpg",
+		},
+		SampleImages: []string{"https://example.com/s1.jpg", "https://example.com/s2.jpg"},
+		Review:       &reviewPayload{Average: 4.5, Count: 8},
 		Actresses: []actressPayload{
-			{Name: "田中麻美", ImageURL: "https://example.com/actress1.jpg"},
-			{Name: "Jane Smith", ImageURL: "https://example.com/actress2.jpg"},
+			{ID: 10, Name: "田中麻美", ImageURL: "https://example.com/actress1.jpg"},
+			{ID: 11, Name: "Jane Smith", ImageURL: "https://example.com/actress2.jpg"},
 		},
 	}
 
-	result := payloadToResult(payload, "https://www.libredmm.com/movies/IPX-123.json", "IPX-123", nil)
+	result := payloadToResult(payload, "https://www.libredmm.com/api/v1/movies/IPX-123", "IPX-123", nil)
 	assert.Equal(t, "IPX-123", result.ID)
 	assert.Equal(t, "Test Movie Title", result.Title)
 	assert.Equal(t, "Test Description", result.Description)
 	assert.NotNil(t, result.ReleaseDate)
-	assert.Equal(t, 120, result.Runtime) // 7200 / 60
+	assert.Equal(t, 120, result.Runtime)
 	assert.Equal(t, "Director A", result.Director)
 	assert.Equal(t, "Maker A", result.Maker)
 	assert.Equal(t, "Label A", result.Label)
 	assert.Equal(t, []string{"Genre1", "Genre2"}, result.Genres)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 7.5, result.Rating.Score)
+	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 8, result.Rating.Votes)
 	assert.Len(t, result.Actresses, 2)
 	assert.Equal(t, "田中麻美", result.Actresses[0].JapaneseName)
+	assert.Equal(t, 10, result.Actresses[0].DMMID)
 	assert.Equal(t, "Jane", result.Actresses[1].FirstName)
 	assert.Equal(t, "Smith", result.Actresses[1].LastName)
 }
@@ -139,11 +143,11 @@ func TestDedupeStringsDeep2(t *testing.T) {
 	assert.Equal(t, []string{"hello", "world"}, result)
 }
 
-func TestFirstNonEmptyDeep2(t *testing.T) {
-	assert.Equal(t, "first", firstNonEmpty([]string{"  ", "first", "second"}))
-	assert.Equal(t, "second", firstNonEmpty([]string{"", "  ", "second"}))
-	assert.Equal(t, "", firstNonEmpty([]string{"", "  "}))
-	assert.Equal(t, "", firstNonEmpty(nil))
+func TestFirstNamedEntityDeep2(t *testing.T) {
+	assert.Equal(t, "first", firstNamedEntity([]namedEntity{{Name: "  "}, {Name: "first"}, {Name: "second"}}))
+	assert.Equal(t, "second", firstNamedEntity([]namedEntity{{Name: ""}, {Name: "  "}, {Name: "second"}}))
+	assert.Equal(t, "", firstNamedEntity([]namedEntity{{Name: ""}, {Name: "  "}}))
+	assert.Equal(t, "", firstNamedEntity(nil))
 }
 
 func TestNormalizeMovieURLDeep2_SearchWithQuery(t *testing.T) {
@@ -156,19 +160,19 @@ func TestNormalizeMovieURLDeep2_SearchWithQuery(t *testing.T) {
 func TestNormalizeMovieURLDeep2_MoviesPath(t *testing.T) {
 	url, ok := normalizeMovieURL("https://www.libredmm.com/movies/IPX-123", "https://www.libredmm.com")
 	assert.True(t, ok)
-	assert.Equal(t, "https://www.libredmm.com/movies/IPX-123.json", url)
+	assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-123", url)
 }
 
 func TestNormalizeMovieURLDeep2_MoviesPathJSON(t *testing.T) {
 	url, ok := normalizeMovieURL("https://www.libredmm.com/movies/IPX-123.json", "https://www.libredmm.com")
 	assert.True(t, ok)
-	assert.Equal(t, "https://www.libredmm.com/movies/IPX-123.json", url)
+	assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-123", url)
 }
 
 func TestNormalizeMovieURLDeep2_CIDPath(t *testing.T) {
 	url, ok := normalizeMovieURL("https://www.libredmm.com/cid/IPX-123", "https://www.libredmm.com")
 	assert.True(t, ok)
-	assert.Equal(t, "https://www.libredmm.com/movies/IPX-123.json", url)
+	assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-123", url)
 }
 
 func TestNormalizeMovieURLDeep2_NotLibreDMM(t *testing.T) {
@@ -183,8 +187,7 @@ func TestNormalizeMovieURLDeep2_NotHTTPURL(t *testing.T) {
 
 func TestBuildSearchURLDeep2(t *testing.T) {
 	url := buildSearchURL("https://www.libredmm.com", "IPX-123")
-	assert.Contains(t, url, "/search?q=")
-	assert.Contains(t, url, "format=json")
+	assert.Equal(t, "https://www.libredmm.com/api/v1/movies/IPX-123", url)
 }
 
 func TestExtractIDFromURLDeep2_CIDPath(t *testing.T) {
@@ -220,23 +223,24 @@ func TestStripANSICodesDeep2_PreserveNewlines(t *testing.T) {
 
 func TestMoviePayloadJSONParsingDeep2(t *testing.T) {
 	raw := `{
-		"normalized_id": "IPX-456",
+		"code": "IPX-456",
+		"base_code": "IPX-456",
 		"title": "JSON Test Title",
-		"date": "2024-06-01",
-		"volume": 5400,
-		"err": "",
-		"review": 8.0,
+		"release_date": "2024-06-01",
+		"runtime_minutes": 90,
+		"review": {"average": 4.8, "count": 20},
 		"actresses": [
-			{"name": "佐藤美咲", "image_url": "https://example.com/a.jpg"}
+			{"id": 999, "name": "佐藤美咲", "image_url": "https://example.com/a.jpg"}
 		]
 	}`
 	var payload moviePayload
 	err := json.Unmarshal([]byte(raw), &payload)
 	assert.NoError(t, err)
-	assert.Equal(t, "IPX-456", payload.NormalizedID)
+	assert.Equal(t, "IPX-456", payload.BaseCode)
 	assert.Equal(t, "JSON Test Title", payload.Title)
-	assert.Equal(t, 5400, payload.Volume)
-	assert.Equal(t, 8.0, payload.Review)
+	assert.Equal(t, 90, payload.RuntimeMinutes)
+	assert.NotNil(t, payload.Review)
+	assert.Equal(t, 4.8, payload.Review.Average)
 	assert.Len(t, payload.Actresses, 1)
 }
 

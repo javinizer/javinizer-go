@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,48 +25,115 @@ const (
 	defaultBaseURL      = "https://www.libredmm.com"
 	defaultPollAttempts = 4
 	defaultPollInterval = 1500 * time.Millisecond
+	minRetryAfterDelay  = 1 * time.Second
+	maxRetryAfterDelay  = 10 * time.Second
 )
 
 var (
-	cidRegex = regexp.MustCompile(`(?i)(?:^|[?&])(cid|id)=([^&]+)`)
-	// URL extraction pattern
+	cidRegex         = regexp.MustCompile(`(?i)(?:^|[?&])(cid|id)=([^&]+)`)
 	libreDMPathRegex = regexp.MustCompile(`/movies/([^/?&]+)`)
-	// ANSI escape sequence pattern for stripping terminal color codes
-	ansiEscapeRegex = regexp.MustCompile("\x1b\\[[0-9;]*[a-zA-Z]")
-	// Pattern to strip bare ESC character (0x1b) that may be injected by proxies
-	// This handles cases where ESC appears without the bracket `[`
-	escCharRegex = regexp.MustCompile("\x1b")
-	// Pattern to strip other control characters (0x00-0x1F) except tab, newline, carriage return
-	// These can be injected by broken proxies or terminal wrappers
+	ansiEscapeRegex  = regexp.MustCompile("\x1b\\[[0-9;]*[a-zA-Z]")
+	escCharRegex     = regexp.MustCompile("\x1b")
 	controlCharRegex = regexp.MustCompile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 )
 
+type namedEntity struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 type actressPayload struct {
+	ID       int    `json:"id"`
 	Name     string `json:"name"`
+	Ruby     string `json:"ruby"`
 	ImageURL string `json:"image_url"`
 }
 
-type moviePayload struct {
-	Err               string           `json:"err"`
-	Actresses         []actressPayload `json:"actresses"`
-	CoverImageURL     string           `json:"cover_image_url"`
-	Date              string           `json:"date"`
-	Description       string           `json:"description"`
-	Directors         []string         `json:"directors"`
-	Genres            []string         `json:"genres"`
-	Labels            []string         `json:"labels"`
-	Makers            []string         `json:"makers"`
-	NormalizedID      string           `json:"normalized_id"`
-	Review            float64          `json:"review"`
-	Subtitle          string           `json:"subtitle"`
-	ThumbnailImageURL string           `json:"thumbnail_image_url"`
-	Title             string           `json:"title"`
-	URL               string           `json:"url"`
-	Volume            int              `json:"volume"`
-	SampleImageURLs   []string         `json:"sample_image_urls"`
+type coverPayload struct {
+	URL      string `json:"url"`
+	ThumbURL string `json:"thumb_url"`
+	Source   string `json:"source"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Kind     string `json:"kind"`
 }
 
-// scraper implements the LibreDMM scraper.
+type reviewPayload struct {
+	Average float64 `json:"average"`
+	Count   int     `json:"count"`
+}
+
+type productPayload struct {
+	ContentID   string `json:"content_id"`
+	Service     string `json:"service"`
+	Floor       string `json:"floor"`
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	ReleaseDate string `json:"release_date"`
+	Preferred   bool   `json:"preferred"`
+}
+
+type moviePayload struct {
+	Code              string           `json:"code"`
+	BaseCode          string           `json:"base_code"`
+	WorkAnchor        string           `json:"work_anchor"`
+	PseudoCode        string           `json:"pseudo_code"`
+	Title             string           `json:"title"`
+	ReleaseDate       string           `json:"release_date"`
+	RuntimeMinutes    int              `json:"runtime_minutes"`
+	Description       string           `json:"description"`
+	Cover             *coverPayload    `json:"cover"`
+	SampleImages      []string         `json:"sample_images"`
+	SampleImagesSmall []string         `json:"sample_images_small"`
+	Review            *reviewPayload   `json:"review"`
+	Actresses         []actressPayload `json:"actresses"`
+	Makers            []namedEntity    `json:"makers"`
+	Labels            []namedEntity    `json:"labels"`
+	Series            []namedEntity    `json:"series"`
+	Directors         []namedEntity    `json:"directors"`
+	Genres            []namedEntity    `json:"genres"`
+	Products          []productPayload `json:"products"`
+}
+
+type workSummary struct {
+	Code        string           `json:"code"`
+	BaseCode    string           `json:"base_code"`
+	Maker       string           `json:"maker"`
+	Title       string           `json:"title"`
+	ReleaseDate string           `json:"release_date"`
+	ThumbURL    string           `json:"thumb_url"`
+	CoverURL    string           `json:"cover_url"`
+	CoverKind   string           `json:"cover_kind"`
+	Review      *reviewPayload   `json:"review"`
+	Actresses   []actressPayload `json:"actresses"`
+}
+
+type apiResponse struct {
+	Movie  *moviePayload `json:"movie"`
+	Code   string        `json:"code"`
+	Works  []workSummary `json:"works"`
+	Title  string        `json:"title"`
+	Status int           `json:"status"`
+	Detail string        `json:"detail"`
+	Err    string        `json:"err"`
+}
+
+func (r *apiResponse) errorMessage() string {
+	if r == nil {
+		return ""
+	}
+	if msg := scraperutil.CleanString(r.Err); msg != "" {
+		return msg
+	}
+	if msg := scraperutil.CleanString(r.Detail); msg != "" {
+		return msg
+	}
+	if msg := scraperutil.CleanString(r.Title); msg != "" {
+		return msg
+	}
+	return ""
+}
+
 type scraper struct {
 	client          *resty.Client
 	enabled         bool
@@ -75,11 +143,9 @@ type scraper struct {
 	rateLimiter     *ratelimit.Limiter
 	pollInterval    time.Duration
 	maxPollAttempts int
-	settings        models.ScraperSettings // stores the full settings for Config() method
+	settings        models.ScraperSettings
 }
 
-// New creates a new LibreDMM scraper.
-// newScraper creates a new LibreDMM scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
@@ -115,24 +181,19 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	return s
 }
 
-// Name returns scraper identifier.
 func (s *scraper) Name() string { return "libredmm" }
 
-// IsEnabled returns whether scraper is enabled.
 func (s *scraper) IsEnabled() bool { return s.enabled }
 
-// Config returns the scraper's configuration
 func (s *scraper) Config() *models.ScraperSettings {
 	cloned := s.settings.Clone()
 	return &cloned
 }
 
-// Close cleans up resources held by the scraper
 func (s *scraper) Close() error {
 	return nil
 }
 
-// CanHandleURL returns true if this scraper can handle the given URL
 func (s *scraper) CanHandleURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -142,25 +203,21 @@ func (s *scraper) CanHandleURL(rawURL string) bool {
 	return host == "libredmm.com" || strings.HasSuffix(host, ".libredmm.com")
 }
 
-// ExtractIDFromURL extracts the movie ID from a LibreDMM URL
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 	u, err := url.Parse(urlStr)
 	if err != nil {
 		return "", err
 	}
 
-	// Check for search query parameter
 	if q := strings.TrimSpace(u.Query().Get("q")); q != "" {
 		return q, nil
 	}
 
-	// Extract from /movies/{id}, /movies/{id}.json, or /cid/{id} path
 	matches := libreDMPathRegex.FindStringSubmatch(u.Path)
 	if len(matches) > 1 {
 		return strings.TrimSuffix(matches[1], ".json"), nil
 	}
 
-	// Check for /cid/{id} format (case-insensitive)
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) >= 2 && strings.EqualFold(parts[0], "cid") {
 		id, _ := url.PathUnescape(parts[1])
@@ -200,7 +257,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return s.pollMovieCtx(ctx, targetURL, id)
 }
 
-// ResolveDownloadProxyForHost declares LibreDMM-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
@@ -212,7 +268,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 	return nil, nil, false
 }
 
-// ResolveSearchQuery prioritizes this scraper when the input is a LibreDMM URL.
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	normalized, ok := normalizeMovieURL(strings.TrimSpace(input), s.baseURL)
 	if !ok {
@@ -244,7 +299,6 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	return buildSearchURL(s.baseURL, id), nil
 }
 
-// Search scrapes metadata from LibreDMM JSON endpoints.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.enabled {
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
@@ -258,16 +312,15 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return s.pollMovieCtx(ctx, targetURL, id)
 }
 
-// pollMovieCtx shares the bounded polling behavior of Search and ScrapeURL.
-func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, id string) (*models.ScraperResult, error) {
+func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string) (*models.ScraperResult, error) {
 	attempts := s.maxPollAttempts
 	if attempts < 1 {
 		attempts = 1
 	}
 
-	// Every terminal status returns; only a pending response can advance the loop.
+	disambiguated := false
 	for attempt := 1; ; attempt++ {
-		payload, finalURL, status, err := s.fetchMovieJSONCtx(ctx, targetURL)
+		resp, finalURL, status, retryAfter, err := s.fetchMovieJSONCtx(ctx, targetURL)
 		if err != nil {
 			return nil, fmt.Errorf("failed to query LibreDMM: %w", err)
 		}
@@ -276,44 +329,64 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, id string) (*mode
 		}
 
 		switch status {
-		case 200:
-			if msg := scraperutil.CleanString(payload.Err); msg != "" {
+		case http.StatusOK:
+			if msg := scraperutil.CleanString(resp.Err); msg != "" {
 				return nil, fmt.Errorf("LibreDMM returned error: %s", msg)
 			}
-			result := payloadToResult(payload, targetURL, id, s.client.GetClient())
-			s.filterPlaceholderScreenshotsCtx(ctx, result)
-			return result, nil
-		case 202:
-			msg := scraperutil.CleanString(payload.Err)
+			if resp.Movie != nil {
+				result := payloadToResult(resp.Movie, targetURL, fallbackID, s.client.GetClient())
+				s.filterPlaceholderScreenshotsCtx(ctx, result)
+				return result, nil
+			}
+			if !disambiguated {
+				if workCode := selectPreferredWorkCode(resp.Works); workCode != "" {
+					nextURL := buildMovieAPIURL(s.baseURL, workCode)
+					if nextURL != targetURL {
+						targetURL = nextURL
+						disambiguated = true
+						attempt--
+						continue
+					}
+				}
+			}
+			if msg := resp.errorMessage(); msg != "" {
+				return nil, fmt.Errorf("LibreDMM returned error: %s", msg)
+			}
+			return nil, models.NewScraperNotFoundError("LibreDMM", fmt.Sprintf("movie %s not found on LibreDMM", fallbackID))
+		case http.StatusAccepted:
+			msg := resp.errorMessage()
 			if msg == "" {
 				msg = "processing"
 			}
 			if attempt == attempts {
-				return nil, fmt.Errorf("LibreDMM is still %s for %s", msg, id)
+				return nil, fmt.Errorf("LibreDMM is still %s for %s", msg, fallbackID)
 			}
+			wait := s.pollWaitDuration(retryAfter)
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return nil, ctx.Err()
-			case <-time.After(s.pollInterval):
+			case <-timer.C:
 			}
-		case 404:
-			return nil, models.NewScraperNotFoundError("LibreDMM", fmt.Sprintf("movie %s not found on LibreDMM", id))
-		case 502:
-			msg := scraperutil.CleanString(payload.Err)
+		case http.StatusNotFound:
+			return nil, models.NewScraperNotFoundError("LibreDMM", fmt.Sprintf("movie %s not found on LibreDMM", fallbackID))
+		case http.StatusBadGateway:
+			msg := resp.errorMessage()
 			if msg != "" {
 				return nil, models.NewScraperStatusError(
 					"LibreDMM",
-					502,
+					http.StatusBadGateway,
 					fmt.Sprintf("LibreDMM is temporarily unavailable (HTTP 502 Bad Gateway; host may be down): %s", msg),
 				)
 			}
 			return nil, models.NewScraperStatusError(
 				"LibreDMM",
-				502,
+				http.StatusBadGateway,
 				"LibreDMM is temporarily unavailable (HTTP 502 Bad Gateway; host may be down)",
 			)
 		default:
-			if msg := scraperutil.CleanString(payload.Err); msg != "" {
+			if msg := resp.errorMessage(); msg != "" {
 				return nil, models.NewScraperStatusError(
 					"LibreDMM",
 					status,
@@ -327,27 +400,47 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, id string) (*mode
 			)
 		}
 	}
-
 }
 
-func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*moviePayload, string, int, error) {
+func (s *scraper) pollWaitDuration(retryAfter time.Duration) time.Duration {
+	if s.pollInterval <= 0 {
+		return 0
+	}
+	if retryAfter > 0 {
+		if retryAfter < minRetryAfterDelay {
+			return minRetryAfterDelay
+		}
+		if retryAfter > maxRetryAfterDelay {
+			return maxRetryAfterDelay
+		}
+		return retryAfter
+	}
+	return s.pollInterval
+}
+
+func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*apiResponse, string, int, time.Duration, error) {
 	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, 0, err
 	}
 
 	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, 0, err
 	}
 
-	payload := &moviePayload{}
+	status := resp.StatusCode()
+	retryAfter := parseRetryAfter(resp.Header().Get("Retry-After"), time.Now())
 	body := resp.Body()
+
+	if status == http.StatusOK && isHTMLResponse(resp.Header().Get("Content-Type"), body) {
+		return nil, "", status, retryAfter, fmt.Errorf("unexpected HTML response from LibreDMM")
+	}
+
+	payload := &apiResponse{}
 	if len(body) > 0 {
-		// Strip ANSI escape codes and control characters before JSON parsing.
-		// These can appear in responses from proxies or terminal wrappers.
 		cleanBody := stripANSICodes(string(body))
-		if err := json.Unmarshal([]byte(cleanBody), payload); err != nil && resp.StatusCode() == 200 {
-			return nil, "", resp.StatusCode(), fmt.Errorf("failed to parse JSON response: %w", err)
+		if err := json.Unmarshal([]byte(cleanBody), payload); err != nil && status == http.StatusOK {
+			return nil, "", status, retryAfter, fmt.Errorf("failed to parse JSON response: %w", err)
 		}
 	}
 
@@ -355,18 +448,19 @@ func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*mov
 	if raw := resp.RawResponse; raw != nil && raw.Request != nil && raw.Request.URL != nil {
 		finalURL = raw.Request.URL.String()
 	}
-
-	// Once redirected to a movie page, keep polling that canonical endpoint.
-	if canonical, ok := normalizeMovieURL(finalURL, s.baseURL); ok && strings.Contains(canonical, "/movies/") {
+	if cl := strings.TrimSpace(resp.Header().Get("Content-Location")); cl != "" {
+		if resolved := scraperutil.ResolveURL(s.baseURL, cl); resolved != "" {
+			finalURL = resolved
+		}
+	}
+	if canonical, ok := normalizeMovieURL(finalURL, s.baseURL); ok {
 		finalURL = canonical
 	}
 
-	return payload, finalURL, resp.StatusCode(), nil
+	return payload, finalURL, status, retryAfter, nil
 }
 
 // PayloadToResult converts a LibreDMM movie payload to a ScraperResult.
-// This is the documented parsing seam for testing; it delegates to the
-// internal payloadToResult function.
 func PayloadToResult(payload *moviePayload, sourceURL, fallbackID string, client *http.Client) *models.ScraperResult {
 	return payloadToResult(payload, sourceURL, fallbackID, client)
 }
@@ -381,13 +475,12 @@ func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 		payload = &moviePayload{}
 	}
 
-	source := scraperutil.CleanString(payload.URL)
-	if source == "" {
-		source = stripJSONSuffix(sourceURL)
-	}
-	result.SourceURL = source
+	result.SourceURL = toMovieWebURL(sourceURL, payload.Code)
 
-	id := scraperutil.CleanString(payload.NormalizedID)
+	id := scraperutil.CleanString(payload.BaseCode)
+	if id == "" {
+		id = scraperutil.CleanString(payload.Code)
+	}
 	if id == "" {
 		id = scraperutil.CleanString(extractIDFromURL(sourceURL))
 	}
@@ -396,7 +489,7 @@ func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 	}
 	result.ID = id
 
-	contentID := scraperutil.CleanString(payload.Subtitle)
+	contentID := selectPreferredContentID(payload.Products)
 	if contentID == "" {
 		contentID = id
 	}
@@ -410,20 +503,28 @@ func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 	result.OriginalTitle = title
 	result.Description = scraperutil.CleanString(payload.Description)
 
-	if t := parseReleaseDate(payload.Date); t != nil {
+	if t := parseReleaseDate(payload.ReleaseDate); t != nil {
 		result.ReleaseDate = t
 	}
-	if payload.Volume > 0 {
-		result.Runtime = payload.Volume / 60
+	if payload.RuntimeMinutes > 0 {
+		result.Runtime = payload.RuntimeMinutes
 	}
 
-	result.Director = firstNonEmpty(payload.Directors)
-	result.Maker = firstNonEmpty(payload.Makers)
-	result.Label = firstNonEmpty(payload.Labels)
-	result.Genres = dedupeStrings(payload.Genres)
+	result.Director = firstNamedEntity(payload.Directors)
+	result.Maker = firstNamedEntity(payload.Makers)
+	result.Label = firstNamedEntity(payload.Labels)
+	result.Series = firstNamedEntity(payload.Series)
+	result.Genres = dedupeNamedEntities(payload.Genres)
 	result.Actresses = parseActresses(payload.Actresses, sourceURL)
 
-	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(scraperutil.ResolveURL(sourceURL, payload.CoverImageURL))
+	coverURL := ""
+	if payload.Cover != nil {
+		coverURL = scraperutil.CleanString(payload.Cover.URL)
+		if coverURL == "" {
+			coverURL = scraperutil.CleanString(payload.Cover.ThumbURL)
+		}
+	}
+	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(scraperutil.ResolveURL(sourceURL, coverURL))
 	result.CoverURL = imageutil.UpgradeCoverResolution(result.CoverURL)
 	result.CoverURL = imageutil.UpgradeDMMCoverCDN(result.CoverURL)
 	if result.CoverURL != "" {
@@ -438,15 +539,64 @@ func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 	if result.PosterURL == "" {
 		result.PosterURL = result.CoverURL
 	}
-	result.ScreenshotURL = dedupeResolvedURLs(payload.SampleImageURLs, sourceURL)
 
-	if payload.Review > 0 {
+	sampleImages := payload.SampleImages
+	if len(sampleImages) == 0 {
+		sampleImages = payload.SampleImagesSmall
+	}
+	result.ScreenshotURL = dedupeResolvedURLs(sampleImages, sourceURL)
+
+	if payload.Review != nil && (payload.Review.Average > 0 || payload.Review.Count > 0) {
 		result.Rating = &models.Rating{
-			Score: payload.Review,
+			Score: payload.Review.Average,
+			Votes: payload.Review.Count,
 		}
 	}
 
 	return result
+}
+
+func selectPreferredWorkCode(works []workSummary) string {
+	for _, w := range works {
+		if code := scraperutil.CleanString(w.Code); code != "" {
+			return code
+		}
+	}
+	return ""
+}
+
+func selectPreferredContentID(products []productPayload) string {
+	firstNonEmptyID := ""
+	for _, p := range products {
+		cid := scraperutil.CleanString(p.ContentID)
+		if cid == "" {
+			continue
+		}
+		if p.Preferred {
+			return cid
+		}
+		if firstNonEmptyID == "" {
+			firstNonEmptyID = cid
+		}
+	}
+	return firstNonEmptyID
+}
+
+func firstNamedEntity(entities []namedEntity) string {
+	for _, e := range entities {
+		if cleaned := scraperutil.CleanString(e.Name); cleaned != "" {
+			return cleaned
+		}
+	}
+	return ""
+}
+
+func dedupeNamedEntities(entities []namedEntity) []string {
+	values := make([]string, 0, len(entities))
+	for _, e := range entities {
+		values = append(values, e.Name)
+	}
+	return dedupeStrings(values)
 }
 
 func parseReleaseDate(raw string) *time.Time {
@@ -482,6 +632,9 @@ func parseActresses(entries []actressPayload, base string) []models.ActressInfo 
 
 		info := models.ActressInfo{
 			ThumbURL: toHTTPS(scraperutil.ResolveURL(base, actress.ImageURL)),
+		}
+		if actress.ID > 0 {
+			info.DMMID = actress.ID
 		}
 		if scraperutil.HasJapanese(name) {
 			info.JapaneseName = name
@@ -534,15 +687,6 @@ func dedupeStrings(values []string) []string {
 	return out
 }
 
-func firstNonEmpty(values []string) string {
-	for _, v := range values {
-		if cleaned := scraperutil.CleanString(v); cleaned != "" {
-			return cleaned
-		}
-	}
-	return ""
-}
-
 func normalizeMovieURL(raw, base string) (string, bool) {
 	parsed := scraperutil.ParseHTTPURL(raw)
 	if parsed == nil {
@@ -555,37 +699,39 @@ func normalizeMovieURL(raw, base string) (string, bool) {
 
 	queryID := scraperutil.CleanString(parsed.Query().Get("q"))
 	if queryID != "" && strings.Contains(strings.ToLower(parsed.Path), "/search") {
-		return buildSearchURL(base, queryID), true
+		return buildMovieAPIURL(base, queryID), true
 	}
 
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) >= 2 {
-		if strings.EqualFold(parts[0], "movies") {
-			id, _ := url.PathUnescape(parts[1])
-			id = strings.TrimSuffix(id, ".json")
-			id = scraperutil.CleanString(id)
-			if id == "" {
-				return "", false
-			}
-			return strings.TrimRight(base, "/") + "/movies/" + url.PathEscape(id) + ".json", true
-		}
-		if strings.EqualFold(parts[0], "cid") {
-			id, _ := url.PathUnescape(parts[1])
-			id = strings.TrimSuffix(id, ".json")
-			id = scraperutil.CleanString(id)
-			if id == "" {
-				return "", false
-			}
-			return strings.TrimRight(base, "/") + "/movies/" + url.PathEscape(id) + ".json", true
-		}
+	if id := extractPathID(parsed.Path); id != "" {
+		return buildMovieAPIURL(base, id), true
 	}
 
 	return "", false
 }
 
-func buildSearchURL(baseURL, query string) string {
+func extractPathID(rawPath string) string {
+	parts := strings.Split(strings.Trim(rawPath, "/"), "/")
+	var segment string
+	switch {
+	case len(parts) >= 4 && strings.EqualFold(parts[0], "api") && strings.EqualFold(parts[1], "v1") && strings.EqualFold(parts[2], "movies"):
+		segment = parts[3]
+	case len(parts) >= 2 && (strings.EqualFold(parts[0], "movies") || strings.EqualFold(parts[0], "cid")):
+		segment = parts[1]
+	default:
+		return ""
+	}
+	id, _ := url.PathUnescape(segment)
+	id = strings.TrimSuffix(id, ".json")
+	return scraperutil.CleanString(id)
+}
+
+func buildMovieAPIURL(baseURL, id string) string {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	return fmt.Sprintf("%s/search?q=%s&format=json", baseURL, url.QueryEscape(strings.TrimSpace(query)))
+	return fmt.Sprintf("%s/api/v1/movies/%s", baseURL, url.PathEscape(strings.TrimSpace(id)))
+}
+
+func buildSearchURL(baseURL, query string) string {
+	return buildMovieAPIURL(baseURL, query)
 }
 
 func extractIDFromURL(raw string) string {
@@ -605,19 +751,39 @@ func extractIDFromURL(raw string) string {
 		return ""
 	}
 
+	return extractPathID(parsed.Path)
+}
+
+func toMovieWebURL(sourceURL, movieCode string) string {
+	code := scraperutil.CleanString(movieCode)
+	parsed, err := url.Parse(strings.TrimSpace(sourceURL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return stripJSONSuffix(sourceURL)
+	}
+
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) >= 2 {
-		if strings.EqualFold(parts[0], "movies") {
-			id, _ := url.PathUnescape(parts[1])
-			return strings.TrimSpace(strings.TrimSuffix(id, ".json"))
-		}
-		if strings.EqualFold(parts[0], "cid") {
-			id, _ := url.PathUnescape(parts[1])
-			return strings.TrimSpace(strings.TrimSuffix(id, ".json"))
+	isAPIPath := len(parts) >= 4 && strings.EqualFold(parts[0], "api") && strings.EqualFold(parts[1], "v1") && strings.EqualFold(parts[2], "movies")
+	isMoviePath := len(parts) >= 2 && (strings.EqualFold(parts[0], "movies") || strings.EqualFold(parts[0], "cid"))
+
+	if code != "" && (isAPIPath || isMoviePath) {
+		parsed.Path = "/movies/" + code
+		parsed.RawPath = ""
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		return parsed.String()
+	}
+
+	if isAPIPath {
+		if id := extractPathID(parsed.Path); id != "" {
+			parsed.Path = "/movies/" + id
+			parsed.RawPath = ""
+			parsed.RawQuery = ""
+			parsed.Fragment = ""
+			return parsed.String()
 		}
 	}
 
-	return ""
+	return stripJSONSuffix(sourceURL)
 }
 
 func stripJSONSuffix(raw string) string {
@@ -637,23 +803,41 @@ func toHTTPS(raw string) string {
 	return raw
 }
 
-// stripANSICodes removes ANSI escape sequences and control characters from a string.
-// These can appear in responses from proxies or terminal wrappers.
-// Handles ANSI sequences, bare ESC characters, and other control characters.
-// Also attempts to extract valid JSON from garbage data.
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		if d := t.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func isHTMLResponse(contentType string, body []byte) bool {
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml") {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(string(body)))
+	return strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html")
+}
+
 func stripANSICodes(s string) string {
-	// First strip standard ANSI sequences
 	s = ansiEscapeRegex.ReplaceAllString(s, "")
-	// Then strip any remaining bare ESC characters
 	s = escCharRegex.ReplaceAllString(s, "")
-	// Finally strip other control characters (except tab, newline, CR)
 	s = controlCharRegex.ReplaceAllString(s, "")
 
-	// If the string doesn't start with valid JSON characters,
-	// try to find the start of the JSON content
 	s = strings.TrimSpace(s)
 	if len(s) > 0 && s[0] != '{' && s[0] != '[' {
-		// Find the first '{' or '[' which should be the start of JSON
 		for i, c := range s {
 			if c == '{' || c == '[' {
 				s = s[i:]

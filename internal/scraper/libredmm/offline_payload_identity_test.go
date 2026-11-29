@@ -21,7 +21,7 @@ func TestPayloadIdentityFallbackForMalformedProvenance(t *testing.T) {
 		{"payload before provenance", "https://www.libredmm.com/movies/%zz", "PAY-002", "PAY-002"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := &moviePayload{Title: "Fixture title", Description: "Fixture description", Volume: 5400, NormalizedID: tc.normalized}
+			payload := &moviePayload{Title: "Fixture title", Description: "Fixture description", RuntimeMinutes: 90, BaseCode: tc.normalized}
 			before := *payload
 			calls := 0
 			client := &http.Client{Transport: payloadIdentityTransport(func(r *http.Request) (*http.Response, error) {

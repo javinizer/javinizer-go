@@ -26,7 +26,7 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 			body     string
 			wantErr  error
 		}{
-			{"pending then success", []int{202, 200}, `{}`, nil},
+			{"pending then success", []int{202, 200}, `{"movie":{"code":"abc00123","base_code":"abc00123","title":"Resolved"}}`, nil},
 			{"exhausted", []int{202, 202, 202}, `{}`, fmt.Errorf("LibreDMM is still processing for abc00123")},
 			{"exhausted message", []int{202, 202, 202}, `{"err":" queued "}`, fmt.Errorf("LibreDMM is still queued for abc00123")},
 			{"payload error", []int{200}, `{"err":" broken "}`, fmt.Errorf("LibreDMM returned error: broken")},
@@ -104,14 +104,14 @@ func TestSharedPollingKeepsRedirectTarget(t *testing.T) {
 			s := &scraper{enabled: true, baseURL: defaultBaseURL, maxPollAttempts: 2, rateLimiter: ratelimit.NewLimiter(0)}
 			s.client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				paths = append(paths, req.URL.Path)
-				status, body, header := 200, `{"title":"Resolved movie"}`, make(http.Header)
+				status, body, header := 200, `{"movie":{"code":"resolved","base_code":"resolved","title":"Resolved movie"}}`, make(http.Header)
 				if len(paths) == 1 {
 					status = 302
 					body = ""
-					header.Set("Location", defaultBaseURL+"/movies/resolved.json")
+					header.Set("Location", defaultBaseURL+"/api/v1/movies/resolved")
 				} else if len(paths) == 2 {
 					status = 202
-					body = `{}`
+					body = `null`
 				}
 				return &http.Response{StatusCode: status, Header: header, Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}))
@@ -119,11 +119,7 @@ func TestSharedPollingKeepsRedirectTarget(t *testing.T) {
 			result, err := call(t.Context(), input)
 			require.NoError(t, err)
 			require.NotNil(t, result)
-			first := "/search"
-			if method == "ScrapeURL" {
-				first = "/movies/abc00123.json"
-			}
-			require.Equal(t, []string{first, "/movies/resolved.json", "/movies/resolved.json"}, paths)
+			require.Equal(t, []string{"/api/v1/movies/abc00123", "/api/v1/movies/resolved", "/api/v1/movies/resolved"}, paths)
 			require.Equal(t, "Resolved movie", result.Title)
 		})
 	}

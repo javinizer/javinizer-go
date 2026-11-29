@@ -67,15 +67,23 @@ func TestRun_InPlaceOutputRouting(t *testing.T) {
 					}
 					var srv *httptest.Server
 					srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if r.URL.Path == "/search" {
-							id := r.URL.Query().Get("q")
+						if strings.HasPrefix(r.URL.Path, "/api/v1/movies/") {
+							id := strings.TrimPrefix(r.URL.Path, "/api/v1/movies/")
 							if _, ok := images[id]; !ok {
 								t.Errorf("unexpected search ID %q", id)
 								http.NotFound(w, r)
 								return
 							}
 							w.Header().Set("Content-Type", "application/json")
-							_ = json.NewEncoder(w).Encode(map[string]any{"normalized_id": id, "title": "Synthetic " + id, "cover_image_url": srv.URL + "/" + id + ".jpg", "sample_image_urls": []string{srv.URL + "/" + id + ".jpg"}})
+							_ = json.NewEncoder(w).Encode(map[string]any{
+								"movie": map[string]any{
+									"code":          id,
+									"base_code":     id,
+									"title":         "Synthetic " + id,
+									"cover":         map[string]any{"url": srv.URL + "/" + id + ".jpg"},
+									"sample_images": []string{srv.URL + "/" + id + ".jpg"},
+								},
+							})
 							return
 						}
 						id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".jpg")

@@ -46,9 +46,8 @@ func TestUnsupportedDetailShapeFallsBackToQueryID(t *testing.T) {
 	calls := 0
 	s.client.SetTransport(pollingFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		require.Contains(t, r.URL.Path, "search")
-		require.Equal(t, "ABC-123", r.URL.Query().Get("q"))
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r, Body: io.NopCloser(strings.NewReader(`{"id":"ABC-123","title":"Known title"}`))}, nil
+		require.Equal(t, "/api/v1/movies/ABC-123", r.URL.Path)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r, Body: io.NopCloser(strings.NewReader(`{"movie":{"code":"ABC-123","base_code":"ABC-123","title":"Known title"}}`))}, nil
 	}))
 	result, err := s.ScrapeURL(context.Background(), "https://libredmm.com/other?q=ABC-123")
 	require.NoError(t, err)

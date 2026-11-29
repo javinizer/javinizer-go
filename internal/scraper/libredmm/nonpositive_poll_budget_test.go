@@ -43,11 +43,10 @@ func TestNonpositivePollBudgetStillMakesOneBoundedAttempt(t *testing.T) {
 					}
 					var call func(context.Context, string) (*models.ScraperResult, error)
 					input := "abc00123"
-					wantURL := defaultBaseURL + "/search?q=abc00123&format=json"
+					wantURL := defaultBaseURL + "/api/v1/movies/abc00123"
 					call = s.Search
 					if method == "ScrapeURL" {
 						input = defaultBaseURL + "/movies/abc00123"
-						wantURL = input + ".json"
 						call = s.ScrapeURL
 					}
 					started := time.Now()
