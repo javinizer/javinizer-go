@@ -16,6 +16,7 @@ vi.mock('lucide-svelte', () => ({
 	CheckCircle2: () => {},
 	Clock3: () => {},
 	FolderOpen: () => {},
+	Github: () => {},
 	History: () => {},
 	Link2: () => {},
 	RefreshCw: () => {},

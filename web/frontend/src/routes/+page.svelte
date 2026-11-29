@@ -12,6 +12,7 @@
 		CheckCircle2,
 		Clock3,
 		FolderOpen,
+		Github,
 		History,
 		Link2,
 		RefreshCw,
@@ -29,6 +30,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { formatDateTime } from '$lib/i18n/format';
 	import { translateProgressMessage } from '$lib/i18n/api-messages';
+	import { GITHUB_REPO_URL } from '$lib/constants/links';
 
 	const STORAGE_KEY_INPUT = 'javinizer_input_path';
 	const STORAGE_KEY_OUTPUT = 'javinizer_output_path';
@@ -572,11 +574,21 @@
 		</div>
 
 		<div class="flex items-center justify-between text-xs text-muted-foreground px-1" in:fade|local={{ duration: 180 }}>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<Clock3 class="h-3.5 w-3.5" />
 				<span>{m.home_ws_messages({ count: wsState.messages.length })}</span>
 				<span>•</span>
 				<span>{m.home_version({ version: releaseVersion })}</span>
+				<span>•</span>
+				<a
+					href={GITHUB_REPO_URL}
+					target="_blank"
+					rel="noopener noreferrer"
+					class="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+				>
+					<Github class="h-3.5 w-3.5" />
+					<span>{m.nav_github()}</span>
+				</a>
 			</div>
 			<div>
 				{refreshing ? m.home_refreshing() : m.home_ready()}
