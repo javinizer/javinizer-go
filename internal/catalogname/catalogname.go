@@ -41,8 +41,6 @@ type Snapshot struct {
 	invalidAliases map[string]bool
 }
 
-var sqlOpen = sql.Open
-
 // Load reads an existing ordinary SQLite file in one consistent transaction.
 // It never initializes a database, migrates schema, repairs indexes, or mutates
 // catalog state. WAL is intentionally honored (immutable mode is not used).
@@ -238,3 +236,5 @@ func (s *Snapshot) Resolve(display string) Decision {
 	}
 	return Decision{Resolved: true, FirstName: owner.first, LastName: owner.last, CatalogID: owner.id, Confidence: "catalog_consistent", Reason: "matched"}
 }
+
+var sqlOpen = sql.Open
