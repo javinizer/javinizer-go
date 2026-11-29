@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -56,20 +57,20 @@ func createSortFixture(t *testing.T, withMedia bool, customize func(*config.Conf
 	imageData := encoded.Bytes()
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/search":
-			assert.Equal(t, "json", r.URL.Query().Get("format"))
-			id := r.URL.Query().Get("q")
-			payload := map[string]any{
-				"normalized_id": id,
-				"title":         "Synthetic sort fixture " + id,
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/v1/movies/"):
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/movies/")
+			movie := map[string]any{
+				"code":      id,
+				"base_code": id,
+				"title":     "Synthetic sort fixture " + id,
 			}
 			if withMedia {
-				payload["sample_image_urls"] = []string{server.URL + "/synthetic.jpg"}
+				movie["sample_images"] = []string{server.URL + "/synthetic.jpg"}
 			}
 			w.Header().Set("Content-Type", "application/json")
-			assert.NoError(t, json.NewEncoder(w).Encode(payload))
-		case "/synthetic.jpg":
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"movie": movie}))
+		case r.URL.Path == "/synthetic.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, err := w.Write(imageData)
 			assert.NoError(t, err)

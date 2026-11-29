@@ -45,7 +45,7 @@ func TestMiss2_ScrapeURL_Status202_Then200(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"normalized_id":"IPX-535","title":"Test Movie","url":"https://www.libredmm.com/movies/IPX-535"}`))
+		_, _ = w.Write([]byte(`{"movie":{"code":"IPX-535","base_code":"IPX-535","title":"Test Movie"}}`))
 	}))
 	defer server.Close()
 
@@ -167,7 +167,7 @@ func TestMiss2_NormalizeMovieURL_NonHTTP(t *testing.T) {
 func TestMiss2_NormalizeMovieURL_SearchURL(t *testing.T) {
 	url, ok := normalizeMovieURL("https://libredmm.com/search?q=IPX-535", "https://libredmm.com")
 	assert.True(t, ok)
-	assert.Contains(t, url, "search")
+	assert.Equal(t, "https://libredmm.com/api/v1/movies/IPX-535", url)
 }
 
 // --- normalizeMovieURL: non-libredmm host ---
@@ -213,8 +213,7 @@ func TestMiss2_StripANSICodes(t *testing.T) {
 
 func TestMiss2_BuildSearchURL(t *testing.T) {
 	url := buildSearchURL("https://libredmm.com", "IPX-535")
-	assert.Contains(t, url, "search?q=IPX-535")
-	assert.Contains(t, url, "format=json")
+	assert.Equal(t, "https://libredmm.com/api/v1/movies/IPX-535", url)
 }
 
 // --- ScrapeURL: 202 with context cancellation during poll ---
@@ -265,6 +264,6 @@ func TestMiss2_FetchMovieJSONCtx_NetworkError(t *testing.T) {
 	settings := testSettings("http://127.0.0.1:1") // Port 1 is unreachable
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
 
-	_, _, _, err := s.fetchMovieJSONCtx(context.Background(), "http://127.0.0.1:1/movies/IPX-535.json")
+	_, _, _, _, err := s.fetchMovieJSONCtx(context.Background(), "http://127.0.0.1:1/api/v1/movies/IPX-535")
 	require.Error(t, err)
 }

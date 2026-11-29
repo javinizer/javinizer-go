@@ -10,25 +10,28 @@ import (
 func TestPayloadToResultFinal_FullPayload(t *testing.T) {
 	now := time.Now()
 	payload := &moviePayload{
-		NormalizedID:      "ABC-123",
-		Title:             "Test Movie Title",
-		Description:       "Test description",
-		Date:              now.Format(time.RFC3339),
-		Volume:            7200, // 120 min
-		CoverImageURL:     "https://example.com/cover.jpg",
-		ThumbnailImageURL: "https://example.com/thumb.jpg",
-		Directors:         []string{"Director X"},
-		Makers:            []string{"Maker X"},
-		Labels:            []string{"Label X"},
-		Genres:            []string{"Genre1", "Genre2"},
-		Actresses: []actressPayload{
-			{Name: "Actress A", ImageURL: "https://example.com/actress.jpg"},
+		Code:           "ABC-123",
+		BaseCode:       "ABC-123",
+		Title:          "Test Movie Title",
+		Description:    "Test description",
+		ReleaseDate:    now.Format(time.RFC3339),
+		RuntimeMinutes: 120,
+		Cover: &coverPayload{
+			URL:      "https://example.com/cover.jpg",
+			ThumbURL: "https://example.com/thumb.jpg",
 		},
-		SampleImageURLs: []string{"https://example.com/sample1.jpg"},
-		Review:          4.5,
-		URL:             "https://www.libredmm.com/movies/abc-123",
+		Directors: []namedEntity{{ID: 1, Name: "Director X"}},
+		Makers:    []namedEntity{{ID: 2, Name: "Maker X"}},
+		Labels:    []namedEntity{{ID: 3, Name: "Label X"}},
+		Series:    []namedEntity{{ID: 4, Name: "Series X"}},
+		Genres:    []namedEntity{{ID: 5, Name: "Genre1"}, {ID: 6, Name: "Genre2"}},
+		Actresses: []actressPayload{
+			{ID: 100, Name: "Actress A", ImageURL: "https://example.com/actress.jpg"},
+		},
+		SampleImages: []string{"https://example.com/sample1.jpg"},
+		Review:       &reviewPayload{Average: 4.5, Count: 12},
 	}
-	result := payloadToResult(payload, "https://www.libredmm.com/movies/abc-123.json", "ABC-123", &http.Client{})
+	result := payloadToResult(payload, "https://www.libredmm.com/api/v1/movies/ABC-123", "ABC-123", &http.Client{})
 	if result.ID != "ABC-123" {
 		t.Errorf("expected ID ABC-123, got %s", result.ID)
 	}
@@ -47,6 +50,9 @@ func TestPayloadToResultFinal_FullPayload(t *testing.T) {
 	if result.Label != "Label X" {
 		t.Errorf("expected Label X, got %s", result.Label)
 	}
+	if result.Series != "Series X" {
+		t.Errorf("expected Series X, got %s", result.Series)
+	}
 	if len(result.Genres) != 2 {
 		t.Errorf("expected 2 genres, got %d", len(result.Genres))
 	}
@@ -56,8 +62,11 @@ func TestPayloadToResultFinal_FullPayload(t *testing.T) {
 	if result.ReleaseDate == nil {
 		t.Error("expected release date")
 	}
-	if result.Rating == nil || result.Rating.Score != 4.5 {
-		t.Errorf("expected rating score 4.5, got %v", result.Rating)
+	if result.Rating == nil || result.Rating.Score != 4.5 || result.Rating.Votes != 12 {
+		t.Errorf("expected rating score 4.5 / votes 12, got %v", result.Rating)
+	}
+	if result.SourceURL != "https://www.libredmm.com/movies/ABC-123" {
+		t.Errorf("expected canonical web URL, got %s", result.SourceURL)
 	}
 }
 
@@ -134,19 +143,19 @@ func TestDedupeStringsFinal(t *testing.T) {
 	}
 }
 
-func TestFirstNonEmptyFinal(t *testing.T) {
-	if v := firstNonEmpty([]string{"", "", "Hello", "World"}); v != "Hello" {
+func TestFirstNamedEntityFinal(t *testing.T) {
+	if v := firstNamedEntity([]namedEntity{{Name: ""}, {Name: ""}, {Name: "Hello"}, {Name: "World"}}); v != "Hello" {
 		t.Errorf("expected Hello, got %q", v)
 	}
-	if v := firstNonEmpty([]string{"", ""}); v != "" {
+	if v := firstNamedEntity([]namedEntity{{Name: ""}, {Name: ""}}); v != "" {
 		t.Errorf("expected empty, got %q", v)
 	}
 }
 
 func TestBuildSearchURLFinal(t *testing.T) {
 	url := buildSearchURL("https://www.libredmm.com", "ABC-123")
-	if url != "https://www.libredmm.com/search?q=ABC-123&format=json" {
-		t.Errorf("unexpected search URL: %s", url)
+	if url != "https://www.libredmm.com/api/v1/movies/ABC-123" {
+		t.Errorf("unexpected API URL: %s", url)
 	}
 }
 
@@ -234,40 +243,44 @@ func TestNormalizeMovieURLFinal(t *testing.T) {
 
 func TestMoviePayloadJSONParsingFinal(t *testing.T) {
 	data := `{
-		"normalized_id": "ABC-123",
+		"code": "ABC-123",
+		"base_code": "ABC-123",
 		"title": "Test Title",
-		"err": "",
-		"actresses": [{"name": "Actress A", "image_url": "https://example.com/a.jpg"}],
-		"cover_image_url": "https://example.com/cover.jpg",
-		"date": "2024-01-15T00:00:00Z",
-		"directors": ["Dir"],
-		"genres": ["G1", "G2"],
-		"makers": ["M1"],
-		"labels": ["L1"],
-		"volume": 7200,
-		"review": 4.5,
-		"sample_image_urls": ["https://example.com/s1.jpg"]
+		"actresses": [{"id": 100, "name": "Actress A", "image_url": "https://example.com/a.jpg"}],
+		"cover": {"url": "https://example.com/cover.jpg", "thumb_url": "https://example.com/thumb.jpg"},
+		"release_date": "2024-01-15",
+		"directors": [{"id": 1, "name": "Dir"}],
+		"genres": [{"id": 2, "name": "G1"}, {"id": 3, "name": "G2"}],
+		"makers": [{"id": 4, "name": "M1"}],
+		"labels": [{"id": 5, "name": "L1"}],
+		"runtime_minutes": 120,
+		"review": {"average": 4.5, "count": 10},
+		"sample_images": ["https://example.com/s1.jpg"]
 	}`
 	var payload moviePayload
 	if err := json.Unmarshal([]byte(data), &payload); err != nil {
 		t.Fatalf("failed to parse JSON: %v", err)
 	}
-	if payload.NormalizedID != "ABC-123" {
-		t.Errorf("expected ABC-123, got %s", payload.NormalizedID)
+	if payload.BaseCode != "ABC-123" {
+		t.Errorf("expected ABC-123, got %s", payload.BaseCode)
 	}
-	if payload.Volume != 7200 {
-		t.Errorf("expected 7200, got %d", payload.Volume)
+	if payload.RuntimeMinutes != 120 {
+		t.Errorf("expected 120, got %d", payload.RuntimeMinutes)
 	}
 }
 
-func TestPayloadToResultFinal_SubtitleAsContentID(t *testing.T) {
+func TestPayloadToResultFinal_ProductAsContentID(t *testing.T) {
 	payload := &moviePayload{
-		NormalizedID: "ABC-123",
-		Subtitle:     "DEF-456",
-		Title:        "Test",
+		Code:     "ABC-123",
+		BaseCode: "ABC-123",
+		Title:    "Test",
+		Products: []productPayload{
+			{ContentID: "abc123", Preferred: false},
+			{ContentID: "abc00123", Preferred: true},
+		},
 	}
-	result := payloadToResult(payload, "https://www.libredmm.com/movies/abc-123.json", "ABC-123", &http.Client{})
-	if result.ContentID != "DEF-456" {
-		t.Errorf("expected ContentID DEF-456 (from subtitle), got %s", result.ContentID)
+	result := payloadToResult(payload, "https://www.libredmm.com/api/v1/movies/ABC-123", "ABC-123", &http.Client{})
+	if result.ContentID != "abc00123" {
+		t.Errorf("expected ContentID abc00123 (from preferred product), got %s", result.ContentID)
 	}
 }

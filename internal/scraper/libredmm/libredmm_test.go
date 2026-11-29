@@ -172,21 +172,28 @@ func TestNormalizeMovieURL(t *testing.T) {
 			name:  "movie URL with JSON suffix",
 			input: "https://www.libredmm.com/movies/IPX-535.json",
 			base:  "https://www.libredmm.com",
-			want:  "https://www.libredmm.com/movies/IPX-535.json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			ok:    true,
 		},
 		{
 			name:  "movie URL without JSON suffix",
 			input: "https://www.libredmm.com/movies/IPX-535",
 			base:  "https://www.libredmm.com",
-			want:  "https://www.libredmm.com/movies/IPX-535.json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX-535",
+			ok:    true,
+		},
+		{
+			name:  "api v1 movie URL",
+			input: "https://www.libredmm.com/api/v1/movies/IPX-535",
+			base:  "https://www.libredmm.com",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			ok:    true,
 		},
 		{
 			name:  "search URL with query",
 			input: "https://www.libredmm.com/search?q=IPX535",
 			base:  "https://www.libredmm.com",
-			want:  "https://www.libredmm.com/search?q=IPX535&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX535",
 			ok:    true,
 		},
 		{
@@ -221,7 +228,7 @@ func TestNormalizeMovieURL(t *testing.T) {
 			name:  "URL with special characters in path",
 			input: "https://www.libredmm.com/movies/IPX%20535",
 			base:  "https://www.libredmm.com",
-			want:  "https://www.libredmm.com/movies/IPX%20535.json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX%20535",
 			ok:    true,
 		},
 	}
@@ -247,25 +254,25 @@ func TestBuildSearchURL(t *testing.T) {
 			name:  "standard query",
 			base:  "https://www.libredmm.com",
 			query: "IPX535",
-			want:  "https://www.libredmm.com/search?q=IPX535&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX535",
 		},
 		{
 			name:  "query with spaces",
 			base:  "https://www.libredmm.com",
 			query: "IPX 535",
-			want:  "https://www.libredmm.com/search?q=IPX+535&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX%20535",
 		},
 		{
 			name:  "base with trailing slash",
 			base:  "https://www.libredmm.com/",
 			query: "IPX535",
-			want:  "https://www.libredmm.com/search?q=IPX535&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX535",
 		},
 		{
 			name:  "empty query",
 			base:  "https://www.libredmm.com",
 			query: "",
-			want:  "https://www.libredmm.com/search?q=&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/",
 		},
 	}
 
@@ -454,42 +461,42 @@ func TestDedupeStrings(t *testing.T) {
 }
 
 // TestFirstNonEmpty tests first non-empty string
-func TestFirstNonEmpty(t *testing.T) {
+func TestFirstNamedEntity(t *testing.T) {
 	tests := []struct {
 		name  string
-		input []string
+		input []namedEntity
 		want  string
 	}{
 		{
 			name:  "first non-empty",
-			input: []string{"", "", "hello", ""},
+			input: []namedEntity{{Name: ""}, {Name: ""}, {Name: "hello"}, {Name: ""}},
 			want:  "hello",
 		},
 		{
 			name:  "all empty",
-			input: []string{"", "", ""},
+			input: []namedEntity{{Name: ""}, {Name: ""}, {Name: ""}},
 			want:  "",
 		},
 		{
 			name:  "empty input",
-			input: []string{},
+			input: []namedEntity{},
 			want:  "",
 		},
 		{
 			name:  "first is non-empty",
-			input: []string{"first", "second", "third"},
+			input: []namedEntity{{Name: "first"}, {Name: "second"}, {Name: "third"}},
 			want:  "first",
 		},
 		{
 			name:  "whitespace filtered",
-			input: []string{"", "  ", "valid"},
+			input: []namedEntity{{Name: ""}, {Name: "  "}, {Name: "valid"}},
 			want:  "valid",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := firstNonEmpty(tt.input)
+			result := firstNamedEntity(tt.input)
 			assert.Equal(t, tt.want, result)
 		})
 	}
@@ -691,23 +698,25 @@ func TestPayloadToResult(t *testing.T) {
 		{
 			name: "full payload",
 			payload: &moviePayload{
-				NormalizedID:      "IPX-535",
-				Subtitle:          "ipx535",
-				Title:             "Test Movie",
-				Description:       "Test description",
-				Date:              "2024-01-15T00:00:00Z",
-				Directors:         []string{"Director A"},
-				Makers:            []string{"Maker A"},
-				Labels:            []string{"Label A"},
-				Genres:            []string{"Genre A"},
-				Actresses:         []actressPayload{{Name: "Actress A", ImageURL: "https://example.com/a.jpg"}},
-				CoverImageURL:     "https://example.com/cover.jpg",
-				ThumbnailImageURL: "https://example.com/thumb.jpg",
-				SampleImageURLs:   []string{"https://example.com/s1.jpg"},
-				Review:            8.5,
-				URL:               "https://www.libredmm.com/movies/IPX-535",
+				Code:        "IPX-535",
+				BaseCode:    "IPX-535",
+				Title:       "Test Movie",
+				Description: "Test description",
+				ReleaseDate: "2024-01-15",
+				Directors:   []namedEntity{{ID: 1, Name: "Director A"}},
+				Makers:      []namedEntity{{ID: 2, Name: "Maker A"}},
+				Labels:      []namedEntity{{ID: 3, Name: "Label A"}},
+				Genres:      []namedEntity{{ID: 4, Name: "Genre A"}},
+				Actresses:   []actressPayload{{ID: 10, Name: "Actress A", ImageURL: "https://example.com/a.jpg"}},
+				Cover: &coverPayload{
+					URL:      "https://example.com/cover.jpg",
+					ThumbURL: "https://example.com/thumb.jpg",
+				},
+				SampleImages: []string{"https://example.com/s1.jpg"},
+				Review:       &reviewPayload{Average: 4.5, Count: 10},
+				Products:     []productPayload{{ContentID: "ipx00535", Preferred: true}},
 			},
-			sourceURL:  "https://www.libredmm.com/movies/IPX-535.json",
+			sourceURL:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			fallbackID: "IPX535",
 			wantErr:    false,
 		},
@@ -728,24 +737,24 @@ func TestPayloadToResult(t *testing.T) {
 		{
 			name: "review zero not set",
 			payload: &moviePayload{
-				NormalizedID: "IPX-535",
-				Subtitle:     "ipx535",
-				Title:        "Test",
-				Review:       0,
+				Code:     "IPX-535",
+				BaseCode: "IPX-535",
+				Title:    "Test",
+				Review:   &reviewPayload{Average: 0, Count: 0},
 			},
-			sourceURL:  "https://www.libredmm.com/movies/IPX-535.json",
+			sourceURL:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			fallbackID: "IPX535",
 			wantErr:    false,
 		},
 		{
-			name: "volume zero runtime not set",
+			name: "runtime zero not set",
 			payload: &moviePayload{
-				NormalizedID: "IPX-535",
-				Subtitle:     "ipx535",
-				Title:        "Test",
-				Volume:       0,
+				Code:           "IPX-535",
+				BaseCode:       "IPX-535",
+				Title:          "Test",
+				RuntimeMinutes: 0,
 			},
-			sourceURL:  "https://www.libredmm.com/movies/IPX-535.json",
+			sourceURL:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			fallbackID: "IPX535",
 			wantErr:    false,
 		},
@@ -762,8 +771,8 @@ func TestPayloadToResult(t *testing.T) {
 				assert.Equal(t, "libredmm", result.Source)
 
 				if tt.payload != nil {
-					if tt.payload.NormalizedID != "" {
-						assert.Equal(t, tt.payload.NormalizedID, result.ID)
+					if tt.payload.BaseCode != "" {
+						assert.Equal(t, tt.payload.BaseCode, result.ID)
 					}
 					if tt.payload.Title != "" {
 						assert.Equal(t, tt.payload.Title, result.Title)
@@ -788,13 +797,13 @@ func TestResolveSearchQuery(t *testing.T) {
 		{
 			name:  "libredmm movie URL",
 			input: "https://www.libredmm.com/movies/IPX-535",
-			want:  "https://www.libredmm.com/movies/IPX-535.json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX-535",
 			ok:    true,
 		},
 		{
 			name:  "libredmm search URL",
 			input: "https://www.libredmm.com/search?q=IPX535",
-			want:  "https://www.libredmm.com/search?q=IPX535&format=json",
+			want:  "https://www.libredmm.com/api/v1/movies/IPX535",
 			ok:    true,
 		},
 		{
@@ -880,12 +889,7 @@ func TestGetURLErrorPaths(t *testing.T) {
 func TestSearchProcessingTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/search":
-			// The Search function builds search URL with the ID passed in
-			assert.Equal(t, "ZZZ-99999", r.URL.Query().Get("q"))
-			assert.Equal(t, "json", r.URL.Query().Get("format"))
-			http.Redirect(w, r, "/movies/ZZZ-99999.json", http.StatusFound)
-		case "/movies/ZZZ-99999.json":
+		case "/api/v1/movies/ZZZ-99999":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = fmt.Fprint(w, `{"err":"still processing"}`)
@@ -911,11 +915,14 @@ func TestSearchProcessingTimeout(t *testing.T) {
 func TestPayloadToResult_CoverURLFallback(t *testing.T) {
 	coverURL := "https://pics.dmm.co.jp/digital/video/118abp880/118abp880pl.jpg"
 	payload := &moviePayload{
-		CoverImageURL:     coverURL,
-		ThumbnailImageURL: "https://pics.dmm.co.jp/digital/video/118abp880/118abp880ps.jpg",
-		NormalizedID:      "ABP-880",
-		Subtitle:          "118abp880",
-		Title:             "Movie Title",
+		Cover: &coverPayload{
+			URL:      coverURL,
+			ThumbURL: "https://pics.dmm.co.jp/digital/video/118abp880/118abp880ps.jpg",
+		},
+		Code:     "ABP-880",
+		BaseCode: "ABP-880",
+		Products: []productPayload{{ContentID: "118abp880", Preferred: true}},
+		Title:    "Movie Title",
 	}
 
 	// Force the exact poster probe to fail before any DNS or socket calls.
@@ -929,7 +936,7 @@ func TestPayloadToResult_CoverURLFallback(t *testing.T) {
 		}),
 	}
 
-	result := payloadToResult(payload, "https://www.libredmm.com/movies/ABP-880.json", "ABP-880", client)
+	result := payloadToResult(payload, "https://www.libredmm.com/api/v1/movies/ABP-880", "ABP-880", client)
 	require.NotNil(t, result)
 	expectedCoverURL := "https://awsimgsrc.dmm.com/dig/digital/video/118abp880/118abp880pl.jpg"
 	assert.Equal(t, expectedCoverURL, result.CoverURL)

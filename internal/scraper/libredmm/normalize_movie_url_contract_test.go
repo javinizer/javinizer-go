@@ -13,9 +13,10 @@ func TestNormalizeMovieURLRetainsParsedSyntaxAndCanonicalOutput(t *testing.T) {
 		name, raw, want string
 		http            bool
 	}{
-		{"trimmed input, port and query encoding", "  HTTPS://LIBREDMM.COM:9443/search?q=ABC%2B001  ", "https://fixtures.invalid/catalog/search?q=ABC%2B001&format=json", true},
-		{"canonical movie suffix", "https://libredmm.com/Movies/ABC%20%E5%BD%B1.json", "https://fixtures.invalid/catalog/movies/ABC%20%E5%BD%B1.json", true},
-		{"content ID alias", "http://www.libredmm.com/CID/abc001", "https://fixtures.invalid/catalog/movies/abc001.json", true},
+		{"trimmed input, port and query encoding", "  HTTPS://LIBREDMM.COM:9443/search?q=ABC%2B001  ", "https://fixtures.invalid/catalog/api/v1/movies/ABC+001", true},
+		{"canonical movie suffix", "https://libredmm.com/Movies/ABC%20%E5%BD%B1.json", "https://fixtures.invalid/catalog/api/v1/movies/ABC%20%E5%BD%B1", true},
+		{"content ID alias", "http://www.libredmm.com/CID/abc001", "https://fixtures.invalid/catalog/api/v1/movies/abc001", true},
+		{"api v1 path", "https://www.libredmm.com/api/v1/movies/IPX-535", "https://fixtures.invalid/catalog/api/v1/movies/IPX-535", true},
 		{"unexpected origin stays unrecognized", "https://fixtures.invalid/movies/abc001", "", true},
 		{"missing parsed host", "https:///movies/abc001", "", false},
 		{"unsupported scheme", "ftp://fixtures.invalid/movies/abc001", "", false},

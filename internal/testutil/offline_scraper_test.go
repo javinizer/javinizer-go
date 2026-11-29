@@ -35,23 +35,24 @@ func TestConfigureLocalScraper(t *testing.T) {
 			}
 
 			baseURL := cfg.Scrapers.Override("libredmm").BaseURL
-			resp, err := http.Get(baseURL + "/search?format=json&q=TEST-001")
+			resp, err := http.Get(baseURL + "/api/v1/movies/TEST-001")
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			require.Equal(t, http.StatusOK, resp.StatusCode)
-			var metadata map[string]any
-			require.NoError(t, json.NewDecoder(resp.Body).Decode(&metadata))
-			assert.Equal(t, "TEST-001", metadata["normalized_id"])
+			var envelope map[string]any
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+			metadata, ok := envelope["movie"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "TEST-001", metadata["base_code"])
 			assert.Equal(t, "Synthetic fixture TEST-001", metadata["title"])
-			assert.NotContains(t, metadata, "cover_image_url")
-			assert.NotContains(t, metadata, "thumbnail_image_url")
+			assert.NotContains(t, metadata, "cover")
 			assert.Equal(t, []string{"TEST-001"}, fixture.SearchIDs())
 			if !withMedia {
-				assert.NotContains(t, metadata, "sample_image_urls")
+				assert.NotContains(t, metadata, "sample_images")
 				assert.Zero(t, fixture.ImageRequests())
 				return
 			}
-			assert.Equal(t, []any{baseURL + "/synthetic.jpg"}, metadata["sample_image_urls"])
+			assert.Equal(t, []any{baseURL + "/synthetic.jpg"}, metadata["sample_images"])
 			head, err := http.Head(baseURL + "/synthetic.jpg")
 			require.NoError(t, err)
 			require.NoError(t, head.Body.Close())

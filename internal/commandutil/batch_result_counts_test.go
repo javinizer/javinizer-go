@@ -30,18 +30,18 @@ func TestRunBatchCommandCountsFileResultsNotMovieIDs(t *testing.T) {
 	// Keep the fixture defaults, but serve a mixed result from a local endpoint.
 	var misses atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/search" && r.URL.Query().Get("q") == "MISS-701" {
+		if r.URL.Path == "/api/v1/movies/MISS-701" {
 			misses.Add(1)
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/search" || r.URL.Query().Get("q") != "GOOD-700" {
+		if r.URL.Path != "/api/v1/movies/GOOD-700" {
 			t.Errorf("unexpected fixture request: %s", r.URL)
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"normalized_id":"GOOD-700","title":"Synthetic fixture"}`)
+		_, _ = fmt.Fprint(w, `{"movie":{"code":"GOOD-700","base_code":"GOOD-700","title":"Synthetic fixture"}}`)
 	}))
 	t.Cleanup(server.Close)
 	cfg.Scrapers.Override("libredmm").BaseURL = server.URL

@@ -46,21 +46,23 @@ func TestScrapeURL_Disabled(t *testing.T) {
 
 func TestSearch_MissTest_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		payload := moviePayload{
-			NormalizedID:  "IPX-535",
-			Subtitle:      "ipx00535",
-			Title:         "Test Movie",
-			Description:   "A test movie description",
-			Date:          "2024-01-15",
-			Volume:        7200,
-			Directors:     []string{"Director A"},
-			Makers:        []string{"Maker A"},
-			Labels:        []string{"Label A"},
-			Genres:        []string{"Genre A"},
-			Actresses:     []actressPayload{{Name: "Actress A", ImageURL: ""}},
-			CoverImageURL: "https://example.com/cover.jpg",
-			Review:        8.5,
-			URL:           "https://www.libredmm.com/movies/IPX-535",
+		payload := apiResponse{
+			Movie: &moviePayload{
+				Code:           "IPX-535",
+				BaseCode:       "IPX-535",
+				Title:          "Test Movie",
+				Description:    "A test movie description",
+				ReleaseDate:    "2024-01-15",
+				RuntimeMinutes: 120,
+				Directors:      []namedEntity{{ID: 1, Name: "Director A"}},
+				Makers:         []namedEntity{{ID: 2, Name: "Maker A"}},
+				Labels:         []namedEntity{{ID: 3, Name: "Label A"}},
+				Genres:         []namedEntity{{ID: 4, Name: "Genre A"}},
+				Actresses:      []actressPayload{{Name: "Actress A", ImageURL: ""}},
+				Cover:          &coverPayload{URL: "https://example.com/cover.jpg"},
+				Review:         &reviewPayload{Average: 4.5, Count: 10},
+				Products:       []productPayload{{ContentID: "ipx00535", Preferred: true}},
+			},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
@@ -73,8 +75,9 @@ func TestSearch_MissTest_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "libredmm", result.Source)
 	assert.Equal(t, "IPX-535", result.ID)
+	assert.Equal(t, "ipx00535", result.ContentID)
 	assert.Equal(t, "Test Movie", result.Title)
-	assert.Equal(t, 120, result.Runtime) // 7200/60
+	assert.Equal(t, 120, result.Runtime)
 }
 
 func TestSearch_MissTest_NotFound(t *testing.T) {
@@ -195,10 +198,13 @@ func TestSearch_MissTest_ProcessingThenSuccess(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"err":"processing"}`)
 			return
 		}
-		payload := moviePayload{
-			NormalizedID: "IPX-535",
-			Subtitle:     "ipx00535",
-			Title:        "Test Movie",
+		payload := apiResponse{
+			Movie: &moviePayload{
+				Code:     "IPX-535",
+				BaseCode: "IPX-535",
+				Products: []productPayload{{ContentID: "ipx00535", Preferred: true}},
+				Title:    "Test Movie",
+			},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
@@ -224,11 +230,11 @@ func TestSearch_MissTest_ProcessingEmptyMessage(t *testing.T) {
 		callCount++
 		if callCount <= 2 {
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = fmt.Fprint(w, `{}`)
+			_, _ = fmt.Fprint(w, `null`)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprint(w, `{"normalized_id":"IPX-535","title":"Test"}`)
+		_, _ = fmt.Fprint(w, `{"movie":{"code":"IPX-535","base_code":"IPX-535","title":"Test"}}`)
 	}))
 	defer server.Close()
 
@@ -276,24 +282,24 @@ func TestSearch_MissTest_FullPayload(t *testing.T) {
 			_, _ = w.Write(poster)
 			return
 		}
-		assert.Equal(t, "/search", r.URL.Path)
-		assert.Equal(t, "IPX-535", r.URL.Query().Get("q"))
-		assert.Equal(t, "json", r.URL.Query().Get("format"))
-		payload := moviePayload{
-			NormalizedID:  "IPX-535",
-			Subtitle:      "ipx00535",
-			Title:         "Great Movie",
-			Description:   "A great movie",
-			Date:          "2024-01-15",
-			Volume:        7200,
-			Directors:     []string{"Dir A"},
-			Makers:        []string{"Maker A"},
-			Labels:        []string{"Label A"},
-			Genres:        []string{"Genre A", "Genre B"},
-			Actresses:     []actressPayload{{Name: "花子", ImageURL: ""}},
-			CoverImageURL: "https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535pl.jpg",
-			Review:        7.5,
-			URL:           "https://www.libredmm.com/movies/IPX-535",
+		assert.Equal(t, "/api/v1/movies/IPX-535", r.URL.Path)
+		payload := apiResponse{
+			Movie: &moviePayload{
+				Code:           "IPX-535",
+				BaseCode:       "IPX-535",
+				Title:          "Great Movie",
+				Description:    "A great movie",
+				ReleaseDate:    "2024-01-15",
+				RuntimeMinutes: 120,
+				Directors:      []namedEntity{{ID: 1, Name: "Dir A"}},
+				Makers:         []namedEntity{{ID: 2, Name: "Maker A"}},
+				Labels:         []namedEntity{{ID: 3, Name: "Label A"}},
+				Genres:         []namedEntity{{ID: 4, Name: "Genre A"}, {ID: 5, Name: "Genre B"}},
+				Actresses:      []actressPayload{{ID: 100, Name: "花子", ImageURL: ""}},
+				Cover:          &coverPayload{URL: "https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535pl.jpg"},
+				Review:         &reviewPayload{Average: 4.5, Count: 30},
+				Products:       []productPayload{{ContentID: "ipx00535", Preferred: true}},
+			},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
@@ -316,7 +322,8 @@ func TestSearch_MissTest_FullPayload(t *testing.T) {
 	assert.Len(t, result.Actresses, 1)
 	assert.Equal(t, "花子", result.Actresses[0].JapaneseName)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 7.5, result.Rating.Score)
+	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 30, result.Rating.Votes)
 	assert.Equal(t, "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg", result.CoverURL)
 	assert.Equal(t, posterURL, result.PosterURL)
 	assert.False(t, result.ShouldCropPoster)

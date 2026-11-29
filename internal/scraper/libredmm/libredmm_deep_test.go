@@ -25,25 +25,28 @@ func TestPayloadToResult_NilPayload(t *testing.T) {
 func TestPayloadToResult_FullPayload(t *testing.T) {
 	client := &http.Client{}
 	payload := &moviePayload{
-		Title:             "Test Movie",
-		NormalizedID:      "IPX-535",
-		Date:              "2023-01-15T00:00:00Z",
-		Volume:            7200,
-		Directors:         []string{"Director A"},
-		Makers:            []string{"Maker A"},
-		Labels:            []string{"Label A"},
-		Genres:            []string{"Drama", "Romance"},
-		Description:       "A test description",
-		CoverImageURL:     "https://pics.dmm.co.jp/cover.jpg",
-		ThumbnailImageURL: "https://pics.dmm.co.jp/thumb.jpg",
-		Review:            4.5,
-		Actresses: []actressPayload{
-			{Name: "波多野結衣", ImageURL: "https://example.com/actress1.jpg"},
-			{Name: "Jane Smith", ImageURL: "https://example.com/actress2.jpg"},
+		Title:          "Test Movie",
+		Code:           "IPX-535",
+		BaseCode:       "IPX-535",
+		ReleaseDate:    "2023-01-15",
+		RuntimeMinutes: 120,
+		Directors:      []namedEntity{{ID: 1, Name: "Director A"}},
+		Makers:         []namedEntity{{ID: 2, Name: "Maker A"}},
+		Labels:         []namedEntity{{ID: 3, Name: "Label A"}},
+		Genres:         []namedEntity{{ID: 4, Name: "Drama"}, {ID: 5, Name: "Romance"}},
+		Description:    "A test description",
+		Cover: &coverPayload{
+			URL:      "https://pics.dmm.co.jp/cover.jpg",
+			ThumbURL: "https://pics.dmm.co.jp/thumb.jpg",
 		},
-		SampleImageURLs: []string{"https://pics.dmm.co.jp/sample1.jpg", "https://pics.dmm.co.jp/sample2.jpg"},
+		Review: &reviewPayload{Average: 4.5, Count: 25},
+		Actresses: []actressPayload{
+			{ID: 101, Name: "波多野結衣", ImageURL: "https://example.com/actress1.jpg"},
+			{ID: 102, Name: "Jane Smith", ImageURL: "https://example.com/actress2.jpg"},
+		},
+		SampleImages: []string{"https://pics.dmm.co.jp/sample1.jpg", "https://pics.dmm.co.jp/sample2.jpg"},
 	}
-	result := PayloadToResult(payload, "https://www.libredmm.com/movies/ipx535/", "IPX-535", client)
+	result := PayloadToResult(payload, "https://www.libredmm.com/api/v1/movies/IPX-535", "IPX-535", client)
 	assert.Equal(t, "Test Movie", result.Title)
 	assert.Equal(t, "IPX-535", result.ID)
 	assert.Equal(t, 120, result.Runtime)
@@ -55,44 +58,44 @@ func TestPayloadToResult_FullPayload(t *testing.T) {
 	assert.NotNil(t, result.ReleaseDate)
 	assert.NotNil(t, result.Rating)
 	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 25, result.Rating.Votes)
 	assert.Len(t, result.Actresses, 2)
 }
 
-func TestPayloadToResult_VolumeZero(t *testing.T) {
+func TestPayloadToResult_RuntimeZero(t *testing.T) {
 	client := &http.Client{}
-	payload := &moviePayload{NormalizedID: "TEST-001", Volume: 0}
-	result := PayloadToResult(payload, "https://www.libredmm.com/movies/test/", "TEST-001", client)
+	payload := &moviePayload{BaseCode: "TEST-001", RuntimeMinutes: 0}
+	result := PayloadToResult(payload, "https://www.libredmm.com/api/v1/movies/TEST-001", "TEST-001", client)
 	assert.Equal(t, 0, result.Runtime)
 }
 
 func TestMoviePayloadJSONParsing(t *testing.T) {
 	jsonData := `{
-		"err": "",
-		"actresses": [{"name": "Actress1", "image_url": "https://example.com/a.jpg"}],
-		"cover_image_url": "https://pics.dmm.co.jp/cover.jpg",
-		"date": "2023-06-15",
+		"code": "IPX-535",
+		"base_code": "IPX-535",
+		"actresses": [{"id": 1001, "name": "Actress1", "image_url": "https://example.com/a.jpg"}],
+		"cover": {"url": "https://pics.dmm.co.jp/cover.jpg", "thumb_url": "https://pics.dmm.co.jp/thumb.jpg"},
+		"release_date": "2023-06-15",
 		"description": "Test description",
-		"directors": ["Director1"],
-		"genres": ["Drama"],
-		"labels": ["Label1"],
-		"makers": ["Maker1"],
-		"normalized_id": "IPX-535",
-		"review": 4.2,
-		"subtitle": "",
-		"thumbnail_image_url": "https://pics.dmm.co.jp/thumb.jpg",
+		"directors": [{"id": 1, "name": "Director1"}],
+		"genres": [{"id": 2, "name": "Drama"}],
+		"labels": [{"id": 3, "name": "Label1"}],
+		"makers": [{"id": 4, "name": "Maker1"}],
+		"review": {"average": 4.2, "count": 15},
 		"title": "Test Movie Title",
-		"url": "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=ipx00535/",
-		"volume": 5400,
-		"sample_image_urls": ["https://pics.dmm.co.jp/sample1.jpg"]
+		"runtime_minutes": 90,
+		"sample_images": ["https://pics.dmm.co.jp/sample1.jpg"]
 	}`
 
 	var payload moviePayload
 	err := json.Unmarshal([]byte(jsonData), &payload)
 	require.NoError(t, err)
-	assert.Equal(t, "IPX-535", payload.NormalizedID)
+	assert.Equal(t, "IPX-535", payload.BaseCode)
 	assert.Equal(t, "Test Movie Title", payload.Title)
-	assert.Equal(t, 5400, payload.Volume)
-	assert.Equal(t, 4.2, payload.Review)
+	assert.Equal(t, 90, payload.RuntimeMinutes)
+	require.NotNil(t, payload.Review)
+	assert.Equal(t, 4.2, payload.Review.Average)
+	assert.Equal(t, 15, payload.Review.Count)
 	assert.Len(t, payload.Actresses, 1)
 	assert.Equal(t, "Actress1", payload.Actresses[0].Name)
 }

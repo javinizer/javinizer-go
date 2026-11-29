@@ -73,17 +73,18 @@ func TestScrapeURLCancellationDuringPendingPoll(t *testing.T) {
 	require.Nil(t, got.result)
 	require.Equal(t, context.Canceled, got.err, "poll cancellation is returned directly, not wrapped as a fetch error")
 	require.Equal(t, 1, calls)
-	require.Equal(t, "/movies/abc00123.json", requestedPath)
+	require.Equal(t, "/api/v1/movies/abc00123", requestedPath)
 }
 
 func TestPollingLimiterCancellationPreventsRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
-	payload, final, status, err := s.fetchMovieJSONCtx(ctx, "https://www.libredmm.com/movies/abc00123.json")
+	payload, final, status, retryAfter, err := s.fetchMovieJSONCtx(ctx, "https://www.libredmm.com/api/v1/movies/abc00123")
 	require.Nil(t, payload)
 	require.Empty(t, final)
 	require.Zero(t, status)
+	require.Zero(t, retryAfter)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
