@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.6.7] - 2026-11-29
+
+### Added
+
+- Filter browse entries by file or folder type (#679).
+- Add transactional actress credit CLI (#596).
+- Add reversible actress candidate dismissal (#585).
+
+### Fixed
+
+- Migrate the LibreDMM scraper to its v1 JSON API (`GET /api/v1/movies/<ID>`), supporting nested movie metadata, `works` disambiguation, `Retry-After` polling, RFC 7807 error responses, and HTML shell rejection (#733).
+- Reuse duplicate new genres during movie saves so colliding genre replacements no longer fail SQLite unique constraints (#693).
+- Stop Undo empty-directory cleanup before probing Windows drive roots and recognize already reverted movie operations (#696, #728).
+- Pin patched WebSocket dependencies (`github.com/gobwas/ws` v1.5.0 and `github.com/gorilla/websocket`) (#724).
+- Reject blank cached DMM content IDs (#691).
+- Classify JavDB country restriction pages as blocked (#678).
+- Reject canceled incomplete Google translation batches (#640).
+- Pin poster manager caches to reload epochs and serialize factory builds with reload publication (#637, #638).
+- Preserve Unicode fallback titles and distinct actress name tuples containing delimiters in NFO handling (#563, #593).
+- Keep the staging proof when a rename changes identity and index file results after stable identity normalization (#567, #583).
+- Suspend destination review during organizing (#584).
+- Release owned busy markers under Windows sharing denial (#573).
+- Show identity details for visually identical actress conflicts (#572).
+
+### Changed
+
+- Consolidate shared error handling, config write protocols, URL parsing, scraper/workflow helpers, and baseline migration SQL embedding across CLI, API, scraper, database, and worker packages (#569, #589, #628, #663, #665, #692, #694, #695, #697–#706, #708–#723, #725, #726).
+- Remove unreachable fallback branches and simplify proven internal contracts across scraper, NFO, translation, database, and worker paths (#565, #566, #580, #629–#632, #634, #641–#656, #684, #686, #688).
+- Expand deterministic offline, cancellation, race, and native Windows/Linux contract coverage across API, CLI, database, filesystem, scraper, translation, update, and worker suites (#558–#564, #568, #570, #571, #574–#579, #581, #588, #590, #592, #595, #597–#627, #633, #635, #636, #639, #659–#662, #666–#677, #680–#683, #685, #689, #690, #707, #727, #730).
+- Pin Playwright CI jobs to Ubuntu 24.04 and accept an advanced base in console provenance checks (#587, #591).
+
 ## [v1.6.6] - 2026-10-31
 
 ### Added
