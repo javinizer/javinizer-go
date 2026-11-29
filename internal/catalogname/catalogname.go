@@ -41,6 +41,8 @@ type Snapshot struct {
 	invalidAliases map[string]bool
 }
 
+var sqlOpen = sql.Open
+
 // Load reads an existing ordinary SQLite file in one consistent transaction.
 // It never initializes a database, migrates schema, repairs indexes, or mutates
 // catalog state. WAL is intentionally honored (immutable mode is not used).
@@ -68,7 +70,7 @@ func Load(ctx context.Context, path string) (*Snapshot, error) {
 	u := url.URL{Scheme: "file", Path: uriPath}
 	q := url.Values{"mode": {"ro"}, "_query_only": {"1"}}
 	u.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite3", u.String())
+	db, err := sqlOpen("sqlite3", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open catalog: %w", err)
 	}

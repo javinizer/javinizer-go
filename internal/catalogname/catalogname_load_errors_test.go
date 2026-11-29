@@ -2,6 +2,8 @@ package catalogname
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -61,4 +63,19 @@ func TestLoadRejectsNULPath(t *testing.T) {
 	snapshot, err := Load(context.Background(), "catalog\x00.db")
 	require.Nil(t, snapshot)
 	require.ErrorContains(t, err, "ordinary existing SQLite file")
+}
+
+func TestLoadSQLOpenError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	fixture(t, path)
+
+	origOpen := sqlOpen
+	t.Cleanup(func() { sqlOpen = origOpen })
+	sqlOpen = func(string, string) (*sql.DB, error) {
+		return nil, errors.New("synthetic open error")
+	}
+
+	snapshot, err := Load(context.Background(), path)
+	require.Nil(t, snapshot)
+	require.ErrorContains(t, err, "open catalog:")
 }

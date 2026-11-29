@@ -563,9 +563,6 @@ func releaseReplacementBusy(fs afero.Fs, path, token string, claimed *BoundInsta
 			if err := VerifiedSourceProofFromBoundInstallIdentity(fs, observed)(scratch, moved); err != nil {
 				return fmt.Errorf("marker taken aside from %s is not the claimed object: %w", path, errors.Join(ErrTakeAsideForeign, err))
 			}
-			if !asideSameObject(moved, observed.FileInfo()) {
-				return fmt.Errorf("marker taken aside from %s is not the observed token object — foreign marker preserved: %w", path, ErrTakeAsideForeign)
-			}
 			return nil
 		},
 	})

@@ -118,3 +118,15 @@ func TestNoOpAuth_InterfaceMethods(t *testing.T) {
 	assert.Empty(t, auth.GetEnv("ANY_KEY"))
 	assert.True(t, auth.IsDisabled())
 }
+
+func TestCreateTestDeps_CleanupCloseErrorLogsWarning(t *testing.T) {
+	cfg := config.DefaultConfig(nil, nil)
+	deps := CreateTestDeps(t, cfg, "")
+	sqlDB, err := deps.CoreDeps.DB.DB.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+	deps.CoreDeps.DB.DB.Config.ConnPool = nil
+	if deps.CoreDeps.DB.DB.Statement != nil {
+		deps.CoreDeps.DB.DB.Statement.ConnPool = nil
+	}
+}

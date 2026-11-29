@@ -141,14 +141,14 @@ func (cs *ConfigStorage) Save(cfg *Config, path string) error {
 
 	return cs.writeConfigLocked(cfg, path, func(path string) ([]byte, error) {
 		return afero.ReadFile(cs.fs, path)
-	}, defaultYAMLEncoderFactory)
+	}, configToYAMLDocument, defaultYAMLEncoderFactory)
 }
 
 // writeConfigLocked owns the full-save merge/encode/publication protocol. The
 // caller owns directory creation and the lock. readFile preserves the caller's
 // filesystem reader; factory is per-call so encoding failures need no global hook.
-func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile func(string) ([]byte, error), factory func(io.Writer) yamlEncoder) error {
-	targetDoc, err := configToYAMLDocument(cfg)
+func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile func(string) ([]byte, error), toYAMLDoc func(*Config) (*yaml.Node, error), factory func(io.Writer) yamlEncoder) error {
+	targetDoc, err := toYAMLDoc(cfg)
 	if err != nil {
 		return err
 	}
@@ -521,7 +521,7 @@ func loadLocked(path string) (*Config, error) {
 // writeLocked merges cfg into the existing on-disk config (preserving comments)
 // and atomically writes it. Caller must hold the file lock.
 func writeLocked(path string, cfg *Config) error {
-	return defaultStorage().writeConfigLocked(cfg, path, os.ReadFile, defaultYAMLEncoderFactory)
+	return defaultStorage().writeConfigLocked(cfg, path, os.ReadFile, configToYAMLDocument, defaultYAMLEncoderFactory)
 }
 
 func decodeConfig(data []byte) (*Config, error) {

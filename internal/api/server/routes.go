@@ -44,10 +44,12 @@ type webUIAssets struct {
 	uiAvailable bool
 }
 
+var webUIDistFS = webui.DistFS
+
 func loadWebUIAssets() webUIAssets {
 	assets := webUIAssets{}
 
-	distFS, distErr := webui.DistFS()
+	distFS, distErr := webUIDistFS()
 	if distErr != nil {
 		logging.Warnf("Web UI assets unavailable: %v", distErr)
 		return assets

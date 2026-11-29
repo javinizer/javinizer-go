@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/proxy"
 )
 
 func networkOptions() Options {
@@ -266,5 +268,39 @@ func TestSOCKSFailureNeverFallsBackAndRedacts(t *testing.T) {
 		if strings.Contains(fmt.Sprint(err), secret) {
 			t.Errorf("error exposes %q: %v", secret, err)
 		}
+	}
+}
+
+type nonContextDialer struct{}
+
+func (nonContextDialer) Dial(string, string) (net.Conn, error) {
+	return nil, errors.New("unexpected dial")
+}
+
+func TestSOCKS5DialerErrorsFailClosed(t *testing.T) {
+	orig := socks5Dialer
+	t.Cleanup(func() { socks5Dialer = orig })
+
+	for _, tc := range []struct {
+		name   string
+		dialer proxy.Dialer
+		err    error
+	}{
+		{"constructor error", nil, errors.New("synthetic socks5 failure")},
+		{"non-context dialer", nonContextDialer{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socks5Dialer = func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
+				return tc.dialer, tc.err
+			}
+			options := networkOptions()
+			options.Route = SOCKS5
+			options.ProxyURL = "socks5://proxy.test:1080"
+			c := networkClient(t, options)
+			result, err := c.Fetch(t.Context(), "http://localhost/")
+			if !errors.Is(err, ErrConnect) || result.Bytes != nil {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+		})
 	}
 }

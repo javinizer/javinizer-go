@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -374,4 +376,16 @@ func TestRegisterStaticWebRoutes_JavinizerPNG(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code, "GET /javinizer.png should serve the file")
 	assert.NotEmpty(t, w.Body.Bytes(), "response body should contain the PNG data")
+}
+
+func TestLoadWebUIAssets_DistFSError(t *testing.T) {
+	origDistFS := webUIDistFS
+	t.Cleanup(func() { webUIDistFS = origDistFS })
+	webUIDistFS = func() (fs.FS, error) {
+		return nil, errors.New("synthetic dist fs error")
+	}
+
+	assets := loadWebUIAssets()
+	assert.False(t, assets.uiAvailable)
+	assert.Nil(t, assets.distFS)
 }

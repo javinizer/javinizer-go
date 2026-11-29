@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -336,4 +338,30 @@ func TestInspectCommandRejectsUnenforceablePrivateRoot(t *testing.T) {
 	require.Equal(t, before, after)
 	require.NoFileExists(t, filepath.Join(root, "names.db-wal"))
 	require.NoFileExists(t, filepath.Join(root, "names.db-shm"))
+}
+
+func TestProvisionSourceKeyError(t *testing.T) {
+	privatePlatform(t)
+	orig := fixtureSourceKey
+	t.Cleanup(func() { fixtureSourceKey = orig })
+	fixtureSourceKey = func(string, string) (string, error) {
+		return "", errors.New("synthetic source key error")
+	}
+
+	root := testRoot(t)
+	db := fixtureDB(t, root)
+	require.ErrorContains(t, provision(root, db), "synthetic source key error")
+}
+
+func TestInspectSQLOpenError(t *testing.T) {
+	privatePlatform(t)
+	orig := sqlOpen
+	t.Cleanup(func() { sqlOpen = orig })
+	sqlOpen = func(string, string) (*sql.DB, error) {
+		return nil, errors.New("synthetic sql open error")
+	}
+
+	root := testRoot(t)
+	fixtureDB(t, root)
+	require.ErrorContains(t, inspect(root), "synthetic sql open error")
 }

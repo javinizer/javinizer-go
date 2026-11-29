@@ -252,3 +252,30 @@ func TestValidateAndOpenPath_Miss_ValidSubdirectory(t *testing.T) {
 	assert.NotNil(t, f)
 	assert.True(t, filepath.IsAbs(path))
 }
+
+func TestPathValidator_Validate_RelativeCanonicalAbsError(t *testing.T) {
+	tempDir := t.TempDir()
+	origEval := evalSymlinksFunc
+	origAbs := filepathAbs
+	t.Cleanup(func() {
+		evalSymlinksFunc = origEval
+		filepathAbs = origAbs
+	})
+
+	evalSymlinksFunc = func(path string) (string, error) {
+		if path == tempDir {
+			return "relative/canonical", nil
+		}
+		return origEval(path)
+	}
+	filepathAbs = func(path string) (string, error) {
+		if path == "relative/canonical" {
+			return "", errors.New("synthetic abs failure")
+		}
+		return origAbs(path)
+	}
+
+	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	_, err := v.ValidateDir(tempDir)
+	require.ErrorIs(t, err, apperrors.ErrPathInvalid)
+}

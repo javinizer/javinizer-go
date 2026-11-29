@@ -1,7 +1,10 @@
 package httpclient
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +13,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/proxy"
 )
 
 // --- NewTransport: SOCKS5 with auth (lines 80-91) ---
@@ -278,4 +282,38 @@ func TestMiss_FlareSolverr_ResolveURL_PersistentSessionRetryOneOff(t *testing.T)
 	html, _, err := fs.ResolveURL("https://example.com")
 	require.NoError(t, err)
 	assert.Equal(t, "<html>one-off-fallback</html>", html)
+}
+
+type plainDialer struct {
+	called bool
+	err    error
+}
+
+func (d *plainDialer) Dial(string, string) (net.Conn, error) {
+	d.called = true
+	return nil, d.err
+}
+
+func TestMiss_NewTransport_SOCKS5DialerErrorAndFallback(t *testing.T) {
+	orig := socks5Dialer
+	t.Cleanup(func() { socks5Dialer = orig })
+
+	socks5Dialer = func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
+		return nil, errors.New("synthetic socks5 error")
+	}
+	transport, err := NewTransport(&models.ProxyProfile{URL: "socks5://localhost:1080"})
+	require.Nil(t, transport)
+	require.ErrorContains(t, err, "failed to create SOCKS5 dialer")
+
+	stub := &plainDialer{err: errors.New("synthetic dial error")}
+	socks5Dialer = func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
+		return stub, nil
+	}
+	transport, err = NewTransport(&models.ProxyProfile{URL: "socks5://localhost:1080"})
+	require.NoError(t, err)
+	require.NotNil(t, transport)
+	require.NotNil(t, transport.DialContext)
+	_, dialErr := transport.DialContext(context.Background(), "tcp", "example.com:80")
+	require.ErrorIs(t, dialErr, stub.err)
+	require.True(t, stub.called)
 }

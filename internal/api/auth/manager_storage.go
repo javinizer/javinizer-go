@@ -185,7 +185,11 @@ func (m *AuthManager) writePersistentSessionsLocked() error {
 // marshal before touching disk, check both temporary and destination file
 // permissions, and always clean up the temporary file. Payloads stay typed.
 func writeAuthFile[T credentialFile | sessionFile](fs afero.Fs, path, filename, kind string, payload T) error {
-	data, err := json.MarshalIndent(payload, "", "  ")
+	return writeAuthFileWithMarshal(fs, path, filename, kind, payload, json.MarshalIndent)
+}
+
+func writeAuthFileWithMarshal[T credentialFile | sessionFile](fs afero.Fs, path, filename, kind string, payload T, marshal func(any, string, string) ([]byte, error)) error {
+	data, err := marshal(payload, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal auth %s file: %w", kind, err)
 	}

@@ -37,6 +37,11 @@ type fixtureDescription struct {
 	MovieID     string                  `json:"movie_id"`
 }
 
+var (
+	fixtureSourceKey = actresscache.SourceKey
+	sqlOpen          = sql.Open
+)
+
 func provision(root string, db *database.DB) error {
 	ctx := context.Background()
 	repo := database.NewActressRepository(db)
@@ -69,7 +74,7 @@ func provision(root string, db *database.DB) error {
 			}
 		}
 		id := "r18-" + name
-		key, err := actresscache.SourceKey("r18dev", id)
+		key, err := fixtureSourceKey("r18dev", id)
 		if err != nil {
 			return err
 		}
@@ -170,7 +175,7 @@ func inspect(root string) error {
 		return errors.New("inspect requires existing regular database")
 	}
 	dsn := url.URL{Scheme: "file", Path: filepath.Join(root, "names.db"), RawQuery: "mode=ro&_query_only=1&_busy_timeout=10000"}
-	db, err := sql.Open("sqlite3", dsn.String())
+	db, err := sqlOpen("sqlite3", dsn.String())
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,8 @@ type bufferedHTMLResponse interface {
 	String() string
 }
 
+var determineHTMLEncoding = charset.DetermineEncoding
+
 // DecodeHTMLResponse decodes a buffered HTML response according to its declared
 // or detected charset, preserving Resty's raw-response fallback on decode errors.
 func DecodeHTMLResponse(resp bufferedHTMLResponse) string {
@@ -22,7 +24,7 @@ func DecodeHTMLResponse(resp bufferedHTMLResponse) string {
 		return ""
 	}
 	contentType := resp.Header().Get("Content-Type")
-	enc, _, _ := charset.DetermineEncoding(body, contentType)
+	enc, _, _ := determineHTMLEncoding(body, contentType)
 	decoded, err := enc.NewDecoder().Bytes(body)
 	if err != nil {
 		return resp.String()

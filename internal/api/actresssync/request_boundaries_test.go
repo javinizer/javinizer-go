@@ -2,12 +2,14 @@ package actresssync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 type failedRequestBody struct{}
@@ -56,4 +58,12 @@ func TestCancelledRequestDoesNotInvokeService(t *testing.T) {
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, f.service.recorded())
+}
+
+func TestUniqueJSONKeysRejectsUnexpectedClosingDelimiter(t *testing.T) {
+	dec := json.NewDecoder(strings.NewReader(`{}`))
+	tok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, json.Delim('{'), tok)
+	require.ErrorIs(t, uniqueJSONKeys(dec, 0), errJSONShape)
 }

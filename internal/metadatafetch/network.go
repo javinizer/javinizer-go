@@ -15,6 +15,8 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+var socks5Dialer = proxy.SOCKS5
+
 func parseProxy(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "socks5" || u.Hostname() == "" || u.Opaque != "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(u.Hostname(), "%") {
@@ -82,7 +84,7 @@ func (c *Client) roundTrip(parent context.Context, target *url.URL) (*http.Respo
 			password, _ := c.proxy.User.Password()
 			auth = &proxy.Auth{User: c.proxy.User.Username(), Password: password}
 		}
-		proxyDialer, err := proxy.SOCKS5("tcp", c.proxy.Host, auth, forward)
+		proxyDialer, err := socks5Dialer("tcp", c.proxy.Host, auth, forward)
 		if err != nil {
 			return nil, nil, ErrConnect
 		}
