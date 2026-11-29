@@ -203,10 +203,6 @@ func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCand
 			logging.Debugf("DMM: Direct URL %s request failed: %v", directURL, err)
 			continue
 		}
-		if resp == nil {
-			logging.Debugf("DMM: Direct URL %s returned nil response", directURL)
-			continue
-		}
 		// Raw-response mode transfers body ownership to us on a successful
 		// request. Only headers matter for these probes: close now, without
 		// downloading the page or retaining bodies until every probe finishes.

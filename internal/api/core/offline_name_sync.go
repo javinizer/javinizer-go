@@ -10,6 +10,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
+var newOfflineNameSyncService = actressnamesync.New
+
 // The service is startup-owned rather than reloadable. In particular, changing
 // enabled, the artifact directory, freshness, or queue policy cannot silently
 // replace the artifact or policy behind an existing confirmation or worker.
@@ -46,7 +48,7 @@ func (r *APIRuntime) OfflineNameSync() *actressnamesync.Service {
 			return
 		}
 		cfg := actorCfg.OfflineNameSync.Effective()
-		svc, err := actressnamesync.New(ctx, repo, actressnamesync.Options{
+		svc, err := newOfflineNameSyncService(ctx, repo, actressnamesync.Options{
 			Enabled:           cfg.Enabled,
 			ArtifactDirectory: cfg.ArtifactDirectory,
 			MaxAge:            time.Duration(cfg.MaxAgeHours * float64(time.Hour)),

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -484,4 +485,21 @@ func TestEnforceCredentialFilePermissions_ChmodError(t *testing.T) {
 		wrapped := errors.Join(errors.New("context"), syscall.EOPNOTSUPP)
 		assert.True(t, isUnsupportedPermissionMutation(wrapped))
 	})
+}
+
+func TestWriteAuthFileWithMarshal_MarshalError(t *testing.T) {
+	t.Parallel()
+
+	err := writeAuthFileWithMarshal(
+		afero.NewMemMapFs(),
+		"/tmp/auth_sessions.json",
+		sessionFilename,
+		"session",
+		sessionFile{Version: 1},
+		func(any, string, string) ([]byte, error) {
+			return nil, errors.New("synthetic marshal error")
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to marshal auth session file")
 }

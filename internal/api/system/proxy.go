@@ -35,6 +35,8 @@ type ProxyTestResult struct {
 
 const defaultProxyTestURL = "https://httpbin.org/ip"
 
+var hashProxyConfig = core.HashProxyConfig
+
 // testProxy godoc
 // @Summary Test proxy connectivity
 // @Description Test direct proxy or FlareSolverr access to a target URL using provided proxy settings
@@ -70,8 +72,7 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 		preserveRedactedProxyProfiles(apiCfg.ProxyConfig.Profiles, req.Proxy.Profiles)
 
 		var result ProxyTestResult
-		switch req.Mode {
-		case "direct":
+		if req.Mode == "direct" {
 			proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
 
 			if !req.Proxy.Enabled || strings.TrimSpace(proxyProfile.URL) == "" {
@@ -79,8 +80,7 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 				return
 			}
 			result = TestDirectProxy(c.Request.Context(), targetURL, proxyProfile, apiCfg.ScraperUserAgent)
-
-		case "flaresolverr":
+		} else {
 			if !req.FlareSolverr.Enabled || strings.TrimSpace(req.FlareSolverr.URL) == "" {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "flaresolverr.enabled=true and flaresolverr.url are required for flaresolverr test"})
 				return
@@ -88,10 +88,6 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 			proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
 
 			result = TestFlareSolverr(targetURL, req.FlareSolverr, proxyProfile)
-
-		default:
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "mode must be 'direct' or 'flaresolverr'"})
-			return
 		}
 
 		// Issue verification token for successful tests
@@ -111,9 +107,9 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 						normalized.DefaultProfile = normalized.Profile
 					}
 					normalized.Profile = ""
-					configHash, hashErr = core.HashProxyConfig(normalized)
+					configHash, hashErr = hashProxyConfig(normalized)
 				} else {
-					configHash, hashErr = core.HashProxyConfig(req.FlareSolverr)
+					configHash, hashErr = hashProxyConfig(req.FlareSolverr)
 				}
 				if hashErr != nil {
 					logging.Warnf("failed to hash %s config: %v", req.Mode, hashErr)

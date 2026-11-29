@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -179,4 +180,16 @@ func TestOfflineNameSyncRuntimeUnavailableAndStopped(t *testing.T) {
 	rt.StartOfflineNameSync()
 	require.Nil(t, rt.Runtime, "post-shutdown start must reject admission before constructing runtime state")
 	require.Nil(t, rt.OfflineNameSync(), "post-shutdown getter must not construct a fresh service")
+}
+
+func TestOfflineNameSyncRuntimeServiceInitFailure(t *testing.T) {
+	origNew := newOfflineNameSyncService
+	t.Cleanup(func() { newOfflineNameSyncService = origNew })
+	newOfflineNameSyncService = func(context.Context, actressnamesync.Repository, actressnamesync.Options) (*actressnamesync.Service, error) {
+		return nil, errors.New("synthetic service init failure")
+	}
+
+	cfg := config.DefaultConfig(nil, nil)
+	rt := newOfflineRuntime(t, cfg, &offlineRuntimeRepository{})
+	require.Nil(t, rt.OfflineNameSync())
 }

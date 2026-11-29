@@ -221,12 +221,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 
 	// Verify we got meaningful metadata
 	if !hasDetailMetadata(result, videoID) {
-		// Check if this might be a Cloudflare challenge page or login page
-		if challengedetect.IsCloudflareChallengePage(html) {
-			return nil, models.NewScraperChallengeError("JavDB",
-				"JavDB returned a Cloudflare challenge page (request blocked; check FlareSolverr/proxy configuration)")
-		}
-
 		// Retry once with direct HTTP request
 		logging.Warnf("JavDB ScrapeURL: Parsed sparse detail response, retrying via direct request")
 		retryHTML, err := s.fetchPageDirectCtx(ctx, urlStr)

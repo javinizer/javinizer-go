@@ -121,7 +121,7 @@ func TestWriteConfigLocked_EncodingFailurePreservesTarget(t *testing.T) {
 							require.False(t, os.IsNotExist(readErr))
 						}
 						return data, readErr
-					}, func(w io.Writer) yamlEncoder {
+					}, configToYAMLDocument, func(w io.Writer) yamlEncoder {
 						factoryCalls++
 						encoder.writer = w
 						return encoder
@@ -200,4 +200,20 @@ func TestConfigStorageSave_IdenticalBytesPreserveIdentityWithoutStaging(t *testi
 	require.NoError(t, err)
 	require.Equal(t, original, got)
 	require.True(t, os.SameFile(before, saveProtocolIdentitySnapshot(t, path)))
+}
+
+func TestWriteConfigLocked_MarshalFailurePreservesTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	fs := &writeCoreTraceFS{Fs: afero.NewOsFs()}
+	cs := NewConfigStorage(fs, nil)
+	cfg := DefaultConfig(nil, nil)
+	err := cs.writeConfigLocked(cfg, path, func(string) ([]byte, error) {
+		t.Fatal("readFile must not run when marshaling fails")
+		return nil, nil
+	}, func(*Config) (*yaml.Node, error) {
+		return nil, errors.New("synthetic yaml marshal error")
+	}, defaultYAMLEncoderFactory)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "synthetic yaml marshal error")
+	require.Empty(t, fs.mutations)
 }

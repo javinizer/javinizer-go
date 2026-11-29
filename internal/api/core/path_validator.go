@@ -186,7 +186,7 @@ func (v *PathValidator) validate(userPath string, target validateTarget) (string
 	}
 
 	if !filepath.IsAbs(canonicalPath) {
-		canonicalPath, err = filepath.Abs(canonicalPath)
+		canonicalPath, err = filepathAbs(canonicalPath)
 		if err != nil {
 			return "", apperrors.ErrPathInvalid
 		}

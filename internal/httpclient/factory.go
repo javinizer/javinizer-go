@@ -15,6 +15,8 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+var socks5Dialer = proxy.SOCKS5
+
 // SanitizeProxyURL removes credentials from proxy URL for safe logging
 func SanitizeProxyURL(proxyURL string) string {
 	u, err := url.Parse(normalizeProxyURL(proxyURL))
@@ -80,7 +82,7 @@ func NewTransport(proxyProfile *models.ProxyProfile) (*http.Transport, error) {
 					Password: proxyProfile.Password,
 				}
 			}
-			dialer, err := proxy.SOCKS5("tcp", parsedProxyURL.Host, auth, proxy.Direct)
+			dialer, err := socks5Dialer("tcp", parsedProxyURL.Host, auth, proxy.Direct)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create SOCKS5 dialer: %w", err)
 			}

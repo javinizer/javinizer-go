@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -114,3 +116,22 @@ func TestPlaceholderCanceledHeadPreservesError(t *testing.T) {
 type placeholderRejectTransport func(*http.Request) (*http.Response, error)
 
 func (f placeholderRejectTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPlaceholderDownloadRequestCreationFailure(t *testing.T) {
+	client := resty.New().SetTransport(placeholderRejectTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	}))
+	client.OnBeforeRequest(func(_ *resty.Client, req *resty.Request) error {
+		req.URL = "http://example.invalid/image.jpg"
+		return nil
+	})
+
+	found, err := isPlaceholder(context.Background(), client, "://invalid-url", Config{Enabled: true, Threshold: 1024})
+	require.False(t, found)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "download request creation failed")
+}

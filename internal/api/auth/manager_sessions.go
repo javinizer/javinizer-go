@@ -218,18 +218,17 @@ func (m *AuthManager) enforceSessionLimitLocked() {
 		var (
 			oldestSessionID string
 			oldestExpiry    time.Time
+			hasOldest       bool
 		)
 
 		for sessionID, session := range m.sessions {
-			if oldestSessionID == "" || session.ExpiresAt.Before(oldestExpiry) {
+			if !hasOldest || session.ExpiresAt.Before(oldestExpiry) {
 				oldestSessionID = sessionID
 				oldestExpiry = session.ExpiresAt
+				hasOldest = true
 			}
 		}
 
-		if oldestSessionID == "" {
-			return
-		}
 		delete(m.sessions, oldestSessionID)
 	}
 }

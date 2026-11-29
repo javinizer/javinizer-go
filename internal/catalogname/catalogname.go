@@ -68,7 +68,7 @@ func Load(ctx context.Context, path string) (*Snapshot, error) {
 	u := url.URL{Scheme: "file", Path: uriPath}
 	q := url.Values{"mode": {"ro"}, "_query_only": {"1"}}
 	u.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite3", u.String())
+	db, err := sqlOpen("sqlite3", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open catalog: %w", err)
 	}
@@ -236,3 +236,5 @@ func (s *Snapshot) Resolve(display string) Decision {
 	}
 	return Decision{Resolved: true, FirstName: owner.first, LastName: owner.last, CatalogID: owner.id, Confidence: "catalog_consistent", Reason: "matched"}
 }
+
+var sqlOpen = sql.Open

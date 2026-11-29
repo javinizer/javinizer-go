@@ -86,3 +86,41 @@ func TestProxyRejectsUnknownModeBeforeConnection(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "Invalid proxy test request")
 	require.Zero(t, requests.Load(), "invalid mode must be rejected before contacting the target")
 }
+
+func TestVerifyChangedProxySettings_HashFailure(t *testing.T) {
+	err := verifyChangedProxySettings(nil, map[string]string{"global": "tok"}, "global", "proxy", make(chan int))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "failed to hash proxy settings")
+}
+
+func TestProxySuccessfulConnection_HashFailureSkipsToken(t *testing.T) {
+	origHash := hashProxyConfig
+	t.Cleanup(func() { hashProxyConfig = origHash })
+	hashProxyConfig = func(any) (string, error) {
+		return "", errors.New("synthetic hash failure")
+	}
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("8.8.8.8")}, nil }))
+	target := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer target.Close()
+	proxy := startTestForwardProxy(t)
+	defer proxy.Close()
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
+	tokens := &unavailableVerificationTokenStore{}
+	deps := newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens })
+	payload := contracts.ProxyTestRequest{Mode: "direct", TargetURL: target.URL, Proxy: models.ProxyConfig{Enabled: true}}
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/proxy/test", strings.NewReader(string(raw)))
+	c.Request.Header.Set("Content-Type", "application/json")
+	testProxy(testkit.GetTestRuntime(deps))(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var result contracts.ProxyTestResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	require.Empty(t, result.VerificationToken)
+	require.Zero(t, tokens.calls)
+}
