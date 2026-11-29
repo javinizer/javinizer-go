@@ -3,7 +3,23 @@
 	import { browser } from '$app/environment';
 	import { cubicOut } from 'svelte/easing';
 	import { fly } from 'svelte/transition';
-	import { FolderOpen, Settings, Film, Users, LogOut, Activity, FileText, ChevronDown, Sun, Moon, Monitor, Tags, Type } from 'lucide-svelte';
+	import {
+		FolderOpen,
+		Settings,
+		Film,
+		Users,
+		LogOut,
+		Activity,
+		FileText,
+		ChevronDown,
+		Sun,
+		Moon,
+		Monitor,
+		Tags,
+		Type,
+		Github
+	} from 'lucide-svelte';
+	import { GITHUB_REPO_URL } from '$lib/constants/links';
 	import { getThemeStore } from '$lib/stores/theme.svelte';
 	import type { Theme } from '$lib/stores/theme.svelte';
 	import UpdateIndicator from '$lib/components/UpdateIndicator.svelte';
@@ -115,6 +131,17 @@
 				<div class="grid h-10 w-10 shrink-0 place-items-center">
 					{#if browser}<UpdateIndicator />{/if}
 				</div>
+
+				<a
+					href={GITHUB_REPO_URL}
+					target="_blank"
+					rel="noopener noreferrer"
+					aria-label={m.nav_github()}
+					title={m.nav_github()}
+					class="flex shrink-0 items-center justify-center px-2 py-2 rounded-md transition-all duration-200 hover:bg-accent hover:-translate-y-px sm:px-3"
+				>
+					<Github class="h-4 w-4" />
+				</a>
 
 				<!-- Settings & Logs dropdown -->
 				<div class="relative shrink-0" data-submenu>
