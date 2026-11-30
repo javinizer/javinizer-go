@@ -36,10 +36,11 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 	}))
 
 	profile := &models.ProxyProfile{URL: localProxy.URL}
+	const allowedTargetURL = "http://localhost:8080/ip"
 
 	t.Run("blocked by default when env var unset", func(t *testing.T) {
 		t.Setenv(proxyTrustedCIDRsEnv, "")
-		res := TestDirectProxy(context.Background(), "http://example.com/ip", profile, "")
+		res := TestDirectProxy(context.Background(), allowedTargetURL, profile, "")
 		require.False(t, res.Success)
 		assert.Contains(t, res.Message, "SSRF blocked")
 		assert.Contains(t, res.Message, proxyTrustedCIDRsEnv)
@@ -48,7 +49,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 
 	t.Run("blocked when proxy IP is outside trusted CIDR", func(t *testing.T) {
 		t.Setenv(proxyTrustedCIDRsEnv, "192.168.1.0/24")
-		res := TestDirectProxy(context.Background(), "http://example.com/ip", profile, "")
+		res := TestDirectProxy(context.Background(), allowedTargetURL, profile, "")
 		require.False(t, res.Success)
 		assert.Contains(t, res.Message, "SSRF blocked")
 		assert.Contains(t, res.Message, proxyTrustedCIDRsEnv)
@@ -56,7 +57,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 
 	t.Run("allowed when proxy IP matches trusted CIDR and warns on invalid entry", func(t *testing.T) {
 		t.Setenv(proxyTrustedCIDRsEnv, "bad-cidr, 127.0.0.1")
-		res := TestDirectProxy(context.Background(), "http://example.com/ip", profile, "")
+		res := TestDirectProxy(context.Background(), allowedTargetURL, profile, "")
 		require.True(t, res.Success, res.Message)
 		assert.Equal(t, http.StatusOK, res.StatusCode)
 	})
@@ -74,7 +75,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 
 		okBody, err := json.Marshal(contracts.ProxyTestRequest{
 			Mode:      "direct",
-			TargetURL: "http://example.com/ip",
+			TargetURL: allowedTargetURL,
 			Proxy: models.ProxyConfig{
 				Enabled:        true,
 				DefaultProfile: "main",
