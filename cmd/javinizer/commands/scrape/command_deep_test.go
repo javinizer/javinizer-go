@@ -12,7 +12,7 @@ func TestNewCommandStructure_Deep(t *testing.T) {
 	cmd := scrapecmd.NewCommand()
 
 	require.NotNil(t, cmd)
-	assert.Equal(t, "scrape [id]", cmd.Use)
+	assert.Equal(t, "scrape [id|file]...", cmd.Use)
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
 	assert.NotNil(t, cmd.Args, "Args validation should be set")
