@@ -23,7 +23,10 @@ func resolveScrapeIDs(args []string) ([]string, error) {
 	var ids []string
 	seen := make(map[string]struct{})
 	appendToken := func(token string) {
-		key := strings.ToUpper(token)
+		key := token
+		if !isURLInput(token) {
+			key = strings.ToUpper(token)
+		}
 		if _, exists := seen[key]; exists {
 			return
 		}
@@ -37,7 +40,7 @@ func resolveScrapeIDs(args []string) ([]string, error) {
 			continue
 		}
 
-		if strings.ContainsAny(trimmed, "\r\n") {
+		if strings.ContainsAny(trimmed, "\r\n") || isURLInput(trimmed) {
 			for _, id := range parseInlineIDs(trimmed) {
 				appendToken(id)
 			}
@@ -79,6 +82,11 @@ func resolveScrapeIDs(args []string) ([]string, error) {
 	return ids, nil
 }
 
+func isURLInput(arg string) bool {
+	lower := strings.ToLower(arg)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
 func looksLikeFilePath(arg string) bool {
 	if strings.ContainsAny(arg, `/\`) {
 		return true
@@ -113,8 +121,14 @@ func parseIDLines(content string) []string {
 	var ids []string
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		if idx := strings.Index(line, "#"); idx >= 0 {
-			line = line[:idx]
+		trimmedLine := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmedLine, "#") {
+			continue
+		}
+		if !isURLInput(trimmedLine) {
+			if idx := strings.Index(line, "#"); idx >= 0 {
+				line = line[:idx]
+			}
 		}
 		for _, part := range strings.Split(line, ",") {
 			if token := strings.TrimSpace(part); token != "" {

@@ -195,6 +195,40 @@ func TestResolveScrapeIDs(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to read input file")
 	})
 
+	t.Run("preserves direct URL inputs without filesystem stat or path classification", func(t *testing.T) {
+		origStat := statInputFile
+		t.Cleanup(func() { statInputFile = origStat })
+		statInputFile = func(path string) (os.FileInfo, error) {
+			t.Fatalf("statInputFile should not be called for URL input %q", path)
+			return nil, os.ErrNotExist
+		}
+
+		urls := []string{
+			"https://www.javlibrary.com/en/?v=javliabcdef",
+			"https://www.javlibrary.com/en/?v=javliAbCdEf",
+			"https://www.javlibrary.com/en/?v=javliabcdef",
+			"HTTP://example.com/videos/IPX-535",
+		}
+		ids, err := resolveScrapeIDs(urls)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"https://www.javlibrary.com/en/?v=javliabcdef",
+			"https://www.javlibrary.com/en/?v=javliAbCdEf",
+			"HTTP://example.com/videos/IPX-535",
+		}, ids)
+	})
+
+	t.Run("preserves URL fragments inside input files while stripping comments", func(t *testing.T) {
+		urlFile := filepath.Join(tmpDir, "urls.txt")
+		require.NoError(t, os.WriteFile(urlFile, []byte("# comment\nhttps://www.javlibrary.com/en/?v=javliabcdef#details\nIPX-535 # inline note\n"), 0o600))
+		ids, err := resolveScrapeIDs([]string{urlFile})
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"https://www.javlibrary.com/en/?v=javliabcdef#details",
+			"IPX-535",
+		}, ids)
+	})
+
 	t.Run("oversized file rejected", func(t *testing.T) {
 		origLimit := maxInputFileBytes
 		t.Cleanup(func() { maxInputFileBytes = origLimit })
@@ -403,6 +437,25 @@ func TestRunScrapeJSON_MultiIDAndInputFile(t *testing.T) {
 		var wrap jsonErrorWrapper
 		require.NoError(t, json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &wrap))
 		assert.Contains(t, wrap.Error.Message, "failed to read input file")
+	})
+
+	t.Run("routes direct URL input to scraper in JSON mode without file-path error", func(t *testing.T) {
+		configPath, _ := multiScrapeTestConfig(t)
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+
+		cmd := NewCommand()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetArgs([]string{"https://www.javlibrary.com/en/?v=javliabcdef", "--output", "json", "--scrapers", e2emock.Name})
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+
+		err := cmd.Execute()
+		assert.ErrorIs(t, err, ErrJSONExit)
+		var wrap jsonErrorWrapper
+		require.NoError(t, json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &wrap))
+		assert.NotContains(t, wrap.Error.Message, "failed to read input file")
+		assert.Contains(t, wrap.Error.Message, e2emock.Name)
 	})
 
 	t.Run("accepts single-ID input file in JSON mode", func(t *testing.T) {
