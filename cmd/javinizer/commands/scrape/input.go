@@ -121,22 +121,38 @@ func parseIDLines(content string) []string {
 	var ids []string
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		trimmedLine := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmedLine, "#") {
-			continue
-		}
-		if !isURLInput(trimmedLine) {
-			if idx := strings.Index(line, "#"); idx >= 0 {
-				line = line[:idx]
-			}
-		}
 		for _, part := range strings.Split(line, ",") {
-			if token := strings.TrimSpace(part); token != "" {
-				ids = append(ids, token)
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
 			}
+			if isURLInput(token) {
+				if idx := findURLCommentStart(token); idx >= 0 {
+					ids = append(ids, strings.TrimSpace(token[:idx]))
+					break
+				}
+				ids = append(ids, token)
+				continue
+			}
+			if idx := strings.Index(token, "#"); idx >= 0 {
+				if before := strings.TrimSpace(token[:idx]); before != "" {
+					ids = append(ids, before)
+				}
+				break
+			}
+			ids = append(ids, token)
 		}
 	}
 	return ids
+}
+
+func findURLCommentStart(token string) int {
+	for i := 1; i < len(token); i++ {
+		if token[i] == '#' && (token[i-1] == ' ' || token[i-1] == '\t') {
+			return i
+		}
+	}
+	return -1
 }
 
 func parseInlineIDs(raw string) []string {

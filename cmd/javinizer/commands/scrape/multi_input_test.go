@@ -218,14 +218,25 @@ func TestResolveScrapeIDs(t *testing.T) {
 		}, ids)
 	})
 
-	t.Run("preserves URL fragments inside input files while stripping comments", func(t *testing.T) {
+	t.Run("preserves URL fragments inside input files while stripping comments on mixed CSV lines", func(t *testing.T) {
 		urlFile := filepath.Join(tmpDir, "urls.txt")
-		require.NoError(t, os.WriteFile(urlFile, []byte("# comment\nhttps://www.javlibrary.com/en/?v=javliabcdef#details\nIPX-535 # inline note\n"), 0o600))
+		content := strings.Join([]string{
+			"# comment, ignored",
+			"https://www.javlibrary.com/en/?v=javliabcdef#details",
+			"https://www.javlibrary.com/en/?v=javli111111, IPX-535 # favorite, note",
+			"SSIS-123, https://www.javlibrary.com/en/?v=javli222222#top # trailing, comment",
+			"ABW-123, # inline comment, skipped",
+		}, "\n") + "\n"
+		require.NoError(t, os.WriteFile(urlFile, []byte(content), 0o600))
 		ids, err := resolveScrapeIDs([]string{urlFile})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			"https://www.javlibrary.com/en/?v=javliabcdef#details",
+			"https://www.javlibrary.com/en/?v=javli111111",
 			"IPX-535",
+			"SSIS-123",
+			"https://www.javlibrary.com/en/?v=javli222222#top",
+			"ABW-123",
 		}, ids)
 	})
 
