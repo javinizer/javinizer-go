@@ -1511,6 +1511,8 @@ file_matching:
 
 For `center` and `fit`, `max_poster_height` must be 0 (uncapped) or at least 3. Output height is rounded down to a multiple of 3 when capped to preserve exact integer 2:3 dimensions. Minimum output is 2×3 pixels; tiny inputs may be enlarged by `center`. New modes reject outputs exceeding 16 Mi pixels to prevent excessive canvas allocation, including very tall or narrow sources. Set `max_poster_height: 1500` (or another cap at most 5016) if this limit is reached. Review source previews for these modes are not a generated-output guarantee: automatic fallback is applied during processing. Manual crop adjustments still take precedence.
 
+`output.max_image_size_kb` caps the size of downloaded cover, poster and extrafanart images (0, the default, keeps them as served). An image above the cap is re-encoded as JPEG at `output.image_quality` (1–100, default 85); if that is still too large it is downscaled, keeping its aspect ratio, until it fits. Images that cannot be decoded, or that would not get smaller, are kept unchanged. Posters cropped from a cover are not affected: cropping already re-encodes them, and manual crop bounds are tied to the original cover bytes. This is useful with high-resolution sources such as `xcity`, whose spreads can exceed 5 MB.
+
 ### Output Defaults
 
 ```yaml
@@ -1524,6 +1526,9 @@ output:
   # Max height in pixels for cropped posters. 0 = no cap (preserve source resolution).
   # When a cropped poster exceeds this height, it is downscaled preserving aspect ratio.
   max_poster_height: 0
+  # Max size in KB for downloaded cover, poster and extrafanart images. 0 = no limit.
+  max_image_size_kb: 0
+  image_quality: 85
   # Automatic fallback only; native posters and manual crops are unchanged.
   # legacy: existing behavior; center: centered 2:3 crop; fit: full image with dark padding.
   poster_fallback_mode: legacy

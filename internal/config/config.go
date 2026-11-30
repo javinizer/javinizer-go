@@ -307,6 +307,8 @@ type OutputMediaFormatConfig struct {
 	PosterFallbackMode string `yaml:"poster_fallback_mode" json:"poster_fallback_mode"` // Automatic fallback only: legacy, center, or fit; empty means legacy.
 	PosterFormat       string `yaml:"poster_format" json:"poster_format"`
 	MaxPosterHeight    int    `yaml:"max_poster_height" json:"max_poster_height"` // Max height in px for cropped posters; 0 = no cap (preserve source resolution). When the cropped poster exceeds this height it is downscaled preserving aspect ratio.
+	MaxImageSizeKB     int    `yaml:"max_image_size_kb" json:"max_image_size_kb"` // Max size in KB for downloaded cover, poster and extrafanart images; 0 = no limit. Larger images are re-encoded as JPEG at image_quality and downscaled until they fit.
+	ImageQuality       int    `yaml:"image_quality" json:"image_quality"`         // JPEG quality (1-100) used when an image exceeds max_image_size_kb (default: 85).
 	FanartFormat       string `yaml:"fanart_format" json:"fanart_format"`
 	TrailerFormat      string `yaml:"trailer_format" json:"trailer_format"`
 	ScreenshotFormat   string `yaml:"screenshot_format" json:"screenshot_format"`

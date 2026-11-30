@@ -8120,6 +8120,14 @@ const docTemplate = `{
                 "fanart_format": {
                     "type": "string"
                 },
+                "image_quality": {
+                    "description": "JPEG quality (1-100) used when an image exceeds max_image_size_kb (default: 85).",
+                    "type": "integer"
+                },
+                "max_image_size_kb": {
+                    "description": "Max size in KB for downloaded cover, poster and extrafanart images; 0 = no limit. Larger images are re-encoded as JPEG at image_quality and downscaled until they fit.",
+                    "type": "integer"
+                },
                 "max_poster_height": {
                     "description": "Max height in px for cropped posters; 0 = no cap (preserve source resolution). When the cropped poster exceeds this height it is downscaled preserving aspect ratio.",
                     "type": "integer"

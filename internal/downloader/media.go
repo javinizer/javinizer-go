@@ -203,7 +203,9 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}()
 
-	fullResult, err := d.download(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger)
+	// The crop source keeps its original bytes: manual crop bounds are bound
+	// to its fingerprint, and the cropped poster is re-encoded anyway.
+	fullResult, err := d.download(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
 	fullResult.LocalPath = ""
 	if err != nil || !fullResult.Downloaded {
 		fullResult.Downloaded = false

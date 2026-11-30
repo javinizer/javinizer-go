@@ -129,6 +129,8 @@
 //	cfg.Output.Operation.GroupActressName             → downloader, nfo, organizer, workflow
 //	cfg.Output.Operation.GroupUnknownActressName     → downloader, nfo, organizer, workflow
 //	cfg.Output.MediaFormat.MaxPosterHeight            → api/core, downloader
+//	cfg.Output.MediaFormat.MaxImageSizeKB             → downloader
+//	cfg.Output.MediaFormat.ImageQuality               → downloader
 //	cfg.Output.Template.MaxPathLength                → organizer
 //	cfg.Output.Template                             → nfo
 //	cfg.Output.Template.MaxTitleLength               → organizer

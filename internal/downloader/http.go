@@ -193,6 +193,12 @@ func (d *Downloader) download(ctx context.Context, url, destPath string, mediaTy
 		return result, result.Error
 	}
 
+	// Shrink oversized artwork before validation so the install provenance
+	// snapshot below already describes the final bytes.
+	if d.shouldCompressImage(mediaType, options) {
+		written = d.compressDownloadedImage(tempPath, written, url)
+	}
+
 	validatedInfo, validatedHandle, err := validateDownloadedMedia(d.fs, tempPath, resp.Header.Get("Content-Type"), destPath)
 	if err != nil {
 		_ = d.fs.Remove(tempPath)

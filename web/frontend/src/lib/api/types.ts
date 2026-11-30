@@ -1327,6 +1327,8 @@ export interface OutputConfig {
 	first_name_order?: boolean;
 	actress_language_ja?: boolean;
 	max_poster_height: number;
+	max_image_size_kb?: number;
+	image_quality?: number;
 	poster_fallback_mode?: '' | 'legacy' | 'center' | 'fit';
 	move_subtitles: boolean;
 	subtitle_extensions: string[];

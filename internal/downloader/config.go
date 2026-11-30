@@ -30,6 +30,10 @@ type Config struct {
 	MaxPosterHeight    int
 	PosterFallbackMode string // Automatic fallback only; empty is legacy.
 
+	// Downloaded image size cap (KB, 0 = none) and the JPEG quality used to meet it.
+	MaxImageSizeKB int
+	ImageQuality   int
+
 	// HTTP client settings
 	UserAgent string // From Scrapers.UserAgent, resolved by bridge
 
@@ -56,7 +60,8 @@ type Config struct {
 // cfg.Output.Download.DownloadTimeout, cfg.Scrapers.UserAgent,
 // cfg.Metadata.NFO.Feature.UseCreditedName, cfg.Metadata.NFO.Format.ActressLanguageJA,
 // cfg.Metadata.NFO.Format.UnknownActressMode, cfg.Metadata.NFO.Format.UnknownActressText,
-// cfg.Output.MediaFormat.MaxPosterHeight, cfg.Output.MediaFormat.PosterFallbackMode
+// cfg.Output.MediaFormat.MaxPosterHeight, cfg.Output.MediaFormat.PosterFallbackMode,
+// cfg.Output.MediaFormat.MaxImageSizeKB, cfg.Output.MediaFormat.ImageQuality
 // (Fields FirstNameOrder, GroupActress, GroupActressName are read via nameCfg — see NFONameConfigFromAppConfig)
 func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config {
 	if cfg == nil {
@@ -89,6 +94,8 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 		DownloadTimeout:     cfg.Output.Download.DownloadTimeout,
 		MaxPosterHeight:     cfg.Output.MediaFormat.MaxPosterHeight,
 		PosterFallbackMode:  cfg.Output.MediaFormat.PosterFallbackMode,
+		MaxImageSizeKB:      cfg.Output.MediaFormat.MaxImageSizeKB,
+		ImageQuality:        cfg.Output.MediaFormat.ImageQuality,
 		UserAgent:           cfg.Scrapers.UserAgent,
 		ActorJapaneseNames:  cfg.Metadata.NFO.Format.ActressLanguageJA,
 		ActorFirstNameOrder: nameCfg.FirstNameOrder,
