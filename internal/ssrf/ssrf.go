@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -41,6 +42,10 @@ func setLookupIPContextForTest(fn func(context.Context, string) ([]net.IP, error
 }
 
 func resolvePublicIPs(ctx context.Context, host string) ([]net.IP, error) {
+	return resolveAllowedIPs(ctx, host, nil)
+}
+
+func resolveAllowedIPs(ctx context.Context, host string, allowedCIDRs []*net.IPNet) ([]net.IP, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -67,11 +72,53 @@ func resolvePublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 		if ip.To16() == nil {
 			return nil, fmt.Errorf("SSRF blocked: invalid IP for %q", host)
 		}
-		if isPrivateIP(ip) {
+		if isPrivateIP(ip) && !ipInCIDRs(ip, allowedCIDRs) {
 			return nil, fmt.Errorf("SSRF blocked: %s resolves to private/internal IP %s", host, ip)
 		}
 	}
 	return ips, nil
+}
+
+func ipInCIDRs(ip net.IP, cidrs []*net.IPNet) bool {
+	for _, cidr := range cidrs {
+		if cidr.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseCIDRs parses a comma-separated list of CIDR ranges or bare IP addresses.
+// Valid entries are returned as IPNet values; invalid entries are returned separately.
+func ParseCIDRs(raw string) ([]*net.IPNet, []string) {
+	var cidrs []*net.IPNet
+	var invalid []string
+	for _, entry := range strings.Split(raw, ",") {
+		token := strings.TrimSpace(entry)
+		if token == "" {
+			continue
+		}
+		if strings.Contains(token, "/") {
+			_, network, err := net.ParseCIDR(token)
+			if err != nil {
+				invalid = append(invalid, token)
+				continue
+			}
+			cidrs = append(cidrs, network)
+			continue
+		}
+		ip := net.ParseIP(token)
+		if ip == nil {
+			invalid = append(invalid, token)
+			continue
+		}
+		if v4 := ip.To4(); v4 != nil {
+			cidrs = append(cidrs, &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)})
+		} else {
+			cidrs = append(cidrs, &net.IPNet{IP: ip.To16(), Mask: net.CIDRMask(128, 128)})
+		}
+	}
+	return cidrs, invalid
 }
 
 func isPrivateIP(ip net.IP) bool {
@@ -131,7 +178,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	wrapTransportWithSSRFCheck(transport, 30*time.Second)
+	wrapTransportWithSSRFCheck(transport, nil, 30*time.Second)
 
 	return &http.Client{
 		Transport:     transport,
@@ -142,14 +189,26 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 
 // WrapTransportWithSSRFCheck wraps the given transport's dialer to block connections to private or internal IP addresses.
 func WrapTransportWithSSRFCheck(transport *http.Transport, dialBudget ...time.Duration) *http.Transport {
+	return WrapTransportWithAllowedCIDRs(transport, nil, dialBudget...)
+}
+
+// WrapTransportWithAllowedCIDRs wraps the given transport's dialer with SSRF protection
+// while allowing private or internal IPs that fall within allowedCIDRs.
+func WrapTransportWithAllowedCIDRs(transport *http.Transport, allowedCIDRs []*net.IPNet, dialBudget ...time.Duration) *http.Transport {
 	var budget time.Duration
 	if len(dialBudget) > 0 {
 		budget = dialBudget[0]
 	}
-	return wrapTransportWithSSRFCheck(transport, budget)
+	var copied []*net.IPNet
+	for _, cidr := range allowedCIDRs {
+		if cidr != nil {
+			copied = append(copied, cidr)
+		}
+	}
+	return wrapTransportWithSSRFCheck(transport, copied, budget)
 }
 
-func wrapTransportWithSSRFCheck(transport *http.Transport, dialTimeout time.Duration) *http.Transport {
+func wrapTransportWithSSRFCheck(transport *http.Transport, allowedCIDRs []*net.IPNet, dialTimeout time.Duration) *http.Transport {
 	originalDialContext := transport.DialContext
 	if originalDialContext == nil {
 		originalDialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
@@ -157,7 +216,7 @@ func wrapTransportWithSSRFCheck(transport *http.Transport, dialTimeout time.Dura
 			dialTimeout = 30 * time.Second
 		}
 	}
-	transport.DialContext = pinnedDialerWithTimeout(originalDialContext, dialTimeout)
+	transport.DialContext = pinnedDialerWithTimeout(originalDialContext, allowedCIDRs, dialTimeout)
 	//nolint:staticcheck // Inspect the legacy TLS callback to close its HTTPS bypass.
 	if transport.DialTLSContext != nil || transport.DialTLS != nil {
 		transport.DialTLSContext = func(context.Context, string, string) (net.Conn, error) {
@@ -168,7 +227,7 @@ func wrapTransportWithSSRFCheck(transport *http.Transport, dialTimeout time.Dura
 	return transport
 }
 
-func pinnedDialerWithTimeout(dial func(context.Context, string, string) (net.Conn, error), timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+func pinnedDialerWithTimeout(dial func(context.Context, string, string) (net.Conn, error), allowedCIDRs []*net.IPNet, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if timeout > 0 {
 			var cancel context.CancelFunc
@@ -186,7 +245,7 @@ func pinnedDialerWithTimeout(dial func(context.Context, string, string) (net.Con
 		if network != "tcp" && network != "tcp4" && network != "tcp6" {
 			return nil, fmt.Errorf("SSRF blocked: unsupported network %q", network)
 		}
-		ips, err := resolvePublicIPs(ctx, host)
+		ips, err := resolveAllowedIPs(ctx, host, allowedCIDRs)
 		if err != nil {
 			return nil, err
 		}
