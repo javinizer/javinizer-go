@@ -193,7 +193,7 @@ func publishStagedBoundOS(p StagedPublish) (os.FileInfo, error) {
 			_ = fh.Close()
 			return nil, fmt.Errorf("%w after %d attempts for %s: %w", ErrPublishStagedExhausted, PublishStagedBoundAttempts, p.Dest, ErrPublishStagedIdentityBreak)
 		}
-		newStaged, newFh, serr := CreateExclusiveStagingFile(p.FS, p.Dest, p.Suffix, p.NextOrdinal(), handleInfo.Mode().Perm())
+		newStaged, newFh, serr := createExclusiveStagingFile(p.FS, p.Dest, p.Suffix, p.NextOrdinal(), handleInfo.Mode().Perm(), p.ModeBestEffort)
 		if serr != nil {
 			_ = fh.Close()
 			return nil, fmt.Errorf("re-stage substituted staged file for %s: %w: %w", p.Dest, serr, ErrPublishStagedIdentityBreak)

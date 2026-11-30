@@ -30,7 +30,7 @@ func TestCreateExclusiveStagingFileModeBestEffortNativeRefusal(t *testing.T) {
 
 	strictParent := t.TempDir()
 	_, _, err = CreateExclusiveStagingFile(fs, filepath.Join(strictParent, "media"), ".tmp", 0, 0o666)
-	require.ErrorIs(t, err, syscall.EPERM, "media staging keeps the strict mode contract")
+	require.ErrorIs(t, err, syscall.EPERM, "CreateExclusiveStagingFile keeps the strict mode contract")
 	entries, err := os.ReadDir(strictParent)
 	require.NoError(t, err)
 	require.Empty(t, entries)

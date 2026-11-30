@@ -194,8 +194,9 @@ type StagedPublish struct {
 	// re-stages from the handle after a proven substitution; callers pass
 	// their existing per-flow suffix (".rstr" / ".dlrstr" / the re-arm
 	// suffix) and process-local atomic nonce.
-	Suffix      string
-	NextOrdinal func() uint64
+	Suffix         string
+	NextOrdinal    func() uint64
+	ModeBestEffort bool
 }
 
 // PublishStagedBound runs p's staging tail with the staged identity bound
