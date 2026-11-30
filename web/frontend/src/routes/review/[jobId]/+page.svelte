@@ -300,6 +300,16 @@
 						hasEdits={s.editedMovieCount > 0}
 						editCount={s.editedMovieCount}
 						savingEdits={s.isSavingEdits}
+						profiles={s.profiles}
+						currentProfileId={s.job?.profile_id ?? ''}
+						currentProfileName={s.job?.profile_name}
+						profileMissing={s.job?.profile_missing ?? false}
+						profileDisabled={s.profileSwapDisabled}
+						swappingProfile={s.swappingProfile}
+						suggestedDestination={s.suggestedProfileDestination}
+						onSwapProfile={(id) => { void s.swapProfile(id); }}
+						onUseSuggestedDestination={s.useSuggestedProfileDestination}
+						onDismissSuggestedDestination={s.dismissSuggestedProfileDestination}
 					/>
 
 
@@ -382,6 +392,7 @@
 								bind:showFieldScraperSources={s.showFieldScraperSources}
 								isRescraping={s.rescrapingStates.get(s.currentResult?.result_id || '') || false}
 							jobId={$page.params.jobId}
+							profileId={s.job?.profile_id ?? ''}
 								onOpenRescrape={() => s.currentResult && s.openRescrapeModal(s.currentResult.movie_id)}
 							onOpenSourceViewer={openSourceViewer}
 								onResetCurrentMovie={s.resetCurrentMovie}

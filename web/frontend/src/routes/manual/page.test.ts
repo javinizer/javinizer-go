@@ -2,22 +2,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
-import { setPendingScrape, clearPendingScrape } from '$lib/stores/pending-scrape.svelte';
+import {
+	setPendingScrape,
+	getPendingScrape,
+	buildPendingScrapeSnapshot,
+	clearPendingScrape,
+} from '$lib/stores/pending-scrape.svelte';
 import type { PendingScrape } from '$lib/stores/pending-scrape.svelte';
 import ManualPage from './+page.svelte';
 import { goto as mockGoto } from '$app/navigation';
 
 vi.mock('$lib/api/client', () => ({
-	apiClient: { batchScrape: vi.fn() }
+	apiClient: {
+		batchScrape: vi.fn(),
+		getScrapers: vi.fn(),
+		listProfiles: vi.fn(),
+	},
 }));
 vi.mock('$lib/stores/background-job.svelte', () => ({
-	startJob: vi.fn()
+	startJob: vi.fn(),
 }));
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const mod = await import('$lib/api/client');
 const bg = await import('$lib/stores/background-job.svelte');
 const mockBatchScrape = vi.mocked(mod.apiClient.batchScrape);
+const mockGetScrapers = vi.mocked(mod.apiClient.getScrapers);
+const mockListProfiles = vi.mocked(mod.apiClient.listProfiles);
 const mockStartJob = vi.mocked(bg.startJob);
 const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
 
@@ -25,24 +36,37 @@ function snapshot(overrides: Partial<PendingScrape> = {}): PendingScrape {
 	return {
 		version: 2,
 		files: ['/library/a.mp4'],
-		applyPlan: { version: 1, video_operation: 'organize', destination: '/out', nfo_output: 'write', media_policy: 'missing' },
+		applyPlan: {
+			version: 1,
+			video_operation: 'organize',
+			destination: '/out',
+			nfo_output: 'write',
+			media_policy: 'missing',
+		},
 		showScraperSelector: true,
 		selectedScrapers: ['javdb'],
 		force: false,
-		...overrides
+		...overrides,
 	};
 }
 
 function renderPage() {
-	return render(ManualPage, {}, {
-		wrapper: QueryClientWrapper,
-		wrapperProps: { client }
-	});
+	return render(
+		ManualPage,
+		{},
+		{
+			wrapper: QueryClientWrapper,
+			wrapperProps: { client },
+		},
+	);
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	client.clear();
 	mockBatchScrape.mockResolvedValue({ job_id: 'job-1' } as never);
+	mockGetScrapers.mockResolvedValue([] as never);
+	mockListProfiles.mockResolvedValue({ profiles: [], total: 0 } as never);
 	clearPendingScrape();
 	if (typeof sessionStorage !== 'undefined') sessionStorage.clear();
 });
@@ -66,17 +90,19 @@ describe('/manual tracer', () => {
 		await fireEvent.click(submitBtn);
 
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape).toHaveBeenCalledWith(expect.objectContaining({
-			files: ['/library/a.mp4'],
-			strict: false,
-			force: false,
-			destination: '/out',
-			update: false,
-			selected_scrapers: ['javdb'],
-			operation_mode: 'organize',
-			manual_inputs: { '/library/a.mp4': 'IPX-123' },
-			apply_plan: expect.objectContaining({ video_operation: 'organize' })
-		}));
+		expect(mockBatchScrape).toHaveBeenCalledWith(
+			expect.objectContaining({
+				files: ['/library/a.mp4'],
+				strict: false,
+				force: false,
+				destination: '/out',
+				update: false,
+				selected_scrapers: ['javdb'],
+				operation_mode: 'organize',
+				manual_inputs: { '/library/a.mp4': 'IPX-123' },
+				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+			}),
+		);
 		expect(mockStartJob).toHaveBeenCalledWith('job-1');
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['batch-jobs'] });
 		expect(mockGoto).not.toHaveBeenCalled();
@@ -85,7 +111,10 @@ describe('/manual tracer', () => {
 	it('redirects to /browse on direct nav with no pending store (#2)', async () => {
 		renderPage();
 		await waitFor(() =>
-			expect(mockGoto).toHaveBeenCalledWith('/browse', expect.objectContaining({ replaceState: true }))
+			expect(mockGoto).toHaveBeenCalledWith(
+				'/browse',
+				expect.objectContaining({ replaceState: true }),
+			),
 		);
 	});
 
@@ -103,14 +132,21 @@ describe('/manual tracer', () => {
 		expect(scrapeRender.queryByText('Preset')).toBeNull();
 
 		clearPendingScrape();
-		setPendingScrape(snapshot({
-			applyPlan: {
-				version: 1, video_operation: 'leave-in-place', nfo_output: 'write', media_policy: 'missing',
-				merge: { scalar_strategy: 'prefer-scraper', array_strategy: 'replace' }
-			}
-		}));
+		setPendingScrape(
+			snapshot({
+				applyPlan: {
+					version: 1,
+					video_operation: 'leave-in-place',
+					nfo_output: 'write',
+					media_policy: 'missing',
+					merge: { scalar_strategy: 'prefer-scraper', array_strategy: 'replace' },
+				},
+			}),
+		);
 		const updateRender = renderPage();
-		expect(updateRender.getByText('Existing metadata: Prefer Scraped, arrays Replace')).toBeTruthy();
+		expect(
+			updateRender.getByText('Existing metadata: Prefer Scraped, arrays Replace'),
+		).toBeTruthy();
 	});
 
 	it('removes the row from the batch and the request when "Remove from batch" is clicked (#4.8a)', async () => {
@@ -141,17 +177,19 @@ describe('/manual tracer', () => {
 		// is absent from both files[] and manual_inputs.
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape).toHaveBeenCalledWith(expect.objectContaining({
-			files: ['/library/b.mp4'],
-			strict: false,
-			force: false,
-			destination: '/out',
-			update: false,
-			selected_scrapers: ['javdb'],
-			operation_mode: 'organize',
-			manual_inputs: { '/library/b.mp4': 'IPX-999' },
-			apply_plan: expect.objectContaining({ video_operation: 'organize' })
-		}));
+		expect(mockBatchScrape).toHaveBeenCalledWith(
+			expect.objectContaining({
+				files: ['/library/b.mp4'],
+				strict: false,
+				force: false,
+				destination: '/out',
+				update: false,
+				selected_scrapers: ['javdb'],
+				operation_mode: 'organize',
+				manual_inputs: { '/library/b.mp4': 'IPX-999' },
+				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+			}),
+		);
 	});
 
 	it('empties every row input but keeps the rows when "Clear all overrides" is clicked (#4.8b)', async () => {
@@ -183,26 +221,111 @@ describe('/manual tracer', () => {
 		// Submit still carries every file, with manual_inputs dropped (no overrides).
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
-		expect(mockBatchScrape).toHaveBeenCalledWith(expect.objectContaining({
-			files: ['/library/a.mp4', '/library/b.mp4'],
-			strict: false,
-			force: false,
-			destination: '/out',
-			update: false,
-			selected_scrapers: ['javdb'],
-			operation_mode: 'organize',
-			manual_inputs: undefined,
-			apply_plan: expect.objectContaining({ video_operation: 'organize' })
-		}));
+		expect(mockBatchScrape).toHaveBeenCalledWith(
+			expect.objectContaining({
+				files: ['/library/a.mp4', '/library/b.mp4'],
+				strict: false,
+				force: false,
+				destination: '/out',
+				update: false,
+				selected_scrapers: ['javdb'],
+				operation_mode: 'organize',
+				manual_inputs: undefined,
+				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+			}),
+		);
 	});
 });
 
-it.each([false,true])('manual evidence choice is fresh, explicit and reset after accepted submission (%s)', async (enabled) => {
-	setPendingScrape(Object.assign(snapshot(),{showOfflineEvidence:true})); const view=renderPage();
-	const option=view.getByRole('checkbox',{name:/Show offline R18/}) as HTMLInputElement; expect(option.checked).toBe(false);
-	await fireEvent.input(view.getByLabelText('Manual input for /library/a.mp4'),{target:{value:'IPX-123'}});
-	if(enabled) await fireEvent.click(option); await fireEvent.click(view.getByRole('button',{name:'Start manual scrape'}));
-	await waitFor(()=>expect(mockBatchScrape).toHaveBeenCalledTimes(1)); const request=mockBatchScrape.mock.calls[0][0];
-	if(enabled) expect(request.show_offline_evidence).toBe(true); else expect(request).not.toHaveProperty('show_offline_evidence');
-	await waitFor(()=>expect(option.checked).toBe(false));
+it.each([false, true])(
+	'manual evidence choice is fresh, explicit and reset after accepted submission (%s)',
+	async (enabled) => {
+		setPendingScrape(Object.assign(snapshot(), { showOfflineEvidence: true }));
+		const view = renderPage();
+		const option = view.getByRole('checkbox', { name: /Show offline R18/ }) as HTMLInputElement;
+		expect(option.checked).toBe(false);
+		await fireEvent.input(view.getByLabelText('Manual input for /library/a.mp4'), {
+			target: { value: 'IPX-123' },
+		});
+		if (enabled) await fireEvent.click(option);
+		await fireEvent.click(view.getByRole('button', { name: 'Start manual scrape' }));
+		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
+		const request = mockBatchScrape.mock.calls[0][0];
+		if (enabled) expect(request.show_offline_evidence).toBe(true);
+		else expect(request).not.toHaveProperty('show_offline_evidence');
+		await waitFor(() => expect(option.checked).toBe(false));
+	},
+);
+
+describe('/manual profile forwarding', () => {
+	it('preserves profileId in pending-scrape snapshot and sessionStorage migration', () => {
+		const snap = buildPendingScrapeSnapshot({
+			files: ['/library/a.mp4'],
+			applyPlan: {
+				version: 1,
+				video_operation: 'organize',
+				destination: '/out',
+				nfo_output: 'write',
+				media_policy: 'missing',
+			},
+			showScraperSelector: false,
+			selectedScrapers: [],
+			force: false,
+			profileId: 'prof-anime',
+		});
+		expect(snap.profileId).toBe('prof-anime');
+		setPendingScrape(snap);
+		expect(getPendingScrape()?.profileId).toBe('prof-anime');
+
+		const emptySnap = buildPendingScrapeSnapshot({
+			files: ['/library/a.mp4'],
+			applyPlan: {
+				version: 1,
+				video_operation: 'organize',
+				destination: '/out',
+				nfo_output: 'write',
+				media_policy: 'missing',
+			},
+			showScraperSelector: false,
+			selectedScrapers: [],
+			force: false,
+			profileId: '',
+		});
+		expect(emptySnap).not.toHaveProperty('profileId');
+	});
+
+	it('fetches profile-scoped scrapers, shows profile badge, and forwards profile_id on submit', async () => {
+		mockGetScrapers.mockResolvedValue([
+			{ name: 'r18dev', display_title: 'R18.dev', enabled: true },
+		] as never);
+		mockListProfiles.mockResolvedValue({
+			profiles: [{ id: 'prof-anime', slug: 'anime', name: 'Anime 4K' }],
+			total: 1,
+		} as never);
+		setPendingScrape(
+			snapshot({ profileId: 'prof-anime', showScraperSelector: false, selectedScrapers: [] }),
+		);
+
+		const { findByText, getByRole } = renderPage();
+
+		await waitFor(() => expect(mockGetScrapers).toHaveBeenCalledWith('prof-anime'));
+		expect(await findByText('Profile: Anime 4K')).toBeTruthy();
+
+		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
+		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
+		expect(mockBatchScrape.mock.calls[0][0].profile_id).toBe('prof-anime');
+	});
+
+	it('omits profile_id and profile badge when using default config', async () => {
+		setPendingScrape(snapshot());
+		const { queryByText, getByRole } = renderPage();
+
+		await waitFor(() => expect(mockGetScrapers).toHaveBeenCalledWith(undefined));
+		expect(mockListProfiles).not.toHaveBeenCalled();
+		expect(queryByText(/^Profile:/)).toBeNull();
+
+		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
+		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
+		expect(mockBatchScrape.mock.calls[0][0]).not.toHaveProperty('profile_id');
+	});
 });

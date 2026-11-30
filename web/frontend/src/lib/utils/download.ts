@@ -15,9 +15,11 @@ interface SaveFileErrorBody {
 // streamed to POST /desktop/save-file?filename=<name>, which the desktop
 // reverse proxy answers with a native save dialog and streams to disk without
 // an in-memory copy (exports can reach hundreds of MB).
-export async function saveJsonFile(filename: string, data: unknown): Promise<SaveFileResult> {
-	const content = JSON.stringify(data, null, 2);
-
+export async function saveTextFile(
+	filename: string,
+	content: string,
+	mimeType: string,
+): Promise<SaveFileResult> {
 	if (isDesktopApp()) {
 		const resp = await fetch(`/desktop/save-file?filename=${encodeURIComponent(filename)}`, {
 			method: 'POST',
@@ -29,15 +31,13 @@ export async function saveJsonFile(filename: string, data: unknown): Promise<Sav
 			try {
 				const body = (await resp.json()) as SaveFileErrorBody;
 				if (body.error) detail = body.error;
-			} catch {
-				// non-JSON error body: keep the HTTP-status detail
-			}
+			} catch {}
 			throw new Error(detail);
 		}
 		return (await resp.json()) as SaveFileResult;
 	}
 
-	const blob = new Blob([content], { type: 'application/json' });
+	const blob = new Blob([content], { type: mimeType });
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement('a');
 	a.href = url;
@@ -47,4 +47,12 @@ export async function saveJsonFile(filename: string, data: unknown): Promise<Sav
 	document.body.removeChild(a);
 	URL.revokeObjectURL(url);
 	return { saved: true };
+}
+
+export async function saveJsonFile(filename: string, data: unknown): Promise<SaveFileResult> {
+	return saveTextFile(filename, JSON.stringify(data, null, 2), 'application/json');
+}
+
+export async function saveYamlFile(filename: string, yaml: string): Promise<SaveFileResult> {
+	return saveTextFile(filename, yaml, 'application/x-yaml');
 }

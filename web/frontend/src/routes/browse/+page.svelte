@@ -25,10 +25,10 @@
 		buildPendingScrapeSnapshot
 	} from '$lib/stores/pending-scrape.svelte';
 	import { clearManualInputs } from '$lib/stores/manual-inputs-session';
-	import { createConfigQuery, createScrapersQuery } from '$lib/query/queries';
+	import { createConfigQuery, createProfilesQuery, createScrapersQuery } from '$lib/query/queries';
 	import { isTerminalStatus } from '$lib/utils/job-progress';
 	import { Play, FolderOutput, FolderOpen, FileEdit, FileText, RotateCcw, LoaderCircle, RefreshCw, Settings, ChevronUp, ChevronDown, X, Scan, FileX, Download, Replace, ImageOff, ListChecks, CircleAlert, TriangleAlert } from 'lucide-svelte';
-	import type { Scraper, FileInfo, Config, BrowseResponse } from '$lib/api/types';
+	import type { Scraper, FileInfo, Config, BrowseResponse, ProfileResponse, ProfileSectionName } from '$lib/api/types';
 	import type { BatchApplyPlan, MediaPolicy, MergePreset, NFOOutputPolicy, OperationMode, ScalarMergeStrategy, ArrayMergeStrategy, VideoOperation } from '$lib/api/types';
 	import { applyPlanSummary, applyPreset as applyPlanPreset, arrayStrategyLabel, defaultApplyPlan, initialApplyPlan, migrateLegacyPlan, normalizeApplyPlan, projectLegacyPlan, scalarStrategyLabel, setMergeStrategies, validateApplyPlan } from '$lib/apply-plan';
 	import { BrowseBootstrapCookie, encodeBrowseBootstrap, type BrowseBootstrap } from '$lib/browse-bootstrap';
@@ -73,8 +73,52 @@
 	let currentBrowserPath = $state('');
 	let browserReset = $state(0);
 	let activeInitialBrowse = $derived(!returnPath && browserReset === 0 ? serverInitialBrowse : null);
+	const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
+	const STORAGE_KEY_PROFILE = 'javinizer_selected_profile';
+
+	function readStoredProfile(): string {
+		try {
+			return (localStorage.getItem(STORAGE_KEY_PROFILE) ?? '').trim();
+		} catch {
+			return '';
+		}
+	}
+
+	function saveStoredProfile(id: string) {
+		try {
+			if (id) {
+				localStorage.setItem(STORAGE_KEY_PROFILE, id);
+			} else {
+				localStorage.removeItem(STORAGE_KEY_PROFILE);
+			}
+		} catch {}
+	}
+
+	function readInitialSelectedProfileId(): string {
+		if (typeof sessionStorage !== 'undefined') {
+			try {
+				const raw = sessionStorage.getItem(STORAGE_KEY_SCRAPE_STATE);
+				if (raw) {
+					const saved = JSON.parse(raw) as Partial<BrowseScrapeState>;
+					if (typeof saved.selectedProfileId === 'string') {
+						return saved.selectedProfileId.trim();
+					}
+				}
+			} catch {}
+		}
+		if (typeof browseBootstrap?.selectedProfileId === 'string' && browseBootstrap.selectedProfileId.trim()) {
+			return browseBootstrap.selectedProfileId.trim();
+		}
+		return readStoredProfile();
+	}
+
+	let selectedProfileId = $state(readInitialSelectedProfileId());
+	let profileSelectEl: HTMLSelectElement | undefined = $state();
+	let profileChangeSeq = 0;
+
 	const configQuery = createConfigQuery();
-	const scrapersQuery = createScrapersQuery();
+	const profilesQuery = createProfilesQuery();
+	const scrapersQuery = createScrapersQuery(() => selectedProfileId);
 	const queryClient = useQueryClient();
 	const cwdQuery = createQuery(() => ({
 		queryKey: ['cwd'],
@@ -82,6 +126,10 @@
 		enabled: !initialPath,
 	}));
 
+	let profiles = $derived(profilesQuery.data?.profiles ?? []);
+	let selectedProfile: ProfileResponse | null = $derived(
+		profiles.find((p) => p.id === selectedProfileId || p.slug === selectedProfileId) ?? null
+	);
 	let config = $derived(configQuery.data ?? null);
 	let availableScrapers = $derived(scrapersQuery.data ?? []);
 	let showOfflineEvidence = $state(false);
@@ -91,12 +139,37 @@
 
 	$effect(() => {
 		const scrapers = scrapersQuery.data;
-		if (scrapers && scrapers.length > 0) {
+		if (!scrapersInitialized && scrapers && scrapers.length > 0) {
 			untrack(() => {
-				if (!scrapersInitialized) {
-					scrapersInitialized = true;
-					selectedScrapers = scrapers.filter((s) => s.enabled).map((s) => s.name);
-				}
+				scrapersInitialized = true;
+				selectedScrapers = scrapers.filter((s) => s.enabled).map((s) => s.name);
+			});
+		}
+	});
+
+	$effect(() => {
+		profiles;
+		if (profileSelectEl) {
+			profileSelectEl.value = selectedProfileId;
+		}
+	});
+
+	$effect(() => {
+		if (!profilesQuery.isSuccess || profilesQuery.isFetching || !selectedProfileId) return;
+		const match = profiles.find((p) => p.id === selectedProfileId || p.slug === selectedProfileId);
+		if (!match) {
+			untrack(() => {
+				selectedProfileId = '';
+				saveStoredProfile('');
+				showScraperSelector = false;
+				selectedScrapers = [];
+				scrapersInitialized = false;
+				toastStore.warning(m.browse_profile_missing_fallback(), 5000);
+			});
+		} else if (match.id !== selectedProfileId) {
+			untrack(() => {
+				selectedProfileId = match.id;
+				saveStoredProfile(match.id);
 			});
 		}
 	});
@@ -172,8 +245,6 @@
 	// Back round-trip from /manual preserves selection + globals. When hydrated
 	// selectedScrapers is non-empty, scrapersInitialized is locked so the
 	// all-enabled re-init on remount is skipped.
-	const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
-
 	interface BrowseScrapeState {
 		version?: 2;
 		applyPlan?: BatchApplyPlan | null;
@@ -190,6 +261,7 @@
 		arrayStrategy: ArrayStrategy;
 		manualScrapeMode: boolean;
 		planExpanded?: boolean;
+		selectedProfileId?: string;
 	}
 
 	let scrapeStateHydrated = $state(false);
@@ -240,12 +312,14 @@
 			if (saved.arrayStrategy) arrayStrategy = saved.arrayStrategy;
 			if (typeof saved.manualScrapeMode === 'boolean') manualScrapeMode = saved.manualScrapeMode;
 			if (typeof saved.planExpanded === 'boolean') planExpanded = saved.planExpanded;
+			if (typeof saved.selectedProfileId === 'string') selectedProfileId = saved.selectedProfileId.trim();
 		} catch {}
 	});
 
 	$effect(() => {
 		if (!scrapeStateHydrated || !planInitialized) return;
 		if (typeof sessionStorage === 'undefined') return;
+		const activeProfileId = selectedProfileId.trim();
 		const state: BrowseScrapeState = {
 			version: 2,
 			applyPlan: applyPlan ? normalizeApplyPlan(applyPlan) : null,
@@ -261,7 +335,8 @@
 			scalarStrategy,
 			arrayStrategy,
 			manualScrapeMode,
-			planExpanded
+			planExpanded,
+			...(activeProfileId ? { selectedProfileId: activeProfileId } : {})
 		};
 		try {
 			sessionStorage.setItem(STORAGE_KEY_SCRAPE_STATE, JSON.stringify(state));
@@ -277,7 +352,8 @@
 				showScraperSelector,
 				selectedScrapers,
 				manualScrapeMode,
-				planExpanded
+				planExpanded,
+				...(activeProfileId ? { selectedProfileId: activeProfileId } : {})
 			};
 			document.cookie = `${BrowseBootstrapCookie}=${encodeBrowseBootstrap(bootstrap)}; Path=/; SameSite=Lax${typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : ''}`;
 		} catch {}
@@ -504,16 +580,121 @@
 		saveStoredPath(STORAGE_KEY_INPUT, path);
 	}
 
+	function profileSectionLabel(section: ProfileSectionName): string {
+		switch (section) {
+			case 'file_matching':
+				return m.profile_section_file_matching();
+			case 'metadata':
+				return m.profile_section_metadata();
+			case 'output':
+				return m.profile_section_output();
+			case 'scrapers':
+				return m.profile_section_scrapers();
+			default:
+				return section;
+		}
+	}
+
+	async function handleProfileChange(nextId: string) {
+		const seq = ++profileChangeSeq;
+		const trimmedId = nextId.trim();
+		if (!trimmedId) {
+			selectedProfileId = '';
+			saveStoredProfile('');
+			showScraperSelector = false;
+			scrapersInitialized = true;
+			try {
+				const scrapers = await queryClient.fetchQuery({
+					queryKey: ['scrapers'],
+					queryFn: () => apiClient.getScrapers(),
+					staleTime: 0
+				});
+				if (seq !== profileChangeSeq || selectedProfileId !== '') return;
+				selectedScrapers = scrapers.filter((s) => s.enabled).map((s) => s.name);
+			} catch {}
+			return;
+		}
+
+		const profile = profiles.find((p) => p.id === trimmedId || p.slug === trimmedId) ?? null;
+		const resolvedId = profile ? profile.id : trimmedId;
+		selectedProfileId = resolvedId;
+		saveStoredProfile(resolvedId);
+
+		if (profile) {
+			const nextSource = profile.source_dir?.trim();
+			if (nextSource) {
+				initialPath = nextSource;
+				currentBrowserPath = '';
+				selectedFolders = [];
+				triggerScan = 0;
+				browserReset++;
+				pathInitialized = true;
+			}
+
+			const nextDest = profile.destination_dir?.trim() ?? '';
+			if (nextDest) {
+				destinationPath = nextDest;
+			}
+
+			if (profile.default_apply_plan) {
+				try {
+					let nextPlan = normalizeApplyPlan(profile.default_apply_plan);
+					if (nextPlan.video_operation === 'organize') {
+						if (nextDest && nextPlan.destination !== nextDest) {
+							nextPlan = normalizeApplyPlan({ ...nextPlan, destination: nextDest });
+						} else if (!nextDest && nextPlan.destination) {
+							destinationPath = nextPlan.destination;
+						}
+					}
+					selectedVideoOperation = nextPlan.video_operation;
+					applyPlan = nextPlan;
+					planMigrationWarning = undefined;
+					planInitialized = true;
+				} catch {}
+			} else if (nextDest && applyPlan?.video_operation === 'organize') {
+				applyPlan = normalizeApplyPlan({ ...applyPlan, destination: nextDest });
+			}
+		}
+
+		const hasProfileScrapers = Boolean(profile?.selected_scrapers && profile.selected_scrapers.length > 0);
+		if (hasProfileScrapers && profile) {
+			selectedScrapers = [...profile.selected_scrapers];
+			showScraperSelector = true;
+			scrapersInitialized = true;
+		} else {
+			showScraperSelector = false;
+			scrapersInitialized = true;
+		}
+
+		try {
+			const scrapers = await queryClient.fetchQuery({
+				queryKey: ['scrapers', resolvedId],
+				queryFn: () => apiClient.getScrapers(resolvedId),
+				staleTime: 0
+			});
+			if (seq !== profileChangeSeq || selectedProfileId !== resolvedId) return;
+			if (!hasProfileScrapers) {
+				selectedScrapers = scrapers.filter((s) => s.enabled).map((s) => s.name);
+			}
+		} catch {}
+	}
+
 	// Unified scan handler - handles both recursive and non-recursive scans
 	// filter: when provided with recursive scan, only scans directories/files matching the filter (case-insensitive)
 	async function handleScan(path: string, recursive: boolean, visibleFiles: FileInfo[], filter: string = '', selectedFolders: string[] = []) {
 		if (!path.trim()) return;
 
+		const activeProfileId = selectedProfileId.trim();
 		scanning = true;
 		try {
 			if (recursive && selectedFolders.length > 0) {
 				const scanPromises = selectedFolders.map(folderPath =>
-					apiClient.scan({ path: folderPath, recursive: true, filter: filter || undefined })
+					apiClient.scan({
+						path: folderPath,
+						recursive: true,
+						filter: filter || undefined,
+						...(activeProfileId ? { profile_id: activeProfileId } : {})
+					})
 				);
 				const settled = await Promise.allSettled(scanPromises);
 				const seenPaths = new Set<string>();
@@ -553,7 +734,8 @@
 				const response = await apiClient.scan({
 					path: path,
 					recursive: recursive,
-					filter: recursive ? filter : undefined
+					filter: recursive ? filter : undefined,
+					...(activeProfileId ? { profile_id: activeProfileId } : {})
 				});
 
 				let matchedFiles: string[];
@@ -622,13 +804,19 @@
 
 	function continueToManual() {
 		if (selectedFiles.length === 0 || !applyPlan || planErrors.length > 0) return;
+		const activeProfileId = selectedProfileId.trim();
+		const effectiveShowScrapers = showScraperSelector || (selectedProfile?.selected_scrapers?.length ?? 0) > 0;
+		const effectiveScrapers = showScraperSelector
+			? selectedScrapers
+			: (selectedProfile?.selected_scrapers?.length ? [...selectedProfile.selected_scrapers] : []);
 		setPendingScrape(buildPendingScrapeSnapshot({
 			files: selectedFiles,
 			applyPlan: normalizeApplyPlan(applyPlan),
 			migrationWarning: planMigrationWarning,
-			showScraperSelector,
-			selectedScrapers: showScraperSelector ? selectedScrapers : [],
-			force: forceRefresh
+			showScraperSelector: effectiveShowScrapers,
+			selectedScrapers: effectiveScrapers,
+			force: forceRefresh,
+			...(activeProfileId ? { profileId: activeProfileId } : {})
 		}));
 		void goto('/manual');
 	}
@@ -638,16 +826,21 @@
 		const plan = normalizeApplyPlan(applyPlan);
 		const legacy = projectLegacyPlan(plan);
 		const isUpdateMode = plan.video_operation === 'leave-in-place';
+		const activeProfileId = selectedProfileId.trim();
+		const effectiveSelectedScrapers = showScraperSelector
+			? selectedScrapers
+			: (selectedProfile?.selected_scrapers?.length ? selectedProfile.selected_scrapers : undefined);
 		scraping = true;
 		try {
 			const response = await apiClient.batchScrape({
 				files: selectedFiles,
 				...(showOfflineEvidence ? { show_offline_evidence: true } : {}),
+				...(activeProfileId ? { profile_id: activeProfileId } : {}),
 				strict: false,
 				force: forceRefresh,
 				...legacy,
 				apply_plan: plan,
-				selected_scrapers: showScraperSelector ? selectedScrapers : undefined
+				selected_scrapers: effectiveSelectedScrapers
 			});
 			showOfflineEvidence = false;
 			startJob(response.job_id);
@@ -743,6 +936,52 @@
 			</Button>
 		</div>
 
+		<Card class="px-4 py-3 sm:px-5">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div class="flex flex-wrap items-center gap-3 min-w-0">
+					<div class="flex items-center gap-2">
+						<label for="browse-profile-select" class="text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+							{m.browse_profile_label()}
+						</label>
+						<select
+							id="browse-profile-select"
+							bind:this={profileSelectEl}
+							value={selectedProfileId}
+							onchange={(e) => void handleProfileChange(e.currentTarget.value)}
+							class="h-9 min-w-[12rem] rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							<option value="">{m.profile_default_option()}</option>
+							{#each profiles as profile (profile.id)}
+								<option value={profile.id}>{profile.name}</option>
+							{/each}
+						</select>
+					</div>
+
+					{#if selectedProfile}
+						<div class="flex flex-wrap items-center gap-1.5">
+							{#each selectedProfile.overridden_sections ?? [] as section}
+								<span class="rounded border border-primary-soft bg-primary-tint px-2 py-0.5 font-mono text-[0.6875rem] text-primary">
+									{profileSectionLabel(section)}
+								</span>
+							{/each}
+							{#if selectedProfile.overrides?.metadata?.nfo?.display_title}
+								<span class="rounded border border-border bg-muted-soft px-2 py-0.5 font-mono text-[0.6875rem] text-foreground">
+									{m.browse_profile_display_title_chip({ template: selectedProfile.overrides.metadata.nfo.display_title })}
+								</span>
+							{/if}
+						</div>
+					{/if}
+				</div>
+
+				<a
+					href={selectedProfile ? `/settings?profile=${encodeURIComponent(selectedProfile.id)}` : '/settings'}
+					class="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline shrink-0"
+				>
+					{selectedProfile ? m.browse_profile_edit() : m.browse_profile_manage()}
+				</a>
+			</div>
+		</Card>
+
 		<!-- Canonical apply plan -->
 		<Card class="overflow-hidden">
 			<div class="flex flex-wrap items-start justify-between gap-3 border-b bg-muted-faint px-5 py-4 {planExpanded ? 'border-border' : 'border-transparent'}">
@@ -787,7 +1026,7 @@
 						<span class="mt-2 hidden w-px flex-1 bg-border sm:block"></span>
 					</div>
 					<div class="min-w-0">
-						<VideoOperationSelector bind:value={selectedVideoOperation} errorId={planErrors.length > 0 ? 'apply-plan-errors' : undefined} renameFile={config?.output?.rename_file} />
+						<VideoOperationSelector bind:value={selectedVideoOperation} errorId={planErrors.length > 0 ? 'apply-plan-errors' : undefined} renameFile={selectedProfile?.overrides?.output?.rename_file ?? config?.output?.rename_file} />
 					</div>
 				</div>
 

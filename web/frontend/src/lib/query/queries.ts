@@ -8,16 +8,28 @@ export function createConfigQuery(enabled?: () => boolean) {
 		queryKey: ['config'],
 		queryFn: () => apiClient.getConfig(),
 		staleTime: 30_000,
-		enabled: enabled?.()
+		enabled: enabled?.(),
 	}));
 }
 
-export function createScrapersQuery() {
+export function createProfilesQuery(enabled?: () => boolean) {
 	return createQuery(() => ({
-		queryKey: ['scrapers'],
-		queryFn: () => apiClient.getScrapers(),
+		queryKey: ['profiles'],
+		queryFn: () => apiClient.listProfiles(),
 		staleTime: 30_000,
+		enabled: enabled?.(),
 	}));
+}
+
+export function createScrapersQuery(getProfileId?: () => string | null | undefined) {
+	return createQuery(() => {
+		const profileId = getProfileId?.()?.trim() || undefined;
+		return {
+			queryKey: profileId ? ['scrapers', profileId] : ['scrapers'],
+			queryFn: () => apiClient.getScrapers(profileId),
+			staleTime: 30_000,
+		};
+	});
 }
 
 export function createBatchJobsQuery() {

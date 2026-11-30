@@ -38,7 +38,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import ScraperSelector from '$lib/components/ScraperSelector.svelte';
 	import OfflineEvidenceOption from '$lib/components/OfflineEvidenceOption.svelte';
-	import { createScrapersQuery } from '$lib/query/queries';
+	import { createProfilesQuery, createScrapersQuery } from '$lib/query/queries';
 	import { portalToBody } from '$lib/actions/portal';
 	import { fade, scale } from 'svelte/transition';
 	import { quintOut } from 'svelte/easing';
@@ -54,7 +54,16 @@
 	let showScraperModal = $state(false);
 	let modalSelectedScrapers = $state<string[]>([]);
 	const queryClient = useQueryClient();
-	const scrapersQuery = createScrapersQuery();
+	const scrapersQuery = createScrapersQuery(() => snapshot?.profileId);
+	const profilesQuery = createProfilesQuery(() => Boolean(snapshot?.profileId));
+	const selectedProfileName = $derived.by(() => {
+		const profileId = snapshot?.profileId;
+		if (!profileId) return null;
+		const match = (profilesQuery.data?.profiles ?? []).find(
+			(p) => p.id === profileId || p.slug === profileId
+		);
+		return match?.name ?? profileId;
+	});
 	const enabledScrapers = $derived(
 		(scrapersQuery.data ?? []).filter((s) => s.enabled).map((s) => s.display_title || s.name)
 	);
@@ -197,7 +206,8 @@
 				apply_plan: snapshot.applyPlan,
 				show_offline_evidence: showOfflineEvidence,
 				selected_scrapers: snapshot.showScraperSelector ? snapshot.selectedScrapers : undefined,
-				force: snapshot.force
+				force: snapshot.force,
+				profile_id: snapshot.profileId || undefined
 			});
 			const res: BatchScrapeResponse = await apiClient.batchScrape(req);
 			showOfflineEvidence = false;
@@ -235,11 +245,18 @@
 
 			<!-- Inherited settings (read-only) -->
 			<Card class="p-5">
-				<div class="flex items-center gap-2 mb-4">
-					<span class="h-2 w-2 rounded-full bg-primary/60"></span>
-					<h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-						{m.manual_selected_settings()}
-					</h2>
+				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+					<div class="flex items-center gap-2">
+						<span class="h-2 w-2 rounded-full bg-primary/60"></span>
+						<h2 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+							{m.manual_selected_settings()}
+						</h2>
+					</div>
+					{#if snapshot.profileId}
+						<span class="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+							{m.browse_profile_label()}: {selectedProfileName}
+						</span>
+					{/if}
 				</div>
 				{#if snapshot.migrationWarning}
 					<div class="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200" role="alert">

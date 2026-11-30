@@ -38,6 +38,7 @@ import type {
 	ExistingNFOResponse,
 	ActressNameOverrideResponse,
 	SaveActressNameOverrideRequest,
+	UpdateJobProfileResponse,
 } from '../types';
 import { BaseClient, type RequestOptions } from './common';
 
@@ -69,6 +70,19 @@ export class JobClient extends BaseClient {
 
 	async listBatchJobs(): Promise<{ jobs: BatchJobResponse[] }> {
 		return this.request<{ jobs: BatchJobResponse[] }>('/api/v1/batch');
+	}
+
+	async updateBatchJobProfile(
+		jobId: string,
+		profileId: string | null,
+	): Promise<UpdateJobProfileResponse> {
+		return this.request<UpdateJobProfileResponse>(
+			`/api/v1/batch/${encodeURIComponent(jobId)}/profile`,
+			{
+				method: 'PATCH',
+				body: JSON.stringify({ profile_id: profileId ?? '' }),
+			},
+		);
 	}
 
 	async updateBatchMovie(
@@ -286,12 +300,14 @@ export class ScraperClient extends BaseClient {
 		});
 	}
 
-	async getAvailableScrapers(): Promise<AvailableScrapersResponse> {
-		return this.request<AvailableScrapersResponse>('/api/v1/scrapers');
+	async getAvailableScrapers(profileId?: string | null): Promise<AvailableScrapersResponse> {
+		const trimmed = profileId?.trim();
+		const query = trimmed ? `?${new URLSearchParams({ profile_id: trimmed })}` : '';
+		return this.request<AvailableScrapersResponse>(`/api/v1/scrapers${query}`);
 	}
 
-	async getScrapers(): Promise<Scraper[]> {
-		const response = await this.getAvailableScrapers();
+	async getScrapers(profileId?: string | null): Promise<Scraper[]> {
+		const response = await this.getAvailableScrapers(profileId);
 		return response.scrapers.map((s) => ({
 			name: s.name,
 			display_title: s.display_title,

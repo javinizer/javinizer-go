@@ -405,7 +405,7 @@
 									{/if}
 
 									<div class="flex-1 min-w-0">
-										<div class="flex items-center gap-2 mb-1">
+										<div class="flex flex-wrap items-center gap-2 mb-1">
 											<span class="font-mono text-xs text-muted-foreground">
 												{job.id.slice(0, 8)}
 											</span>
@@ -413,6 +413,18 @@
 												<statusConfig.icon class="h-3 w-3" />
 												{statusConfig.label}
 											</span>
+											{#if job.profile_id}
+												{#if job.profile_missing}
+													<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400">
+														<AlertTriangle class="h-3 w-3" />
+														{m.jobs_profile_missing()}
+													</span>
+												{:else}
+													<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-secondary-foreground">
+														{job.profile_name || job.profile_id}
+													</span>
+												{/if}
+											{/if}
 										</div>
 										<p class="text-sm truncate mb-1.5" title={job.files?.[0]}>
 											{getFileNames(job)}
