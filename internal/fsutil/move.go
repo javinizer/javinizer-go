@@ -202,7 +202,7 @@ func copyFileDataFsDestReplaced(fs afero.Fs, src, dst string) (bool, error) {
 	// staged name is never published nor unbound-removed (#224). Publish keeps
 	// REPLACE semantics (authorized overwrite); no-clobber uses the separate
 	// NoReplace composites.
-	staged, handle, sErr := CreateExclusiveStagingFile(fs, dst, ".mvstg", noreplaceOrdinal.Add(1), stagingFileMode())
+	staged, handle, sErr := CreateExclusiveStagingFileModeBestEffort(fs, dst, ".mvstg", noreplaceOrdinal.Add(1), stagingFileMode())
 	if sErr != nil {
 		return false, fmt.Errorf("failed to create destination: %w", sErr)
 	}
@@ -233,11 +233,12 @@ func copyFileDataFsDestReplaced(fs afero.Fs, src, dst string) (bool, error) {
 			}
 			return pubErr
 		},
-		Staged:      staged,
-		Handle:      handle,
-		Dest:        dst,
-		Suffix:      ".mvstg",
-		NextOrdinal: nextNoReplaceOrdinal,
+		Staged:         staged,
+		Handle:         handle,
+		Dest:           dst,
+		Suffix:         ".mvstg",
+		NextOrdinal:    nextNoReplaceOrdinal,
+		ModeBestEffort: true,
 	}
 	if err := PublishStagedBound(p); err != nil {
 		// Same discard discipline as the no-replace composites: the old
