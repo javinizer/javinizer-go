@@ -128,6 +128,8 @@ scrapers:
     - dlgetchu
     - fc2
     - javstash
+    - xcity
+    - avchannel
   proxy:                  # Optional global proxy for all scrapers
     enabled: false
     default_profile: "main"   # Profile used by default when proxy is enabled
@@ -144,7 +146,18 @@ scrapers:
 
 **user_agent**: HTTP User-Agent header sent to scraper websites. Empty by default — Javinizer then sends a Chrome-like User-Agent, and the r18dev scraper automatically uses the `Javinizer (+https://github.com/javinizer/javinizer-go)` UA. Set this only to override the default.
 
-**priority**: Order to query scrapers. First scraper is tried first. If it fails, the next one is attempted. The default list contains all 14 supported scrapers (`r18dev, libredmm, dmm, javlibrary, javdb, javbus, jav321, mgstage, tokyohot, aventertainment, caribbeancom, dlgetchu, fc2, javstash`).
+**priority**: Order to query scrapers. First scraper is tried first. If it fails, the next one is attempted. The default list contains all 16 supported scrapers (`r18dev, libredmm, dmm, javlibrary, javdb, javbus, jav321, mgstage, tokyohot, aventertainment, caribbeancom, dlgetchu, fc2, javstash, xcity, avchannel`).
+
+**Image-only sources** (`xcity`, `avchannel`, both disabled by default) return only a cover/poster, and only when it is larger than the usual DMM package images (xcity: front scan at least 600x800 and spread at least 1000px wide; av-channel: cover at least 1000px wide). Otherwise they report "not found" and the next source is used. To prefer them, enable them and list them first in the per-field priorities:
+
+```yaml
+metadata:
+  priority:
+    cover_url: [xcity, avchannel, r18dev, dmm]
+    poster_url: [xcity, avchannel, r18dev, dmm]
+```
+
+For dual-release titles whose www.dmm.co.jp search only lists the DVD, the `dmm` scraper also looks up the digital release on video.dmm.co.jp and uses its larger package images when one exists.
 
 **proxy**: Global HTTP/SOCKS5 proxy used by all scrapers by default. Define reusable connection profiles under `profiles`, pick the global default with `default_profile`, and enable with `enabled: true`. A direct top-level `url`/`username`/`password` is **not** supported — the config loader rejects those legacy fields. Each scraper can override via `scrapers.<name>.proxy` with `profile: <name>` to reference a profile from `scrapers.proxy.profiles`. FlareSolverr is configured separately at `scrapers.flaresolverr` (global) or `scrapers.<name>.flaresolverr` (per-scraper) — it is **not** nested under `proxy`.
 
@@ -1441,6 +1454,8 @@ scrapers:
     - dlgetchu
     - fc2
     - javstash
+    - xcity
+    - avchannel
   scrape_actress: true
   flaresolverr:
     enabled: false

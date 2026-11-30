@@ -100,6 +100,8 @@ docker run --rm \
 | `caribbeancom` | No | `ja`, `en` | Caribbeancom-specific source. |
 | `fc2` | No | N/A | FC2 source. |
 | `javstash` | No | `en`, `ja` | GraphQL API scraper; requires API key from javstash.org. |
+| `xcity` | No | N/A | Image-only: high-res package scans from xcity.jp; returns nothing when only thumbnails exist. |
+| `avchannel` | No | N/A | Image-only: larger covers (about 1280px wide) from av-channel.com for some older titles. |
 
 ---
 

@@ -36,6 +36,10 @@ export function formatScraperName(name: string): string {
 			return 'FC2';
 		case 'javstash':
 			return 'JAVStash';
+		case 'xcity':
+			return 'XCITY';
+		case 'avchannel':
+			return 'AV Channel';
 		default:
 			return name;
 	}

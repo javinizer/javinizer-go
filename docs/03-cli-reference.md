@@ -870,7 +870,7 @@ Database: data/javinizer.db (sqlite)
 Server: localhost:8765
 
 Scrapers:
-  Priority: [r18dev libredmm dmm javlibrary javdb javbus jav321 mgstage tokyohot aventertainment caribbeancom dlgetchu fc2 javstash]
+  Priority: [r18dev libredmm dmm javlibrary javdb javbus jav321 mgstage tokyohot aventertainment caribbeancom dlgetchu fc2 javstash xcity avchannel]
   - R18.dev: true
   - LibreDMM (Fanza, MGStage, SOD, FC2): false
   - DMM/Fanza: false
@@ -885,6 +885,8 @@ Scrapers:
   - DLGetchu: false
   - FC2: false
   - JAVStash: false
+  - XCITY (high-res images): false
+  - AV Channel (high-res covers): false
 
 Output:
   - Folder format: <ID> [<STUDIO>] - <TITLE> (<YEAR>)

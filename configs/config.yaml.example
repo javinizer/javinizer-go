@@ -113,6 +113,8 @@ scrapers:
         - dlgetchu
         - fc2
         - javstash
+        - xcity
+        - avchannel
     # NEW: Global scrape_actress default (opt-out behavior)
     scrape_actress: true
 
@@ -244,6 +246,16 @@ scrapers:
         api_key: "" # API key for authentication (or set JAVSTASH_API_KEY env var)
         base_url: "https://javstash.org/graphql"
         language: en # en | ja
+    # Image-only sources: they return a cover/poster only when it is larger
+    # than the usual DMM package images, and no other metadata. To prefer them,
+    # list them first in metadata.priority.cover_url / poster_url, e.g.
+    # cover_url: [xcity, avchannel, r18dev, dmm].
+    xcity:
+        enabled: false # High-res package scans (front 1778x2521, spread 3557x2521 for many ~2018+ titles)
+        base_url: "https://xcity.jp"
+    avchannel:
+        enabled: false # Larger covers (about 1280px wide) for some older titles
+        base_url: "https://www.av-channel.com"
 metadata:
     # Per-field priorities default to inherit `scrapers.priority` (empty []).
     # A non-empty list here locks the field to those scrapers exclusively with

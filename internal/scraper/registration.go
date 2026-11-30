@@ -1,6 +1,7 @@
 package scraper
 
 import (
+	"github.com/javinizer/javinizer-go/internal/scraper/avchannel"
 	"github.com/javinizer/javinizer-go/internal/scraper/aventertainment"
 	"github.com/javinizer/javinizer-go/internal/scraper/caribbeancom"
 	"github.com/javinizer/javinizer-go/internal/scraper/dlgetchu"
@@ -15,6 +16,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraper/mgstage"
 	"github.com/javinizer/javinizer-go/internal/scraper/r18dev"
 	"github.com/javinizer/javinizer-go/internal/scraper/tokyohot"
+	"github.com/javinizer/javinizer-go/internal/scraper/xcity"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -34,4 +36,6 @@ func RegisterAll(reg scraperutil.ScraperRegistrar) {
 	dlgetchu.Register(reg)
 	libredmm.Register(reg)
 	tokyohot.Register(reg)
+	xcity.Register(reg)
+	avchannel.Register(reg)
 }

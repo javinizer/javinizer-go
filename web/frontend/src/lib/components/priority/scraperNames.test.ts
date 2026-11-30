@@ -23,6 +23,8 @@ describe('formatScraperName', () => {
 		expect(formatScraperName('mgstage')).toBe('MGStage');
 		expect(formatScraperName('fc2')).toBe('FC2');
 		expect(formatScraperName('javstash')).toBe('JAVStash');
+		expect(formatScraperName('xcity')).toBe('XCITY');
+		expect(formatScraperName('avchannel')).toBe('AV Channel');
 	});
 
 	it('falls back to the raw key for unknown scrapers', () => {
