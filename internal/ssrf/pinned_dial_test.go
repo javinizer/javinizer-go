@@ -229,7 +229,7 @@ func TestPinnedDialUsesOneTimeoutBudget(t *testing.T) {
 			return nil, attempt.Err()
 		}
 		return nil, errors.New("failed")
-	}, 2*time.Minute)
+	}, nil, 2*time.Minute)
 	_, err := dial(ctx, "tcp", "public.test:443")
 	if !errors.Is(err, context.Canceled) || calls != 2 {
 		t.Fatalf("calls=%d err=%v", calls, err)
@@ -396,5 +396,5 @@ func TestFallbackKeepsExplicitBudget(t *testing.T) {
 }
 
 func pinnedDialer(dial func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
-	return pinnedDialerWithTimeout(dial, 30*time.Second)
+	return pinnedDialerWithTimeout(dial, nil, 30*time.Second)
 }

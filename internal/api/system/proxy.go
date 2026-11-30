@@ -3,8 +3,10 @@ package system
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -33,9 +35,20 @@ type ProxyTestResult struct {
 	TokenExpiresAt    int64
 }
 
-const defaultProxyTestURL = "https://httpbin.org/ip"
+const (
+	defaultProxyTestURL  = "https://httpbin.org/ip"
+	proxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+)
 
 var hashProxyConfig = core.HashProxyConfig
+
+func proxyTrustedCIDRs() []*net.IPNet {
+	cidrs, invalid := ssrf.ParseCIDRs(os.Getenv(proxyTrustedCIDRsEnv))
+	for _, entry := range invalid {
+		logging.Warnf("Ignoring invalid CIDR/IP in %s: %s", proxyTrustedCIDRsEnv, entry)
+	}
+	return cidrs
+}
 
 // testProxy godoc
 // @Summary Test proxy connectivity
@@ -178,7 +191,11 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 		return result
 	}
 	defer transport.CloseIdleConnections()
-	ssrf.WrapTransportWithSSRFCheck(transport, 30*time.Second)
+	if transport.Proxy != nil {
+		ssrf.WrapTransportWithAllowedCIDRs(transport, proxyTrustedCIDRs(), 30*time.Second)
+	} else {
+		ssrf.WrapTransportWithSSRFCheck(transport, 30*time.Second)
+	}
 
 	client := resty.New()
 	client.SetTimeout(30 * time.Second)
@@ -260,6 +277,9 @@ func formatDirectProxyError(err error) string {
 	}
 
 	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "ssrf blocked") {
+		return base + ". Private/LAN proxy addresses are blocked by default. To allow a proxy on your local network, set the " + proxyTrustedCIDRsEnv + " environment variable (for example, " + proxyTrustedCIDRsEnv + "=192.168.1.0/24,172.16.0.0/12)."
+	}
 	if strings.Contains(msg, "method not allowed") || strings.Contains(msg, "proxyconnect") {
 		return base + ". The proxy URL appears to be a regular HTTP endpoint, not a forward proxy. Use an HTTP/SOCKS5 proxy host:port; use FlareSolverr only in FlareSolverr test mode."
 	}

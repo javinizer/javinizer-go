@@ -66,6 +66,9 @@ services:
       # Without this, setup is only available from localhost inside the container
       - JAVINIZER_SETUP_TRUSTED_CIDRS=${JAVINIZER_SETUP_TRUSTED_CIDRS:-172.16.0.0/12}
 
+      # Optional: Trusted CIDRs or IPs for private/LAN HTTP proxy profiles in Web UI proxy tests
+      # - JAVINIZER_PROXY_TRUSTED_CIDRS=192.168.1.0/24,172.16.0.0/12
+
     healthcheck:
       test: ["CMD", "wget", "--method=GET", "-O", "/dev/null", "-q", "http://localhost:${CONTAINER_PORT:-8765}/health"]
       interval: 30s
