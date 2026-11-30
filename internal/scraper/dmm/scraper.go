@@ -59,6 +59,8 @@ type scraper struct {
 	// Optional per-instance I/O dependencies; nil preserves the production defaults.
 	browserFetch    func(context.Context, string) (string, error)
 	thumbnailClient *resty.Client
+	// videoSearchEndpoint overrides videoSearchAPIURL in tests.
+	videoSearchEndpoint string
 }
 
 func resolveTimeout(scraperTimeout, globalTimeout int) int {

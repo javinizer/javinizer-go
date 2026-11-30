@@ -239,6 +239,14 @@ func (s *scraper) extractMediaFields(ctx context.Context, result *models.Scraper
 		result.CoverURL = s.extractCoverURL(doc, isNewSite, result.ContentID)
 	}
 
+	// www search only lists the DVD release of dual-release titles, whose
+	// package images are much smaller than the digital ones.
+	if !isNewSite && strings.Contains(result.CoverURL, "/mono/movie/") {
+		if digitalCover := s.findDigitalCoverURL(ctx, result.ID); digitalCover != "" {
+			result.CoverURL = digitalCover
+		}
+	}
+
 	// PosterURL
 	if result.CoverURL != "" {
 		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.client.GetClient())
