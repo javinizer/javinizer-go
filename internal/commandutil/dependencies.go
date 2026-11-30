@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraper/e2emock"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -67,6 +68,7 @@ type CoreDeps struct {
 
 	// r18DumpCloser holds the local r18.dev dump sidecar handle (when opened)
 	// so it can be released in Close().
+	r18DumpLookup      models.R18DevDumpLookup
 	r18DumpCloser      io.Closer
 	retiredRegistries  []*scraperutil.ScraperRegistry
 	retiredDumpClosers []io.Closer
@@ -161,7 +163,7 @@ func NewQueryOnlyDependencies(cfg *config.Config) (*CoreDeps, error) {
 		return nil, fmt.Errorf("failed to initialize scraper registry: %w", err)
 	}
 
-	deps := &CoreDeps{ScraperRegistry: registry, Logger: logging.GlobalLogger(), r18DumpCloser: r18DumpCloser}
+	deps := &CoreDeps{ScraperRegistry: registry, Logger: logging.GlobalLogger(), r18DumpLookup: r18DumpLookup, r18DumpCloser: r18DumpCloser}
 	deps.config.Store(cfg)
 	return deps, nil
 }
@@ -267,6 +269,7 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 		// and transfer the registry and dump lifetime to CoreDeps on success.
 		registry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), database.NewContentIDMappingRepository(deps.DB), r18DumpLookup)
 		deps.ScraperRegistry = registry
+		deps.r18DumpLookup = r18DumpLookup
 		deps.r18DumpCloser = r18DumpCloser
 	}
 
@@ -404,6 +407,35 @@ func (d *CoreDeps) ReplaceReloadable(cfg *config.Config, registry *scraperutil.S
 	d.config.Store(cfg)
 }
 
+// GetR18DevDumpLookup returns the active r18.dev dump lookup if not closed.
+func (d *CoreDeps) GetR18DevDumpLookup() models.R18DevDumpLookup {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.closed {
+		return nil
+	}
+	return d.r18DumpLookup
+}
+
+// RetireRegistry retains a retired scraper registry until Close.
+func (d *CoreDeps) RetireRegistry(registry *scraperutil.ScraperRegistry) {
+	if d == nil || registry == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		_ = registry.Close()
+		return
+	}
+	if d.ScraperRegistry != registry {
+		d.retiredRegistries = append(d.retiredRegistries, registry)
+	}
+}
+
 // Close closes all resources held by the CoreDeps.
 // Call only after all requests and background consumers have stopped.
 func (d *CoreDeps) Close() error {
@@ -417,6 +449,8 @@ func (d *CoreDeps) Close() error {
 		closers := append(d.retiredDumpClosers, d.r18DumpCloser)
 		d.retiredRegistries = nil
 		d.retiredDumpClosers = nil
+		d.r18DumpLookup = nil
+		d.r18DumpCloser = nil
 		d.mu.Unlock()
 		for _, reg := range registries {
 			d.closeErr = errors.Join(d.closeErr, reg.Close())
@@ -439,6 +473,12 @@ func (d *CoreDeps) Close() error {
 // RetireR18DevDumpCloser keeps the previous handle alive for workflows holding
 // old registry snapshots. It is released by Close after consumers have stopped.
 func (d *CoreDeps) RetireR18DevDumpCloser(newCloser io.Closer) {
+	lookup, _ := newCloser.(models.R18DevDumpLookup)
+	d.RetireR18DevDump(lookup, newCloser)
+}
+
+// RetireR18DevDump retains the previous r18.dev dump closer until Close.
+func (d *CoreDeps) RetireR18DevDump(lookup models.R18DevDumpLookup, newCloser io.Closer) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -450,6 +490,7 @@ func (d *CoreDeps) RetireR18DevDumpCloser(newCloser io.Closer) {
 	if d.r18DumpCloser != nil {
 		d.retiredDumpClosers = append(d.retiredDumpClosers, d.r18DumpCloser)
 	}
+	d.r18DumpLookup = lookup
 	d.r18DumpCloser = newCloser
 }
 
@@ -463,6 +504,8 @@ func (d *CoreDeps) ReplaceR18DevDumpCloser(newCloser io.Closer) io.Closer {
 		return newCloser
 	}
 	old := d.r18DumpCloser
+	lookup, _ := newCloser.(models.R18DevDumpLookup)
+	d.r18DumpLookup = lookup
 	d.r18DumpCloser = newCloser
 	return old
 }

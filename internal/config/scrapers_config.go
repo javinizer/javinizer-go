@@ -77,21 +77,13 @@ func (c *ScrapersConfig) normalize() {
 	if c.Overrides == nil {
 		c.Overrides = make(map[string]*models.ScraperSettings)
 	}
-	if c.validateFns == nil {
-		c.validateFns = make(map[string]func(*models.ScraperSettings) error)
-	}
-
-	// Always rebuild validator dispatch from current registry.
-	for name := range c.validateFns {
-		delete(c.validateFns, name)
-	}
-
+	nextFns := make(map[string]func(*models.ScraperSettings) error, len(c.Overrides))
 	for name := range c.Overrides {
 		if validateFn := c.resolver.GetValidateFn(name); validateFn != nil {
-			c.validateFns[name] = validateFn
+			nextFns[name] = validateFn
 		}
 	}
-
+	c.validateFns = nextFns
 }
 
 // ResolvedSettings returns the effective settings for a scraper by deep-cloning

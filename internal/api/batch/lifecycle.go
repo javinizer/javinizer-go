@@ -54,7 +54,15 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 
 		// Security: Validate all submitted files against directory security settings
 		deps := rt.Deps()
-		snap := rt.Snapshot()
+		snap, snapErr := rt.SnapshotForProfile(c.Request.Context(), req.ProfileID)
+		if snapErr != nil {
+			if errors.Is(snapErr, core.ErrProfileNotFound) {
+				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: snapErr.Error()})
+			return
+		}
 		apiCfg := snap.APIConfig()
 		secCfg := apiCfg.SecurityConfig()
 		for _, filePath := range req.Files {
@@ -100,10 +108,13 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 			Strict:           req.Strict,
 			Force:            req.Force,
 			ManualInputs:     sanitizedManualInputs,
+			ProfileID:        req.ProfileID,
 		})
 		if err != nil {
 			status := http.StatusBadRequest
-			if req.ShowOfflineEvidence && (errors.Is(err, core.ErrOfflineEvidenceShuttingDown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			if errors.Is(err, core.ErrProfileNotFound) {
+				status = http.StatusNotFound
+			} else if req.ShowOfflineEvidence && (errors.Is(err, core.ErrOfflineEvidenceShuttingDown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				status = http.StatusServiceUnavailable
 			}
 			c.JSON(status, contracts.ErrorResponse{Error: err.Error()})
@@ -132,14 +143,14 @@ func getBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 		includeData := c.Query("include_data") == "true"
 
 		if includeData {
-			getBatchJobFull(deps, c, jobID)
+			getBatchJobFull(rt, deps, c, jobID)
 		} else {
 			getBatchJobSlim(deps, c, jobID)
 		}
 	}
 }
 
-func getBatchJobFull(deps *core.APIDeps, c *gin.Context, jobID string) {
+func getBatchJobFull(rt *core.APIRuntime, deps *core.APIDeps, c *gin.Context, jobID string) {
 	job, ok := deps.GetJobStore().GetJob(jobID)
 	if !ok {
 		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
@@ -153,7 +164,37 @@ func getBatchJobFull(deps *core.APIDeps, c *gin.Context, jobID string) {
 		c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("failed to refresh batch movie projections: %v", err)})
 		return
 	}
-	c.JSON(http.StatusOK, buildBatchJobResponse(job))
+	resp := buildBatchJobResponse(job)
+	projectJobDisplayTitles(c.Request.Context(), rt, job, resp)
+	enrichBatchJobResponse(c.Request.Context(), deps, resp)
+	c.JSON(http.StatusOK, resp)
+}
+
+func projectJobDisplayTitles(ctx context.Context, rt *core.APIRuntime, job *worker.BatchJobStatus, resp *contracts.BatchJobResponse) {
+	if rt == nil || job == nil || resp == nil {
+		return
+	}
+	if job.Status == models.JobStatusOrganized || job.Status == models.JobStatusReverted {
+		return
+	}
+	snap, err := snapshotForJobID(ctx, rt, job.ID.String())
+	if err != nil || snap == nil {
+		return
+	}
+	factory, err := snap.WorkflowFactory()
+	if err != nil || factory == nil {
+		return
+	}
+	for filePath, result := range job.Results {
+		if result == nil || result.Movie == nil {
+			continue
+		}
+		respResult := resp.Results[filePath]
+		if respResult == nil || respResult.Movie == nil {
+			continue
+		}
+		respResult.Movie.DisplayTitle = factory.RenderDisplayTitle(ctx, result.Movie)
+	}
 }
 
 func refreshBatchJobMovies(c *gin.Context, deps *core.APIDeps, job *worker.BatchJobStatus) error {
@@ -226,7 +267,9 @@ func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
 	logging.Debugf("[GET /batch/%s] Returning slim job with %d results, completed=%d, failed=%d",
 		jobID, len(status.Results), status.Completed, status.Failed)
 
-	c.JSON(http.StatusOK, buildBatchJobSlimResponse(status))
+	resp := buildBatchJobSlimResponse(status)
+	enrichBatchJobSlimResponse(c.Request.Context(), deps, resp)
+	c.JSON(http.StatusOK, resp)
 }
 
 // cancelBatchJob godoc
@@ -241,7 +284,11 @@ func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
 func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps := rt.Deps()
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		job, err := prepareBatchRequest(snap, c, withSkipRunningCheck())
 		if err != nil {
 			return

@@ -242,7 +242,7 @@ func TestGetBatchJobFull_Success(t *testing.T) {
 
 	router := gin.New()
 	router.GET("/batch/:id", func(c *gin.Context) {
-		getBatchJobFull(lifecycleDepsFromCore(deps), c, c.Param("id"))
+		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
 	req := httptest.NewRequest("GET", "/batch/"+job.GetID(), nil)
@@ -265,7 +265,7 @@ func TestGetBatchJobFull_NotFound(t *testing.T) {
 
 	router := gin.New()
 	router.GET("/batch/:id", func(c *gin.Context) {
-		getBatchJobFull(lifecycleDepsFromCore(deps), c, c.Param("id"))
+		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
 	req := httptest.NewRequest("GET", "/batch/nonexistent-id", nil)
@@ -290,7 +290,7 @@ func TestGetBatchJobFull_MultiPart(t *testing.T) {
 
 	router := gin.New()
 	router.GET("/batch/:id", func(c *gin.Context) {
-		getBatchJobFull(lifecycleDepsFromCore(deps), c, c.Param("id"))
+		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
 	req := httptest.NewRequest("GET", "/batch/"+job.GetID(), nil)

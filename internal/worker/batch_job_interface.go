@@ -60,6 +60,7 @@ type batchJobBase struct {
 	Progress              float64                         `json:"progress"`
 	Destination           string                          `json:"destination"`
 	TempDir               string                          `json:"temp_dir"`
+	ProfileID             string                          `json:"profile_id,omitempty"`
 	StartedAt             time.Time                       `json:"started_at"`
 	CompletedAt           *time.Time                      `json:"completed_at,omitempty"`
 	OrganizedAt           *time.Time                      `json:"organized_at,omitempty"`
@@ -189,6 +190,7 @@ func (h *RescrapeRecoveryHandle) Finalize() {
 // resultstore.* types (MovieLookup moved to the resultstore package).
 type JobReader interface {
 	GetID() string
+	GetProfileID() string
 	GetJobStatus() models.JobStatus
 	// GetCurrentPhase reports which phase ("scrape"/"apply") owns a Running
 	// job, "" when idle (POSTER-WRITE-HARDENING D16 admission gate).
@@ -289,6 +291,8 @@ type PhaseController interface {
 	// SetOperationModeOverride sets the operation mode for the job.
 	// Per DEEP-1: moved from *BatchJob — config mutation is a controller concern.
 	SetOperationModeOverride(mode operationmode.OperationMode) error
+
+	SetProfileID(profileID string) error
 
 	// SetPersistError sets the persist error message on the job.
 	// Per DEEP-1: moved from *BatchJob — mutation is a controller concern.
@@ -393,6 +397,8 @@ type StandaloneJob interface {
 	// SetRunOptions configures the scrape and apply phase options for Run().
 	SetRunOptions(scrapeCfg ScrapePhaseConfig, applyCfg ApplyPhaseConfig)
 
+	SetApplyPhaseRuntime(wf workflow.WorkflowInterface, batchCfg BatchJobConfig)
+
 	// Run executes the configured scrape and apply phases.
 	Run(ctx context.Context) error
 }
@@ -407,6 +413,7 @@ type StandaloneJob interface {
 // this struct does NOT embed *BatchJob.
 type jobReaderImpl struct {
 	id          string
+	profileIDFn func() string
 	lifecycle   *JobLifecycle
 	results     resultstore.Store
 	snapshotFn  func() *BatchJobStatus           // closure from BatchJob
@@ -414,7 +421,13 @@ type jobReaderImpl struct {
 	resultsFn   func() []resultstore.MovieResult // closure from ResultTracker.GetResults
 }
 
-func (jr *jobReaderImpl) GetID() string                  { return jr.id }
+func (jr *jobReaderImpl) GetID() string { return jr.id }
+func (jr *jobReaderImpl) GetProfileID() string {
+	if jr.profileIDFn != nil {
+		return jr.profileIDFn()
+	}
+	return ""
+}
 func (jr *jobReaderImpl) GetJobStatus() models.JobStatus { return jr.lifecycle.GetJobStatus() }
 func (jr *jobReaderImpl) GetCurrentPhase() string        { return jr.lifecycle.CurrentPhase() }
 func (jr *jobReaderImpl) GetStatus() *BatchJobStatus     { return jr.snapshotFn() }
@@ -564,6 +577,7 @@ type phaseControllerImpl struct {
 	setBatchCfg      func(cfg BatchJobConfig)
 	setJobStatus     func(status models.JobStatus)
 	setOperationMode func(mode operationmode.OperationMode) error
+	setProfileID     func(profileID string) error
 	setPersistError  func(msg string)
 }
 
@@ -582,6 +596,9 @@ func (pc *phaseControllerImpl) SetBatchCfg(cfg BatchJobConfig)            { pc.s
 func (pc *phaseControllerImpl) SetJobStatus(status models.JobStatus)      { pc.setJobStatus(status) }
 func (pc *phaseControllerImpl) SetOperationModeOverride(mode operationmode.OperationMode) error {
 	return pc.setOperationMode(mode)
+}
+func (pc *phaseControllerImpl) SetProfileID(profileID string) error {
+	return pc.setProfileID(profileID)
 }
 func (pc *phaseControllerImpl) SetPersistError(msg string) { pc.setPersistError(msg) }
 
@@ -635,6 +652,10 @@ type standaloneJobAdapter struct {
 
 func (s *standaloneJobAdapter) SetRunOptions(scrapeCfg ScrapePhaseConfig, applyCfg ApplyPhaseConfig) {
 	s.runner.SetRunOptions(scrapeCfg, applyCfg)
+}
+
+func (s *standaloneJobAdapter) SetApplyPhaseRuntime(wf workflow.WorkflowInterface, batchCfg BatchJobConfig) {
+	s.runner.SetApplyPhaseRuntime(wf, batchCfg)
 }
 
 func (s *standaloneJobAdapter) Run(ctx context.Context) error {

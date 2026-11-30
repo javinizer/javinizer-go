@@ -24,6 +24,7 @@ type BatchJobOptions struct {
 	ID string
 
 	// Per-job configuration
+	ProfileID             string
 	Destination           string
 	OperationModeOverride operationmode.OperationMode
 	Update                *bool
@@ -230,6 +231,7 @@ func (f *batchJobFactory) buildJobConfig(opts BatchJobOptions) *JobConfig {
 	deps.PublicationFence = f.publicationFence
 	return &JobConfig{
 		ID:                    opts.ID,
+		ProfileID:             opts.ProfileID,
 		Destination:           opts.Destination,
 		OperationModeOverride: opts.OperationModeOverride,
 		Update:                opts.Update,

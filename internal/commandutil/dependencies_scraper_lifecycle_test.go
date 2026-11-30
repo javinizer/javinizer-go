@@ -1,6 +1,7 @@
 package commandutil
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -95,4 +96,69 @@ func TestQueryOnlyConstructionFailureClosesPartialRegistry(t *testing.T) {
 	require.Nil(t, deps)
 	require.ErrorIs(t, err, want)
 	require.EqualValues(t, 1, s.closes.Load())
+}
+
+type stubDumpLookupCloser struct {
+	closes atomic.Int32
+}
+
+func (s *stubDumpLookupCloser) LookupByDVDID(context.Context, string) (string, error) {
+	return "", models.ErrDumpMiss
+}
+func (s *stubDumpLookupCloser) LookupByContentID(context.Context, string) (string, error) {
+	return "", models.ErrDumpMiss
+}
+func (s *stubDumpLookupCloser) MatchByDisplayID(context.Context, string) ([]models.DumpMatch, error) {
+	return nil, models.ErrDumpMiss
+}
+func (s *stubDumpLookupCloser) LookupMovie(context.Context, string) (*models.DumpMovie, error) {
+	return nil, models.ErrDumpMiss
+}
+func (s *stubDumpLookupCloser) Stats(context.Context) (models.DumpStats, error) {
+	return models.DumpStats{}, nil
+}
+func (s *stubDumpLookupCloser) Close() error {
+	s.closes.Add(1)
+	return nil
+}
+
+func TestCoreDeps_R18DevDumpLookupAndRetireRegistry(t *testing.T) {
+	var nilDeps *CoreDeps
+	require.Nil(t, nilDeps.GetR18DevDumpLookup())
+
+	dumpA := &stubDumpLookupCloser{}
+	dumpB := &stubDumpLookupCloser{}
+	deps := &CoreDeps{ScraperRegistry: scraperutil.NewScraperRegistry()}
+
+	deps.RetireR18DevDump(dumpA, dumpA)
+	require.Same(t, dumpA, deps.GetR18DevDumpLookup())
+
+	old := deps.ReplaceR18DevDumpCloser(nil)
+	require.Same(t, dumpA, old)
+	require.Nil(t, deps.GetR18DevDumpLookup())
+
+	old = deps.ReplaceR18DevDumpCloser(dumpB)
+	require.Nil(t, old)
+	require.Same(t, dumpB, deps.GetR18DevDumpLookup())
+
+	retiredReg := scraperutil.NewScraperRegistry()
+	retiredScraper := &lifecycleScraper{name: "profile-retired"}
+	retiredReg.RegisterInstance(retiredScraper)
+	deps.RetireRegistry(retiredReg)
+	require.Zero(t, retiredScraper.closes.Load())
+
+	require.NoError(t, deps.Close())
+	require.Nil(t, deps.GetR18DevDumpLookup())
+	require.EqualValues(t, 1, dumpB.closes.Load())
+	require.EqualValues(t, 1, retiredScraper.closes.Load())
+
+	lateReg := scraperutil.NewScraperRegistry()
+	lateScraper := &lifecycleScraper{name: "late-retired"}
+	lateReg.RegisterInstance(lateScraper)
+	deps.RetireRegistry(lateReg)
+	require.EqualValues(t, 1, lateScraper.closes.Load())
+
+	lateDump := &stubDumpLookupCloser{}
+	deps.RetireR18DevDump(lateDump, lateDump)
+	require.EqualValues(t, 1, lateDump.closes.Load())
 }

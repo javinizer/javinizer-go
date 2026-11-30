@@ -132,7 +132,9 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		// between admission and lock-order can never be silently reverted
 		// by a stale pre-lock read.
 		var renderDisplayTitle database.DisplayTitleRenderer
-		if snap := rt.Snapshot(); snap != nil {
+		if snap, sErr := snapshotForJob(c.Request.Context(), rt, job); sErr != nil {
+			logging.Warnf("Failed to resolve profile snapshot for display-title re-derive on save: %v", sErr)
+		} else if snap != nil {
 			if factory, fErr := snap.WorkflowFactory(); fErr == nil && factory != nil {
 				renderDisplayTitle = factory.RenderDisplayTitle
 			} else if fErr != nil {
@@ -186,7 +188,11 @@ func previewDisplayTitle(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		factory, err := snap.WorkflowFactory()
 		if err != nil || factory == nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to create workflow for display-title preview: %v", err)})
@@ -324,6 +330,7 @@ func batchExcludeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 
 		updatedStatus := job.GetStatus()
 		jobResponse := buildBatchJobResponse(updatedStatus)
+		enrichBatchJobResponse(c.Request.Context(), deps, jobResponse)
 
 		if excluded == nil {
 			excluded = []string{}

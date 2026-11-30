@@ -37,7 +37,7 @@ func TestPR260BatchFullRefreshAuthoritativeEmptyCreditsAndSlimSnapshot(t *testin
 	full := httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(full)
 	c.Request = httptest.NewRequest(http.MethodGet, "/batch/"+job.GetID()+"?include_data=true", nil)
-	getBatchJobFull(lifecycleDepsFromCore(deps), c, job.GetID())
+	getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, job.GetID())
 	require.Equal(t, http.StatusOK, full.Code, full.Body.String())
 	require.NotContains(t, full.Body.String(), "snapshot credit")
 	require.Equal(t, "snapshot credit", snapshot.Credits[0].CreditedName, "refresh must not mutate the original snapshot")

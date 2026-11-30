@@ -41,6 +41,7 @@ func NewCommand() *cobra.Command {
 	tuiCmd.Flags().String("preset", "", "Merge strategy preset: conservative, gap-fill, or aggressive (used in update mode)")
 	tuiCmd.Flags().String("scalar-strategy", "prefer-nfo", "Scalar field merge strategy for update mode")
 	tuiCmd.Flags().String("array-strategy", "merge", "Array field merge strategy for update mode")
+	tuiCmd.Flags().String("profile", "", "Profile name, slug, or ID to apply")
 
 	return tuiCmd
 }
@@ -50,15 +51,8 @@ func run(cmd *cobra.Command, args []string) error {
 	configFile, _ := cmd.Flags().GetString("config")
 	configFile = resolveConfigPath(configFile)
 
-	// Get source path - prioritize flag over positional argument
-	sourcePath := "."
 	sourceFlag, _ := cmd.Flags().GetString("source")
-
-	if sourceFlag != "" {
-		sourcePath = sourceFlag
-	} else if len(args) > 0 {
-		sourcePath = args[0]
-	}
+	profileKey, _ := cmd.Flags().GetString("profile")
 
 	recursive, _ := cmd.Flags().GetBool("recursive")
 	destPath, _ := cmd.Flags().GetString("dest")
@@ -88,22 +82,35 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Default destination is same as source
-	if destPath == "" {
-		destPath = sourcePath
-	}
-
-	// Load config
-	cfg, err := config.LoadOrCreate(configFile)
+	cfg, prof, err := commandutil.ResolveCLIConfigWithProfile(cmd.Context(), configFile, "invalid configuration", profileKey, func(cfg *config.Config) {
+		if cmd.Flags().Changed("extrafanart") {
+			cfg.Output.Download.DownloadExtrafanart = downloadExtrafanart
+		} else if downloadExtrafanart {
+			cfg.Output.Download.DownloadExtrafanart = true
+		}
+		if len(scraperPriority) > 0 {
+			cfg.Scrapers.Priority = scraperPriority
+		}
+	})
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
-	config.ApplyEnvironmentOverrides(cfg)
+	sourcePath := "."
+	if sourceFlag != "" {
+		sourcePath = sourceFlag
+	} else if len(args) > 0 {
+		sourcePath = args[0]
+	} else if prof != nil && strings.TrimSpace(prof.SourceDir) != "" {
+		sourcePath = strings.TrimSpace(prof.SourceDir)
+	}
 
-	// Override config with flag if extrafanart is explicitly enabled
-	if downloadExtrafanart {
-		cfg.Output.Download.DownloadExtrafanart = true
+	if destPath == "" {
+		if prof != nil && strings.TrimSpace(prof.DestinationDir) != "" {
+			destPath = strings.TrimSpace(prof.DestinationDir)
+		} else {
+			destPath = sourcePath
+		}
 	}
 
 	// Resolve effective move mode: an explicit --move flag overrides config.yaml (issue #36).
@@ -113,15 +120,6 @@ func run(cmd *cobra.Command, args []string) error {
 	// --move flag or from move_files in config (issue #36).
 	if err := tui.ValidateMoveLinkMode(effectiveMove, linkMode); err != nil {
 		return err
-	}
-
-	// Override config with flag if scraper priority is provided
-	if len(scraperPriority) > 0 {
-		cfg.Scrapers.Priority = scraperPriority
-	}
-
-	if _, err := config.Prepare(cfg); err != nil {
-		return fmt.Errorf("invalid configuration: %w", err)
 	}
 
 	// For TUI mode, log to file only — strip stdout/stderr targets so logs don't
@@ -238,6 +236,9 @@ func run(cmd *cobra.Command, args []string) error {
 	opts.UpdateMode = updateMode
 	opts.ScalarStrategy = scalarStrategy
 	opts.ArrayStrategy = arrayStrategy
+	if prof != nil && len(prof.SelectedScrapers) > 0 && len(scraperPriority) == 0 {
+		opts.CustomScraperPriority = append([]string(nil), prof.SelectedScrapers...)
+	}
 	sortSvc.SetOptions(opts)
 
 	// Set the resolved move mode on the model BEFORE the sort service so

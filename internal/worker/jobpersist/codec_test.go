@@ -33,6 +33,7 @@ func TestEncodeDecode_RoundTrip(t *testing.T) {
 		FileMatchInfo:         map[string]models.FileMatchInfo{"file1.mp4": {Path: "file1.mp4", MovieID: "ABC-001"}},
 		Destination:           "/output",
 		TempDir:               "/tmp/job",
+		ProfileID:             "prof-123",
 		OperationModeOverride: operationmode.OperationModeOrganize,
 		ApplyPlan:             applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""),
 		StartedAt:             time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC),
@@ -59,6 +60,7 @@ func TestEncodeDecode_RoundTrip(t *testing.T) {
 	assert.Equal(t, original.Files, decoded.Files)
 	assert.Equal(t, original.Destination, decoded.Destination)
 	assert.Equal(t, original.TempDir, decoded.TempDir)
+	assert.Equal(t, original.ProfileID, decoded.ProfileID)
 	assert.Equal(t, original.OperationModeOverride, decoded.OperationModeOverride)
 	assert.Equal(t, original.ApplyPlan, decoded.ApplyPlan)
 	assert.Equal(t, original.StartedAt, decoded.StartedAt)

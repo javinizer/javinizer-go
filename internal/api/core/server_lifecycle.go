@@ -124,6 +124,7 @@ func (r *APIRuntime) CloseAfterHTTPDrain(timeout time.Duration) error {
 	if state := r.GetRuntime(); state != nil && !state.WaitBackgroundTasks(timeout) {
 		return fmt.Errorf("background tasks did not drain; dependencies remain open")
 	}
+	r.InvalidateProfileCache("")
 	if r.deps != nil && r.deps.CoreDeps != nil {
 		return r.deps.CoreDeps.Close()
 	}

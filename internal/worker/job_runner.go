@@ -37,10 +37,12 @@ var (
 // BatchJob.Run() delegates internally to NewJobRunner with a ControlledJob
 // adapter instead of wrapping *BatchJob directly.
 type JobRunner struct {
-	job       runnableJob
-	scrapeCfg *ScrapePhaseConfig
-	applyCfg  *ApplyPhaseConfig
-	batchCfg  BatchJobConfig
+	job           runnableJob
+	scrapeCfg     *ScrapePhaseConfig
+	applyCfg      *ApplyPhaseConfig
+	batchCfg      BatchJobConfig
+	applyWF       workflow.WorkflowInterface
+	applyBatchCfg *BatchJobConfig
 }
 
 // NewJobRunner creates a JobRunner for the given ControlledJob.
@@ -60,6 +62,13 @@ func NewJobRunner(job ControlledJob, batchCfg BatchJobConfig) *JobRunner {
 func (r *JobRunner) SetRunOptions(scrapeCfg ScrapePhaseConfig, applyCfg ApplyPhaseConfig) {
 	r.scrapeCfg = &scrapeCfg
 	r.applyCfg = &applyCfg
+}
+
+// SetApplyPhaseRuntime sets the workflow and batch config used during the apply phase.
+func (r *JobRunner) SetApplyPhaseRuntime(wf workflow.WorkflowInterface, batchCfg BatchJobConfig) {
+	r.applyWF = wf
+	cfgCopy := batchCfg
+	r.applyBatchCfg = &cfgCopy
 }
 
 // defaultApplyPhaseConfig is the fallback apply configuration used when no explicit
@@ -140,12 +149,27 @@ func (r *JobRunner) Run(ctx context.Context) error {
 		return nil
 	}
 
+	effectiveApplyBatchCfg := r.batchCfg
+	if r.applyWF != nil {
+		if setter, ok := r.job.(interface {
+			SetWorkflow(workflow.WorkflowInterface)
+		}); ok {
+			setter.SetWorkflow(r.applyWF)
+		}
+	}
+	if r.applyBatchCfg != nil {
+		effectiveApplyBatchCfg = *r.applyBatchCfg
+		if setter, ok := r.job.(interface{ SetBatchCfg(BatchJobConfig) }); ok {
+			setter.SetBatchCfg(effectiveApplyBatchCfg)
+		}
+	}
+
 	applyCfg := defaultApplyPhaseConfig(status.Destination)
 	if r.applyCfg != nil {
 		applyCfg = *r.applyCfg
 	}
 	if applyCfg.GenerateNFO {
-		applyCfg.GenerateNFO = r.batchCfg.NFOEnabled
+		applyCfg.GenerateNFO = effectiveApplyBatchCfg.NFOEnabled
 	}
 
 	if err := r.job.StartApply(ctx, applyCfg); err != nil {

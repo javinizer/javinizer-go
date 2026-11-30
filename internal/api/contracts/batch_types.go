@@ -25,6 +25,7 @@ type BatchScrapeRequest struct {
 	OperationMode       string            `json:"operation_mode,omitempty" example:"organize"`                        // Override config.output.operation_mode: organize, in-place, in-place-norenamefolder, metadata-artwork, preview
 	ManualInputs        map[string]string `json:"manual_inputs,omitempty" example:"{\"/path/file.mp4\":\"IPX-123\"}"` // Per-file manual input override keyed by file path; an ID scrapes as that ID (bypasses matcher), a URL scrapes with URL-compatible scrapers
 	ApplyPlan           *applyplan.Plan   `json:"apply_plan,omitempty"`
+	ProfileID           string            `json:"profile_id,omitempty"`
 	present             map[string]bool   `json:"-"`
 }
 
@@ -175,6 +176,9 @@ type BatchJobResponse struct {
 	Update                bool                        `json:"update"`
 	PersistError          string                      `json:"persist_error,omitempty"`
 	ApplyPlan             *applyplan.Plan             `json:"apply_plan,omitempty"`
+	ProfileID             string                      `json:"profile_id,omitempty"`
+	ProfileName           string                      `json:"profile_name,omitempty"`
+	ProfileMissing        bool                        `json:"profile_missing,omitempty"`
 }
 
 // BatchJobResponseSlim is a lightweight batch job status response without movie Data.
@@ -197,6 +201,22 @@ type BatchJobResponseSlim struct {
 	Update                bool                            `json:"update"`
 	PersistError          string                          `json:"persist_error,omitempty"`
 	ApplyPlan             *applyplan.Plan                 `json:"apply_plan,omitempty"`
+	ProfileID             string                          `json:"profile_id,omitempty"`
+	ProfileName           string                          `json:"profile_name,omitempty"`
+	ProfileMissing        bool                            `json:"profile_missing,omitempty"`
+}
+
+// UpdateJobProfileRequest represents a request to change a batch job's profile.
+type UpdateJobProfileRequest struct {
+	ProfileID string `json:"profile_id"`
+}
+
+// UpdateJobProfileResponse represents the response after updating a batch job's profile.
+type UpdateJobProfileResponse struct {
+	JobID          string `json:"job_id"`
+	ProfileID      string `json:"profile_id"`
+	ProfileName    string `json:"profile_name"`
+	DestinationDir string `json:"destination_dir"`
 }
 
 // BatchJobListResponse represents a paginated list of batch jobs.

@@ -81,3 +81,14 @@ func TestCLIApplyOptions_ToApplyPhaseConfig_ExtrafanartExplicitlyEnabled(t *test
 	require.NotNil(t, cfg.DownloadExtrafanart)
 	assert.True(t, *cfg.DownloadExtrafanart)
 }
+
+func TestCLIApplyOptions_ToApplyPhaseConfig_ExtrafanartOverrideFalse(t *testing.T) {
+	f := false
+	opts := CLIApplyOptions{
+		DownloadExtrafanart:         true,
+		DownloadExtrafanartOverride: &f,
+	}
+	cfg := opts.ToApplyPhaseConfig()
+	require.NotNil(t, cfg.DownloadExtrafanart)
+	assert.False(t, *cfg.DownloadExtrafanart)
+}

@@ -42,6 +42,7 @@ func prepareAndLaunchApply(
 
 	// Per DEEP-6: set WF on the job's deps before calling StartApply.
 	job.SetWorkflow(wf)
+	job.SetBatchCfg(snap.WorkerBatchConfig())
 
 	// Track before launching so teardown can join the apply phase (including
 	// its deferred persistence). StartApply itself runs only the admission and
@@ -107,10 +108,11 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// One snapshot so prepareBatchRequest (batch defaults), the apply-config
-		// builder (apiCfg), and prepareAndLaunchApply (workflow) all see the same
-		// reload epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 
 		job, err := prepareBatchRequest(snap, c, withRequireCompleted("Job must be completed before organizing"))
 		if err != nil {
@@ -211,9 +213,11 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		// One snapshot so the apply-config builder (apiCfg) and prepareAndLaunchApply
-		// (workflow) see the same reload epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		factory := snap.BatchJobFactory()
 		if factory == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
@@ -257,9 +261,11 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// One snapshot so the APIConfig (security/batch defaults) and the preview
-		// workflow see the same reload epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, jobID)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		apiCfg := snap.APIConfig()
 		batchCfg := apiCfg.BatchConfig()
 		secCfg := apiCfg.SecurityConfig()

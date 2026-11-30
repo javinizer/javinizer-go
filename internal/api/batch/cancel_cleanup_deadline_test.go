@@ -44,6 +44,7 @@ func TestCancelBatchJobCleanupWaitsForCompletionOrDeadline(t *testing.T) {
 				job.EXPECT().Cancel().Once()
 				job.EXPECT().Done().Return((<-chan struct{})(done)).Once()
 				job.EXPECT().GetID().Return(jobID)
+				job.EXPECT().GetProfileID().Return("").Maybe()
 				deps.JobStore = &excludeEdgeStore{job: job}
 				router := gin.New()
 				router.POST("/batch/:id/cancel", cancelBatchJob(rt))

@@ -54,6 +54,7 @@ func TestApplyStartResponse_RequestScopedReceipt(t *testing.T) {
 			rt := testkit.GetTestRuntime(deps)
 			job := workermocks.NewMockBatchJobInterface(t)
 			job.EXPECT().GetID().Return("receipt-job")
+			job.EXPECT().GetProfileID().Return("").Maybe()
 			job.EXPECT().GetJobStatus().Return(models.JobStatusCompleted).Maybe()
 			var globalGeneration atomic.Uint64
 			globalGeneration.Store(12)
@@ -63,6 +64,7 @@ func TestApplyStartResponse_RequestScopedReceipt(t *testing.T) {
 				return &worker.BatchJobStatus{Status: models.JobStatusCompleted, ApplyGeneration: generation}
 			})
 			job.EXPECT().SetWorkflow(mock.Anything).Return().Once()
+			job.EXPECT().SetBatchCfg(mock.Anything).Return().Maybe()
 			job.EXPECT().StartApply(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, cfg worker.ApplyPhaseConfig) error {
 				require.NotNil(t, cfg.ApplyGenerationRef)
 				require.NotNil(t, cfg.ExpectedApplyGeneration)
@@ -104,6 +106,7 @@ func TestApplyStartResponse_WaitsForAdmissionNotCompletion(t *testing.T) {
 	job := workermocks.NewMockBatchJobInterface(t)
 	job.EXPECT().GetID().Return("receipt-timing-job")
 	job.EXPECT().SetWorkflow(mock.Anything).Return().Once()
+	job.EXPECT().SetBatchCfg(mock.Anything).Return().Maybe()
 	admissionEntered := make(chan struct{})
 	allowAdmission := make(chan struct{})
 	phaseWaiting := make(chan struct{})
@@ -181,6 +184,7 @@ func TestApplyStartResponse_NoReceiptWithoutSuccessfulAdmission(t *testing.T) {
 			job := workermocks.NewMockBatchJobInterface(t)
 			job.EXPECT().GetID().Return("receipt-rejected-job")
 			job.EXPECT().SetWorkflow(mock.Anything).Return().Once()
+			job.EXPECT().SetBatchCfg(mock.Anything).Return().Maybe()
 			opts := worker.ApplyPhaseConfig{}
 			if tc.withRef {
 				opts.ApplyGenerationRef = new(uint64)

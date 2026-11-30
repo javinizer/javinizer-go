@@ -255,6 +255,7 @@ type stubControlledJob struct {
 }
 
 func (s *stubControlledJob) GetID() string                                           { return "stub-job" }
+func (s *stubControlledJob) GetProfileID() string                                    { return "" }
 func (s *stubControlledJob) GetJobStatus() models.JobStatus                          { return models.JobStatusCompleted }
 func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus                       { return s.status }
 func (s *stubControlledJob) GetMovieResult(string) (*resultstore.MovieResult, error) { return nil, nil }
@@ -294,6 +295,7 @@ func (s *stubControlledJob) SetWorkflow(workflow.WorkflowInterface)             
 func (s *stubControlledJob) SetBatchCfg(worker.BatchJobConfig)                          {}
 func (s *stubControlledJob) SetJobStatus(models.JobStatus)                              {}
 func (s *stubControlledJob) SetOperationModeOverride(operationmode.OperationMode) error { return nil }
+func (s *stubControlledJob) SetProfileID(string) error                                  { return nil }
 func (s *stubControlledJob) SetPersistError(string)                                     {}
 func (s *stubControlledJob) GetResults() []resultstore.MovieResult                      { return nil }
 

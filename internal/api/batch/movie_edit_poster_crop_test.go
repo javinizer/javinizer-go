@@ -213,6 +213,7 @@ func TestPosterCrop_UpdatePosterCropErrorIs500(t *testing.T) {
 	deps, job, router := cropJobFixture(t, "CROPGEO-008")
 
 	mockJob := workermocks.NewMockBatchJobInterface(t)
+	mockJob.EXPECT().GetProfileID().Return("").Maybe()
 	mockJob.EXPECT().GetFileResultByResultID("CROPGEO-008").Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPGEO-008.mp4", MovieID: "CROPGEO-008"},
 		Movie:         &models.Movie{ID: "CROPGEO-008"},

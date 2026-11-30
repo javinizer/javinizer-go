@@ -104,6 +104,7 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 		cfg: jobConfig{
 			destination: snapshot.Destination,
 			tempDir:     snapshot.TempDir,
+			profileID:   snapshot.ProfileID,
 			update:      snapshot.Update,
 			applyPlan:   applyplan.Clone(snapshot.ApplyPlan),
 		},
@@ -293,6 +294,7 @@ func s_candidateEnvelope(job *BatchJob, overrides map[string]*resultstore.MovieR
 		FileMatchInfo:         snapshot.FileMatchInfo,
 		Destination:           snapshot.Destination,
 		TempDir:               snapshot.TempDir,
+		ProfileID:             snapshot.ProfileID,
 		OperationModeOverride: snapshot.OperationModeOverride,
 		ApplyPlan:             applyplan.Clone(snapshot.ApplyPlan),
 		StartedAt:             snapshot.StartedAt,

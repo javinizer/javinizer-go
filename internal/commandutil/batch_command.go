@@ -5,17 +5,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/organizer"
+	"github.com/javinizer/javinizer-go/internal/profile"
+	"github.com/javinizer/javinizer-go/internal/scraper/e2emock"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
@@ -70,6 +75,20 @@ type defaultBatchCommandPresenter struct{}
 
 func (p *defaultBatchCommandPresenter) OnHeader(w io.Writer, opts BatchCommandOptions) {
 	fmt.Fprintf(w, "=== %s ===\n", opts.CommandLabel)
+	profileText := opts.ProfileLabel
+	if profileText == "" {
+		profileText = opts.Profile
+	}
+	if profileText != "" {
+		fmt.Fprintf(w, "Profile: %s\n", profileText)
+	}
+	orgProfileText := opts.OrganizeProfileLabel
+	if orgProfileText == "" {
+		orgProfileText = opts.OrganizeProfile
+	}
+	if orgProfileText != "" && orgProfileText != profileText {
+		fmt.Fprintf(w, "Organize Profile: %s\n", orgProfileText)
+	}
 	fmt.Fprintf(w, "Source: %s\n", opts.SourcePath)
 	fmt.Fprintf(w, "Destination: %s\n", opts.Destination)
 	fmt.Fprintf(w, "Mode: %s\n", map[bool]string{true: "DRY RUN", false: "LIVE"}[opts.DryRun])
@@ -156,15 +175,25 @@ type BatchCommandOptions struct {
 	// Config file path (empty string triggers default config creation)
 	ConfigFile string
 
+	Profile              string
+	OrganizeProfile      string
+	ProfileID            string
+	ProfileLabel         string
+	OrganizeProfileLabel string
+
 	// Source and destination
 	SourcePath  string
 	Destination string // Empty = same as source (sort resolves; update ignores)
 	Recursive   bool
 
 	// Operation modes
-	DryRun              bool
-	DownloadMedia       bool
-	DownloadExtrafanart bool
+	DryRun                      bool
+	DownloadMedia               bool
+	DownloadExtrafanart         bool
+	MoveFilesOverride           *bool
+	GenerateNFOOverride         *bool
+	DownloadMediaOverride       *bool
+	DownloadExtrafanartOverride *bool
 
 	// Sort-specific
 	MoveFiles   bool
@@ -238,6 +267,63 @@ type BatchCommandResult struct {
 //
 // Per W-5: CLI presentation is delegated to a BatchCommandPresenter, making the
 // orchestration logic testable without stdout side effects.
+func formatProfileLabel(p *profile.Profile) string {
+	if p == nil {
+		return ""
+	}
+	if p.Name != "" && p.Slug != "" && p.Name != p.Slug {
+		return fmt.Sprintf("%s (%s)", p.Name, p.Slug)
+	}
+	if p.Slug != "" {
+		return p.Slug
+	}
+	return p.Name
+}
+
+func hasAnyDownloadEnabled(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	d := cfg.Output.Download
+	return d.DownloadCover || d.DownloadPoster || d.DownloadExtrafanart || d.DownloadTrailer || d.DownloadActress
+}
+
+func resolveBatchProfiles(ctx context.Context, baseCfg *config.Config, profileKey, organizeProfileKey string) (*profile.Profile, *profile.Profile, error) {
+	scrapeKey := strings.TrimSpace(profileKey)
+	orgKey := strings.TrimSpace(organizeProfileKey)
+	if scrapeKey == "" && orgKey == "" {
+		return nil, nil, nil
+	}
+
+	db, err := OpenProfileDB(ctx, baseCfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = db.Close() }()
+
+	var scrapeProfile *profile.Profile
+	if scrapeKey != "" {
+		scrapeProfile, err = LoadProfileByKeyWithDB(ctx, db, scrapeKey)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	var organizeProfile *profile.Profile
+	if orgKey != "" {
+		organizeProfile, err = LoadProfileByKeyWithDB(ctx, db, orgKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		if scrapeProfile != nil && organizeProfile.ID == scrapeProfile.ID {
+			organizeProfile = nil
+		}
+	}
+
+	return scrapeProfile, organizeProfile, nil
+}
+
+// RunBatchCommand executes the batch scrape/sort command with the given options.
 func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions) error {
 	// Resolve presenter: use injected or default.
 	presenter := opts.Presenter
@@ -245,14 +331,114 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		presenter = &defaultBatchCommandPresenter{}
 	}
 
-	cfg, err := LoadCLIConfig(opts.ConfigFile, "invalid configuration", func(cfg *config.Config) {
-		// Override config with flag if extrafanart is explicitly enabled.
-		if opts.DownloadExtrafanart {
-			cfg.Output.Download.DownloadExtrafanart = true
-		}
-	})
+	baseCfg, err := config.LoadOrCreate(opts.ConfigFile)
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+	config.ApplyEnvironmentOverrides(baseCfg)
+
+	scrapeProfile, organizeProfile, err := resolveBatchProfiles(ctx, baseCfg, opts.Profile, opts.OrganizeProfile)
 	if err != nil {
 		return err
+	}
+
+	applyFlagOverrides := func(target *config.Config) {
+		if opts.DownloadExtrafanartOverride != nil {
+			target.Output.Download.DownloadExtrafanart = *opts.DownloadExtrafanartOverride
+		} else if opts.DownloadExtrafanart {
+			target.Output.Download.DownloadExtrafanart = true
+		}
+		if opts.GenerateNFOOverride != nil {
+			target.Metadata.NFO.Feature.Enabled = *opts.GenerateNFOOverride
+		}
+	}
+
+	cfg, err := ApplyProfileToConfig(baseCfg, scrapeProfile, applyFlagOverrides, "invalid configuration")
+	if err != nil {
+		return err
+	}
+
+	applyAppCfg := cfg
+	if organizeProfile != nil {
+		applyAppCfg, err = ApplyProfileToConfig(baseCfg, organizeProfile, applyFlagOverrides, "invalid configuration")
+		if err != nil {
+			return err
+		}
+	}
+
+	hasProfile := scrapeProfile != nil || organizeProfile != nil
+	if opts.MoveFilesOverride != nil {
+		opts.MoveFiles = *opts.MoveFilesOverride
+	} else if hasProfile {
+		opts.MoveFiles = applyAppCfg.Output.Operation.MoveFiles
+	}
+
+	if !opts.SkipOrganize && opts.MoveFiles && opts.Resolved != nil && opts.Resolved.LinkMode != "" && opts.Resolved.LinkMode != organizer.LinkModeNone {
+		return fmt.Errorf("--link-mode can only be used when --move is disabled")
+	}
+
+	if !opts.SkipOrganize && hasProfile {
+		if opts.MoveFiles {
+			opts.OperationLabel = "MOVE"
+		} else if opts.Resolved != nil && opts.Resolved.LinkMode == organizer.LinkModeHard {
+			opts.OperationLabel = "HARDLINK"
+		} else if opts.Resolved != nil && opts.Resolved.LinkMode == organizer.LinkModeSoft {
+			opts.OperationLabel = "SOFTLINK"
+		} else {
+			opts.OperationLabel = "COPY"
+		}
+	}
+
+	if opts.GenerateNFOOverride != nil {
+		opts.GenerateNFO = *opts.GenerateNFOOverride
+	} else if hasProfile {
+		opts.GenerateNFO = applyAppCfg.Metadata.NFO.Feature.Enabled
+	}
+
+	if opts.DownloadMediaOverride != nil {
+		opts.DownloadMedia = *opts.DownloadMediaOverride
+	} else if hasProfile {
+		opts.DownloadMedia = hasAnyDownloadEnabled(applyAppCfg)
+	}
+
+	if opts.OverwriteExistingMedia && !opts.DownloadMedia {
+		return fmt.Errorf("--overwrite-existing-media requires --download=true")
+	}
+
+	if len(opts.ScraperPriority) == 0 && scrapeProfile != nil && len(scrapeProfile.SelectedScrapers) > 0 {
+		opts.ScraperPriority = append([]string(nil), scrapeProfile.SelectedScrapers...)
+	}
+
+	if strings.TrimSpace(opts.SourcePath) == "" {
+		if scrapeProfile != nil && strings.TrimSpace(scrapeProfile.SourceDir) != "" {
+			opts.SourcePath = strings.TrimSpace(scrapeProfile.SourceDir)
+		} else {
+			return fmt.Errorf("source path is required: provide a path argument or set source_dir on the profile")
+		}
+	}
+
+	if !opts.SkipOrganize && strings.TrimSpace(opts.Destination) == "" {
+		if organizeProfile != nil && strings.TrimSpace(organizeProfile.DestinationDir) != "" {
+			opts.Destination = strings.TrimSpace(organizeProfile.DestinationDir)
+		} else if scrapeProfile != nil && strings.TrimSpace(scrapeProfile.DestinationDir) != "" {
+			opts.Destination = strings.TrimSpace(scrapeProfile.DestinationDir)
+		} else if fileInfo, statErr := os.Stat(opts.SourcePath); statErr == nil && !fileInfo.IsDir() {
+			opts.Destination = filepath.Dir(opts.SourcePath)
+		} else {
+			opts.Destination = opts.SourcePath
+		}
+	}
+
+	if scrapeProfile != nil {
+		opts.ProfileID = scrapeProfile.ID
+		opts.ProfileLabel = formatProfileLabel(scrapeProfile)
+		if organizeProfile == nil {
+			opts.OrganizeProfile = ""
+			opts.OrganizeProfileLabel = ""
+		}
+	}
+	if organizeProfile != nil {
+		opts.OrganizeProfileLabel = formatProfileLabel(organizeProfile)
 	}
 
 	// Pre-generate the batch job ID up front (mirrors the API organize
@@ -352,6 +538,21 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	job := rt.job
 	factory := rt.factory
 
+	if organizeProfile != nil {
+		if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
+			e2emock.ApplyToConfig(applyAppCfg)
+		}
+		applyFactory, applyFactoryErr := workflow.NewStrictWorkflowFactoryFromRepos(applyAppCfg, bs.ScraperRegistry, bs.DB.Repositories())
+		if applyFactoryErr != nil {
+			return fmt.Errorf("failed to create organize profile workflow: %w", applyFactoryErr)
+		}
+		applyWF, applyWFErr := applyFactory.NewWorkflow(opts.BatchJobID)
+		if applyWFErr != nil {
+			return fmt.Errorf("failed to create organize profile job workflow: %w", applyWFErr)
+		}
+		job.SetApplyPhaseRuntime(applyWF, BatchJobConfigFromAppConfig(applyAppCfg))
+	}
+
 	// Print the queryable batch identity ONLY post-persist (#248 codex P2,
 	// R2): CreatePersistentStandaloneJob writes the jobs row at creation,
 	// so from here on `history list --batch <id>` resolves — printing it
@@ -370,15 +571,17 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 
 	// Set run options using the shared CLIApplyOptions helper
 	applyOpts := CLIApplyOptions{
-		DryRun:                 opts.DryRun,
-		MoveFiles:              opts.MoveFiles,
-		LinkMode:               opts.Resolved.LinkMode,
-		ForceUpdate:            opts.ForceUpdate,
-		SkipOrganize:           opts.SkipOrganize,
-		GenerateNFO:            opts.GenerateNFO,
-		Download:               opts.DownloadMedia,
-		OverwriteExistingMedia: opts.OverwriteExistingMedia,
-		Destination:            opts.Destination,
+		DryRun:                      opts.DryRun,
+		MoveFiles:                   opts.MoveFiles,
+		LinkMode:                    opts.Resolved.LinkMode,
+		ForceUpdate:                 opts.ForceUpdate,
+		SkipOrganize:                opts.SkipOrganize,
+		GenerateNFO:                 opts.GenerateNFO,
+		Download:                    opts.DownloadMedia,
+		DownloadExtrafanart:         opts.DownloadExtrafanart,
+		DownloadExtrafanartOverride: opts.DownloadExtrafanartOverride,
+		OverwriteExistingMedia:      opts.OverwriteExistingMedia,
+		Destination:                 opts.Destination,
 		MergeOptions: workflow.MergeOptions{
 			ForceOverwrite: opts.ForceOverwrite,
 			PreserveNFO:    opts.PreserveNFO,
@@ -539,6 +742,7 @@ func newCLIBatchRuntime(bs *bootstrapResult, cfg *config.Config, opts BatchComma
 	persistUpdate, persistMode := persistedJobMode(opts.SkipOrganize)
 	job := factory.CreatePersistentStandaloneJob(filePaths, worker.BatchJobOptions{
 		ID:                    opts.BatchJobID,
+		ProfileID:             opts.ProfileID,
 		Destination:           opts.Destination,
 		OperationModeOverride: persistMode,
 		Update:                persistUpdate,

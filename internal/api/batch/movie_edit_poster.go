@@ -64,10 +64,11 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 
 		movieID := result.FileMatchInfo.MovieID
 
-		// Resolve the max poster height: request-level override wins over the
-		// configured default. 0 means no cap (preserve source resolution).
-		// Snapshot so apiCfg and the poster manager see the same reload epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		maxPosterHeight := snap.APIConfig().BatchConfig().MaxPosterHeight
 		if req.MaxPosterHeight != nil {
 			maxPosterHeight = *req.MaxPosterHeight
@@ -312,9 +313,11 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Snapshot so apiCfg (user-agent/referer) and the poster manager see the
-		// same reload epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		batchCfg := snap.APIConfig().BatchConfig()
 
 		// Stage → promote → commit (codex r18 / D6-lite): the network download

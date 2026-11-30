@@ -55,6 +55,7 @@ type Snapshot struct {
 	FileMatchInfo         map[string]models.FileMatchInfo
 	Destination           string
 	TempDir               string
+	ProfileID             string
 	OperationModeOverride operationmode.OperationMode
 	ApplyPlan             *applyplan.Plan
 	StartedAt             time.Time
@@ -128,6 +129,7 @@ func Encode(snapshot Snapshot) (*models.Job, error) {
 		Progress:              snapshot.Progress,
 		Destination:           snapshot.Destination,
 		TempDir:               snapshot.TempDir,
+		ProfileID:             snapshot.ProfileID,
 		OperationModeOverride: snapshot.OperationModeOverride,
 		ApplyPlan:             applyPlanJSON,
 		Files:                 string(filesJSON),
@@ -162,6 +164,7 @@ func Decode(dbJob *models.Job) (Snapshot, []error) {
 		Progress:              dbJob.Progress,
 		Destination:           dbJob.Destination,
 		TempDir:               dbJob.TempDir,
+		ProfileID:             dbJob.ProfileID,
 		OperationModeOverride: dbJob.OperationModeOverride,
 		StartedAt:             dbJob.StartedAt,
 		CompletedAt:           dbJob.CompletedAt,

@@ -115,7 +115,7 @@ func (r *APIRuntime) reloadConfigLocked(cfg *config.Config, reg *scraperutil.Scr
 	newRegistry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), r.deps.Repos.ContentIDMappingRepo, r18DumpLookup)
 	// Keep old registries and their dump handles alive for in-flight workflows.
 	// Shutdown releases them once server tasks and requests have drained.
-	r.deps.CoreDeps.RetireR18DevDumpCloser(r18DumpCloser)
+	r.deps.CoreDeps.RetireR18DevDump(r18DumpLookup, r18DumpCloser)
 	r.deps.CoreDeps.ReplaceReloadable(cfg, newRegistry)
 	r.invalidateFactoriesLocked(cfg)
 
@@ -138,14 +138,25 @@ func (r *APIRuntime) InvalidateWorkflowCaches() {
 	r.workflowFactory.mu.RLock()
 	cached := r.workflowFactory.value
 	r.workflowFactory.mu.RUnlock()
-	if cached == nil {
-		return
-	}
-	factory := cached.(*workflow.WorkflowFactory)
+	if cached != nil {
+		factory := cached.(*workflow.WorkflowFactory)
 
-	// Targeted reload: refresh replacement caches on the existing factory
-	// without destroying the shared sub-graph.
-	factory.ReloadReplacementCaches(context.Background())
+		// Targeted reload: refresh replacement caches on the existing factory
+		// without destroying the shared sub-graph.
+		factory.ReloadReplacementCaches(context.Background())
+	}
+
+	r.profileCacheMu.RLock()
+	profileFactories := make([]*workflow.WorkflowFactory, 0, len(r.profileSnapshots))
+	for _, entry := range r.profileSnapshots {
+		if entry != nil && entry.wfFactory != nil {
+			profileFactories = append(profileFactories, entry.wfFactory)
+		}
+	}
+	r.profileCacheMu.RUnlock()
+	for _, pf := range profileFactories {
+		pf.ReloadReplacementCaches(context.Background())
+	}
 }
 
 // InvalidateWorkflowCachesOnRuntime returns a function that calls
@@ -170,6 +181,7 @@ func (r *APIRuntime) invalidateFactoriesLocked(cfg *config.Config) {
 
 	r.workflowFactory.Invalidate()
 	r.batchJobFactory.Invalidate()
+	r.InvalidateProfileCache("")
 
 	// Invalidate poster manager on RuntimeState so it is reconstructed with
 	// fresh config (e.g., tempDir may have changed) on next access.

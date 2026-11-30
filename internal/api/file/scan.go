@@ -1,16 +1,17 @@
 package file
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/apperrors"
+	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 // osGetwd is a seam over os.Getwd so the root-CWD branch in defaultPath can
@@ -39,11 +40,15 @@ func scanDirectory(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Take one consistent snapshot so the APIConfig (security/scanner settings)
-		// and the scan-only workflow come from the same reload epoch. Reading them
-		// via separate accessors could mix old/new state if a config reload lands
-		// between the calls (issue #44).
-		snap := rt.Snapshot()
+		snap, err := rt.SnapshotForProfile(c.Request.Context(), req.ProfileID)
+		if err != nil {
+			if errors.Is(err, core.ErrProfileNotFound) {
+				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
 		apiCfg := snap.APIConfig()
 		scanCfg := apiCfg.ScannerConfig()
 

@@ -34,7 +34,7 @@ func TestBatchRefreshPrefersContentIdentityOverMatcherAlias(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/batch/"+job.GetID()+"?include_data=true", nil)
-	getBatchJobFull(deps, c, job.GetID())
+	getBatchJobFull(nil, deps, c, job.GetID())
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "Current")
 	require.NotContains(t, recorder.Body.String(), "Stale")

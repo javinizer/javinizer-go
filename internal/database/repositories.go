@@ -29,6 +29,7 @@ type HistoryRepos struct {
 type SystemRepos struct {
 	EventRepo    EventRepositoryInterface
 	ApiTokenRepo ApiTokenRepositoryInterface
+	ProfileRepo  ProfileRepositoryInterface
 }
 
 // TranslationRepos groups repositories for translation lookups.
@@ -82,6 +83,7 @@ func (db *DB) Repositories() Repositories {
 		SystemRepos: SystemRepos{
 			EventRepo:    NewEventRepository(db),
 			ApiTokenRepo: NewApiTokenRepository(db),
+			ProfileRepo:  NewProfileRepository(db),
 		},
 		TranslationRepos: TranslationRepos{
 			GenreTranslationRepo:   newGenreTranslationRepository(db),

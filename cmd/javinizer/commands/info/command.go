@@ -2,32 +2,39 @@ package info
 
 import (
 	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
 	"github.com/javinizer/javinizer-go/internal/version"
-	"github.com/spf13/cobra"
 )
 
 // NewCommand creates the info command
 func NewCommand() *cobra.Command {
-	return &cobra.Command{
+	infoCmd := &cobra.Command{
 		Use:   "info",
 		Short: "Show configuration and scraper information",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Get config file from persistent flag (set by root command)
 			configFile, _ := cmd.Flags().GetString("config")
+			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
+				configFile = envConfig
+			}
 			return run(cmd, configFile)
 		},
 	}
+	infoCmd.Flags().String("profile", "", "Profile name, slug, or ID to inspect")
+	return infoCmd
 }
 
 func run(cmd *cobra.Command, configFile string) error {
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	profileKey, _ := cmd.Flags().GetString("profile")
+	cfg, prof, err := commandutil.ResolveCLIConfigWithProfile(cmd.Context(), configFile, "invalid configuration", profileKey, nil)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "=== Javinizer Configuration ==="); err != nil {
@@ -35,6 +42,21 @@ func run(cmd *cobra.Command, configFile string) error {
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Config file: %s\n", configFile); err != nil {
 		return err
+	}
+	if prof != nil {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile: %s (%s)\n", prof.Name, prof.Slug); err != nil {
+			return err
+		}
+		if prof.SourceDir != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile source dir: %s\n", prof.SourceDir); err != nil {
+				return err
+			}
+		}
+		if prof.DestinationDir != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile destination dir: %s\n", prof.DestinationDir); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Database: %s (%s)\n", cfg.Database.DSN, cfg.Database.Type); err != nil {
 		return err

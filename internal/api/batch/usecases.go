@@ -88,6 +88,31 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 		noopCounts = make(map[string]int64)
 	}
 
+	profileNames := make(map[string]string)
+	profileLookupFailed := false
+	needsProfileNames := false
+	for _, job := range pagedJobs {
+		if job.ProfileID != "" {
+			needsProfileNames = true
+			break
+		}
+	}
+	if needsProfileNames {
+		if deps.Repos.ProfileRepo == nil {
+			profileLookupFailed = false
+		} else {
+			profiles, listErr := deps.Repos.ProfileRepo.List(ctx)
+			if listErr != nil {
+				logging.Warnf("Failed to list profiles for job list enrichment: %v", listErr)
+				profileLookupFailed = true
+			} else {
+				for _, p := range profiles {
+					profileNames[p.ID] = p.Name
+				}
+			}
+		}
+	}
+
 	response := contracts.BatchJobListResponse{
 		Jobs:  make([]contracts.BatchJobResponse, 0, len(pagedJobs)),
 		Total: total,
@@ -110,6 +135,15 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 		}
 
 		retryDelta := jobpersist.ProjectApplyRetryFailures(persisted.Results, persisted.Excluded, persisted.ApplyRetryFailures)
+		profileName := ""
+		profileMissing := false
+		if job.ProfileID != "" {
+			if name, ok := profileNames[job.ProfileID]; ok {
+				profileName = name
+			} else if !profileLookupFailed {
+				profileMissing = true
+			}
+		}
 		response.Jobs = append(response.Jobs, contracts.BatchJobResponse{
 			ID:                    job.ID,
 			Status:                job.Status,
@@ -130,6 +164,9 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 			Update:                job.Update,
 			ApplyGeneration:       persisted.ApplyGeneration,
 			ApplyPlan:             applyplan.Clone(persisted.ApplyPlan),
+			ProfileID:             job.ProfileID,
+			ProfileName:           profileName,
+			ProfileMissing:        profileMissing,
 		})
 	}
 
@@ -155,6 +192,7 @@ type StartScrapeInput struct {
 	Strict              bool
 	Force               bool
 	ManualInputs        map[string]string
+	ProfileID           string
 }
 
 // launchJobScrape starts the scrape phase and logs a launch failure. The
@@ -227,11 +265,10 @@ func startScrapeUseCase(
 	if err := offlineEvidenceScrapeAdmissionErr(rt, input.ShowOfflineEvidence, ctx); err != nil {
 		return nil, err
 	}
-	// Take one consistent snapshot so the APIConfig (security/scanner settings),
-	// the batch workflow, and the batch job factory all come from the same reload
-	// epoch. Reading them via separate accessors could mix old/new state if a
-	// config reload lands between the calls (issue #44).
-	snap := rt.Snapshot()
+	snap, err := rt.SnapshotForProfile(ctx, input.ProfileID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Auto-discover sibling multi-part files
 	allFiles, fileMatchInfoMap := discoverSiblingPartsWithMetadata(ctx, input.Files, snap, snap.APIConfig().SecurityConfig(), snap.APIConfig().ScannerConfig())
@@ -313,6 +350,7 @@ func startScrapeUseCase(
 
 	job := factory.CreateJob(allFiles, worker.BatchJobOptions{
 		ID:                    jobID,
+		ProfileID:             snap.ProfileID(),
 		Destination:           destination,
 		OperationModeOverride: resolved.OperationMode,
 		Update:                update,

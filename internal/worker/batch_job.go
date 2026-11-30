@@ -79,7 +79,8 @@ func NewBatchJobDeps(wf workflow.WorkflowInterface, m matcher.MatcherInterface, 
 //   - ScraperPriority → selected scrapers for batch scrape
 //   - NFOEnabled      → NFO generation toggle during apply
 type JobConfig struct {
-	ID                    string                      // Pre-generated job ID (if empty, UUID is auto-generated)
+	ID                    string // Pre-generated job ID (if empty, UUID is auto-generated)
+	ProfileID             string
 	Destination           string                      // Target directory for organized files (persisted on job for UI retrieval)
 	OperationModeOverride operationmode.OperationMode // Resolved operation mode (set at API boundary)
 	Update                *bool                       // Update mode: nil = don't change, true/false = set explicitly
@@ -95,8 +96,9 @@ type JobConfig struct {
 // from ApplyPhaseConfig at StartApply and persisted for UI retrieval.
 // Separated from BatchJob to distinguish config from runtime state.
 type jobConfig struct {
-	destination   string                      // Target directory for organized files
-	tempDir       string                      // Temp directory for poster paths
+	destination   string // Target directory for organized files
+	tempDir       string // Temp directory for poster paths
+	profileID     string
 	operationMode operationmode.OperationMode // Resolved operation mode (set at API boundary)
 	update        bool                        // Update mode (in-place, no file organization)
 	applyPlan     *applyplan.Plan             // Canonical proposed apply intent; nil for legacy jobs
@@ -184,6 +186,9 @@ func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 		cfg := jobCfg[0]
 		if cfg.ID != "" {
 			job.ID = models.MustJobID(cfg.ID)
+		}
+		if cfg.ProfileID != "" {
+			job.cfg.profileID = cfg.ProfileID
 		}
 		if cfg.Destination != "" {
 			job.cfg.destination = cfg.Destination
@@ -310,6 +315,7 @@ func (job *BatchJob) snapshotFull() batchJobSnapshot {
 			Progress:              progressSnap.Progress,
 			Destination:           job.cfg.destination,
 			TempDir:               job.cfg.tempDir,
+			ProfileID:             job.cfg.profileID,
 			StartedAt:             job.StartedAt,
 			CompletedAt:           lcSnap.CompletedAt,
 			OrganizedAt:           lcSnap.OrganizedAt,
@@ -372,6 +378,13 @@ func (job *BatchJob) GetDestination() string {
 	job.mu.RLock()
 	defer job.mu.RUnlock()
 	return job.cfg.destination
+}
+
+// GetProfileID returns the profile ID associated with the job.
+func (job *BatchJob) GetProfileID() string {
+	job.mu.RLock()
+	defer job.mu.RUnlock()
+	return job.cfg.profileID
 }
 
 // Per DEEP-2: passthrough methods removed. Callers access sub-managers

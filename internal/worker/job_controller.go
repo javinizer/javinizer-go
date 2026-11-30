@@ -663,6 +663,36 @@ func (c *jobController) SetOperationModeOverride(mode operationmode.OperationMod
 	return nil
 }
 
+func (c *jobController) SetProfileID(profileID string) error {
+	c.job.lifecycle.mu.RLock()
+	if c.job.lifecycle.Status == models.JobStatusRunning {
+		c.job.lifecycle.mu.RUnlock()
+		return fmt.Errorf("cannot update profile_id while job %s is running", c.job.ID.String())
+	}
+	if c.job.lifecycle.deleted {
+		c.job.lifecycle.mu.RUnlock()
+		return fmt.Errorf("%w: %s", ErrJobGone, c.job.ID.String())
+	}
+	c.job.mu.Lock()
+	prevProfileID := c.job.cfg.profileID
+	c.job.cfg.profileID = profileID
+	persistFn := c.job.deps.PersistFn
+	c.job.mu.Unlock()
+	c.job.lifecycle.mu.RUnlock()
+
+	if persistFn != nil {
+		if err := persistFn(); err != nil {
+			c.job.mu.Lock()
+			if c.job.cfg.profileID == profileID {
+				c.job.cfg.profileID = prevProfileID
+			}
+			c.job.mu.Unlock()
+			return fmt.Errorf("persist profile_id for job %s: %w", c.job.ID.String(), err)
+		}
+	}
+	return nil
+}
+
 // SetPersistError sets the persist error message on the job.
 // Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure
 // state container and does not own mutation. The persistError field is

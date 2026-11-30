@@ -17,6 +17,7 @@ import (
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/info"
 	initcmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/init"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/logs"
+	profilecmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/profile"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/scrape"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/sort"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/tag"
@@ -132,6 +133,7 @@ func init() {
 		info.NewCommand(),
 		initcmd.NewCommand(),
 		logs.NewCommand(),
+		profilecmd.NewCommand(),
 		scrape.NewCommand(),
 		sort.NewCommand(),
 		token.NewCommand(),

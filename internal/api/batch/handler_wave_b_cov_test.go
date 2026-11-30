@@ -181,6 +181,7 @@ func TestPrepareAndLaunchApplyStartError(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().GetID().Return("job-apply-edge").Maybe()
 	mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
+	mockJob.EXPECT().SetBatchCfg(mock.Anything).Return().Maybe()
 	mockJob.EXPECT().StartApply(mock.Anything, mock.Anything).
 		RunAndReturn(func(context.Context, workerApplyPhaseConfigAlias) error {
 			fired.Store(true)
