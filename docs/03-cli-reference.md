@@ -90,14 +90,14 @@ Initializing Javinizer...
 
 ### `scrape`
 
-Scrape metadata for a specific JAV ID.
+Scrape metadata for one or more JAV IDs from arguments, a comma-separated list, or an input file.
 
 ```bash
-javinizer scrape <ID> [flags]
+javinizer scrape <ID|FILE>... [flags]
 ```
 
 **Arguments:**
-- `<ID>`: JAV ID to scrape (e.g., `IPX-535`, `SSIS-123`)
+- `<ID|FILE>...`: One or more JAV IDs (e.g., `IPX-535`), comma-separated lists (e.g., `"IPZZ-123, SSIS-123, ABW-123"`), or paths to text files containing IDs (one per line and/or comma-separated; blank lines and `#` comments are ignored). Duplicate IDs are skipped in input order.
 
 **Flags:**
 ```bash
@@ -129,6 +129,17 @@ javinizer scrape IPX-535 --scrapers r18dev,dmm
 Force a cache refresh:
 ```bash
 javinizer scrape IPX-535 --force
+```
+
+Scrape multiple IDs from a comma-separated list or separate arguments:
+```bash
+javinizer scrape "IPZZ-123, SSIS-123, ABW-123"
+javinizer scrape IPZZ-123 SSIS-123 ABW-123
+```
+
+Scrape IDs from a text file (one per line and/or comma-separated; `#` comments ignored):
+```bash
+javinizer scrape ids.txt
 ```
 
 **Output:**

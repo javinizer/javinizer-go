@@ -34,7 +34,7 @@ func init() {
 func TestScrapeCommand_Structure(t *testing.T) {
 	cmd := scrape.NewCommand()
 
-	assert.Equal(t, "scrape [id]", cmd.Use)
+	assert.Equal(t, "scrape [id|file]...", cmd.Use)
 	assert.Contains(t, cmd.Short, "Scrape metadata")
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
 
@@ -200,7 +200,7 @@ func TestScrapeCommand_RequiresArgument(t *testing.T) {
 	cmd.SetArgs([]string{})
 	err := cmd.Execute()
 	assert.Error(t, err, "Command should fail without ID argument")
-	assert.Contains(t, err.Error(), "accepts 1 arg(s), received 0")
+	assert.Contains(t, err.Error(), "requires at least 1 arg(s), only received 0")
 }
 
 func TestScrapeCommand_Integration_CachedMovie(t *testing.T) {
@@ -225,7 +225,7 @@ func TestScrapeCommand_CanBeInstantiated(t *testing.T) {
 
 	// Verify command can be created without errors
 	assert.NotNil(t, cmd)
-	assert.Equal(t, "scrape [id]", cmd.Use)
+	assert.Equal(t, "scrape [id|file]...", cmd.Use)
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
 }
 

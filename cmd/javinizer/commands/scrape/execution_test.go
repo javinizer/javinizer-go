@@ -192,13 +192,13 @@ func TestScrapeCommand_InvalidMovieIDs(t *testing.T) {
 			name:    "no arguments",
 			args:    []string{},
 			wantErr: true,
-			errMsg:  "accepts 1 arg(s), received 0",
+			errMsg:  "requires at least 1 arg(s), only received 0",
 		},
 		{
-			name:    "too many arguments",
+			name:    "multiple arguments",
 			args:    []string{"IPX-123", "IPX-456"},
-			wantErr: true,
-			errMsg:  "accepts 1 arg(s), received 2",
+			wantErr: false,
+			errMsg:  "",
 		},
 		{
 			name:    "empty string argument",
@@ -380,7 +380,7 @@ func TestScrapeCommand_FlagCombinations(t *testing.T) {
 
 			// Verify command is properly configured
 			assert.NotNil(t, cmd.RunE, "RunE should be set")
-			assert.Equal(t, "scrape [id]", cmd.Use)
+			assert.Equal(t, "scrape [id|file]...", cmd.Use)
 		})
 	}
 }
@@ -431,7 +431,7 @@ func TestScrapeCommand_CommandMetadata(t *testing.T) {
 	cmd := scrape.NewCommand()
 
 	// Verify command metadata
-	assert.Equal(t, "scrape [id]", cmd.Use, "Command Use mismatch")
+	assert.Equal(t, "scrape [id|file]...", cmd.Use, "Command Use mismatch")
 	assert.NotEmpty(t, cmd.Short, "Command should have short description")
 	assert.Contains(t, strings.ToLower(cmd.Short), "metadata",
 		"Short description should mention metadata")

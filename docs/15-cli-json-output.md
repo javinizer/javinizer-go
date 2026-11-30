@@ -9,6 +9,7 @@ javinizer scrape ABF-153 --scrapers r18dev --output json
 ```
 
 **Requirements:**
+- Exactly one movie ID (multi-ID lists and multi-ID files are not supported in JSON mode)
 - `--scrapers` must specify exactly one scraper
 - `--force` is not allowed (it would trigger a database write)
 - `--config` must point to a valid config file with the named scraper enabled
