@@ -225,6 +225,7 @@ func TestAccessors(t *testing.T) {
 	assert.True(t, s.IsEnabled())
 	assert.Equal(t, settings.BaseURL, s.Config().BaseURL)
 	assert.NoError(t, s.Close())
+	assert.True(t, s.ImageOnly())
 }
 
 func TestRegister(t *testing.T) {

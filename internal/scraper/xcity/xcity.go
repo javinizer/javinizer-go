@@ -88,6 +88,9 @@ func (s *scraper) Config() *models.ScraperSettings {
 // Close cleans up resources held by the scraper.
 func (s *scraper) Close() error { return nil }
 
+// ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
+func (s *scraper) ImageOnly() bool { return true }
+
 // ResolveDownloadProxyForHost declares XCITY-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
 	host = strings.ToLower(strings.TrimSpace(host))

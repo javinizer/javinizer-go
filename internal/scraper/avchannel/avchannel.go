@@ -81,6 +81,9 @@ func (s *scraper) Config() *models.ScraperSettings {
 // Close releases resources held by the scraper.
 func (s *scraper) Close() error { return nil }
 
+// ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
+func (s *scraper) ImageOnly() bool { return true }
+
 // GetURL returns the AV Channel detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	_, siteID, err := s.findSiteID(ctx, id)

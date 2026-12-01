@@ -240,6 +240,9 @@ func TestRegister(t *testing.T) {
 	assert.False(t, sc.IsEnabled())
 	assert.Equal(t, proxy, sc.Config().Proxy)
 	assert.NoError(t, sc.Close())
+	imageOnly, ok := sc.(models.ImageOnlyScraper)
+	require.True(t, ok, "registered scraper is image-only")
+	assert.True(t, imageOnly.ImageOnly())
 
 	s := sc.(*scraper)
 	assert.Equal(t, defaultBaseURL, s.baseURL)
