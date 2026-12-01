@@ -112,8 +112,8 @@ func TestTryActressThumbURLs_StoredThumbnail(t *testing.T) {
 	}{
 		{name: "stored thumbnail is reused", lookup: &stubActressLookup{actress: &models.Actress{DMMID: 777, ThumbURL: stored}}, want: stored},
 		{name: "empty stored thumbnail is probed", lookup: &stubActressLookup{actress: &models.Actress{DMMID: 777}}, want: cacheActressThumb, wantProbed: true},
-		{name: "unknown actress is probed", lookup: &stubActressLookup{err: errors.New("record not found")}, want: cacheActressThumb, wantProbed: true},
-		{name: "nil actress is probed", lookup: &stubActressLookup{}, want: cacheActressThumb, wantProbed: true},
+		{name: "failed lookup is probed", lookup: &stubActressLookup{err: errors.New("database is locked")}, want: cacheActressThumb, wantProbed: true},
+		{name: "unknown actress is probed", lookup: &stubActressLookup{}, want: cacheActressThumb, wantProbed: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,6 +127,18 @@ func TestTryActressThumbURLs_StoredThumbnail(t *testing.T) {
 			assert.Equal(t, tt.wantProbed, pageCalls.Load() > 0)
 		})
 	}
+}
+
+func TestTryActressThumbURLs_FailedLookupDoesNotCacheMiss(t *testing.T) {
+	s, _, _ := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
+	lookup := &stubActressLookup{err: errors.New("database is locked")}
+	s.actressLookup = lookup
+
+	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "", "", 777))
+	lookup.err = nil
+	lookup.actress = &models.Actress{DMMID: 777, ThumbURL: "https://pics.dmm.co.jp/mono/actjpgs/stored.jpg"}
+	assert.Equal(t, lookup.actress.ThumbURL, s.tryActressThumbURLs(context.Background(), "", "", 777),
+		"a miss after a failed database lookup is not cached, so the recovered lookup is used")
 }
 
 func TestNewScraper_ActressThumbFromDB(t *testing.T) {

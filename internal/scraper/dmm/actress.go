@@ -339,35 +339,41 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 		if cached, ok := s.actressThumbs.Load(dmmID); ok {
 			return cached.(string)
 		}
-		if stored := s.storedActressThumb(ctx, dmmID); stored != "" {
-			s.actressThumbs.Store(dmmID, stored)
-			return stored
-		}
+	}
+	stored, storedOK := s.storedActressThumb(ctx, dmmID)
+	if stored != "" {
+		s.actressThumbs.Store(dmmID, stored)
+		return stored
 	}
 
 	thumbURL, definitive := s.probeActressThumb(ctx, firstName, lastName, dmmID)
 	// A miss is cached only when every lookup got an answer, so a transient
 	// failure does not hide the thumbnail for the rest of the run.
-	if dmmID > 0 && (thumbURL != "" || definitive) {
+	if dmmID > 0 && (thumbURL != "" || definitive && storedOK) {
 		s.actressThumbs.Store(dmmID, thumbURL)
 	}
 	return thumbURL
 }
 
 // storedActressThumb returns the thumbnail stored for the actress in the local
-// database, or "" when the lookup is disabled, fails or has none.
-func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) string {
-	if s.actressLookup == nil {
-		return ""
+// database, or "" when the lookup is disabled or has none. ok is false when
+// the lookup failed, so the caller does not cache a miss.
+func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) (thumbURL string, ok bool) {
+	if s.actressLookup == nil || dmmID <= 0 {
+		return "", true
 	}
 	actress, err := s.actressLookup.FindByDMMID(ctx, dmmID)
-	if err != nil || actress == nil {
-		return ""
+	if err != nil {
+		logging.Debugf("DMM: Stored thumbnail lookup for actress %d failed: %v", dmmID, err)
+		return "", false
+	}
+	if actress == nil {
+		return "", true
 	}
 	if actress.ThumbURL != "" {
 		logging.Debugf("DMM: Using stored thumbnail for actress %d: %s", dmmID, actress.ThumbURL)
 	}
-	return actress.ThumbURL
+	return actress.ThumbURL, true
 }
 
 // probeActressThumb guesses thumbnail URLs from the actress's names and probes
