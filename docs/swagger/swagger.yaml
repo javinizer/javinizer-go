@@ -2269,13 +2269,22 @@ definitions:
       fanart_format:
         type: string
       image_quality:
-        description: 'JPEG quality (1-100) used when an image exceeds max_image_size_kb
-          (default: 85).'
+        description: 'JPEG quality (1-100) used whenever an image is resized or re-encoded
+          for these limits (default: 85).'
+        type: integer
+      max_image_height:
+        description: Max height in px for downloaded cover, poster and extrafanart
+          images; 0 = no limit. Taller images are scaled down proportionally and re-encoded
+          at image_quality.
         type: integer
       max_image_size_kb:
         description: Max size in KB for downloaded cover, poster and extrafanart images;
-          0 = no limit. Larger images are re-encoded as JPEG at image_quality and
-          downscaled until they fit.
+          0 = no limit. Larger images are re-encoded once as JPEG at image_quality.
+        type: integer
+      max_image_width:
+        description: Max width in px for downloaded cover, poster and extrafanart
+          images; 0 = no limit. Wider images are scaled down proportionally and re-encoded
+          at image_quality.
         type: integer
       max_poster_height:
         description: Max height in px for cropped posters; 0 = no cap (preserve source

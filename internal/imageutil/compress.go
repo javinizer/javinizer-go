@@ -5,64 +5,72 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"math"
 
 	"golang.org/x/image/draw"
 )
 
-// maxCompressPasses bounds the encode/downscale loop; each pass shrinks the
-// image toward the byte budget, so a few passes suffice in practice.
-const maxCompressPasses = 6
-
-// MaxCompressPixels bounds the decoded image size accepted for compression
+// MaxCompressPixels bounds the decoded image size accepted for fitting
 // (about 100 MB as RGBA); larger images are kept as served. The largest real
 // package scans seen (xcity spreads, ~3557x2521) are well under it.
 const MaxCompressPixels = 25_000_000
 
-// CompressToSize re-encodes an image as JPEG at the given quality when it is
-// larger than maxBytes, downscaling further while the result still exceeds
-// the budget. It returns the original data unchanged (changed=false) when it
-// already fits, cannot be decoded, or re-encoding would not make it smaller.
-func CompressToSize(data []byte, maxBytes, quality int) (out []byte, changed bool, err error) {
-	if maxBytes <= 0 || len(data) <= maxBytes {
-		return data, false, nil
-	}
+// FitLimits are the output limits for FitImage. A zero field disables that
+// limit.
+type FitLimits struct {
+	MaxWidth  int   // scale down proportionally when wider than this
+	MaxHeight int   // scale down proportionally when taller than this
+	MaxBytes  int64 // re-encode when the input is larger than this
+	Quality   int   // JPEG quality used whenever the image is re-encoded
+}
+
+// FitImage applies the resolution and size limits in a single pass. An image
+// larger than MaxWidth x MaxHeight is scaled down proportionally to fit;
+// an image larger than MaxBytes, or one that was scaled, is encoded once as
+// JPEG at Quality. The limits are expected to be chosen so that this single
+// encode lands under MaxBytes; the result is not re-checked. Images within
+// all limits are returned unchanged (changed=false).
+func FitImage(data []byte, limits FitLimits) (out []byte, changed bool, err error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return data, false, fmt.Errorf("decode image header: %w", err)
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > MaxCompressPixels {
-		return data, false, fmt.Errorf("image %dx%d exceeds the %d-pixel compression limit", cfg.Width, cfg.Height, MaxCompressPixels)
+	width, height := fitDimensions(cfg.Width, cfg.Height, limits.MaxWidth, limits.MaxHeight)
+	resize := width != cfg.Width || height != cfg.Height
+	if !resize && (limits.MaxBytes <= 0 || int64(len(data)) <= limits.MaxBytes) {
+		return data, false, nil
 	}
+	if int64(cfg.Width)*int64(cfg.Height) > MaxCompressPixels {
+		return data, false, fmt.Errorf("image %dx%d exceeds the %d-pixel limit", cfg.Width, cfg.Height, MaxCompressPixels)
+	}
+
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return data, false, fmt.Errorf("decode image: %w", err)
 	}
-
-	for pass := 0; pass < maxCompressPasses; pass++ {
-		var buf bytes.Buffer
-		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
-			return data, false, fmt.Errorf("encode image: %w", err)
-		}
-		out = buf.Bytes()
-		if len(out) <= maxBytes {
-			break
-		}
-		// JPEG size scales roughly with pixel count, so shrink each side by
-		// the square root of the overshoot, with a margin to converge fast.
-		scale := math.Sqrt(float64(maxBytes)/float64(len(out))) * 0.95
-		b := img.Bounds()
-		w, h := int(float64(b.Dx())*scale), int(float64(b.Dy())*scale)
-		if w < 1 || h < 1 {
-			break
-		}
-		dst := image.NewRGBA(image.Rect(0, 0, w, h))
-		draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	if resize {
+		dst := image.NewRGBA(image.Rect(0, 0, width, height))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
 		img = dst
 	}
-
-	if len(out) >= len(data) {
-		return data, false, nil
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: limits.Quality}); err != nil {
+		return data, false, fmt.Errorf("encode image: %w", err)
 	}
-	return out, true, nil
+	return buf.Bytes(), true, nil
+}
+
+// fitDimensions scales width x height down proportionally to fit within
+// maxWidth x maxHeight (0 = unlimited); it never scales up.
+func fitDimensions(width, height, maxWidth, maxHeight int) (int, int) {
+	scale := 1.0
+	if maxWidth > 0 && width > maxWidth {
+		scale = float64(maxWidth) / float64(width)
+	}
+	if maxHeight > 0 && height > maxHeight {
+		scale = min(scale, float64(maxHeight)/float64(height))
+	}
+	if scale == 1.0 {
+		return width, height
+	}
+	return max(1, int(float64(width)*scale+0.5)), max(1, int(float64(height)*scale+0.5))
 }

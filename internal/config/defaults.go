@@ -263,7 +263,9 @@ func defaultOutputConfig() OutputConfig {
 			PosterFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-poster.jpg",
 			PosterFallbackMode: "legacy",
 			MaxPosterHeight:    0, // No cap — preserve source resolution
-			MaxImageSizeKB:     0, // No limit — keep downloaded images as served
+			MaxImageWidth:      0, // No limits — keep downloaded images as served
+			MaxImageHeight:     0,
+			MaxImageSizeKB:     0,
 			ImageQuality:       85,
 			FanartFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-fanart.jpg",
 			TrailerFormat:      "<ID>-trailer.mp4",

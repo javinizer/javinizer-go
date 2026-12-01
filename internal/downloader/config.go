@@ -30,7 +30,10 @@ type Config struct {
 	MaxPosterHeight    int
 	PosterFallbackMode string // Automatic fallback only; empty is legacy.
 
-	// Downloaded image size cap (KB, 0 = none) and the JPEG quality used to meet it.
+	// Downloaded image limits (0 = none): resolution box, file size, and the
+	// JPEG quality used whenever an image is re-encoded to meet them.
+	MaxImageWidth  int
+	MaxImageHeight int
 	MaxImageSizeKB int
 	ImageQuality   int
 
@@ -61,6 +64,7 @@ type Config struct {
 // cfg.Metadata.NFO.Feature.UseCreditedName, cfg.Metadata.NFO.Format.ActressLanguageJA,
 // cfg.Metadata.NFO.Format.UnknownActressMode, cfg.Metadata.NFO.Format.UnknownActressText,
 // cfg.Output.MediaFormat.MaxPosterHeight, cfg.Output.MediaFormat.PosterFallbackMode,
+// cfg.Output.MediaFormat.MaxImageWidth, cfg.Output.MediaFormat.MaxImageHeight,
 // cfg.Output.MediaFormat.MaxImageSizeKB, cfg.Output.MediaFormat.ImageQuality
 // (Fields FirstNameOrder, GroupActress, GroupActressName are read via nameCfg — see NFONameConfigFromAppConfig)
 func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config {
@@ -94,6 +98,8 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 		DownloadTimeout:     cfg.Output.Download.DownloadTimeout,
 		MaxPosterHeight:     cfg.Output.MediaFormat.MaxPosterHeight,
 		PosterFallbackMode:  cfg.Output.MediaFormat.PosterFallbackMode,
+		MaxImageWidth:       cfg.Output.MediaFormat.MaxImageWidth,
+		MaxImageHeight:      cfg.Output.MediaFormat.MaxImageHeight,
 		MaxImageSizeKB:      cfg.Output.MediaFormat.MaxImageSizeKB,
 		ImageQuality:        cfg.Output.MediaFormat.ImageQuality,
 		UserAgent:           cfg.Scrapers.UserAgent,

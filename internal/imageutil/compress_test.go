@@ -31,104 +31,111 @@ func encodeJPEG(t *testing.T, img image.Image, quality int) []byte {
 	return buf.Bytes()
 }
 
-func TestCompressToSize(t *testing.T) {
-	noisy := encodeJPEG(t, noiseImage(400, 300), 100)
+func jpegSize(t *testing.T, data []byte) (int, int) {
+	t.Helper()
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	require.NoError(t, err)
+	return cfg.Width, cfg.Height
+}
 
-	t.Run("within budget is unchanged", func(t *testing.T) {
-		out, changed, err := CompressToSize(noisy, len(noisy), 80)
-		require.NoError(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, noisy, out)
-	})
+func TestFitImage(t *testing.T) {
+	src := encodeJPEG(t, noiseImage(400, 200), 100)
 
-	t.Run("disabled budget is unchanged", func(t *testing.T) {
-		out, changed, err := CompressToSize(noisy, 0, 80)
-		require.NoError(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, noisy, out)
-	})
+	tests := []struct {
+		name        string
+		limits      FitLimits
+		wantChanged bool
+		wantW       int
+		wantH       int
+	}{
+		{name: "no limits", limits: FitLimits{Quality: 80}, wantW: 400, wantH: 200},
+		{name: "within all limits", limits: FitLimits{MaxWidth: 400, MaxHeight: 400, MaxBytes: int64(len(src)), Quality: 80}, wantW: 400, wantH: 200},
+		{name: "resolution limit scales proportionally", limits: FitLimits{MaxWidth: 300, MaxHeight: 300, Quality: 80}, wantChanged: true, wantW: 300, wantH: 150},
+		{name: "height-only limit", limits: FitLimits{MaxHeight: 100, Quality: 80}, wantChanged: true, wantW: 200, wantH: 100},
+		{name: "tighter side wins", limits: FitLimits{MaxWidth: 300, MaxHeight: 50, Quality: 80}, wantChanged: true, wantW: 100, wantH: 50},
+		{name: "size limit re-encodes at full resolution", limits: FitLimits{MaxBytes: int64(len(src)) - 1, Quality: 60}, wantChanged: true, wantW: 400, wantH: 200},
+		{name: "both limits in one pass", limits: FitLimits{MaxWidth: 200, MaxHeight: 200, MaxBytes: 1, Quality: 60}, wantChanged: true, wantW: 200, wantH: 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, changed, err := FitImage(src, tt.limits)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantChanged, changed)
+			if !tt.wantChanged {
+				assert.Equal(t, src, out)
+			}
+			w, h := jpegSize(t, out)
+			assert.Equal(t, tt.wantW, w)
+			assert.Equal(t, tt.wantH, h)
+		})
+	}
+}
 
-	t.Run("quality alone meets a loose budget", func(t *testing.T) {
-		budget := len(noisy) * 3 / 4
-		out, changed, err := CompressToSize(noisy, budget, 60)
-		require.NoError(t, err)
-		assert.True(t, changed)
-		assert.LessOrEqual(t, len(out), budget)
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
-		require.NoError(t, err)
-		assert.Equal(t, 400, cfg.Width, "no downscale needed")
-	})
+func TestFitImage_QualityControlsSize(t *testing.T) {
+	src := encodeJPEG(t, noiseImage(300, 200), 100)
+	low, _, err := FitImage(src, FitLimits{MaxBytes: 1, Quality: 30})
+	require.NoError(t, err)
+	high, _, err := FitImage(src, FitLimits{MaxBytes: 1, Quality: 95})
+	require.NoError(t, err)
+	assert.Less(t, len(low), len(high))
+	assert.Less(t, len(high), len(src), "q95 is still smaller than the q100 source")
+}
 
-	t.Run("downscales to meet a tight budget", func(t *testing.T) {
-		budget := 8 * 1024
-		out, changed, err := CompressToSize(noisy, budget, 90)
-		require.NoError(t, err)
-		assert.True(t, changed)
-		assert.LessOrEqual(t, len(out), budget)
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
-		require.NoError(t, err)
-		assert.Less(t, cfg.Width, 400)
-		assert.InDelta(t, 400.0/300.0, float64(cfg.Width)/float64(cfg.Height), 0.05, "aspect ratio kept")
-	})
+func TestFitImage_PNGBecomesJPEG(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, noiseImage(200, 150)))
+	out, changed, err := FitImage(buf.Bytes(), FitLimits{MaxWidth: 100, Quality: 80})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	w, h := jpegSize(t, out)
+	assert.Equal(t, 100, w)
+	assert.Equal(t, 75, h)
+}
 
-	t.Run("gives up after bounded passes", func(t *testing.T) {
-		out, changed, err := CompressToSize(noisy, 1, 90)
-		require.NoError(t, err)
-		assert.True(t, changed)
-		assert.Less(t, len(out), len(noisy))
-	})
+func TestFitImage_Errors(t *testing.T) {
+	noisy := encodeJPEG(t, noiseImage(200, 100), 100)
 
-	t.Run("PNG is re-encoded as JPEG", func(t *testing.T) {
-		var buf bytes.Buffer
-		require.NoError(t, png.Encode(&buf, noiseImage(200, 150)))
-		out, changed, err := CompressToSize(buf.Bytes(), buf.Len()/2, 80)
-		require.NoError(t, err)
-		assert.True(t, changed)
-		_, err = jpeg.DecodeConfig(bytes.NewReader(out))
-		assert.NoError(t, err)
-	})
+	var huge bytes.Buffer
+	require.NoError(t, png.Encode(&huge, image.NewGray(image.Rect(0, 0, 6000, 5000))))
+	var unencodable bytes.Buffer
+	require.NoError(t, png.Encode(&unencodable, image.NewGray(image.Rect(0, 0, 1<<16, 1))))
 
-	t.Run("no gain keeps original", func(t *testing.T) {
-		// A 1x1 JPEG is all header: re-encoding cannot shrink it and it
-		// cannot be downscaled further.
-		flat := encodeJPEG(t, image.NewRGBA(image.Rect(0, 0, 1, 1)), 1)
-		out, changed, err := CompressToSize(flat, len(flat)-1, 100)
-		require.NoError(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, flat, out)
-	})
+	tests := []struct {
+		name    string
+		data    []byte
+		wantErr string
+	}{
+		{name: "undecodable header", data: []byte("not an image at all"), wantErr: "decode image header"},
+		{name: "above the pixel limit", data: huge.Bytes(), wantErr: "pixel limit"},
+		{name: "corrupt body after a valid header", data: noisy[:len(noisy)/2], wantErr: "decode image"},
+		{name: "too large to encode as JPEG", data: unencodable.Bytes(), wantErr: "encode image"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, changed, err := FitImage(tt.data, FitLimits{MaxBytes: 1, Quality: 80})
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.False(t, changed)
+			assert.Equal(t, tt.data, out)
+		})
+	}
+}
 
-	t.Run("too large to encode as JPEG is an error", func(t *testing.T) {
-		var buf bytes.Buffer
-		require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1<<16, 1))))
-		out, changed, err := CompressToSize(buf.Bytes(), 1, 80)
-		assert.Error(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, buf.Bytes(), out)
-	})
-
-	t.Run("image above the pixel limit is kept", func(t *testing.T) {
-		var buf bytes.Buffer
-		require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 6000, 5000))))
-		out, changed, err := CompressToSize(buf.Bytes(), 1, 80)
-		assert.ErrorContains(t, err, "pixel compression limit")
-		assert.False(t, changed)
-		assert.Equal(t, buf.Bytes(), out)
-	})
-
-	t.Run("corrupt body after a valid header is an error", func(t *testing.T) {
-		truncated := noisy[:len(noisy)/2]
-		out, changed, err := CompressToSize(truncated, 4, 80)
-		assert.ErrorContains(t, err, "decode image")
-		assert.False(t, changed)
-		assert.Equal(t, truncated, out)
-	})
-
-	t.Run("undecodable data is an error", func(t *testing.T) {
-		data := []byte("not an image at all")
-		out, changed, err := CompressToSize(data, 4, 80)
-		assert.Error(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, data, out)
-	})
+func TestFitDimensions(t *testing.T) {
+	tests := []struct {
+		w, h, maxW, maxH int
+		wantW, wantH     int
+	}{
+		{4000, 2000, 3000, 3000, 3000, 1500},
+		{2000, 4000, 3000, 3000, 1500, 3000},
+		{2000, 1000, 3000, 3000, 2000, 1000}, // never scales up
+		{4000, 2000, 0, 0, 4000, 2000},       // unlimited
+		{3557, 2521, 2560, 0, 2560, 1814},    // width only, rounded
+		{1, 65535, 0, 100, 1, 100},           // collapsed side stays at least 1px
+		{65535, 1, 100, 0, 100, 1},
+	}
+	for _, tt := range tests {
+		w, h := fitDimensions(tt.w, tt.h, tt.maxW, tt.maxH)
+		assert.Equal(t, tt.wantW, w, "%dx%d in %dx%d", tt.w, tt.h, tt.maxW, tt.maxH)
+		assert.Equal(t, tt.wantH, h, "%dx%d in %dx%d", tt.w, tt.h, tt.maxW, tt.maxH)
+	}
 }

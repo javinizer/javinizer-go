@@ -47,9 +47,13 @@ func TestShouldCompressImage(t *testing.T) {
 	assert.False(t, on.shouldCompressImage(MediaTypeActress, nil))
 	assert.False(t, on.shouldCompressImage(MediaTypePoster, []any{true, skipImageCompression{}}))
 	assert.False(t, off.shouldCompressImage(MediaTypeCover, nil))
+
+	for _, cfg := range []*Config{{MaxImageWidth: 3000}, {MaxImageHeight: 3000}} {
+		assert.True(t, (&Downloader{config: cfg}).shouldCompressImage(MediaTypeCover, nil), "a resolution limit alone enables it")
+	}
 }
 
-func TestDownloadCover_CompressesToConfiguredSize(t *testing.T) {
+func TestDownloadCover_AppliesImageLimits(t *testing.T) {
 	original := noisyJPEG(t, 640, 480)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
@@ -62,6 +66,8 @@ func TestDownloadCover_CompressesToConfiguredSize(t *testing.T) {
 	fs := newMemFS()
 	d := NewDownloader(server.Client(), fs, &Config{
 		DownloadCover:     true,
+		MaxImageWidth:     320,
+		MaxImageHeight:    320,
 		MaxImageSizeKB:    maxKB,
 		ImageQuality:      80,
 		MediaFormatConfig: organizer.MediaFormatConfig{FanartFormat: "<ID>-fanart.jpg"},
@@ -74,10 +80,12 @@ func TestDownloadCover_CompressesToConfiguredSize(t *testing.T) {
 
 	saved, err := afero.ReadFile(fs, result.LocalPath)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(saved), maxKB*1024)
 	assert.EqualValues(t, len(saved), result.Size)
-	_, err = jpeg.Decode(bytes.NewReader(saved))
-	assert.NoError(t, err)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(saved))
+	require.NoError(t, err)
+	// 640x480 fit into a 320x320 box in the same single encode.
+	assert.Equal(t, 320, cfg.Width)
+	assert.Equal(t, 240, cfg.Height)
 }
 
 // faultyFs injects failures into the compression staging claim: the
@@ -137,6 +145,8 @@ func TestCompressDownloadedImage(t *testing.T) {
 	const staged = "/out/cover.jpg.staged.tmp"
 	require.Greater(t, len(big), maxKB*1024)
 	notImage := bytes.Repeat([]byte("x"), maxKB*1024+1)
+	small := noisyJPEG(t, 120, 16)
+	require.Less(t, len(small), maxKB*1024)
 
 	tests := []struct {
 		name     string
@@ -145,9 +155,12 @@ func TestCompressDownloadedImage(t *testing.T) {
 		fail     string
 		dest     string // destination path; default /out/cover.jpg
 		written  int64  // reported download size; default len(data)
+		maxWidth int    // resolution limit; default none
 		wantSame bool   // original staging file is kept and returned untouched
 	}{
 		{name: "already within budget", data: []byte("small"), wantSame: true},
+		{name: "within size and resolution limits", data: small, maxWidth: 320, wantSame: true},
+		{name: "resolution limit alone triggers on a small file", data: small, maxWidth: 60},
 		{name: "unreadable staged file", data: big, missing: true, wantSame: true},
 		{name: "not an image", data: notImage, wantSame: true},
 		{name: "non-JPEG destination name", data: big, dest: "/out/cover.png", wantSame: true},
@@ -164,7 +177,7 @@ func TestCompressDownloadedImage(t *testing.T) {
 			if !tt.missing {
 				require.NoError(t, afero.WriteFile(base, staged, tt.data, 0o600))
 			}
-			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail, swap: staged}, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
+			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail, swap: staged}, config: &Config{MaxImageWidth: tt.maxWidth, MaxImageSizeKB: maxKB, ImageQuality: 80}}
 
 			dest := "/out/cover.jpg"
 			if tt.dest != "" {
@@ -204,7 +217,8 @@ func TestCompressDownloadedImage(t *testing.T) {
 			saved, err := afero.ReadFile(base, gotPath)
 			require.NoError(t, err)
 			assert.EqualValues(t, len(saved), gotSize)
-			assert.LessOrEqual(t, len(saved), maxKB*1024)
+			_, err = jpeg.DecodeConfig(bytes.NewReader(saved))
+			assert.NoError(t, err)
 		})
 	}
 }

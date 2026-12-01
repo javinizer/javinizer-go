@@ -12,17 +12,22 @@ import (
 )
 
 // maxCompressInputBytes bounds the staged download read into memory for
-// compression; larger files are kept as served.
+// resizing/compression; larger files are kept as served.
 var maxCompressInputBytes int64 = 64 << 20
 
 // skipImageCompression is a download option that keeps the downloaded bytes
-// untouched even when output.max_image_size_kb is set.
+// untouched even when image limits are configured.
 type skipImageCompression struct{}
 
+// imageLimitsEnabled reports whether any downloaded-image limit is configured.
+func (c *Config) imageLimitsEnabled() bool {
+	return c.MaxImageWidth > 0 || c.MaxImageHeight > 0 || c.MaxImageSizeKB > 0
+}
+
 // shouldCompressImage reports whether a download of mediaType is subject to
-// the configured image size cap.
+// the configured image resolution and size limits.
 func (d *Downloader) shouldCompressImage(mediaType MediaType, options []any) bool {
-	if d.config.MaxImageSizeKB <= 0 {
+	if !d.config.imageLimitsEnabled() {
 		return false
 	}
 	switch mediaType {
@@ -38,15 +43,18 @@ func (d *Downloader) shouldCompressImage(mediaType MediaType, options []any) boo
 	return true
 }
 
-// compressDownloadedImage shrinks the staged download at tempPath when it
-// exceeds the configured size cap. The compressed bytes go to a freshly
+// compressDownloadedImage applies the configured resolution and size limits
+// to the staged download at tempPath (see imageutil.FitImage). The new bytes
+// go to a freshly
 // claimed staging file (the same exclusive claim the download used), so the
 // original is never truncated or reopened for writing: on any failure the
 // original download is kept untouched. It returns the staging path and size
 // the rest of the download should use.
 func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written int64, url string) (string, int64) {
 	maxBytes := int64(d.config.MaxImageSizeKB) * 1024
-	if written <= maxBytes {
+	// Without a resolution limit, a file within the size limit needs no
+	// decoding at all.
+	if d.config.MaxImageWidth <= 0 && d.config.MaxImageHeight <= 0 && written <= maxBytes {
 		return tempPath, written
 	}
 	// Compression always produces JPEG; never put JPEG bytes behind a
@@ -64,7 +72,12 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 		logging.Warnf("downloader: cannot read %s for compression, keeping original: %v", url, err)
 		return tempPath, written
 	}
-	out, changed, err := imageutil.CompressToSize(data, int(maxBytes), d.config.ImageQuality)
+	out, changed, err := imageutil.FitImage(data, imageutil.FitLimits{
+		MaxWidth:  d.config.MaxImageWidth,
+		MaxHeight: d.config.MaxImageHeight,
+		MaxBytes:  maxBytes,
+		Quality:   d.config.ImageQuality,
+	})
 	if err != nil || !changed {
 		if err != nil {
 			logging.Warnf("downloader: cannot compress %s, keeping original: %v", url, err)
@@ -93,7 +106,7 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 	} else {
 		logging.Warnf("downloader: staged name %s no longer holds the download compressed from it; left in place for manual cleanup", tempPath)
 	}
-	logging.Debugf("downloader: compressed %s from %d to %d bytes", url, len(data), len(out))
+	logging.Debugf("downloader: re-encoded %s from %d to %d bytes", url, len(data), len(out))
 	return compressedPath, int64(len(out))
 }
 
