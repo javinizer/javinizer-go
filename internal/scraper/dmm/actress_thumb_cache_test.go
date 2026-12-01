@@ -73,6 +73,8 @@ func TestTryActressThumbURLs_CachesByDMMID(t *testing.T) {
 		{name: "redirect to the placeholder is a definitive miss", pageStatus: http.StatusOK, imageStatus: http.StatusFound, wantCached: true},
 		{name: "probe failure is not cached", pageStatus: http.StatusOK, imageStatus: 0},
 		{name: "server error is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusBadGateway},
+		{name: "rate limit is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusTooManyRequests},
+		{name: "refusal is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusForbidden},
 		{name: "actress page failure is not cached", pageStatus: http.StatusServiceUnavailable, imageStatus: http.StatusNotFound},
 	}
 	for _, tt := range tests {
@@ -180,4 +182,13 @@ func TestImageClientDefaultsToPageClient(t *testing.T) {
 	s := &scraper{client: page}
 	assert.Same(t, page, s.imageClient(nil))
 	assert.Same(t, media, s.imageClient(media))
+}
+
+func TestIsThumbAnswer(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusOK: true, http.StatusFound: true, http.StatusNotFound: true, http.StatusGone: true,
+		http.StatusForbidden: false, http.StatusTooManyRequests: false, http.StatusBadGateway: false,
+	} {
+		assert.Equal(t, want, isThumbAnswer(status), "status %d", status)
+	}
 }

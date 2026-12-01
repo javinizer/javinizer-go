@@ -412,7 +412,7 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 			}
 			_ = resp.RawBody().Close()
 			found[i] = resp.StatusCode() == http.StatusOK
-			answered[i] = resp.StatusCode() < http.StatusInternalServerError
+			answered[i] = isThumbAnswer(resp.StatusCode())
 		})
 	}
 	wg.Wait()
@@ -429,6 +429,13 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 
 	logging.Debugf("DMM: No actress thumbnail found (tried %d candidates)", len(candidates))
 	return "", definitive
+}
+
+// isThumbAnswer reports whether a thumbnail probe status settles that
+// candidate: a hit, a redirect to the placeholder, or a definite absence.
+// Rate limits (429), refusals and server errors leave it open to a retry.
+func isThumbAnswer(status int) bool {
+	return status < http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusGone
 }
 
 // extractRomajiVariantsFromActressPageCtx reads the actress's hiragana reading
