@@ -753,6 +753,9 @@ type ApplyPhaseConfig struct {
 	ApplyGenerationRef     *uint64  // Set to the actual lifecycle generation before apply starts
 
 	ExpectedApplyGeneration *uint64 // Optional retry fence checked atomically with the lifecycle launch claim
+	ExpectedProfileID       *string // Optional profile fence checked atomically with the lifecycle launch claim
+	Workflow                workflow.WorkflowInterface
+	BatchCfg                *BatchJobConfig
 
 	// Job-level config applied before apply starts
 	OperationModeOverride operationmode.OperationMode // resolved at factory boundary

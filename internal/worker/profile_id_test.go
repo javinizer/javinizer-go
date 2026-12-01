@@ -5,12 +5,14 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
 func setupWorkerProfileTestDB(t *testing.T) (*database.DB, database.JobRepositoryInterface) {
@@ -73,10 +75,16 @@ func TestBatchJob_SetProfileIDGuardsAndErrors(t *testing.T) {
 		ProfileID: "prof-initial",
 	})
 
-	job.SetJobStatus(models.JobStatusRunning)
-	err := job.SetProfileID("prof-new")
-	require.Error(t, err)
-	assert.Equal(t, "prof-initial", job.GetProfileID())
+	for _, lockedStatus := range []models.JobStatus{
+		models.JobStatusRunning,
+		models.JobStatusOrganized,
+		models.JobStatusReverted,
+	} {
+		job.SetJobStatus(lockedStatus)
+		err := job.SetProfileID("prof-new")
+		require.ErrorIs(t, err, ErrProfileUpdateNotAllowed)
+		assert.Equal(t, "prof-initial", job.GetProfileID())
+	}
 
 	job.SetJobStatus(models.JobStatusCompleted)
 	require.NoError(t, job.SetProfileID("prof-updated"))
@@ -92,7 +100,7 @@ func TestBatchJob_SetProfileIDGuardsAndErrors(t *testing.T) {
 	}
 	rawJob.mu.Unlock()
 
-	err = rawJob.controller.SetProfileID("prof-fail")
+	err := rawJob.controller.SetProfileID("prof-fail")
 	require.Error(t, err)
 	assert.Equal(t, "prof-keep", rawJob.GetProfileID())
 
@@ -100,6 +108,134 @@ func TestBatchJob_SetProfileIDGuardsAndErrors(t *testing.T) {
 	err = rawJob.controller.SetProfileID("prof-deleted")
 	require.ErrorIs(t, err, ErrJobGone)
 	assert.Equal(t, "prof-keep", rawJob.GetProfileID())
+
+	goneJob := store.CreateJobBatch([]string{"/video/IPX-004.mp4"}, &JobConfig{
+		ID:        "job-prof-admission-gone",
+		ProfileID: "prof-gone-keep",
+	})
+	goneJob.admission.MarkGone()
+	err = goneJob.controller.SetProfileID("prof-gone-new")
+	require.ErrorIs(t, err, ErrJobGone)
+	assert.Equal(t, "prof-gone-keep", goneJob.GetProfileID())
+}
+
+type noopApplyWorkflow struct {
+	workflow.WorkflowInterface
+	tag string
+}
+
+func TestBatchJob_StartApplyProfileFenceAndRuntimeBinding(t *testing.T) {
+	store := NewInMemoryJobStore()
+	job := store.CreateJobBatch([]string{"/video/FENCE-001.mp4"}, &JobConfig{
+		ID:        "job-apply-profile-fence",
+		ProfileID: "prof-b",
+	})
+	origWF := &noopApplyWorkflow{tag: "orig"}
+	staleWF := &noopApplyWorkflow{tag: "stale-a"}
+	winWF := &noopApplyWorkflow{tag: "win-b"}
+	origBatchCfg := BatchJobConfig{MaxWorkers: 2}
+	staleBatchCfg := BatchJobConfig{MaxWorkers: 7}
+	winBatchCfg := BatchJobConfig{MaxWorkers: 4}
+	job.controller.SetWorkflow(origWF)
+	job.controller.SetBatchCfg(origBatchCfg)
+	job.controller.SetJobStatus(models.JobStatusCompleted)
+
+	var appliedTag string
+	var appliedWorkers int
+	job.applyPhase = generationFenceApplyPhase(func(_ context.Context, inputs applyPhaseInputs, _ ApplyPhaseConfig) {
+		if w, ok := inputs.WF.(*noopApplyWorkflow); ok {
+			appliedTag = w.tag
+		}
+		appliedWorkers = inputs.Concurrency.MaxWorkers
+		inputs.Lifecycle.MarkOrganized()
+	})
+
+	staleExpected := "prof-a"
+	err := job.controller.StartApply(context.Background(), ApplyPhaseConfig{
+		ExpectedProfileID: &staleExpected,
+		Workflow:          staleWF,
+		BatchCfg:          &staleBatchCfg,
+	})
+	require.ErrorIs(t, err, ErrApplyProfileMismatch)
+	assert.Equal(t, models.JobStatusCompleted, job.GetStatus().Status)
+	assert.Equal(t, uint64(0), job.GetStatus().ApplyGeneration)
+	assert.Same(t, origWF, job.controller.resolveWF())
+	assert.Equal(t, origBatchCfg.MaxWorkers, job.controller.resolveBatchCfg().MaxWorkers)
+
+	winExpected := "prof-b"
+	err = job.controller.StartApply(context.Background(), ApplyPhaseConfig{
+		ExpectedProfileID: &winExpected,
+		Workflow:          winWF,
+		BatchCfg:          &winBatchCfg,
+	})
+	require.NoError(t, err)
+	require.NoError(t, job.controller.Wait())
+	assert.Equal(t, "win-b", appliedTag)
+	assert.Equal(t, 4, appliedWorkers)
+	assert.Same(t, winWF, job.controller.resolveWF())
+	assert.Equal(t, 4, job.controller.resolveBatchCfg().MaxWorkers)
+	assert.Equal(t, models.JobStatusOrganized, job.GetStatus().Status)
+}
+
+func TestBatchJob_StartApplyRejectsRolledBackProfileSwapAfterBeginPhase(t *testing.T) {
+	store := NewInMemoryJobStore()
+	job := store.CreateJobBatch([]string{"/video/ROLLBACK-001.mp4"}, &JobConfig{
+		ID:        "job-apply-profile-rollback",
+		ProfileID: "prof-a",
+	})
+	wf := &noopApplyWorkflow{tag: "prof-b"}
+	job.controller.SetWorkflow(wf)
+	job.controller.SetJobStatus(models.JobStatusCompleted)
+	origCompletedAt := job.GetStatus().CompletedAt
+
+	persistStarted := make(chan struct{})
+	releasePersist := make(chan struct{})
+	job.mu.Lock()
+	job.deps.PersistFn = func() error {
+		close(persistStarted)
+		<-releasePersist
+		return errors.New("persist profile failed")
+	}
+	job.mu.Unlock()
+
+	ranApply := false
+	job.applyPhase = generationFenceApplyPhase(func(_ context.Context, inputs applyPhaseInputs, _ ApplyPhaseConfig) {
+		ranApply = true
+		inputs.Lifecycle.MarkOrganized()
+	})
+
+	swapErrCh := make(chan error, 1)
+	go func() {
+		swapErrCh <- job.controller.SetProfileID("prof-b")
+	}()
+
+	<-persistStarted
+
+	expected := "prof-b"
+	applyErrCh := make(chan error, 1)
+	go func() {
+		applyErrCh <- job.controller.StartApply(context.Background(), ApplyPhaseConfig{
+			ExpectedProfileID: &expected,
+			Workflow:          wf,
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		job.admission.mu.Lock()
+		waiting := job.admission.pendingPhase > 0
+		job.admission.mu.Unlock()
+		return waiting
+	}, 2*time.Second, 5*time.Millisecond)
+
+	close(releasePersist)
+
+	require.Error(t, <-swapErrCh)
+	require.ErrorIs(t, <-applyErrCh, ErrApplyProfileMismatch)
+	assert.False(t, ranApply)
+	assert.Equal(t, "prof-a", job.GetProfileID())
+	assert.Equal(t, models.JobStatusCompleted, job.GetStatus().Status)
+	assert.Equal(t, uint64(0), job.GetStatus().ApplyGeneration)
+	assert.Equal(t, origCompletedAt, job.GetStatus().CompletedAt)
 }
 
 func TestBatchJob_StandaloneAndCandidateEnvelopeProfileID(t *testing.T) {

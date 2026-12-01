@@ -284,11 +284,7 @@ func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
 func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps := rt.Deps()
-		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
-			return
-		}
+		snap := rt.Snapshot()
 		job, err := prepareBatchRequest(snap, c, withSkipRunningCheck())
 		if err != nil {
 			return

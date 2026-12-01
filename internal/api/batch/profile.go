@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -21,19 +22,28 @@ type jobProfileReader interface {
 	GetProfileID() string
 }
 
-func snapshotForJob(ctx context.Context, rt *core.APIRuntime, job jobProfileReader) (*core.RuntimeSnapshot, error) {
-	if job == nil || strings.TrimSpace(job.GetProfileID()) == "" {
-		return rt.Snapshot(), nil
+func snapshotForJobWithProfileID(ctx context.Context, rt *core.APIRuntime, job jobProfileReader) (*core.RuntimeSnapshot, string, error) {
+	if job == nil {
+		return rt.Snapshot(), "", nil
 	}
-	snap, err := rt.SnapshotForProfile(ctx, job.GetProfileID())
+	profileID := job.GetProfileID()
+	if strings.TrimSpace(profileID) == "" {
+		return rt.Snapshot(), profileID, nil
+	}
+	snap, err := rt.SnapshotForProfile(ctx, profileID)
 	if err != nil {
 		if errors.Is(err, core.ErrProfileNotFound) {
-			logging.Warnf("Profile %q for job %s not found; falling back to default config", job.GetProfileID(), job.GetID())
-			return rt.Snapshot(), nil
+			logging.Warnf("Profile %q for job %s not found; falling back to default config", profileID, job.GetID())
+			return rt.Snapshot(), profileID, nil
 		}
-		return nil, err
+		return nil, "", err
 	}
-	return snap, nil
+	return snap, profileID, nil
+}
+
+func snapshotForJob(ctx context.Context, rt *core.APIRuntime, job jobProfileReader) (*core.RuntimeSnapshot, error) {
+	snap, _, err := snapshotForJobWithProfileID(ctx, rt, job)
+	return snap, err
 }
 
 func snapshotForJobID(ctx context.Context, rt *core.APIRuntime, jobID string) (*core.RuntimeSnapshot, error) {
@@ -98,8 +108,11 @@ func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		if job.GetJobStatus() == models.JobStatusRunning {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "cannot update profile while job is running"})
+		status := job.GetJobStatus()
+		if status == models.JobStatusRunning || status == models.JobStatusOrganized || status == models.JobStatusReverted {
+			c.JSON(http.StatusConflict, contracts.ErrorResponse{
+				Error: fmt.Sprintf("cannot update profile while job is %s", status),
+			})
 			return
 		}
 
@@ -111,10 +124,7 @@ func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 
 		target := strings.TrimSpace(req.ProfileID)
 		var canonicalProfileID, profileName, destinationDir string
-		var targetSnap *core.RuntimeSnapshot
-		if target == "" {
-			targetSnap = rt.Snapshot()
-		} else {
+		if target != "" {
 			ctx := c.Request.Context()
 			snap, err := rt.SnapshotForProfile(ctx, target)
 			if err != nil {
@@ -125,21 +135,19 @@ func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 				return
 			}
-			targetSnap = snap
 			canonicalProfileID = snap.ProfileID()
 			profileName = snap.ProfileName()
 			destinationDir = snap.ProfileDestinationDir()
 		}
 
 		if err := job.SetProfileID(canonicalProfileID); err != nil {
-			if errors.Is(err, worker.ErrJobGone) || strings.Contains(err.Error(), "is running") {
+			if errors.Is(err, worker.ErrJobGone) || errors.Is(err, worker.ErrProfileUpdateNotAllowed) {
 				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
 				return
 			}
 			core.RespondInternalError(c, err)
 			return
 		}
-		job.SetBatchCfg(targetSnap.WorkerBatchConfig())
 
 		c.JSON(http.StatusOK, contracts.UpdateJobProfileResponse{
 			JobID:          job.GetID(),

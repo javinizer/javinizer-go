@@ -28,6 +28,12 @@ var (
 	// ErrApplyGenerationMismatch rejects a retry whose owning apply has been
 	// superseded. The launch claim checks this before changing lifecycle/config.
 	ErrApplyGenerationMismatch = errors.New("apply generation no longer matches the requested retry")
+	// ErrApplyProfileMismatch rejects an apply launch whose captured job profile
+	// changed before apply admission completed.
+	ErrApplyProfileMismatch = errors.New("job profile changed before apply started")
+	// ErrProfileUpdateNotAllowed rejects profile swaps while a job is running
+	// or after apply output has been finalized (organized or reverted).
+	ErrProfileUpdateNotAllowed = errors.New("profile cannot be changed in the job's current state")
 	// ErrMovieFamilyEmpty — no in-memory results resolve to the requested movie
 	// inside the keyed edit section (e.g. concurrent rescrape rekey removed it).
 	ErrMovieFamilyEmpty = errors.New("movie result not found for family")

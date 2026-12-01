@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -687,7 +688,7 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/movies/batch-rescrape", contracts.BulkRescrapeRequest{MovieIDs: []string{"SWAP-111"}, SelectedScrapers: []string{"r18dev"}}).Code)
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-crop", contracts.PosterCropRequest{X: 0, Y: 0, Width: 10, Height: 10}).Code)
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-from-url", contracts.PosterFromURLRequest{URL: "http://127.0.0.1:9/x.jpg"}).Code)
-	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/cancel", nil).Code)
+	assert.Equal(t, http.StatusBadRequest, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/cancel", nil).Code)
 	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil).Code)
 	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/"+resultID, contracts.UpdateMovieRequest{
 		Movie: contracts.MovieViewFromModel(&models.Movie{ID: "SWAP-111", ContentID: "swap00111", Title: "Swap Movie"}),
@@ -774,6 +775,12 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusConflict, wGone.Code)
 
+	stubJob.setProfileIDErr = worker.ErrProfileUpdateNotAllowed
+	wLocked := doJSONReq(router, http.MethodPatch, "/api/v1/batch/stub-job/profile", contracts.UpdateJobProfileRequest{
+		ProfileID: "",
+	})
+	assert.Equal(t, http.StatusConflict, wLocked.Code)
+
 	stubJob.setProfileIDErr = errors.New("persist error")
 	wPersistErr := doJSONReq(router, http.MethodPatch, "/api/v1/batch/stub-job/profile", contracts.UpdateJobProfileRequest{
 		ProfileID: "",
@@ -782,6 +789,201 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 
 	deps.JobStore = origJobStore
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
+}
+
+func TestBatchProfile_CancelSucceedsWhenProfileBecomesInvalid(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Metadata.Translation.Enabled = true
+	cfg.Metadata.Translation.Provider = "openai"
+	cfg.Metadata.Translation.OpenAI.APIKey = "sk-test-initial"
+	cfg.Metadata.Translation.OpenAI.Model = "gpt-4o-mini"
+
+	deps := createTestDeps(t, cfg, "")
+	rt := testkit.GetTestRuntime(deps)
+	router := gin.New()
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, rt)
+
+	trEnabled := true
+	trProvider := "openai"
+	prof := seedProfileForBatch(t, deps, &profile.Profile{
+		ID:   "prof-openai-running",
+		Slug: "openai-running",
+		Name: "OpenAI Running",
+		Overrides: profile.ProfileOverrides{
+			Metadata: &profile.MetadataOverride{
+				Translation: &profile.TranslationOverride{
+					Enabled:  &trEnabled,
+					Provider: &trProvider,
+				},
+			},
+		},
+	})
+
+	job := deps.JobStore.CreateJobBatch([]string{"/incoming/CANCEL-001.mp4"})
+	require.NoError(t, job.Controller().SetProfileID(prof.ID))
+	setJobStatus(job, models.JobStatusRunning)
+
+	reloadedCfg := cfg.Clone()
+	reloadedCfg.Metadata.Translation.Enabled = false
+	reloadedCfg.Metadata.Translation.OpenAI.APIKey = ""
+	rt.ReplaceReloadable(reloadedCfg, rt.Snapshot().Registry())
+
+	_, invalidErr := rt.SnapshotForProfile(context.Background(), prof.ID)
+	require.Error(t, invalidErr)
+
+	w := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/cancel", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, models.JobStatusCancelled, job.GetStatus().Status)
+}
+
+func TestBatchProfile_SwapRejectedForOrganizedAndRevertedJobs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := config.DefaultConfig(nil, nil)
+	deps := createTestDeps(t, cfg, "")
+	rt := testkit.GetTestRuntime(deps)
+	router := gin.New()
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, rt)
+
+	profA := seedProfileForBatch(t, deps, &profile.Profile{ID: "prof-lock-a", Slug: "lock-a", Name: "Lock A"})
+	profB := seedProfileForBatch(t, deps, &profile.Profile{ID: "prof-lock-b", Slug: "lock-b", Name: "Lock B"})
+
+	for _, finalStatus := range []models.JobStatus{models.JobStatusOrganized, models.JobStatusReverted} {
+		t.Run(string(finalStatus), func(t *testing.T) {
+			job := deps.JobStore.CreateJobBatch([]string{"/incoming/LOCK-001.mp4"})
+			require.NoError(t, job.Controller().SetProfileID(profA.ID))
+			setJobStatus(job, finalStatus)
+			require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
+
+			w := doJSONReq(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{
+				ProfileID: profB.ID,
+			})
+			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+			assert.Equal(t, profA.ID, job.GetProfileID())
+		})
+	}
+}
+
+type swapBeforeApplyJob struct {
+	worker.BatchJobInterface
+	onStartApply func() error
+}
+
+func (j *swapBeforeApplyJob) StartApply(ctx context.Context, cfg worker.ApplyPhaseConfig) error {
+	if j.onStartApply != nil {
+		if err := j.onStartApply(); err != nil {
+			return err
+		}
+	}
+	return j.BatchJobInterface.StartApply(ctx, cfg)
+}
+
+func TestBatchProfile_ApplyRejectsOverlappingProfileSwap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	nilSnap, nilProfileID, err := snapshotForJobWithProfileID(context.Background(), testkit.GetTestRuntime(createTestDeps(t, config.DefaultConfig(nil, nil), "")), nil)
+	require.NoError(t, err)
+	require.NotNil(t, nilSnap)
+	assert.Equal(t, "", nilProfileID)
+
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		body     func(dstDir string) any
+	}{
+		{
+			name:     "organize",
+			endpoint: "/organize",
+			body: func(dstDir string) any {
+				return contracts.OrganizeRequest{Destination: dstDir, CopyOnly: true, SkipDownload: true}
+			},
+		},
+		{
+			name:     "update",
+			endpoint: "/update",
+			body: func(string) any {
+				return contracts.UpdateRequest{SkipDownload: true, ForceOverwrite: true}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcDir := t.TempDir()
+			dstDir := t.TempDir()
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.API.Security.AllowedDirectories = []string{srcDir, dstDir}
+			cfg.Metadata.NFO.Feature.Enabled = true
+			deps := createTestDeps(t, cfg, "")
+			rt := testkit.GetTestRuntime(deps)
+			router := gin.New()
+			v1 := router.Group("/api/v1")
+			RegisterRoutes(v1, rt)
+
+			profA := seedProfileForBatch(t, deps, &profile.Profile{
+				ID:   "prof-overlap-a",
+				Slug: "overlap-a",
+				Name: "Overlap A",
+				Overrides: profile.ProfileOverrides{
+					Metadata: &profile.MetadataOverride{
+						NFO: &profile.NFOOverride{FilenameTemplate: strPtrTest("<ID>.a.nfo")},
+					},
+				},
+			})
+			profB := seedProfileForBatch(t, deps, &profile.Profile{
+				ID:   "prof-overlap-b",
+				Slug: "overlap-b",
+				Name: "Overlap B",
+				Overrides: profile.ProfileOverrides{
+					Metadata: &profile.MetadataOverride{
+						NFO: &profile.NFOOverride{FilenameTemplate: strPtrTest("<ID>.b.nfo")},
+					},
+				},
+			})
+
+			filePath := filepath.Join(srcDir, "OVERLAP-001.mp4")
+			require.NoError(t, os.WriteFile(filePath, []byte("video"), 0600))
+			job := deps.JobStore.CreateJobBatch([]string{filePath})
+			require.NoError(t, job.Controller().SetProfileID(profA.ID))
+			setJobResult(job, filePath, &resultstore.MovieResult{
+				FileMatchInfo: models.FileMatchInfo{Path: filePath, MovieID: "OVERLAP-001"},
+				Status:        models.JobStatusCompleted,
+				Movie:         &models.Movie{ID: "OVERLAP-001", ContentID: "overlap001", Title: "Overlap Movie"},
+				StartedAt:     time.Now(),
+			})
+			setJobStatus(job, models.JobStatusCompleted)
+			require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
+
+			origJobStore := deps.JobStore
+			realJob, ok := origJobStore.GetBatchJob(job.GetID())
+			require.True(t, ok)
+			wrappedJob := &swapBeforeApplyJob{
+				BatchJobInterface: realJob,
+				onStartApply: func() error {
+					wSwap := doJSONReq(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", contracts.UpdateJobProfileRequest{
+						ProfileID: profB.ID,
+					})
+					if wSwap.Code != http.StatusOK {
+						return fmt.Errorf("unexpected swap status %d: %s", wSwap.Code, wSwap.Body.String())
+					}
+					return nil
+				},
+			}
+			deps.JobStore = &profileErrJobStore{JobStoreInterface: origJobStore, job: wrappedJob}
+			t.Cleanup(func() { deps.JobStore = origJobStore })
+
+			wApply := doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+tc.endpoint, tc.body(dstDir))
+			require.Equal(t, http.StatusConflict, wApply.Code, wApply.Body.String())
+			var errResp contracts.ErrorResponse
+			require.NoError(t, json.Unmarshal(wApply.Body.Bytes(), &errResp))
+			assert.Equal(t, "APPLY_PROFILE_MISMATCH", errResp.Code)
+			assert.Equal(t, profB.ID, job.GetProfileID())
+			assert.Equal(t, models.JobStatusCompleted, job.GetStatus().Status)
+			_, statErr := os.Stat(filepath.Join(srcDir, "OVERLAP-001.a.nfo"))
+			assert.True(t, os.IsNotExist(statErr))
+			_, dstStatErr := os.Stat(filepath.Join(dstDir, "OVERLAP-001.a.nfo"))
+			assert.True(t, os.IsNotExist(dstStatErr))
+		})
+	}
 }
 
 type profileErrControlledJob struct {

@@ -40,9 +40,9 @@ func prepareAndLaunchApply(
 		return
 	}
 
-	// Per DEEP-6: set WF on the job's deps before calling StartApply.
-	job.SetWorkflow(wf)
-	job.SetBatchCfg(snap.WorkerBatchConfig())
+	applyOpts.Workflow = wf
+	batchCfg := snap.WorkerBatchConfig()
+	applyOpts.BatchCfg = &batchCfg
 
 	// Track before launching so teardown can join the apply phase (including
 	// its deferred persistence). StartApply itself runs only the admission and
@@ -54,6 +54,14 @@ func prepareAndLaunchApply(
 			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{
 				Error: err.Error(),
 				Code:  "APPLY_GENERATION_MISMATCH",
+			})
+			return
+		}
+		if errors.Is(err, worker.ErrApplyProfileMismatch) {
+			done()
+			c.AbortWithStatusJSON(http.StatusConflict, contracts.ErrorResponse{
+				Error: err.Error(),
+				Code:  "APPLY_PROFILE_MISMATCH",
 			})
 			return
 		}
@@ -108,14 +116,14 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		snap, snapErr := snapshotForJobID(c.Request.Context(), rt, c.Param("id"))
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		job, err := prepareBatchRequest(rt.Snapshot(), c, withRequireCompleted("Job must be completed before organizing"))
+		if err != nil {
 			return
 		}
 
-		job, err := prepareBatchRequest(snap, c, withRequireCompleted("Job must be completed before organizing"))
-		if err != nil {
+		snap, capturedProfileID, snapErr := snapshotForJobWithProfileID(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
 			return
 		}
 
@@ -137,6 +145,7 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 			return
 		}
+		applyOpts.ExpectedProfileID = &capturedProfileID
 
 		review, reviewErr := reviewVideoCollisions(c.Request.Context(), snap, job, applyOpts)
 		if reviewErr != nil {
@@ -213,7 +222,7 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		snap, capturedProfileID, snapErr := snapshotForJobWithProfileID(c.Request.Context(), rt, job)
 		if snapErr != nil {
 			core.RespondInternalError(c, snapErr)
 			return
@@ -232,6 +241,7 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			c.JSON(statusCode, contracts.ErrorResponse{Error: err.Error()})
 			return
 		}
+		applyOpts.ExpectedProfileID = &capturedProfileID
 
 		prepareAndLaunchApply(c, rt, snap, job, applyOpts, "Update started")
 	}

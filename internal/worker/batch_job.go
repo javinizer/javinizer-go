@@ -147,6 +147,7 @@ type BatchJob struct {
 	// delete-drain primitives. Created once per job in wireJobDeps.
 	editLocks *keyedMutexRegistry `json:"-"` // Per-(job,movie) edit lock registry
 	admission *admissionBarrier   `json:"-"` // Shared edit leases / exclusive delete-drain
+	profileMu sync.Mutex          `json:"-"` // Serializes profile swaps and persist rollback
 
 	adapters     *jobAdapters `json:"-"` // Cached adapters — built once, used by JobStore methods (D-6)
 	adaptersOnce sync.Once    `json:"-"` // Guards adapters lazy-init against concurrent JobStore RLock callers
