@@ -56,7 +56,7 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		// Admit before the legacy lookup so a known-deleted job returns 410,
 		// not 404. The lease excludes deletion and phase starts, but a pending
 		// job can still be cancelled before the later status check.
-		_, lease, aErr := rt.Deps().GetJobStore().AcquireRescrapeAccess(c.Param("id"))
+		ctrlJob, lease, aErr := rt.Deps().GetJobStore().AcquireRescrapeAccess(c.Param("id"))
 		if aErr != nil {
 			switch {
 			case errors.Is(aErr, worker.ErrJobGone):
@@ -75,10 +75,11 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		defer lease()
 
-		// One snapshot so the batch config defaults (prepareBatchRequest), the
-		// workflow factory, and the batch job factory all see the same reload
-		// epoch (issue #44).
-		snap := rt.Snapshot()
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, ctrlJob)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 
 		job, err := prepareBatchRequest(snap, c, withSkipRunningCheck())
 		if err != nil {

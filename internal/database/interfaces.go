@@ -326,3 +326,14 @@ type GenreRepositoryInterface interface {
 	FindOrCreate(ctx context.Context, name string) (*models.Genre, error)
 	List(ctx context.Context) ([]models.Genre, error)
 }
+
+// ProfileRepositoryInterface defines the contract for profile database operations.
+type ProfileRepositoryInterface interface {
+	Create(ctx context.Context, profile *models.Profile) error
+	Update(ctx context.Context, profile *models.Profile) error
+	Delete(ctx context.Context, id string) error
+	FindByID(ctx context.Context, id string) (*models.Profile, error)
+	FindBySlug(ctx context.Context, slug string) (*models.Profile, error)
+	FindByIDOrSlugOrName(ctx context.Context, key string) (*models.Profile, error)
+	List(ctx context.Context) ([]models.Profile, error)
+}

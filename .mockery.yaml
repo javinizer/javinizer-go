@@ -27,6 +27,7 @@ packages:
       ApiTokenRepositoryInterface:
       WordReplacementRepositoryInterface:
       GenreRepositoryInterface:
+      ProfileRepositoryInterface:
 
   # HTTP client interface from internal/httpclient
   github.com/javinizer/javinizer-go/internal/httpclient:

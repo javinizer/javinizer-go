@@ -93,6 +93,7 @@ func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, fil
 
 	// Per DEEP-6: set WF on the job's deps before calling Rescrape.
 	job.SetWorkflow(wf)
+	syncJobBatchCfg(job, o.wfFactory)
 
 	// propagate the client's merge strategy
 	// (preset/scalar_strategy/array_strategy) into the rescrape command instead
@@ -147,6 +148,7 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 	}
 
 	job.SetWorkflow(wf)
+	syncJobBatchCfg(job, o.wfFactory)
 
 	logging.Infof("Bulk rescrape request for job %s: %d movies, scrapers=%v, force=%v",
 		jobID, len(movieIDs), req.SelectedScrapers, req.Force)
@@ -234,6 +236,16 @@ type apiWorkflowFactory struct {
 
 func (f *apiWorkflowFactory) GetBatchWorkflow(jobID string) (workflow.WorkflowInterface, error) {
 	return f.snap.BatchWorkflow(jobID)
+}
+
+func (f *apiWorkflowFactory) WorkerBatchConfig() worker.BatchJobConfig {
+	return f.snap.WorkerBatchConfig()
+}
+
+func syncJobBatchCfg(job worker.BatchJobInterface, wfFactory WorkflowFactory) {
+	if provider, ok := wfFactory.(interface{ WorkerBatchConfig() worker.BatchJobConfig }); ok {
+		job.SetBatchCfg(provider.WorkerBatchConfig())
+	}
 }
 
 // runtimeStateBroadcaster adapts *core.RuntimeState to ProgressBroadcaster.

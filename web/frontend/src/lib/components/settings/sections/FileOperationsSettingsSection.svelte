@@ -5,13 +5,16 @@
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import { FolderOutput, FolderOpen, FileText, FileEdit } from 'lucide-svelte';
+	import type { Snippet } from 'svelte';
 	import type { OperationMode, SettingsConfig } from '$lib/api/types';
 
 	interface Props {
 		config: SettingsConfig;
+		badgeText?: string;
+		headerActions?: Snippet;
 	}
 
-	let { config }: Props = $props();
+	let { config, badgeText, headerActions }: Props = $props();
 
 	let effectiveMode: OperationMode = $derived(
 		(config?.output?.operation_mode || 'organize') as OperationMode
@@ -26,7 +29,7 @@
 	}
 </script>
 
-<SettingsSection title={m.settings_file_ops_title()} description={m.settings_file_ops_desc()} defaultExpanded={false}>
+<SettingsSection title={m.settings_file_ops_title()} description={m.settings_file_ops_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<div class="space-y-3">
 		<h4 class="text-sm font-medium">{m.settings_file_ops_mode_heading()}</h4>
 		<p class="text-xs text-muted-foreground">{m.settings_file_ops_mode_desc()}</p>

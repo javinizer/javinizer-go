@@ -334,6 +334,12 @@ definitions:
         $ref: '#/definitions/github_com_javinizer_javinizer-go_internal_operationmode.OperationMode'
       persist_error:
         type: string
+      profile_id:
+        type: string
+      profile_missing:
+        type: boolean
+      profile_name:
+        type: string
       progress:
         type: number
       results:
@@ -455,6 +461,8 @@ definitions:
         description: 'Merge strategy preset: conservative, gap-fill, aggressive (overrides
           scalar/array strategies)'
         example: conservative
+        type: string
+      profile_id:
         type: string
       scalar_strategy:
         description: 'For Update mode: prefer-nfo, prefer-scraper, preserve-existing,
@@ -1584,6 +1592,8 @@ definitions:
         type: string
       path:
         example: /path/to/videos
+        type: string
+      profile_id:
         type: string
       recursive:
         example: true

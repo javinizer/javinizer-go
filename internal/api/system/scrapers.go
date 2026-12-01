@@ -1,15 +1,16 @@
 package system
 
 import (
+	"errors"
 	"net/http"
 	"sort"
-
-	"github.com/javinizer/javinizer-go/internal/api/core"
+	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/models"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // getAvailableScrapers godoc
@@ -22,15 +23,24 @@ import (
 // @Router /api/v1/scrapers [get]
 func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
+		profileID := strings.TrimSpace(c.Query("profile_id"))
+		snap, err := rt.SnapshotForProfile(c.Request.Context(), profileID)
+		if err != nil {
+			if errors.Is(err, core.ErrProfileNotFound) {
+				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+
 		scrapers := []contracts.ScraperInfo{}
-		apiCfg := rt.GetAPIConfig()
+		apiCfg := snap.APIConfig()
 		batchCfg := apiCfg.BatchConfig()
 		profileChoices := proxyProfileChoices(apiCfg)
 		downloadProfileChoices := downloadProxyProfileChoices(apiCfg)
 
-		// Use getter to get current registry (respects config reloads)
-		registry := deps.GetScraperLister()
+		registry := snap.Registry()
 		registered := registry.GetAllInstances()
 		scraperByName := make(map[string]models.Scraper, len(registered))
 		for _, scraper := range registered {
@@ -62,7 +72,7 @@ func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 
 		for _, name := range orderedNames {
 			scraper := scraperByName[name]
-			displayName, options := scraperDisplayTitleAndOptions(deps, name, profileChoices, downloadProfileChoices)
+			displayName, options := scraperDisplayTitleAndOptionsFromLister(registry, name, profileChoices, downloadProfileChoices)
 
 			scrapers = append(scrapers, contracts.ScraperInfo{
 				Name:         name,

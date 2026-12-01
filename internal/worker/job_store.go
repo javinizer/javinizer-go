@@ -539,6 +539,7 @@ type jobAdapters struct {
 func buildAdapters(job *BatchJob) *jobAdapters {
 	jr := &jobReaderImpl{
 		id:          job.ID.String(),
+		profileIDFn: job.GetProfileID,
 		lifecycle:   job.lifecycle,
 		results:     job.results,
 		snapshotFn:  job.GetStatus,
@@ -557,6 +558,7 @@ func buildAdapters(job *BatchJob) *jobAdapters {
 			setBatchCfg:      job.controller.SetBatchCfg,
 			setJobStatus:     job.controller.SetJobStatus,
 			setOperationMode: job.controller.SetOperationModeOverride,
+			setProfileID:     job.controller.SetProfileID,
 			setPersistError:  job.controller.SetPersistError,
 		},
 		canceller: job.lifecycle,

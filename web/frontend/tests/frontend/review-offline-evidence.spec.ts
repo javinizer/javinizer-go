@@ -113,6 +113,7 @@ async function mockAPI(context: BrowserContext, initialReport?: OfflineEvidenceR
 		const reads: Record<string, unknown> = {
 			'/api/v1/auth/status': { initialized: true, authenticated: true, username: 'synthetic' },
 			'/api/v1/config': { ...mockConfig, output: { ...mockConfig.output, first_name_order: true } },
+			'/api/v1/profiles': { profiles: [], total: 0 },
 			'/api/v1/scrapers': {
 				scrapers: [{ name: 'r18dev', display_title: 'R18.dev', enabled: true }],
 			},

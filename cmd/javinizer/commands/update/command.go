@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/spf13/cobra"
 )
 
 // NewCommand creates the update CLI subcommand that refreshes metadata in place.
@@ -16,9 +19,12 @@ func NewCommand() *cobra.Command {
 		Use:   "update [path]",
 		Short: "Update metadata for existing files in place",
 		Long:  `Scans files, scrapes metadata, and updates NFO files and media without moving video files`,
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			configFile, _ := cmd.Flags().GetString("config")
+			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
+				configFile = envConfig
+			}
 			return Run(cmd, args, configFile)
 		},
 	}
@@ -38,6 +44,7 @@ func NewCommand() *cobra.Command {
 	updateCmd.Flags().String("preset", "", "Merge strategy preset: conservative, gap-fill, or aggressive (overrides scalar/array strategies)")
 	updateCmd.Flags().String("scalar-strategy", "prefer-nfo", "Scalar field merge strategy: prefer-nfo, prefer-scraper, preserve-existing, or fill-missing-only")
 	updateCmd.Flags().String("array-strategy", "merge", "Array field merge strategy: merge or replace")
+	updateCmd.Flags().String("profile", "", "Profile name, slug, or ID to apply")
 	return updateCmd
 }
 
@@ -45,7 +52,15 @@ func NewCommand() *cobra.Command {
 // Exported for testing purposes (Epic 6 Story 6.3).
 func Run(cmd *cobra.Command, args []string, configFile string) error {
 	w := cmd.OutOrStdout()
-	sourcePath := args[0]
+	profileKey, _ := cmd.Flags().GetString("profile")
+
+	sourcePath := ""
+	if len(args) > 0 {
+		sourcePath = args[0]
+	}
+	if strings.TrimSpace(sourcePath) == "" && strings.TrimSpace(profileKey) == "" {
+		return fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
+	}
 
 	// Get flags
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
@@ -62,6 +77,17 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	preset, _ := cmd.Flags().GetString("preset")
 	scalarStrategyStr, _ := cmd.Flags().GetString("scalar-strategy")
 	arrayStrategyStr, _ := cmd.Flags().GetString("array-strategy")
+
+	var downloadOverride *bool
+	if cmd.Flags().Changed("download") {
+		v := downloadMedia
+		downloadOverride = &v
+	}
+	var extrafanartOverride *bool
+	if cmd.Flags().Changed("extrafanart") {
+		v := downloadExtrafanart
+		extrafanartOverride = &v
+	}
 
 	// Apply preset if specified (overrides individual strategy flags)
 	if preset != "" {
@@ -97,27 +123,30 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	// Leave Destination unset so each file resolves to its own source directory,
 	// rather than writing all recursive results into the scan root.
 	return commandutil.RunBatchCommand(ctx, w, commandutil.BatchCommandOptions{
-		ConfigFile:             configFile,
-		SourcePath:             sourcePath,
-		Destination:            "",
-		Recursive:              true, // Always scan recursively
-		DryRun:                 dryRun,
-		DownloadMedia:          downloadMedia,
-		DownloadExtrafanart:    downloadExtrafanart,
-		GenerateNFO:            true, // Update always generates NFO
-		SkipOrganize:           true, // Never move files in update mode
-		ScraperPriority:        scraperPriority,
-		ForceRefresh:           forceRefresh,
-		ForceOverwrite:         forceOverwrite,
-		PreserveNFO:            preserveNFO,
-		OverwriteExistingMedia: overwriteExistingMedia,
-		Resolved:               resolved,
-		CommandLabel:           "Javinizer Update",
-		ActionVerb:             "Updating metadata",
-		CompletionMessage:      "Update complete!",
-		ModeLine:               "Update (metadata & artwork, files remain in place)",
-		EventHandler:           commandutil.UpdateEventHandler,
-		SummaryPrinter:         updateSummaryPrinter(resolvedScalarStr, resolvedArrayStr),
+		ConfigFile:                  configFile,
+		Profile:                     profileKey,
+		SourcePath:                  sourcePath,
+		Destination:                 "",
+		Recursive:                   true, // Always scan recursively
+		DryRun:                      dryRun,
+		DownloadMedia:               downloadMedia,
+		DownloadExtrafanart:         downloadExtrafanart,
+		DownloadMediaOverride:       downloadOverride,
+		DownloadExtrafanartOverride: extrafanartOverride,
+		GenerateNFO:                 true, // Update always generates NFO
+		SkipOrganize:                true, // Never move files in update mode
+		ScraperPriority:             scraperPriority,
+		ForceRefresh:                forceRefresh,
+		ForceOverwrite:              forceOverwrite,
+		PreserveNFO:                 preserveNFO,
+		OverwriteExistingMedia:      overwriteExistingMedia,
+		Resolved:                    resolved,
+		CommandLabel:                "Javinizer Update",
+		ActionVerb:                  "Updating metadata",
+		CompletionMessage:           "Update complete!",
+		ModeLine:                    "Update (metadata & artwork, files remain in place)",
+		EventHandler:                commandutil.UpdateEventHandler,
+		SummaryPrinter:              updateSummaryPrinter(resolvedScalarStr, resolvedArrayStr),
 	})
 }
 

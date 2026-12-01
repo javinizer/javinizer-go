@@ -49,6 +49,7 @@ type Job struct {
 	Progress              float64                     `json:"progress"`
 	Destination           string                      `json:"destination"`
 	TempDir               string                      `json:"temp_dir" gorm:"default:'data/temp'"`
+	ProfileID             string                      `json:"profile_id,omitempty" gorm:"column:profile_id;not null;default:''"`
 	OperationModeOverride operationmode.OperationMode `json:"operation_mode_override,omitempty"`
 	ApplyPlan             *string                     `json:"apply_plan,omitempty" gorm:"type:text"`
 	Files                 string                      `json:"files" gorm:"type:text"`

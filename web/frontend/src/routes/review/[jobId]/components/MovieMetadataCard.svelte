@@ -18,6 +18,7 @@
 		showFieldScraperSources: boolean;
 		isRescraping: boolean;
 		jobId?: string;
+		profileId?: string;
 		onOpenRescrape: () => void;
 		onOpenSourceViewer: () => void;
 		onResetCurrentMovie: () => void;
@@ -31,6 +32,7 @@
 		showFieldScraperSources = $bindable(false),
 		isRescraping,
 		jobId,
+		profileId,
 		onOpenRescrape,
 		onOpenSourceViewer,
 		onResetCurrentMovie,
@@ -134,6 +136,7 @@
 			showFieldSources={showFieldScraperSources}
 			jobId={jobId}
 			resultId={currentResult.result_id}
+			profileId={profileId}
 			nfoDifferences={nfoDifferences}
 			favoriteGenres={favoriteGenres}
 			favoritedGenreNames={favoritedGenreNames}

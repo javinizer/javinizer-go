@@ -217,6 +217,7 @@ func TestPosterCrop_CommitFailureRestoresBackup(t *testing.T) {
 	_ = pe.WithMovieEditLock("CROPE-5", func(m *worker.LockedMovieOps) error { captured = m; return nil })
 
 	mockJob := workermocks.NewMockBatchJobInterface(t)
+	mockJob.EXPECT().GetProfileID().Return("").Maybe()
 	mockJob.EXPECT().GetFileResultByResultID("CROPE-5").Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-5.mp4", MovieID: "CROPE-5"},
 		Movie:         &models.Movie{ID: "CROPE-5"},

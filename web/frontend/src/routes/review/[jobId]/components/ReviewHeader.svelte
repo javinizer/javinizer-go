@@ -1,8 +1,8 @@
 <script lang="ts">
 	import Button from '$lib/components/ui/Button.svelte';
-	import { ChevronDown, ChevronUp, Image, LayoutGrid, List, LoaderCircle, Play, RefreshCw, Settings2, X, CheckSquare, Square, Trash2, RotateCcw, MousePointerClick, Save } from 'lucide-svelte';
+	import { AlertTriangle, ChevronDown, ChevronUp, Image, LayoutGrid, List, LoaderCircle, Play, RefreshCw, Settings2, X, CheckSquare, Square, Trash2, RotateCcw, MousePointerClick, Save } from 'lucide-svelte';
 	import type { CompletenessTier } from '$lib/utils/completeness';
-	import type { ArrayMergeStrategy, MergePreset, ScalarMergeStrategy } from '$lib/api/types';
+	import type { ArrayMergeStrategy, MergePreset, ProfileResponse, ScalarMergeStrategy } from '$lib/api/types';
 	import * as m from '$lib/paraglide/messages';
 	import { withCustomReviewMergeStrategy } from '../stores/review-state.svelte';
 
@@ -44,6 +44,16 @@
 		hasEdits: boolean;
 		editCount: number;
 		savingEdits: boolean;
+		profiles?: ProfileResponse[];
+		currentProfileId?: string;
+		currentProfileName?: string;
+		profileMissing?: boolean;
+		profileDisabled?: boolean;
+		swappingProfile?: boolean;
+		suggestedDestination?: string | null;
+		onSwapProfile?: (profileId: string) => void;
+		onUseSuggestedDestination?: () => void;
+		onDismissSuggestedDestination?: () => void;
 	}
 
 		let {
@@ -83,7 +93,17 @@
 		onSaveAll,
 		hasEdits,
 		editCount,
-		savingEdits
+		savingEdits,
+		profiles = [],
+		currentProfileId = '',
+		currentProfileName,
+		profileMissing = false,
+		profileDisabled = false,
+		swappingProfile = false,
+		suggestedDestination = null,
+		onSwapProfile,
+		onUseSuggestedDestination,
+		onDismissSuggestedDestination
 	}: Props = $props();
 
 	$effect(() => {
@@ -135,6 +155,45 @@
 				{m.review_subtitle_organize()}
 			{/if}
 		</p>
+		{#if onSwapProfile || profileMissing || profiles.length > 0}
+			<div class="mt-2 flex flex-wrap items-center gap-2">
+				<label for="review-profile-select" class="text-xs font-medium text-muted-foreground">
+					{m.review_profile_label()}
+				</label>
+				<select
+					id="review-profile-select"
+					value={currentProfileId}
+					disabled={profileDisabled || swappingProfile}
+					onchange={(e) => onSwapProfile?.(e.currentTarget.value)}
+					class="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+				>
+					<option value="">{m.profile_default_option()}</option>
+					{#if profileMissing && currentProfileId}
+						<option value={currentProfileId} disabled>
+							{currentProfileName || m.review_profile_missing_option()}
+						</option>
+					{:else if currentProfileId && !profiles.some((p) => p.id === currentProfileId)}
+						<option value={currentProfileId}>
+							{currentProfileName || currentProfileId}
+						</option>
+					{/if}
+					{#each profiles as profile (profile.id)}
+						{#if !(profileMissing && profile.id === currentProfileId)}
+							<option value={profile.id}>{profile.name}</option>
+						{/if}
+					{/each}
+				</select>
+				{#if swappingProfile}
+					<LoaderCircle class="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+				{/if}
+				{#if profileMissing}
+					<span class="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+						<AlertTriangle class="h-3 w-3" />
+						{m.review_profile_missing_badge()}
+					</span>
+				{/if}
+			</div>
+		{/if}
 	</div>
 	<div class="flex w-full min-w-0 flex-wrap items-center gap-3 xl:w-auto">
 		<div class="inline-flex rounded-md border border-input p-1">
@@ -219,6 +278,29 @@
 		{/if}
 	</div>
 </div>
+
+{#if suggestedDestination}
+	<div
+		role="status"
+		class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-sm"
+	>
+		<span class="text-foreground">
+			{m.review_profile_suggested_dest({ destination: suggestedDestination })}
+		</span>
+		<div class="flex items-center gap-2">
+			<Button size="sm" variant="default" onclick={() => onUseSuggestedDestination?.()}>
+				{#snippet children()}
+					{m.review_profile_use_destination()}
+				{/snippet}
+			</Button>
+			<Button size="sm" variant="ghost" onclick={() => onDismissSuggestedDestination?.()}>
+				{#snippet children()}
+					{m.review_profile_dismiss_destination()}
+				{/snippet}
+			</Button>
+		</div>
+	</div>
+{/if}
 
 {#if viewMode === 'grid-poster' || viewMode === 'grid-cover'}
 	<div class="flex items-center gap-3 mb-4">

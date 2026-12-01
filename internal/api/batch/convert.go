@@ -29,6 +29,7 @@ type batchJobBaseResponse struct {
 	Update                bool
 	PersistError          string
 	ApplyPlan             *applyplan.Plan
+	ProfileID             string
 }
 
 // toBaseResponse extracts the fields shared between full and slim batch job
@@ -52,6 +53,7 @@ func toBaseResponse(job *worker.BatchJobStatus) batchJobBaseResponse {
 		Update:                job.Update,
 		PersistError:          job.PersistError,
 		ApplyPlan:             applyplan.Clone(job.ApplyPlan),
+		ProfileID:             job.ProfileID,
 	}
 }
 
@@ -154,6 +156,7 @@ func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobRespon
 		Update:                base.Update,
 		PersistError:          base.PersistError,
 		ApplyPlan:             applyplan.Clone(base.ApplyPlan),
+		ProfileID:             base.ProfileID,
 	}
 }
 
@@ -189,5 +192,6 @@ func buildBatchJobSlimResponse(job *worker.BatchJobStatus) *contracts.BatchJobRe
 		Update:                base.Update,
 		PersistError:          base.PersistError,
 		ApplyPlan:             applyplan.Clone(base.ApplyPlan),
+		ProfileID:             base.ProfileID,
 	}
 }

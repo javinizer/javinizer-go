@@ -152,15 +152,13 @@ export class BaseClient {
 		this.baseURL = baseURL;
 	}
 
-	public async request<T>(endpoint: string, options?: RequestOptions): Promise<T> {
+	protected async requestText(endpoint: string, options?: RequestOptions): Promise<string> {
 		const url = `${this.baseURL}${endpoint}`;
 		const fetchOptions = options ? { ...options } : {};
 		delete fetchOptions.timeoutMs;
 		const abortControl = createRequestAbortControl(options);
 
 		try {
-			// FormData bodies must NOT carry an explicit Content-Type: the
-			// browser sets multipart/form-data with the boundary it generated.
 			const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData;
 			const response = await fetch(url, {
 				credentials: 'same-origin',
@@ -191,15 +189,19 @@ export class BaseClient {
 				);
 			}
 
-			const text = await response.text();
-			if (!text || !text.trim()) return undefined as T;
-			return JSON.parse(text) as T;
+			return await response.text();
 		} catch (error) {
 			if (abortControl.timedOut()) throw timeoutError();
 			throw error;
 		} finally {
 			abortControl.cleanup();
 		}
+	}
+
+	public async request<T>(endpoint: string, options?: RequestOptions): Promise<T> {
+		const text = await this.requestText(endpoint, options);
+		if (!text || !text.trim()) return undefined as T;
+		return JSON.parse(text) as T;
 	}
 }
 

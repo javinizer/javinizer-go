@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/javinizer/javinizer-go/internal/catalogname"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -15,10 +17,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/panicutil"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/timeout"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/spf13/cobra"
 )
 
 const jsonOutput = "json"
@@ -87,6 +89,7 @@ Examples:
 	scrapeCmd.Flags().Bool("no-actress-db", false, "Disable actress database lookup (overrides config)")
 	scrapeCmd.Flags().Bool("genre-replacement", false, "Enable genre replacement (overrides config)")
 	scrapeCmd.Flags().Bool("no-genre-replacement", false, "Disable genre replacement (overrides config)")
+	scrapeCmd.Flags().String("profile", "", "Profile name, slug, or ID to apply")
 	return scrapeCmd
 }
 
@@ -106,6 +109,7 @@ func malformedValueFlag(args []string) string {
 		"--browser-timeout": {},
 		"--config":          {},
 		"--catalog-names":   {},
+		"--profile":         {},
 	}
 	for i, arg := range args {
 		if _, ok := requiresValue[arg]; !ok {
@@ -202,14 +206,14 @@ func Run(ctx context.Context, cmd *cobra.Command, args []string, configFile stri
 	}()
 
 	id := args[0]
-	cfg, wf, cleanup, err := openScrapeWorkflow(cmd, configFile, deps)
+	cfg, prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer cleanup()
 
 	forceRefresh, _ := cmd.Flags().GetBool("force")
-	scrapersFlag, _ := cmd.Flags().GetStringSlice("scrapers")
+	scrapersFlag := effectiveScrapeScrapers(cmd, prof)
 	return scrapeSingleID(ctx, wf, cfg, id, forceRefresh, scrapersFlag)
 }
 
@@ -219,27 +223,57 @@ func RunBatch(ctx context.Context, cmd *cobra.Command, ids []string, configFile 
 	return runScrapeBatch(ctx, cmd, ids, configFile, deps, nil)
 }
 
-func openScrapeWorkflow(cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*config.Config, workflow.WorkflowInterface, func(), error) {
-	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration after CLI overrides", func(cfg *config.Config) {
+func effectiveScrapeScrapers(cmd *cobra.Command, prof *profile.Profile) []string {
+	scrapersFlag, _ := cmd.Flags().GetStringSlice("scrapers")
+	if !cmd.Flags().Changed("scrapers") && len(scrapersFlag) == 0 && prof != nil && len(prof.SelectedScrapers) > 0 {
+		return append([]string(nil), prof.SelectedScrapers...)
+	}
+	return scrapersFlag
+}
+
+func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*config.Config, *profile.Profile, workflow.WorkflowInterface, func(), error) {
+	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
+		configFile = envConfig
+	}
+	profileKey, _ := cmd.Flags().GetString("profile")
+	applyFlags := func(cfg *config.Config) {
 		ApplyFlagOverrides(cmd, cfg)
-	})
+	}
+
+	var cfg *config.Config
+	var prof *profile.Profile
+	var err error
+	if deps != nil && deps.DB != nil && strings.TrimSpace(profileKey) != "" {
+		baseCfg, loadErr := config.LoadOrCreate(configFile)
+		if loadErr != nil {
+			return nil, nil, nil, nil, fmt.Errorf("failed to load config: %w", loadErr)
+		}
+		config.ApplyEnvironmentOverrides(baseCfg)
+		prof, err = commandutil.LoadProfileByKeyWithDB(ctx, deps.DB, profileKey)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		cfg, err = commandutil.ApplyProfileToConfig(baseCfg, prof, applyFlags, "invalid configuration after CLI overrides")
+	} else {
+		cfg, prof, err = commandutil.ResolveCLIConfigWithProfile(ctx, configFile, "invalid configuration after CLI overrides", profileKey, applyFlags)
+	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	if deps == nil {
 		bs, bootstrapErr := commandutil.BootstrapScrapeOnly(cfg)
 		if bootstrapErr != nil {
-			return nil, nil, nil, fmt.Errorf("failed to bootstrap: %w", bootstrapErr)
+			return nil, nil, nil, nil, fmt.Errorf("failed to bootstrap: %w", bootstrapErr)
 		}
-		return cfg, bs.Workflow, func() { _ = bs.Close() }, nil
+		return cfg, prof, bs.Workflow, func() { _ = bs.Close() }, nil
 	}
 
 	_, wf, err := workflow.NewScrapeOnlyWorkflowFromRepos(cfg, deps.ScraperRegistry, deps.DB.Repositories())
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to create factory config: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("failed to create factory config: %w", err)
 	}
-	return cfg, wf, func() {}, nil
+	return cfg, prof, wf, func() {}, nil
 }
 
 func scrapeSingleID(ctx context.Context, wf workflow.WorkflowInterface, cfg *config.Config, id string, forceRefresh bool, scrapersFlag []string) (*models.Movie, []*models.ScraperResult, error) {
@@ -281,14 +315,14 @@ func runScrapeBatch(ctx context.Context, cmd *cobra.Command, ids []string, confi
 		}
 	}()
 
-	cfg, wf, cleanup, err := openScrapeWorkflow(cmd, configFile, deps)
+	cfg, prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 
 	forceRefresh, _ := cmd.Flags().GetBool("force")
-	scrapersFlag, _ := cmd.Flags().GetStringSlice("scrapers")
+	scrapersFlag := effectiveScrapeScrapers(cmd, prof)
 	items = make([]BatchItemResult, 0, len(ids))
 	for _, id := range ids {
 		if ctx.Err() != nil {
@@ -409,7 +443,8 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 		_ = logging.SetOutput(os.Stderr)
 	}
 
-	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", func(cfg *config.Config) {
+	profileKey, _ := cmd.Flags().GetString("profile")
+	cfg, _, err := commandutil.ResolveCLIConfigWithProfile(cmd.Context(), configFile, "invalid configuration", profileKey, func(cfg *config.Config) {
 		ApplyFlagOverrides(cmd, cfg)
 	})
 	if err != nil {

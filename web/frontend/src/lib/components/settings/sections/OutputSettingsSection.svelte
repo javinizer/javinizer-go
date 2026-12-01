@@ -6,15 +6,18 @@
 	import FormTemplateInput from '$lib/components/settings/FormTemplateInput.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
+	import type { Snippet } from 'svelte';
 	import type { SettingsConfig } from '$lib/api/types';
 
 	interface Props {
 		config: SettingsConfig;
 		inputClass: string;
-	selectClass: string;
+		selectClass: string;
+		badgeText?: string;
+		headerActions?: Snippet;
 	}
 
-	let { config, inputClass, selectClass }: Props = $props();
+	let { config, inputClass, selectClass, badgeText, headerActions }: Props = $props();
 
 	const NAMING_TEMPLATE_TAGS = [
 		'<ID>',
@@ -39,7 +42,7 @@
 	const SCREENSHOT_TEMPLATE_TAGS = ['<ID>', '<INDEX>', '<INDEX:2>'];
 </script>
 
-<SettingsSection title={m.settings_output_title()} description={m.settings_output_desc()} defaultExpanded={false}>
+<SettingsSection title={m.settings_output_title()} description={m.settings_output_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<div class="space-y-4">
 		<SettingsSubsection title={m.settings_output_template_subsection()}>
 			<FormNumberInput

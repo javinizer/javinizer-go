@@ -4,7 +4,7 @@ import {
 	classifyInput,
 	mergeManualInputs,
 	type ManualRow,
-	type ManualScrapeOptions
+	type ManualScrapeOptions,
 } from './build-manual-scrape-request';
 import type { BatchScrapeRequest } from '$lib/api/types';
 import { defaultApplyPlan } from '$lib/apply-plan';
@@ -62,7 +62,7 @@ describe('buildManualScrapeRequest', () => {
 		preset: 'gap-fill',
 		scalar_strategy: 'prefer-scraper',
 		array_strategy: 'replace',
-		update: false
+		update: false,
 	};
 
 	it('drops empty/whitespace inputs from manual_inputs (#1)', () => {
@@ -70,19 +70,19 @@ describe('buildManualScrapeRequest', () => {
 			{ filePath: '/a.mp4', input: 'IPX-123' },
 			{ filePath: '/b.mp4', input: '' },
 			{ filePath: '/c.mp4', input: '   ' },
-			{ filePath: '/d.mp4', input: 'https://e.com/v/1' }
+			{ filePath: '/d.mp4', input: 'https://e.com/v/1' },
 		];
 		const req = buildManualScrapeRequest(rows, opts);
 		expect(req.manual_inputs).toEqual({
 			'/a.mp4': 'IPX-123',
-			'/d.mp4': 'https://e.com/v/1'
+			'/d.mp4': 'https://e.com/v/1',
 		});
 	});
 
 	it('omits manual_inputs entirely when every input is empty (existing callers unaffected)', () => {
 		const rows: ManualRow[] = [
 			{ filePath: '/a.mp4', input: '' },
-			{ filePath: '/b.mp4', input: '  ' }
+			{ filePath: '/b.mp4', input: '  ' },
 		];
 		const req = buildManualScrapeRequest(rows, opts);
 		expect(req.manual_inputs).toBeUndefined();
@@ -93,7 +93,7 @@ describe('buildManualScrapeRequest', () => {
 		const rows: ManualRow[] = [
 			{ filePath: '/a.mp4', input: 'IPX-123' },
 			{ filePath: '/b.mp4', input: '' },
-			{ filePath: '/c.mp4', input: 'SSIS-001' }
+			{ filePath: '/c.mp4', input: 'SSIS-001' },
 		];
 		const req = buildManualScrapeRequest(rows, opts);
 		expect(req.files).toEqual(['/a.mp4', '/b.mp4', '/c.mp4']);
@@ -134,13 +134,36 @@ describe('buildManualScrapeRequest', () => {
 		const req = buildManualScrapeRequest([{ filePath: '/a.mp4', input: '' }], { apply_plan: plan });
 		expect(req.operation_mode).toBe('metadata-artwork');
 		expect(req.update).toBe(false);
-		expect(req.apply_plan).toMatchObject({ video_operation: 'metadata-artwork', nfo_output: 'skip', media_policy: 'missing' });
+		expect(req.apply_plan).toMatchObject({
+			video_operation: 'metadata-artwork',
+			nfo_output: 'skip',
+			media_policy: 'missing',
+		});
 	});
 });
 
-it.each([undefined, false, true])('offline evidence is operation-only and serialized only for true (%s)', (enabled) => {
-	const request = buildManualScrapeRequest([{ filePath: '/movie.mp4', input: 'ABC-001' }], { show_offline_evidence: enabled });
-	if (enabled) expect(request.show_offline_evidence).toBe(true);
-	else expect(request).not.toHaveProperty('show_offline_evidence');
-	expect(request).not.toHaveProperty('offline_evidence');
-});
+it.each([undefined, false, true])(
+	'offline evidence is operation-only and serialized only for true (%s)',
+	(enabled) => {
+		const request = buildManualScrapeRequest([{ filePath: '/movie.mp4', input: 'ABC-001' }], {
+			show_offline_evidence: enabled,
+		});
+		if (enabled) expect(request.show_offline_evidence).toBe(true);
+		else expect(request).not.toHaveProperty('show_offline_evidence');
+		expect(request).not.toHaveProperty('offline_evidence');
+	},
+);
+
+it.each([undefined, '', '  ', 'prof-anime'])(
+	'forwards profile_id only when non-empty (%j)',
+	(profileId) => {
+		const request = buildManualScrapeRequest([{ filePath: '/movie.mp4', input: 'ABC-001' }], {
+			profile_id: profileId,
+		});
+		if (profileId && profileId.trim()) {
+			expect(request.profile_id).toBe(profileId.trim());
+		} else {
+			expect(request).not.toHaveProperty('profile_id');
+		}
+	},
+);

@@ -26,17 +26,18 @@ func BatchJobConfigFromAppConfig(cfg *config.Config) worker.BatchJobConfig {
 // CLIApplyOptions holds the resolved CLI flags for the apply phase.
 // Extracted from sort/update commands to centralize the mapping.
 type CLIApplyOptions struct {
-	DryRun                 bool
-	MoveFiles              bool
-	LinkMode               organizer.LinkMode
-	ForceUpdate            bool
-	SkipOrganize           bool
-	GenerateNFO            bool
-	Download               bool
-	DownloadExtrafanart    bool
-	OverwriteExistingMedia bool
-	Destination            string
-	MergeOptions           workflow.MergeOptions
+	DryRun                      bool
+	MoveFiles                   bool
+	LinkMode                    organizer.LinkMode
+	ForceUpdate                 bool
+	SkipOrganize                bool
+	GenerateNFO                 bool
+	Download                    bool
+	DownloadExtrafanart         bool
+	DownloadExtrafanartOverride *bool
+	OverwriteExistingMedia      bool
+	Destination                 string
+	MergeOptions                workflow.MergeOptions
 }
 
 // persistedJobMode maps the CLI's update/organize toggle onto the persisted
@@ -70,7 +71,10 @@ func (o CLIApplyOptions) ToApplyPhaseConfig() worker.ApplyPhaseConfig {
 	// for `sort`/`update` runs that simply omit the flag (issue #79). nil lets
 	// the downloader fall back to the resolved config value.
 	var downloadExtrafanart *bool
-	if o.DownloadExtrafanart {
+	if o.DownloadExtrafanartOverride != nil {
+		v := *o.DownloadExtrafanartOverride
+		downloadExtrafanart = &v
+	} else if o.DownloadExtrafanart {
 		t := true
 		downloadExtrafanart = &t
 	}

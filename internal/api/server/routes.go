@@ -25,6 +25,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/jobs"
 	"github.com/javinizer/javinizer-go/internal/api/middleware"
 	"github.com/javinizer/javinizer-go/internal/api/movie"
+	"github.com/javinizer/javinizer-go/internal/api/profile"
 	"github.com/javinizer/javinizer-go/internal/api/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/api/realtime"
 	"github.com/javinizer/javinizer-go/internal/api/system"
@@ -184,6 +185,7 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	token.RegisterRoutes(protected, writeProtected, tokenSvc)
 	r18devdump.RegisterRoutes(protected, writeProtected, rt)
 	actresssync.RegisterRoutes(protected, writeProtected, rt)
+	profile.RegisterRoutes(protected, writeProtected, rt)
 }
 
 func registerStaticWebRoutes(router *gin.Engine, assets webUIAssets) {

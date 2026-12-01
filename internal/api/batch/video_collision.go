@@ -179,10 +179,14 @@ func videoCollisionReview(rt *core.APIRuntime) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 			return
 		}
-		snap := rt.Snapshot()
 		job, ok := rt.Deps().GetJobStore().GetBatchJob(c.Param("id"))
 		if !ok {
 			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage})
+			return
+		}
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
 			return
 		}
 		factory := snap.BatchJobFactory()
