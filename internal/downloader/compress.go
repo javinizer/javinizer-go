@@ -1,10 +1,17 @@
 package downloader
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/spf13/afero"
 )
+
+// maxCompressInputBytes bounds the staged download read into memory for
+// compression; larger files are kept as served.
+const maxCompressInputBytes = 64 << 20
 
 // skipImageCompression is a download option that keeps the downloaded bytes
 // untouched even when output.max_image_size_kb is set.
@@ -38,6 +45,16 @@ func (d *Downloader) shouldCompressImage(mediaType MediaType, options []any) boo
 func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written int64, url string) (string, int64) {
 	maxBytes := int64(d.config.MaxImageSizeKB) * 1024
 	if written <= maxBytes {
+		return tempPath, written
+	}
+	// Compression always produces JPEG; never put JPEG bytes behind a
+	// configured .png/.webp name.
+	if ext := strings.ToLower(filepath.Ext(destPath)); ext != ".jpg" && ext != ".jpeg" {
+		logging.Debugf("downloader: not compressing %s: destination %s is not a JPEG name", url, destPath)
+		return tempPath, written
+	}
+	if written > maxCompressInputBytes {
+		logging.Warnf("downloader: not compressing %s: %d bytes exceeds the %d-byte compression input limit", url, written, maxCompressInputBytes)
 		return tempPath, written
 	}
 	data, err := afero.ReadFile(d.fs, tempPath)

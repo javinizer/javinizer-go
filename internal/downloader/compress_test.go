@@ -133,11 +133,15 @@ func TestCompressDownloadedImage(t *testing.T) {
 		data     []byte
 		missing  bool
 		fail     string
-		wantSame bool // original staging file is kept and returned untouched
+		dest     string // destination path; default /out/cover.jpg
+		written  int64  // reported download size; default len(data)
+		wantSame bool   // original staging file is kept and returned untouched
 	}{
 		{name: "already within budget", data: []byte("small"), wantSame: true},
 		{name: "unreadable staged file", data: big, missing: true, wantSame: true},
 		{name: "not an image", data: notImage, wantSame: true},
+		{name: "non-JPEG destination name", data: big, dest: "/out/cover.png", wantSame: true},
+		{name: "input above the in-memory limit", data: big, written: maxCompressInputBytes + 1, wantSame: true},
 		{name: "staging claim fails", data: big, fail: "claim", wantSame: true},
 		{name: "staging write fails", data: big, fail: "write", wantSame: true},
 		{name: "staging close fails", data: big, fail: "close", wantSame: true},
@@ -151,11 +155,19 @@ func TestCompressDownloadedImage(t *testing.T) {
 			}
 			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail}, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
 
-			gotPath, gotSize := d.compressDownloadedImage(staged, "/out/cover.jpg", int64(len(tt.data)), "http://example.test/cover.jpg")
+			dest := "/out/cover.jpg"
+			if tt.dest != "" {
+				dest = tt.dest
+			}
+			written := int64(len(tt.data))
+			if tt.written != 0 {
+				written = tt.written
+			}
+			gotPath, gotSize := d.compressDownloadedImage(staged, dest, written, "http://example.test/cover.jpg")
 
 			if tt.wantSame {
 				assert.Equal(t, staged, gotPath)
-				assert.EqualValues(t, len(tt.data), gotSize)
+				assert.Equal(t, written, gotSize)
 				if !tt.missing {
 					saved, err := afero.ReadFile(base, staged)
 					require.NoError(t, err)

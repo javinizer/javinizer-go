@@ -107,6 +107,23 @@ func TestCompressToSize(t *testing.T) {
 		assert.Equal(t, buf.Bytes(), out)
 	})
 
+	t.Run("image above the pixel limit is kept", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 6000, 5000))))
+		out, changed, err := CompressToSize(buf.Bytes(), 1, 80)
+		assert.ErrorContains(t, err, "pixel compression limit")
+		assert.False(t, changed)
+		assert.Equal(t, buf.Bytes(), out)
+	})
+
+	t.Run("corrupt body after a valid header is an error", func(t *testing.T) {
+		truncated := noisy[:len(noisy)/2]
+		out, changed, err := CompressToSize(truncated, 4, 80)
+		assert.ErrorContains(t, err, "decode image")
+		assert.False(t, changed)
+		assert.Equal(t, truncated, out)
+	})
+
 	t.Run("undecodable data is an error", func(t *testing.T) {
 		data := []byte("not an image at all")
 		out, changed, err := CompressToSize(data, 4, 80)

@@ -14,6 +14,11 @@ import (
 // image toward the byte budget, so a few passes suffice in practice.
 const maxCompressPasses = 6
 
+// MaxCompressPixels bounds the decoded image size accepted for compression
+// (about 100 MB as RGBA); larger images are kept as served. The largest real
+// package scans seen (xcity spreads, ~3557x2521) are well under it.
+const MaxCompressPixels = 25_000_000
+
 // CompressToSize re-encodes an image as JPEG at the given quality when it is
 // larger than maxBytes, downscaling further while the result still exceeds
 // the budget. It returns the original data unchanged (changed=false) when it
@@ -21,6 +26,13 @@ const maxCompressPasses = 6
 func CompressToSize(data []byte, maxBytes, quality int) (out []byte, changed bool, err error) {
 	if maxBytes <= 0 || len(data) <= maxBytes {
 		return data, false, nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return data, false, fmt.Errorf("decode image header: %w", err)
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > MaxCompressPixels {
+		return data, false, fmt.Errorf("image %dx%d exceeds the %d-pixel compression limit", cfg.Width, cfg.Height, MaxCompressPixels)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -257,4 +258,16 @@ func TestRegister(t *testing.T) {
 			assert.Same(t, proxy, scraperProxy)
 		}
 	}
+}
+
+func TestDimensionsHonorsRateLimiter(t *testing.T) {
+	s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 3_600_000}, nil, models.FlareSolverrConfig{})
+	// Consume the limiter's free slot as a page request would.
+	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	_, _, ok := s.dimensions(ctx, "http://127.0.0.1:1/image.jpg")
+
+	assert.False(t, ok, "a probe must wait for the configured delay and give up when the context ends")
 }

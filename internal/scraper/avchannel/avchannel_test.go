@@ -260,3 +260,20 @@ func TestRegister(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveDownloadProxyForHost(t *testing.T) {
+	proxy := &models.ProxyConfig{Enabled: true, Profile: "jp"}
+	download := &models.ProxyConfig{Enabled: true, Profile: "dl"}
+	s := newScraper(&models.ScraperSettings{Enabled: true, Proxy: proxy, DownloadProxy: download}, nil, models.FlareSolverrConfig{})
+
+	for _, host := range []string{"img2.av-channel.com", "WWW.AV-CHANNEL.COM", " av-channel.com "} {
+		gotDownload, gotProxy, ok := s.ResolveDownloadProxyForHost(host)
+		assert.True(t, ok, host)
+		assert.Same(t, download, gotDownload, host)
+		assert.Same(t, proxy, gotProxy, host)
+	}
+	for _, host := range []string{"", "pics.dmm.co.jp", "notav-channel.com"} {
+		_, _, ok := s.ResolveDownloadProxyForHost(host)
+		assert.False(t, ok, host)
+	}
+}

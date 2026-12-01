@@ -142,6 +142,10 @@ func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, heigh
 	if ctx.Err() != nil {
 		return 0, 0, false
 	}
+	// Image probes are requests to XCITY too; honor the configured delay.
+	if err := s.rateLimiter.Wait(ctx); err != nil {
+		return 0, 0, false
+	}
 	width, height, err := imageutil.GetImageDimensions(imageURL, s.client.GetClient())
 	if err != nil {
 		logging.Debugf("XCITY: cannot read image %s: %v", imageURL, err)

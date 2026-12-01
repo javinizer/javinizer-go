@@ -81,6 +81,16 @@ func (s *scraper) Config() *models.ScraperSettings {
 // Close releases resources held by the scraper.
 func (s *scraper) Close() error { return nil }
 
+// ResolveDownloadProxyForHost routes downloads from AV Channel hosts (including
+// the img2.av-channel.com media host) through this scraper's proxy settings.
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "av-channel.com" || strings.HasSuffix(host, ".av-channel.com") {
+		return s.settings.DownloadProxy, s.settings.Proxy, true
+	}
+	return nil, nil, false
+}
+
 // ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
 func (s *scraper) ImageOnly() bool { return true }
 
