@@ -129,6 +129,7 @@ func TestTableName(t *testing.T) {
 		{"Genre", Genre{}, "genres"},
 		{"MovieTag", MovieTag{}, "movie_tags"},
 		{"History", History{}, "history"},
+		{"Profile", Profile{}, "profiles"},
 	}
 
 	for _, tt := range tests {

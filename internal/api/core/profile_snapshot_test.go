@@ -321,6 +321,8 @@ func TestSnapshotForProfile_ValidationAndReloadStaleDiscard(t *testing.T) {
 	nilRT.InvalidateProfileCache("")
 	var nilSnap *RuntimeSnapshot
 	assert.Equal(t, "", nilSnap.ProfileID())
+	assert.Equal(t, "", nilSnap.ProfileName())
+	assert.Equal(t, "", nilSnap.ProfileDestinationDir())
 }
 
 func TestSnapshotForProfile_E2EScraperBranch(t *testing.T) {
@@ -404,4 +406,136 @@ func TestSnapshotForProfile_WorkerBatchConfigAndErrorPaths(t *testing.T) {
 	_, err = rtUninit.SnapshotForProfile(ctx, "prof-batch-cfg")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "base config is not initialized")
+}
+
+type barrierProfileRepo struct {
+	database.ProfileRepositoryInterface
+	barrier chan struct{}
+	calls   atomic.Int32
+	total   int32
+}
+
+func (b *barrierProfileRepo) FindByIDOrSlugOrName(ctx context.Context, key string) (*models.Profile, error) {
+	m, err := b.ProfileRepositoryInterface.FindByIDOrSlugOrName(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if b.calls.Add(1) == b.total {
+		close(b.barrier)
+	} else {
+		<-b.barrier
+	}
+	return m, nil
+}
+
+func TestSnapshotForProfile_AdditionalBranchesAndDoubleCheckRace(t *testing.T) {
+	cfg := config.DefaultConfig(nil, nil)
+	rt, repo, _ := setupProfileRuntime(t, cfg)
+	ctx := context.Background()
+
+	_, err := rt.EffectiveProfileConfig(&profile.Profile{
+		ID:   "prof-apply-err",
+		Slug: "apply-err",
+		Name: "Apply Err",
+		Overrides: profile.ProfileOverrides{
+			Scrapers: &profile.ScrapersOverride{
+				Overrides: map[string]*profile.ScraperSettingsOverride{
+					"dmm": {Extra: map[string]any{"api_key": "forbidden"}},
+				},
+			},
+		},
+	})
+	require.Error(t, err)
+
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = rt.SnapshotForProfile(cancelledCtx, "any-key")
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrProfileNotFound))
+
+	fallbackPosterSnap := &RuntimeSnapshot{
+		rt:        rt,
+		cfg:       cfg,
+		profileID: "prof-no-cached-pm",
+	}
+	assert.NotNil(t, fallbackPosterSnap.PosterManager())
+
+	badRegexEnabled := true
+	badRegex := `(unclosed[`
+	createTestProfile(t, repo, &profile.Profile{
+		ID:             "prof-bad-regex",
+		Slug:           "bad-regex",
+		Name:           "Bad Regex",
+		DestinationDir: "/dest/bad",
+		Overrides: profile.ProfileOverrides{
+			Matching: &profile.MatchingOverride{
+				RegexEnabled: &badRegexEnabled,
+				RegexPattern: &badRegex,
+			},
+		},
+	})
+	badRegexSnap, err := rt.SnapshotForProfile(ctx, "prof-bad-regex")
+	require.NoError(t, err)
+	assert.Equal(t, "Bad Regex", badRegexSnap.ProfileName())
+	assert.Equal(t, "/dest/bad", badRegexSnap.ProfileDestinationDir())
+	_, err = badRegexSnap.WorkflowFactory()
+	require.Error(t, err)
+
+	createTestProfile(t, repo, &profile.Profile{
+		ID:             "prof-barrier",
+		Slug:           "barrier-prof",
+		Name:           "Barrier Profile",
+		DestinationDir: "/dest/barrier",
+	})
+	const contenders = 12
+	rt.Deps().Repos.ProfileRepo = &barrierProfileRepo{
+		ProfileRepositoryInterface: repo,
+		barrier:                    make(chan struct{}),
+		total:                      contenders,
+	}
+	defer func() { rt.Deps().Repos.ProfileRepo = repo }()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, contenders)
+	for i := 0; i < contenders; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			snap, snapErr := rt.SnapshotForProfile(ctx, "prof-barrier")
+			if snapErr != nil {
+				errs <- snapErr
+				return
+			}
+			assert.Equal(t, "Barrier Profile", snap.ProfileName())
+			assert.Equal(t, "/dest/barrier", snap.ProfileDestinationDir())
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for snapErr := range errs {
+		require.NoError(t, snapErr)
+	}
+
+	rGen := rt.reloadGen
+	dupEntry := &profileSnapshotEntry{
+		reloadGen:   rGen,
+		version:     1,
+		profileID:   "prof-barrier",
+		profileName: "Duplicate Entry",
+		cfg:         cfg.Clone(),
+		registry:    scraperutil.NewScraperRegistry(),
+	}
+	existingSnap := rt.publishProfileSnapshotEntry(&profile.Profile{ID: "prof-barrier", Version: 1}, rGen, dupEntry)
+	assert.Equal(t, "Barrier Profile", existingSnap.ProfileName())
+
+	staleEntry := &profileSnapshotEntry{
+		reloadGen:   rGen + 99,
+		version:     1,
+		profileID:   "prof-stale",
+		profileName: "Stale Epoch Profile",
+		cfg:         cfg.Clone(),
+		registry:    scraperutil.NewScraperRegistry(),
+	}
+	staleSnap := rt.publishProfileSnapshotEntry(&profile.Profile{ID: "prof-stale", Version: 1}, rGen+99, staleEntry)
+	assert.Equal(t, "Stale Epoch Profile", staleSnap.ProfileName())
 }

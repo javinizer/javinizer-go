@@ -127,19 +127,8 @@ func updateBatchJobProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 			targetSnap = snap
 			canonicalProfileID = snap.ProfileID()
-			if deps.Repos.ProfileRepo != nil {
-				m, findErr := deps.Repos.ProfileRepo.FindByID(ctx, canonicalProfileID)
-				if findErr != nil {
-					if database.IsNotFound(findErr) {
-						c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
-						return
-					}
-					core.RespondInternalError(c, findErr)
-					return
-				}
-				profileName = m.Name
-				destinationDir = m.DestinationDir
-			}
+			profileName = snap.ProfileName()
+			destinationDir = snap.ProfileDestinationDir()
 		}
 
 		if err := job.SetProfileID(canonicalProfileID); err != nil {

@@ -268,9 +268,6 @@ type BatchCommandResult struct {
 // Per W-5: CLI presentation is delegated to a BatchCommandPresenter, making the
 // orchestration logic testable without stdout side effects.
 func formatProfileLabel(p *profile.Profile) string {
-	if p == nil {
-		return ""
-	}
 	if p.Name != "" && p.Slug != "" && p.Name != p.Slug {
 		return fmt.Sprintf("%s (%s)", p.Name, p.Slug)
 	}
@@ -281,9 +278,6 @@ func formatProfileLabel(p *profile.Profile) string {
 }
 
 func hasAnyDownloadEnabled(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
 	d := cfg.Output.Download
 	return d.DownloadCover || d.DownloadPoster || d.DownloadExtrafanart || d.DownloadTrailer || d.DownloadActress
 }
@@ -542,13 +536,9 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
 			e2emock.ApplyToConfig(applyAppCfg)
 		}
-		applyFactory, applyFactoryErr := workflow.NewStrictWorkflowFactoryFromRepos(applyAppCfg, bs.ScraperRegistry, bs.DB.Repositories())
-		if applyFactoryErr != nil {
-			return fmt.Errorf("failed to create organize profile workflow: %w", applyFactoryErr)
-		}
-		applyWF, applyWFErr := applyFactory.NewWorkflow(opts.BatchJobID)
+		applyWF, applyWFErr := newApplyPhaseWorkflow(applyAppCfg, bs, opts.BatchJobID)
 		if applyWFErr != nil {
-			return fmt.Errorf("failed to create organize profile job workflow: %w", applyWFErr)
+			return fmt.Errorf("failed to create organize profile workflow: %w", applyWFErr)
 		}
 		job.SetApplyPhaseRuntime(applyWF, BatchJobConfigFromAppConfig(applyAppCfg))
 	}
@@ -684,6 +674,14 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		return fmt.Errorf("apply failed for %d file(s)", batchResult.ApplyFailedCount)
 	}
 	return nil
+}
+
+func newApplyPhaseWorkflow(cfg *config.Config, bs *bootstrapResult, jobID string) (workflow.WorkflowInterface, error) {
+	factory, err := workflow.NewStrictWorkflowFactoryFromRepos(cfg, bs.ScraperRegistry, bs.DB.Repositories())
+	if err != nil {
+		return nil, err
+	}
+	return factory.NewWorkflow(jobID)
 }
 
 // cliBatchRuntime bundles the per-run batch infrastructure for sort/update:

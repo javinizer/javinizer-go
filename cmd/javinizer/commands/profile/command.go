@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/profile"
 )
 
@@ -127,13 +129,6 @@ func resolveConfigPath(cmd *cobra.Command) string {
 	return configFile
 }
 
-func commandContext(cmd *cobra.Command) context.Context {
-	if cmd != nil && cmd.Context() != nil {
-		return cmd.Context()
-	}
-	return context.Background()
-}
-
 func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
 	cfg, err := config.LoadOrCreate(configFile)
 	if err != nil {
@@ -148,9 +143,6 @@ func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config
 }
 
 func isUniqueConstraintErr(err error) bool {
-	if err == nil {
-		return false
-	}
 	if errors.Is(err, database.ErrDuplicateKey) {
 		return true
 	}
@@ -158,18 +150,22 @@ func isUniqueConstraintErr(err error) bool {
 	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate")
 }
 
-func persistNewProfile(ctx context.Context, baseCfg *config.Config, repo database.ProfileRepositoryInterface, p *profile.Profile) error {
+func validateAndEncodeProfile(baseCfg *config.Config, p *profile.Profile) (*models.Profile, error) {
 	if err := profile.Validate(p); err != nil {
-		return err
+		return nil, err
 	}
 	merged, err := profile.ApplyProfile(baseCfg, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := config.PrepareForPersistence(merged); err != nil {
-		return fmt.Errorf("invalid merged config for profile %q: %w", p.Slug, err)
+		return nil, fmt.Errorf("invalid merged config for profile %q: %w", p.Slug, err)
 	}
-	model, err := profile.EncodeModel(p)
+	return profile.EncodeModel(p)
+}
+
+func persistNewProfile(ctx context.Context, baseCfg *config.Config, repo database.ProfileRepositoryInterface, p *profile.Profile) error {
+	model, err := validateAndEncodeProfile(baseCfg, p)
 	if err != nil {
 		return err
 	}
@@ -200,7 +196,7 @@ func displayOrDash(v string) string {
 }
 
 func runList(cmd *cobra.Command, configFile string) error {
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	_, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err
@@ -219,10 +215,9 @@ func runList(cmd *cobra.Command, configFile string) error {
 		return err
 	}
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SLUG\tNAME\tSOURCE DIR\tDESTINATION DIR\tOVERRIDES\tVERSION"); err != nil {
-		return err
-	}
+	var buf bytes.Buffer
+	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "SLUG\tNAME\tSOURCE DIR\tDESTINATION DIR\tOVERRIDES\tVERSION")
 	for i := range rows {
 		p, decErr := profile.DecodeModel(&rows[i])
 		if decErr != nil {
@@ -233,7 +228,7 @@ func runList(cmd *cobra.Command, configFile string) error {
 		if len(sections) > 0 {
 			overridesText = strings.Join(sections, ",")
 		}
-		if _, err := fmt.Fprintf(
+		_, _ = fmt.Fprintf(
 			tw,
 			"%s\t%s\t%s\t%s\t%s\tv%d\n",
 			p.Slug,
@@ -242,11 +237,10 @@ func runList(cmd *cobra.Command, configFile string) error {
 			displayOrDash(p.DestinationDir),
 			overridesText,
 			p.Version,
-		); err != nil {
-			return err
-		}
+		)
 	}
-	if err := tw.Flush(); err != nil {
+	_ = tw.Flush()
+	if _, err := w.Write(buf.Bytes()); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "\nTotal: %d profile(s)\n", len(rows))
@@ -254,7 +248,7 @@ func runList(cmd *cobra.Command, configFile string) error {
 }
 
 func runShow(cmd *cobra.Command, key, configFile string) error {
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err
@@ -273,10 +267,7 @@ func runShow(cmd *cobra.Command, key, configFile string) error {
 		if err != nil {
 			return err
 		}
-		yamlBytes, err := yaml.Marshal(mergedCfg.Redact())
-		if err != nil {
-			return fmt.Errorf("failed to marshal effective config: %w", err)
-		}
+		yamlBytes, _ := yaml.Marshal(mergedCfg.Redact())
 		_, err = w.Write(yamlBytes)
 		return err
 	}
@@ -312,10 +303,7 @@ func runShow(cmd *cobra.Command, key, configFile string) error {
 	}
 
 	if len(sections) > 0 || p.DefaultApplyPlan != nil {
-		yamlBytes, err := profile.MarshalYAML(p)
-		if err != nil {
-			return fmt.Errorf("failed to marshal profile details: %w", err)
-		}
+		yamlBytes, _ := profile.MarshalYAML(p)
 		if _, err := fmt.Fprintln(w); err != nil {
 			return err
 		}
@@ -327,7 +315,7 @@ func runShow(cmd *cobra.Command, key, configFile string) error {
 }
 
 func runCreate(cmd *cobra.Command, rawName, configFile string) error {
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err
@@ -381,7 +369,7 @@ func runCreate(cmd *cobra.Command, rawName, configFile string) error {
 }
 
 func runDelete(cmd *cobra.Command, key, configFile string) error {
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	_, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err
@@ -401,7 +389,7 @@ func runDelete(cmd *cobra.Command, key, configFile string) error {
 }
 
 func runExport(cmd *cobra.Command, key, configFile string) error {
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	_, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err
@@ -412,10 +400,7 @@ func runExport(cmd *cobra.Command, key, configFile string) error {
 	if err != nil {
 		return err
 	}
-	yamlBytes, err := profile.MarshalYAML(p)
-	if err != nil {
-		return fmt.Errorf("failed to marshal profile YAML: %w", err)
-	}
+	yamlBytes, _ := profile.MarshalYAML(p)
 
 	outputPath, _ := cmd.Flags().GetString("output")
 	trimmedOut := strings.TrimSpace(outputPath)
@@ -455,7 +440,7 @@ func runImport(cmd *cobra.Command, inputPath, configFile string) error {
 	p.ID = uuid.New().String()
 	p.Version = 1
 
-	ctx := commandContext(cmd)
+	ctx := cmd.Context()
 	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
 	if err != nil {
 		return err

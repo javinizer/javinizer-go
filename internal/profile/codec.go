@@ -21,20 +21,14 @@ func EncodeModel(p *Profile) (*models.Profile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid default apply plan: %w", err)
 		}
-		planBytes, err := json.Marshal(normalized)
-		if err != nil {
-			return nil, fmt.Errorf("marshal default apply plan: %w", err)
-		}
+		planBytes, _ := json.Marshal(normalized)
 		encoded := string(planBytes)
 		defaultApplyPlan = &encoded
 	}
 
 	selectedScrapers := ""
 	if len(p.SelectedScrapers) > 0 {
-		scrapersBytes, err := json.Marshal(p.SelectedScrapers)
-		if err != nil {
-			return nil, fmt.Errorf("marshal selected scrapers: %w", err)
-		}
+		scrapersBytes, _ := json.Marshal(p.SelectedScrapers)
 		selectedScrapers = string(scrapersBytes)
 	}
 

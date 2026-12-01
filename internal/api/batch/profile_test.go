@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -687,9 +688,121 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-crop", contracts.PosterCropRequest{X: 0, Y: 0, Width: 10, Height: 10}).Code)
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/results/"+resultID+"/poster-from-url", contracts.PosterFromURLRequest{URL: "http://127.0.0.1:9/x.jpg"}).Code)
 	assert.Equal(t, http.StatusInternalServerError, doJSONReq(router, http.MethodPost, "/api/v1/batch/"+job.GetID()+"/cancel", nil).Code)
+	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil).Code)
+	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/"+resultID, contracts.UpdateMovieRequest{
+		Movie: contracts.MovieViewFromModel(&models.Movie{ID: "SWAP-111", ContentID: "swap00111", Title: "Swap Movie"}),
+	}).Code)
 
 	deps.Repos.ProfileRepo = origRepo
+
+	nilStoreSnap, err := snapshotForJobID(context.Background(), core.NewAPIRuntime(&core.APIDeps{CoreDeps: deps.CoreDeps}), job.GetID())
+	require.NoError(t, err)
+	require.NotNil(t, nilStoreSnap)
+
+	nilRepo := &faultBatchProfileRepo{
+		ProfileRepositoryInterface: origRepo,
+		findByIDFn:                 func(context.Context, string) (*models.Profile, error) { return nil, nil },
+	}
+	deps.Repos.ProfileRepo = nilRepo
+	name, missing = resolveJobProfileMeta(context.Background(), deps, job.GetID(), profOn.ID)
+	assert.Equal(t, "", name)
+	assert.True(t, missing)
+
+	var lookupCount atomic.Int32
+	deps.Repos.ProfileRepo = &faultBatchProfileRepo{
+		ProfileRepositoryInterface: origRepo,
+		findByIDOrSlugNameFn: func(ctx context.Context, q string) (*models.Profile, error) {
+			if lookupCount.Add(1) == 2 {
+				return nil, gorm.ErrRecordNotFound
+			}
+			return origRepo.FindByIDOrSlugOrName(ctx, q)
+		},
+	}
+	wRaceMissing := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{
+		Files:     []string{filePath},
+		ProfileID: profOn.ID,
+	})
+	assert.Equal(t, http.StatusNotFound, wRaceMissing.Code)
+
+	deps.Repos.ProfileRepo = origRepo
+
+	wCorruptScrape := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{
+		Files:     []string{filePath},
+		ProfileID: "prof-corrupt-batch",
+	})
+	assert.Equal(t, http.StatusBadRequest, wCorruptScrape.Code)
+
+	_, err = StartScrapeUseCase(context.Background(), rt, StartScrapeInput{
+		Files:     []string{filePath},
+		ProfileID: "does-not-exist",
+	})
+	require.ErrorIs(t, err, core.ErrProfileNotFound)
+
+	badRegexEnabled := true
+	badRegex := `(unclosed[`
+	profBadRegex := seedProfileForBatch(t, deps, &profile.Profile{
+		ID:   "prof-bad-regex-batch",
+		Slug: "bad-regex-batch",
+		Name: "Bad Regex Batch",
+		Overrides: profile.ProfileOverrides{
+			Matching: &profile.MatchingOverride{
+				RegexEnabled: &badRegexEnabled,
+				RegexPattern: &badRegex,
+			},
+		},
+	})
+	require.NoError(t, job.Controller().SetProfileID(profBadRegex.ID))
+	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil).Code)
+
+	require.NoError(t, job.Controller().SetProfileID(""))
+	statusCopy := job.GetStatus()
+	projectJobDisplayTitles(context.Background(), rt, statusCopy, &contracts.BatchJobResponse{
+		Results: map[string]*contracts.BatchFileResult{},
+	})
+
+	setJobStatus(job, models.JobStatusOrganized)
+	require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
+	assert.Equal(t, http.StatusOK, doJSONReq(router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil).Code)
+
+	origJobStore := deps.JobStore
+	stubJob := &profileErrControlledJob{stubControlledJob: &stubControlledJob{}}
+	deps.JobStore = &profileErrJobStore{JobStoreInterface: origJobStore, job: stubJob}
+
+	stubJob.setProfileIDErr = worker.ErrJobGone
+	wGone := doJSONReq(router, http.MethodPatch, "/api/v1/batch/stub-job/profile", contracts.UpdateJobProfileRequest{
+		ProfileID: "",
+	})
+	assert.Equal(t, http.StatusConflict, wGone.Code)
+
+	stubJob.setProfileIDErr = errors.New("persist error")
+	wPersistErr := doJSONReq(router, http.MethodPatch, "/api/v1/batch/stub-job/profile", contracts.UpdateJobProfileRequest{
+		ProfileID: "",
+	})
+	assert.Equal(t, http.StatusInternalServerError, wPersistErr.Code)
+
+	deps.JobStore = origJobStore
 	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
+}
+
+type profileErrControlledJob struct {
+	*stubControlledJob
+	setProfileIDErr error
+}
+
+func (p *profileErrControlledJob) SetProfileID(string) error {
+	return p.setProfileIDErr
+}
+
+type profileErrJobStore struct {
+	worker.JobStoreInterface
+	job worker.BatchJobInterface
+}
+
+func (s *profileErrJobStore) GetBatchJob(id string) (worker.BatchJobInterface, bool) {
+	if id == s.job.GetID() {
+		return s.job, true
+	}
+	return s.JobStoreInterface.GetBatchJob(id)
 }
 
 type faultBatchProfileRepo struct {

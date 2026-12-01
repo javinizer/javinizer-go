@@ -125,10 +125,12 @@ func (s *stubDumpLookupCloser) Close() error {
 func TestCoreDeps_R18DevDumpLookupAndRetireRegistry(t *testing.T) {
 	var nilDeps *CoreDeps
 	require.Nil(t, nilDeps.GetR18DevDumpLookup())
+	nilDeps.RetireRegistry(scraperutil.NewScraperRegistry())
 
 	dumpA := &stubDumpLookupCloser{}
 	dumpB := &stubDumpLookupCloser{}
 	deps := &CoreDeps{ScraperRegistry: scraperutil.NewScraperRegistry()}
+	deps.RetireRegistry(nil)
 
 	deps.RetireR18DevDump(dumpA, dumpA)
 	require.Same(t, dumpA, deps.GetR18DevDumpLookup())

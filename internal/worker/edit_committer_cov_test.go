@@ -157,6 +157,7 @@ func TestJobReaderGetCurrentPhase(t *testing.T) {
 	lc.SetCurrentPhase(string(JobPhaseApply) + "x")
 	jr := &jobReaderImpl{lifecycle: lc}
 	assert.Equal(t, "applyx", jr.GetCurrentPhase())
+	assert.Equal(t, "", jr.GetProfileID())
 }
 
 func TestJobEditorImplExcludeFamilyAndKeyedSection(t *testing.T) {

@@ -109,4 +109,49 @@ func TestTUICommand_ProfileResolutionAndErrors(t *testing.T) {
 		<-quitSent
 		_ = os.Remove(logPath)
 	})
+
+	t.Run("CLI source, scrapers, and extrafanart flags override profile", func(t *testing.T) {
+		overrideSource := filepath.Join(dir, "cli-source")
+		require.NoError(t, os.MkdirAll(overrideSource, 0o755))
+
+		input, writer := io.Pipe()
+		defer input.Close()
+		defer writer.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		root := &cobra.Command{Use: "javinizer"}
+		root.PersistentFlags().String("config", configPath, "config")
+		cmd := NewCommand()
+		root.AddCommand(cmd)
+		root.SetContext(ctx)
+		cmd.SetIn(input)
+		output := newReadinessWriter(io.Discard)
+		cmd.SetOut(output)
+		cmd.SetErr(io.Discard)
+		root.SetArgs([]string{
+			"tui",
+			"--profile", "tui-prof",
+			"--source", overrideSource,
+			"--scrapers", "r18dev",
+			"--extrafanart=true",
+		})
+
+		quitSent := make(chan struct{})
+		go func() {
+			defer close(quitSent)
+			select {
+			case <-output.ready:
+			case <-ctx.Done():
+				return
+			}
+			_, _ = writer.Write([]byte("q"))
+		}()
+
+		err := root.Execute()
+		require.NoError(t, err)
+		<-quitSent
+		_ = os.Remove(logPath)
+	})
 }

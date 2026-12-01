@@ -203,6 +203,66 @@ func TestProfileHelpers_LoadAndResolve(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid cfg")
+
+	badTypeCfg := cfg.Clone()
+	badTypeCfg.Database.Type = "unsupported"
+	_, err = OpenProfileDB(ctx, badTypeCfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to initialize database")
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = OpenProfileDB(canceledCtx, cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to run migrations")
+
+	badOpProf := &profile.Profile{
+		ID:   "bad-op",
+		Slug: "bad-op",
+		Name: "Bad Op",
+		Overrides: profile.ProfileOverrides{
+			Metadata: &profile.MetadataOverride{
+				Translation: &profile.TranslationOverride{
+					Enabled:  boolPtrTest(true),
+					Provider: strPtrTest("openai"),
+				},
+			},
+		},
+	}
+	_, err = ApplyProfileToConfig(cfg, badOpProf, nil, "invalid cfg")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid merged config")
+
+	badPriorityProf := &profile.Profile{
+		ID:   "bad-prio",
+		Slug: "bad-prio",
+		Name: "Bad Prio",
+		Overrides: profile.ProfileOverrides{
+			Scrapers: &profile.ScrapersOverride{
+				Priority: strSliceTest(),
+			},
+		},
+	}
+	_, err = ApplyProfileToConfig(cfg, badPriorityProf, nil, "invalid cfg")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid cfg")
+
+	_, err = ApplyProfileToConfig(cfg, seeded, func(c *config.Config) {
+		c.Scrapers.Priority = []string{}
+	}, "invalid cfg")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid cfg")
+
+	_, _, err = ResolveCLIConfigWithProfile(ctx, configPath, "invalid cfg", "vr-4k", func(c *config.Config) {
+		c.Scrapers.Priority = []string{}
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid cfg")
+
+	require.NoError(t, db.DB.Exec("DROP TABLE profiles").Error)
+	_, err = LoadProfileFromRepo(ctx, repo, "vr-4k")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to load profile")
 }
 
 func TestRunBatchCommand_ProfileDefaultsAndCLIOverrides(t *testing.T) {
@@ -578,5 +638,205 @@ func TestRunBatchCommand_ProfileOverridePrecedenceAndEdgeCases(t *testing.T) {
 		assert.FileExists(t, filepath.Join(srcDir, "GOOD-303", "GOOD-303.mp4"))
 		assert.FileExists(t, filepath.Join(srcDir, "GOOD-303", "GOOD-303.nfo"))
 		assert.NoDirExists(t, filepath.Join(srcDir, "GOOD-303", "extrafanart"))
+	})
+
+	t.Run("same name and slug formats label as slug and sets link-mode labels", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			linkMode string
+			wantOp   string
+		}{
+			{name: "hardlink", linkMode: "hard", wantOp: "Operation: HARDLINK"},
+			{name: "softlink", linkMode: "soft", wantOp: "Operation: SOFTLINK"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				srcDir := filepath.Join(root, "src")
+				dstDir := filepath.Join(root, "dst")
+				require.NoError(t, os.MkdirAll(srcDir, 0o755))
+				require.NoError(t, os.MkdirAll(dstDir, 0o755))
+
+				configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+				seedCLIProfile(t, db, &profile.Profile{
+					ID:             "prof-same-label",
+					Slug:           "vr-label",
+					Name:           "vr-label",
+					SourceDir:      srcDir,
+					DestinationDir: dstDir,
+				})
+				resolved, err := workflow.ResolveSeamStrings(workflow.SeamStringsInput{LinkMode: tc.linkMode})
+				require.NoError(t, err)
+
+				var buf bytes.Buffer
+				err = RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
+					ConfigFile:        configPath,
+					Profile:           "vr-label",
+					Resolved:          resolved,
+					CommandLabel:      "Javinizer Sort",
+					ActionVerb:        "Processing files",
+					CompletionMessage: "Sort complete!",
+				})
+				require.NoError(t, err)
+				assert.Contains(t, buf.String(), "Profile: vr-label\n")
+				assert.Contains(t, buf.String(), tc.wantOp)
+			})
+		}
+	})
+
+	t.Run("profile with empty slug formats label as name", func(t *testing.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		require.NoError(t, os.MkdirAll(srcDir, 0o755))
+
+		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		seedCLIProfile(t, db, &profile.Profile{
+			ID:        "prof-empty-slug",
+			Slug:      "",
+			Name:      "Legacy Name",
+			SourceDir: srcDir,
+		})
+
+		var buf bytes.Buffer
+		err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
+			ConfigFile:        configPath,
+			Profile:           "Legacy Name",
+			Resolved:          &workflow.ResolvedSeamStrings{},
+			CommandLabel:      "Javinizer Sort",
+			ActionVerb:        "Processing files",
+			CompletionMessage: "Sort complete!",
+		})
+		require.NoError(t, err)
+		assert.Contains(t, buf.String(), "Profile: Legacy Name\n")
+	})
+
+	t.Run("resolveBatchProfiles propagates OpenProfileDB failure", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", "")
+		t.Setenv("JAVINIZER_HOME", t.TempDir())
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		configPath, _ := testutil.CreateTestConfig(t, func(c *config.Config) {
+			c.Database.DSN = filepath.Join(blockingFile, "profiles.db")
+		})
+		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+			ConfigFile: configPath,
+			Profile:    "any",
+			Resolved:   &workflow.ResolvedSeamStrings{},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to create database directory")
+	})
+
+	t.Run("invalid scrape profile overrides fail ApplyProfileToConfig", func(t *testing.T) {
+		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		seedCLIProfile(t, db, &profile.Profile{
+			ID:   "prof-bad-scrape",
+			Slug: "bad-scrape",
+			Name: "Bad Scrape",
+			Overrides: profile.ProfileOverrides{
+				Metadata: &profile.MetadataOverride{
+					Translation: &profile.TranslationOverride{
+						Enabled:  boolPtrTest(true),
+						Provider: strPtrTest("openai"),
+					},
+				},
+			},
+		})
+		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+			ConfigFile: configPath,
+			Profile:    "bad-scrape",
+			SourcePath: t.TempDir(),
+			Resolved:   &workflow.ResolvedSeamStrings{},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid merged config")
+	})
+
+	t.Run("invalid organize-profile overrides fail ApplyProfileToConfig", func(t *testing.T) {
+		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		seedCLIProfile(t, db, &profile.Profile{
+			ID:   "prof-bad-org",
+			Slug: "bad-org",
+			Name: "Bad Org",
+			Overrides: profile.ProfileOverrides{
+				Metadata: &profile.MetadataOverride{
+					Translation: &profile.TranslationOverride{
+						Enabled:  boolPtrTest(true),
+						Provider: strPtrTest("openai"),
+					},
+				},
+			},
+		})
+		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+			ConfigFile:      configPath,
+			OrganizeProfile: "bad-org",
+			SourcePath:      t.TempDir(),
+			Resolved:        &workflow.ResolvedSeamStrings{},
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid merged config")
+	})
+
+	t.Run("organize-profile with E2E scrapers enabled applies e2emock", func(t *testing.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		dstDir := filepath.Join(root, "dst")
+		require.NoError(t, os.MkdirAll(srcDir, 0o755))
+		require.NoError(t, os.MkdirAll(dstDir, 0o755))
+		testutil.CreateTestVideoFile(t, srcDir, "IPX-535.mp4")
+
+		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
+		seedCLIProfile(t, db, &profile.Profile{
+			ID:             "prof-e2e-org",
+			Slug:           "e2e-org",
+			Name:           "E2E Org",
+			DestinationDir: dstDir,
+		})
+
+		var buf bytes.Buffer
+		err := RunBatchCommand(context.Background(), &buf, BatchCommandOptions{
+			ConfigFile:        configPath,
+			OrganizeProfile:   "e2e-org",
+			SourcePath:        srcDir,
+			DryRun:            true,
+			Resolved:          &workflow.ResolvedSeamStrings{},
+			CommandLabel:      "Javinizer Sort",
+			ActionVerb:        "Processing files",
+			CompletionMessage: "Sort complete!",
+		})
+		require.NoError(t, err)
+		assert.Contains(t, buf.String(), "Organize Profile: E2E Org (e2e-org)")
+	})
+
+	t.Run("organize-profile invalid matcher regex fails apply workflow creation", func(t *testing.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		require.NoError(t, os.MkdirAll(srcDir, 0o755))
+		testutil.CreateTestVideoFile(t, srcDir, "GOOD-304.mp4")
+
+		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+		seedCLIProfile(t, db, &profile.Profile{
+			ID:   "prof-bad-regex",
+			Slug: "bad-regex",
+			Name: "Bad Regex",
+			Overrides: profile.ProfileOverrides{
+				Matching: &profile.MatchingOverride{
+					RegexEnabled: boolPtrTest(true),
+					RegexPattern: strPtrTest("[invalid"),
+				},
+			},
+		})
+
+		err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+			ConfigFile:        configPath,
+			OrganizeProfile:   "bad-regex",
+			SourcePath:        srcDir,
+			Resolved:          &workflow.ResolvedSeamStrings{},
+			CommandLabel:      "Javinizer Sort",
+			ActionVerb:        "Processing files",
+			CompletionMessage: "Sort complete!",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to create organize profile workflow")
 	})
 }

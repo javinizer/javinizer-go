@@ -85,8 +85,6 @@ func run(cmd *cobra.Command, args []string) error {
 	cfg, prof, err := commandutil.ResolveCLIConfigWithProfile(cmd.Context(), configFile, "invalid configuration", profileKey, func(cfg *config.Config) {
 		if cmd.Flags().Changed("extrafanart") {
 			cfg.Output.Download.DownloadExtrafanart = downloadExtrafanart
-		} else if downloadExtrafanart {
-			cfg.Output.Download.DownloadExtrafanart = true
 		}
 		if len(scraperPriority) > 0 {
 			cfg.Scrapers.Priority = scraperPriority

@@ -240,6 +240,11 @@ func TestValidate(t *testing.T) {
 func TestOverriddenSections(t *testing.T) {
 	assert.Empty(t, OverriddenSections(ProfileOverrides{}))
 	assert.Empty(t, OverriddenSections(ProfileOverrides{
+		Metadata: &MetadataOverride{
+			Translation: &TranslationOverride{},
+		},
+	}))
+	assert.Empty(t, OverriddenSections(ProfileOverrides{
 		Scrapers: &ScrapersOverride{Overrides: map[string]*ScraperSettingsOverride{"dmm": {}}},
 		Metadata: &MetadataOverride{
 			Priority:         &config.PriorityConfig{},
@@ -526,6 +531,57 @@ func TestApplyProfile_ValidationAndExtraErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.NotNil(t, out)
+
+	nilDstBase := config.DefaultConfig(nil, nil)
+	nilDstBase.Scrapers.Overrides = nil
+	outNilDst, err := ApplyProfile(nilDstBase, &Profile{
+		Slug: "nil-dst-overrides",
+		Overrides: ProfileOverrides{
+			Scrapers: &ScrapersOverride{
+				Overrides: map[string]*ScraperSettingsOverride{
+					"dmm": {Enabled: boolPtr(true)},
+					"javlibrary": {
+						Extra: map[string]any{
+							"actress_name_overrides": map[string]scraperconfig.ActressNameOverride{
+								"a1": {SourceName: "A One", FirstName: "A", LastName: "One"},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, outNilDst.Scrapers.Overrides["dmm"].Enabled)
+	assert.Equal(t, scraperconfig.ActressNameOverride{SourceName: "A One", FirstName: "A", LastName: "One"}, outNilDst.Scrapers.Overrides["javlibrary"].ActressNameOverrides["a1"])
+
+	outTypedANO, err := ApplyProfile(nilDstBase, &Profile{
+		Slug: "typed-ano",
+		Overrides: ProfileOverrides{
+			Scrapers: &ScrapersOverride{
+				Overrides: map[string]*ScraperSettingsOverride{
+					"javlibrary": {
+						Extra: map[string]any{
+							"actress_name_overrides": map[string]any{
+								"b2": scraperconfig.ActressNameOverride{SourceName: "B Two", FirstName: "B", LastName: "Two"},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, scraperconfig.ActressNameOverride{SourceName: "B Two", FirstName: "B", LastName: "Two"}, outTypedANO.Scrapers.Overrides["javlibrary"].ActressNameOverrides["b2"])
+
+	outNoScraperMap, err := ApplyProfile(base, &Profile{
+		Slug: "no-scraper-map",
+		Overrides: ProfileOverrides{
+			Scrapers: &ScrapersOverride{Priority: strSlicePtr("dmm")},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dmm"}, outNoScraperMap.Scrapers.Priority)
 }
 
 func TestProfileOverrides_JSONTagsMatchConfigContract(t *testing.T) {
@@ -634,6 +690,16 @@ func TestEncodeDecodeModel(t *testing.T) {
 	_, err = DecodeModel(nil)
 	assert.Error(t, err)
 	_, err = EncodeModel(&Profile{DefaultApplyPlan: &applyplan.Plan{Version: 99}})
+	assert.Error(t, err)
+	_, err = EncodeModel(&Profile{
+		Overrides: ProfileOverrides{
+			Scrapers: &ScrapersOverride{
+				Overrides: map[string]*ScraperSettingsOverride{
+					"dmm": {Extra: map[string]any{"bad": func() {}}},
+				},
+			},
+		},
+	})
 	assert.Error(t, err)
 
 	badPlan := "{"

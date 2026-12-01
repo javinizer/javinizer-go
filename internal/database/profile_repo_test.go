@@ -265,3 +265,37 @@ func TestProfileMigration_SchemaAndRollback(t *testing.T) {
 	assert.True(t, db.Migrator().HasTable("profiles"))
 	assert.Contains(t, jobColumnNames(t, sqlDB), "profile_id")
 }
+
+func TestProfileRepository_FindByIDOrSlugOrNameQueryErrors(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("slug lookup query error", func(t *testing.T) {
+		db := setupProfileTestDB(t)
+		repo := NewProfileRepository(db)
+		var queries int
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:fail_slug", func(tx *gorm.DB) {
+			queries++
+			if queries == 2 {
+				_ = tx.AddError(errors.New("slug query failed"))
+			}
+		}))
+		_, err := repo.FindByIDOrSlugOrName(ctx, "missing")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "slug query failed")
+	})
+
+	t.Run("name lookup query error", func(t *testing.T) {
+		db := setupProfileTestDB(t)
+		repo := NewProfileRepository(db)
+		var queries int
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:fail_name", func(tx *gorm.DB) {
+			queries++
+			if queries == 3 {
+				_ = tx.AddError(errors.New("name query failed"))
+			}
+		}))
+		_, err := repo.FindByIDOrSlugOrName(ctx, "missing")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "name query failed")
+	})
+}

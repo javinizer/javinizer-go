@@ -3,6 +3,8 @@ package profile_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,6 +167,11 @@ overrides:
 	require.NoError(t, yaml.Unmarshal([]byte(out), &effectiveAnime))
 	assert.Equal(t, "<ID> [ANIME]", effectiveAnime.Output.Template.FolderFormat)
 
+	out, err = execProfileCmd(t, configPath, "", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "imported-anime")
+	assert.Contains(t, out, "output")
+
 	stdinYAML := `name: Stdin Profile
 overrides:
   metadata:
@@ -193,6 +200,10 @@ func TestProfileCommand_ValidationAndErrorPaths(t *testing.T) {
 
 	_, err := execProfileCmd(t, configPath, "", "import", filepath.Join(t.TempDir(), "missing.yaml"))
 	require.Error(t, err)
+
+	_, err = execProfileCmd(t, configPath, ":::[bad-yaml", "import", "-")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unmarshal profile YAML")
 
 	badPriorityYAML := "slug: bad-priority\nname: Bad Priority\noverrides:\n  scrapers:\n    priority: []\n"
 	_, err = execProfileCmd(t, configPath, badPriorityYAML, "import", "-")
@@ -279,6 +290,100 @@ func TestProfileCommand_ValidationAndErrorPaths(t *testing.T) {
 		_, err = execProfileCmd(t, badCfgPath, "", args...)
 		require.Error(t, err, "expected error for args %v", args)
 	}
+}
+
+type failingWriter struct {
+	failAt int
+	calls  int
+	err    error
+}
+
+func (f *failingWriter) Write(p []byte) (int, error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return 0, f.err
+	}
+	return len(p), nil
+}
+
+func execProfileCmdWithWriter(t *testing.T, configPath string, out io.Writer, args ...string) error {
+	t.Helper()
+	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+	root.PersistentFlags().String("config", configPath, "config file")
+	root.AddCommand(profilecmd.NewCommand())
+	root.SetOut(out)
+	root.SetErr(io.Discard)
+	root.SetArgs(append([]string{"profile"}, args...))
+	return root.ExecuteContext(context.Background())
+}
+
+func TestProfileCommand_DBAndOutputErrors(t *testing.T) {
+	t.Run("OpenProfileDB failure in profile command", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", "")
+		t.Setenv("JAVINIZER_CONFIG", "")
+		t.Setenv("JAVINIZER_HOME", t.TempDir())
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		badDBCfgPath, _ := testutil.CreateTestConfig(t, func(c *config.Config) {
+			c.Database.DSN = filepath.Join(blockingFile, "profiles.db")
+		})
+		_, err := execProfileCmd(t, badDBCfgPath, "", "list")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to create database directory")
+	})
+
+	t.Run("show effective error, output writer errors, delete trigger error, and list query error", func(t *testing.T) {
+		configPath, cfg := setupProfileCmdEnv(t, nil)
+		db, err := database.New(&database.Config{Type: "sqlite", DSN: cfg.Database.DSN, LogLevel: "silent"})
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+
+		boolTrue := true
+		provider := "deepl"
+		badApplyProf, err := profile.EncodeModel(&profile.Profile{
+			ID:      "bad-effective-id",
+			Slug:    "bad-effective",
+			Name:    "Bad Effective",
+			Version: 1,
+			Overrides: profile.ProfileOverrides{
+				Metadata: &profile.MetadataOverride{
+					Translation: &profile.TranslationOverride{
+						Enabled:  &boolTrue,
+						Provider: &provider,
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, database.NewProfileRepository(db).Create(context.Background(), badApplyProf))
+
+		validYAML := "slug: show-prof\nname: Show Prof\noverrides:\n  output:\n    folder_format: \"<ID>\"\n"
+		_, err = execProfileCmd(t, configPath, validYAML, "import", "-")
+		require.NoError(t, err)
+
+		_, err = execProfileCmd(t, configPath, "", "show", "bad-effective", "--effective")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid merged config")
+
+		writeErr := errors.New("write failed")
+		require.ErrorIs(t, execProfileCmdWithWriter(t, configPath, &failingWriter{failAt: 1, err: writeErr}, "list"), writeErr)
+		require.ErrorIs(t, execProfileCmdWithWriter(t, configPath, &failingWriter{failAt: 2, err: writeErr}, "list"), writeErr)
+
+		require.ErrorIs(t, execProfileCmdWithWriter(t, configPath, &failingWriter{failAt: 1, err: writeErr}, "show", "show-prof"), writeErr)
+		require.ErrorIs(t, execProfileCmdWithWriter(t, configPath, &failingWriter{failAt: 10, err: writeErr}, "show", "show-prof"), writeErr)
+		require.ErrorIs(t, execProfileCmdWithWriter(t, configPath, &failingWriter{failAt: 11, err: writeErr}, "show", "show-prof"), writeErr)
+
+		require.NoError(t, db.DB.Exec("CREATE TRIGGER block_profile_delete BEFORE DELETE ON profiles BEGIN SELECT RAISE(ABORT, 'delete blocked'); END").Error)
+		_, err = execProfileCmd(t, configPath, "", "delete", "show-prof")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to delete profile")
+
+		require.NoError(t, db.DB.Exec("DROP TABLE profiles").Error)
+		_, err = execProfileCmd(t, configPath, "", "list")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to list profiles")
+	})
 }
 
 func importTempYAML(t *testing.T) string {

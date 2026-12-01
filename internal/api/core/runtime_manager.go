@@ -262,6 +262,8 @@ type RuntimeSnapshot struct {
 	apiCfg                 APIConfig
 	gen                    uint64
 	profileID              string
+	profileName            string
+	profileDestDir         string
 	profileWorkflowFactory *workflow.WorkflowFactory
 	profileBatchJobFactory worker.BatchJobFactoryInterface
 	profilePosterManager   poster.PosterManagerInterface

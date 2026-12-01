@@ -32,7 +32,7 @@ CONTRACTS = {
                 "github.com/javinizer/javinizer-go/internal/catalogname/catalogname.go", 66),
     "autocomplete": (PACKAGE, ROOT, SOURCE, 113),
     "umask": ("github.com/javinizer/javinizer-go/cmd/javinizer", "TestInitConfig_UmaskValid",
-              "github.com/javinizer/javinizer-go/cmd/javinizer/root.go", 231),
+              "github.com/javinizer/javinizer-go/cmd/javinizer/root.go", 233),
 }
 
 

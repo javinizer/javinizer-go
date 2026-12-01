@@ -97,18 +97,14 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 			break
 		}
 	}
-	if needsProfileNames {
-		if deps.Repos.ProfileRepo == nil {
-			profileLookupFailed = false
+	if needsProfileNames && deps.Repos.ProfileRepo != nil {
+		profiles, listErr := deps.Repos.ProfileRepo.List(ctx)
+		if listErr != nil {
+			logging.Warnf("Failed to list profiles for job list enrichment: %v", listErr)
+			profileLookupFailed = true
 		} else {
-			profiles, listErr := deps.Repos.ProfileRepo.List(ctx)
-			if listErr != nil {
-				logging.Warnf("Failed to list profiles for job list enrichment: %v", listErr)
-				profileLookupFailed = true
-			} else {
-				for _, p := range profiles {
-					profileNames[p.ID] = p.Name
-				}
+			for _, p := range profiles {
+				profileNames[p.ID] = p.Name
 			}
 		}
 	}

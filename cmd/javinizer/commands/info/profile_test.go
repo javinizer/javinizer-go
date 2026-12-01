@@ -1,7 +1,9 @@
 package info_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -67,4 +69,36 @@ func TestInfoCommand_WithProfile(t *testing.T) {
 	rootMissing.SetArgs([]string{"info", "--profile", "does-not-exist"})
 	err = rootMissing.Execute()
 	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		rootEnv := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+		rootEnv.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		rootEnv.AddCommand(info.NewCommand())
+		var out bytes.Buffer
+		rootEnv.SetOut(&out)
+		rootEnv.SetArgs([]string{"info"})
+		require.NoError(t, rootEnv.Execute())
+		assert.Contains(t, out.String(), "Config file: "+configPath)
+	})
+
+	t.Run("profile output propagates writer failures", func(t *testing.T) {
+		writeErr := errors.New("profile line write failed")
+		for _, prefix := range []string{
+			"Profile: ",
+			"Profile source dir: ",
+			"Profile destination dir: ",
+		} {
+			t.Run(prefix, func(t *testing.T) {
+				w := &updateLineFailWriter{prefix: prefix, err: writeErr}
+				rootFail := &cobra.Command{Use: "root", SilenceUsage: true, SilenceErrors: true}
+				rootFail.PersistentFlags().String("config", configPath, "config file")
+				rootFail.SetOut(w)
+				rootFail.AddCommand(info.NewCommand())
+				rootFail.SetArgs([]string{"info", "--profile", "info-prof"})
+				err := rootFail.Execute()
+				require.ErrorIs(t, err, writeErr)
+			})
+		}
+	})
 }

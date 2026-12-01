@@ -126,6 +126,17 @@ func TestProfileCRUD_CloneAndEffectiveRedaction(t *testing.T) {
 	require.NotNil(t, cloned.Overrides.Output)
 	assert.Equal(t, "<ID> [Anime]", *cloned.Overrides.Output.FolderFormat)
 
+	cloneClearBody := `{
+		"name": "Anime Cleared Overrides",
+		"clone_from": "anime-4k-set",
+		"overrides": null
+	}`
+	cloneClearW := doProfileReq(router, http.MethodPost, "/api/v1/profiles", "application/json", cloneClearBody)
+	require.Equal(t, http.StatusCreated, cloneClearW.Code, cloneClearW.Body.String())
+	var cloneCleared ProfileResponse
+	require.NoError(t, json.Unmarshal(cloneClearW.Body.Bytes(), &cloneCleared))
+	assert.Empty(t, cloneCleared.OverriddenSections)
+
 	cloneMissingW := doProfileReq(router, http.MethodPost, "/api/v1/profiles", "application/json", `{"name":"X","clone_from":"nope"}`)
 	assert.Equal(t, http.StatusNotFound, cloneMissingW.Code)
 
@@ -163,7 +174,7 @@ func TestProfileCRUD_CloneAndEffectiveRedaction(t *testing.T) {
 	require.Equal(t, http.StatusOK, listW.Code)
 	var listed ListProfilesResponse
 	require.NoError(t, json.Unmarshal(listW.Body.Bytes(), &listed))
-	assert.Equal(t, 2, listed.Total)
+	assert.Equal(t, 3, listed.Total)
 }
 
 func TestProfileValidationErrors(t *testing.T) {
@@ -174,6 +185,7 @@ func TestProfileValidationErrors(t *testing.T) {
 		body string
 	}{
 		{"invalid json", `{`},
+		{"invalid field type", `{"name":123}`},
 		{"missing name", `{"slug":"valid-slug"}`},
 		{"reserved default slug", `{"name":"Default","slug":"default"}`},
 		{"invalid slug format", `{"name":"Valid","slug":"Invalid Slug!"}`},
@@ -219,7 +231,7 @@ func TestProfileDelete_RunningJobConflictAndCleanup(t *testing.T) {
 }
 
 func TestProfileExportAndImportYAML(t *testing.T) {
-	router, _, _ := setupProfileTestRouter(t, nil)
+	router, deps, _ := setupProfileTestRouter(t, nil)
 
 	createW := doProfileReq(router, http.MethodPost, "/api/v1/profiles", "application/json", `{
 		"name": "Exportable",
@@ -274,10 +286,26 @@ func TestProfileExportAndImportYAML(t *testing.T) {
 
 	exportMissingW := doProfileReq(router, http.MethodGet, "/api/v1/profiles/missing/export", "", "")
 	assert.Equal(t, http.StatusNotFound, exportMissingW.Code)
+
+	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{
+		ID:   "no-slug-export",
+		Slug: "",
+		Name: "No Slug Export",
+	}))
+	exportNoSlugW := doProfileReq(router, http.MethodGet, "/api/v1/profiles/no-slug-export/export", "", "")
+	require.Equal(t, http.StatusOK, exportNoSlugW.Code)
+	assert.Equal(t, `attachment; filename="profile.yaml"`, exportNoSlugW.Header().Get("Content-Disposition"))
+
+	badTypeNoCTW := doProfileReq(router, http.MethodPost, "/api/v1/profiles/import", "", `{"yaml":123}`)
+	assert.Equal(t, http.StatusBadRequest, badTypeNoCTW.Code)
+
+	oversizeW := doProfileReq(router, http.MethodPost, "/api/v1/profiles/import", "application/x-yaml", strings.Repeat("a", maxProfileBodyBytes+1))
+	assert.Equal(t, http.StatusBadRequest, oversizeW.Code)
 }
 
 func TestProfileHandlers_MissingRepoReturns500(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	assert.Nil(t, profileRepoFromRuntime(nil))
 	rt := core.NewAPIRuntime(&core.APIDeps{})
 	router := gin.New()
 	v1 := router.Group("/api/v1")
@@ -469,10 +497,10 @@ func TestProfileHandlers_UpdateDeleteImportAndRepoFaultPaths(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, doProfileReq(router, http.MethodDelete, "/api/v1/profiles/"+keep.ID, "", "").Code)
 	faultRepo.deleteFn = nil
 
-	_ = rt.Deps().CoreDeps.Close()
 	rtNoCfg := core.NewAPIRuntime(&core.APIDeps{Repos: deps.Repos})
 	noCfgRouter := gin.New()
 	v1NoCfg := noCfgRouter.Group("/api/v1")
 	RegisterRoutes(v1NoCfg, v1NoCfg, rtNoCfg)
 	assert.Equal(t, http.StatusInternalServerError, doProfileReq(noCfgRouter, http.MethodGet, "/api/v1/profiles/"+keep.ID+"?effective=true", "", "").Code)
+	_ = rt.Deps().CoreDeps.Close()
 }

@@ -128,6 +128,19 @@ func TestSortCommand_ProfileDefaultsAndCLIFlagPrecedence(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(cliDest, "GOOD-402 [PROF]", "GOOD-402.prof.nfo"))
 		assert.NoDirExists(t, filepath.Join(cliDest, "GOOD-402 [PROF]", "extrafanart"))
 	})
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+		root.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		root.AddCommand(sort.NewCommand())
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"sort", "--profile", "vr", "--dry-run"})
+		require.NoError(t, root.ExecuteContext(context.Background()))
+		assert.Contains(t, out.String(), "Profile: VR Profile (vr)")
+	})
 }
 
 func TestSortCommand_SplitScrapeAndOrganizeProfile(t *testing.T) {

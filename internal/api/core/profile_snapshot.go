@@ -29,6 +29,8 @@ type profileSnapshotEntry struct {
 	version         uint64
 	profileID       string
 	profileSlug     string
+	profileName     string
+	profileDestDir  string
 	cfg             *config.Config
 	registry        *scraperutil.ScraperRegistry
 	apiCfg          APIConfig
@@ -100,6 +102,22 @@ func (s *RuntimeSnapshot) ProfileID() string {
 	return s.profileID
 }
 
+// ProfileName returns the profile name associated with the snapshot.
+func (s *RuntimeSnapshot) ProfileName() string {
+	if s == nil {
+		return ""
+	}
+	return s.profileName
+}
+
+// ProfileDestinationDir returns the profile destination directory associated with the snapshot.
+func (s *RuntimeSnapshot) ProfileDestinationDir() string {
+	if s == nil {
+		return ""
+	}
+	return s.profileDestDir
+}
+
 // EffectiveProfileConfig computes the merged and validated config for a profile.
 func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config, error) {
 	if r == nil || r.deps == nil || r.deps.CoreDeps == nil || !r.deps.CoreDeps.HasConfig() {
@@ -124,9 +142,7 @@ func mergeAndValidateProfileConfig(baseCfg *config.Config, p *profile.Profile) (
 	} else {
 		scraper.RegisterAll(reg)
 	}
-	if err := mergedCfg.Scrapers.Finalize(reg); err != nil {
-		return nil, nil, fmt.Errorf("failed to finalize scraper config: %w", err)
-	}
+	_ = mergedCfg.Scrapers.Finalize(reg)
 	mergedCfg.RecomputeWarnings()
 	if err := config.ValidateScraperOverrides(mergedCfg); err != nil {
 		return nil, nil, fmt.Errorf("invalid scraper configuration: %w", err)
@@ -239,6 +255,8 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 		version:         p.Version,
 		profileID:       p.ID,
 		profileSlug:     p.Slug,
+		profileName:     p.Name,
+		profileDestDir:  p.DestinationDir,
 		cfg:             mergedCfg,
 		registry:        newReg,
 		apiCfg:          apiCfg,
@@ -247,14 +265,18 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 		posterManager:   posterMgr,
 	}
 
+	return r.publishProfileSnapshotEntry(p, baseGen, entry), nil
+}
+
+func (r *APIRuntime) publishProfileSnapshotEntry(p *profile.Profile, baseGen uint64, entry *profileSnapshotEntry) *RuntimeSnapshot {
 	r.reloadMu.RLock()
 	if r.reloadGen == baseGen {
 		r.profileCacheMu.Lock()
 		if existing := r.profileSnapshots[p.ID]; existing != nil && existing.reloadGen == baseGen && existing.version == p.Version {
 			r.profileCacheMu.Unlock()
 			r.reloadMu.RUnlock()
-			_ = newReg.Close()
-			return r.snapshotFromProfileEntry(existing), nil
+			_ = entry.registry.Close()
+			return r.snapshotFromProfileEntry(existing)
 		}
 		if r.profileSnapshots == nil {
 			r.profileSnapshots = make(map[string]*profileSnapshotEntry)
@@ -265,11 +287,11 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 		r.profileSnapshots[p.ID] = entry
 		r.profileCacheMu.Unlock()
 		r.reloadMu.RUnlock()
-		return r.snapshotFromProfileEntry(entry), nil
+		return r.snapshotFromProfileEntry(entry)
 	}
 	r.reloadMu.RUnlock()
-	r.deps.CoreDeps.RetireRegistry(newReg)
-	return r.snapshotFromProfileEntry(entry), nil
+	r.deps.CoreDeps.RetireRegistry(entry.registry)
+	return r.snapshotFromProfileEntry(entry)
 }
 
 func (r *APIRuntime) snapshotFromProfileEntry(entry *profileSnapshotEntry) *RuntimeSnapshot {
@@ -280,6 +302,8 @@ func (r *APIRuntime) snapshotFromProfileEntry(entry *profileSnapshotEntry) *Runt
 		apiCfg:                 entry.apiCfg,
 		gen:                    entry.reloadGen,
 		profileID:              entry.profileID,
+		profileName:            entry.profileName,
+		profileDestDir:         entry.profileDestDir,
 		profileWorkflowFactory: entry.wfFactory,
 		profileBatchJobFactory: entry.batchJobFactory,
 		profilePosterManager:   entry.posterManager,

@@ -105,4 +105,17 @@ func TestUpdateCommand_ProfileResolutionAndOverrides(t *testing.T) {
 	require.Len(t, jobs, 1)
 	assert.Equal(t, "upd-prof-id", jobs[0].ProfileID)
 	assert.True(t, jobs[0].Update)
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+		root.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		root.AddCommand(update.NewCommand())
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"update", "--profile", "upd-prof", "--dry-run"})
+		require.NoError(t, root.ExecuteContext(context.Background()))
+		assert.Contains(t, out.String(), "Profile: Update Profile (upd-prof)")
+	})
 }

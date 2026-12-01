@@ -130,7 +130,32 @@ func TestScrapeCommand_ProfileTextAndJSONMode(t *testing.T) {
 	require.NoError(t, batchRes[0].Err)
 	require.NotNil(t, batchRes[0].Movie)
 	assert.Equal(t, "[PROF] Original Title", batchRes[0].Movie.DisplayTitle)
+
+	cmdInjectedMissing := scrape.NewCommand()
+	require.NoError(t, cmdInjectedMissing.Flags().Set("profile", "does-not-exist"))
+	_, _, err = scrape.Run(context.Background(), cmdInjectedMissing, []string{"GOOD-903"}, configPath, injectedDeps)
+	require.ErrorIs(t, err, commandutil.ErrProfileNotFound)
+
+	cmdInjectedBadCfg := scrape.NewCommand()
+	require.NoError(t, cmdInjectedBadCfg.Flags().Set("profile", "mapped-scrape"))
+	_, _, err = scrape.Run(context.Background(), cmdInjectedBadCfg, []string{"GOOD-903"}, testutil.UnreachableConfigPath(t), injectedDeps)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to load config")
 	_ = injectedDeps.ScraperRegistry.Close()
+
+	t.Run("JAVINIZER_CONFIG env fallback", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", configPath)
+		rootEnv := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
+		rootEnv.PersistentFlags().String("config", "configs/config.yaml", "config file")
+		rootEnv.AddCommand(scrape.NewCommand())
+		var envOut bytes.Buffer
+		rootEnv.SetOut(&envOut)
+		rootEnv.SetErr(&bytes.Buffer{})
+		rootEnv.SetArgs([]string{"scrape", "GOOD-904"})
+		require.NoError(t, rootEnv.ExecuteContext(context.Background()))
+		assert.Contains(t, envOut.String(), "GOOD-904")
+		assert.Contains(t, envOut.String(), "Original Title")
+	})
 
 	root := &cobra.Command{Use: "javinizer", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().String("config", configPath, "config file")

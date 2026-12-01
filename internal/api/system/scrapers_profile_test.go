@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/profile"
 )
 
@@ -71,4 +72,14 @@ func TestGetAvailableScrapers_ProfileOverrideAndNotFound(t *testing.T) {
 	wMissing := httptest.NewRecorder()
 	router.ServeHTTP(wMissing, httptest.NewRequest(http.MethodGet, "/scrapers?profile_id=does-not-exist", nil))
 	assert.Equal(t, http.StatusNotFound, wMissing.Code)
+
+	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{
+		ID:        "prof-scrapers-corrupt",
+		Slug:      "scrapers-corrupt",
+		Name:      "Scrapers Corrupt",
+		Overrides: "{bad",
+	}))
+	wCorrupt := httptest.NewRecorder()
+	router.ServeHTTP(wCorrupt, httptest.NewRequest(http.MethodGet, "/scrapers?profile_id=scrapers-corrupt", nil))
+	assert.Equal(t, http.StatusBadRequest, wCorrupt.Code)
 }

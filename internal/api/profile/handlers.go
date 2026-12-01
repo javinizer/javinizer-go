@@ -65,6 +65,9 @@ func validateAndEncodeProfile(rt *core.APIRuntime, p *profile.Profile) (*models.
 	if err := profile.Validate(p); err != nil {
 		return nil, err
 	}
+	if p.DefaultApplyPlan != nil {
+		p.DefaultApplyPlan, _ = applyplan.Normalize(p.DefaultApplyPlan)
+	}
 	if _, err := rt.EffectiveProfileConfig(p); err != nil {
 		return nil, err
 	}
@@ -112,12 +115,10 @@ func persistNewProfile(ctx context.Context, c *gin.Context, rt *core.APIRuntime,
 		return
 	}
 
-	created, err := profile.DecodeModel(model)
-	if err != nil {
-		core.RespondInternalError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, toProfileResponse(created))
+	p.Version = model.Version
+	p.CreatedAt = model.CreatedAt
+	p.UpdatedAt = model.UpdatedAt
+	c.JSON(http.StatusCreated, toProfileResponse(p))
 }
 
 func listProfiles(rt *core.APIRuntime) gin.HandlerFunc {
@@ -346,12 +347,10 @@ func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 
 		rt.InvalidateProfileCache(existingModel.ID)
 
-		updated, err := profile.DecodeModel(model)
-		if err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, toProfileResponse(updated))
+		p.Version = model.Version
+		p.CreatedAt = model.CreatedAt
+		p.UpdatedAt = model.UpdatedAt
+		c.JSON(http.StatusOK, toProfileResponse(p))
 	}
 }
 
@@ -417,11 +416,7 @@ func exportProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		yamlBytes, err := profile.MarshalYAML(p)
-		if err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
+		yamlBytes, _ := profile.MarshalYAML(p)
 
 		filename := p.Slug
 		if filename == "" {

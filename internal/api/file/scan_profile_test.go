@@ -17,6 +17,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/profile"
 )
 
@@ -85,4 +86,18 @@ func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
 	reqMissing.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(wMissing, reqMissing)
 	assert.Equal(t, http.StatusNotFound, wMissing.Code)
+
+	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{
+		ID:        "prof-scan-corrupt",
+		Slug:      "scan-corrupt",
+		Name:      "Scan Corrupt",
+		Overrides: "{bad",
+	}))
+	corruptBody, err := json.Marshal(contracts.ScanRequest{Path: scanDir, ProfileID: "scan-corrupt"})
+	require.NoError(t, err)
+	wCorrupt := httptest.NewRecorder()
+	reqCorrupt := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(corruptBody))
+	reqCorrupt.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wCorrupt, reqCorrupt)
+	assert.Equal(t, http.StatusBadRequest, wCorrupt.Code)
 }
