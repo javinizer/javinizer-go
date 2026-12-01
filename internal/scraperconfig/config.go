@@ -425,6 +425,11 @@ type ScraperSettings struct {
 	ScrapeBonusScreens     bool              `yaml:"scrape_bonus_screens,omitempty" json:"scrape_bonus_screens,omitempty"`
 	APIKey                 string            `yaml:"api_key,omitempty" json:"api_key,omitempty"`
 	RespectRetryAfter      *bool             `yaml:"respect_retry_after,omitempty" json:"respect_retry_after,omitempty"`
+	// FallbackOnly queries this scraper only when no other scraper returned a result.
+	FallbackOnly bool `yaml:"fallback_only,omitempty" json:"fallback_only,omitempty"`
+	// ActressThumbFromDB (DMM) reuses a thumbnail already stored for the actress
+	// in the local database before probing DMM for one.
+	ActressThumbFromDB bool `yaml:"actress_thumb_from_db,omitempty" json:"actress_thumb_from_db,omitempty"`
 
 	// Optional JavLibrary-only, user-supplied performer name splits.
 	ActressNameOverrides ActressNameOverrides `yaml:"actress_name_overrides,omitempty" json:"actress_name_overrides,omitempty"`
@@ -497,6 +502,12 @@ func (s ScraperSettings) marshalSettingsMap() map[string]any {
 	if s.RespectRetryAfter != nil {
 		result["respect_retry_after"] = *s.RespectRetryAfter
 	}
+	if s.FallbackOnly {
+		result["fallback_only"] = s.FallbackOnly
+	}
+	if s.ActressThumbFromDB {
+		result["actress_thumb_from_db"] = s.ActressThumbFromDB
+	}
 
 	return result
 }
@@ -549,7 +560,8 @@ func (s *ScraperSettings) Clone() ScraperSettings {
 // Proxy and DownloadProxy are excluded because they are complex
 // structs where "nil means inherit global" is the desired behavior.
 // ActressNameOverrides, Cookies, ExtraPlaceholderHashes, and boolean fields
-// with zero-value semantics (UseFlareSolverr, UseBrowser, ScrapeBonusScreens) are
+// with zero-value semantics (UseFlareSolverr, UseBrowser, ScrapeBonusScreens,
+// FallbackOnly, ActressThumbFromDB) are
 // also excluded because their zero values are meaningful.
 func (s *ScraperSettings) MergeDefaultsFrom(defaults ScraperSettings) {
 	if defaults.Language != "" && s.Language == "" {

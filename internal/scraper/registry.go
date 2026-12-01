@@ -33,7 +33,7 @@ type ScraperRegistryConfig struct {
 // PopulateScraperRegistry populates a scraperutil.ScraperRegistry with scraper instances
 // by building ScraperDeps from ScraperRegistryConfig and calling constructors from
 // registration metadata.
-func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) *scraperutil.ScraperRegistry {
+func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) *scraperutil.ScraperRegistry {
 	depsMap := make(map[string]scraperutil.ScraperDeps, len(cfg.Overrides))
 	for name, settings := range cfg.Overrides {
 		deps := scraperutil.ScraperDeps{
@@ -50,6 +50,9 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 		if r18DevDump != nil {
 			deps.R18DevDump = r18DevDump
 		}
+		if actressLookup != nil {
+			deps.ActressLookup = actressLookup
+		}
 		depsMap[name] = deps
 	}
 
@@ -60,6 +63,6 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 // NewDefaultScraperRegistryFrom initializes scrapers in an existing registry from
 // the provided config. Used for hot-reload scenarios where the registry metadata
 // (registration entries) is already populated.
-func NewDefaultScraperRegistryFrom(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) (*scraperutil.ScraperRegistry, error) {
-	return PopulateScraperRegistry(reg, cfg, contentIDRepo, r18DevDump), nil
+func NewDefaultScraperRegistryFrom(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) (*scraperutil.ScraperRegistry, error) {
+	return PopulateScraperRegistry(reg, cfg, contentIDRepo, r18DevDump, actressLookup), nil
 }

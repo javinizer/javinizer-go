@@ -53,6 +53,8 @@ type ScraperDeps struct {
 	FlareSolverr  models.FlareSolverrConfig
 	ContentIDRepo models.ContentIDMappingRepositoryInterface
 	R18DevDump    models.R18DevDumpLookup
+	// ActressLookup reads stored actresses; nil when no database is open.
+	ActressLookup models.ActressDMMIDLookup
 
 	TimeoutSeconds int
 	ScrapeActress  bool

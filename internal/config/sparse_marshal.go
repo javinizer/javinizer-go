@@ -381,6 +381,8 @@ func buildScraperSettingsSchemaWith(marshal yamlMarshalFunc, parse yamlParseFunc
 		ScrapeBonusScreens:     true,
 		APIKey:                 "xx",
 		RespectRetryAfter:      boolPtr(true),
+		FallbackOnly:           true,
+		ActressThumbFromDB:     true,
 	}
 	data, err := marshal(&s)
 	if err != nil {

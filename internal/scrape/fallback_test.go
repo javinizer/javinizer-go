@@ -1,0 +1,97 @@
+package scrape
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+)
+
+type fallbackTestScraper struct {
+	mockScraper
+	fallbackOnly bool
+	calls        atomic.Int32
+}
+
+func (f *fallbackTestScraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
+	f.calls.Add(1)
+	return f.result, f.err
+}
+
+func (f *fallbackTestScraper) Config() *models.ScraperSettings {
+	return &models.ScraperSettings{Enabled: true, FallbackOnly: f.fallbackOnly}
+}
+
+func hit(name string) *fallbackTestScraper {
+	return &fallbackTestScraper{mockScraper: mockScraper{name: name, enabled: true, result: &models.ScraperResult{Source: name, ID: "TEST-001"}}}
+}
+
+func miss(name string) *fallbackTestScraper {
+	return &fallbackTestScraper{mockScraper: mockScraper{name: name, enabled: true, err: models.NewScraperNotFoundError(name, "not found")}}
+}
+
+func asFallback(f *fallbackTestScraper) *fallbackTestScraper {
+	f.fallbackOnly = true
+	return f
+}
+
+func TestQueryWithFallback(t *testing.T) {
+	tests := []struct {
+		name           string
+		scrapers       []*fallbackTestScraper
+		wantSources    []string
+		wantFailures   int
+		wantFallbackOn bool // whether the fallback scraper was queried
+	}{
+		{name: "primary hit skips the fallback", scrapers: []*fallbackTestScraper{hit("a"), asFallback(hit("fb"))}, wantSources: []string{"a"}},
+		{name: "primary miss queries the fallback", scrapers: []*fallbackTestScraper{miss("a"), asFallback(hit("fb"))}, wantSources: []string{"fb"}, wantFailures: 1, wantFallbackOn: true},
+		{name: "both miss reports both failures", scrapers: []*fallbackTestScraper{miss("a"), asFallback(miss("fb"))}, wantFailures: 2, wantFallbackOn: true},
+		{name: "only fallback scrapers are queried directly", scrapers: []*fallbackTestScraper{asFallback(hit("fb"))}, wantSources: []string{"fb"}, wantFallbackOn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scrapers := make([]models.Scraper, len(tt.scrapers))
+			for i, sc := range tt.scrapers {
+				scrapers[i] = sc
+			}
+
+			results, failures := (&Scraper{}).queryWithFallback(context.Background(), "TEST-001", "test-001", "", scrapers, time.Now())
+
+			var sources []string
+			for _, r := range results {
+				sources = append(sources, r.Source)
+			}
+			assert.Equal(t, tt.wantSources, sources)
+			assert.Len(t, failures, tt.wantFailures)
+			fb := tt.scrapers[len(tt.scrapers)-1]
+			assert.Equal(t, tt.wantFallbackOn, fb.calls.Load() > 0)
+		})
+	}
+}
+
+func TestQueryWithFallback_CancelledSkipsFallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fb := asFallback(hit("fb"))
+
+	results, _ := (&Scraper{}).queryWithFallback(ctx, "TEST-001", "test-001", "", []models.Scraper{miss("a"), fb}, time.Now())
+
+	assert.Empty(t, results)
+	assert.Zero(t, fb.calls.Load())
+}
+
+func TestQueryWithFallback_NilConfigIsPrimary(t *testing.T) {
+	// mockScraper reports a nil Config when it has no result.
+	primary := &mockScraper{name: "nil-config", enabled: true, err: errors.New("boom")}
+	fb := asFallback(hit("fb"))
+
+	results, failures := (&Scraper{}).queryWithFallback(context.Background(), "TEST-001", "test-001", "", []models.Scraper{primary, fb}, time.Now())
+
+	assert.Len(t, results, 1)
+	assert.Len(t, failures, 1)
+	assert.Equal(t, 1, primary.callCount)
+}

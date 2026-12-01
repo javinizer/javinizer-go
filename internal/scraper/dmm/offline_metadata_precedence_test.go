@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -81,9 +82,12 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 	var portrait bytes.Buffer
 	require.NoError(t, png.Encode(&portrait, image.NewRGBA(image.Rect(0, 0, 600, 800))))
 	s := newTestDMMScraper(t)
+	var mu sync.Mutex
 	var requests []string
 	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
 		requests = append(requests, r.Method+" "+r.URL.String())
+		mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.String() == sourceURL:
 			return dmmFixtureResponse(r, http.StatusOK, body), nil
@@ -109,7 +113,7 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 	require.False(t, result.ShouldCropPoster, "a usable portrait must not be cropped from the landscape cover")
 	require.Equal(t, []string{screenshot1, screenshot2}, result.ScreenshotURL)
 	require.Equal(t, "https://media.invalid/structured.mp4", result.TrailerURL)
-	require.Equal(t, []string{"GET " + sourceURL, "GET " + posterURL, "HEAD " + screenshot1, "HEAD " + screenshot2}, requests, "HTML media alternatives must not be probed when structured metadata wins")
+	require.ElementsMatch(t, []string{"GET " + sourceURL, "GET " + posterURL, "HEAD " + screenshot1, "HEAD " + screenshot2}, requests, "HTML media alternatives must not be probed when structured metadata wins")
 }
 
 func TestOfflineMetadataLegacySeriesPreservesLinkText(t *testing.T) {

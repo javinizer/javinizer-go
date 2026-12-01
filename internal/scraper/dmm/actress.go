@@ -3,15 +3,14 @@ package dmm
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -331,8 +330,52 @@ func upsertActressInfo(actresses *[]models.ActressInfo, indexByID map[int]int, a
 	return true
 }
 
+// tryActressThumbURLs finds an actress thumbnail when the page has none. With
+// a DMM actress ID the result is cached for the scraper's lifetime, so an
+// actress appearing in many titles is looked up once; with
+// actress_thumb_from_db a thumbnail already stored for the actress is reused.
 func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName string, dmmID int) string {
+	if dmmID > 0 {
+		if cached, ok := s.actressThumbs.Load(dmmID); ok {
+			return cached.(string)
+		}
+		if stored := s.storedActressThumb(ctx, dmmID); stored != "" {
+			s.actressThumbs.Store(dmmID, stored)
+			return stored
+		}
+	}
+
+	thumbURL, definitive := s.probeActressThumb(ctx, firstName, lastName, dmmID)
+	// A miss is cached only when every lookup got an answer, so a transient
+	// failure does not hide the thumbnail for the rest of the run.
+	if dmmID > 0 && (thumbURL != "" || definitive) {
+		s.actressThumbs.Store(dmmID, thumbURL)
+	}
+	return thumbURL
+}
+
+// storedActressThumb returns the thumbnail stored for the actress in the local
+// database, or "" when the lookup is disabled, fails or has none.
+func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) string {
+	if s.actressLookup == nil {
+		return ""
+	}
+	actress, err := s.actressLookup.FindByDMMID(ctx, dmmID)
+	if err != nil || actress == nil {
+		return ""
+	}
+	if actress.ThumbURL != "" {
+		logging.Debugf("DMM: Using stored thumbnail for actress %d: %s", dmmID, actress.ThumbURL)
+	}
+	return actress.ThumbURL
+}
+
+// probeActressThumb guesses thumbnail URLs from the actress's names and probes
+// them concurrently, returning the first candidate (in guess order) that
+// exists. definitive is false when some lookup failed without an answer.
+func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName string, dmmID int) (thumbURL string, definitive bool) {
 	candidates := make([]string, 0)
+	definitive = true
 
 	if firstName != "" && lastName != "" {
 		firstLower := strings.ToLower(firstName)
@@ -345,7 +388,8 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 	}
 
 	if dmmID > 0 {
-		romajiVariants := s.extractRomajiVariantsFromActressPageCtx(ctx, dmmID)
+		romajiVariants, ok := s.extractRomajiVariantsFromActressPageCtx(ctx, dmmID)
+		definitive = ok
 		for _, romaji := range romajiVariants {
 			candidates = append(candidates,
 				fmt.Sprintf("https://pics.dmm.co.jp/mono/actjpgs/%s.jpg", romaji),
@@ -353,53 +397,60 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 		}
 	}
 
-	testClient := s.thumbnailClient
-	if testClient == nil {
-		var err error
-		testClient, err = httpclient.NewRestyClient(s.proxyProfile, 5*time.Second, 0)
-		if err != nil {
-			// Warn (not Debug): falling back to an explicit no-proxy client can
-			// expose the caller's direct IP when the configured proxy is unreachable,
-			// so this must be visible at the default log level, not debug-only.
-			logging.Warnf("DMM: Failed to create thumbnail probe client with scraper proxy: %v, using explicit no-proxy fallback", err)
-			testClient = httpclient.NewRestyClientNoProxy(5*time.Second, 0)
-		}
+	client := s.imageClient(s.thumbnailClient)
+	found := make([]bool, len(candidates))
+	answered := make([]bool, len(candidates))
+	var wg sync.WaitGroup
+	for i, url := range candidates {
+		wg.Go(func() {
+			resp, err := client.R().
+				SetContext(ctx).
+				SetDoNotParseResponse(true).
+				Head(url)
+			if err != nil {
+				return
+			}
+			_ = resp.RawBody().Close()
+			found[i] = resp.StatusCode() == http.StatusOK
+			answered[i] = resp.StatusCode() < http.StatusInternalServerError
+		})
 	}
-	testClient.SetRedirectPolicy(resty.NoRedirectPolicy())
+	wg.Wait()
 
-	for _, url := range candidates {
-		resp, err := testClient.R().
-			SetContext(ctx).
-			SetDoNotParseResponse(true).
-			Head(url)
-
-		if err == nil && resp.StatusCode() == 200 {
+	for i, url := range candidates {
+		if found[i] {
 			logging.Debugf("DMM: Found actress thumbnail via fallback: %s", url)
-			return url
+			return url, true
+		}
+		if !answered[i] {
+			definitive = false
 		}
 	}
 
 	logging.Debugf("DMM: No actress thumbnail found (tried %d candidates)", len(candidates))
-	return ""
+	return "", definitive
 }
 
-func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, dmmID int) []string {
+// extractRomajiVariantsFromActressPageCtx reads the actress's hiragana reading
+// from her DMM page and returns romaji spellings of it for thumbnail guesses.
+// ok is false when the page could not be fetched or parsed.
+func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, dmmID int) (variants []string, ok bool) {
 	url := fmt.Sprintf("https://www.dmm.co.jp/mono/dvd/-/list/=/article=actress/id=%d/", dmmID)
 
 	if err := s.rateLimiter.Wait(ctx); err != nil {
 		logging.Debugf("DMM: Rate limit wait failed for actress page: %v", err)
-		return nil
+		return nil, false
 	}
 
 	resp, err := s.client.R().SetContext(ctx).Get(url)
 	if err != nil || resp.StatusCode() != 200 {
 		logging.Debugf("DMM: Failed to fetch actress page for ID %d", dmmID)
-		return nil
+		return nil, false
 	}
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	title := doc.Find("title").Text()
@@ -409,7 +460,7 @@ func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, d
 
 	if len(matches) < 2 {
 		logging.Debugf("DMM: No hiragana reading found in actress page title")
-		return nil
+		return nil, true
 	}
 
 	hiragana := matches[1]
@@ -418,7 +469,7 @@ func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, d
 	romaji := hiraganaToRomaji(hiragana)
 	logging.Debugf("DMM: Converted to romaji: %s", romaji)
 
-	variants := make([]string, 0)
+	variants = make([]string, 0)
 
 	if len(romaji) >= 4 {
 		splitPoints := []int{8, 7, 6, 5, 4, 3, 9, 10, 2}
@@ -435,5 +486,5 @@ func (s *scraper) extractRomajiVariantsFromActressPageCtx(ctx context.Context, d
 	variants = append(variants, romaji)
 
 	logging.Debugf("DMM: Generated %d romaji variants from hiragana", len(variants))
-	return variants
+	return variants, true
 }

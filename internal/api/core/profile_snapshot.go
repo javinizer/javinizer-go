@@ -229,6 +229,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 		scraper.ScraperRegistryConfigFromApp(mergedCfg, reg.Names(), reg.GetAllDefaults()),
 		r.deps.Repos.ContentIDMappingRepo,
 		dumpLookup,
+		r.deps.Repos.ActressRepo,
 	)
 	apiCfg := ConfigFromAppConfig(mergedCfg)
 	var wfFactory *workflow.WorkflowFactory

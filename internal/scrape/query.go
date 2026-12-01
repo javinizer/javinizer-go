@@ -92,6 +92,27 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 // without significantly increasing CPU or memory pressure.
 var maxQueryConcurrency = runtime.NumCPU()
 
+// queryWithFallback queries the scrapers without fallback_only first and the
+// fallback_only ones only when the first round returned no result, so a
+// fallback source costs nothing for titles the others already find.
+func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
+	var primary, fallback []models.Scraper
+	for _, sc := range scrapers {
+		if cfg := sc.Config(); cfg != nil && cfg.FallbackOnly {
+			fallback = append(fallback, sc)
+		} else {
+			primary = append(primary, sc)
+		}
+	}
+
+	results, failures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, primary, startTime)
+	if len(results) > 0 || len(fallback) == 0 || ctx.Err() != nil {
+		return results, failures
+	}
+	fallbackResults, fallbackFailures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, fallback, startTime)
+	return fallbackResults, append(failures, fallbackFailures...)
+}
+
 func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
 	if ctx == nil {
 		ctx = context.Background()

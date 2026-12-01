@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -58,7 +59,39 @@ type scraper struct {
 	fs            afero.Fs
 	// Optional per-instance I/O dependencies; nil preserves the production defaults.
 	browserFetch    func(context.Context, string) (string, error)
-	thumbnailClient *resty.Client
+	thumbnailClient *resty.Client // actress thumbnail probes (no redirects); nil uses client
+	mediaClient     *resty.Client // screenshot placeholder checks; nil uses client
+
+	// actressLookup, when set, supplies stored actress thumbnails
+	// (actress_thumb_from_db).
+	actressLookup models.ActressDMMIDLookup
+	// actressThumbs caches thumbnail lookups by DMM actress ID for the
+	// scraper's lifetime, including "" for actresses known to have none.
+	actressThumbs sync.Map
+}
+
+// actressThumbProbeTimeout bounds each actress thumbnail probe.
+const actressThumbProbeTimeout = 5 * time.Second
+
+// newMediaClient builds a client for DMM image hosts, routed like downloads:
+// the scraper's download_proxy when set, otherwise its proxy.
+func newMediaClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig) *resty.Client {
+	mediaSettings := settings.Clone()
+	if settings.DownloadProxy != nil {
+		mediaSettings.Proxy = settings.DownloadProxy
+	}
+	return httpclient.InitScraperClient(&mediaSettings, globalProxy, models.FlareSolverrConfig{},
+		httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+	).Client
+}
+
+// imageClient returns c, or the page client when c is unset (scrapers built
+// without newScraper).
+func (s *scraper) imageClient(c *resty.Client) *resty.Client {
+	if c != nil {
+		return c
+	}
+	return s.client
 }
 
 func resolveTimeout(scraperTimeout, globalTimeout int) int {
@@ -78,6 +111,7 @@ type dmmOptions struct {
 	ScrapeActress  bool
 	Browser        models.BrowserConfig
 	ContentIDRepo  models.ContentIDMappingRepositoryInterface
+	ActressLookup  models.ActressDMMIDLookup
 }
 
 // newScraper creates a new DMM scraper.
@@ -95,7 +129,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	client := result.Client
 	proxyProfile := result.ProxyProfile
 
-	return &scraper{
+	s := &scraper{
 		client:        client,
 		enabled:       settings.Enabled,
 		scrapeActress: settings.ShouldScrapeActress(opts.ScrapeActress),
@@ -109,7 +143,20 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		settings:      *settings,
 		envLookup:     os.Getenv,
 		fs:            afero.NewOsFs(),
+		// Media probes fetch the files the downloader fetches next, so they
+		// follow its routing and can go direct while pages use the proxy.
+		// A missing thumbnail redirects to a placeholder: keep the 302 as the
+		// answer, and do not retry a guess.
+		thumbnailClient: newMediaClient(settings, globalProxy).
+			SetTimeout(actressThumbProbeTimeout).
+			SetRetryCount(0).
+			SetRedirectPolicy(httpclient.KeepRedirectResponse),
+		mediaClient: newMediaClient(settings, globalProxy),
 	}
+	if settings.ActressThumbFromDB {
+		s.actressLookup = opts.ActressLookup
+	}
+	return s
 }
 
 func (s *scraper) Name() string {
