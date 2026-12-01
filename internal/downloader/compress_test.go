@@ -84,7 +84,8 @@ func TestDownloadCover_CompressesToConfiguredSize(t *testing.T) {
 // exclusive create itself, or the claimed file's Write or Close.
 type faultyFs struct {
 	afero.Fs
-	fail string // "claim", "write" or "close"
+	fail string // "claim", "write", "close" or "swap"
+	swap string // with fail=="swap": path replaced by a foreign file at claim time
 }
 
 func (f *faultyFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
@@ -93,6 +94,15 @@ func (f *faultyFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File
 	}
 	if f.fail == "claim" {
 		return nil, errors.New("read-only filesystem")
+	}
+	if f.fail == "swap" {
+		// Another writer replaces the old stage after it was read.
+		if err := f.Fs.Remove(f.swap); err != nil {
+			return nil, err
+		}
+		if err := afero.WriteFile(f.Fs, f.swap, []byte("foreign occupant"), 0o600); err != nil {
+			return nil, err
+		}
 	}
 	file, err := f.Fs.OpenFile(name, flag, perm)
 	if err != nil {
@@ -146,6 +156,7 @@ func TestCompressDownloadedImage(t *testing.T) {
 		{name: "staging write fails", data: big, fail: "write", wantSame: true},
 		{name: "staging close fails", data: big, fail: "close", wantSame: true},
 		{name: "compressed into a new staging file", data: big},
+		{name: "substituted old stage is not deleted", data: big, fail: "swap"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,7 +164,7 @@ func TestCompressDownloadedImage(t *testing.T) {
 			if !tt.missing {
 				require.NoError(t, afero.WriteFile(base, staged, tt.data, 0o600))
 			}
-			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail}, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
+			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail, swap: staged}, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
 
 			dest := "/out/cover.jpg"
 			if tt.dest != "" {
@@ -181,13 +192,76 @@ func TestCompressDownloadedImage(t *testing.T) {
 				return
 			}
 			assert.NotEqual(t, staged, gotPath)
-			exists, err := afero.Exists(base, staged)
-			require.NoError(t, err)
-			assert.False(t, exists, "original staging file removed after success")
+			if tt.fail == "swap" {
+				occupant, err := afero.ReadFile(base, staged)
+				require.NoError(t, err)
+				assert.Equal(t, "foreign occupant", string(occupant), "a substituted stage is left in place")
+			} else {
+				exists, err := afero.Exists(base, staged)
+				require.NoError(t, err)
+				assert.False(t, exists, "original staging file removed after success")
+			}
 			saved, err := afero.ReadFile(base, gotPath)
 			require.NoError(t, err)
 			assert.EqualValues(t, len(saved), gotSize)
 			assert.LessOrEqual(t, len(saved), maxKB*1024)
 		})
 	}
+}
+
+// brokenFile fails Stat or Read on an otherwise valid file.
+type brokenFile struct {
+	afero.File
+	fail string // "stat" or "read"
+}
+
+func (f *brokenFile) Stat() (os.FileInfo, error) {
+	if f.fail == "stat" {
+		return nil, errors.New("stat failed")
+	}
+	return f.File.Stat()
+}
+
+func (f *brokenFile) Read(p []byte) (int, error) {
+	if f.fail == "read" {
+		return 0, errors.New("read failed")
+	}
+	return f.File.Read(p)
+}
+
+type brokenOpenFs struct {
+	afero.Fs
+	fail string
+}
+
+func (f *brokenOpenFs) Open(name string) (afero.File, error) {
+	file, err := f.Fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &brokenFile{File: file, fail: f.fail}, nil
+}
+
+func TestReadStagedImage(t *testing.T) {
+	base := newMemFS()
+	require.NoError(t, afero.WriteFile(base, "/staged.tmp", []byte("0123456789"), 0o600))
+
+	data, id, err := readStagedImage(base, "/staged.tmp")
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", string(data))
+	assert.True(t, destStillHoldsInstalledObject(base, "/staged.tmp", id))
+
+	for _, fail := range []string{"stat", "read"} {
+		_, _, err := readStagedImage(&brokenOpenFs{Fs: base, fail: fail}, "/staged.tmp")
+		assert.ErrorContains(t, err, fail+" failed")
+	}
+
+	_, _, err = readStagedImage(base, "/missing.tmp")
+	assert.Error(t, err)
+
+	old := maxCompressInputBytes
+	maxCompressInputBytes = 4
+	t.Cleanup(func() { maxCompressInputBytes = old })
+	_, _, err = readStagedImage(base, "/staged.tmp")
+	assert.ErrorContains(t, err, "compression input limit")
 }

@@ -7,6 +7,10 @@ package xcity
 import (
 	"context"
 	"fmt"
+	"image"
+	_ "image/jpeg" // register the JPEG decoder for image.DecodeConfig
+	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -28,6 +32,10 @@ const (
 	// minCoverWidth is the smallest spread scan width accepted as a cover.
 	// Legacy DMM covers are 800 px wide, so only real upgrades qualify.
 	minCoverWidth = 1000
+
+	// maxDimensionReadBytes bounds how much of an image is read to learn
+	// its size; JPEG headers sit at the start of the file.
+	maxDimensionReadBytes = 512 * 1024
 )
 
 var (
@@ -146,12 +154,23 @@ func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, heigh
 	if err := s.rateLimiter.Wait(ctx); err != nil {
 		return 0, 0, false
 	}
-	width, height, err := imageutil.GetImageDimensions(imageURL, s.client.GetClient())
+	// Bound to ctx so a cancelled scrape aborts a stalled CDN probe.
+	resp, err := s.client.R().SetContext(ctx).SetDoNotParseResponse(true).Get(imageURL)
+	if err != nil {
+		logging.Debugf("XCITY: cannot fetch image %s: %v", imageURL, err)
+		return 0, 0, false
+	}
+	defer func() { _ = httpclient.DrainAndClose(resp.RawBody()) }()
+	if resp.StatusCode() != http.StatusOK {
+		logging.Debugf("XCITY: image %s returned status %d", imageURL, resp.StatusCode())
+		return 0, 0, false
+	}
+	cfg, _, err := image.DecodeConfig(io.LimitReader(resp.RawBody(), maxDimensionReadBytes))
 	if err != nil {
 		logging.Debugf("XCITY: cannot read image %s: %v", imageURL, err)
 		return 0, 0, false
 	}
-	return width, height, true
+	return cfg.Width, cfg.Height, true
 }
 
 // findDetail searches for id and returns the matching detail page URL, its

@@ -1,6 +1,8 @@
 package downloader
 
 import (
+	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -11,7 +13,7 @@ import (
 
 // maxCompressInputBytes bounds the staged download read into memory for
 // compression; larger files are kept as served.
-const maxCompressInputBytes = 64 << 20
+var maxCompressInputBytes int64 = 64 << 20
 
 // skipImageCompression is a download option that keeps the downloaded bytes
 // untouched even when output.max_image_size_kb is set.
@@ -57,7 +59,7 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 		logging.Warnf("downloader: not compressing %s: %d bytes exceeds the %d-byte compression input limit", url, written, maxCompressInputBytes)
 		return tempPath, written
 	}
-	data, err := afero.ReadFile(d.fs, tempPath)
+	data, original, err := readStagedImage(d.fs, tempPath)
 	if err != nil {
 		logging.Warnf("downloader: cannot read %s for compression, keeping original: %v", url, err)
 		return tempPath, written
@@ -84,7 +86,37 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 		logging.Warnf("downloader: cannot write compressed %s, keeping original: %v", url, err)
 		return tempPath, written
 	}
-	_ = d.fs.Remove(tempPath)
+	// Unlink the old stage only while its name still holds the object we
+	// read; a substitute planted there is not ours to delete.
+	if destStillHoldsInstalledObject(d.fs, tempPath, original) {
+		_ = d.fs.Remove(tempPath)
+	} else {
+		logging.Warnf("downloader: staged name %s no longer holds the download compressed from it; left in place for manual cleanup", tempPath)
+	}
 	logging.Debugf("downloader: compressed %s from %d to %d bytes", url, len(data), len(out))
 	return compressedPath, int64(len(out))
+}
+
+// readStagedImage reads the staged download through a single handle and
+// returns its bytes together with that object's identity, so the bytes that
+// get compressed and the identity that gates the old stage's cleanup describe
+// the same file.
+func readStagedImage(fs afero.Fs, path string) ([]byte, installedDestIdentity, error) {
+	f, err := fs.Open(path)
+	if err != nil {
+		return nil, installedDestIdentity{}, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, installedDestIdentity{}, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxCompressInputBytes+1))
+	if err != nil {
+		return nil, installedDestIdentity{}, err
+	}
+	if int64(len(data)) > maxCompressInputBytes {
+		return nil, installedDestIdentity{}, fmt.Errorf("staged file exceeds the %d-byte compression input limit", maxCompressInputBytes)
+	}
+	return data, installedIdentityFromFileInfo(info), nil
 }

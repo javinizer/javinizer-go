@@ -271,3 +271,16 @@ func TestDimensionsHonorsRateLimiter(t *testing.T) {
 
 	assert.False(t, ok, "a probe must wait for the configured delay and give up when the context ends")
 }
+
+func TestDimensionsUndecodableImage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("<html>not an image</html>"))
+	}))
+	defer srv.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+
+	_, _, ok := s.dimensions(context.Background(), srv.URL+"/image.jpg")
+
+	assert.False(t, ok)
+}
