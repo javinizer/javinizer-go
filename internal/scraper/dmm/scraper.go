@@ -65,8 +65,8 @@ type scraper struct {
 	// actressLookup, when set, supplies stored actress thumbnails
 	// (actress_thumb_from_db).
 	actressLookup models.ActressDMMIDLookup
-	// actressThumbs caches thumbnail lookups by DMM actress ID for the
-	// scraper's lifetime, including "" for actresses known to have none.
+	// actressThumbs caches thumbnail lookups (actressThumbKey) for the
+	// scraper's lifetime, including "" for lookups that found none.
 	actressThumbs sync.Map
 }
 

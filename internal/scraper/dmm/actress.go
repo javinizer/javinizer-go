@@ -330,19 +330,29 @@ func upsertActressInfo(actresses *[]models.ActressInfo, indexByID map[int]int, a
 	return true
 }
 
+// actressThumbKey identifies one thumbnail lookup: the guessed URLs come from
+// the DMM ID (via the actress page) and the romanized names.
+type actressThumbKey struct {
+	dmmID               int
+	firstName, lastName string
+}
+
 // tryActressThumbURLs finds an actress thumbnail when the page has none. With
 // a DMM actress ID the result is cached for the scraper's lifetime, so an
 // actress appearing in many titles is looked up once; with
 // actress_thumb_from_db a thumbnail already stored for the actress is reused.
 func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName string, dmmID int) string {
+	// The guesses depend on the names as well as the ID, so the cache is keyed
+	// on all three: a miss without names does not hide name-based guesses.
+	key := actressThumbKey{dmmID: dmmID, firstName: strings.ToLower(firstName), lastName: strings.ToLower(lastName)}
 	if dmmID > 0 {
-		if cached, ok := s.actressThumbs.Load(dmmID); ok {
+		if cached, ok := s.actressThumbs.Load(key); ok {
 			return cached.(string)
 		}
 	}
 	stored, storedOK := s.storedActressThumb(ctx, dmmID)
 	if stored != "" {
-		s.actressThumbs.Store(dmmID, stored)
+		s.actressThumbs.Store(key, stored)
 		return stored
 	}
 
@@ -350,7 +360,7 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 	// A miss is cached only when every lookup got an answer, so a transient
 	// failure does not hide the thumbnail for the rest of the run.
 	if dmmID > 0 && (thumbURL != "" || definitive && storedOK) {
-		s.actressThumbs.Store(dmmID, thumbURL)
+		s.actressThumbs.Store(key, thumbURL)
 	}
 	return thumbURL
 }

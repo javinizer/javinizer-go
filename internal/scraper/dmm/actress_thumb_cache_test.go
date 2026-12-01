@@ -95,6 +95,16 @@ func TestTryActressThumbURLs_CachesByDMMID(t *testing.T) {
 	}
 }
 
+func TestTryActressThumbURLs_MissWithoutNamesKeepsNameGuesses(t *testing.T) {
+	s, _, imageCalls := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
+	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "", "", 777))
+	before := imageCalls.Load()
+
+	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 777))
+
+	assert.Greater(t, imageCalls.Load(), before, "a lookup with names is not answered by the nameless miss")
+}
+
 func TestTryActressThumbURLs_NamesOnlyAreNotCached(t *testing.T) {
 	s, _, imageCalls := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
 	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 0))
