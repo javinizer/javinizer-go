@@ -168,6 +168,14 @@ func TestProfileRepository_UpdateVersionAtomicityAndErrors(t *testing.T) {
 	p := &models.Profile{ID: "concurrent", Slug: "concurrent", Name: "Concurrent"}
 	require.NoError(t, repo.Create(ctx, p))
 
+	other := &models.Profile{ID: "other", Slug: "other", Name: "Other"}
+	require.NoError(t, repo.Create(ctx, other))
+	dupUpdate := *other
+	dupUpdate.Slug = p.Slug
+	err = repo.Update(ctx, &dupUpdate)
+	require.Error(t, err)
+	assert.False(t, IsNotFound(err))
+
 	const workers = 6
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
