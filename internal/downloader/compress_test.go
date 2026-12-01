@@ -80,57 +80,102 @@ func TestDownloadCover_CompressesToConfiguredSize(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// failingWriteFs fails the first truncating open, simulating a write error
-// after the staged image was read.
-type failingWriteFs struct {
+// faultyFs injects failures into the compression staging claim: the
+// exclusive create itself, or the claimed file's Write or Close.
+type faultyFs struct {
 	afero.Fs
-	failures int
+	fail string // "claim", "write" or "close"
 }
 
-func (f *failingWriteFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_TRUNC != 0 && f.failures > 0 {
-		f.failures--
-		return nil, errors.New("disk full")
+func (f *faultyFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if flag&os.O_EXCL == 0 {
+		return f.Fs.OpenFile(name, flag, perm)
 	}
-	return f.Fs.OpenFile(name, flag, perm)
+	if f.fail == "claim" {
+		return nil, errors.New("read-only filesystem")
+	}
+	file, err := f.Fs.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &faultyFile{File: file, fail: f.fail}, nil
+}
+
+type faultyFile struct {
+	afero.File
+	fail string
+}
+
+func (f *faultyFile) Write(p []byte) (int, error) {
+	if f.fail == "write" {
+		return 0, errors.New("disk full")
+	}
+	return f.File.Write(p)
+}
+
+func (f *faultyFile) Close() error {
+	err := f.File.Close()
+	if f.fail == "close" {
+		return errors.New("close failed")
+	}
+	return err
 }
 
 func TestCompressDownloadedImage(t *testing.T) {
 	big := noisyJPEG(t, 320, 240)
 	const maxKB = 10
+	const staged = "/out/cover.jpg.staged.tmp"
 	require.Greater(t, len(big), maxKB*1024)
+	notImage := bytes.Repeat([]byte("x"), maxKB*1024+1)
 
 	tests := []struct {
-		name      string
-		data      []byte
-		missing   bool
-		failures  int
-		wantSize  int64
-		wantBytes []byte
+		name     string
+		data     []byte
+		missing  bool
+		fail     string
+		wantSame bool // original staging file is kept and returned untouched
 	}{
-		{name: "already within budget", data: []byte("small"), wantSize: 5, wantBytes: []byte("small")},
-		{name: "unreadable staged file", data: big, missing: true, wantSize: int64(len(big))},
-		{name: "not an image", data: bytes.Repeat([]byte("x"), maxKB*1024+1), wantSize: maxKB*1024 + 1},
-		{name: "write fails then restore succeeds", data: big, failures: 1, wantSize: int64(len(big)), wantBytes: big},
-		{name: "write and restore fail", data: big, failures: 2, wantSize: int64(len(big))},
+		{name: "already within budget", data: []byte("small"), wantSame: true},
+		{name: "unreadable staged file", data: big, missing: true, wantSame: true},
+		{name: "not an image", data: notImage, wantSame: true},
+		{name: "staging claim fails", data: big, fail: "claim", wantSame: true},
+		{name: "staging write fails", data: big, fail: "write", wantSame: true},
+		{name: "staging close fails", data: big, fail: "close", wantSame: true},
+		{name: "compressed into a new staging file", data: big},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			base := newMemFS()
 			if !tt.missing {
-				require.NoError(t, afero.WriteFile(base, "/staged.tmp", tt.data, 0o600))
+				require.NoError(t, afero.WriteFile(base, staged, tt.data, 0o600))
 			}
-			fs := &failingWriteFs{Fs: base, failures: tt.failures}
-			d := &Downloader{fs: fs, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
+			d := &Downloader{fs: &faultyFs{Fs: base, fail: tt.fail}, config: &Config{MaxImageSizeKB: maxKB, ImageQuality: 80}}
 
-			got := d.compressDownloadedImage("/staged.tmp", int64(len(tt.data)), "http://example.test/cover.jpg")
+			gotPath, gotSize := d.compressDownloadedImage(staged, "/out/cover.jpg", int64(len(tt.data)), "http://example.test/cover.jpg")
 
-			assert.Equal(t, tt.wantSize, got)
-			if tt.wantBytes != nil {
-				saved, err := afero.ReadFile(base, "/staged.tmp")
-				require.NoError(t, err)
-				assert.Equal(t, tt.wantBytes, saved)
+			if tt.wantSame {
+				assert.Equal(t, staged, gotPath)
+				assert.EqualValues(t, len(tt.data), gotSize)
+				if !tt.missing {
+					saved, err := afero.ReadFile(base, staged)
+					require.NoError(t, err)
+					assert.Equal(t, tt.data, saved, "original staging bytes untouched")
+				}
+				// No stray compression stage is left behind.
+				entries, _ := afero.ReadDir(base, "/out")
+				for _, e := range entries {
+					assert.Equal(t, "cover.jpg.staged.tmp", e.Name())
+				}
+				return
 			}
+			assert.NotEqual(t, staged, gotPath)
+			exists, err := afero.Exists(base, staged)
+			require.NoError(t, err)
+			assert.False(t, exists, "original staging file removed after success")
+			saved, err := afero.ReadFile(base, gotPath)
+			require.NoError(t, err)
+			assert.EqualValues(t, len(saved), gotSize)
+			assert.LessOrEqual(t, len(saved), maxKB*1024)
 		})
 	}
 }

@@ -29,35 +29,45 @@ func (d *Downloader) shouldCompressImage(mediaType MediaType, options []any) boo
 	return true
 }
 
-// compressDownloadedImage rewrites the staged download at tempPath when it
-// exceeds the configured size cap and returns the resulting size. Any failure
-// keeps the original download: the cap is a preference, never a reason to
-// lose artwork.
-func (d *Downloader) compressDownloadedImage(tempPath string, written int64, url string) int64 {
+// compressDownloadedImage shrinks the staged download at tempPath when it
+// exceeds the configured size cap. The compressed bytes go to a freshly
+// claimed staging file (the same exclusive claim the download used), so the
+// original is never truncated or reopened for writing: on any failure the
+// original download is kept untouched. It returns the staging path and size
+// the rest of the download should use.
+func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written int64, url string) (string, int64) {
 	maxBytes := int64(d.config.MaxImageSizeKB) * 1024
 	if written <= maxBytes {
-		return written
+		return tempPath, written
 	}
 	data, err := afero.ReadFile(d.fs, tempPath)
 	if err != nil {
 		logging.Warnf("downloader: cannot read %s for compression, keeping original: %v", url, err)
-		return written
+		return tempPath, written
 	}
 	out, changed, err := imageutil.CompressToSize(data, int(maxBytes), d.config.ImageQuality)
 	if err != nil || !changed {
 		if err != nil {
 			logging.Warnf("downloader: cannot compress %s, keeping original: %v", url, err)
 		}
-		return written
+		return tempPath, written
 	}
-	if err := afero.WriteFile(d.fs, tempPath, out, 0o600); err != nil {
-		// A partial rewrite would corrupt the staged image; restore it.
+
+	compressedPath, f, err := createDownloadTempFile(d.fs, destPath)
+	if err != nil {
+		logging.Warnf("downloader: cannot stage compressed %s, keeping original: %v", url, err)
+		return tempPath, written
+	}
+	_, err = f.Write(out)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = d.fs.Remove(compressedPath)
 		logging.Warnf("downloader: cannot write compressed %s, keeping original: %v", url, err)
-		if restoreErr := afero.WriteFile(d.fs, tempPath, data, 0o600); restoreErr != nil {
-			logging.Warnf("downloader: cannot restore %s after failed compression: %v", url, restoreErr)
-		}
-		return int64(len(data))
+		return tempPath, written
 	}
+	_ = d.fs.Remove(tempPath)
 	logging.Debugf("downloader: compressed %s from %d to %d bytes", url, len(data), len(out))
-	return int64(len(out))
+	return compressedPath, int64(len(out))
 }
