@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -114,4 +115,34 @@ func TestQueryWithFallback_ImageOnlyResultsAreNotMetadata(t *testing.T) {
 	assert.Equal(t, []string{"xcity", "fb"}, sources, "artwork is kept and the fallback supplies the metadata")
 	assert.Len(t, failures, 1)
 	assert.EqualValues(t, 1, fb.calls.Load())
+}
+
+type fallbackResolver struct {
+	cidResolverScraper
+	fallbackOnly bool
+	calls        atomic.Int32
+}
+
+func (f *fallbackResolver) Config() *models.ScraperSettings {
+	return &models.ScraperSettings{Enabled: true, FallbackOnly: f.fallbackOnly}
+}
+
+func (f *fallbackResolver) ResolveContentID(id string) (string, error) {
+	f.calls.Add(1)
+	return f.cidResolverScraper.ResolveContentID(id)
+}
+
+func TestResolveContentID_SkipsFallbackResolvers(t *testing.T) {
+	fb := &fallbackResolver{cidResolverScraper: cidResolverScraper{name: "fb", resolvedID: "from-fallback"}, fallbackOnly: true}
+	primary := &fallbackResolver{cidResolverScraper: cidResolverScraper{name: "primary", resolvedID: "from-primary"}}
+	registry := scraperutil.NewScraperRegistry()
+	registry.RegisterInstance(fb)
+	registry.RegisterInstance(primary)
+	s := &Scraper{registry: registry}
+
+	assert.Equal(t, "from-primary", s.resolveContentID(context.Background(), "ABC-123", []string{"fb", "primary"}))
+	assert.Zero(t, fb.calls.Load(), "a fallback scraper does not resolve IDs up front")
+
+	assert.Equal(t, "ABC-123", s.resolveContentID(context.Background(), "ABC-123", []string{"fb", "missing"}), "an unregistered name keeps its place and resolves nothing")
+	assert.Equal(t, "from-fallback", s.resolveContentID(context.Background(), "ABC-123", []string{"fb"}), "with only fallback scrapers the first one resolves")
 }

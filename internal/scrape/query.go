@@ -34,11 +34,26 @@ func resolveScraperNames(selectedScrapers, priorityOverride []string, cfg *Confi
 	return nil
 }
 
+// contentIDResolverName picks the first scraper that is not fallback_only, so
+// resolving the ID does not spend a fallback scraper's requests on titles the
+// first round finds. With only fallback scrapers, the first one resolves.
+func (s *Scraper) contentIDResolverName(scraperNames []string) string {
+	for _, name := range scraperNames {
+		if sc, ok := s.registry.GetInstance(name); ok && sc != nil {
+			if cfg := sc.Config(); cfg != nil && cfg.FallbackOnly {
+				continue
+			}
+		}
+		return name
+	}
+	return scraperNames[0]
+}
+
 func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperNames []string) string {
 	if len(scraperNames) == 0 {
 		return movieID
 	}
-	resolverName := scraperNames[0]
+	resolverName := s.contentIDResolverName(scraperNames)
 	resolver, exists := s.registry.GetInstance(resolverName)
 	if !exists || resolver == nil {
 		return movieID
