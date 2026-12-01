@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -205,6 +206,19 @@ func TestContextCancellation(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestImageWidthSkipsRateLimiter(t *testing.T) {
+	s := newTestScraper(t, fakeSite{imagePath: "/pict/S/STAR-835/P/pac_a.jpg", imageStatus: 200, imageBody: testJPEG(t, 1280, 861)}, 3_600_000)
+	// Consume the limiter's free slot as a page request would.
+	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	width, err := s.imageWidth(ctx, s.imageURL+"/pict/S/STAR-835/P/pac_a.jpg")
+
+	require.NoError(t, err, "image probes do not queue behind page requests")
+	assert.Equal(t, 1280, width)
+}
+
 func TestTransportErrors(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
@@ -215,7 +229,7 @@ func TestTransportErrors(t *testing.T) {
 	assert.ErrorContains(t, err, "failed to fetch AVChannel search page")
 
 	_, err = s.imageWidth(context.Background(), srv.URL+"/pict/S/STAR-835/P/pac_a.jpg")
-	assert.ErrorContains(t, err, "failed to fetch AVChannel cover")
+	assert.ErrorContains(t, err, "failed to probe AVChannel cover")
 }
 
 func TestAccessors(t *testing.T) {

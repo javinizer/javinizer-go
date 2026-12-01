@@ -54,7 +54,7 @@ func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID string) str
 	if m == nil {
 		return ""
 	}
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.videoSearchLimiter.Wait(ctx); err != nil {
 		return ""
 	}
 

@@ -260,16 +260,22 @@ func TestRegister(t *testing.T) {
 	}
 }
 
-func TestDimensionsHonorsRateLimiter(t *testing.T) {
+func TestDimensionsSkipRateLimiter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(jpegOf(t, size{1200, 850}))
+	}))
+	defer srv.Close()
 	s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 3_600_000}, nil, models.FlareSolverrConfig{})
 	// Consume the limiter's free slot as a page request would.
 	require.NoError(t, s.rateLimiter.Wait(context.Background()))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, _, ok := s.dimensions(ctx, "http://127.0.0.1:1/image.jpg")
+	w, h, ok := s.dimensions(ctx, srv.URL+"/image.jpg")
 
-	assert.False(t, ok, "a probe must wait for the configured delay and give up when the context ends")
+	require.True(t, ok, "image probes do not queue behind page requests")
+	assert.Equal(t, 1200, w)
+	assert.Equal(t, 850, h)
 }
 
 func TestDimensionsUndecodableImage(t *testing.T) {

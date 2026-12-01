@@ -5,9 +5,6 @@ package avchannel
 import (
 	"context"
 	"fmt"
-	"image"
-	_ "image/jpeg" // register JPEG decoder for image.DecodeConfig
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,8 +24,6 @@ const (
 
 	// minCoverWidth is the smallest pac_a width worth returning; legacy DMM covers are 800px wide.
 	minCoverWidth = 1000
-	// maxDimensionReadBytes bounds how much of an image is read to decode its header.
-	maxDimensionReadBytes = 512 * 1024
 )
 
 var (
@@ -38,6 +33,7 @@ var (
 
 type scraper struct {
 	client      *resty.Client
+	imageClient *resty.Client // image probes, routed like downloads
 	enabled     bool
 	baseURL     string
 	imageURL    string
@@ -58,6 +54,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	}
 	return &scraper{
 		client:      result.Client,
+		imageClient: httpclient.NewImageClient(settings, globalProxy),
 		enabled:     settings.Enabled,
 		baseURL:     base,
 		imageURL:    defaultImageURL,
@@ -172,31 +169,20 @@ func (s *scraper) get(ctx context.Context, rawURL string) (string, error) {
 	return resp.String(), nil
 }
 
-// imageWidth fetches an image and decodes its width. A 404 (served with a
-// placeholder body) is reported as not found, so status is checked first.
+// imageWidth probes an image's width. A 404 (served with a placeholder body)
+// is reported as not found. The image host is not the page host the rate
+// limiter protects, so the probe does not wait for it.
 func (s *scraper) imageWidth(ctx context.Context, rawURL string) (int, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return 0, err
-	}
-	resp, err := s.client.R().SetContext(ctx).SetDoNotParseResponse(true).Get(rawURL)
-	if err != nil {
-		return 0, fmt.Errorf("failed to fetch AVChannel cover: %w", err)
-	}
-	defer func() { _ = httpclient.DrainAndClose(resp.RawBody()) }()
-
-	switch resp.StatusCode() {
-	case http.StatusOK:
-	case http.StatusNotFound:
+	width, _, status, err := httpclient.ProbeImageSize(ctx, s.imageClient, rawURL)
+	switch {
+	case status == http.StatusNotFound:
 		return 0, models.NewScraperNotFoundError(sourceName, "AVChannel cover not found")
-	default:
-		return 0, models.NewScraperStatusError(sourceName, resp.StatusCode(), fmt.Sprintf("AVChannel cover returned status code %d", resp.StatusCode()))
+	case status != 0 && status != http.StatusOK && status != http.StatusPartialContent:
+		return 0, models.NewScraperStatusError(sourceName, status, fmt.Sprintf("AVChannel cover returned status code %d", status))
+	case err != nil:
+		return 0, fmt.Errorf("failed to probe AVChannel cover: %w", err)
 	}
-
-	cfg, _, err := image.DecodeConfig(io.LimitReader(resp.RawBody(), maxDimensionReadBytes))
-	if err != nil {
-		return 0, fmt.Errorf("failed to decode AVChannel cover: %w", err)
-	}
-	return cfg.Width, nil
+	return width, nil
 }
 
 // parseID splits an ID such as "STAR-835" or "kmds00078" into letters and digits.

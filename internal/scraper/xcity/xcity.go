@@ -7,13 +7,10 @@ package xcity
 import (
 	"context"
 	"fmt"
-	"image"
-	_ "image/jpeg" // register the JPEG decoder for image.DecodeConfig
-	"io"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -32,10 +29,6 @@ const (
 	// minCoverWidth is the smallest spread scan width accepted as a cover.
 	// Legacy DMM covers are 800 px wide, so only real upgrades qualify.
 	minCoverWidth = 1000
-
-	// maxDimensionReadBytes bounds how much of an image is read to learn
-	// its size; JPEG headers sit at the start of the file.
-	maxDimensionReadBytes = 512 * 1024
 )
 
 var (
@@ -49,6 +42,7 @@ var (
 // scraper implements the XCITY image scraper.
 type scraper struct {
 	client      *resty.Client
+	imageClient *resty.Client // image probes, routed like downloads
 	enabled     bool
 	baseURL     string
 	imageURL    string
@@ -73,6 +67,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	return &scraper{
 		client:      result.Client,
+		imageClient: httpclient.NewImageClient(settings, globalProxy),
 		enabled:     settings.Enabled,
 		baseURL:     base,
 		imageURL:    defaultImageURL,
@@ -122,16 +117,24 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	result := &models.ScraperResult{Source: "xcity", SourceURL: detailURL, ID: movieID}
+	// Probe both scans concurrently; they live on the image host, not the
+	// page host the rate limiter protects.
+	var wg sync.WaitGroup
 	if m := spreadRegex.FindStringSubmatch(page); m != nil {
-		if w, _, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= minCoverWidth {
-			result.CoverURL = s.imageURL + m[1]
-		}
+		wg.Go(func() {
+			if w, _, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= minCoverWidth {
+				result.CoverURL = s.imageURL + m[1]
+			}
+		})
 	}
 	if m := frontRegex.FindStringSubmatch(page); m != nil {
-		if w, h, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= imageutil.MinPosterWidth && h >= imageutil.MinPosterHeight {
-			result.PosterURL = s.imageURL + m[1]
-		}
+		wg.Go(func() {
+			if w, h, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= imageutil.MinPosterWidth && h >= imageutil.MinPosterHeight {
+				result.PosterURL = s.imageURL + m[1]
+			}
+		})
 	}
+	wg.Wait()
 	if result.PosterURL == "" && result.CoverURL != "" {
 		result.PosterURL = result.CoverURL
 		result.ShouldCropPoster = true
@@ -147,30 +150,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 
 // dimensions reports an image's size; ok is false when it cannot be read.
 func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, height int, ok bool) {
-	if ctx.Err() != nil {
-		return 0, 0, false
-	}
-	// Image probes are requests to XCITY too; honor the configured delay.
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return 0, 0, false
-	}
-	// Bound to ctx so a cancelled scrape aborts a stalled CDN probe.
-	resp, err := s.client.R().SetContext(ctx).SetDoNotParseResponse(true).Get(imageURL)
+	width, height, _, err := httpclient.ProbeImageSize(ctx, s.imageClient, imageURL)
 	if err != nil {
-		logging.Debugf("XCITY: cannot fetch image %s: %v", imageURL, err)
+		logging.Debugf("XCITY: cannot probe image %s: %v", imageURL, err)
 		return 0, 0, false
 	}
-	defer func() { _ = httpclient.DrainAndClose(resp.RawBody()) }()
-	if resp.StatusCode() != http.StatusOK {
-		logging.Debugf("XCITY: image %s returned status %d", imageURL, resp.StatusCode())
-		return 0, 0, false
-	}
-	cfg, _, err := image.DecodeConfig(io.LimitReader(resp.RawBody(), maxDimensionReadBytes))
-	if err != nil {
-		logging.Debugf("XCITY: cannot read image %s: %v", imageURL, err)
-		return 0, 0, false
-	}
-	return cfg.Width, cfg.Height, true
+	return width, height, true
 }
 
 // findDetail searches for id and returns the matching detail page URL, its

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
@@ -29,9 +30,10 @@ const sone042DigitalCover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/
 
 func newVideoSearchScraper(rt http.RoundTripper) *scraper {
 	return &scraper{
-		client:      resty.New().SetTransport(rt),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		client:             resty.New().SetTransport(rt),
+		rateLimiter:        ratelimit.NewLimiter(0),
+		videoSearchLimiter: ratelimit.NewLimiter(0),
+		settings:           models.ScraperSettings{Enabled: true},
 	}
 }
 
@@ -101,10 +103,23 @@ func TestFindDigitalCoverURL_CancelledContext(t *testing.T) {
 		t.Errorf("unexpected request: %s", r.URL)
 		return nil, errors.New("unexpected request")
 	}))
-	s.rateLimiter = ratelimit.NewLimiter(1 << 40)
+	s.videoSearchLimiter = ratelimit.NewLimiter(1 << 40)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	assert.Empty(t, s.findDigitalCoverURL(ctx, "SONE-042"))
+}
+
+func TestFindDigitalCoverURL_SeparateLimiter(t *testing.T) {
+	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		return dmmFixtureResponse(r, http.StatusOK, sone042SearchBody), nil
+	}))
+	// A page request has just taken the page limiter's only slot.
+	s.rateLimiter = ratelimit.NewLimiter(1 << 40)
+	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(ctx, "SONE-042"), "the search API does not queue behind page requests")
 }
 
 func TestVideoSearchURLDefault(t *testing.T) {
