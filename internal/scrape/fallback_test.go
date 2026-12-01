@@ -34,6 +34,11 @@ func miss(name string) *fallbackTestScraper {
 	return &fallbackTestScraper{mockScraper: mockScraper{name: name, enabled: true, err: models.NewScraperNotFoundError(name, "not found")}}
 }
 
+// imageOnlyTestScraper returns artwork only, like xcity.
+type imageOnlyTestScraper struct{ *fallbackTestScraper }
+
+func (imageOnlyTestScraper) ImageOnly() bool { return true }
+
 func asFallback(f *fallbackTestScraper) *fallbackTestScraper {
 	f.fallbackOnly = true
 	return f
@@ -94,4 +99,19 @@ func TestQueryWithFallback_NilConfigIsPrimary(t *testing.T) {
 	assert.Len(t, results, 1)
 	assert.Len(t, failures, 1)
 	assert.Equal(t, 1, primary.callCount)
+}
+
+func TestQueryWithFallback_ImageOnlyResultsAreNotMetadata(t *testing.T) {
+	art := imageOnlyTestScraper{hit("xcity")}
+	fb := asFallback(hit("fb"))
+
+	results, failures := (&Scraper{}).queryWithFallback(context.Background(), "TEST-001", "test-001", "", []models.Scraper{art, miss("a"), fb}, time.Now())
+
+	var sources []string
+	for _, r := range results {
+		sources = append(sources, r.Source)
+	}
+	assert.Equal(t, []string{"xcity", "fb"}, sources, "artwork is kept and the fallback supplies the metadata")
+	assert.Len(t, failures, 1)
+	assert.EqualValues(t, 1, fb.calls.Load())
 }

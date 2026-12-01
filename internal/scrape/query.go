@@ -93,8 +93,10 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 var maxQueryConcurrency = runtime.NumCPU()
 
 // queryWithFallback queries the scrapers without fallback_only first and the
-// fallback_only ones only when the first round returned no result, so a
-// fallback source costs nothing for titles the others already find.
+// fallback_only ones only when the first round returned no metadata, so a
+// fallback source costs nothing for titles the others already find. Artwork
+// from image-only scrapers does not count as metadata and is kept alongside
+// the fallback results.
 func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
 	var primary, fallback []models.Scraper
 	for _, sc := range scrapers {
@@ -106,11 +108,28 @@ func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieI
 	}
 
 	results, failures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, primary, startTime)
-	if len(results) > 0 || len(fallback) == 0 || ctx.Err() != nil {
+	if len(fallback) == 0 || ctx.Err() != nil || hasMetadataResult(results, primary) {
 		return results, failures
 	}
 	fallbackResults, fallbackFailures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, fallback, startTime)
-	return fallbackResults, append(failures, fallbackFailures...)
+	return append(results, fallbackResults...), append(failures, fallbackFailures...)
+}
+
+// hasMetadataResult reports whether any result came from a scraper that
+// returns metadata rather than artwork only (one reporting ImageOnly() true).
+func hasMetadataResult(results []*models.ScraperResult, scrapers []models.Scraper) bool {
+	imageOnly := make(map[string]bool)
+	for _, sc := range scrapers {
+		if io, ok := sc.(interface{ ImageOnly() bool }); ok && io.ImageOnly() {
+			imageOnly[sc.Name()] = true
+		}
+	}
+	for _, r := range results {
+		if !imageOnly[r.Source] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
