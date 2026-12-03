@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ const (
 	scraperName     = "XCITY"
 	defaultBaseURL  = "https://xcity.jp"
 	defaultImageURL = "https://fs.xcity.jp/imgsrc/"
+	// defaultPackageURL hosts the page's own renditions of package scans.
+	defaultPackageURL = "https://faws.xcity.jp/"
 
 	// minCoverWidth is the smallest spread scan width accepted as a cover.
 	// Legacy DMM covers are 800 px wide, so only real upgrades qualify.
@@ -46,6 +49,7 @@ type scraper struct {
 	enabled     bool
 	baseURL     string
 	imageURL    string
+	packageURL  string
 	rateLimiter *ratelimit.Limiter
 	settings    models.ScraperSettings
 }
@@ -71,6 +75,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		enabled:     settings.Enabled,
 		baseURL:     base,
 		imageURL:    defaultImageURL,
+		packageURL:  defaultPackageURL,
 		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		settings:    *settings,
 	}
@@ -122,15 +127,17 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	var wg sync.WaitGroup
 	if m := spreadRegex.FindStringSubmatch(page); m != nil {
 		wg.Go(func() {
-			if w, _, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= minCoverWidth {
-				result.CoverURL = s.imageURL + m[1]
+			src := s.imageSource("package-b", m[1])
+			if w, _, ok := s.dimensions(ctx, src); ok && w >= minCoverWidth {
+				result.CoverURL = src
 			}
 		})
 	}
 	if m := frontRegex.FindStringSubmatch(page); m != nil {
 		wg.Go(func() {
-			if w, h, ok := s.dimensions(ctx, s.imageURL+m[1]); ok && w >= imageutil.MinPosterWidth && h >= imageutil.MinPosterHeight {
-				result.PosterURL = s.imageURL + m[1]
+			src := s.imageSource("package", m[1])
+			if w, h, ok := s.dimensions(ctx, src); ok && w >= imageutil.MinPosterWidth && h >= imageutil.MinPosterHeight {
+				result.PosterURL = src
 			}
 		})
 	}
@@ -146,6 +153,19 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, models.NewScraperNotFoundError(scraperName, fmt.Sprintf("no high-resolution images for %s on XCITY", movieID))
 	}
 	return result, nil
+}
+
+// imageSource returns the URL to fetch for a package scan path. Full-size
+// originals come from imgsrc, but older titles name their files without an
+// image extension (b_1424419721_1.100), which imgsrc serves as text/plain and
+// the downloader rightly refuses; for those, use the large rendition on the
+// package host (kind "package" or "package-b"), served as image/jpeg.
+func (s *scraper) imageSource(kind, imagePath string) string {
+	switch strings.ToLower(path.Ext(imagePath)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return s.imageURL + imagePath
+	}
+	return s.packageURL + kind + "/large/" + imagePath
 }
 
 // dimensions reports an image's size; ok is false when it cannot be read.

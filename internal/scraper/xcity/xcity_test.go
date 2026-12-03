@@ -290,3 +290,18 @@ func TestDimensionsUndecodableImage(t *testing.T) {
 
 	assert.False(t, ok)
 }
+
+func TestImageSource(t *testing.T) {
+	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+	tests := []struct{ kind, path, want string }{
+		{"package-b", "image/maker/sod/star835/b_1533105242_1.jpg", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/b_1533105242_1.jpg"},
+		{"package", "image/maker/sod/star835/f_1533105243_1.JPEG", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/f_1533105243_1.JPEG"},
+		// Older titles: imgsrc serves these as text/plain, so use the package host.
+		{"package-b", "image/maker/prestige/abp251/b_1424419721_1.100", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp251/b_1424419721_1.100"},
+		{"package", "image/maker/prestige/abp251/f_1424419720_1.100s", "https://faws.xcity.jp/package/large/image/maker/prestige/abp251/f_1424419720_1.100s"},
+		{"package-b", "image/maker/prestige/abp275/b_1424844827_1.", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp275/b_1424844827_1."},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, s.imageSource(tt.kind, tt.path), tt.path)
+	}
+}
