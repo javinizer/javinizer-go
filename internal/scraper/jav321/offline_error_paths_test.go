@@ -97,7 +97,7 @@ func TestOfflineRateLimitCancellationPreventsFetch(t *testing.T) {
 
 func TestOfflineSearchCandidateFallbacks(t *testing.T) {
 	for _, tc := range []struct{ name, html, want string }{
-		{"one unmatched link", `<div><a href="/video/opaque">title without ID</a></div>`, "https://www.jav321.com/video/opaque"},
+		{"one unmatched link is another title", `<div><a href="/video/opaque">title without ID</a></div>`, ""},
 		{"multiple unmatched links", `<div><a href="/video/one">one</a><a href="/video/two">two</a></div>`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

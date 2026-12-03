@@ -1,0 +1,34 @@
+package jav321
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSearch_RejectsRedirectToAnotherTitle(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			// The search jumps straight to the closest title.
+			http.Redirect(w, r, server.URL+"/video/abf00342", http.StatusFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><body><h3>Other title</h3><b>品番</b>: ABF-342<br></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), "BF-342")
+
+	require.Nil(t, result)
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok, "error %v", err)
+	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+}
