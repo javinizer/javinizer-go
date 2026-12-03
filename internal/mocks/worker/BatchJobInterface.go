@@ -894,6 +894,50 @@ func (_c *MockBatchJobInterface_GetMovieResultsForMovieID_Call) RunAndReturn(run
 	return _c
 }
 
+// GetProfileID provides a mock function for the type MockBatchJobInterface
+func (_mock *MockBatchJobInterface) GetProfileID() string {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetProfileID")
+	}
+
+	var r0 string
+	if returnFunc, ok := ret.Get(0).(func() string); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	return r0
+}
+
+// MockBatchJobInterface_GetProfileID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetProfileID'
+type MockBatchJobInterface_GetProfileID_Call struct {
+	*mock.Call
+}
+
+// GetProfileID is a helper method to define mock.On call
+func (_e *MockBatchJobInterface_Expecter) GetProfileID() *MockBatchJobInterface_GetProfileID_Call {
+	return &MockBatchJobInterface_GetProfileID_Call{Call: _e.mock.On("GetProfileID")}
+}
+
+func (_c *MockBatchJobInterface_GetProfileID_Call) Run(run func()) *MockBatchJobInterface_GetProfileID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetProfileID_Call) Return(s string) *MockBatchJobInterface_GetProfileID_Call {
+	_c.Call.Return(s)
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetProfileID_Call) RunAndReturn(run func() string) *MockBatchJobInterface_GetProfileID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetProvenance provides a mock function for the type MockBatchJobInterface
 func (_mock *MockBatchJobInterface) GetProvenance(filePath string) *resultstore.ProvenanceData {
 	ret := _mock.Called(filePath)
@@ -1308,6 +1352,57 @@ func (_c *MockBatchJobInterface_SetPersistError_Call) Return() *MockBatchJobInte
 
 func (_c *MockBatchJobInterface_SetPersistError_Call) RunAndReturn(run func(msg string)) *MockBatchJobInterface_SetPersistError_Call {
 	_c.Run(run)
+	return _c
+}
+
+// SetProfileID provides a mock function for the type MockBatchJobInterface
+func (_mock *MockBatchJobInterface) SetProfileID(profileID string) error {
+	ret := _mock.Called(profileID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetProfileID")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string) error); ok {
+		r0 = returnFunc(profileID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockBatchJobInterface_SetProfileID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetProfileID'
+type MockBatchJobInterface_SetProfileID_Call struct {
+	*mock.Call
+}
+
+// SetProfileID is a helper method to define mock.On call
+//   - profileID string
+func (_e *MockBatchJobInterface_Expecter) SetProfileID(profileID any) *MockBatchJobInterface_SetProfileID_Call {
+	return &MockBatchJobInterface_SetProfileID_Call{Call: _e.mock.On("SetProfileID", profileID)}
+}
+
+func (_c *MockBatchJobInterface_SetProfileID_Call) Run(run func(profileID string)) *MockBatchJobInterface_SetProfileID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockBatchJobInterface_SetProfileID_Call) Return(err error) *MockBatchJobInterface_SetProfileID_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockBatchJobInterface_SetProfileID_Call) RunAndReturn(run func(profileID string) error) *MockBatchJobInterface_SetProfileID_Call {
+	_c.Call.Return(run)
 	return _c
 }
 

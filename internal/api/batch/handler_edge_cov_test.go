@@ -93,6 +93,7 @@ func TestRevisionEchoHelpersNotFoundArms(t *testing.T) {
 func TestPosterCrop_FamilyMovedInsideKeyIsConflict(t *testing.T) {
 	deps, job, router := cropJobFixture(t, "CROPE-9")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
+	mockJob.EXPECT().GetProfileID().Return("").Maybe()
 	movieID := "CROPE-9"
 	mockJob.EXPECT().GetFileResultByResultID(movieID).Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-9.mp4", MovieID: movieID},
@@ -145,6 +146,7 @@ func fromURLFixture(t *testing.T, movieID string) (*coreDepsOut, *worker.BatchJo
 	t.Cleanup(imgSrv.Close)
 
 	mockJ := workermocks.NewMockBatchJobInterface(t)
+	mockJ.EXPECT().GetProfileID().Return("").Maybe()
 	mockJ.EXPECT().GetFileResultByResultID(movieID).Return(&resultstore.MovieResult{
 		ResultID:      movieID,
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/" + movieID + ".mp4", MovieID: movieID},

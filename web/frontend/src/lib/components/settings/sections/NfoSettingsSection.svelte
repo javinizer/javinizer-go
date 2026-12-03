@@ -5,13 +5,16 @@
 	import FormTemplateInput from '$lib/components/settings/FormTemplateInput.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
+	import type { Snippet } from 'svelte';
 	import type { SettingsConfig } from '$lib/api/types';
 
 	interface Props {
 		config: SettingsConfig;
+		badgeText?: string;
+		headerActions?: Snippet;
 	}
 
-	let { config }: Props = $props();
+	let { config, badgeText, headerActions }: Props = $props();
 	const nfoEnabled = $derived(config?.metadata?.nfo?.enabled ?? true);
 
 	const NFO_TITLE_TEMPLATE_TAGS = [
@@ -34,7 +37,7 @@
 	];
 </script>
 
-<SettingsSection title={m.settings_nfo_title()} description={m.settings_nfo_desc()} defaultExpanded={false}>
+<SettingsSection title={m.settings_nfo_title()} description={m.settings_nfo_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<SettingsSubsection title={m.settings_nfo_basic_subsection()}>
 		<FormToggle
 			label={m.settings_nfo_enable_label()}

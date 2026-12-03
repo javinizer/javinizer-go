@@ -17,6 +17,7 @@ import type {
 	BatchJobResponse,
 	FileResult,
 	Movie,
+	ProfileResponse,
 	Scraper,
 	UpdateRequest,
 	CompletenessConfig,
@@ -253,7 +254,10 @@ function validRecoveryOptions(value: unknown): boolean {
 	return options.overrides === undefined || validRecoveryOptions(options.overrides);
 }
 
-export function createReviewState(getJobId: () => string, returnToJobSource: () => boolean = () => false) {
+export function createReviewState(
+	getJobId: () => string,
+	returnToJobSource: () => boolean = () => false,
+) {
 	const teardownJobId = getJobId();
 	let jobId = $derived(getJobId());
 	let routeGeneration = 0;
@@ -512,7 +516,38 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 	);
 
 	const configQuery = createConfigQuery();
-	let config = $derived(configQuery.data ?? null);
+	const profilesQuery = createQuery(() => ({
+		queryKey: ['profiles'],
+		queryFn: () => {
+			if (typeof apiClient.listProfiles !== 'function') {
+				return Promise.resolve({ profiles: [], total: 0 });
+			}
+			return apiClient.listProfiles();
+		},
+		staleTime: 30_000,
+		retry: false,
+	}));
+	let profiles = $derived<ProfileResponse[]>(profilesQuery.data?.profiles ?? []);
+	const profileEffectiveQuery = createQuery(() => {
+		const profileId = job?.profile_id?.trim() ?? '';
+		return {
+			queryKey: ['profile-effective', profileId],
+			queryFn: () => {
+				if (!profileId || typeof apiClient.getProfile !== 'function') {
+					return Promise.resolve(null);
+				}
+				return apiClient.getProfile(profileId, true);
+			},
+			enabled: Boolean(profileId && !job?.profile_missing),
+			staleTime: 30_000,
+			retry: false,
+		};
+	});
+	let config = $derived(
+		job?.profile_id && !job?.profile_missing
+			? (profileEffectiveQuery.data?.effective_config ?? configQuery.data ?? null)
+			: (configQuery.data ?? null),
+	);
 
 	let completenessConfig = $derived<CompletenessConfig | undefined>(
 		config?.metadata?.completeness?.enabled ? config.metadata.completeness : undefined,
@@ -521,6 +556,16 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 	let currentMovieIndex = $state(0);
 	let editedMovies = new SvelteMap<string, Movie>();
 	let organizing = $state(false);
+	let swappingProfile = $state(false);
+	let suggestedProfileDestination = $state<string | null>(null);
+	let profileSwapDisabled = $derived(
+		!job ||
+			job.status === 'running' ||
+			job.status === 'organized' ||
+			job.status === 'reverted' ||
+			organizing ||
+			swappingProfile,
+	);
 	let pendingMovieSave = $state<symbol | null>(null);
 	let destinationPath = $state('');
 	let organizeOperation = $state<OrganizeOperation>('move');
@@ -600,7 +645,13 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		for (const [path, result] of Object.entries(job?.results ?? {})) {
 			if (result.status === 'failed' && !result.recovery_warning && result.movie) paths.add(path);
 		}
-		return Array.from(paths).filter((path) => !job?.excluded?.[path] && !job?.results?.[path]?.recovery_warning && !fileStatuses.get(path)?.recovery_warning && !currentCommittedWarning(path));
+		return Array.from(paths).filter(
+			(path) =>
+				!job?.excluded?.[path] &&
+				!job?.results?.[path]?.recovery_warning &&
+				!fileStatuses.get(path)?.recovery_warning &&
+				!currentCommittedWarning(path),
+		);
 	}
 	function videoCollisionRequest() {
 		const options =
@@ -812,6 +863,115 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 	});
 
 	let availableScrapers: Scraper[] = $state([]);
+	let scrapersProfileId: string | null = null;
+
+	function activeScraperProfileId(targetJob: BatchJobResponse | null = job): string {
+		return targetJob?.profile_id && !targetJob?.profile_missing ? targetJob.profile_id : '';
+	}
+
+	function invalidateScrapersIfProfileChanged(nextJob: BatchJobResponse | null) {
+		const nextProfileId = activeScraperProfileId(nextJob);
+		if (scrapersProfileId !== null && scrapersProfileId !== nextProfileId) {
+			availableScrapers = [];
+			scrapersProfileId = null;
+		}
+	}
+
+	async function ensureScrapersForActiveProfile(): Promise<Scraper[]> {
+		const targetJobId = jobId;
+		const targetGeneration = routeGeneration;
+		const activeProfileId = activeScraperProfileId();
+		if (availableScrapers.length > 0 && scrapersProfileId === activeProfileId) {
+			return availableScrapers;
+		}
+		const loaded = activeProfileId
+			? await apiClient.getScrapers(activeProfileId)
+			: await apiClient.getScrapers();
+		if (jobId !== targetJobId || routeGeneration !== targetGeneration) {
+			return availableScrapers;
+		}
+		availableScrapers = loaded;
+		scrapersProfileId = activeProfileId;
+		return loaded;
+	}
+
+	async function tryLoadScrapersForActiveProfile(
+		targetJobId: string,
+		targetGeneration: number,
+	): Promise<boolean> {
+		try {
+			await ensureScrapersForActiveProfile();
+			return jobId === targetJobId && routeGeneration === targetGeneration;
+		} catch {
+			if (jobId === targetJobId && routeGeneration === targetGeneration) {
+				toastStore.error(m.review_failed_to_load_scrapers());
+			}
+			return false;
+		}
+	}
+
+	async function swapProfile(newProfileId: string) {
+		if (!job || profileSwapDisabled) return;
+		const targetJobId = jobId;
+		const targetGeneration = routeGeneration;
+		swappingProfile = true;
+		try {
+			const resp = await apiClient.updateBatchJobProfile(targetJobId, newProfileId);
+			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
+			if (job && job.id === targetJobId) {
+				acceptJobSnapshot({
+					...job,
+					profile_id: resp.profile_id || undefined,
+					profile_name: resp.profile_name || undefined,
+					profile_missing: false,
+				});
+			}
+			availableScrapers = [];
+			scrapersProfileId = null;
+			videoCollisionEpoch += 1;
+			videoCollisionPending = false;
+			videoCollisionAttemptSignature = '';
+			videoCollisionSignature = '';
+			videoCollisionReport = null;
+			videoCollisionError = null;
+			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
+			void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] });
+			void queryClient.invalidateQueries({ queryKey: ['organize-preview', targetJobId] });
+			void queryClient.invalidateQueries({ queryKey: ['profile-effective'] });
+			toastStore.success(
+				m.review_profile_swapped_toast({
+					name: resp.profile_name || m.profile_default_option(),
+				}),
+			);
+			const nextDest = resp.destination_dir?.trim() ?? '';
+			if (nextDest && nextDest !== destinationPath.trim()) {
+				suggestedProfileDestination = nextDest;
+			} else {
+				suggestedProfileDestination = null;
+			}
+		} catch (err) {
+			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
+			toastStore.error(
+				m.review_profile_swap_failed({
+					error: err instanceof Error ? err.message : String(err),
+				}),
+			);
+		} finally {
+			if (jobId === targetJobId && routeGeneration === targetGeneration) {
+				swappingProfile = false;
+			}
+		}
+	}
+
+	function useSuggestedProfileDestination() {
+		if (!suggestedProfileDestination) return;
+		destinationPath = suggestedProfileDestination;
+		suggestedProfileDestination = null;
+	}
+
+	function dismissSuggestedProfileDestination() {
+		suggestedProfileDestination = null;
+	}
 	let showRescrapeModal = $state(false);
 	let rescrapeMovieId = $state('');
 	let rescrapeResultId = $state('');
@@ -867,7 +1027,8 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		job
 			? (Object.values((job as BatchJobResponse).results) as FileResult[]).filter(
 					(r) =>
-						r.status === 'failed' && !r.recovery_warning &&
+						r.status === 'failed' &&
+						!r.recovery_warning &&
 						!isCreditBlockedResult(r) &&
 						!((job as BatchJobResponse).excluded ?? {})[r.file_path],
 				)
@@ -876,7 +1037,10 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 
 	const creditBlockedResults = $derived(
 		Object.values(job?.results ?? {}).filter(
-			(result) => !result.recovery_warning && isCreditBlockedResult(result) && !job?.excluded?.[result.file_path],
+			(result) =>
+				!result.recovery_warning &&
+				isCreditBlockedResult(result) &&
+				!job?.excluded?.[result.file_path],
 		),
 	);
 	const recoveredCreditStatuses = $derived(
@@ -895,17 +1059,40 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		if (!results.some((result) => result.recovery_warning)) {
 			return recoveredCreditStatuses;
 		}
-		return new Map<string, FileStatus>(results.flatMap((result): [string, FileStatus][] => {
-			if (result.recovery_warning) return [[result.file_path, { status: 'success', recovery_warning: result.recovery_warning }]];
-			if (result.status === 'failed') return [[result.file_path, {
-				status: 'failed', error: result.error, error_code: result.error_code,
-			}]];
-			if (result.status !== 'completed') return [];
-			return [[result.file_path, {
-				status: result.video_outcome === 'skipped' ? 'skipped' : result.video_outcome === 'replaced' ? 'replaced' : 'success',
-				...(result.recovery_warning ? { recovery_warning: result.recovery_warning } : {}),
-			}]];
-		}));
+		return new Map<string, FileStatus>(
+			results.flatMap((result): [string, FileStatus][] => {
+				if (result.recovery_warning)
+					return [
+						[result.file_path, { status: 'success', recovery_warning: result.recovery_warning }],
+					];
+				if (result.status === 'failed')
+					return [
+						[
+							result.file_path,
+							{
+								status: 'failed',
+								error: result.error,
+								error_code: result.error_code,
+							},
+						],
+					];
+				if (result.status !== 'completed') return [];
+				return [
+					[
+						result.file_path,
+						{
+							status:
+								result.video_outcome === 'skipped'
+									? 'skipped'
+									: result.video_outcome === 'replaced'
+										? 'replaced'
+										: 'success',
+							...(result.recovery_warning ? { recovery_warning: result.recovery_warning } : {}),
+						},
+					],
+				];
+			}),
+		);
 	});
 
 	const creditGuidance = $derived(
@@ -1057,6 +1244,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 			queryKey: [
 				'organize-preview',
 				jobId,
+				job?.profile_id ?? '',
 				currentResult?.result_id,
 				currentMovie?.id,
 				operationMode,
@@ -1241,15 +1429,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		if (selectedMovieIds.size === 0) return;
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
-		if (availableScrapers.length === 0) {
-			try {
-				availableScrapers = await apiClient.getScrapers();
-			} catch {
-				toastStore.error(m.review_failed_to_load_scrapers());
-				return;
-			}
-		}
-		if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
+		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
 		rescrapeMovieId = '';
 		bulkRescrapeMovieIds = Array.from(selectedMovieIds);
 		rescrapeSelectedScrapers = availableScrapers.filter((s) => s.enabled).map((s) => s.name);
@@ -1599,23 +1779,36 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		navigateBrowse: async (completedApplyGeneration) => {
 			// Cleanup warnings may arrive after the controller scheduled its timer,
 			// or while source validation awaits I/O. Keep either live or REST warning visible.
-			const hasRecoveryWarning = () => expectedOrganizeFilePaths.some((path) =>
-				!job?.excluded?.[path] && (
-					!!fileStatuses.get(path)?.recovery_warning || !!job?.results?.[path]?.recovery_warning || !!currentCommittedWarning(path)
-				),
-			);
-			if (leavingReview || disposed || completedApplyGeneration === undefined ||
-				job?.apply_generation !== completedApplyGeneration || hasRecoveryWarning()) return;
+			const hasRecoveryWarning = () =>
+				expectedOrganizeFilePaths.some(
+					(path) =>
+						!job?.excluded?.[path] &&
+						(!!fileStatuses.get(path)?.recovery_warning ||
+							!!job?.results?.[path]?.recovery_warning ||
+							!!currentCommittedWarning(path)),
+				);
+			if (
+				leavingReview ||
+				disposed ||
+				completedApplyGeneration === undefined ||
+				job?.apply_generation !== completedApplyGeneration ||
+				hasRecoveryWarning()
+			)
+				return;
 			// Only successful automatic completion from Jobs requests this job's
 			// source. Validate at return time, never by doing filesystem I/O on polls.
 			const targetJobId = jobId;
 			const targetGeneration = routeGeneration;
 			const targetApplyGeneration = completedApplyGeneration;
 			const targetNavigationEpoch = returnNavigationEpoch;
-			let source = returnToJobSource() && job?.id === targetJobId ? job.browse_source_path : undefined;
+			let source =
+				returnToJobSource() && job?.id === targetJobId ? job.browse_source_path : undefined;
 			if (source) {
 				try {
-					const listing = await apiClient.browse({ path: source, scope: 'operation' }, { timeoutMs: 5000 });
+					const listing = await apiClient.browse(
+						{ path: source, scope: 'operation' },
+						{ timeoutMs: 5000 },
+					);
 					source = listing.current_path || undefined;
 				} catch {
 					// Missing/moved, inaccessible, or legacy sources retain last Browse.
@@ -1623,8 +1816,17 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 				}
 			}
 			// The user may leave Review or switch jobs while validation is in flight.
-			if (disposed || jobId !== targetJobId || routeGeneration !== targetGeneration ||
-				returnNavigationEpoch !== targetNavigationEpoch || job?.apply_generation !== targetApplyGeneration || organizing || organizeStatus !== 'completed' || hasRecoveryWarning()) return;
+			if (
+				disposed ||
+				jobId !== targetJobId ||
+				routeGeneration !== targetGeneration ||
+				returnNavigationEpoch !== targetNavigationEpoch ||
+				job?.apply_generation !== targetApplyGeneration ||
+				organizing ||
+				organizeStatus !== 'completed' ||
+				hasRecoveryWarning()
+			)
+				return;
 			if (source) void goto('/browse', { state: { browseReturnPath: source } });
 			else void goto('/browse');
 		},
@@ -1643,13 +1845,18 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 	const committedWarningViews = new SvelteMap<string, { generation: number; warning: string }>();
 	function rememberCommittedWarnings() {
 		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
-		if (generation === undefined || job?.id !== jobId || job.apply_generation !== generation) return;
+		if (generation === undefined || job?.id !== jobId || job.apply_generation !== generation)
+			return;
 		for (const path of expectedOrganizeFilePaths) {
 			if (job.excluded?.[path]) continue;
 			// A running N+1 snapshot can still contain N's unprocessed result.
 			// Only terminal REST reconciliation or validated live success proves publication.
-			const terminal = ['completed', 'organized', 'reverted', 'failed', 'cancelled'].includes(job.status);
-			const warning = fileStatuses.get(path)?.recovery_warning || (terminal ? job.results?.[path]?.recovery_warning : undefined);
+			const terminal = ['completed', 'organized', 'reverted', 'failed', 'cancelled'].includes(
+				job.status,
+			);
+			const warning =
+				fileStatuses.get(path)?.recovery_warning ||
+				(terminal ? job.results?.[path]?.recovery_warning : undefined);
 			if (!warning) continue;
 			const previous = committedWarningViews.get(path);
 			if (previous?.generation !== generation || previous.warning !== warning) {
@@ -1658,6 +1865,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		}
 	}
 	function acceptJobSnapshot(nextJob: BatchJobResponse | null) {
+		invalidateScrapersIfProfileChanged(nextJob);
 		job = reconcileJobSnapshot(job, nextJob);
 		// Capture positive evidence at validated state ingress, even if another
 		// same-generation snapshot replaces it before a render/effect flush.
@@ -1669,17 +1877,26 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
 		untrack(() => {
 			for (const [path, previous] of committedWarningViews) {
-				if (!paths.includes(path) || (generation !== undefined && previous.generation !== generation) ||
-					(jobGeneration !== undefined && jobGeneration > previous.generation)) committedWarningViews.delete(path);
+				if (
+					!paths.includes(path) ||
+					(generation !== undefined && previous.generation !== generation) ||
+					(jobGeneration !== undefined && jobGeneration > previous.generation)
+				)
+					committedWarningViews.delete(path);
 			}
 		});
 	});
 	function currentCommittedWarning(path: string): string | undefined {
 		const observation = committedWarningViews.get(path);
 		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
-		return generation !== undefined && observation?.generation === generation && job?.id === jobId &&
-			job?.apply_generation === generation && expectedOrganizeFilePaths.includes(path) && !job?.excluded?.[path]
-			? observation.warning : undefined;
+		return generation !== undefined &&
+			observation?.generation === generation &&
+			job?.id === jobId &&
+			job?.apply_generation === generation &&
+			expectedOrganizeFilePaths.includes(path) &&
+			!job?.excluded?.[path]
+			? observation.warning
+			: undefined;
 	}
 
 	const rescrapeController = createRescrapeController({
@@ -1733,7 +1950,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		toastSuccess: (message, duration) => toastStore.success(message, duration),
 		toastError: (message, duration) => toastStore.error(message, duration),
 		api: {
-			getScrapers: () => apiClient.getScrapers(),
+			getScrapers: () => ensureScrapersForActiveProfile(),
 			rescrapeBatchMovie: (nextJobId, resultId, req) =>
 				apiClient.rescrapeBatchMovie(nextJobId, resultId, req),
 		},
@@ -1889,6 +2106,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 			toastStore.error(m.review_unable_to_open_rescrape());
 			return;
 		}
+		invalidateScrapersIfProfileChanged(job);
 		await rescrapeController.openRescrapeModal(group.primaryResult.result_id);
 	}
 
@@ -1896,15 +2114,7 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
 		bulkRescrapeMovieIds = [];
-		if (availableScrapers.length === 0) {
-			try {
-				availableScrapers = await apiClient.getScrapers();
-			} catch {
-				toastStore.error(m.review_failed_to_load_scrapers());
-				return;
-			}
-		}
-		if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
+		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
 		rescrapeTargetResult = result;
 		rescrapeMovieId = result.movie_id;
 		rescrapeResultId = result.result_id;
@@ -1923,7 +2133,11 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		}
 	});
 
-	async function executeRescrape(mode?: { manualSearchMode: boolean; manualSearchInput: string; showOfflineEvidence?: boolean }) {
+	async function executeRescrape(mode?: {
+		manualSearchMode: boolean;
+		manualSearchInput: string;
+		showOfflineEvidence?: boolean;
+	}) {
 		const targetJobId = jobId;
 		await runForJob(targetJobId, () => rescrapeController.executeRescrape(mode));
 	}
@@ -2160,6 +2374,9 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 			cropApplying = false;
 			posterCropStates.clear();
 			availableScrapers = [];
+			scrapersProfileId = null;
+			swappingProfile = false;
+			suggestedProfileDestination = null;
 			showRescrapeModal = false;
 			rescrapeMovieId = '';
 			rescrapeResultId = '';
@@ -2681,7 +2898,8 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		},
 		get organizeStatus() {
 			if (organizeStatus !== 'idle') return organizeStatus;
-			if (Array.from(recoveredApplyStatuses.values()).some((status) => status.status === 'failed')) return 'failed';
+			if (Array.from(recoveredApplyStatuses.values()).some((status) => status.status === 'failed'))
+				return 'failed';
 			return recoveredApplyStatuses.size > 0 ? 'completed' : organizeStatus;
 		},
 		get canRetryFailed() {
@@ -2710,7 +2928,10 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 				if (!warning) continue;
 				const live = fileStatuses.get(path);
 				displayed ??= new Map(fileStatuses);
-				displayed.set(path, { status: live?.status === 'replaced' ? 'replaced' : 'success', recovery_warning: warning });
+				displayed.set(path, {
+					status: live?.status === 'replaced' ? 'replaced' : 'success',
+					recovery_warning: warning,
+				});
 			}
 			return displayed ?? fileStatuses;
 		},
@@ -3107,5 +3328,20 @@ export function createReviewState(getJobId: () => string, returnToJobSource: () 
 		organizeAll,
 		updateAll,
 		retryFailed,
+		get profiles() {
+			return profiles;
+		},
+		get swappingProfile() {
+			return swappingProfile;
+		},
+		get profileSwapDisabled() {
+			return profileSwapDisabled;
+		},
+		get suggestedProfileDestination() {
+			return suggestedProfileDestination;
+		},
+		swapProfile,
+		useSuggestedProfileDestination,
+		dismissSuggestedProfileDestination,
 	};
 }

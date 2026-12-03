@@ -202,6 +202,7 @@ async function mockAPI(context: BrowserContext) {
 			'/api/v1/scrapers': {
 				scrapers: [{ name: 'javlibrary', display_title: 'JAVLibrary', enabled: true }],
 			},
+			'/api/v1/profiles': { profiles: [], total: 0 },
 			'/api/v1/version': { current: 'test', update_available: false, source: 'disabled' },
 			'/api/v1/jobs': { jobs: [], total: 0 },
 			'/api/v1/genres/favorites': { favorites: [] },

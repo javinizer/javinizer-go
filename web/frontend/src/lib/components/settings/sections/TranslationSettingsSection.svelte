@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { formatDate } from '$lib/i18n/format';
+	import type { Snippet } from 'svelte';
 	import { RefreshCw, ChevronDown, Check } from 'lucide-svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import TranslationModelPicker from '$lib/components/settings/TranslationModelPicker.svelte';
@@ -16,7 +17,10 @@
 	interface Props {
 		config: SettingsConfig;
 		inputClass: string;
-	selectClass: string;
+		selectClass: string;
+		profileMode?: boolean;
+		badgeText?: string;
+		headerActions?: Snippet;
 		fetchTranslationModels: () => Promise<void>;
 		fetchingTranslationModels: boolean;
 		translationModelOptions: string[];
@@ -24,7 +28,11 @@
 
 	let {
 		config,
-		inputClass, selectClass,
+		inputClass,
+		selectClass,
+		profileMode = false,
+		badgeText,
+		headerActions,
 		fetchTranslationModels,
 		fetchingTranslationModels,
 		translationModelOptions
@@ -76,7 +84,12 @@
 	}
 </script>
 
-<SettingsSection title={m.settings_translation_title()} description={m.settings_translation_desc()} defaultExpanded={false}>
+<SettingsSection title={m.settings_translation_title()} description={m.settings_translation_desc()} defaultExpanded={false} {badgeText} {headerActions}>
+	{#if profileMode}
+		<p class="text-xs text-muted-foreground mb-4 rounded-md border border-border bg-muted/30 px-3 py-2">
+			{m.settings_profile_translation_inherited_note()}
+		</p>
+	{/if}
 	<SettingsSubsection title={m.settings_translation_general_subsection()}>
 		<FormToggle
 			label={m.settings_translation_enable_label()}
@@ -102,7 +115,8 @@
 		</fieldset>
 	</SettingsSubsection>
 
-	{#if config.metadata.translation?.provider === 'openai'}
+	{#if !profileMode}
+		{#if config.metadata.translation?.provider === 'openai'}
 		<SettingsSubsection title={m.settings_translation_openai_subsection()}>
 			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
 				<FormTextInput
@@ -404,10 +418,11 @@
 				/>
 			</fieldset>
 		</SettingsSubsection>
+		{/if}
 	{/if}
 
-	<SettingsSubsection title={m.settings_translation_options_subsection()} isCollapsible={true} isExpanded={advancedExpanded} onToggle={() => advancedExpanded = !advancedExpanded}>
-		{#if advancedExpanded}
+	<SettingsSubsection title={m.settings_translation_options_subsection()} isCollapsible={!profileMode} isExpanded={profileMode || advancedExpanded} onToggle={() => advancedExpanded = !advancedExpanded}>
+		{#if profileMode || advancedExpanded}
 			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
 				<FormTextInput
 					label={m.settings_translation_source_language_label()}
@@ -431,18 +446,20 @@
 					}}
 				/>
 
-				<FormNumberInput
-					label={m.settings_translation_timeout_label()}
-					description={m.settings_translation_timeout_desc()}
-					value={config.metadata.translation?.timeout_seconds ?? 60}
-					min={5}
-					max={300}
-					unit={m.common_unit_seconds()}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						config.metadata.translation!.timeout_seconds = val;
-					}}
-				/>
+				{#if !profileMode}
+					<FormNumberInput
+						label={m.settings_translation_timeout_label()}
+						description={m.settings_translation_timeout_desc()}
+						value={config.metadata.translation?.timeout_seconds ?? 60}
+						min={5}
+						max={300}
+						unit={m.common_unit_seconds()}
+						onchange={(val) => {
+							if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
+							config.metadata.translation!.timeout_seconds = val;
+						}}
+					/>
+				{/if}
 
 				<FormToggle
 					label={m.settings_translation_apply_primary_label()}

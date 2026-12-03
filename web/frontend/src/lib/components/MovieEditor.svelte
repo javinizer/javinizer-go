@@ -15,6 +15,7 @@
 		showFieldSources?: boolean;
 		jobId?: string;
 		resultId?: string;
+		profileId?: string;
 		nfoDifferences?: FieldDifference[];
 		favoriteGenres?: string[];
 		favoritedGenreNames?: Set<string>;
@@ -24,7 +25,7 @@
 		compact?: boolean;
 	}
 
-	let { movie, originalMovie, onUpdate, fieldSources, showFieldSources = false, jobId, resultId, nfoDifferences, favoriteGenres = [], favoritedGenreNames = new Set<string>(), onAddFavorite, onRemoveFavorite, favoriteMutationPending = false, compact = false }: Props = $props();
+	let { movie, originalMovie, onUpdate, fieldSources, showFieldSources = false, jobId, resultId, profileId, nfoDifferences, favoriteGenres = [], favoritedGenreNames = new Set<string>(), onAddFavorite, onRemoveFavorite, favoriteMutationPending = false, compact = false }: Props = $props();
 
 	// Create a local editable copy - initialized by effect
 	let editedMovie = $state<Movie>({} as Movie);
@@ -39,12 +40,12 @@
 	let previewGeneration = 0;
 
 	const previewSignature = $derived(buildDisplayTitlePreviewSignature(editedMovie));
-	const previewRequestKey = $derived(JSON.stringify([jobId ?? '', resultId ?? '', previewSignature]));
+	const previewRequestKey = $derived(JSON.stringify([jobId ?? '', resultId ?? '', profileId ?? '', previewSignature]));
 
 	let previewTargetKey = '';
 
 	$effect(() => {
-		const [jid, rid] = JSON.parse(previewRequestKey) as [string, string, string];
+		const [jid, rid] = JSON.parse(previewRequestKey) as [string, string, string, string];
 		const gen = ++previewGeneration;
 		clearTimeout(previewTimer);
 		const targetKey = JSON.stringify([jid, rid]);

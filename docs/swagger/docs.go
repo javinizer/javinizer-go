@@ -5412,6 +5412,15 @@ const docTemplate = `{
                 "persist_error": {
                     "type": "string"
                 },
+                "profile_id": {
+                    "type": "string"
+                },
+                "profile_missing": {
+                    "type": "boolean"
+                },
+                "profile_name": {
+                    "type": "string"
+                },
                 "progress": {
                     "type": "number"
                 },
@@ -5569,6 +5578,9 @@ const docTemplate = `{
                     "description": "Merge strategy preset: conservative, gap-fill, aggressive (overrides scalar/array strategies)",
                     "type": "string",
                     "example": "conservative"
+                },
+                "profile_id": {
+                    "type": "string"
                 },
                 "scalar_strategy": {
                     "description": "For Update mode: prefer-nfo, prefer-scraper, preserve-existing, fill-missing-only",
@@ -7132,6 +7144,9 @@ const docTemplate = `{
                 "path": {
                     "type": "string",
                     "example": "/path/to/videos"
+                },
+                "profile_id": {
+                    "type": "string"
                 },
                 "recursive": {
                     "type": "boolean",

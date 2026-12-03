@@ -161,6 +161,7 @@ for (const width of [1280, 390]) {
 			const reads: Record<string, unknown> = {
 				'/api/v1/auth/status': { initialized: true, authenticated: true, username: 'fixture' },
 				'/api/v1/config': mockConfig,
+				'/api/v1/profiles': { profiles: [], total: 0 },
 				'/api/v1/scrapers': { scrapers: [] },
 				'/api/v1/version': { current: 'test', update_available: false, source: 'disabled' },
 				'/api/v1/jobs': { jobs: [], total: 0 },

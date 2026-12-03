@@ -1,14 +1,13 @@
 package system
 
 import (
-	"github.com/javinizer/javinizer-go/internal/api/core"
-
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-func scraperDisplayTitleAndOptions(deps *core.APIDeps, name string, profileChoices, downloadProfileChoices []contracts.ScraperChoice) (string, []contracts.ScraperOption) {
-	if deps != nil {
-		if result, exists := deps.GetScraperOptions(name); exists {
+func scraperDisplayTitleAndOptionsFromLister(lister scraperutil.ScraperListerInterface, name string, profileChoices, downloadProfileChoices []contracts.ScraperChoice) (string, []contracts.ScraperOption) {
+	if lister != nil {
+		if result, exists := lister.GetOptions(name); exists {
 			options := make([]contracts.ScraperOption, 0, len(result.Options)+10)
 			options = append(options, result.Options...)
 

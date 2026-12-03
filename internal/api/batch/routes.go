@@ -17,6 +17,7 @@ func RegisterRoutes(protected *gin.RouterGroup, rt *core.APIRuntime) {
 	{
 		batch.GET("/:id", getBatchJob(rt))
 		batch.DELETE("/:id", deleteBatchJob(rt))
+		batch.PATCH("/:id/profile", updateBatchJobProfile(rt))
 		batch.POST("/:id/cancel", cancelBatchJob(rt))
 		batch.PATCH("/:id/results/:resultId", updateBatchMovie(rt))
 		batch.POST("/:id/movies/batch-exclude", batchExcludeMovies(rt))

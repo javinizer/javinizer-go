@@ -14,6 +14,7 @@ export interface ScanRequest {
 	path: string;
 	recursive: boolean;
 	filter?: string; // Filter folder/file names (case-insensitive substring match)
+	profile_id?: string;
 }
 
 export interface ScanResponse {
@@ -194,6 +195,7 @@ export interface BatchScrapeRequest {
 	operation_mode?: OperationMode; // Per-request override of config operation_mode
 	manual_inputs?: Record<string, string>; // Per-file manual input override keyed by file path; an ID scrapes as that ID (bypasses matcher), a URL scrapes with URL-compatible scrapers
 	apply_plan?: BatchApplyPlan;
+	profile_id?: string;
 }
 
 export interface RescrapeRequest {
@@ -544,6 +546,9 @@ export interface BatchJobResponse {
 	update: boolean;
 	persist_error?: string;
 	apply_plan?: BatchApplyPlan;
+	profile_id?: string;
+	profile_name?: string;
+	profile_missing?: boolean;
 }
 
 export interface ProgressMessage {
@@ -1254,6 +1259,7 @@ export interface ActressDatabaseConfig {
 	enabled?: boolean;
 	auto_add?: boolean;
 	convert_alias?: boolean;
+	collision_policy?: string;
 }
 
 export interface GenreReplacementConfig {
@@ -1333,6 +1339,7 @@ export interface OutputConfig {
 	image_quality?: number;
 	poster_fallback_mode?: '' | 'legacy' | 'center' | 'fit';
 	move_subtitles: boolean;
+	move_files?: boolean;
 	subtitle_extensions: string[];
 	operation_mode: OperationMode;
 	rename_file: boolean;
@@ -1340,6 +1347,7 @@ export interface OutputConfig {
 	group_actress: boolean;
 	group_actress_min?: number;
 	group_actress_name: string;
+	group_unknown_actress_name?: string;
 	poster_format: string;
 	fanart_format: string;
 	trailer_format: string;
@@ -1739,4 +1747,202 @@ export interface DumpSearchResult {
 	dvd_id: string | null;
 	state?: 'mapped' | 'no_dvd_id';
 	matches?: DumpSearchMatch[];
+}
+
+export interface ScraperSettingsOverride {
+	enabled?: boolean;
+	language?: string;
+	extra?: Record<string, unknown>;
+}
+
+export interface ScrapersOverride {
+	priority?: string[];
+	scrape_actress?: boolean;
+	overrides?: Record<string, ScraperSettingsOverride>;
+}
+
+export interface NFOOverride {
+	enabled?: boolean;
+	per_file?: boolean;
+	include_fanart?: boolean;
+	include_trailer?: boolean;
+	include_stream_details?: boolean;
+	include_originalpath?: boolean;
+	actress_as_tag?: boolean;
+	add_generic_role?: boolean;
+	alt_name_role?: boolean;
+	use_credited_name?: boolean;
+	include_actress_images?: boolean;
+	display_title?: string;
+	filename_template?: string;
+	first_name_order?: boolean;
+	actress_language_ja?: boolean;
+	rating_source?: string;
+	tagline?: string;
+	unknown_actress_mode?: string;
+	unknown_actress_text?: string;
+	tag?: string[];
+	credits?: string[];
+}
+
+export interface TranslationFieldsOverride {
+	title?: boolean;
+	original_title?: boolean;
+	description?: boolean;
+	director?: boolean;
+	maker?: boolean;
+	label?: boolean;
+	series?: boolean;
+	genres?: boolean;
+	actresses?: boolean;
+}
+
+export interface TranslationOverride {
+	enabled?: boolean;
+	provider?: string;
+	source_language?: string;
+	target_language?: string;
+	apply_to_primary?: boolean;
+	overwrite_existing_target?: boolean;
+	fields?: TranslationFieldsOverride;
+}
+
+export interface ActressDatabaseOverride {
+	enabled?: boolean;
+	auto_add?: boolean;
+	convert_alias?: boolean;
+	collision_policy?: string;
+}
+
+export interface GenreReplacementOverride {
+	enabled?: boolean;
+	auto_add?: boolean;
+}
+
+export interface WordReplacementOverride {
+	enabled?: boolean;
+}
+
+export interface TagDatabaseOverride {
+	enabled?: boolean;
+}
+
+export type PriorityConfig = Record<string, string[]>;
+
+export interface MetadataOverride {
+	priority?: PriorityConfig;
+	nfo?: NFOOverride;
+	ignore_genres?: string[];
+	required_fields?: string[];
+	translation?: TranslationOverride;
+	actress_database?: ActressDatabaseOverride;
+	genre_replacement?: GenreReplacementOverride;
+	word_replacement?: WordReplacementOverride;
+	tag_database?: TagDatabaseOverride;
+}
+
+export interface MatchingOverride {
+	extensions?: string[];
+	min_size_mb?: number;
+	exclude_patterns?: string[];
+	regex_enabled?: boolean;
+	regex_pattern?: string;
+}
+
+export interface OutputOverride {
+	folder_format?: string;
+	file_format?: string;
+	subfolder_format?: string[];
+	actress_delimiter?: string;
+	max_title_length?: number;
+	max_path_length?: number;
+	first_name_order?: boolean;
+	actress_language_ja?: boolean;
+	operation_mode?: OperationMode;
+	rename_file?: boolean;
+	allow_revert?: boolean;
+	group_actress?: boolean;
+	group_actress_min?: number;
+	group_actress_name?: string;
+	group_unknown_actress_name?: string;
+	move_subtitles?: boolean;
+	move_files?: boolean;
+	subtitle_extensions?: string[];
+	poster_fallback_mode?: string;
+	poster_format?: string;
+	max_poster_height?: number;
+	fanart_format?: string;
+	trailer_format?: string;
+	screenshot_format?: string;
+	screenshot_folder?: string;
+	screenshot_padding?: number;
+	actress_folder?: string;
+	actress_format?: string;
+	download_cover?: boolean;
+	download_poster?: boolean;
+	download_extrafanart?: boolean;
+	download_trailer?: boolean;
+	download_actress?: boolean;
+	download_timeout?: number;
+}
+
+export type ProfileSectionName = 'file_matching' | 'metadata' | 'output' | 'scrapers';
+
+export interface ProfileOverrides {
+	scrapers?: ScrapersOverride;
+	metadata?: MetadataOverride;
+	file_matching?: MatchingOverride;
+	output?: OutputOverride;
+}
+
+export interface ProfileResponse {
+	id: string;
+	slug: string;
+	name: string;
+	description: string;
+	source_dir: string;
+	destination_dir: string;
+	default_apply_plan?: BatchApplyPlan | null;
+	selected_scrapers: string[];
+	overrides: ProfileOverrides;
+	overridden_sections: ProfileSectionName[];
+	version: number;
+	created_at: string;
+	updated_at: string;
+	effective_config?: Config;
+}
+
+export interface ListProfilesResponse {
+	profiles: ProfileResponse[];
+	total: number;
+}
+
+export interface CreateProfileRequest {
+	name?: string;
+	slug?: string;
+	description?: string;
+	source_dir?: string;
+	destination_dir?: string;
+	default_apply_plan?: BatchApplyPlan | null;
+	selected_scrapers?: string[];
+	overrides?: ProfileOverrides;
+	clone_from?: string;
+}
+
+export interface UpdateProfileRequest {
+	name: string;
+	slug: string;
+	description: string;
+	source_dir: string;
+	destination_dir: string;
+	default_apply_plan?: BatchApplyPlan | null;
+	selected_scrapers: string[];
+	overrides: ProfileOverrides;
+}
+
+export interface UpdateJobProfileResponse {
+	job_id: string;
+	profile_id: string;
+	profile_name: string;
+	destination_dir: string;
 }

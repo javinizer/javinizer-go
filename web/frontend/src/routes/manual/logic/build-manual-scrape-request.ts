@@ -19,6 +19,7 @@ export interface ManualScrapeOptions {
 	scalar_strategy?: BatchScrapeRequest['scalar_strategy'];
 	array_strategy?: BatchScrapeRequest['array_strategy'];
 	update?: boolean;
+	profile_id?: string;
 }
 
 // classifyInput is a cosmetic hint for the tri-state badge (D5). It is NOT
@@ -46,7 +47,7 @@ export function classifyInput(input: string): InputClass {
 // `stored[f] ?? ''` per row.
 export function mergeManualInputs(
 	stored: Record<string, string>,
-	files: string[]
+	files: string[],
 ): Record<string, string> {
 	const merged: Record<string, string> = {};
 	for (const f of files) {
@@ -60,7 +61,7 @@ export function mergeManualInputs(
 
 export function buildManualScrapeRequest(
 	rows: ManualRow[],
-	opts: ManualScrapeOptions
+	opts: ManualScrapeOptions,
 ): BatchScrapeRequest {
 	const files: string[] = [];
 	const manual_inputs: Record<string, string> = {};
@@ -72,22 +73,26 @@ export function buildManualScrapeRequest(
 		}
 	}
 	const plan = opts.apply_plan ? normalizePersistedApplyPlan(opts.apply_plan) : undefined;
-	const legacy = plan ? projectLegacyPlan(plan) : {
-		destination: opts.destination,
-		operation_mode: opts.operation_mode,
-		update: opts.update,
-		preset: opts.preset,
-		scalar_strategy: opts.scalar_strategy,
-		array_strategy: opts.array_strategy
-	};
+	const legacy = plan
+		? projectLegacyPlan(plan)
+		: {
+				destination: opts.destination,
+				operation_mode: opts.operation_mode,
+				update: opts.update,
+				preset: opts.preset,
+				scalar_strategy: opts.scalar_strategy,
+				array_strategy: opts.array_strategy,
+			};
+	const profileId = opts.profile_id?.trim();
 	return {
 		files,
 		...(opts.show_offline_evidence ? { show_offline_evidence: true } : {}),
+		...(profileId ? { profile_id: profileId } : {}),
 		strict: false,
 		force: opts.force ?? false,
 		...legacy,
 		apply_plan: plan,
 		selected_scrapers: opts.selected_scrapers,
-		manual_inputs: Object.keys(manual_inputs).length > 0 ? manual_inputs : undefined
+		manual_inputs: Object.keys(manual_inputs).length > 0 ? manual_inputs : undefined,
 	};
 }

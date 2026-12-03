@@ -3,8 +3,10 @@
 	import { flip } from 'svelte/animate';
 	import { quintOut } from 'svelte/easing';
 	import { fade, slide } from 'svelte/transition';
+	import type { Snippet } from 'svelte';
 	import { ChevronDown, ChevronRight } from 'lucide-svelte';
 	import Button from '$lib/components/ui/Button.svelte';
+	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import type { SettingsConfig, ScraperOption, ScraperSettings } from '$lib/api/types';
 
@@ -22,7 +24,10 @@
 		config: SettingsConfig;
 		scrapers: ScraperItem[];
 		inputClass: string;
-	selectClass: string;
+		selectClass: string;
+		profileMode?: boolean;
+		badgeText?: string;
+		headerActions?: Snippet;
 		scraperHasOptions: (scraper: ScraperItem) => boolean;
 		onScraperRowClick: (event: MouseEvent, index: number) => void;
 		onScraperRowKeydown: (event: KeyboardEvent, index: number) => void;
@@ -45,7 +50,11 @@
 	let {
 		config,
 		scrapers,
-		inputClass, selectClass,
+		inputClass,
+		selectClass,
+		profileMode = false,
+		badgeText,
+		headerActions,
 		scraperHasOptions,
 		onScraperRowClick,
 		onScraperRowKeydown,
@@ -64,10 +73,54 @@
 		getOptionValue,
 		parseOptionNumber
 	}: Props = $props();
+
+	const PROFILE_ALLOWED_SCRAPER_OPTION_KEYS = new Set([
+		'timeout',
+		'rate_limit',
+		'retry_count',
+		'placeholder_threshold',
+		'use_flaresolverr',
+		'use_browser',
+		'scrape_bonus_screens',
+		'scrape_actress',
+		'respect_retry_after',
+		'language'
+	]);
+
+	function getDisplayedOptions(scraper: ScraperItem): ScraperOption[] {
+		const options = getRenderableScraperOptions(scraper).filter(
+			(opt) => opt.key !== 'use_browser' || scraper.name === 'dmm'
+		);
+		if (!profileMode) {
+			return options;
+		}
+		return options.filter((opt) => PROFILE_ALLOWED_SCRAPER_OPTION_KEYS.has(opt.key));
+	}
+
+	function hasDisplayedOptions(scraper: ScraperItem): boolean {
+		if (profileMode) {
+			return getDisplayedOptions(scraper).length > 0;
+		}
+		return scraperHasOptions(scraper);
+	}
 </script>
 
-<SettingsSection title={m.settings_scraper_title()} description={m.settings_scraper_desc()} defaultExpanded={false}>
+<SettingsSection title={m.settings_scraper_title()} description={m.settings_scraper_desc()} defaultExpanded={false} {badgeText} {headerActions}>
 	<div class="space-y-4">
+		{#if profileMode}
+			<div class="border-b border-border pb-2">
+				<FormToggle
+					id="profile-scrape-actress"
+					label={m.settings_scrape_actress_global_label()}
+					description={m.settings_scrape_actress_global_desc()}
+					checked={config.scrapers?.scrape_actress ?? true}
+					onchange={(val) => {
+						if (!config.scrapers) config.scrapers = {};
+						config.scrapers.scrape_actress = val;
+					}}
+				/>
+			</div>
+		{/if}
 		<div>
 			<div class="flex items-center justify-between mb-2">
 				<span class="text-sm font-medium">{m.settings_scraper_available()}</span>
@@ -81,17 +134,25 @@
 				</div>
 			</div>
 			<p class="text-xs text-muted-foreground mb-3">
-				{m.settings_scraper_proxy_note()}
+				{profileMode ? m.settings_profile_scraper_defaults_note() : m.settings_scraper_proxy_note()}
 			</p>
 			<div class="space-y-2">
 				{#each scrapers as scraper, index (scraper.name)}
 					<div class="rounded-lg border {scraper.enabled ? 'bg-background' : 'bg-muted/30'}" animate:flip={{ duration: 250, easing: quintOut }}>
 						<div
-							class="flex items-center gap-3 p-3 {scraper.enabled && scraperHasOptions(scraper) ? 'cursor-pointer hover:bg-muted/30' : ''}"
+							class="flex items-center gap-3 p-3 {scraper.enabled && hasDisplayedOptions(scraper) ? 'cursor-pointer hover:bg-muted/30' : ''}"
 							role="button"
 							tabindex="0"
-							onclick={(event) => onScraperRowClick(event, index)}
-							onkeydown={(e) => onScraperRowKeydown(e, index)}
+							onclick={(event) => {
+								if (hasDisplayedOptions(scraper)) {
+									onScraperRowClick(event, index);
+								}
+							}}
+							onkeydown={(e) => {
+								if (hasDisplayedOptions(scraper)) {
+									onScraperRowKeydown(e, index);
+								}
+							}}
 						>
 							<input
 								type="checkbox"
@@ -113,7 +174,7 @@
 								{/if}
 							</div>
 
-							{#if scraper.enabled && scraperHasOptions(scraper)}
+							{#if scraper.enabled && hasDisplayedOptions(scraper)}
 								<Button variant="ghost" size="icon" onclick={() => toggleExpanded(index)} class="h-8 w-8">
 									{#snippet children()}
 										{#if scraper.expanded}
@@ -126,11 +187,11 @@
 							{/if}
 						</div>
 
-						{#if scraper.enabled && scraper.expanded && scraperHasOptions(scraper)}
+						{#if scraper.enabled && scraper.expanded && hasDisplayedOptions(scraper)}
 							<div class="px-3 pb-3 pt-0 border-t bg-muted/20" transition:slide|local={{ duration: 220, easing: quintOut }}>
 								<div class="pl-8 py-3 space-y-3" in:fade|local={{ duration: 170 }}>
 									<h4 class="text-sm font-medium">{m.settings_scraper_options_title({ name: scraper.displayName })}</h4>
-									{#if scraperSupportsProxyOptions(scraper)}
+									{#if !profileMode && scraperSupportsProxyOptions(scraper)}
 										<div class="rounded-md border border-border/80 bg-background/70 p-3 space-y-3">
 											<div>
 												<p class="text-sm font-medium">{m.settings_scraper_proxy_routing()}</p>
@@ -187,7 +248,7 @@
 										</div>
 									{/if}
 
-									{#each getRenderableScraperOptions(scraper).filter(opt => opt.key !== 'use_browser' || scraper.name === 'dmm') as option}
+									{#each getDisplayedOptions(scraper) as option}
 										{@const optionDisabled = isOptionDisabled(scraper.name, option.key)}
 										<div class="space-y-1">
 											{#if option.type === 'boolean'}

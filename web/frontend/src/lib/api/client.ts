@@ -13,6 +13,7 @@ import { HistoryClient, JobsClient, EventsClient } from './clients/history';
 import { ConfigClient } from './clients/config';
 import { R18DevClient } from './clients/r18dev';
 import { ActressNameSyncClient } from './clients/actress-name-sync';
+import { ProfileClient } from './clients/profiles';
 
 /**
  * APIClient composes domain-scoped sub-clients for all API endpoints.
@@ -50,6 +51,7 @@ class APIClient {
 	readonly config: ConfigClient;
 	readonly r18dev: R18DevClient;
 	readonly actressNameSync: ActressNameSyncClient;
+	readonly profiles: ProfileClient;
 
 	constructor(baseURL?: string) {
 		const url = baseURL ?? getAPIBaseURL();
@@ -69,6 +71,7 @@ class APIClient {
 		this.config = new ConfigClient(url);
 		this.r18dev = new R18DevClient(url);
 		this.actressNameSync = new ActressNameSyncClient(url);
+		this.profiles = new ProfileClient(url);
 	}
 
 	// Shared request method — delegates to BaseClient
@@ -149,6 +152,9 @@ class APIClient {
 	async listBatchJobs() {
 		return this.jobs.listBatchJobs();
 	}
+	async updateBatchJobProfile(jobId: string, profileId: string | null) {
+		return this.jobs.updateBatchJobProfile(jobId, profileId);
+	}
 	async updateBatchMovie(
 		jobId: string,
 		resultId: string,
@@ -228,11 +234,11 @@ class APIClient {
 	}
 
 	// Scrapers & movies
-	async getAvailableScrapers() {
-		return this.scrapers.getAvailableScrapers();
+	async getAvailableScrapers(profileId?: string | null) {
+		return this.scrapers.getAvailableScrapers(profileId);
 	}
-	async getScrapers() {
-		return this.scrapers.getScrapers();
+	async getScrapers(profileId?: string | null) {
+		return this.scrapers.getScrapers(profileId);
 	}
 	async rescrapeMovie(id: string, req: Parameters<ScraperClient['rescrapeMovie']>[1]) {
 		return this.scrapers.rescrapeMovie(id, req);
@@ -433,6 +439,28 @@ class APIClient {
 	}
 	async updateSecurityConfig(request: Parameters<ConfigClient['updateSecurityConfig']>[0]) {
 		return this.config.updateSecurityConfig(request);
+	}
+
+	async listProfiles(options?: RequestOptions) {
+		return this.profiles.listProfiles(options);
+	}
+	async getProfile(id: string, effective?: boolean, options?: RequestOptions) {
+		return this.profiles.getProfile(id, effective, options);
+	}
+	async createProfile(request: Parameters<ProfileClient['createProfile']>[0]) {
+		return this.profiles.createProfile(request);
+	}
+	async updateProfile(id: string, request: Parameters<ProfileClient['updateProfile']>[1]) {
+		return this.profiles.updateProfile(id, request);
+	}
+	async deleteProfile(id: string) {
+		return this.profiles.deleteProfile(id);
+	}
+	async exportProfile(id: string) {
+		return this.profiles.exportProfile(id);
+	}
+	async importProfile(input: Parameters<ProfileClient['importProfile']>[0]) {
+		return this.profiles.importProfile(input);
 	}
 }
 

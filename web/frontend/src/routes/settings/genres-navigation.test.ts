@@ -12,6 +12,7 @@ vi.mock('$lib/api/client', () => ({
 		getConfig: vi.fn(),
 		getAvailableScrapers: vi.fn(),
 		getVersionStatus: vi.fn(),
+		listProfiles: vi.fn(),
 		request: vi.fn(),
 		r18dev: { getDumpStatus: vi.fn() },
 		listGenreReplacements: vi.fn(),
@@ -38,6 +39,7 @@ beforeEach(() => {
 		metadata: { genre_replacement: { enabled: true, auto_add: false } },
 	} as Config);
 	vi.mocked(apiClient.getAvailableScrapers).mockResolvedValue({ scrapers: [] });
+	vi.mocked(apiClient.listProfiles).mockResolvedValue({ profiles: [], total: 0 });
 	vi.mocked(apiClient.getVersionStatus).mockResolvedValue({
 		current: 'v1.6.4',
 		update_available: false,

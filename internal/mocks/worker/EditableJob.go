@@ -813,6 +813,50 @@ func (_c *MockEditableJob_GetMovieResultsForMovieID_Call) RunAndReturn(run func(
 	return _c
 }
 
+// GetProfileID provides a mock function for the type MockEditableJob
+func (_mock *MockEditableJob) GetProfileID() string {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetProfileID")
+	}
+
+	var r0 string
+	if returnFunc, ok := ret.Get(0).(func() string); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	return r0
+}
+
+// MockEditableJob_GetProfileID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetProfileID'
+type MockEditableJob_GetProfileID_Call struct {
+	*mock.Call
+}
+
+// GetProfileID is a helper method to define mock.On call
+func (_e *MockEditableJob_Expecter) GetProfileID() *MockEditableJob_GetProfileID_Call {
+	return &MockEditableJob_GetProfileID_Call{Call: _e.mock.On("GetProfileID")}
+}
+
+func (_c *MockEditableJob_GetProfileID_Call) Run(run func()) *MockEditableJob_GetProfileID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockEditableJob_GetProfileID_Call) Return(s string) *MockEditableJob_GetProfileID_Call {
+	_c.Call.Return(s)
+	return _c
+}
+
+func (_c *MockEditableJob_GetProfileID_Call) RunAndReturn(run func() string) *MockEditableJob_GetProfileID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetProvenance provides a mock function for the type MockEditableJob
 func (_mock *MockEditableJob) GetProvenance(filePath string) *resultstore.ProvenanceData {
 	ret := _mock.Called(filePath)

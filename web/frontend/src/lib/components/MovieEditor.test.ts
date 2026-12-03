@@ -150,3 +150,28 @@ it('ignores a response from a disabled old target', async () => {
 	await tick();
 	expect(view.queryByText('Stale old result')).toBeNull();
 });
+
+it('refetches display title preview when profileId changes', async () => {
+	const preview = vi
+		.spyOn(apiClient, 'previewDisplayTitle')
+		.mockResolvedValueOnce({ display_title: 'Default NFO title' })
+		.mockResolvedValueOnce({ display_title: 'Profile NFO title' });
+	const movie = movieFixture();
+	const view = render(MovieEditor, {
+		movie,
+		originalMovie: movie,
+		onUpdate: vi.fn(),
+		jobId: 'job-1',
+		resultId: 'result-1',
+		profileId: '',
+	});
+	await flushPreview();
+	expect(preview).toHaveBeenCalledTimes(1);
+	expect(view.queryByText('Default NFO title')).not.toBeNull();
+	await view.rerender({ profileId: 'prof-anime' });
+	await tick();
+	expect(view.queryByText('Default NFO title')).not.toBeNull();
+	await flushPreview();
+	expect(preview).toHaveBeenCalledTimes(2);
+	expect(view.queryByText('Profile NFO title')).not.toBeNull();
+});

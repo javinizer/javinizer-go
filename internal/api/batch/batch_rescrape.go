@@ -150,7 +150,7 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 		// lifecycle gate AND the shared lease happen under one admission, so a
 		// concurrent phase start can never slip a Running transition past the
 		// check (phase starts fail busy while this lease is held — D3/D16).
-		_, lease, admitErr := deps.GetJobStore().AcquireRescrapeAccess(jobID)
+		ctrlJob, lease, admitErr := deps.GetJobStore().AcquireRescrapeAccess(jobID)
 		if admitErr != nil {
 			switch {
 			case errors.Is(admitErr, worker.ErrJobGone):
@@ -180,10 +180,11 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Delegate to orchestrator for resolve→construct→execute pipeline.
-		// Snapshot so the workflow factory and batch job factory see the same
-		// reload epoch (issue #44).
-		rtSnap := rt.Snapshot()
+		rtSnap, snapErr := snapshotForJob(c.Request.Context(), rt, ctrlJob)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
 		factory := rtSnap.BatchJobFactory()
 		if factory == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
@@ -205,6 +206,7 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		jobResponse := buildBatchJobResponse(result.JobStatus)
+		enrichBatchJobResponse(c.Request.Context(), deps, jobResponse)
 
 		c.JSON(http.StatusOK, contracts.BulkRescrapeResponse{
 			Results:   result.Results,

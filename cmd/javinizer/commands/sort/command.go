@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/spf13/cobra"
 )
 
 // NewCommand creates the sort CLI subcommand.
@@ -18,9 +18,12 @@ func NewCommand() *cobra.Command {
 		Use:   "sort [path]",
 		Short: "Scan, scrape, and organize video files",
 		Long:  `Scans a directory for video files, scrapes metadata, generates NFO files, downloads media, and organizes files`,
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			configFile, _ := cmd.Flags().GetString("config")
+			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
+				configFile = envConfig
+			}
 			return Run(cmd, args, configFile)
 		},
 	}
@@ -35,13 +38,24 @@ func NewCommand() *cobra.Command {
 	sortCmd.Flags().StringSliceP("scrapers", "p", nil, "Scraper priority override — comma-separated subset of enabled scrapers (e.g., 'r18dev,dmm'); scraper must be enabled in config.yaml")
 	sortCmd.Flags().BoolP("force-update", "f", false, "Force update existing files")
 	sortCmd.Flags().Bool("force-refresh", false, "Force refresh metadata from scrapers (clear cache)")
+	sortCmd.Flags().String("profile", "", "Profile name, slug, or ID to apply")
+	sortCmd.Flags().String("organize-profile", "", "Profile name, slug, or ID to apply during organize phase")
 	return sortCmd
 }
 
 // Run executes the sort command: it scans a path, scrapes metadata, and organizes the files.
 func Run(cmd *cobra.Command, args []string, configFile string) error {
 	w := cmd.OutOrStdout()
-	sourcePath := args[0]
+	profileKey, _ := cmd.Flags().GetString("profile")
+	organizeProfileKey, _ := cmd.Flags().GetString("organize-profile")
+
+	sourcePath := ""
+	if len(args) > 0 {
+		sourcePath = args[0]
+	}
+	if strings.TrimSpace(sourcePath) == "" && strings.TrimSpace(profileKey) == "" {
+		return fmt.Errorf("source path argument is required unless --profile is provided with a source_dir")
+	}
 
 	// Get flags
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
@@ -66,15 +80,25 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("--link-mode can only be used when --move is disabled")
 	}
 
-	// Default destination is same as source
-	// If source is a file, use its directory as destination
-	if destPath == "" {
-		fileInfo, err := os.Stat(sourcePath)
-		if err == nil && !fileInfo.IsDir() {
-			destPath = filepath.Dir(sourcePath)
-		} else {
-			destPath = sourcePath
-		}
+	var moveOverride *bool
+	if cmd.Flags().Changed("move") {
+		v := moveFiles
+		moveOverride = &v
+	}
+	var nfoOverride *bool
+	if cmd.Flags().Changed("nfo") {
+		v := generateNFO
+		nfoOverride = &v
+	}
+	var downloadOverride *bool
+	if cmd.Flags().Changed("download") {
+		v := downloadMedia
+		downloadOverride = &v
+	}
+	var extrafanartOverride *bool
+	if cmd.Flags().Changed("extrafanart") {
+		v := downloadExtrafanart
+		extrafanartOverride = &v
 	}
 
 	// Determine operation label
@@ -94,16 +118,22 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	}
 
 	return commandutil.RunBatchCommand(ctx, w, commandutil.BatchCommandOptions{
-		ConfigFile:          configFile,
-		SourcePath:          sourcePath,
-		Destination:         destPath,
-		Recursive:           recursive,
-		DryRun:              dryRun,
-		DownloadMedia:       downloadMedia,
-		DownloadExtrafanart: downloadExtrafanart,
-		MoveFiles:           moveFiles,
-		GenerateNFO:         generateNFO,
-		ForceUpdate:         forceUpdate,
+		ConfigFile:                  configFile,
+		Profile:                     profileKey,
+		OrganizeProfile:             organizeProfileKey,
+		SourcePath:                  sourcePath,
+		Destination:                 destPath,
+		Recursive:                   recursive,
+		DryRun:                      dryRun,
+		DownloadMedia:               downloadMedia,
+		DownloadExtrafanart:         downloadExtrafanart,
+		MoveFiles:                   moveFiles,
+		GenerateNFO:                 generateNFO,
+		MoveFilesOverride:           moveOverride,
+		GenerateNFOOverride:         nfoOverride,
+		DownloadMediaOverride:       downloadOverride,
+		DownloadExtrafanartOverride: extrafanartOverride,
+		ForceUpdate:                 forceUpdate,
 		// Non-update sort must refresh metadata: overwrite any existing NFO with
 		// the fresh scrape rather than merging and preferring the stale NFO.
 		// Mirrors the TUI's ForceOverwrite: !opts.UpdateMode wiring. Update mode

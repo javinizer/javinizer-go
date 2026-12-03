@@ -49,6 +49,7 @@ var commandFlags = map[string][]flagSpec{
 		{"no-actress-db", ""},
 		{"genre-replacement", ""},
 		{"no-genre-replacement", ""},
+		{"profile", ""},
 	},
 	"sort": {
 		{"dry-run", "n"},
@@ -62,6 +63,8 @@ var commandFlags = map[string][]flagSpec{
 		{"scrapers", "p"},
 		{"force-update", "f"},
 		{"force-refresh", ""},
+		{"profile", ""},
+		{"organize-profile", ""},
 	},
 	"update": {
 		{"dry-run", "n"},
@@ -75,6 +78,7 @@ var commandFlags = map[string][]flagSpec{
 		{"preset", ""},
 		{"scalar-strategy", ""},
 		{"array-strategy", ""},
+		{"profile", ""},
 	},
 	"version": {
 		{"short", "s"},
@@ -98,6 +102,23 @@ var commandFlags = map[string][]flagSpec{
 		{"preset", ""},
 		{"scalar-strategy", ""},
 		{"array-strategy", ""},
+		{"profile", ""},
+	},
+	"info": {
+		{"profile", ""},
+	},
+	"profile show": {
+		{"effective", ""},
+	},
+	"profile create": {
+		{"slug", ""},
+		{"description", ""},
+		{"source-dir", ""},
+		{"dest-dir", ""},
+		{"clone-from", ""},
+	},
+	"profile export": {
+		{"output", "o"},
 	},
 	"web": {
 		{"host", ""},

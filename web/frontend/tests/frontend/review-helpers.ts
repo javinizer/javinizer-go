@@ -1,4 +1,11 @@
-import type { BatchJobResponse, FileResult, Movie, ScraperInfo, VideoCollisionReport, OrganizeRequest } from '$lib/api/types';
+import type {
+	BatchJobResponse,
+	FileResult,
+	Movie,
+	ScraperInfo,
+	VideoCollisionReport,
+	OrganizeRequest,
+} from '$lib/api/types';
 
 const JOB_ID = 'mock-job-001';
 
@@ -154,11 +161,19 @@ export async function setupMockRoutes(page: import('@playwright/test').Page): Pr
 			// Grid interactions need a stable review layout, not a late proxy-error banner.
 			const body = route.request().postDataJSON() as OrganizeRequest;
 			const job = buildBatchJob(excluded);
-			const destination = (body?.overrides?.destination ?? body?.destination ?? job.destination ?? '/output').replace(/\/$/, '');
+			const destination = (
+				body?.overrides?.destination ??
+				body?.destination ??
+				job.destination ??
+				'/output'
+			).replace(/\/$/, '');
 			const items = Object.values(job.results)
-				.filter(result => !excluded[result.file_path])
-				.filter(result => !body?.retry_file_paths?.length || body.retry_file_paths.includes(result.file_path))
-				.map(result => ({
+				.filter((result) => !excluded[result.file_path])
+				.filter(
+					(result) =>
+						!body?.retry_file_paths?.length || body.retry_file_paths.includes(result.file_path),
+				)
+				.map((result) => ({
 					source: result.file_path,
 					destination: `${destination}/${result.movie_id}.mp4`,
 					source_size: 1024,
@@ -166,7 +181,12 @@ export async function setupMockRoutes(page: import('@playwright/test').Page): Pr
 					kind: 'new',
 				}));
 			const report: VideoCollisionReport = {
-				items, new: items.length, replaced: 0, skipped: 0, unresolved: 0, same_file: 0,
+				items,
+				new: items.length,
+				replaced: 0,
+				skipped: 0,
+				unresolved: 0,
+				same_file: 0,
 			};
 			await route.fulfill({ json: report });
 		} else if (method === 'GET' && url.includes(`/batch/${JOB_ID}`)) {
@@ -224,6 +244,10 @@ export async function setupMockRoutes(page: import('@playwright/test').Page): Pr
 
 	await page.route('**/api/v1/config', async (route) => {
 		await route.fulfill({ json: mockConfig });
+	});
+
+	await page.route('**/api/v1/profiles', async (route) => {
+		await route.fulfill({ json: { profiles: [], total: 0 } });
 	});
 
 	await page.route('**/api/v1/scrapers', async (route) => {
