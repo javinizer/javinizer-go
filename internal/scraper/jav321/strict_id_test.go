@@ -32,3 +32,16 @@ func TestSearch_RejectsRedirectToAnotherTitle(t *testing.T) {
 	require.True(t, ok, "error %v", err)
 	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
 }
+
+func TestGetURL_CardMatchIgnoresZeroPadding(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `<div><a href="/video/abp00001">ABP-001 Title</a></div><div><a href="/video/abp00010">ABP-010 Title</a></div>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	got, err := s.GetURL(context.Background(), "ABP-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, server.URL+"/video/abp00001", got)
+}

@@ -152,7 +152,6 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to parse Jav321 search page: %w", err)
 	}
 
-	target := scraperutil.NormalizeID(id)
 	var found string
 	doc.Find("a[href*='/video/']").EachWithBreak(func(_ int, a *goquery.Selection) bool {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
@@ -164,7 +163,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if cand == "" {
 			cand = extractID(a.Text())
 		}
-		if cand != "" && scraperutil.NormalizeID(cand) == target {
+		if scraperutil.SameMovieID(cand, id) {
 			found = scraperutil.ResolveURL(s.baseURL, href)
 			return false
 		}
