@@ -163,7 +163,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if cand == "" {
 			cand = extractID(a.Text())
 		}
-		if scraperutil.SameMovieID(cand, id) {
+		pathID := ""
+		if u, err := url.Parse(href); err == nil {
+			pathID = videoIDFromPath(u.Path)
+		}
+		if scraperutil.SameMovieID(cand, id) || scraperutil.SameMovieID(pathID, id) {
 			found = scraperutil.ResolveURL(s.baseURL, href)
 			return false
 		}
