@@ -23,7 +23,11 @@ func TestSameMovieIDAndConflict(t *testing.T) {
 		{"FC2-PPV-1234567", "fc2ppv1234567", true, false},
 		{"060317-439", "060317_439", false, false},
 		{"122019_001", "122019_001", true, false},
-		{"82", "ADN-823", false, false},
+		{"82", "ADN-823", false, true},
+		{"ADN-823", "060317_439", false, true},
+		{"h_237nacr00123", "NACR-123", false, false},
+		{"FC2-PPV-123", "ABC-123", false, false},
+		{"_", "ABC-123", false, false},
 		{"", "", false, false},
 	}
 	for _, tt := range tests {

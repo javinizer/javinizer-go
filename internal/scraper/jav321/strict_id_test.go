@@ -45,3 +45,23 @@ func TestGetURL_CardMatchIgnoresZeroPadding(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, server.URL+"/video/abp00001", got)
 }
+
+func TestSearch_RejectsRedirectForBareNumber(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, server.URL+"/video/adn00823", http.StatusFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><body><h3>Other title</h3><b>品番</b>: ADN-823<br></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), "82")
+
+	require.Nil(t, result)
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok, "error %v", err)
+	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+}
