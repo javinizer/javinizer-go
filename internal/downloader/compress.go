@@ -3,6 +3,7 @@ package downloader
 import (
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -49,28 +50,29 @@ func (d *Downloader) shouldCompressImage(mediaType MediaType, options []any) boo
 // claimed staging file (the same exclusive claim the download used), so the
 // original is never truncated or reopened for writing: on any failure the
 // original download is kept untouched. It returns the staging path and size
-// the rest of the download should use.
-func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written int64, url string) (string, int64) {
+// the rest of the download should use, and, when it wrote a new staging
+// file, that file's identity captured through its write handle.
+func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written int64, url string) (string, int64, installedDestIdentity) {
 	maxBytes := int64(d.config.MaxImageSizeKB) * 1024
 	// Without a resolution limit, a file within the size limit needs no
 	// decoding at all.
 	if d.config.MaxImageWidth <= 0 && d.config.MaxImageHeight <= 0 && written <= maxBytes {
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	// Compression always produces JPEG; never put JPEG bytes behind a
 	// configured .png/.webp name.
 	if ext := strings.ToLower(filepath.Ext(destPath)); ext != ".jpg" && ext != ".jpeg" {
 		logging.Debugf("downloader: not compressing %s: destination %s is not a JPEG name", url, destPath)
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	if written > maxCompressInputBytes {
 		logging.Warnf("downloader: not compressing %s: %d bytes exceeds the %d-byte compression input limit", url, written, maxCompressInputBytes)
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	data, original, err := readStagedImage(d.fs, tempPath)
 	if err != nil {
 		logging.Warnf("downloader: cannot read %s for compression, keeping original: %v", url, err)
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	out, changed, err := imageutil.FitImage(data, imageutil.FitLimits{
 		MaxWidth:  d.config.MaxImageWidth,
@@ -82,22 +84,26 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 		if err != nil {
 			logging.Warnf("downloader: cannot compress %s, keeping original: %v", url, err)
 		}
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 
 	compressedPath, f, err := createDownloadTempFile(d.fs, destPath)
 	if err != nil {
 		logging.Warnf("downloader: cannot stage compressed %s, keeping original: %v", url, err)
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	_, err = f.Write(out)
+	var info os.FileInfo
+	if err == nil {
+		info, err = f.Stat()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		_ = d.fs.Remove(compressedPath)
 		logging.Warnf("downloader: cannot write compressed %s, keeping original: %v", url, err)
-		return tempPath, written
+		return tempPath, written, installedDestIdentity{}
 	}
 	// Unlink the old stage only while its name still holds the object we
 	// read; a substitute planted there is not ours to delete.
@@ -107,7 +113,7 @@ func (d *Downloader) compressDownloadedImage(tempPath, destPath string, written 
 		logging.Warnf("downloader: staged name %s no longer holds the download compressed from it; left in place for manual cleanup", tempPath)
 	}
 	logging.Debugf("downloader: re-encoded %s from %d to %d bytes", url, len(data), len(out))
-	return compressedPath, int64(len(out))
+	return compressedPath, int64(len(out)), installedIdentityFromFileInfo(info)
 }
 
 // readStagedImage reads the staged download through a single handle and

@@ -53,6 +53,44 @@ func TestShouldCompressImage(t *testing.T) {
 	}
 }
 
+// A poster cropped from the cover keeps the downloaded source untouched (crop
+// bounds are bound to its fingerprint), but the crop it installs obeys the
+// configured limits.
+func TestDownloadPoster_AppliesImageLimitsToCrop(t *testing.T) {
+	original := noisyJPEG(t, 1200, 800)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(original)
+	}))
+	defer server.Close()
+
+	fs := newMemFS()
+	d := NewDownloader(server.Client(), fs, &Config{
+		DownloadPoster:    true,
+		MaxImageWidth:     200,
+		MaxImageHeight:    200,
+		ImageQuality:      80,
+		MediaFormatConfig: organizer.MediaFormatConfig{PosterFormat: "<ID>-poster.jpg"},
+	}, nil)
+	movie := &models.Movie{ID: "STAR-500", Poster: models.PosterState{CoverURL: server.URL + "/pac_a.jpg", ShouldCropPoster: true}}
+
+	result, err := d.downloadPoster(context.Background(), movie, "/out", nil)
+	require.NoError(t, err)
+	require.True(t, result.Downloaded)
+
+	saved, err := afero.ReadFile(fs, result.LocalPath)
+	require.NoError(t, err)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(saved))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, cfg.Width, 200)
+	assert.LessOrEqual(t, cfg.Height, 200)
+	entries, err := afero.ReadDir(fs, "/out")
+	require.NoError(t, err)
+	for _, e := range entries {
+		assert.NotContains(t, e.Name(), ".tmp", "no crop or compression scratch is left behind")
+	}
+}
+
 func TestDownloadCover_AppliesImageLimits(t *testing.T) {
 	original := noisyJPEG(t, 640, 480)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +169,13 @@ func (f *faultyFile) Write(p []byte) (int, error) {
 	return f.File.Write(p)
 }
 
+func (f *faultyFile) Stat() (os.FileInfo, error) {
+	if f.fail == "stat" {
+		return nil, errors.New("stat failed")
+	}
+	return f.File.Stat()
+}
+
 func (f *faultyFile) Close() error {
 	err := f.File.Close()
 	if f.fail == "close" {
@@ -168,6 +213,7 @@ func TestCompressDownloadedImage(t *testing.T) {
 		{name: "staging claim fails", data: big, fail: "claim", wantSame: true},
 		{name: "staging write fails", data: big, fail: "write", wantSame: true},
 		{name: "staging close fails", data: big, fail: "close", wantSame: true},
+		{name: "staging stat fails", data: big, fail: "stat", wantSame: true},
 		{name: "compressed into a new staging file", data: big},
 		{name: "substituted old stage is not deleted", data: big, fail: "swap"},
 	}
@@ -187,11 +233,12 @@ func TestCompressDownloadedImage(t *testing.T) {
 			if tt.written != 0 {
 				written = tt.written
 			}
-			gotPath, gotSize := d.compressDownloadedImage(staged, dest, written, "http://example.test/cover.jpg")
+			gotPath, gotSize, gotIdentity := d.compressDownloadedImage(staged, dest, written, "http://example.test/cover.jpg")
 
 			if tt.wantSame {
 				assert.Equal(t, staged, gotPath)
 				assert.Equal(t, written, gotSize)
+				assert.False(t, gotIdentity.known, "no new staging file, no identity")
 				if !tt.missing {
 					saved, err := afero.ReadFile(base, staged)
 					require.NoError(t, err)
@@ -205,6 +252,8 @@ func TestCompressDownloadedImage(t *testing.T) {
 				return
 			}
 			assert.NotEqual(t, staged, gotPath)
+			assert.True(t, gotIdentity.known, "the new staging file's identity comes from its write handle")
+			assert.Equal(t, gotSize, gotIdentity.size)
 			if tt.fail == "swap" {
 				occupant, err := afero.ReadFile(base, staged)
 				require.NoError(t, err)
