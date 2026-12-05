@@ -345,15 +345,24 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 	// The guesses depend on the names as well as the ID, so the cache is keyed
 	// on all three: a miss without names does not hide name-based guesses.
 	key := actressThumbKey{dmmID: dmmID, firstName: strings.ToLower(firstName), lastName: strings.ToLower(lastName)}
+	cachedMiss := false
 	if dmmID > 0 {
 		if cached, ok := s.actressThumbs.Load(key); ok {
-			return cached.(string)
+			if cached.(string) != "" {
+				return cached.(string)
+			}
+			cachedMiss = true
 		}
 	}
+	// A cached miss only skips the probes: a thumbnail stored in the database
+	// later in the run still wins.
 	stored, storedOK := s.storedActressThumb(ctx, dmmID)
 	if stored != "" {
 		s.actressThumbs.Store(key, stored)
 		return stored
+	}
+	if cachedMiss {
+		return ""
 	}
 
 	thumbURL, definitive := s.probeActressThumb(ctx, firstName, lastName, dmmID)
@@ -388,7 +397,8 @@ func (s *scraper) storedActressThumb(ctx context.Context, dmmID int) (thumbURL s
 
 // probeActressThumb guesses thumbnail URLs from the actress's names and probes
 // them concurrently, returning the first candidate (in guess order) that
-// exists. definitive is false when some lookup failed without an answer.
+// exists. definitive is false when some
+// lookup failed without an answer.
 func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName string, dmmID int) (thumbURL string, definitive bool) {
 	candidates := make([]string, 0)
 	definitive = true
@@ -414,32 +424,56 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 	}
 
 	client := s.imageClient(s.thumbnailClient)
-	found := make([]bool, len(candidates))
-	answered := make([]bool, len(candidates))
+	probeCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	for i, url := range candidates {
-		wg.Go(func() {
-			resp, err := client.R().
-				SetContext(ctx).
-				SetDoNotParseResponse(true).
-				Head(url)
-			if err != nil {
-				return
-			}
-			_ = resp.RawBody().Close()
-			found[i] = resp.StatusCode() == http.StatusOK
-			answered[i] = isThumbAnswer(resp.StatusCode())
-		})
+	defer wg.Wait()
+	defer cancel()
+	type probeResult struct {
+		i               int
+		found, answered bool
 	}
-	wg.Wait()
-
-	for i, url := range candidates {
-		if found[i] {
-			logging.Debugf("DMM: Found actress thumbnail via fallback: %s", url)
-			return url, true
+	results := make(chan probeResult, len(candidates))
+	probe := func(i int) {
+		resp, err := client.R().
+			SetContext(probeCtx).
+			SetDoNotParseResponse(true).
+			Head(candidates[i])
+		if err != nil {
+			results <- probeResult{i: i}
+			return
 		}
-		if !answered[i] {
-			definitive = false
+		_ = resp.RawBody().Close()
+		results <- probeResult{
+			i:        i,
+			found:    resp.StatusCode() == http.StatusOK,
+			answered: isThumbAnswer(resp.StatusCode(), resp.Header().Get("Location")),
+		}
+	}
+
+	// Probes start in guess order, at most maxThumbProbes at a time. The
+	// earliest candidate that exists wins, so a hit is returned as soon as
+	// every candidate before it has settled; the rest are cancelled.
+	settled := make([]*probeResult, len(candidates))
+	launched, inFlight, next := 0, 0, 0
+	for next < len(candidates) {
+		if launched < len(candidates) && inFlight < maxThumbProbes {
+			i := launched
+			wg.Go(func() { probe(i) })
+			launched++
+			inFlight++
+			continue
+		}
+		r := <-results
+		inFlight--
+		settled[r.i] = &r
+		for ; next < len(candidates) && settled[next] != nil; next++ {
+			if settled[next].found {
+				logging.Debugf("DMM: Found actress thumbnail via fallback: %s", candidates[next])
+				return candidates[next], true
+			}
+			if !settled[next].answered {
+				definitive = false
+			}
 		}
 	}
 
@@ -447,10 +481,18 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 	return "", definitive
 }
 
-// isThumbAnswer reports whether a thumbnail probe status settles that
-// candidate: a hit, a redirect to the placeholder, or a definite absence.
-// Rate limits (429), refusals and server errors leave it open to a retry.
-func isThumbAnswer(status int) bool {
+// maxThumbProbes bounds the concurrent thumbnail probes for one actress, so
+// batch workers do not burst requests at the image host.
+const maxThumbProbes = 4
+
+// isThumbAnswer reports whether a thumbnail probe settles that candidate: a
+// hit, a redirect to DMM's now_printing placeholder, or a definite absence.
+// Other redirects (a proxy or geo-block), rate limits (429), refusals and
+// server errors leave it open to a retry.
+func isThumbAnswer(status int, location string) bool {
+	if status >= http.StatusMultipleChoices && status < http.StatusBadRequest {
+		return strings.Contains(location, "now_printing")
+	}
 	return status < http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusGone
 }
 

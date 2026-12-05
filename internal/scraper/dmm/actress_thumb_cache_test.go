@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/stretchr/testify/assert"
@@ -36,7 +37,8 @@ func (l *stubActressLookup) FindByDMMID(_ context.Context, dmmID int) (*models.A
 
 // newActressCacheScraper serves the actress page for ID 777 (reading あいうえ)
 // and answers thumbnail probes with imageStatus for every candidate, or with
-// a transport error when imageStatus is 0.
+// a transport error when imageStatus is 0. A 302 redirects to DMM's
+// now_printing placeholder; any other redirect goes elsewhere.
 func newActressCacheScraper(t *testing.T, pageStatus, imageStatus int) (s *scraper, pageCalls, imageCalls *atomic.Int32) {
 	t.Helper()
 	pageCalls, imageCalls = new(atomic.Int32), new(atomic.Int32)
@@ -55,8 +57,15 @@ func newActressCacheScraper(t *testing.T, pageStatus, imageStatus int) (s *scrap
 		if r.URL.String() == cacheActressThumb {
 			status = imageStatus
 		}
-		return dmmFixtureResponse(r, status, ""), nil
-	}))
+		resp := dmmFixtureResponse(r, status, "")
+		switch {
+		case status == http.StatusFound:
+			resp.Header.Set("Location", "https://pics.dmm.co.jp/mono/movie/adult/now_printing/now_printing.jpg")
+		case status >= 300 && status < 400:
+			resp.Header.Set("Location", "https://proxy.invalid/blocked")
+		}
+		return resp, nil
+	})).SetRedirectPolicy(httpclient.KeepRedirectResponse)
 	return s, pageCalls, imageCalls
 }
 
@@ -71,6 +80,7 @@ func TestTryActressThumbURLs_CachesByDMMID(t *testing.T) {
 		{name: "hit is cached", pageStatus: http.StatusOK, imageStatus: http.StatusOK, want: cacheActressThumb, wantCached: true},
 		{name: "definitive miss is cached", pageStatus: http.StatusOK, imageStatus: http.StatusNotFound, wantCached: true},
 		{name: "redirect to the placeholder is a definitive miss", pageStatus: http.StatusOK, imageStatus: http.StatusFound, wantCached: true},
+		{name: "other redirect is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusTemporaryRedirect},
 		{name: "probe failure is not cached", pageStatus: http.StatusOK, imageStatus: 0},
 		{name: "server error is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusBadGateway},
 		{name: "rate limit is not cached", pageStatus: http.StatusOK, imageStatus: http.StatusTooManyRequests},
@@ -207,10 +217,74 @@ func TestImageClientDefaultsToPageClient(t *testing.T) {
 }
 
 func TestIsThumbAnswer(t *testing.T) {
-	for status, want := range map[int]bool{
-		http.StatusOK: true, http.StatusFound: true, http.StatusNotFound: true, http.StatusGone: true,
-		http.StatusForbidden: false, http.StatusTooManyRequests: false, http.StatusBadGateway: false,
+	const placeholder = "https://pics.dmm.co.jp/mono/movie/adult/now_printing/now_printing.jpg"
+	for _, tc := range []struct {
+		status   int
+		location string
+		want     bool
+	}{
+		{status: http.StatusOK, want: true},
+		{status: http.StatusFound, location: placeholder, want: true},
+		{status: http.StatusMovedPermanently, location: placeholder, want: true},
+		{status: http.StatusFound, location: "https://proxy.invalid/blocked"},
+		{status: http.StatusFound},
+		{status: http.StatusNotFound, want: true},
+		{status: http.StatusGone, want: true},
+		{status: http.StatusForbidden},
+		{status: http.StatusTooManyRequests},
+		{status: http.StatusBadGateway},
 	} {
-		assert.Equal(t, want, isThumbAnswer(status), "status %d", status)
+		assert.Equal(t, tc.want, isThumbAnswer(tc.status, tc.location), "status %d location %q", tc.status, tc.location)
 	}
+}
+
+func TestTryActressThumbURLs_CachedMissDoesNotHideStoredThumbnail(t *testing.T) {
+	s, pageCalls, _ := newActressCacheScraper(t, http.StatusOK, http.StatusNotFound)
+	lookup := &stubActressLookup{}
+	s.actressLookup = lookup
+
+	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "", "", 777))
+	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "", "", 777))
+	assert.EqualValues(t, 1, pageCalls.Load(), "a cached miss is not probed again")
+
+	lookup.actress = &models.Actress{DMMID: 777, ThumbURL: "https://pics.dmm.co.jp/mono/actjpgs/stored.jpg"}
+	assert.Equal(t, lookup.actress.ThumbURL, s.tryActressThumbURLs(context.Background(), "", "", 777))
+	assert.EqualValues(t, 1, pageCalls.Load())
+}
+
+func TestProbeActressThumb_BoundedAndStopsAtEarliestHit(t *testing.T) {
+	const base = "https://pics.dmm.co.jp/mono/actjpgs/"
+	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
+	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(はたのゆい)</title></html>`), nil
+	}))
+	var inFlight, peak, cancelled atomic.Int32
+	hit := make(chan struct{})
+	s.thumbnailClient = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		switch r.URL.String() {
+		case base + "hatanoyu_i.jpg": // the first guess settles only after a later one hits
+			<-hit
+			return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+		case base + "hatanoy_ui.jpg":
+			return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+		case base + "hatano_yui.jpg":
+			close(hit)
+			return dmmFixtureResponse(r, http.StatusOK, ""), nil
+		}
+		<-r.Context().Done()
+		cancelled.Add(1)
+		return nil, r.Context().Err()
+	}))
+
+	got, definitive := s.probeActressThumb(context.Background(), "", "", 777)
+
+	assert.Equal(t, base+"hatano_yui.jpg", got)
+	assert.True(t, definitive)
+	assert.LessOrEqual(t, peak.Load(), int32(maxThumbProbes))
+	assert.Positive(t, cancelled.Load(), "probes still running after the hit are cancelled")
+	assert.Zero(t, inFlight.Load(), "no probe outlives the call")
 }
