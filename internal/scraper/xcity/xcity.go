@@ -20,6 +20,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 const (
@@ -32,14 +33,19 @@ const (
 	// minCoverWidth is the smallest spread scan width accepted as a cover.
 	// Legacy DMM covers are 800 px wide, so only real upgrades qualify.
 	minCoverWidth = 1000
+
+	// maxDetailPages bounds the detail pages fetched per search; an exact
+	// product-code query lists the title within the first few results.
+	maxDetailPages = 3
 )
 
 var (
-	idRegex     = regexp.MustCompile(`^([A-Za-z]+)-?(\d+)$`)
-	detailRegex = regexp.MustCompile(`href="(/avod/detail/\?id=\d+)"`)
-	hinbanRegex = regexp.MustCompile(`<span id="hinban">\s*([^<]*?)\s*</span>`)
-	frontRegex  = regexp.MustCompile(`//faws\.xcity\.jp/package/[a-z]+/(image/[^"'\s]+)`)
-	spreadRegex = regexp.MustCompile(`//faws\.xcity\.jp/package-b/[a-z]+/(image/[^"'\s]+)`)
+	idRegex           = regexp.MustCompile(`^([A-Za-z]+)-?(\d+)$`)
+	searchResultRegex = regexp.MustCompile(`(?s)<div id="searchResult">(.*?)</div>`)
+	detailRegex       = regexp.MustCompile(`href="(/avod/detail/\?id=\d+)"`)
+	hinbanRegex       = regexp.MustCompile(`<span id="hinban">\s*([^<]*?)\s*</span>`)
+	frontRegex        = regexp.MustCompile(`//faws\.xcity\.jp/package/[a-z]+/(image/[^"'\s]+)`)
+	spreadRegex       = regexp.MustCompile(`//faws\.xcity\.jp/package-b/[a-z]+/(image/[^"'\s]+)`)
 )
 
 // scraper implements the XCITY image scraper.
@@ -116,6 +122,9 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search returns the high-resolution cover and poster for an ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
+	if !s.enabled {
+		return nil, fmt.Errorf("XCITY scraper is disabled")
+	}
 	detailURL, page, movieID, err := s.findDetail(ctx, id)
 	if err != nil {
 		return nil, err
@@ -179,13 +188,13 @@ func (s *scraper) dimensions(ctx context.Context, imageURL string) (width, heigh
 }
 
 // findDetail searches for id and returns the matching detail page URL, its
-// HTML and the canonical movie ID (for example "STAR-835").
+// HTML and the canonical movie ID (for example "STAR-835"). id may also be a
+// DMM content ID such as "1star00835".
 func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, movieID string, err error) {
-	m := idRegex.FindStringSubmatch(strings.TrimSpace(id))
-	if m == nil {
+	label, number, ok := scraperutil.ParseLabelNumber(id)
+	if !ok {
 		return "", "", "", models.NewScraperNotFoundError(scraperName, fmt.Sprintf("unsupported movie ID %q for XCITY", id))
 	}
-	label, number := strings.ToLower(m[1]), m[2]
 	movieID = strings.ToUpper(label) + "-" + number
 
 	searchURL := s.baseURL + "/result_published/?genre=%2Fresult_published%2F&q=" + url.QueryEscape(label+number) + "&sg=main&num=30"
@@ -194,20 +203,35 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 		return "", "", "", err
 	}
 
+	// Only the result list: other page areas may link unrelated titles.
+	var listing string
+	if m := searchResultRegex.FindStringSubmatch(results); m != nil {
+		listing = m[1]
+	}
 	seen := map[string]bool{}
-	for _, link := range detailRegex.FindAllStringSubmatch(results, -1) {
+	failed := 0
+	var lastErr error
+	for _, link := range detailRegex.FindAllStringSubmatch(listing, -1) {
 		if seen[link[1]] {
 			continue
+		}
+		if len(seen) == maxDetailPages {
+			break
 		}
 		seen[link[1]] = true
 		detailURL = s.baseURL + link[1]
 		page, err = s.get(ctx, detailURL, "")
 		if err != nil {
-			return "", "", "", err
+			failed++
+			lastErr = err
+			continue
 		}
 		if h := hinbanRegex.FindStringSubmatch(page); h != nil && sameProduct(h[1], label, number) {
 			return detailURL, page, movieID, nil
 		}
+	}
+	if failed > 0 && failed == len(seen) {
+		return "", "", "", lastErr
 	}
 	return "", "", "", models.NewScraperNotFoundError(scraperName, fmt.Sprintf("movie %s not found on XCITY", movieID))
 }

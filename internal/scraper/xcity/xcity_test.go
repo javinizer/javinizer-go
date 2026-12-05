@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +31,8 @@ type size struct{ w, h int }
 type site struct {
 	search       string // fixture name for the search page
 	searchStatus int
-	detailStatus int
+	detailStatus map[string]int // by detail page id
+	detailCalls  *atomic.Int32
 	front        size
 	spread       size
 	onSpread     func() // called before the spread image is served
@@ -65,11 +67,18 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 			}
 			_, _ = w.Write(fixture(t, cfg.search))
 		case r.URL.Path == "/avod/detail/":
-			if cfg.detailStatus != 0 {
-				w.WriteHeader(cfg.detailStatus)
+			if cfg.detailCalls != nil {
+				cfg.detailCalls.Add(1)
+			}
+			id := r.URL.Query().Get("id")
+			if status := cfg.detailStatus[id]; status != 0 {
+				w.WriteHeader(status)
 				return
 			}
-			name := map[string]string{"118151": "detail.html", "200001": "detail_other.html"}[r.URL.Query().Get("id")]
+			name := "detail_other.html"
+			if id == "118151" {
+				name = "detail.html"
+			}
 			_, _ = w.Write(fixture(t, name))
 		case strings.HasPrefix(r.URL.Path, "/imgsrc/"):
 			if r.URL.Path == spreadPath && cfg.onSpread != nil {
@@ -148,7 +157,9 @@ func TestSearchErrors(t *testing.T) {
 		{"hinban mismatch", "STAR-835", site{search: "search_other.html"}, models.ScraperErrorKindNotFound},
 		{"search blocked", "STAR-835", site{searchStatus: http.StatusForbidden}, models.ScraperErrorKindBlocked},
 		{"search legal block", "star835", site{searchStatus: http.StatusUnavailableForLegalReasons}, models.ScraperErrorKindBlocked},
-		{"detail unavailable", "STAR-835", site{search: "search.html", detailStatus: http.StatusServiceUnavailable}, models.ScraperErrorKindUnavailable},
+		{"every detail unavailable", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"200001": http.StatusServiceUnavailable, "118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindUnavailable},
+		{"one detail unavailable, other mismatched", "STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": http.StatusServiceUnavailable}}, models.ScraperErrorKindNotFound},
+		{"links outside the result list", "STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,6 +170,42 @@ func TestSearchErrors(t *testing.T) {
 			require.True(t, ok, "error %v", err)
 			assert.Equal(t, tc.wantKind, se.Kind)
 		})
+	}
+}
+
+func TestSearchSkipsFailedCandidate(t *testing.T) {
+	s, srv := newTestScraper(t, site{search: "search.html", detailStatus: map[string]int{"200001": http.StatusServiceUnavailable}}, 0)
+	got, err := s.GetURL(context.Background(), "STAR-835")
+	require.NoError(t, err)
+	assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got)
+}
+
+func TestSearchCapsDetailPages(t *testing.T) {
+	var calls atomic.Int32
+	s, _ := newTestScraper(t, site{search: "search_many.html", detailCalls: &calls}, 0)
+	_, err := s.GetURL(context.Background(), "STAR-835")
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok, "error %v", err)
+	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+	assert.EqualValues(t, maxDetailPages, calls.Load())
+}
+
+func TestSearchDisabled(t *testing.T) {
+	var calls atomic.Int32
+	s, _ := newTestScraper(t, site{search: "search.html", detailCalls: &calls}, 0)
+	s.enabled = false
+	got, err := s.Search(context.Background(), "STAR-835")
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "disabled")
+	assert.Zero(t, calls.Load())
+}
+
+func TestGetURLContentIDs(t *testing.T) {
+	for _, id := range []string{"1star00835", "star00835", "STAR-0835"} {
+		s, srv := newTestScraper(t, site{search: "search.html"}, 0)
+		got, err := s.GetURL(context.Background(), id)
+		require.NoError(t, err, id)
+		assert.Equal(t, srv.URL+"/avod/detail/?id=118151", got, id)
 	}
 }
 
@@ -266,7 +313,6 @@ func TestDimensionsSkipRateLimiter(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 3_600_000}, nil, models.FlareSolverrConfig{})
-	// Consume the limiter's free slot as a page request would.
 	require.NoError(t, s.rateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -296,7 +342,6 @@ func TestImageSource(t *testing.T) {
 	tests := []struct{ kind, path, want string }{
 		{"package-b", "image/maker/sod/star835/b_1533105242_1.jpg", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/b_1533105242_1.jpg"},
 		{"package", "image/maker/sod/star835/f_1533105243_1.JPEG", "https://fs.xcity.jp/imgsrc/image/maker/sod/star835/f_1533105243_1.JPEG"},
-		// Older titles: imgsrc serves these as text/plain, so use the package host.
 		{"package-b", "image/maker/prestige/abp251/b_1424419721_1.100", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp251/b_1424419721_1.100"},
 		{"package", "image/maker/prestige/abp251/f_1424419720_1.100s", "https://faws.xcity.jp/package/large/image/maker/prestige/abp251/f_1424419720_1.100s"},
 		{"package-b", "image/maker/prestige/abp275/b_1424844827_1.", "https://faws.xcity.jp/package-b/large/image/maker/prestige/abp275/b_1424844827_1."},
