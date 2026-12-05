@@ -105,3 +105,26 @@ func TestGetURL_DirectRedirectMustBeTheRequestedTitle(t *testing.T) {
 		server.Close()
 	}
 }
+
+// The redirect path names the requested title, but the detail page itself
+// reports another one; the page's own ID decides.
+func TestSearch_RejectsDetailPageForAnotherTitle(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, server.URL+"/video/bf00342", http.StatusFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><body><h3>Other title</h3><b>品番</b>: ABF-342<br></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), "BF-342")
+
+	require.Nil(t, result)
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok, "error %v", err)
+	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+	assert.Contains(t, se.Message, "Jav321 page is ABF-342")
+}
