@@ -464,8 +464,10 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 	// every candidate before it has settled; the rest are cancelled.
 	settled := make([]*probeResult, len(candidates))
 	launched, inFlight, next := 0, 0, 0
+	// earliestHit bounds the launches: guesses after a known hit cannot win.
+	earliestHit := len(candidates)
 	for next < len(candidates) {
-		if launched < len(candidates) && inFlight < maxThumbProbes {
+		if launched < earliestHit && inFlight < maxThumbProbes {
 			i := launched
 			wg.Go(func() { probe(i) })
 			launched++
@@ -475,6 +477,9 @@ func (s *scraper) probeActressThumb(ctx context.Context, firstName, lastName str
 		r := <-results
 		inFlight--
 		settled[r.i] = &r
+		if r.found && r.i < earliestHit {
+			earliestHit = r.i
+		}
 		for ; next < len(candidates) && settled[next] != nil; next++ {
 			if settled[next].found {
 				logging.Debugf("DMM: Found actress thumbnail via fallback: %s", candidates[next])

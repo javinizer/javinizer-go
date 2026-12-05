@@ -315,3 +315,33 @@ func TestTryActressThumbURLs_CoalescesConcurrentLookups(t *testing.T) {
 	assert.EqualValues(t, 1, pageCalls.Load(), "one actress-page fetch for all overlapping lookups")
 	assert.LessOrEqual(t, imageCalls.Load(), int32(2), "one probe round")
 }
+
+// A stalled early guess must not let freed slots probe guesses after a known
+// hit: they cannot win.
+func TestProbeActressThumb_StopsLaunchingPastHit(t *testing.T) {
+	const base = "https://pics.dmm.co.jp/mono/actjpgs/"
+	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
+	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(はたのゆい)</title></html>`), nil
+	}))
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 777)
+	require.Greater(t, len(variants), maxThumbProbes)
+	var requests atomic.Int32
+	s.thumbnailClient = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		switch r.URL.String() {
+		case base + variants[0] + ".jpg": // first guess stalls
+			time.Sleep(200 * time.Millisecond)
+			return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+		case base + variants[1] + ".jpg": // second guess hits
+			return dmmFixtureResponse(r, http.StatusOK, ""), nil
+		}
+		time.Sleep(20 * time.Millisecond) // misses settle after the hit
+		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+	}))
+
+	got, _ := s.probeActressThumb(context.Background(), "", "", 777)
+
+	assert.Equal(t, base+variants[1]+".jpg", got)
+	assert.EqualValues(t, maxThumbProbes, requests.Load(), "no launches past the hit while the first guess stalls")
+}
