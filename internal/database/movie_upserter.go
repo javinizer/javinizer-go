@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -326,6 +327,20 @@ func (u *MovieUpserter) resolveContentID(_ *gorm.DB, movie *models.Movie) error 
 // movie through its display/search ID or creating an ambiguous duplicate.
 var ErrMovieContentIDConflict = errors.New("scraped content ID conflicts with existing movie")
 
+var dmmPaddedContentIDRe = regexp.MustCompile(`^((?:[hn]_\d+|\d*))(t28|[a-z]+)0*(\d+)([a-z]*)$`)
+
+func sameDMMContentIDIgnoringPadding(a, b string) bool {
+	ma := dmmPaddedContentIDRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(a)))
+	if ma == nil {
+		return false
+	}
+	mb := dmmPaddedContentIDRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(b)))
+	if mb == nil {
+		return false
+	}
+	return ma[1] == mb[1] && ma[2] == mb[2] && ma[3] == mb[3] && ma[4] == mb[4]
+}
+
 // findExistingMovieTx looks up an existing movie by ContentID or ID.
 // A forced refresh with an explicit content identity rejects a mismatched fallback.
 // If found, it sets movie.ContentID and movie.CreatedAt from the existing record.
@@ -334,7 +349,8 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 	var existing models.Movie
 	var existingFound bool
 
-	lookupID := movie.ContentID
+	incomingContentID := movie.ContentID
+	lookupID := incomingContentID
 	if expectedContentID != "" {
 		lookupID = expectedContentID
 	}
@@ -347,7 +363,11 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 		}
 	}
 	if expectedContentID != "" {
-		if !existingFound || (requireExactContentID && movie.ContentID != expectedContentID) || (!requireExactContentID && movie.ID != existing.ID) {
+		samePaddedContentID := existingFound &&
+			existing.ID != "" &&
+			movie.ID == existing.ID &&
+			sameDMMContentIDIgnoringPadding(incomingContentID, expectedContentID)
+		if !existingFound || (requireExactContentID && incomingContentID != expectedContentID && !samePaddedContentID) || (!requireExactContentID && movie.ID != existing.ID) {
 			return false, fmt.Errorf("%w: request %s expected %s, received %s/%s", ErrMovieContentIDConflict, refreshMovieID, expectedContentID, movie.ContentID, movie.ID)
 		}
 		movie.ContentID = expectedContentID
@@ -360,7 +380,11 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 		var conflicting models.Movie
 		query := tx.Select("content_id", "id")
 		if requireExactContentID || expectedContentID != "" {
-			query = query.Where("((id <> '' AND id IN ?) OR content_id = ?) AND content_id <> ?", []string{movie.ID, refreshMovieID}, refreshMovieID, movie.ContentID)
+			contentIDs := []string{refreshMovieID}
+			if incomingContentID != "" && incomingContentID != refreshMovieID {
+				contentIDs = append(contentIDs, incomingContentID)
+			}
+			query = query.Where("((id <> '' AND id IN ?) OR content_id IN ?) AND content_id <> ?", []string{movie.ID, refreshMovieID}, contentIDs, movie.ContentID)
 		} else {
 			query = query.Where("(id = ? OR content_id = ?) AND id <> ?", refreshMovieID, refreshMovieID, movie.ID)
 		}
