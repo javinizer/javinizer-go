@@ -122,8 +122,7 @@ func TestFilterURLsCancellationRemainsPerItemFailOpen(t *testing.T) {
 	urls := []string{"https://placeholder.invalid/one", "https://placeholder.invalid/one", ""}
 	before := append([]string(nil), urls...)
 	client := resty.New().SetRetryCount(0).SetTransport(placeholderRejectTransport(func(req *http.Request) (*http.Response, error) {
-		require.Equal(t, http.MethodHead, req.Method, "canceled checks must not download bodies")
-		require.ErrorIs(t, req.Context().Err(), context.Canceled)
+		t.Errorf("a cancelled filter must not start checks: %s %s", req.Method, req.URL)
 		return nil, req.Context().Err()
 	}))
 	kept, count := FilterURLs(ctx, client, urls, Config{Enabled: true, Threshold: 1024})
@@ -163,4 +162,30 @@ func TestFilterURLsChecksConcurrentlyWithinLimit(t *testing.T) {
 	require.Zero(t, count)
 	require.Equal(t, urls, kept, "input order is preserved")
 	require.EqualValues(t, maxConcurrentChecks, peak.Load(), "checks overlap up to the limit and never beyond it")
+}
+
+func TestFilterURLsStopsQueueingOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var started atomic.Int32
+	release := make(chan struct{})
+	client := resty.New().SetRetryCount(0).SetTransport(placeholderRejectTransport(func(req *http.Request) (*http.Response, error) {
+		if started.Add(1) == maxConcurrentChecks {
+			cancel()
+			close(release)
+		}
+		<-release
+		header := http.Header{"Content-Length": []string{"999999"}}
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: http.NoBody, Request: req}, nil
+	}))
+	urls := make([]string, 2*maxConcurrentChecks)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("https://placeholder.invalid/%d.jpg", i)
+	}
+
+	kept, count := FilterURLs(ctx, client, urls, Config{Enabled: true, Threshold: 1024})
+
+	require.Zero(t, count)
+	require.Equal(t, urls, kept)
+	require.EqualValues(t, maxConcurrentChecks, started.Load(), "no check starts after the cancel")
 }

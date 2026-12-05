@@ -143,9 +143,17 @@ func FilterURLs(ctx context.Context, client *resty.Client, urls []string, cfg Co
 	placeholders := make([]bool, len(urls))
 	sem := make(chan struct{}, maxConcurrentChecks)
 	var wg sync.WaitGroup
+	// Once cancelled, the remaining URLs are kept unchecked rather than queued
+	// for requests that would fail and log a warning each.
 	for i, url := range urls {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Go(func() {
-			sem <- struct{}{}
 			defer func() { <-sem }()
 			found, err := isPlaceholder(ctx, client, url, cfg)
 			if err != nil {
