@@ -117,3 +117,188 @@ func TestForcedRefreshKnownIdentityCannotBeRedirectedOrResurrected(t *testing.T)
 		})
 	}
 }
+
+func TestSameDMMContentIDIgnoringPadding(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want bool
+	}{
+		{"1fsdss781", "1fsdss00781", true},
+		{"1fsdss926", "1fsdss00926", true},
+		{"1FSDSS00781", "1fsdss781", true},
+		{"ipx535", "ipx00535", true},
+		{"118abf030", "118abf00030", true},
+		{"h_452tmvi040", "h_452tmvi00040", true},
+		{"n_600abc123", "n_600abc00123", true},
+		{"55t28623", "55t2800623", true},
+		{"1start276v", "1start00276v", true},
+		{"1fsdss781hd", "1fsdss00781hd", true},
+		{"436abf00030", "118abf030", false},
+		{"h_452tmvi00040", "h_068tmvi040", false},
+		{"abf030", "436abf00030", false},
+		{"fsdss781", "1fsdss00781", false},
+		{"1fsdss782", "1fsdss00781", false},
+		{"1ssis781", "1fsdss00781", false},
+		{"1start276", "1start00276v", false},
+		{"1fsdss781", "1fsdss00781hd", false},
+		{"FSDSS-781", "1fsdss781", false},
+		{"010126_001", "010126-001", false},
+		{"", "1fsdss781", false},
+		{"1fsdss781", "", false},
+	}
+	for _, tc := range tests {
+		assert.Equal(t, tc.want, sameDMMContentIDIgnoringPadding(tc.a, tc.b), "%s vs %s", tc.a, tc.b)
+	}
+}
+
+func TestForcedRefreshAcceptsDMMZeroPaddingVariant(t *testing.T) {
+	tests := []struct {
+		name            string
+		storedContent   string
+		storedID        string
+		returnedContent string
+		returnedID      string
+		preseedIncoming bool
+		wantErr         bool
+	}{
+		{
+			name:            "issue 743 FSDSS-781 padded refresh",
+			storedContent:   "1fsdss781",
+			storedID:        "FSDSS-781",
+			returnedContent: "1fsdss00781",
+			returnedID:      "FSDSS-781",
+		},
+		{
+			name:            "issue 743 FSDSS-926 padded refresh",
+			storedContent:   "1fsdss926",
+			storedID:        "FSDSS-926",
+			returnedContent: "1fsdss00926",
+			returnedID:      "FSDSS-926",
+		},
+		{
+			name:            "unpadded refresh of padded stored row",
+			storedContent:   "1fsdss00781",
+			storedID:        "FSDSS-781",
+			returnedContent: "1fsdss781",
+			returnedID:      "FSDSS-781",
+		},
+		{
+			name:            "h_ channel prefix padded refresh",
+			storedContent:   "h_452tmvi040",
+			storedID:        "TMVI-040",
+			returnedContent: "h_452tmvi00040",
+			returnedID:      "TMVI-040",
+		},
+		{
+			name:            "T28 series padded refresh",
+			storedContent:   "55t28623",
+			storedID:        "T28-623",
+			returnedContent: "55t2800623",
+			returnedID:      "T28-623",
+		},
+		{
+			name:            "rejects differing explicit prefix",
+			storedContent:   "118abf030",
+			storedID:        "ABF-030",
+			returnedContent: "436abf00030",
+			returnedID:      "ABF-030",
+			wantErr:         true,
+		},
+		{
+			name:            "rejects missing prefix against explicit prefix",
+			storedContent:   "436abf00030",
+			storedID:        "ABF-030",
+			returnedContent: "abf030",
+			returnedID:      "ABF-030",
+			wantErr:         true,
+		},
+		{
+			name:            "rejects display ID echo",
+			storedContent:   "1fsdss781",
+			storedID:        "FSDSS-781",
+			returnedContent: "FSDSS-781",
+			returnedID:      "FSDSS-781",
+			wantErr:         true,
+		},
+		{
+			name:            "rejects mismatched display ID",
+			storedContent:   "1fsdss781",
+			storedID:        "FSDSS-781",
+			returnedContent: "1fsdss00781",
+			returnedID:      "FSDSS-782",
+			wantErr:         true,
+		},
+		{
+			name:            "rejects case-mismatched display ID",
+			storedContent:   "1fsdss781",
+			storedID:        "FSDSS-781",
+			returnedContent: "1fsdss00781",
+			returnedID:      "fsdss-781",
+			wantErr:         true,
+		},
+		{
+			name:            "rejects when another row already owns incoming padded content ID",
+			storedContent:   "1fsdss781",
+			storedID:        "FSDSS-781",
+			returnedContent: "1fsdss00781",
+			returnedID:      "FSDSS-781",
+			preseedIncoming: true,
+			wantErr:         true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := newDatabaseTestDB(t)
+			repo := NewMovieRepository(db)
+
+			stored, err := repo.Upsert(ctx, &models.Movie{
+				ContentID: tc.storedContent,
+				ID:        tc.storedID,
+				Title:     "Stored",
+			})
+			require.NoError(t, err)
+
+			if tc.preseedIncoming {
+				_, err = repo.Upsert(ctx, &models.Movie{
+					ContentID: tc.returnedContent,
+					ID:        "OTHER-781",
+					Title:     "OtherRow",
+				})
+				require.NoError(t, err)
+			}
+
+			refresh := &models.Movie{
+				ContentID:                tc.returnedContent,
+				ID:                       tc.returnedID,
+				Title:                    "Refreshed",
+				RequireExactContentID:    true,
+				RefreshMovieID:           stored.ID,
+				RefreshExpectedContentID: stored.ContentID,
+			}
+
+			saved, err := repo.Upsert(ctx, refresh)
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrMovieContentIDConflict)
+				unchanged, findErr := repo.FindByContentID(ctx, stored.ContentID)
+				require.NoError(t, findErr)
+				assert.Equal(t, "Stored", unchanged.Title)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.storedContent, saved.ContentID)
+			assert.Equal(t, tc.storedID, saved.ID)
+			assert.Equal(t, "Refreshed", saved.Title)
+
+			found, err := repo.FindByID(ctx, tc.storedID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.storedContent, found.ContentID)
+
+			var count int64
+			require.NoError(t, db.Model(&models.Movie{}).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+		})
+	}
+}
