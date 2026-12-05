@@ -594,6 +594,12 @@ func (s *ScraperSettings) SetEnabledPresence(explicit bool) {
 	s.enabledExplicit = explicit
 }
 
+// SetRateLimit sets RateLimit and marks it as explicitly configured.
+func (s *ScraperSettings) SetRateLimit(ms int) {
+	s.RateLimit = ms
+	s.rateLimitExplicit = true
+}
+
 // MergeEnabledDefault inherits defaults.Enabled when s was decoded with an
 // omitted `enabled` key. Programmatic literals and explicit enabled values
 // are preserved.

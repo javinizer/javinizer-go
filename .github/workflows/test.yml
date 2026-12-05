@@ -27,7 +27,9 @@ jobs:
       frontend_unit: ${{ steps.filter.outputs.frontend_unit }}
       i18n: ${{ steps.filter.outputs.i18n }}
       fullstack_e2e: ${{ steps.filter.outputs.fullstack_e2e }}
+      offline_sync_e2e: ${{ steps.filter.outputs.offline_sync_e2e }}
       static_e2e: ${{ steps.filter.outputs.static_e2e }}
+      windows_owned_console: ${{ steps.filter.outputs.windows_owned_console }}
       docker: ${{ steps.filter.outputs.docker }}
     steps:
     - name: Checkout code
@@ -42,7 +44,16 @@ jobs:
       run: |
         import os, subprocess
 
-        keys = ("go", "frontend_unit", "i18n", "fullstack_e2e", "static_e2e", "docker")
+        keys = (
+            "go",
+            "frontend_unit",
+            "i18n",
+            "fullstack_e2e",
+            "offline_sync_e2e",
+            "static_e2e",
+            "windows_owned_console",
+            "docker",
+        )
 
         def emit(flags):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -83,25 +94,165 @@ jobs:
                 flags["frontend_unit"] = True
             if match_any(path, ("web/", "internal/tui/"), shared_ci | {"scripts/i18n-check.sh"}):
                 flags["i18n"] = True
-            if match_any(path, ("web/", "cmd/", "internal/", "scripts/"), shared_ci | {"go.mod", "go.sum"}, (".go",)):
+            if match_any(
+                path,
+                (
+                    "web/",
+                    "cmd/javinizer-e2e/",
+                    "internal/api/",
+                    "internal/worker/",
+                    "internal/workflow/",
+                    "internal/database/",
+                    "internal/matcher/",
+                    "internal/organizer/",
+                    "internal/nfo/",
+                    "internal/history/",
+                    "internal/config/",
+                    "internal/models/",
+                    "internal/scraperconfig/",
+                    "internal/aggregator/",
+                    "internal/downloader/",
+                    "internal/poster/",
+                    "internal/scanner/",
+                    "internal/scrape/",
+                    "internal/template/",
+                    "internal/applyplan/",
+                    "internal/videocollision/",
+                    "internal/eventlog/",
+                    "internal/fsutil/",
+                    "internal/websocket/",
+                    "internal/profile/",
+                    "internal/scraper/e2emock/",
+                ),
+                shared_ci | {"go.mod", "go.sum"},
+            ):
                 flags["fullstack_e2e"] = True
-            if match_any(path, ("web/", "cmd/javinizer-e2e/", "cmd/javinizer/", "internal/api/", "internal/desktop/", "internal/version/",
-                                "scripts/diagnostics/owned_windows_console", "scripts/diagnostics/test_owned_windows_console"),
-                         shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh", "scripts/diagnostics/run_owned_windows_console_experiment.py"}):
+            if match_any(
+                path,
+                (
+                    "web/",
+                    "cmd/javinizer-sync-e2e/",
+                    "internal/actresscache/",
+                    "internal/actressmetadata/",
+                    "internal/actressnamesync/",
+                    "internal/actresssync/",
+                    "internal/api/actress/",
+                    "internal/api/actresssync/",
+                    "internal/api/server/",
+                    "internal/api/core/",
+                    "internal/database/",
+                    "internal/models/",
+                    "internal/config/",
+                    "internal/scraperconfig/",
+                    "internal/r18devdump/",
+                ),
+                shared_ci | {"go.mod", "go.sum"},
+            ):
+                flags["offline_sync_e2e"] = True
+            if match_any(
+                path,
+                (
+                    "cmd/javinizer/",
+                    "internal/desktop/",
+                    "internal/version/",
+                    "scripts/diagnostics/owned_windows_console",
+                    "scripts/diagnostics/test_owned_windows_console",
+                ),
+                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh", "scripts/diagnostics/run_owned_windows_console_experiment.py"},
+            ):
+                flags["windows_owned_console"] = True
+            if match_any(
+                path,
+                ("web/", "cmd/javinizer-e2e/", "internal/api/"),
+                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh"},
+            ):
                 flags["static_e2e"] = True
             if match_any(path, (), {"Dockerfile", ".dockerignore", "go.mod", "go.sum", "web/frontend/package-lock.json",
                                     "scripts/version.sh", "scripts/with_embedded_web.sh", ".github/workflows/test.yml"}):
                 flags["docker"] = True
 
+        if flags["windows_owned_console"]:
+            flags["static_e2e"] = True
+
         emit(flags)
 
-  # Job 1: Fast unit tests and coverage
+  # Job 1: Fast unit tests and sharded coverage
   test:
-    name: Unit Tests & Coverage
+    name: Unit Tests & Coverage (${{ matrix.shard }}/2)
     needs: changes
     if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Detect act environment
+      id: detect
+      run: |
+        if [ -n "$ACT" ]; then
+          echo "running_in_act=true" >> $GITHUB_OUTPUT
+          echo "Running in act (local testing mode)"
+        else
+          echo "running_in_act=false" >> $GITHUB_OUTPUT
+          echo "Running in GitHub Actions"
+        fi
+
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Verify Linux coverage sharding contracts
+      if: matrix.shard == 1
+      run: python3 -m unittest discover -s scripts -p test_run_linux_coverage_shard.py -v
+
+    - name: Run coverage shard
+      run: python3 scripts/run_linux_coverage_shard.py run --shard ${{ matrix.shard }} --shards 2 --output coverage-shard-${{ matrix.shard }}.out
+
+    - name: Generate offline fixture helper coverage
+      if: matrix.shard == 1
+      run: go test -short -count=1 -timeout=120s -covermode=atomic -coverprofile=coverage-testutil.out ./internal/testutil
+
+    - name: Run tests for coverage-excluded packages
+      if: matrix.shard == 2
+      run: go test -count=1 ./cmd/coveragecheck ./cmd/javinizer-e2e ./internal/coverage ./internal/tui/...
+
+    - name: Upload shard coverage artifact
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: coverage-shard-${{ matrix.shard }}
+        path: coverage-shard-${{ matrix.shard }}.out
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Upload testutil coverage artifact
+      if: matrix.shard == 1 && steps.detect.outputs.running_in_act != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: coverage-shard-testutil
+        path: coverage-testutil.out
+        if-no-files-found: error
+        retention-days: 1
+
+  coverage-gate:
+    name: Coverage Gate & Codecov
+    needs: [changes, test]
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -132,16 +283,19 @@ jobs:
     - name: Download dependencies
       run: go mod download
 
-    - name: Generate coverage report
-      run: make coverage
+    - name: Download coverage shards
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        pattern: coverage-shard-*
+        merge-multiple: true
 
-    - name: Run tests for coverage-excluded packages
-      run: go test -count=1 ./cmd/coveragecheck ./cmd/javinizer-e2e ./internal/coverage ./internal/tui/...
-
-    - name: Generate offline fixture helper coverage
-      run: go test -short -count=1 -timeout=120s -covermode=atomic -coverprofile=coverage-testutil.out ./internal/testutil
+    - name: Merge coverage profiles
+      if: steps.detect.outputs.running_in_act != 'true'
+      run: python3 scripts/run_linux_coverage_shard.py merge --output coverage.out coverage-shard-1.out coverage-shard-2.out
 
     - name: Check coverage threshold
+      if: steps.detect.outputs.running_in_act != 'true'
       run: ./scripts/check_coverage.sh 75 coverage.out
 
     - name: Upload coverage to Codecov
@@ -164,12 +318,6 @@ jobs:
           coverage.out
           coverage-testutil.out
         retention-days: 30
-
-    - name: Display coverage report (act only)
-      if: steps.detect.outputs.running_in_act == 'true'
-      run: |
-        echo "Coverage report generated (skipped upload in act mode)"
-        go tool cover -func=coverage.out | tail -20
 
   linux-contracts:
     name: Linux Contract & Subprocess Coverage
@@ -532,7 +680,7 @@ jobs:
   windows-owned-console:
     name: Windows Owned Console Contracts
     needs: [changes, static-e2e]
-    if: ${{ !cancelled() && needs.changes.outputs.static_e2e == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.windows_owned_console == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 35
 
@@ -1023,6 +1171,36 @@ jobs:
           r18devdump-windows-proof.json
         if-no-files-found: error
         retention-days: 30
+
+  windows-contracts-regressions:
+    name: Windows Contract Regressions
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }
+
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Download dependencies
+      run: go mod download
 
     - name: Repeat Windows nil dependency panic contracts
       id: nil_dependency_contracts
@@ -1542,7 +1720,7 @@ jobs:
   # and the Vite dev server (on :5175), killing both on teardown.
   # Gate merge: set this job as a required status check in branch protection.
   fullstack-e2e:
-    name: Fullstack E2E Tests (${{ matrix.shard }}/2)
+    name: Fullstack E2E Tests (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ needs.changes.outputs.fullstack_e2e == 'true' }}
     runs-on: ubuntu-24.04
@@ -1550,7 +1728,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
 
     steps:
     - name: Checkout code
@@ -1601,7 +1779,7 @@ jobs:
       working-directory: web/frontend
       env:
         E2E_BACKEND_BINARY: ${{ github.workspace }}/bin/javinizer-e2e
-      run: npx playwright test --config=playwright.fullstack.config.ts --shard=${{ matrix.shard }}/2
+      run: npx playwright test --config=playwright.fullstack.config.ts --shard=${{ matrix.shard }}/3
 
     - name: Upload Playwright artifacts
       if: failure()
@@ -1617,7 +1795,7 @@ jobs:
   offline-sync-e2e:
     name: Offline Name Sync E2E Tests
     needs: changes
-    if: ${{ needs.changes.outputs.fullstack_e2e == 'true' }}
+    if: ${{ needs.changes.outputs.offline_sync_e2e == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
@@ -1687,11 +1865,15 @@ jobs:
   # distinctions: frontend-only (this), fullstack-e2e (real backend), and
   # local-only live scrapers (test/e2e/live, never in CI).
   frontend-e2e:
-    name: Frontend-only E2E Tests
+    name: Frontend-only E2E Tests (${{ matrix.shard }}/2)
     needs: changes
     if: ${{ needs.changes.outputs.frontend_unit == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
     - name: Checkout code
@@ -1726,13 +1908,14 @@ jobs:
         fi
 
     - name: Run frontend-only E2E suite
-      run: make test-e2e-frontend
+      working-directory: web/frontend
+      run: npx playwright test --config=playwright.frontend.config.ts --shard=${{ matrix.shard }}/2
 
     - name: Upload actress collision presentation evidence
       if: always()
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: actress-collision-presentation-evidence
+        name: actress-collision-presentation-evidence-${{ matrix.shard }}
         path: |
           web/frontend/test-results/**/collision-details-*.png
           web/frontend/test-results/review-collision-details-*/error-context.md
@@ -1744,7 +1927,7 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: frontend-e2e-artifacts
+        name: frontend-e2e-artifacts-${{ matrix.shard }}
         path: |
           web/frontend/test-results/
           web/frontend/playwright-report/

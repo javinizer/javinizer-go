@@ -374,6 +374,7 @@ func TestNormalizedAliasLookupFailureContracts(t *testing.T) {
 		db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
+		db.skipTestMigrationSnapshot = true
 		injectDatabaseCallbackError(t, db, "query", "actress_aliases", 1)
 		err = db.RunMigrationsOnStartup(t.Context())
 		require.ErrorContains(t, err, "backfill normalized actress alias keys")

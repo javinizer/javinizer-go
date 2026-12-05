@@ -244,6 +244,7 @@ func TestRunMigrationsOnStartup_CreatesBackupAndIsIdempotent(t *testing.T) {
 	db, err := New(cfg)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
+	db.skipTestMigrationSnapshot = true
 
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 

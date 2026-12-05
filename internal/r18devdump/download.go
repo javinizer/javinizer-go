@@ -64,9 +64,10 @@ type DownloadResult struct {
 // payload-stall accounting. The callbacks run synchronously as a pair around
 // the bounded request for probe headers, never around an adopted 206 body.
 type DownloadOptions struct {
-	CurrentSourceDate string // optional date of a manually uploaded dump
-	OnEOFProbeStart   func()
-	OnEOFProbeDone    func()
+	CurrentSourceDate     string // optional date of a manually uploaded dump
+	OnEOFProbeStart       func()
+	OnEOFProbeDone        func()
+	EOFProbeHeaderTimeout time.Duration
 }
 
 // Download fetches the latest r18.dev dump, gunzips it, and pipes the
@@ -354,7 +355,11 @@ func (r *resumeReader) classifyUnknownEOF() bool {
 	if r.options.OnEOFProbeStart != nil {
 		r.options.OnEOFProbeStart()
 	}
-	headerTimer := time.AfterFunc(eofProbeHeaderTimeout, cancelProbe)
+	probeTimeout := r.options.EOFProbeHeaderTimeout
+	if probeTimeout <= 0 {
+		probeTimeout = eofProbeHeaderTimeout
+	}
+	headerTimer := time.AfterFunc(probeTimeout, cancelProbe)
 	resp, err := r.client.Do(req)
 	headerInTime := headerTimer.Stop()
 	if r.options.OnEOFProbeDone != nil {

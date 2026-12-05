@@ -43,30 +43,75 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
+  detect:
+    name: Select Offline Short Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Determine runner matrix
+        id: select
+        shell: python3 {0}
+        run: |
+          import json, os, subprocess
+
+          ubuntu = [
+              {"os": "ubuntu-latest", "label": "ubuntu-latest", "shard": "all", "package_timeout": "120s"},
+          ]
+          windows = [
+              {"os": "windows-latest", "label": "windows-latest / core", "shard": "core", "package_timeout": "600s"},
+              {"os": "windows-latest", "label": "windows-latest / rest-1", "shard": "rest-1", "package_timeout": "300s"},
+              {"os": "windows-latest", "label": "windows-latest / rest-2", "shard": "rest-2", "package_timeout": "300s"},
+          ]
+
+          def emit(include_windows):
+              entries = ubuntu + (windows if include_windows else [])
+              payload = json.dumps(entries, separators=(",", ":"))
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write(f"matrix={payload}\n")
+              print(f"include_windows={include_windows} jobs={len(entries)}")
+
+          if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+              emit(True)
+              raise SystemExit(0)
+
+          head_parent = subprocess.run(["git", "rev-parse", "--verify", "HEAD^1"], capture_output=True, text=True)
+          if head_parent.returncode != 0:
+              emit(True)
+              raise SystemExit(0)
+
+          diff = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], capture_output=True, text=True)
+          files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+          if diff.returncode != 0 or not files:
+              emit(True)
+              raise SystemExit(0)
+
+          prefixes = ("test/offlineguard/", "internal/httpclient/", "internal/scraper/", "internal/r18devdump/")
+          exact = {
+              "go.mod",
+              "go.sum",
+              "scripts/build_offline_test_overlay.py",
+              "scripts/run_windows_unit_tests.py",
+              ".github/workflows/offline-short.yml",
+          }
+          include_windows = any(path in exact or any(path.startswith(p) for p in prefixes) for path in files)
+          emit(include_windows)
+
   offline-short:
     name: Offline short (${{ matrix.label }})
+    needs: detect
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            label: ubuntu-latest
-            shard: all
-            package_timeout: 120s
-          - os: windows-latest
-            label: windows-latest / core
-            shard: core
-            package_timeout: 600s
-          - os: windows-latest
-            label: windows-latest / rest-1
-            shard: rest-1
-            package_timeout: 300s
-          - os: windows-latest
-            label: windows-latest / rest-2
-            shard: rest-2
-            package_timeout: 300s
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
     steps:
       - name: Exclude workspace and caches from Windows Defender
         if: runner.os == 'Windows'
