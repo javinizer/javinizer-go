@@ -123,3 +123,24 @@ func TestOfflineMetadataLegacySeriesPreservesLinkText(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Fixture Series", result.Series)
 }
+
+func TestExtractMediaFieldsProbesPosterWithMediaClient(t *testing.T) {
+	const cover = "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg"
+	s := newTestDMMScraper(t)
+	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("the poster probe must not use the page client: %s %s", r.Method, r.URL)
+		return nil, fmt.Errorf("unexpected page request")
+	}))
+	var requests []string
+	s.mediaClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.String())
+		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+	}))
+	result := &models.ScraperResult{}
+
+	s.extractMediaFields(context.Background(), result, boundaryDocument(t, ""), "https://www.dmm.co.jp/", true, map[string]any{"cover_url": cover})
+
+	require.Equal(t, []string{"GET https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123ps.jpg"}, requests)
+	require.Equal(t, cover, result.PosterURL)
+	require.True(t, result.ShouldCropPoster)
+}
