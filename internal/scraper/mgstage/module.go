@@ -20,6 +20,12 @@ func Register(reg scraperutil.ScraperRegistrar) {
 				Max:         scraperutil.IntPtr(5000),
 				Unit:        "ms",
 			},
+			{
+				Key:         "fallback_only",
+				Label:       "Fallback Only",
+				Description: "Query MGStage only when no other scraper found the title, skipping its prefix guessing for titles other sources already have.",
+				Type:        "boolean",
+			},
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

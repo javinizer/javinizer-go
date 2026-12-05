@@ -27,7 +27,10 @@ const (
 
 // scraper implements the MGStage scraper.
 type scraper struct {
-	client        *resty.Client
+	client *resty.Client
+	// productClient checks product pages without following redirects (a
+	// missing product redirects to the home page); nil uses client.
+	productClient *resty.Client
 	enabled       bool
 	usingProxy    bool
 	proxyOverride *models.ProxyConfig
@@ -48,22 +51,26 @@ var (
 // New creates a new MGStage scraper
 // newScraper creates a new MGStage scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
-			httpclient.StandardHTMLHeaders(),
-			httpclient.UserAgentHeader(settings.UserAgent),
-			map[string]string{"Accept-Language": "ja,en-US;q=0.7,en;q=0.3"},
-		)),
-		httpclient.WithScraperCookies(map[string]string{
-			"adc": "1",
-		}),
-	)
+	newClient := func() *httpclient.ScraperClientResult {
+		return httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
+			httpclient.WithScraperHeaders(httpclient.CombineHeaders(
+				httpclient.StandardHTMLHeaders(),
+				httpclient.UserAgentHeader(settings.UserAgent),
+				map[string]string{"Accept-Language": "ja,en-US;q=0.7,en;q=0.3"},
+			)),
+			httpclient.WithScraperCookies(map[string]string{
+				"adc": "1",
+			}),
+		)
+	}
+	result := newClient()
 	client := result.Client
 
 	usingProxy := result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != ""
 
 	scraper := &scraper{
 		client:        client,
+		productClient: newClient().Client.SetRedirectPolicy(httpclient.KeepRedirectResponse),
 		enabled:       settings.Enabled,
 		usingProxy:    usingProxy,
 		proxyOverride: settings.Proxy,
@@ -216,12 +223,14 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return foundURL, nil
 	}
 
+	// Guessed prefixes are exact product codes, so the product page alone
+	// settles each one; searching for it as well would double the requests.
 	letterPrefix, number := splitMGStageID(id)
 	if letterPrefix != "" {
 		for _, prefixedID := range expandMGStagePrefixes(letterPrefix, number) {
-			foundURL, err = s.searchByID(ctx, prefixedID)
-			if err == nil && foundURL != "" {
-				return foundURL, nil
+			directURL := fmt.Sprintf(productURL, prefixedID)
+			if s.checkDirectURL(ctx, directURL) {
+				return directURL, nil
 			}
 		}
 	}
@@ -287,14 +296,19 @@ func (s *scraper) findProductInSearchResults(html string, id string) string {
 	return foundURL
 }
 
-// checkDirectURL verifies that a direct product URL actually resolves to a product page
-// (not a redirect to the homepage, which MGStage returns for nonexistent IDs).
+// checkDirectURL verifies that a direct product URL actually resolves to a product page.
+// MGStage redirects nonexistent IDs to the home page; that redirect is not
+// followed, so a miss costs no page download.
 func (s *scraper) checkDirectURL(ctx context.Context, directURL string) bool {
 	if err := s.rateLimiter.Wait(ctx); err != nil {
 		return false
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(directURL)
+	client := s.productClient
+	if client == nil {
+		client = s.client
+	}
+	resp, err := client.R().SetContext(ctx).Get(directURL)
 	if err != nil || resp.StatusCode() != 200 {
 		return false
 	}

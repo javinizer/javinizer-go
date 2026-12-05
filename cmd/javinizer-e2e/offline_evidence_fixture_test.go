@@ -47,7 +47,7 @@ func newOfflineEvidenceFixture(t *testing.T) (*config.Config, models.R18DevDumpL
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 	require.NoError(t, cfg.Scrapers.Finalize(reg))
-	_, err = scraper.NewDefaultScraperRegistryFrom(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), nil, lookup)
+	_, err = scraper.NewDefaultScraperRegistryFrom(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), nil, lookup, nil)
 	require.NoError(t, err)
 	s, ok := reg.GetInstance("r18dev")
 	require.True(t, ok)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -24,10 +25,14 @@ func TestPlaceholderDownloadTransportFailurePreservesCandidates(t *testing.T) {
 	digest := sha256.Sum256([]byte(placeholderBody))
 	cfg := Config{Enabled: true, Threshold: 1024, Hashes: []string{hex.EncodeToString(digest[:])}}
 	urls := []string{base + "/unavailable.jpg", base + "/placeholder.jpg", base + "/ordinary.jpg"}
+	// FilterURLs checks concurrently, so the recorders are guarded.
+	var mu sync.Mutex
 	var calls []string
 	var bodies []*transportContractBody
 	client := resty.New().SetRetryCount(0).SetHeader("X-Fixture", "preserved").SetTransport(placeholderRejectTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
 		calls = append(calls, r.Method+" "+r.URL.String())
+		mu.Unlock()
 		require.Equal(t, "images.example", r.URL.Host)
 		require.Equal(t, "preserved", r.Header.Get("X-Fixture"))
 		require.NoError(t, r.Context().Err())
@@ -46,7 +51,9 @@ func TestPlaceholderDownloadTransportFailurePreservesCandidates(t *testing.T) {
 				require.Equal(t, "/ordinary.jpg", r.URL.Path)
 			}
 			body := &transportContractBody{Reader: strings.NewReader(content)}
+			mu.Lock()
 			bodies = append(bodies, body)
+			mu.Unlock()
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: r}, nil
 		default:
 			t.Fatalf("unexpected method %s", r.Method)
@@ -64,7 +71,7 @@ func TestPlaceholderDownloadTransportFailurePreservesCandidates(t *testing.T) {
 	kept, count := FilterURLs(context.Background(), client, urls, cfg)
 	require.Equal(t, []string{urls[0], urls[2]}, kept)
 	require.Equal(t, 1, count)
-	require.Equal(t, []string{
+	require.ElementsMatch(t, []string{
 		"HEAD " + urls[0], "GET " + urls[0],
 		"HEAD " + urls[1], "GET " + urls[1],
 		"HEAD " + urls[2], "GET " + urls[2],

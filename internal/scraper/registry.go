@@ -23,8 +23,11 @@ import (
 // *config.Config via ScraperRegistryConfigFromApp — the registry never sees
 // the god-pointer.
 type ScraperRegistryConfig struct {
-	Overrides      map[string]models.ScraperSettings // per-scraper settings
-	GlobalProxy    models.ProxyConfig
+	Overrides   map[string]models.ScraperSettings // per-scraper settings
+	GlobalProxy models.ProxyConfig
+	// DownloadProxy is the global download proxy, set only when it routes
+	// every download.
+	DownloadProxy  *models.ProxyConfig
 	FlareSolverr   models.FlareSolverrConfig
 	Browser        models.BrowserConfig
 	TimeoutSeconds int
@@ -34,12 +37,13 @@ type ScraperRegistryConfig struct {
 // PopulateScraperRegistry populates a scraperutil.ScraperRegistry with scraper instances
 // by building ScraperDeps from ScraperRegistryConfig and calling constructors from
 // registration metadata.
-func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) *scraperutil.ScraperRegistry {
+func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) *scraperutil.ScraperRegistry {
 	depsMap := make(map[string]scraperutil.ScraperDeps, len(cfg.Overrides))
 	for name, settings := range cfg.Overrides {
 		deps := scraperutil.ScraperDeps{
 			Settings:       settings,
 			GlobalProxy:    &cfg.GlobalProxy,
+			DownloadProxy:  cfg.DownloadProxy,
 			FlareSolverr:   cfg.FlareSolverr,
 			TimeoutSeconds: cfg.TimeoutSeconds,
 			ScrapeActress:  cfg.ScrapeActress,
@@ -51,6 +55,9 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 		if r18DevDump != nil {
 			deps.R18DevDump = r18DevDump
 		}
+		if actressLookup != nil {
+			deps.ActressLookup = actressLookup
+		}
 		depsMap[name] = deps
 	}
 
@@ -61,6 +68,6 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 // NewDefaultScraperRegistryFrom initializes scrapers in an existing registry from
 // the provided config. Used for hot-reload scenarios where the registry metadata
 // (registration entries) is already populated.
-func NewDefaultScraperRegistryFrom(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) (*scraperutil.ScraperRegistry, error) {
-	return PopulateScraperRegistry(reg, cfg, contentIDRepo, r18DevDump), nil
+func NewDefaultScraperRegistryFrom(reg *scraperutil.ScraperRegistry, cfg ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) (*scraperutil.ScraperRegistry, error) {
+	return PopulateScraperRegistry(reg, cfg, contentIDRepo, r18DevDump, actressLookup), nil
 }

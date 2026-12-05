@@ -71,7 +71,7 @@ func TestBatchScrapeRejectsClaimedHostWithoutProductID(t *testing.T) {
 	_, err := config.Prepare(cfg)
 	require.NoError(t, err)
 	registry, err = scraper.NewDefaultScraperRegistryFrom(registry,
-		scraper.ScraperRegistryConfigFromApp(cfg, registry.Names(), registry.GetAllDefaults()), nil, nil)
+		scraper.ScraperRegistryConfigFromApp(cfg, registry.Names(), registry.GetAllDefaults()), nil, nil, nil)
 	require.NoError(t, err)
 	configPath := filepath.Join(root, "config.yaml")
 	require.NoError(t, config.Save(cfg, configPath))

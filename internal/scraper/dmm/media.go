@@ -61,7 +61,7 @@ func (s *scraper) filterPlaceholderScreenshots(ctx context.Context, urls []strin
 	}
 
 	cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
-	filtered, count := placeholder.FilterURLs(ctx, s.client, urls, cfg)
+	filtered, count := placeholder.FilterURLs(ctx, s.imageClient(s.mediaClient), urls, cfg)
 	if count > 0 {
 		logging.Debugf("DMM: Filtered %d placeholder screenshots from results", count)
 	}

@@ -189,6 +189,8 @@ const SCRAPER_EXTRA_KEYS = [
 	'use_flaresolverr',
 	'use_browser',
 	'scrape_bonus_screens',
+	'fallback_only',
+	'actress_thumb_from_db',
 	'scrape_actress',
 	'respect_retry_after',
 	'extra_placeholder_hashes',
@@ -419,7 +421,11 @@ function diffScraperExtra(
 			continue;
 		}
 
-		if (key === 'scrape_bonus_screens') {
+		if (
+			key === 'scrape_bonus_screens' ||
+			key === 'fallback_only' ||
+			key === 'actress_thumb_from_db'
+		) {
 			if (editedVal !== undefined && Boolean(editedVal) !== Boolean(baseVal)) {
 				extra[key] = Boolean(editedVal);
 			}

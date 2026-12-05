@@ -31,6 +31,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 			calls++
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 		}))
+		s.productClient = s.client
 		result, err := s.ScrapeURL(context.Background(), "https://www.mgstage.com/product/product_detail/200GANA-1234/")
 		require.Nil(t, result)
 		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
@@ -51,6 +52,7 @@ func TestOfflineNestingLimitSearchAndDirectProbe(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
+	s.productClient = s.client
 	require.False(t, s.checkDirectURL(context.Background(), "https://www.mgstage.com/product/product_detail/200GANA-1234/"))
 	require.Equal(t, 1, calls)
 	calls = 0

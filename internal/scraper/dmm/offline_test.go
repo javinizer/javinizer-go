@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -41,6 +42,7 @@ func stubDMMMetadataRequests(t *testing.T, s *scraper) {
 	})
 	s.client.SetTransport(rt)
 	s.thumbnailClient = resty.New().SetTransport(rt).SetRedirectPolicy(resty.NoRedirectPolicy())
+	s.mediaClient = resty.New().SetTransport(rt)
 }
 
 func stubDMMBrowser(t *testing.T, s *scraper, wantURL, html string, wantErr error) {
@@ -81,9 +83,12 @@ func TestActressThumbnailClient_DefaultConstructionWithoutCandidates(t *testing.
 
 func TestActressThumbnailClient_RejectsRedirect(t *testing.T) {
 	s := newTestDMMScraper(t)
+	var mu sync.Mutex
 	var requested []string
 	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
 		requested = append(requested, r.URL.String())
+		mu.Unlock()
 		assert.Equal(t, http.MethodHead, r.Method)
 		assert.Equal(t, "pics.dmm.co.jp", r.URL.Host)
 		resp := dmmFixtureResponse(r, http.StatusFound, "")
@@ -91,7 +96,7 @@ func TestActressThumbnailClient_RejectsRedirect(t *testing.T) {
 		return resp, nil
 	}))
 	assert.Empty(t, s.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 0))
-	assert.Equal(t, []string{
+	assert.ElementsMatch(t, []string{
 		"https://pics.dmm.co.jp/mono/actjpgs/hatano_yui.jpg",
 		"https://pics.dmm.co.jp/mono/actjpgs/yui_hatano.jpg",
 	}, requested, "the redirect destination must never be followed")

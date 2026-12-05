@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -81,9 +82,12 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 	var portrait bytes.Buffer
 	require.NoError(t, png.Encode(&portrait, image.NewRGBA(image.Rect(0, 0, 600, 800))))
 	s := newTestDMMScraper(t)
+	var mu sync.Mutex
 	var requests []string
 	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
 		requests = append(requests, r.Method+" "+r.URL.String())
+		mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.String() == sourceURL:
 			return dmmFixtureResponse(r, http.StatusOK, body), nil
@@ -100,6 +104,7 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 			return nil, fmt.Errorf("unexpected metadata request")
 		}
 	}))
+	s.mediaClient = s.client // screenshot checks go through the same fixture
 	result, err := s.ScrapeURL(context.Background(), sourceURL)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -109,7 +114,7 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 	require.False(t, result.ShouldCropPoster, "a usable portrait must not be cropped from the landscape cover")
 	require.Equal(t, []string{screenshot1, screenshot2}, result.ScreenshotURL)
 	require.Equal(t, "https://media.invalid/structured.mp4", result.TrailerURL)
-	require.Equal(t, []string{"GET " + sourceURL, "GET " + posterURL, "HEAD " + screenshot1, "HEAD " + screenshot2}, requests, "HTML media alternatives must not be probed when structured metadata wins")
+	require.ElementsMatch(t, []string{"GET " + sourceURL, "GET " + posterURL, "HEAD " + screenshot1, "HEAD " + screenshot2}, requests, "HTML media alternatives must not be probed when structured metadata wins")
 }
 
 func TestOfflineMetadataLegacySeriesPreservesLinkText(t *testing.T) {
@@ -117,4 +122,25 @@ func TestOfflineMetadataLegacySeriesPreservesLinkText(t *testing.T) {
 	result, err := newTestDMMScraper(t).parseHTML(context.Background(), doc, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc00123/")
 	require.NoError(t, err)
 	require.Equal(t, "Fixture Series", result.Series)
+}
+
+func TestExtractMediaFieldsProbesPosterWithMediaClient(t *testing.T) {
+	const cover = "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg"
+	s := newTestDMMScraper(t)
+	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("the poster probe must not use the page client: %s %s", r.Method, r.URL)
+		return nil, fmt.Errorf("unexpected page request")
+	}))
+	var requests []string
+	s.mediaClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.String())
+		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+	}))
+	result := &models.ScraperResult{}
+
+	s.extractMediaFields(context.Background(), result, boundaryDocument(t, ""), "https://www.dmm.co.jp/", true, map[string]any{"cover_url": cover})
+
+	require.Equal(t, []string{"GET https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123ps.jpg"}, requests)
+	require.Equal(t, cover, result.PosterURL)
+	require.True(t, result.ShouldCropPoster)
 }

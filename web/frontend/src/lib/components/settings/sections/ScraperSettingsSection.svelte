@@ -82,6 +82,8 @@
 		'use_flaresolverr',
 		'use_browser',
 		'scrape_bonus_screens',
+		'fallback_only',
+		'actress_thumb_from_db',
 		'scrape_actress',
 		'respect_retry_after',
 		'language'
