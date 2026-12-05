@@ -29,6 +29,13 @@ const (
 	defaultArgon2KeyLen  uint32 = 32
 )
 
+var defaultSetupArgon2Params = argon2Params{
+	Memory:  defaultArgon2Memory,
+	Time:    defaultArgon2Time,
+	Threads: defaultArgon2Threads,
+	KeyLen:  defaultArgon2KeyLen,
+}
+
 const (
 	maxFailedLoginAttempts = 5
 	failedLoginWindow      = 5 * time.Minute
@@ -121,6 +128,7 @@ type AuthManager struct {
 	failedLoginWindowStart time.Time
 	loginBlockedUntil      time.Time
 	disableRateLimit       bool
+	argon2Params           argon2Params
 }
 
 // SetApiTokenRepo configures the API token repository used for token validation.
