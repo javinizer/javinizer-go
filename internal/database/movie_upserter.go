@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"gorm.io/gorm"
 )
@@ -977,6 +978,17 @@ func (u *MovieUpserter) ensureActressesExistTx(tx *gorm.DB, actresses []models.A
 	return nil
 }
 
+// sameCreditedName reports whether two credits carry the same non-empty
+// credited name (romanized or Japanese), compared as normalized name keys so
+// case, spacing and character width do not matter.
+func sameCreditedName(a, b models.MovieCredit) bool {
+	same := func(x, y string) bool {
+		key := models.NormalizeActressNameKey(x)
+		return key != "" && key == models.NormalizeActressNameKey(y)
+	}
+	return same(a.CreditedName, b.CreditedName) || same(a.CreditedJapaneseName, b.CreditedJapaneseName)
+}
+
 func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error {
 	if movie.SkipCreditReconcile {
 		// Cache/no-cast refreshes retain the association from the transaction's
@@ -1060,6 +1072,19 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 			resolved, outcome = linked, ResolutionMatched
 		} else {
 			resolved, outcome, err = resolveActressIdentityDeferredTx(tx, &scraped, nil)
+			// One performer whose name matches several preserved identities
+			// must not drop the whole movie, nor be pinned onto one of those
+			// identities: skip this credit and keep any credit the movie
+			// already has under the same credited name.
+			if errors.Is(err, ErrActressCandidateAmbiguous) {
+				logging.Warnf("[database] Skipping credit %q on %s: %v", scraped.FullName(), movie.ContentID, err)
+				for _, ex := range existing {
+					if sameCreditedName(ex, *credit) {
+						seen[ex.ActressID] = true
+					}
+				}
+				continue
+			}
 			if err != nil {
 				return err
 			}
