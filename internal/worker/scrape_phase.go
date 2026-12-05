@@ -253,12 +253,13 @@ func interpretScrapeResult(
 			fileStatus = models.JobStatusCancelled
 			outcome.Cancelled = true
 		}
-		errMsg, errorCode := classifyFileScrapeError(err)
+		errMsg, errorCode, errorScrapers := classifyFileScrapeError(err)
 		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
 			FileMatchInfo: fmi,
 			Status:        fileStatus,
 			Error:         errMsg,
 			ErrorCode:     errorCode,
+			ErrorScrapers: errorScrapers,
 			StartedAt:     startTime,
 			EndedAt:       &now,
 		})
@@ -282,6 +283,7 @@ func interpretScrapeResult(
 		// to lift a message from, so fall back to a generic "no result".
 		errorMsg := "no result"
 		errorCode := string(models.ScraperErrorKindUnknown)
+		var errorScrapers []string
 		if result != nil {
 			if strings.TrimSpace(result.Message) != "" {
 				errorMsg = result.Message
@@ -289,12 +291,16 @@ func interpretScrapeResult(
 			if result.FailureKind != "" {
 				errorCode = string(result.FailureKind)
 			}
+			if len(result.FailureScrapers) > 0 {
+				errorScrapers = append([]string(nil), result.FailureScrapers...)
+			}
 		}
 		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
 			FileMatchInfo: fmi,
 			Status:        models.JobStatusFailed,
 			Error:         errorMsg,
 			ErrorCode:     errorCode,
+			ErrorScrapers: errorScrapers,
 			StartedAt:     startTime,
 			EndedAt:       &now,
 		})
@@ -727,15 +733,15 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 	return true
 }
 
-func classifyFileScrapeError(err error) (errMsg, errorCode string) {
+func classifyFileScrapeError(err error) (errMsg, errorCode string, errorScrapers []string) {
 	if err == nil {
-		return "", string(models.ScraperErrorKindUnknown)
+		return "", string(models.ScraperErrorKindUnknown), nil
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return scrapeTimeoutMessage, string(models.ScraperErrorKindUnavailable)
+		return scrapeTimeoutMessage, string(models.ScraperErrorKindUnavailable), nil
 	}
 	if errors.Is(err, context.Canceled) {
-		return "scrape canceled", string(models.ScraperErrorKindUnavailable)
+		return "scrape canceled", string(models.ScraperErrorKindUnavailable), nil
 	}
 	if se, ok := models.AsScraperError(err); ok {
 		code := string(se.Kind)
@@ -746,7 +752,10 @@ func classifyFileScrapeError(err error) (errMsg, errorCode string) {
 		if strings.TrimSpace(msg) == "" {
 			msg = err.Error()
 		}
-		return msg, code
+		if name := strings.TrimSpace(se.Scraper); name != "" {
+			errorScrapers = []string{name}
+		}
+		return msg, code, errorScrapers
 	}
-	return err.Error(), string(models.ScraperErrorKindUnknown)
+	return err.Error(), string(models.ScraperErrorKindUnknown), nil
 }

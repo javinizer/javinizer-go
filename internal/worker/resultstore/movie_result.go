@@ -73,6 +73,7 @@ type MovieResult struct {
 	Status          models.JobStatus              `json:"status"`
 	Error           string                        `json:"error,omitempty"`
 	ErrorCode       string                        `json:"error_code,omitempty"`
+	ErrorScrapers   []string                      `json:"error_scrapers,omitempty"`
 	StartedAt       time.Time                     `json:"started_at"`
 	EndedAt         *time.Time                    `json:"ended_at,omitempty"`
 
@@ -97,6 +98,9 @@ func (mr *MovieResult) Clone() *MovieResult {
 	if mr.EndedAt != nil {
 		t := *mr.EndedAt
 		dst.EndedAt = &t
+	}
+	if mr.ErrorScrapers != nil {
+		dst.ErrorScrapers = append([]string(nil), mr.ErrorScrapers...)
 	}
 	dst.OrchestrationState = mr.OrchestrationState.Clone()
 	if mr.Movie != nil {

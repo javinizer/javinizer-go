@@ -350,3 +350,16 @@ func TestScraperSettings_MarshalYAML_OmitsPresenceMetadata(t *testing.T) {
 	assert.NotContains(t, string(out), "enabledDecoded")
 	assert.NotContains(t, string(out), "enabledExplicit")
 }
+
+func TestScraperSettings_SetRateLimit_ExplicitZeroSurvivesMergeAndMarshal(t *testing.T) {
+	t.Parallel()
+
+	s := ScraperSettings{Enabled: true}
+	s.SetRateLimit(0)
+	s.MergeDefaultsFrom(ScraperSettings{RateLimit: 1000})
+	assert.Equal(t, 0, s.RateLimit)
+
+	out, err := yaml.Marshal(&s)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "rate_limit: 0")
+}

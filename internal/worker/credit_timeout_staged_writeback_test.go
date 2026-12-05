@@ -41,6 +41,10 @@ func (u *blockedCleanupUpdater) AtomicUpdateFileResultWithProvenanceAfter(path s
 }
 
 func TestApplyFailureWritebackDiscardsExpiredTransaction(t *testing.T) {
+	origTimeout := applyFailureWritebackTimeout
+	applyFailureWritebackTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { applyFailureWritebackTimeout = origTimeout })
+
 	for _, mode := range []string{"before-store-lock", "after-prepare"} {
 		t.Run(mode, func(t *testing.T) {
 			inputs, store, db, path := newFailureWritebackFixture(t)

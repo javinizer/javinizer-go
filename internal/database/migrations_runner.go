@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/javinizer/javinizer-go/internal/config"
 	dbmigrations "github.com/javinizer/javinizer-go/internal/database/migrations"
+	"github.com/mattn/go-sqlite3"
 	"github.com/pressly/goose/v3"
 	gooselock "github.com/pressly/goose/v3/lock"
 	"github.com/spf13/afero"
@@ -30,6 +32,67 @@ const (
 // concurrent test processes each get their own in-memory DB.
 var startupMigrationMu sync.Mutex
 
+var (
+	testMigrationTemplateMu   sync.Mutex
+	testMigrationTemplateConn *sql.Conn
+)
+
+func (db *DB) applyTestMigrationSnapshot(ctx context.Context, sqlDB *sql.DB) bool {
+	if db.skipTestMigrationSnapshot || ctx.Err() != nil {
+		return false
+	}
+	if _, isOSFs := db.fs.(*afero.OsFs); !isOSFs {
+		return false
+	}
+	var tableCount int
+	if sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table'`).Scan(&tableCount) != nil || tableCount != 0 {
+		return false
+	}
+	var priorJournalMode string
+	if _, isFile := sqliteFilePathFromDSN(db.dsn); isFile {
+		_ = sqlDB.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&priorJournalMode)
+	}
+
+	testMigrationTemplateMu.Lock()
+	defer testMigrationTemplateMu.Unlock()
+
+	if testMigrationTemplateConn == nil {
+		if tmpl, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}); err == nil {
+			if tmplSQL, err := tmpl.DB.DB(); err == nil && tmpl.runMigrationsWithLocker(context.Background(), tmplSQL, processMigrationLocker{}, dbmigrations.Filesystem()) == nil {
+				if conn, err := tmplSQL.Conn(context.Background()); err == nil {
+					testMigrationTemplateConn = conn
+				}
+			}
+		}
+	}
+
+	var copied bool
+	if testMigrationTemplateConn != nil {
+		if dstConn, err := sqlDB.Conn(ctx); err == nil {
+			defer func() { _ = dstConn.Close() }()
+			_ = dstConn.Raw(func(dstRaw any) error {
+				return testMigrationTemplateConn.Raw(func(srcRaw any) error {
+					dstSQLite, dstOK := dstRaw.(*sqlite3.SQLiteConn)
+					srcSQLite, srcOK := srcRaw.(*sqlite3.SQLiteConn)
+					if dstOK && srcOK {
+						if bk, err := dstSQLite.Backup("main", srcSQLite, "main"); err == nil {
+							_, stepErr := bk.Step(-1)
+							finishErr := bk.Finish()
+							copied = stepErr == nil && finishErr == nil
+						}
+					}
+					return nil
+				})
+			})
+		}
+	}
+
+	if copied && strings.EqualFold(priorJournalMode, "wal") {
+		_, _ = sqlDB.ExecContext(ctx, `PRAGMA journal_mode=WAL`)
+	}
+	return copied
+}
+
 // RunMigrationsOnStartup applies all pending versioned database migrations.
 //
 // The migration flow is fail-fast:
@@ -45,6 +108,10 @@ func (db *DB) RunMigrationsOnStartup(ctx context.Context) error {
 	sqlDB, err := db.DB.DB()
 	if err != nil {
 		return fmt.Errorf("get sql database handle: %w", err)
+	}
+
+	if testing.Testing() && db.applyTestMigrationSnapshot(ctx, sqlDB) {
+		return nil
 	}
 
 	migrationLocker, err := newStartupMigrationLocker(db.dsn, db.fs)

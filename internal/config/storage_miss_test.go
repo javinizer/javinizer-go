@@ -92,23 +92,17 @@ func TestAcquireConfigFileLock_WriteFailureAfterCreate(t *testing.T) {
 }
 
 func TestAcquireConfigFileLock_TimeoutWaitingForLock(t *testing.T) {
-	// This test exercises the timeout path. It takes ~10s so we skip it
-	// in short test runs.
-	if testing.Short() {
-		t.SkipNow()
-	}
+	origTimeout := configLockTimeout
+	configLockTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { configLockTimeout = origTimeout })
 
-	// Create a lock file that will NOT be reaped (fresh, valid lock from a
-	// "live" process — current PID with recent timestamp).
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	lockPath := configPath + ".lock"
 
-	// Write a valid, fresh lock from our own PID
 	token := makeConfigLockToken()
 	require.NoError(t, os.WriteFile(lockPath, []byte(token), 0o600))
 
-	// Second acquire should timeout because the lock is held by a "live" process
 	done := make(chan error, 1)
 	go func() {
 		_, err := acquireConfigFileLock(configPath)
@@ -119,34 +113,27 @@ func TestAcquireConfigFileLock_TimeoutWaitingForLock(t *testing.T) {
 	case err := <-done:
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "timed out waiting for config lock")
-	case <-time.After(12 * time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("acquireConfigFileLock did not timeout within expected duration")
 	}
 }
 
 func TestAcquireConfigFileLock_ReadErrorNotNotExist(t *testing.T) {
-	// This test exercises the path where the lock file can't be read
-	// but also can't be reaped (not IsNotExist). It takes ~10s due to
-	// the timeout, so skip in short test runs.
-	if testing.Short() {
-		t.SkipNow()
-	}
-
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows doesn't enforce Unix-style file permissions")
 	}
+
+	origTimeout := configLockTimeout
+	configLockTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { configLockTimeout = origTimeout })
 
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	lockPath := configPath + ".lock"
 
-	// Create a lock file with no read permissions
 	require.NoError(t, os.WriteFile(lockPath, []byte("pid=99999,time=1000"), 0o000))
-	defer os.Chmod(lockPath, 0o600) // ensure cleanup
+	defer os.Chmod(lockPath, 0o600)
 
-	// This will hit the "can't read lock content, and it's not IsNotExist" path,
-	// then fall through to the stat check and eventually timeout.
-	// Since the lock file exists with a valid stat, it won't be reaped.
 	done := make(chan error, 1)
 	go func() {
 		_, err := acquireConfigFileLock(configPath)
@@ -156,7 +143,7 @@ func TestAcquireConfigFileLock_ReadErrorNotNotExist(t *testing.T) {
 	select {
 	case err := <-done:
 		require.Error(t, err)
-	case <-time.After(12 * time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("acquireConfigFileLock did not timeout within expected duration")
 	}
 }

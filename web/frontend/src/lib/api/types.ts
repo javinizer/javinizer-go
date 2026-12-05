@@ -505,6 +505,7 @@ export interface FileResult {
 	revision?: number;
 	error?: string;
 	error_code?: FileResultErrorCode;
+	error_scrapers?: string[];
 	/**
 	 * Translation warning fields (full results). Slim payloads carry the code
 	 * only, so mid-run badges must key off `translation_warning_code` alone.

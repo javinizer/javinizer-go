@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
@@ -23,9 +24,24 @@ import (
 )
 
 const (
-	videoCollisionKindFile     = "file"
-	videoCollisionKindSameFile = "same-file"
-	videoCollisionStaleCode    = "VIDEO_COLLISION_STALE"
+	videoCollisionKindFile            = "file"
+	videoCollisionKindSameFile        = "same-file"
+	videoCollisionStaleCode           = "VIDEO_COLLISION_STALE"
+	previewVideoDigestCacheMaxEntries = 512
+)
+
+type videoReviewDigestKey struct {
+	path     string
+	device   uint64
+	inode    uint64
+	size     int64
+	modified int64
+}
+
+var (
+	previewVideoDigestCacheMu      sync.Mutex
+	previewVideoDigestCache              = make(map[videoReviewDigestKey]string)
+	previewVideoDigestCacheMinSize int64 = 1 << 20
 )
 
 type videoReviewFile struct {
@@ -115,6 +131,55 @@ func captureVideoReviewFile(ctx context.Context, fs afero.Fs, path string) (vide
 	return result, nil
 }
 
+func captureVideoReviewFileCached(ctx context.Context, fs afero.Fs, path string) (videoReviewFile, error) {
+	info, err := lstatReviewedVideo(fs, path)
+	if err == nil && info.Mode().IsRegular() && info.Size() >= previewVideoDigestCacheMinSize {
+		dev, ino, strong := fsutil.BoundObjectIdentity(fs, path, info)
+		if strong {
+			key := videoReviewDigestKey{
+				path:     filepath.Clean(path),
+				device:   dev,
+				inode:    ino,
+				size:     info.Size(),
+				modified: info.ModTime().UnixNano(),
+			}
+			previewVideoDigestCacheMu.Lock()
+			digest, ok := previewVideoDigestCache[key]
+			previewVideoDigestCacheMu.Unlock()
+			if ok {
+				return videoReviewFile{
+					Device:   dev,
+					Inode:    ino,
+					Strong:   true,
+					Size:     info.Size(),
+					Modified: info.ModTime().UnixNano(),
+					Digest:   digest,
+				}, nil
+			}
+			captured, capErr := captureVideoReviewFile(ctx, fs, path)
+			if capErr != nil {
+				return captured, capErr
+			}
+			if captured.Strong && captured.Digest != "" {
+				previewVideoDigestCacheMu.Lock()
+				if len(previewVideoDigestCache) >= previewVideoDigestCacheMaxEntries {
+					clear(previewVideoDigestCache)
+				}
+				previewVideoDigestCache[videoReviewDigestKey{
+					path:     filepath.Clean(path),
+					device:   captured.Device,
+					inode:    captured.Inode,
+					size:     captured.Size,
+					modified: captured.Modified,
+				}] = captured.Digest
+				previewVideoDigestCacheMu.Unlock()
+			}
+			return captured, nil
+		}
+	}
+	return captureVideoReviewFile(ctx, fs, path)
+}
+
 func signVideoReview(receipt videoReviewReceipt) (string, error) {
 	key, err := artifactSweepSecretKey()
 	if err != nil {
@@ -153,6 +218,10 @@ func decodeVideoReview(token string) (videoReviewReceipt, error) {
 }
 
 func inspectVideoCollision(ctx context.Context, fs afero.Fs, source, destination, scope string) (*videocollision.Collision, error) {
+	return inspectVideoCollisionWithToken(ctx, fs, source, destination, scope, true)
+}
+
+func inspectVideoCollisionWithToken(ctx context.Context, fs afero.Fs, source, destination, scope string, signToken bool) (*videocollision.Collision, error) {
 	info, err := lstatArtifactSource(fs, destination)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -175,6 +244,16 @@ func inspectVideoCollision(ctx context.Context, fs afero.Fs, source, destination
 			return nil, nil
 		}
 		collision.Kind = videoCollisionKindFile
+		if !signToken {
+			for _, p := range []string{source, destination} {
+				f, openErr := fs.Open(p)
+				if openErr != nil {
+					return collision, openErr
+				}
+				_ = f.Close()
+			}
+			return collision, nil
+		}
 		sourceInfo, sourceErr := lstatReviewedVideo(fs, source)
 		destinationInfo, destinationErr := lstatReviewedVideo(fs, destination)
 		if sourceErr != nil || destinationErr != nil {
@@ -186,11 +265,11 @@ func inspectVideoCollision(ctx context.Context, fs afero.Fs, source, destination
 		if !sourceStrong || !destinationStrong {
 			return collision, nil
 		}
-		src, err := captureVideoReviewFile(ctx, fs, source)
+		src, err := captureVideoReviewFileCached(ctx, fs, source)
 		if err != nil {
 			return collision, err
 		}
-		dst, err := captureVideoReviewFile(ctx, fs, destination)
+		dst, err := captureVideoReviewFileCached(ctx, fs, destination)
 		if err != nil {
 			return collision, err
 		}
@@ -383,13 +462,12 @@ func inspectMultipartVideoCollisions(ctx context.Context, fs afero.Fs, source, t
 			continue
 		}
 		destination := filepath.Join(filepath.Dir(target), stagedArtifactSiblingName(filepath.Base(source), filepath.Base(target), entry.Name()))
-		collision, err := inspectVideoCollision(ctx, fs, sibling, destination, scope)
+		collision, err := inspectVideoCollisionWithToken(ctx, fs, sibling, destination, scope, false)
 		if err != nil {
 			return nil, err
 		}
 		if collision != nil {
 			collision.Kind = "multipart"
-			collision.ReviewToken = ""
 		} else {
 			collision = &videocollision.Collision{Source: sibling, Destination: destination, SourceSize: sourceInfo.Size(), Kind: "new"}
 			if info, err := lstatArtifactSource(fs, destination); err == nil {

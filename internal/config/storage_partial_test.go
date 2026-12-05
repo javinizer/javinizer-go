@@ -149,6 +149,10 @@ func TestAcquireConfigFileLock_WriteError_Partial(t *testing.T) {
 		t.Skip("file permission tests unreliable on windows")
 	}
 
+	origTimeout := configLockTimeout
+	configLockTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { configLockTimeout = origTimeout })
+
 	tmpDir := t.TempDir()
 	lockPath := filepath.Join(tmpDir, "config.yaml") + ".lock"
 	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_WRONLY, 0600)

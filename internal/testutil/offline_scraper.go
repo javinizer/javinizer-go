@@ -91,7 +91,7 @@ func ConfigureLocalScraper(t *testing.T, cfg *config.Config, withMedia bool) *Lo
 	}
 	cfg.Scrapers.Priority = []string{"libredmm"}
 	cfg.Scrapers.Override("libredmm").BaseURL = server.URL
-	cfg.Scrapers.Override("libredmm").RateLimit = 0
+	cfg.Scrapers.Override("libredmm").SetRateLimit(0)
 	cfg.Scrapers.ScrapeActress = false
 	return fixture
 }

@@ -43,7 +43,8 @@ func TestStartDownload_CompleteChunkedDumpSurvivesStalledEOFProbe(t *testing.T) 
 	h, path := newTestHandler(t)
 	// Shorter than the probe header budget: this also proves the real handler
 	// pauses payload accounting while optional headers are pending.
-	h.stallTimeout = time.Second
+	h.stallTimeout = 100 * time.Millisecond
+	h.eofProbeHeaderTimeout = 400 * time.Millisecond
 	h.httpClient = srv.Client()
 	h.reloadFn = func(*config.Config, bool) error { return nil }
 	t.Setenv("JAVINIZER_R18DEV_DUMP_URL", srv.URL+"/complete.sql.gz")
