@@ -120,8 +120,11 @@ func TestQueryWithFallback_ImageOnlyResultsAreNotMetadata(t *testing.T) {
 type fallbackResolver struct {
 	cidResolverScraper
 	fallbackOnly bool
+	disabled     bool
 	calls        atomic.Int32
 }
+
+func (f *fallbackResolver) IsEnabled() bool { return !f.disabled }
 
 func (f *fallbackResolver) Config() *models.ScraperSettings {
 	return &models.ScraperSettings{Enabled: true, FallbackOnly: f.fallbackOnly}
@@ -145,4 +148,20 @@ func TestResolveContentID_SkipsFallbackResolvers(t *testing.T) {
 
 	assert.Equal(t, "ABC-123", s.resolveContentID(context.Background(), "ABC-123", []string{"fb", "missing"}), "an unregistered name keeps its place and resolves nothing")
 	assert.Equal(t, "from-fallback", s.resolveContentID(context.Background(), "ABC-123", []string{"fb"}), "with only fallback scrapers the first one resolves")
+}
+
+func TestResolveContentID_SkipsDisabledResolvers(t *testing.T) {
+	off := &fallbackResolver{cidResolverScraper: cidResolverScraper{name: "off", resolvedID: "from-disabled"}, disabled: true}
+	fb := &fallbackResolver{cidResolverScraper: cidResolverScraper{name: "fb", resolvedID: "from-fallback"}, fallbackOnly: true}
+	primary := &fallbackResolver{cidResolverScraper: cidResolverScraper{name: "primary", resolvedID: "from-primary"}}
+	registry := scraperutil.NewScraperRegistry()
+	registry.RegisterInstance(off)
+	registry.RegisterInstance(fb)
+	registry.RegisterInstance(primary)
+	s := &Scraper{registry: registry}
+
+	assert.Equal(t, "from-primary", s.resolveContentID(context.Background(), "ABC-123", []string{"off", "fb", "primary"}))
+	assert.Equal(t, "from-fallback", s.resolveContentID(context.Background(), "ABC-123", []string{"off", "fb"}), "the enabled fallback resolves before a disabled scraper")
+	assert.Zero(t, off.calls.Load())
+	assert.Equal(t, "from-disabled", s.resolveContentID(context.Background(), "ABC-123", []string{"off"}), "a lone disabled scraper keeps the old behavior")
 }
