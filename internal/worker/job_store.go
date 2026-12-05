@@ -18,6 +18,11 @@ import (
 	"github.com/spf13/afero"
 )
 
+var (
+	deleteJobDrainTimeout       = 5 * time.Second
+	deleteJobPendingDoneTimeout = 5 * time.Second
+)
+
 // BatchJobDeps, JobConfig, BatchJob, and setDepsFromConfig are defined in batch_job.go.
 
 // JobStore manages batch jobs with persistence to the database.
@@ -807,7 +812,7 @@ func (s *JobStore) DeleteJob(id string) error {
 	// transitions still fast-fail through the re-check below.
 	job.admission.EnterExclusiveWait()
 	var release func()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(deleteJobDrainTimeout)
 	for {
 		if rel, ok := job.admission.PollExclusiveWait(); ok {
 			release = rel
@@ -890,7 +895,7 @@ func (s *JobStore) DeleteJob(id string) error {
 	if lcSnap.Status == models.JobStatusPending {
 		select {
 		case <-job.lifecycle.done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(deleteJobPendingDoneTimeout):
 			logging.Warnf("DeleteJob: timed out waiting for job %s to finish, proceeding with cleanup", id)
 		}
 	}

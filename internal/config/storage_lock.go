@@ -13,7 +13,6 @@ import (
 
 const (
 	configLockWaitInterval = 50 * time.Millisecond
-	configLockTimeout      = 10 * time.Second
 	configLockStaleAge     = 2 * time.Minute
 
 	lockRetryAttempts = 3
@@ -21,9 +20,10 @@ const (
 )
 
 var (
-	osOpenFileFunc = os.OpenFile
-	osRemoveFunc   = os.Remove
-	osReadFileFunc = os.ReadFile
+	configLockTimeout = 10 * time.Second
+	osOpenFileFunc    = os.OpenFile
+	osRemoveFunc      = os.Remove
+	osReadFileFunc    = os.ReadFile
 
 	lockRetryEnabled = runtime.GOOS == "windows" //nolint:goconst // OS literal repeated for readability
 )

@@ -460,7 +460,7 @@ func TestCLIProber_Probe_Timeout(t *testing.T) {
 	// Use a script that sleeps longer than the timeout
 	tmpDir := t.TempDir()
 	scriptPath := filepath.Join(tmpDir, "slow_script.sh")
-	err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nsleep 10"), 0755)
+	err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nexec sleep 10"), 0755)
 	require.NoError(t, err)
 
 	cfg := &mediaInfoConfig{

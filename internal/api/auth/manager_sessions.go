@@ -28,11 +28,9 @@ func (m *AuthManager) Setup(username, password string) error {
 		return ErrAuthAlreadySet
 	}
 
-	params := argon2Params{
-		Memory:  defaultArgon2Memory,
-		Time:    defaultArgon2Time,
-		Threads: defaultArgon2Threads,
-		KeyLen:  defaultArgon2KeyLen,
+	params := m.argon2Params
+	if params.Memory == 0 {
+		params = defaultSetupArgon2Params
 	}
 
 	salt, err := m.randomBytes(saltLength)

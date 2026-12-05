@@ -45,7 +45,7 @@ const applyBudgetFloor = time.Duration(0)
 // applyFailureWritebackTimeout bounds database work for terminal bookkeeping
 // after the apply context expires. Existing family/result-store mutexes are
 // context-unaware. This never extends the workflow's artifact-publication budget.
-const applyFailureWritebackTimeout = 5 * time.Second
+var applyFailureWritebackTimeout = 5 * time.Second
 
 type applyPhase struct{}
 

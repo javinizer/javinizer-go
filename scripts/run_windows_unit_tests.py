@@ -5,6 +5,7 @@ Keep Go's existing cache behavior and ten-minute package budget. The separate
 native offline workflow remains responsible for enforcing the network guard.
 """
 
+import argparse
 import collections
 import json
 import pathlib
@@ -13,6 +14,58 @@ import subprocess
 
 BATCH = "github.com/javinizer/javinizer-go/internal/api/batch"
 WORKFLOW = "github.com/javinizer/javinizer-go/internal/workflow"
+HEAVY_REST_1 = frozenset({
+    "github.com/javinizer/javinizer-go/internal/database",
+    "github.com/javinizer/javinizer-go/cmd/javinizer/commands/actress",
+    "github.com/javinizer/javinizer-go/internal/api/r18devdump",
+    "github.com/javinizer/javinizer-go/internal/worker",
+    "github.com/javinizer/javinizer-go/internal/commandutil",
+})
+HEAVY_REST_2 = frozenset({
+    "github.com/javinizer/javinizer-go/internal/r18devdump",
+    "github.com/javinizer/javinizer-go/cmd/javinizer/commands/token",
+    "github.com/javinizer/javinizer-go/internal/scraper/r18dev",
+    "github.com/javinizer/javinizer-go/cmd/javinizer/commands/history",
+    "github.com/javinizer/javinizer-go/internal/api/auth",
+})
+VALID_SHARDS = ("core", "rest-1", "rest-2")
+
+
+def split_rest(rest_packages):
+    rest1 = []
+    rest2 = []
+    other = []
+    for pkg in sorted(rest_packages):
+        if pkg in HEAVY_REST_1:
+            rest1.append(pkg)
+        elif pkg in HEAVY_REST_2:
+            rest2.append(pkg)
+        else:
+            other.append(pkg)
+    for idx, pkg in enumerate(other):
+        if idx % 2 == 0:
+            rest1.append(pkg)
+        else:
+            rest2.append(pkg)
+    rest1.sort()
+    rest2.sort()
+    return rest1, rest2
+
+
+def shard_groups(packages, shard):
+    if shard not in VALID_SHARDS:
+        raise ValueError("Unknown shard: " + str(shard))
+    base = partition(packages)
+    rest1, rest2 = split_rest(base[2][1])
+    if shard == "core":
+        return [("core", [BATCH, WORKFLOW])]
+    if not rest1 or not rest2:
+        if shard == "rest-1":
+            return [("rest-1", rest1 or rest2)]
+        return [("rest-2", [])]
+    if shard == "rest-1":
+        return [("rest-1", rest1)]
+    return [("rest-2", rest2)]
 
 
 def partition(packages):
@@ -62,11 +115,12 @@ def validate_events(events, members):
     return terminals
 
 
-def run(evidence):
+def run(evidence, shard=None):
     evidence.mkdir(parents=True, exist_ok=False)
     errors = []
     terminals = []
     packages = []
+    expected_packages = []
     try:
         inventory = subprocess.run(["go", "list", "./..."], capture_output=True, text=True)
         (evidence / "inventory.txt").write_text(inventory.stdout, encoding="utf-8")
@@ -75,15 +129,21 @@ def run(evidence):
         if inventory.returncode:
             raise ValueError("Could not enumerate all packages")
         packages = inventory.stdout.splitlines()
-        groups = partition(packages)
+        if shard is None:
+            groups = partition(packages)
+        else:
+            groups = shard_groups(packages, shard)
+        expected_packages = [p for _, members in groups for p in members]
         (evidence / "partition.json").write_text(json.dumps({
             "inventory": packages,
+            "shard": shard,
             "groups": [{"name": name, "packages": members, "timeout": "10m"}
                        for name, members in groups],
-            "unique": True, "disjoint": True, "exhaustive": True,
+            "unique": True, "disjoint": True, "exhaustive": shard is None,
         }, indent=2) + "\n", encoding="utf-8")
         for name, members in groups:
-            # A failed or malformed group must not prevent the remaining groups.
+            if not members:
+                continue
             try:
                 command = ["go", "test", "-short", "-timeout=10m", "-json", *members]
                 (evidence / (name + ".command.json")).write_text(json.dumps(command) + "\n", encoding="utf-8")
@@ -99,12 +159,14 @@ def run(evidence):
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 errors.append(name + ": " + str(exc))
                 print(errors[-1], flush=True)
-        if collections.Counter(terminals) != collections.Counter(packages):
+        if collections.Counter(terminals) != collections.Counter(expected_packages):
             errors.append("Full-suite terminal package accounting failed")
     except (OSError, ValueError) as exc:
         errors.append("inventory: " + str(exc))
     (evidence / "summary.json").write_text(json.dumps({
-        "inventory_count": len(packages), "validated_terminals": terminals,
+        "inventory_count": len(packages), "shard": shard,
+        "expected_count": len(expected_packages),
+        "validated_terminals": terminals,
         "errors": errors,
     }, indent=2) + "\n", encoding="utf-8")
     for error in errors:
@@ -112,5 +174,13 @@ def run(evidence):
     return 1 if errors else 0
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--shard", choices=VALID_SHARDS, default=None)
+    parser.add_argument("--evidence", default="windows-unit-evidence")
+    args = parser.parse_args(argv)
+    return run(pathlib.Path(args.evidence), shard=args.shard)
+
+
 if __name__ == "__main__":
-    raise SystemExit(run(pathlib.Path("windows-unit-evidence")))
+    raise SystemExit(main())
