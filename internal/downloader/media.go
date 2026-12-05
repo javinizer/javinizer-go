@@ -203,7 +203,9 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}()
 
-	fullResult, err := d.download(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger)
+	// The crop source keeps its original bytes: manual crop bounds are bound
+	// to its fingerprint, and the cropped poster is re-encoded anyway.
+	fullResult, err := d.download(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
 	fullResult.LocalPath = ""
 	if err != nil || !fullResult.Downloaded {
 		fullResult.Downloaded = false
@@ -335,6 +337,16 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 	// and the bind no longer authenticates against itself: the bind refuses
 	// typed (errStagedInputSubstituted), the substitute is preserved
 	// byte-intact, and the install/refusal posture below is unchanged.
+	// The crop source kept its original bytes; the crop itself is what gets
+	// installed, so the configured image limits apply to it. A fitted crop
+	// replaces the candidate with its own producer record (the old crop
+	// scratch is unlinked by the compressor while it still names the crop).
+	if candidate == cropPath && cropIdentity.known && d.shouldCompressImage(MediaTypePoster, nil) {
+		if fitted, _, fittedIdentity := d.compressDownloadedImage(cropPath, destPath, cropIdentity.size, posterURL); fitted != cropPath {
+			cropPath, candidate, cropIdentity = fitted, fitted, fittedIdentity
+		}
+	}
+
 	producerIdentity := fullIdentity
 	if candidate == cropPath {
 		producerIdentity = cropIdentity

@@ -53,12 +53,17 @@ type scraper struct {
 	proxyOverride *models.ProxyConfig
 	downloadProxy *models.ProxyConfig
 	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings
-	envLookup     func(string) string
-	fs            afero.Fs
+	// videoSearchLimiter paces the video.dmm.co.jp search API separately:
+	// it is a different host from the pages rateLimiter protects.
+	videoSearchLimiter *ratelimit.Limiter
+	settings           models.ScraperSettings
+	envLookup          func(string) string
+	fs                 afero.Fs
 	// Optional per-instance I/O dependencies; nil preserves the production defaults.
 	browserFetch    func(context.Context, string) (string, error)
 	thumbnailClient *resty.Client
+	// videoSearchEndpoint overrides videoSearchAPIURL in tests.
+	videoSearchEndpoint string
 }
 
 func resolveTimeout(scraperTimeout, globalTimeout int) int {
@@ -96,19 +101,20 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	proxyProfile := result.ProxyProfile
 
 	return &scraper{
-		client:        client,
-		enabled:       settings.Enabled,
-		scrapeActress: settings.ShouldScrapeActress(opts.ScrapeActress),
-		useBrowser:    settings.ShouldUseBrowser(opts.Browser.Enabled),
-		browserConfig: opts.Browser,
-		contentIDRepo: opts.ContentIDRepo,
-		proxyProfile:  proxyProfile,
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:      *settings,
-		envLookup:     os.Getenv,
-		fs:            afero.NewOsFs(),
+		client:             client,
+		enabled:            settings.Enabled,
+		scrapeActress:      settings.ShouldScrapeActress(opts.ScrapeActress),
+		useBrowser:         settings.ShouldUseBrowser(opts.Browser.Enabled),
+		browserConfig:      opts.Browser,
+		contentIDRepo:      opts.ContentIDRepo,
+		proxyProfile:       proxyProfile,
+		proxyOverride:      settings.Proxy,
+		downloadProxy:      settings.DownloadProxy,
+		rateLimiter:        ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		videoSearchLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:           *settings,
+		envLookup:          os.Getenv,
+		fs:                 afero.NewOsFs(),
 	}
 }
 
