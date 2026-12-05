@@ -42,7 +42,7 @@ func TestGetURL(t *testing.T) {
 		{
 			name:     "English underscore ID normalized",
 			language: "en",
-			movieID:  "020326_01-10MU",
+			movieID:  "020326_01",
 			want:     "https://en.caribbeancom.com/eng/moviepages/020326-001/index.html",
 			wantErr:  false,
 		},

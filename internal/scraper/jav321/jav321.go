@@ -142,6 +142,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	if raw := resp.RawResponse; raw != nil && raw.Request != nil && raw.Request.URL != nil {
 		finalURL := raw.Request.URL.String()
 		if strings.Contains(finalURL, "/video/") {
+			// The search jumps straight to the nearest title; it must be
+			// the requested one.
+			if pathID := videoIDFromPath(raw.Request.URL.Path); scraperutil.MovieIDsConflict(pathID, id) {
+				return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 search for %s redirected to %s", id, pathID))
+			}
 			return finalURL, nil
 		}
 	}
@@ -152,7 +157,6 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to parse Jav321 search page: %w", err)
 	}
 
-	target := scraperutil.NormalizeID(id)
 	var found string
 	doc.Find("a[href*='/video/']").EachWithBreak(func(_ int, a *goquery.Selection) bool {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
@@ -164,7 +168,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if cand == "" {
 			cand = extractID(a.Text())
 		}
-		if cand != "" && scraperutil.NormalizeID(cand) == target {
+		pathID := ""
+		if u, err := url.Parse(href); err == nil {
+			pathID = videoIDFromPath(u.Path)
+		}
+		if scraperutil.SameMovieID(cand, id) || scraperutil.SameMovieID(pathID, id) {
 			found = scraperutil.ResolveURL(s.baseURL, href)
 			return false
 		}
@@ -174,18 +182,8 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	if found != "" {
 		return found, nil
 	}
-
-	candidates := make([]string, 0, 1)
-	doc.Find("a[href*='/video/']").Each(func(_ int, a *goquery.Selection) {
-		href := strings.TrimSpace(a.AttrOr("href", ""))
-		if href != "" {
-			candidates = append(candidates, scraperutil.ResolveURL(s.baseURL, href))
-		}
-	})
-	if len(candidates) == 1 {
-		return candidates[0], nil
-	}
-
+	// A lone result that does not carry the requested ID is another title:
+	// searches are fuzzy, so it is not taken on trust.
 	return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("movie %s not found on Jav321", id))
 }
 
@@ -289,7 +287,13 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("failed to parse Jav321 detail page: %w", err)
 	}
 
-	return parseDetailPage(doc, detailURL, id), nil
+	result := parseDetailPage(doc, detailURL, id)
+	// The search can redirect straight to a detail page, so check that the
+	// page is the requested title.
+	if !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(result.ID, id) {
+		return nil, models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 page is %s, not %s", result.ID, id))
+	}
+	return result, nil
 }
 
 // ParseHTML parses a JAV321 detail page from a goquery.Document.

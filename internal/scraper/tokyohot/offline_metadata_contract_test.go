@@ -62,9 +62,8 @@ func TestOfflineMetadataSearchLinksNeverBecomeDetailCandidates(t *testing.T) {
 			want: "https://www.tokyo-hot.com/product/n1234/?lang=en",
 		},
 		{
-			name: "query link does not count against single product fallback",
+			name: "a lone product without the requested ID is not taken",
 			html: `<a href="/product/?q=N1234">N1234</a><a href="/product/98765/">Fixture title</a>`,
-			want: "https://www.tokyo-hot.com/product/98765/?lang=en",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

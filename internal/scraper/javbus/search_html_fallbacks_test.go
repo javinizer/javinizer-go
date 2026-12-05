@@ -15,9 +15,7 @@ func TestSearch_OpaqueResultAndCoverFallbacks(t *testing.T) {
 		searchURL     = baseURL + "/search/ABC-123&type=0&parent=uc"
 		uncensoredURL = baseURL + "/uncensored/search/ABC-123&type=0&parent=uc"
 		detailURL     = baseURL + "/ja/detail/opaque-fixture"
-		// No candidate field contains the requested ID: only the unique-link
-		// fallback can resolve this result, and the detail page supplies its ID.
-		uniqueResult = `<a class="movie-box" href="/detail/opaque-fixture" title="Fixture result"></a>`
+		uniqueResult  = `<a class="movie-box" href="/detail/opaque-fixture" title="Fixture result"><date>ABC-123</date></a>`
 	)
 
 	for _, tt := range []struct {

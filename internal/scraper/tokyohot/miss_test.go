@@ -110,7 +110,7 @@ func TestSearch_InternalServerError(t *testing.T) {
 
 // --- getURLCtx: search page with single candidate ---
 
-func TestGetURL_SingleCandidate(t *testing.T) {
+func TestGetURL_LoneOtherProductIsNotTaken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("q") != "N1234" {
 			w.WriteHeader(http.StatusNotFound)
@@ -123,8 +123,8 @@ func TestGetURL_SingleCandidate(t *testing.T) {
 	settings := testSettings(server.URL)
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	url, err := s.GetURL(context.Background(), "N1234")
-	require.NoError(t, err)
-	assert.Contains(t, url, "/product/other999/")
+	require.Error(t, err, "a lone result for another title is not taken")
+	assert.Empty(t, url)
 }
 
 // --- getURLCtx: search page with no results ---
