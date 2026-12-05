@@ -154,7 +154,7 @@ func NewQueryOnlyDependencies(cfg *config.Config) (*CoreDeps, error) {
 		logging.Warnf("%v", dumpErr)
 	}
 
-	registry, err := newScraperRegistryFrom(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), newMemoryContentIDRepository(), r18DumpLookup)
+	registry, err := newScraperRegistryFrom(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), newMemoryContentIDRepository(), r18DumpLookup, nil)
 	if err != nil {
 		_ = reg.Close()
 		if r18DumpCloser != nil {
@@ -267,7 +267,7 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 		// Population is total: individual scraper constructor failures are logged
 		// and skipped by InitInstances. Keep validation errors above fallible,
 		// and transfer the registry and dump lifetime to CoreDeps on success.
-		registry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), database.NewContentIDMappingRepository(deps.DB), r18DumpLookup)
+		registry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), database.NewContentIDMappingRepository(deps.DB), r18DumpLookup, database.NewActressDMMIDLookup(database.NewActressRepository(deps.DB)))
 		deps.ScraperRegistry = registry
 		deps.r18DumpLookup = r18DumpLookup
 		deps.r18DumpCloser = r18DumpCloser

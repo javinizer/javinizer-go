@@ -168,6 +168,8 @@ scrapers:
         use_browser: true                # Enable browser for DMM streaming pages
         # scrape_actress: null          # Optional: inherit from global (true)
         # Or override: scrape_actress: false
+        # actress_thumb_from_db: false   # Reuse an actress thumbnail already stored in the local database
+        #                                # before probing DMM for one (empty stored thumbnails are still probed)
         user_agent: ""
         use_flaresolverr: false
     libredmm:
@@ -175,6 +177,8 @@ scrapers:
         base_url: "https://www.libredmm.com"
     mgstage:
         enabled: false            # Opt-in: requires age verification cookie (adc=1)
+        # fallback_only: false    # Query only when no other scraper found the title (any scraper accepts this);
+        #                         # saves MGStage's prefix guessing for titles other sources already have
     # JavLibrary requires FlareSolverr for Cloudflare bypass.
     # Configure flaresolverr at scrapers.flaresolverr or at scraper level.
     javlibrary:

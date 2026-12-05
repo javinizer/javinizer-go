@@ -144,6 +144,7 @@ func run() error {
 		scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()),
 		database.NewContentIDMappingRepository(db),
 		dumpLookup, // only the isolated evidence mode supplies an actual local dump
+		database.NewActressDMMIDLookup(database.NewActressRepository(db)),
 	)
 	if err != nil {
 		return fmt.Errorf("init scraper registry: %w", err)

@@ -34,11 +34,38 @@ func resolveScraperNames(selectedScrapers, priorityOverride []string, cfg *Confi
 	return nil
 }
 
+// contentIDResolverName picks the first enabled scraper that is not
+// fallback_only, so resolving the ID does not spend a fallback scraper's
+// requests on titles the first round finds. With only fallback scrapers, the
+// first enabled one resolves; a disabled scraper never does unless nothing
+// else is listed.
+func (s *Scraper) contentIDResolverName(scraperNames []string) string {
+	fallback := ""
+	for _, name := range scraperNames {
+		if sc, ok := s.registry.GetInstance(name); ok && sc != nil {
+			if !sc.IsEnabled() {
+				continue
+			}
+			if cfg := sc.Config(); cfg != nil && cfg.FallbackOnly {
+				if fallback == "" {
+					fallback = name
+				}
+				continue
+			}
+		}
+		return name
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return scraperNames[0]
+}
+
 func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperNames []string) string {
 	if len(scraperNames) == 0 {
 		return movieID
 	}
-	resolverName := scraperNames[0]
+	resolverName := s.contentIDResolverName(scraperNames)
 	resolver, exists := s.registry.GetInstance(resolverName)
 	if !exists || resolver == nil {
 		return movieID
@@ -91,6 +118,46 @@ func (s *Scraper) resolveContentID(ctx context.Context, movieID string, scraperN
 // Scrapers are I/O-bound (HTTP requests), so parallelism helps latency
 // without significantly increasing CPU or memory pressure.
 var maxQueryConcurrency = runtime.NumCPU()
+
+// queryWithFallback queries the scrapers without fallback_only first and the
+// fallback_only ones only when the first round returned no metadata, so a
+// fallback source costs nothing for titles the others already find. Artwork
+// from image-only scrapers does not count as metadata and is kept alongside
+// the fallback results.
+func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
+	var primary, fallback []models.Scraper
+	for _, sc := range scrapers {
+		if cfg := sc.Config(); cfg != nil && cfg.FallbackOnly {
+			fallback = append(fallback, sc)
+		} else {
+			primary = append(primary, sc)
+		}
+	}
+
+	results, failures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, primary, startTime)
+	if len(fallback) == 0 || ctx.Err() != nil || hasMetadataResult(results, primary) {
+		return results, failures
+	}
+	fallbackResults, fallbackFailures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, fallback, startTime)
+	return append(results, fallbackResults...), append(failures, fallbackFailures...)
+}
+
+// hasMetadataResult reports whether any result came from a scraper that
+// returns metadata rather than artwork only (one reporting ImageOnly() true).
+func hasMetadataResult(results []*models.ScraperResult, scrapers []models.Scraper) bool {
+	imageOnly := make(map[string]bool)
+	for _, sc := range scrapers {
+		if io, ok := sc.(interface{ ImageOnly() bool }); ok && io.ImageOnly() {
+			imageOnly[sc.Name()] = true
+		}
+	}
+	for _, r := range results {
+		if !imageOnly[r.Source] {
+			return true
+		}
+	}
+	return false
+}
 
 func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInput string, scrapers []models.Scraper, startTime time.Time) ([]*models.ScraperResult, []models.ScraperError) {
 	if ctx == nil {

@@ -241,7 +241,8 @@ func (s *scraper) extractMediaFields(ctx context.Context, result *models.Scraper
 
 	// PosterURL
 	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.client.GetClient())
+		// The poster probe fetches artwork, so it follows download_proxy.
+		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.imageClient(s.mediaClient).GetClient())
 		result.ShouldCropPoster = shouldCrop
 		if shouldCrop {
 			result.PosterURL = result.CoverURL

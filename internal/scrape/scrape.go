@@ -408,7 +408,7 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 	resolvedID := s.resolveContentID(ctx, cmd.MovieID, scraperNames)
 	scrapers := s.registry.GetInstancesByPriorityForInput(scraperNames, resolvedID)
 
-	results, failures := s.queryAll(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
+	results, failures := s.queryWithFallback(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
 	if len(results) == 0 {
 		kind := classifyFailures(failures)
 		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil

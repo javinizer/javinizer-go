@@ -86,7 +86,7 @@ func TestQueryOnlyConstructionFailureClosesPartialRegistry(t *testing.T) {
 	t.Cleanup(func() { newScraperRegistryFrom = original })
 	s := &lifecycleScraper{name: "partial"}
 	want := errors.New("initialization failed")
-	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, _ scraper.ScraperRegistryConfig, _ models.ContentIDMappingRepositoryInterface, _ models.R18DevDumpLookup) (*scraperutil.ScraperRegistry, error) {
+	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, _ scraper.ScraperRegistryConfig, _ models.ContentIDMappingRepositoryInterface, _ models.R18DevDumpLookup, _ models.ActressDMMIDLookup) (*scraperutil.ScraperRegistry, error) {
 		reg.RegisterInstance(s)
 		return nil, want
 	}

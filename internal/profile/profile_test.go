@@ -45,6 +45,8 @@ func fullTestOverrides() ProfileOverrides {
 						"use_flaresolverr":         true,
 						"use_browser":              true,
 						"scrape_bonus_screens":     true,
+						"fallback_only":            true,
+						"actress_thumb_from_db":    true,
 						"scrape_actress":           boolPtr(false),
 						"respect_retry_after":      true,
 						"extra_placeholder_hashes": []any{"hash-a", "hash-b"},
@@ -369,6 +371,8 @@ func TestApplyProfile_FullOverridesAndIsolation(t *testing.T) {
 	assert.True(t, dmm.UseFlareSolverr)
 	assert.True(t, dmm.UseBrowser)
 	assert.True(t, dmm.ScrapeBonusScreens)
+	assert.True(t, dmm.FallbackOnly)
+	assert.True(t, dmm.ActressThumbFromDB)
 	require.NotNil(t, dmm.ScrapeActress)
 	assert.False(t, *dmm.ScrapeActress)
 	require.NotNil(t, dmm.RespectRetryAfter)
@@ -468,6 +472,8 @@ func TestApplyProfile_ValidationAndExtraErrors(t *testing.T) {
 		{"use_flaresolverr": "yes"},
 		{"use_browser": "yes"},
 		{"scrape_bonus_screens": "yes"},
+		{"fallback_only": "yes"},
+		{"actress_thumb_from_db": "yes"},
 		{"scrape_actress": "yes"},
 		{"scrape_actress": (*bool)(nil)},
 		{"respect_retry_after": "yes"},
