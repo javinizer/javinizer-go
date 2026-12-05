@@ -15,6 +15,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/spf13/afero"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -68,6 +69,8 @@ type scraper struct {
 	// actressThumbs caches thumbnail lookups (actressThumbKey) for the
 	// scraper's lifetime, including "" for lookups that found none.
 	actressThumbs sync.Map
+	// actressThumbFlight coalesces concurrent lookups of the same key.
+	actressThumbFlight singleflight.Group
 }
 
 // actressThumbProbeTimeout bounds each actress thumbnail probe.

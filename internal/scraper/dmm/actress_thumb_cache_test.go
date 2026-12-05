@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
@@ -287,4 +289,29 @@ func TestProbeActressThumb_BoundedAndStopsAtEarliestHit(t *testing.T) {
 	assert.LessOrEqual(t, peak.Load(), int32(maxThumbProbes))
 	assert.Positive(t, cancelled.Load(), "probes still running after the hit are cancelled")
 	assert.Zero(t, inFlight.Load(), "no probe outlives the call")
+}
+
+// Batch workers share the scraper; lookups of the same actress that overlap
+// share one actress-page fetch and probe round.
+func TestTryActressThumbURLs_CoalescesConcurrentLookups(t *testing.T) {
+	s, _, imageCalls := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
+	var pageCalls atomic.Int32
+	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		pageCalls.Add(1)
+		time.Sleep(100 * time.Millisecond) // keep the first lookup in flight
+		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
+	}))
+
+	var wg sync.WaitGroup
+	results := make([]string, 5)
+	for i := range results {
+		wg.Go(func() { results[i] = s.tryActressThumbURLs(context.Background(), "", "", 777) })
+	}
+	wg.Wait()
+
+	for _, got := range results {
+		assert.Equal(t, cacheActressThumb, got)
+	}
+	assert.EqualValues(t, 1, pageCalls.Load(), "one actress-page fetch for all overlapping lookups")
+	assert.LessOrEqual(t, imageCalls.Load(), int32(2), "one probe round")
 }

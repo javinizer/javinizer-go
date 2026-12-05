@@ -365,13 +365,22 @@ func (s *scraper) tryActressThumbURLs(ctx context.Context, firstName, lastName s
 		return ""
 	}
 
-	thumbURL, definitive := s.probeActressThumb(ctx, firstName, lastName, dmmID)
-	// A miss is cached only when every lookup got an answer, so a transient
-	// failure does not hide the thumbnail for the rest of the run.
-	if dmmID > 0 && (thumbURL != "" || definitive && storedOK) {
-		s.actressThumbs.Store(key, thumbURL)
+	if dmmID <= 0 {
+		thumbURL, _ := s.probeActressThumb(ctx, firstName, lastName, dmmID)
+		return thumbURL
 	}
-	return thumbURL
+	// Batch workers share this scraper: concurrent lookups of the same
+	// actress share one actress-page fetch and probe round.
+	v, _, _ := s.actressThumbFlight.Do(fmt.Sprint(key), func() (any, error) {
+		thumbURL, definitive := s.probeActressThumb(ctx, firstName, lastName, dmmID)
+		// A miss is cached only when every lookup got an answer, so a
+		// transient failure does not hide the thumbnail for the rest of the run.
+		if thumbURL != "" || definitive && storedOK {
+			s.actressThumbs.Store(key, thumbURL)
+		}
+		return thumbURL, nil
+	})
+	return v.(string)
 }
 
 // storedActressThumb returns the thumbnail stored for the actress in the local
