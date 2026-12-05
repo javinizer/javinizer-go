@@ -438,6 +438,7 @@ func TestDoRequestWithRetryCtx_Miss2_RespectRetryAfter(t *testing.T) {
 		client:            client,
 		maxRetries:        2,
 		respectRetryAfter: true,
+		retryBackoffBase:  time.Millisecond,
 		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
