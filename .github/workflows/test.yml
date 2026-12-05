@@ -18,9 +18,319 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Job 1: Fast unit tests and coverage
+  changes:
+    name: Detect Changed Areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      frontend_unit: ${{ steps.filter.outputs.frontend_unit }}
+      i18n: ${{ steps.filter.outputs.i18n }}
+      fullstack_e2e: ${{ steps.filter.outputs.fullstack_e2e }}
+      offline_sync_e2e: ${{ steps.filter.outputs.offline_sync_e2e }}
+      static_e2e: ${{ steps.filter.outputs.static_e2e }}
+      windows_owned_console: ${{ steps.filter.outputs.windows_owned_console }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+
+    - name: Classify changed paths
+      id: filter
+      shell: python3 {0}
+      run: |
+        import os, subprocess
+
+        keys = (
+            "go",
+            "frontend_unit",
+            "i18n",
+            "fullstack_e2e",
+            "offline_sync_e2e",
+            "static_e2e",
+            "windows_owned_console",
+            "docker",
+        )
+
+        def emit(flags):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                for key in keys:
+                    val = "true" if flags[key] else "false"
+                    out.write(f"{key}={val}\n")
+                    print(f"{key}={val}")
+
+        if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+            emit({k: True for k in keys})
+            raise SystemExit(0)
+
+        head_parent = subprocess.run(["git", "rev-parse", "--verify", "HEAD^1"], capture_output=True, text=True)
+        if head_parent.returncode != 0:
+            emit({k: True for k in keys})
+            raise SystemExit(0)
+
+        diff = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], capture_output=True, text=True)
+        files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+        if diff.returncode != 0 or not files:
+            emit({k: True for k in keys})
+            raise SystemExit(0)
+
+        def match_any(path, prefixes=(), exact=(), suffixes=()):
+            return (
+                path in exact
+                or any(path.startswith(p) for p in prefixes)
+                or any(path.endswith(s) for s in suffixes)
+            )
+
+        shared_ci = {"Makefile", ".github/workflows/test.yml"}
+        flags = {k: False for k in keys}
+        for path in files:
+            if match_any(path, ("internal/", "cmd/", "scripts/", "configs/", "test/", "testdata/"),
+                         shared_ci | {"go.mod", "go.sum", ".golangci.yml", ".mockery.yaml"}, (".go",)):
+                flags["go"] = True
+            if match_any(path, ("web/",), shared_ci):
+                flags["frontend_unit"] = True
+            if match_any(path, ("web/", "internal/tui/"), shared_ci | {"scripts/i18n-check.sh"}):
+                flags["i18n"] = True
+            if match_any(
+                path,
+                (
+                    "web/",
+                    "cmd/javinizer-e2e/",
+                    "internal/api/",
+                    "internal/worker/",
+                    "internal/workflow/",
+                    "internal/database/",
+                    "internal/matcher/",
+                    "internal/organizer/",
+                    "internal/nfo/",
+                    "internal/history/",
+                    "internal/config/",
+                    "internal/models/",
+                    "internal/scraperconfig/",
+                    "internal/aggregator/",
+                    "internal/downloader/",
+                    "internal/poster/",
+                    "internal/scanner/",
+                    "internal/scrape/",
+                    "internal/template/",
+                    "internal/applyplan/",
+                    "internal/videocollision/",
+                    "internal/eventlog/",
+                    "internal/fsutil/",
+                    "internal/websocket/",
+                    "internal/profile/",
+                    "internal/scraper/e2emock/",
+                ),
+                shared_ci | {"go.mod", "go.sum"},
+            ):
+                flags["fullstack_e2e"] = True
+            if match_any(
+                path,
+                (
+                    "web/",
+                    "cmd/javinizer-sync-e2e/",
+                    "internal/actresscache/",
+                    "internal/actressmetadata/",
+                    "internal/actressnamesync/",
+                    "internal/actresssync/",
+                    "internal/api/actress/",
+                    "internal/api/actresssync/",
+                    "internal/api/apperrors/",
+                    "internal/api/auth/",
+                    "internal/api/contracts/",
+                    "internal/api/core/",
+                    "internal/api/middleware/",
+                    "internal/api/realtime/",
+                    "internal/api/server/",
+                    "internal/config/",
+                    "internal/database/",
+                    "internal/eventlog/",
+                    "internal/fsutil/",
+                    "internal/models/",
+                    "internal/r18devdump/",
+                    "internal/scraperconfig/",
+                    "internal/websocket/",
+                ),
+                shared_ci | {"go.mod", "go.sum"},
+            ):
+                flags["offline_sync_e2e"] = True
+            if match_any(
+                path,
+                (
+                    "cmd/javinizer/",
+                    "internal/desktop/",
+                    "internal/version/",
+                    "scripts/diagnostics/owned_windows_console",
+                    "scripts/diagnostics/test_owned_windows_console",
+                ),
+                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh", "scripts/diagnostics/run_owned_windows_console_experiment.py"},
+            ):
+                flags["windows_owned_console"] = True
+            if match_any(
+                path,
+                ("web/", "cmd/javinizer-e2e/", "internal/api/"),
+                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh"},
+            ):
+                flags["static_e2e"] = True
+            if match_any(path, (), {"Dockerfile", ".dockerignore", "go.mod", "go.sum", "web/frontend/package-lock.json",
+                                    "scripts/version.sh", "scripts/with_embedded_web.sh", ".github/workflows/test.yml"}):
+                flags["docker"] = True
+
+        if flags["windows_owned_console"]:
+            flags["static_e2e"] = True
+
+        emit(flags)
+
+  # Job 1: Fast unit tests and sharded coverage
   test:
-    name: Unit Tests & Coverage
+    name: Unit Tests & Coverage (${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Detect act environment
+      id: detect
+      run: |
+        if [ -n "$ACT" ]; then
+          echo "running_in_act=true" >> $GITHUB_OUTPUT
+          echo "Running in act (local testing mode)"
+        else
+          echo "running_in_act=false" >> $GITHUB_OUTPUT
+          echo "Running in GitHub Actions"
+        fi
+
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Verify Linux coverage sharding contracts
+      if: matrix.shard == 1
+      run: python3 -m unittest discover -s scripts -p test_run_linux_coverage_shard.py -v
+
+    - name: Run coverage shard
+      run: python3 scripts/run_linux_coverage_shard.py run --shard ${{ matrix.shard }} --shards 2 --output coverage-shard-${{ matrix.shard }}.out
+
+    - name: Generate offline fixture helper coverage
+      if: matrix.shard == 1
+      run: go test -short -count=1 -timeout=120s -covermode=atomic -coverprofile=coverage-testutil.out ./internal/testutil
+
+    - name: Run tests for coverage-excluded packages
+      if: matrix.shard == 2
+      run: go test -count=1 ./cmd/coveragecheck ./cmd/javinizer-e2e ./internal/coverage ./internal/tui/...
+
+    - name: Upload shard coverage artifact
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: coverage-shard-${{ matrix.shard }}
+        path: coverage-shard-${{ matrix.shard }}.out
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Upload testutil coverage artifact
+      if: matrix.shard == 1 && steps.detect.outputs.running_in_act != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: coverage-shard-testutil
+        path: coverage-testutil.out
+        if-no-files-found: error
+        retention-days: 1
+
+  coverage-gate:
+    name: Coverage Gate & Codecov
+    needs: [changes, test]
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Detect act environment
+      id: detect
+      run: |
+        if [ -n "$ACT" ]; then
+          echo "running_in_act=true" >> $GITHUB_OUTPUT
+          echo "Running in act (local testing mode)"
+        else
+          echo "running_in_act=false" >> $GITHUB_OUTPUT
+          echo "Running in GitHub Actions"
+        fi
+
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Download coverage shards
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        pattern: coverage-shard-*
+        merge-multiple: true
+
+    - name: Merge coverage profiles
+      if: steps.detect.outputs.running_in_act != 'true'
+      run: python3 scripts/run_linux_coverage_shard.py merge --output coverage.out coverage-shard-1.out coverage-shard-2.out
+
+    - name: Check coverage threshold
+      if: steps.detect.outputs.running_in_act != 'true'
+      run: ./scripts/check_coverage.sh 75 coverage.out
+
+    - name: Upload coverage to Codecov
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7
+      with:
+        files: ./coverage.out,./coverage-testutil.out
+        flags: unittests
+        name: codecov-javinizer
+        token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
+        verbose: true
+
+    - name: Archive coverage report
+      if: steps.detect.outputs.running_in_act != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: coverage-report
+        path: |
+          coverage.out
+          coverage-testutil.out
+        retention-days: 30
+
+  linux-contracts:
+    name: Linux Contract & Subprocess Coverage
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -122,24 +432,12 @@ jobs:
         fail_ci_if_error: true
         verbose: true
 
-    - name: Run unit tests
-      run: go test -v ./...
-
-    - name: Generate coverage report
-      run: make coverage
-
-    - name: Generate offline fixture helper coverage
-      run: go test -short -count=1 -timeout=120s -covermode=atomic -coverprofile=coverage-testutil.out ./internal/testutil
-
     - name: Verify production sync fixture refusal with real entry coverage
       run: |
         set -euo pipefail
         python3 -m unittest discover -s scripts -p verify_sync_entry_coverage_test.py -v
         python3 -m unittest discover -s scripts -p stage_sync_entry_toolchain_test.py -v
         python3 -m unittest discover -s scripts -p sync_entry_auth_test.py -v
-        # The offline overlay is source-reviewed for 1.27.2. Provision that
-        # toolchain with Go's supported per-command selector, without changing
-        # setup-go, the job PATH or any existing test/coverage gate.
         go env -json GOVERSION GOROOT > "$RUNNER_TEMP/sync-entry-toolchain.ambient.json"
         if GOENV=off GOWORK=off GOFLAGS= GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.2 go env GOROOT \
           > "$RUNNER_TEMP/sync-entry-toolchain.goroot" \
@@ -165,8 +463,6 @@ jobs:
         printf '%s\n' "$copy_exit" > "$RUNNER_TEMP/sync-entry-toolchain.copy.exit"
         test "$copy_exit" -eq 0
         test -x "$reviewed_goroot/bin/go"
-        # Go1.27 builds covdata lazily. Use a new owned cache, not an ambient
-        # cached executable, and retain its derivation before reading archives.
         converter_cache="$RUNNER_TEMP/sync-entry-converter-cache"
         python3 -c 'import shutil,sys; free=shutil.disk_usage(sys.argv[1]).free; print(free); assert free >= 1024**3, "converter preparation needs 1GiB free"' "$RUNNER_TEMP" \
           > "$RUNNER_TEMP/sync-entry-toolchain.converter.capacity"
@@ -229,43 +525,23 @@ jobs:
           ${{ runner.temp }}/sync-entry-coverage/overlay/
         retention-days: 30
 
-    - name: Check coverage threshold
-      run: ./scripts/check_coverage.sh 75 coverage.out
-
-    - name: Upload coverage to Codecov
+    - name: Upload Linux contract coverage to Codecov
       if: steps.detect.outputs.running_in_act != 'true'
       uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7
       with:
-        files: ./coverage.out,./coverage-testutil.out,./coverage-dmm-browser.out,./coverage-sync-entry.out
+        files: ./coverage-dmm-browser.out,./coverage-sync-entry.out
+        disable_search: true
         flags: unittests
-        name: codecov-javinizer
+        name: codecov-linux-contracts
         token: ${{ secrets.CODECOV_TOKEN }}
         fail_ci_if_error: true
         verbose: true
 
-    - name: Archive coverage report
-      if: steps.detect.outputs.running_in_act != 'true'
-      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-      with:
-        name: coverage-report
-        path: |
-          coverage.out
-          coverage-testutil.out
-          coverage-sync-entry.out
-          coverage-dmm-browser.out
-          coverage-dmm-browser.log
-          coverage-dmm-browser-proof.json
-        retention-days: 30
-
-    - name: Display coverage report (act only)
-      if: steps.detect.outputs.running_in_act == 'true'
-      run: |
-        echo "Coverage report generated (skipped upload in act mode)"
-        go tool cover -func=coverage.out | tail -20
-
   # Job 2: Race detector tests (concurrent code)
   race-tests:
     name: Race Detector Tests
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -296,6 +572,8 @@ jobs:
   # Job 3: Linting and code quality
   lint:
     name: Linting & Code Quality
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -310,9 +588,6 @@ jobs:
       with:
         go-version-file: ${{ env.GO_VERSION_FILE }}
         cache: true
-
-    - name: Run go vet
-      run: make vet
 
     - name: Check internal/api file size guardrail
       run: ./scripts/check_api_file_size.sh 700 internal/api
@@ -336,6 +611,8 @@ jobs:
 
   vuln:
     name: Vulnerability Scan
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -359,14 +636,71 @@ jobs:
 
   # Job 4: Windows tests (catches Windows-specific path bugs)
   test-windows:
-    name: Unit Tests (Windows)
-    needs: static-e2e
-    # A failed producer must not suppress the existing Windows tests/evidence.
-    if: ${{ !cancelled() }}
+    name: Unit Tests (Windows / ${{ matrix.shard }})
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 70
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, rest-1, rest-2]
 
     steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }
+
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Verify Windows unit test orchestration contracts
+      if: matrix.shard == 'core'
+      run: python -m unittest discover -s scripts -p test_run_windows_unit_tests.py -v
+
+    - name: Run unit tests
+      run: python scripts/run_windows_unit_tests.py --shard ${{ matrix.shard }}
+
+    - name: Archive Windows unit test package evidence
+      if: always()
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: windows-unit-package-evidence-${{ matrix.shard }}
+        path: windows-unit-evidence/
+        if-no-files-found: error
+        retention-days: 30
+
+  windows-owned-console:
+    name: Windows Owned Console Contracts
+    needs: [changes, static-e2e]
+    if: ${{ !cancelled() && needs.changes.outputs.windows_owned_console == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+
+    steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }
+
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
@@ -470,6 +804,64 @@ jobs:
           ${{ runner.temp }}/owned-console-experiment/merged-covdata/
         if-no-files-found: error
         retention-days: 7
+
+    - name: Upload owned-console Windows coverage to Codecov
+      if: ${{ !env.ACT && steps.console-experiment.outcome == 'success' && steps.console-experiment.outputs.admitted_profile != '' }}
+      uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7
+      with:
+        files: ./coverage-owned-console-windows.out
+        disable_search: true
+        flags: unittests
+        name: codecov-owned-console-windows
+        token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
+        verbose: true
+
+    - name: Require owned-console native admission
+      if: ${{ always() }}
+      shell: python
+      env:
+        CONSOLE_CONTROLLER_RESULT: ${{ steps.console-controller.outcome }}
+        CONSOLE_EVIDENCE_RESULT: ${{ steps.console-evidence.outcome }}
+        CONSOLE_EXPERIMENT_OUTCOME: ${{ steps.console-experiment.outcome }}
+        CONSOLE_ADMITTED_PROFILE: ${{ steps.console-experiment.outputs.admitted_profile }}
+      run: |
+        import os
+        assert os.environ["CONSOLE_CONTROLLER_RESULT"] == "success", "controller/admission checks failed"
+        if not os.getenv("ACT"):
+            assert os.environ["CONSOLE_EVIDENCE_RESULT"] == "success", "first native evidence upload failed"
+            assert os.environ["CONSOLE_EXPERIMENT_OUTCOME"] == "success", "native console admission failed; see preserved first evidence"
+            assert os.environ["CONSOLE_ADMITTED_PROFILE"] == "./coverage-owned-console-windows.out"
+
+  windows-contracts:
+    name: Windows Contract Coverage
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }
+
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Download dependencies
+      run: go mod download
 
     - name: Verify native Windows primary Undo contracts with coverage
       shell: python {0}
@@ -671,7 +1063,7 @@ jobs:
       if: ${{ !env.ACT }}
       uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7
       with:
-        files: ./coverage-primary-undo-windows.out,./coverage-autocomplete-windows.out,./coverage-umask-windows.out,./coverage-cleanup-windows.out,./coverage-catalog-windows.out,./coverage-fsutil-windows.out${{ steps.console-experiment.outcome == 'success' && steps.console-experiment.outputs.admitted_profile && ',./coverage-owned-console-windows.out' || '' }}
+        files: ./coverage-primary-undo-windows.out,./coverage-autocomplete-windows.out,./coverage-umask-windows.out,./coverage-cleanup-windows.out,./coverage-catalog-windows.out,./coverage-fsutil-windows.out
         disable_search: true
         flags: unittests
         name: codecov-primary-undo-windows
@@ -788,21 +1180,35 @@ jobs:
         if-no-files-found: error
         retention-days: 30
 
-    - name: Verify Windows unit test orchestration contracts
-      run: python -m unittest discover -s scripts -p test_run_windows_unit_tests.py -v
+  windows-contracts-regressions:
+    name: Windows Contract Regressions
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
 
-    # Isolate the two database-heavy packages without extending their budget.
-    - name: Run unit tests
-      run: python scripts/run_windows_unit_tests.py
+    steps:
+    - name: Exclude workspace and caches from Windows Defender
+      shell: pwsh
+      run: |
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
+        foreach ($p in $paths) {
+          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
+        }
 
-    - name: Archive Windows unit test package evidence
-      if: always()
-      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
-        name: windows-unit-package-evidence
-        path: windows-unit-evidence/
-        if-no-files-found: error
-        retention-days: 30
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Download dependencies
+      run: go mod download
 
     - name: Repeat Windows nil dependency panic contracts
       id: nil_dependency_contracts
@@ -1006,25 +1412,10 @@ jobs:
         go test -short -count=1 -v ./internal/workflow ./internal/organizer ./internal/fsutil
         -run '^(TestArtifactStage(NativeCrossDeviceDestination|PlannedMountDestination|InPlacePlannedMount|ReadonlyCrossDeviceDestination|ReadonlyLongFolder|ReadonlyInPlaceStationaryBoundary|ResidentAliasProof|ReadonlyResidentAliases|PlannedDestinationBoundaries)|TestArtifactInPlaceCopy|TestArtifact(InPlaceIgnoresIrrelevantLinkMode|ResidentInPlaceCopyIgnoresIrrelevantLinkMode)|TestNormalizeInPlaceLinkMode|TestPrepareArtifactNormalizesInPlaceLinkMode|TestArtifactSubtitle|TestStaged(Subtitle|Video)|TestCollectStagedSubtitle|TestDeferredSubtitleErrorNeverPublishesFallback|TestDeferredCopyPublishesAdmittedSubtitleDespitePostOpenSwap|TestStagingPathBudgetIsLocalAndSigned|TestCopyFileNoReplaceVerifiedSourceHandleClosedOnReturn|TestOpenVerifiedSourcePinSharesDelete|TestNativeArtifactCrossDeviceError|TestAdversarial(PrimaryModeCrossProduct|SidecarModeCrossProduct|NonOrganizeModeCrossProduct))'
 
-  # Focused native Darwin coverage; does not provision a second volume.
-    - name: Require owned-console native admission after existing Windows evidence
-      if: ${{ always() }}
-      shell: python
-      env:
-        CONSOLE_CONTROLLER_RESULT: ${{ steps.console-controller.outcome }}
-        CONSOLE_EVIDENCE_RESULT: ${{ steps.console-evidence.outcome }}
-        CONSOLE_EXPERIMENT_OUTCOME: ${{ steps.console-experiment.outcome }}
-        CONSOLE_ADMITTED_PROFILE: ${{ steps.console-experiment.outputs.admitted_profile }}
-      run: |
-        import os
-        assert os.environ["CONSOLE_CONTROLLER_RESULT"] == "success", "controller/admission checks failed"
-        if not os.getenv("ACT"):
-            assert os.environ["CONSOLE_EVIDENCE_RESULT"] == "success", "first native evidence upload failed"
-            assert os.environ["CONSOLE_EXPERIMENT_OUTCOME"] == "success", "native console admission failed; see preserved first evidence"
-            assert os.environ["CONSOLE_ADMITTED_PROFILE"] == "./coverage-owned-console-windows.out"
-
   primary-undo-macos:
     name: Primary Undo Contracts (macOS)
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 20
 
@@ -1098,6 +1489,8 @@ jobs:
   # Job 5: Frontend Tests
   frontend-tests:
     name: Frontend Tests
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend_unit == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -1127,6 +1520,8 @@ jobs:
   # Job 6: Build verification
   build:
     name: Build Verification
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' || needs.changes.outputs.frontend_unit == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -1231,6 +1626,8 @@ jobs:
 
   docker-build:
     name: Docker Build Verification
+    needs: changes
+    if: ${{ needs.changes.outputs.docker == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -1266,6 +1663,8 @@ jobs:
         load: true
         push: false
         tags: javinizer:test
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
         build-args: |
           VERSION=${{ steps.version.outputs.value }}
           COMMIT=${{ github.sha }}
@@ -1294,6 +1693,8 @@ jobs:
   # Paraglide generated output compiles for every locale.
   i18n-check:
     name: i18n Catalog Validation
+    needs: changes
+    if: ${{ needs.changes.outputs.i18n == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -1327,10 +1728,15 @@ jobs:
   # and the Vite dev server (on :5175), killing both on teardown.
   # Gate merge: set this job as a required status check in branch protection.
   fullstack-e2e:
-    name: Fullstack E2E Tests
-    # Playwright 1.59.1 supports Ubuntu 24.04, not 26.04.
+    name: Fullstack E2E Tests (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ needs.changes.outputs.fullstack_e2e == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
     - name: Checkout code
@@ -1357,17 +1763,93 @@ jobs:
     - name: Download Go dependencies
       run: go mod download
 
+    - name: Build E2E backend binary
+      run: go build -o bin/javinizer-e2e ./cmd/javinizer-e2e
+
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
+
     - name: Install Playwright browsers
       working-directory: web/frontend
-      run: npx playwright install --with-deps chromium
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          npx playwright install --with-deps chromium
+        else
+          npx playwright install-deps chromium
+        fi
 
     - name: Run fullstack E2E suite
       id: fullstack
-      run: make test-e2e-fullstack
+      working-directory: web/frontend
+      env:
+        E2E_BACKEND_BINARY: ${{ github.workspace }}/bin/javinizer-e2e
+      run: npx playwright test --config=playwright.fullstack.config.ts --shard=${{ matrix.shard }}/3
+
+    - name: Upload Playwright artifacts
+      if: failure()
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: fullstack-e2e-artifacts-${{ matrix.shard }}
+        path: |
+          web/frontend/test-results/
+          web/frontend/playwright-report/
+        if-no-files-found: ignore
+        retention-days: 30
+
+  offline-sync-e2e:
+    name: Offline Name Sync E2E Tests
+    needs: changes
+    if: ${{ needs.changes.outputs.offline_sync_e2e == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ env.GO_VERSION_FILE }}
+        cache: true
+
+    - name: Set up Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: web/frontend/package-lock.json
+
+    - name: Install frontend dependencies
+      run: npm ci --prefix web/frontend
+
+    - name: Download Go dependencies
+      run: go mod download
+
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
+
+    - name: Install Playwright browsers
+      working-directory: web/frontend
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          npx playwright install --with-deps chromium
+        else
+          npx playwright install-deps chromium
+        fi
 
     - name: Run offline name sync lifecycle suite
       id: offline_sync
-      if: ${{ !cancelled() && (success() || steps.fullstack.outcome == 'failure') }}
       run: make test-e2e-offline-sync
 
     - name: Repeat offline sync cancellation ordering
@@ -1384,17 +1866,6 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
-    - name: Upload Playwright artifacts
-      if: failure()
-      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-      with:
-        name: fullstack-e2e-artifacts
-        path: |
-          web/frontend/test-results/
-          web/frontend/playwright-report/
-        if-no-files-found: ignore
-        retention-days: 30
-
   # Job: Frontend-only E2E — mocked API (page.route), NO backend. Fast +
   # deterministic: pins pure frontend rendering + interaction logic + env-gated
   # UI states (e.g. install_environment=desktop) that the fullstack CLI backend
@@ -1402,10 +1873,15 @@ jobs:
   # distinctions: frontend-only (this), fullstack-e2e (real backend), and
   # local-only live scrapers (test/e2e/live, never in CI).
   frontend-e2e:
-    name: Frontend-only E2E Tests
-    # Playwright 1.59.1 supports Ubuntu 24.04, not 26.04.
+    name: Frontend-only E2E Tests (${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend_unit == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
     - name: Checkout code
@@ -1423,18 +1899,31 @@ jobs:
     - name: Install frontend dependencies
       run: npm ci --prefix web/frontend
 
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
+
     - name: Install Playwright browsers
       working-directory: web/frontend
-      run: npx playwright install --with-deps chromium
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          npx playwright install --with-deps chromium
+        else
+          npx playwright install-deps chromium
+        fi
 
     - name: Run frontend-only E2E suite
-      run: make test-e2e-frontend
+      working-directory: web/frontend
+      run: npx playwright test --config=playwright.frontend.config.ts --shard=${{ matrix.shard }}/2
 
     - name: Upload actress collision presentation evidence
       if: always()
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: actress-collision-presentation-evidence
+        name: actress-collision-presentation-evidence-${{ matrix.shard }}
         path: |
           web/frontend/test-results/**/collision-details-*.png
           web/frontend/test-results/review-collision-details-*/error-context.md
@@ -1446,7 +1935,7 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: frontend-e2e-artifacts
+        name: frontend-e2e-artifacts-${{ matrix.shard }}
         path: |
           web/frontend/test-results/
           web/frontend/playwright-report/
@@ -1461,7 +1950,8 @@ jobs:
   # Vite-dev-server suites (frontend-e2e, fullstack-e2e) cannot exercise.
   static-e2e:
     name: Static-flavor E2E Tests
-    # Playwright 1.59.1 supports Ubuntu 24.04, not 26.04.
+    needs: changes
+    if: ${{ needs.changes.outputs.static_e2e == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -1496,9 +1986,21 @@ jobs:
     - name: Download Go dependencies
       run: go mod download
 
+    - name: Cache Playwright browsers
+      id: playwright-cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
+
     - name: Install Playwright browsers
       working-directory: web/frontend
-      run: npx playwright install --with-deps chromium
+      run: |
+        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+          npx playwright install --with-deps chromium
+        else
+          npx playwright install-deps chromium
+        fi
 
     - name: Run static-flavor E2E suite
       id: run-static-e2e
@@ -1557,6 +2059,8 @@ jobs:
   # Playwright suite (which drives the API server).
   cli-e2e:
     name: CLI E2E Tests
+    needs: changes
+    if: ${{ needs.changes.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

@@ -118,6 +118,54 @@ class WindowsUnitRunnerTests(unittest.TestCase):
             with self.subTest(defect=defect):
                 self.exercise(defect)
 
+    def test_shards_are_disjoint_balanced_and_exhaustive(self):
+        full_packages = [
+            runner.BATCH,
+            runner.WORKFLOW,
+            *sorted(runner.HEAVY_REST_1),
+            *sorted(runner.HEAVY_REST_2),
+            "example/a",
+            "example/b",
+            "example/c",
+        ]
+        combined = []
+        by_shard = {}
+        for shard in runner.VALID_SHARDS:
+            groups = runner.shard_groups(full_packages, shard)
+            members = [p for _, m in groups for p in m]
+            by_shard[shard] = set(members)
+            combined.extend(members)
+        self.assertEqual(sorted(combined), sorted(full_packages))
+        self.assertEqual(len(combined), len(set(combined)))
+        self.assertEqual(by_shard["core"], {runner.BATCH, runner.WORKFLOW})
+        self.assertTrue(runner.HEAVY_REST_1.issubset(by_shard["rest-1"]))
+        self.assertTrue(runner.HEAVY_REST_2.issubset(by_shard["rest-2"]))
+        with self.assertRaises(ValueError):
+            runner.shard_groups(full_packages, "invalid")
+
+    def test_run_single_shard_only_executes_shard_members(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[1] == "list":
+                return subprocess.CompletedProcess(command, 0, "\n".join(PACKAGES) + "\n", "")
+            members = command[5:]
+            for event in passed(members):
+                kwargs["stdout"].write(json.dumps(event) + "\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = pathlib.Path(directory) / "evidence"
+            with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
+                rc = runner.run(evidence, shard="core")
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1][5:], [runner.BATCH, runner.WORKFLOW])
+            summary = json.loads((evidence / "summary.json").read_text())
+            self.assertEqual(summary["shard"], "core")
+            self.assertEqual(summary["validated_terminals"], [runner.BATCH, runner.WORKFLOW])
+
 
 if __name__ == "__main__":
     unittest.main()

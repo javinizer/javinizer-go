@@ -44,6 +44,7 @@ type scraper struct {
 	language          string
 	maxRetries        int
 	respectRetryAfter bool
+	retryBackoffBase  time.Duration
 	proxyOverride     *models.ProxyConfig
 	downloadProxy     *models.ProxyConfig
 	rateLimiter       *ratelimit.Limiter
@@ -280,8 +281,11 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 			retryAfter := resp.Header().Get("Retry-After")
 
 			if attempt < s.maxRetries {
-				// Calculate exponential backoff: 1s, 2s, 4s, 8s...
-				backoffTime := time.Duration(1<<uint(attempt)) * time.Second
+				base := s.retryBackoffBase
+				if base <= 0 {
+					base = time.Second
+				}
+				backoffTime := time.Duration(1<<uint(attempt)) * base
 
 				var waitTime time.Duration
 

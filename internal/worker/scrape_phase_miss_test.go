@@ -146,31 +146,35 @@ func TestScrapePhase_Run_ErrorCodeClassification(t *testing.T) {
 
 func TestClassifyFileScrapeError(t *testing.T) {
 	t.Run("nil error returns unknown", func(t *testing.T) {
-		msg, code := classifyFileScrapeError(nil)
+		msg, code, scrapers := classifyFileScrapeError(nil)
 		assert.Equal(t, "", msg)
 		assert.Equal(t, string(models.ScraperErrorKindUnknown), code)
+		assert.Nil(t, scrapers)
 	})
 
 	t.Run("scraper error with empty kind falls back to unknown", func(t *testing.T) {
 		err := &models.ScraperError{Kind: "", Message: "something failed"}
-		msg, code := classifyFileScrapeError(err)
+		msg, code, scrapers := classifyFileScrapeError(err)
 		assert.Equal(t, string(models.ScraperErrorKindUnknown), code)
 		assert.Equal(t, "something failed", msg)
+		assert.Nil(t, scrapers)
 	})
 
 	t.Run("scraper error with empty message falls back to err.Error", func(t *testing.T) {
-		err := &models.ScraperError{Kind: models.ScraperErrorKindBlocked, Message: ""}
-		msg, code := classifyFileScrapeError(err)
+		err := &models.ScraperError{Scraper: "javdb", Kind: models.ScraperErrorKindBlocked, Message: ""}
+		msg, code, scrapers := classifyFileScrapeError(err)
 		assert.Equal(t, string(models.ScraperErrorKindBlocked), code)
-		assert.Equal(t, "scraper error", msg)
+		assert.Equal(t, "javdb scraper error", msg)
+		assert.Equal(t, []string{"javdb"}, scrapers)
 	})
 }
 
 func TestScrapePhase_Run_NoResultPreservesFailureKind(t *testing.T) {
 	wf := &stubWorkflow{scrapeResult: &scrape.ScrapeResult{
-		Status:      scrape.StatusFailed,
-		Message:     "No results from any scraper: r18dev: movie not found",
-		FailureKind: models.ScraperErrorKindNotFound,
+		Status:          scrape.StatusFailed,
+		Message:         "No results from any scraper: r18dev: movie not found",
+		FailureKind:     models.ScraperErrorKindNotFound,
+		FailureScrapers: []string{"r18dev"},
 	}}
 	inputs := makeInputs(wf)
 	updater := inputs.Updater.(*stubUpdater)
@@ -181,6 +185,7 @@ func TestScrapePhase_Run_NoResultPreservesFailureKind(t *testing.T) {
 	require.NotNil(t, r)
 	assert.Equal(t, models.JobStatusFailed, r.Status)
 	assert.Equal(t, string(models.ScraperErrorKindNotFound), r.ErrorCode)
+	assert.Equal(t, []string{"r18dev"}, r.ErrorScrapers)
 	assert.Contains(t, r.Error, "not found")
 }
 

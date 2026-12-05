@@ -34,6 +34,18 @@ describe('UnidentifiedFilesCard error rendering', () => {
 			});
 			expect(getByText(expected)).toBeTruthy();
 		});
+
+		it(`appends faulty scrapers for error_code=${code}`, () => {
+			const { container } = render(UnidentifiedFilesCard, {
+				props: {
+					failedResults: [makeResult({ error_code: code, error_scrapers: ['dmm', ' ', 'javdb'] })],
+					onSearchManually: () => {},
+				},
+			});
+			const p = container.querySelector('p.text-destructive');
+			expect(p?.textContent?.trim()).toBe(`${expected} (dmm, javdb)`);
+			expect(p?.getAttribute('title')).toBe(`${expected} (dmm, javdb)`);
+		});
 	}
 
 	it('falls back to raw error string for unknown error_code', () => {

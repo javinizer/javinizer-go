@@ -242,6 +242,9 @@ func TestDeleteJobDrainLoop(t *testing.T) {
 		require.ErrorIs(t, err, ErrJobGone)
 	})
 	t.Run("drain timeout on a stuck lease", func(t *testing.T) {
+		origTimeout := deleteJobDrainTimeout
+		deleteJobDrainTimeout = 150 * time.Millisecond
+		t.Cleanup(func() { deleteJobDrainTimeout = origTimeout })
 		s := freshStore(t)
 		job := seedJobLifecycle(t, s, models.JobStatusCompleted, "")
 		rel, err := s.AcquireSharedLease(job.ID.String())
@@ -250,7 +253,7 @@ func TestDeleteJobDrainLoop(t *testing.T) {
 		start := time.Now()
 		err = s.DeleteJob(job.ID.String())
 		require.ErrorContains(t, err, "timed out")
-		assert.GreaterOrEqual(t, time.Since(start), 4500*time.Millisecond)
+		assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
 	})
 }
 
@@ -394,20 +397,17 @@ func TestDeleteJobPostLeaseRunningObserved(t *testing.T) {
 
 // Pending job whose done channel never closes hits the 5s wait timeout.
 func TestDeleteJobPendingDoneTimeout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("wait-timeout arm costs ~5s wall clock")
-	}
+	origTimeout := deleteJobPendingDoneTimeout
+	deleteJobPendingDoneTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { deleteJobPendingDoneTimeout = origTimeout })
 	s := freshStore(t)
 	job := seedJobLifecycle(t, s, models.JobStatusPending, "")
-	// Cancel() would close done and short-circuit the drain select; simulate a
-	// pre-cancelled-but-still-Pending job (already mid-teardown) to force the
-	// timeout path.
 	job.lifecycle.mu.Lock()
 	job.lifecycle.cancelled = true
 	job.lifecycle.mu.Unlock()
 	start := time.Now()
 	require.NoError(t, s.DeleteJob(job.ID.String()))
-	assert.GreaterOrEqual(t, time.Since(start), 4500*time.Millisecond)
+	assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
 	assert.True(t, s.IsTombstoned(job.ID.String()))
 }
 

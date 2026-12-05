@@ -94,13 +94,14 @@ type ScrapeResult struct {
 	// Movie is the aggregated result from scraping.
 	// API handlers should use this field instead of calling conversion functions.
 	// Nil when Status != StatusSuccess.
-	Movie          *models.Movie `json:"movie,omitempty"`
-	ScraperResults []*models.ScraperResult
-	FieldSources   map[string]string
-	ActressSources map[string]string
-	Status         ScrapeStatus
-	Message        string
-	FailureKind    models.ScraperErrorKind
+	Movie           *models.Movie `json:"movie,omitempty"`
+	ScraperResults  []*models.ScraperResult
+	FieldSources    map[string]string
+	ActressSources  map[string]string
+	Status          ScrapeStatus
+	Message         string
+	FailureKind     models.ScraperErrorKind
+	FailureScrapers []string
 
 	// Cached indicates this result was served from the movie DB cache
 	// (tryCache) rather than a live scrape. Set so downstream consumers can
@@ -409,7 +410,8 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 
 	results, failures := s.queryWithFallback(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
 	if len(results) == 0 {
-		return failedResult(cmd.MovieID, buildNoResultsError(failures), classifyFailures(failures), startTime), nil
+		kind := classifyFailures(failures)
+		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil
 	}
 
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 0.7, "Aggregating metadata...")
@@ -447,13 +449,14 @@ func scrapeResultsContainActresses(results []*models.ScraperResult) bool {
 	return false
 }
 
-func failedResult(movieID string, message string, failureKind models.ScraperErrorKind, startTime time.Time) *ScrapeResult {
+func failedResult(movieID string, message string, failureKind models.ScraperErrorKind, failureScrapers []string, startTime time.Time) *ScrapeResult {
 	now := time.Now()
 	return &ScrapeResult{
-		Status:      StatusFailed,
-		Message:     message,
-		FailureKind: failureKind,
-		StartedAt:   startTime,
-		EndedAt:     now,
+		Status:          StatusFailed,
+		Message:         message,
+		FailureKind:     failureKind,
+		FailureScrapers: failureScrapers,
+		StartedAt:       startTime,
+		EndedAt:         now,
 	}
 }

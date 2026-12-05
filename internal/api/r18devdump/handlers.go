@@ -33,22 +33,23 @@ const (
 // download/update operations. The dump download streams ~250MB over several
 // minutes, so only one may run at a time.
 type dumpHandler struct {
-	rt                  *core.APIRuntime
-	mu                  sync.Mutex
-	dumpMu              sync.RWMutex
-	running             bool
-	lastError           string // last operation outcome; non-empty when the most recent run failed
-	lastErrorKind       string // machine-readable kind (validation|import|staging|reload) for the last async failure
-	httpClient          *http.Client
-	stallTimeout        time.Duration // stall watchdog timeout; zero falls back to dumpStallTimeout (tests override)
-	uploadMaxBytes      int64         // upload body cap; zero falls back to defaultUploadMaxBytes (tests inject smaller)
-	uploadMaxMemory     int64         // multipart memory threshold; zero falls back to defaultUploadMaxMemory
-	renameFn            func(oldpath, newpath string) error
-	openPartFn          func(fh *multipart.FileHeader) (multipart.File, error)
-	reloadFn            func(cfg *config.Config, lockHeld bool) error
-	removeFn            func(string) error
-	broadcastProgressFn func(phase string, bytes, total int64, errText string)
-	done                chan struct{} // closed when the operation goroutine finishes
+	rt                    *core.APIRuntime
+	mu                    sync.Mutex
+	dumpMu                sync.RWMutex
+	running               bool
+	lastError             string // last operation outcome; non-empty when the most recent run failed
+	lastErrorKind         string // machine-readable kind (validation|import|staging|reload) for the last async failure
+	httpClient            *http.Client
+	stallTimeout          time.Duration // stall watchdog timeout; zero falls back to dumpStallTimeout (tests override)
+	eofProbeHeaderTimeout time.Duration
+	uploadMaxBytes        int64 // upload body cap; zero falls back to defaultUploadMaxBytes (tests inject smaller)
+	uploadMaxMemory       int64 // multipart memory threshold; zero falls back to defaultUploadMaxMemory
+	renameFn              func(oldpath, newpath string) error
+	openPartFn            func(fh *multipart.FileHeader) (multipart.File, error)
+	reloadFn              func(cfg *config.Config, lockHeld bool) error
+	removeFn              func(string) error
+	broadcastProgressFn   func(phase string, bytes, total int64, errText string)
+	done                  chan struct{} // closed when the operation goroutine finishes
 }
 
 func newDumpHandler(rt *core.APIRuntime) *dumpHandler {
@@ -342,8 +343,9 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			// EOF probes have their own finite header budget. Preserve the
 			// remaining payload idle budget while waiting, then resume it
 			// before any adopted 206 body is read. This is not byte progress.
-			OnEOFProbeStart: watchdog.Pause,
-			OnEOFProbeDone:  watchdog.Resume,
+			OnEOFProbeStart:       watchdog.Pause,
+			OnEOFProbeDone:        watchdog.Resume,
+			EOFProbeHeaderTimeout: h.eofProbeHeaderTimeout,
 		})
 		if err != nil {
 			if watchdog.Fired() {
