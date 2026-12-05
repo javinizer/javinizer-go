@@ -451,6 +451,14 @@ func validateConfigStructure(cfg *Config) error {
 		}
 	}
 
+	mf := cfg.Output.MediaFormat
+	if mf.MaxImageWidth < 0 || mf.MaxImageHeight < 0 || mf.MaxImageSizeKB < 0 {
+		return fmt.Errorf("output.max_image_width, max_image_height and max_image_size_kb must be 0 (no limit) or positive")
+	}
+	if limited := mf.MaxImageWidth > 0 || mf.MaxImageHeight > 0 || mf.MaxImageSizeKB > 0; limited && (mf.ImageQuality < 1 || mf.ImageQuality > 100) {
+		return fmt.Errorf("output.image_quality must be between 1 and 100 when an image limit is set")
+	}
+
 	switch cfg.Output.MediaFormat.PosterFallbackMode {
 	case "", "legacy":
 	case "center", "fit":

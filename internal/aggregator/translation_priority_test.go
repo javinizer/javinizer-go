@@ -107,10 +107,8 @@ func TestSourceMetadataUsesTitlePriorityConsistently(t *testing.T) {
 		for _, reverse := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/reverse=%v", titlePriority, reverse), func(t *testing.T) {
 				agg := New(&Config{Metadata: &MetadataConfig{Priority: config.PriorityConfig{Priority: []string{"a", "b"}, Fields: map[string][]string{"title": titlePriority}}}}, nil, nil, nil)
-				// Source metadata intentionally uses the first available result in title
-				// priority, even if it has no title. This is not field-level provenance.
 				a := &models.ScraperResult{Source: "a", Title: "a title", SourceURL: "https://example.invalid/a"}
-				b := &models.ScraperResult{Source: "b", SourceURL: "https://example.invalid/b"}
+				b := &models.ScraperResult{Source: "b", Title: "b title", SourceURL: "https://example.invalid/b"}
 				results := []*models.ScraperResult{a, b}
 				if reverse {
 					results = []*models.ScraperResult{b, a}
@@ -131,6 +129,30 @@ func TestSourceMetadataUsesTitlePriorityConsistently(t *testing.T) {
 				require.Equal(t, normal.SourceURL, custom.SourceURL)
 			})
 		}
+	}
+}
+
+func TestSourceMetadataSkipsUntitledResults(t *testing.T) {
+	image := &models.ScraperResult{Source: "xcity", SourceURL: "https://xcity.jp/avod/detail/?id=1", CoverURL: "https://example.invalid/cover.jpg"}
+	meta := &models.ScraperResult{Source: "javbus", Title: "title", SourceURL: "https://example.invalid/javbus"}
+	tests := []struct {
+		name          string
+		titlePriority []string
+		results       []*models.ScraperResult
+		want          *models.ScraperResult
+	}{
+		{"image-only source first in priority", []string{"xcity", "javbus"}, []*models.ScraperResult{image, meta}, meta},
+		{"titled result outside title priority", []string{"xcity"}, []*models.ScraperResult{image, meta}, meta},
+		{"no titled result keeps priority order", []string{"xcity"}, []*models.ScraperResult{image}, image},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agg := New(&Config{Metadata: &MetadataConfig{Priority: config.PriorityConfig{Priority: tt.titlePriority, Fields: map[string][]string{"title": tt.titlePriority}}}}, nil, nil, nil)
+			movie, _, err := agg.Aggregate(tt.results)
+			require.NoError(t, err)
+			require.Equal(t, tt.want.Source, movie.SourceName)
+			require.Equal(t, tt.want.SourceURL, movie.SourceURL)
+		})
 	}
 }
 

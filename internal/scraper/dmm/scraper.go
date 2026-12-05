@@ -55,9 +55,12 @@ type scraper struct {
 	proxyOverride *models.ProxyConfig
 	downloadProxy *models.ProxyConfig
 	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings
-	envLookup     func(string) string
-	fs            afero.Fs
+	// videoSearchLimiter paces the video.dmm.co.jp search API separately:
+	// it is a different host from the pages rateLimiter protects.
+	videoSearchLimiter *ratelimit.Limiter
+	settings           models.ScraperSettings
+	envLookup          func(string) string
+	fs                 afero.Fs
 	// Optional per-instance I/O dependencies; nil preserves the production defaults.
 	browserFetch    func(context.Context, string) (string, error)
 	thumbnailClient *resty.Client // actress thumbnail probes (no redirects); nil uses client
@@ -71,6 +74,8 @@ type scraper struct {
 	actressThumbs sync.Map
 	// actressThumbFlight coalesces concurrent lookups of the same key.
 	actressThumbFlight singleflight.Group
+	// videoSearchEndpoint overrides videoSearchAPIURL in tests.
+	videoSearchEndpoint string
 }
 
 // actressThumbProbeTimeout bounds each actress thumbnail probe.
@@ -138,19 +143,20 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	proxyProfile := result.ProxyProfile
 
 	s := &scraper{
-		client:        client,
-		enabled:       settings.Enabled,
-		scrapeActress: settings.ShouldScrapeActress(opts.ScrapeActress),
-		useBrowser:    settings.ShouldUseBrowser(opts.Browser.Enabled),
-		browserConfig: opts.Browser,
-		contentIDRepo: opts.ContentIDRepo,
-		proxyProfile:  proxyProfile,
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:      *settings,
-		envLookup:     os.Getenv,
-		fs:            afero.NewOsFs(),
+		client:             client,
+		enabled:            settings.Enabled,
+		scrapeActress:      settings.ShouldScrapeActress(opts.ScrapeActress),
+		useBrowser:         settings.ShouldUseBrowser(opts.Browser.Enabled),
+		browserConfig:      opts.Browser,
+		contentIDRepo:      opts.ContentIDRepo,
+		proxyProfile:       proxyProfile,
+		proxyOverride:      settings.Proxy,
+		downloadProxy:      settings.DownloadProxy,
+		rateLimiter:        ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		videoSearchLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:           *settings,
+		envLookup:          os.Getenv,
+		fs:                 afero.NewOsFs(),
 		// Media probes fetch the files the downloader fetches next, so they
 		// follow its routing and can go direct while pages use the proxy.
 		// A missing thumbnail redirects to a placeholder: keep the 302 as the

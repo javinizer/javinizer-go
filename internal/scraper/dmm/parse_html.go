@@ -239,6 +239,20 @@ func (s *scraper) extractMediaFields(ctx context.Context, result *models.Scraper
 		result.CoverURL = s.extractCoverURL(doc, isNewSite, result.ContentID)
 	}
 
+	// www search only lists the DVD release of dual-release titles, whose
+	// package images are much smaller than the digital ones.
+	if !isNewSite && strings.Contains(result.CoverURL, "/mono/movie/") {
+		// The page's own cid keeps the channel prefix that ContentID may have
+		// lost to prefix cleaning (1star00835 -> star00835).
+		pageCID := result.ContentID
+		if m := dmmCIDRegex.FindStringSubmatch(sourceURL); len(m) > 1 {
+			pageCID = m[1]
+		}
+		if digitalCover := s.findDigitalCoverURL(ctx, result.ID, pageCID); digitalCover != "" {
+			result.CoverURL = digitalCover
+		}
+	}
+
 	// PosterURL
 	if result.CoverURL != "" {
 		// The poster probe fetches artwork, so it follows download_proxy.

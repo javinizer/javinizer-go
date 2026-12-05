@@ -8,6 +8,7 @@ body:
       label: Scraper
       description: Which scraper is affected?
       options:
+        - AVChannel
         - AVEntertainment
         - Caribbeancom
         - DLGetchu
@@ -22,6 +23,7 @@ body:
         - MGSStage
         - R18Dev
         - TokyoHot
+        - XCITY
         - Other
     validations:
       required: true
