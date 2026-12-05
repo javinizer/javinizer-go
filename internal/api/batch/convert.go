@@ -57,6 +57,13 @@ func toBaseResponse(job *worker.BatchJobStatus) batchJobBaseResponse {
 	}
 }
 
+func cloneStringSlice(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	return append([]string(nil), values...)
+}
+
 // movieResultToResponse converts a MovieResult into a full API response with provenance.
 func movieResultToResponse(mr *resultstore.MovieResult, prov *resultstore.ProvenanceData) *contracts.BatchFileResult {
 	if mr == nil {
@@ -75,6 +82,7 @@ func movieResultToResponse(mr *resultstore.MovieResult, prov *resultstore.Proven
 		VideoOutcome:           mr.VideoOutcome,
 		RecoveryWarning:        mr.RecoveryWarning,
 		ErrorCode:              mr.ErrorCode,
+		ErrorScrapers:          cloneStringSlice(mr.ErrorScrapers),
 		TranslationWarningCode: mr.TranslationWarningCode,
 		Movie:                  contracts.MovieViewFromModel(mr.Movie),
 		StartedAt:              contracts.FormatTime(mr.StartedAt),
@@ -111,6 +119,7 @@ func movieResultToSlimResponse(mr *resultstore.MovieResult, prov *resultstore.Pr
 		VideoOutcome:           mr.VideoOutcome,
 		RecoveryWarning:        mr.RecoveryWarning,
 		ErrorCode:              mr.ErrorCode,
+		ErrorScrapers:          cloneStringSlice(mr.ErrorScrapers),
 		TranslationWarningCode: mr.TranslationWarningCode,
 		StartedAt:              contracts.FormatTime(mr.StartedAt),
 		EndedAt:                contracts.FormatTimePtr(mr.EndedAt),

@@ -64,17 +64,25 @@ func TestMovieResultToResponse_PreservesErrorCode(t *testing.T) {
 		Status:        models.JobStatusFailed,
 		Error:         "scrape timed out",
 		ErrorCode:     string(models.ScraperErrorKindUnavailable),
+		ErrorScrapers: []string{"dmm", "libredmm"},
 	}
 
 	resp := movieResultToResponse(mr, nil)
 	require.NotNil(t, resp)
 	assert.Equal(t, string(models.ScraperErrorKindUnavailable), resp.ErrorCode)
+	assert.Equal(t, []string{"dmm", "libredmm"}, resp.ErrorScrapers)
 	assert.Equal(t, "scrape timed out", resp.Error)
 
 	slim := movieResultToSlimResponse(mr, nil)
 	require.NotNil(t, slim)
 	assert.Equal(t, string(models.ScraperErrorKindUnavailable), slim.ErrorCode)
+	assert.Equal(t, []string{"dmm", "libredmm"}, slim.ErrorScrapers)
 	assert.Equal(t, "scrape timed out", slim.Error)
+
+	cloned := mr.Clone()
+	require.Equal(t, []string{"dmm", "libredmm"}, cloned.ErrorScrapers)
+	cloned.ErrorScrapers[0] = "mutated"
+	assert.Equal(t, "dmm", mr.ErrorScrapers[0])
 }
 
 func TestMovieResultToSlimResponse_WithProvenance(t *testing.T) {
