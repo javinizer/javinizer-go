@@ -16,6 +16,12 @@
 		return path.replace(/\\/g, '/').split('/').pop() ?? path;
 	}
 
+	function withScrapers(message: string, result: FileResult): string {
+		const scrapers = (result.error_scrapers ?? []).map((s) => s.trim()).filter(Boolean);
+		if (scrapers.length === 0) return message;
+		return `${message} (${scrapers.join(', ')})`;
+	}
+
 	function errorMessage(result: FileResult): string {
 		switch (result.error_code) {
 			case 'credit_conflict':
@@ -23,13 +29,13 @@
 			case 'credit_status_unavailable':
 				return m.review_error_credit_status_unavailable();
 			case 'unavailable':
-				return m.review_error_unavailable();
+				return withScrapers(m.review_error_unavailable(), result);
 			case 'not_found':
-				return m.review_error_not_found();
+				return withScrapers(m.review_error_not_found(), result);
 			case 'rate_limited':
-				return m.review_error_rate_limited();
+				return withScrapers(m.review_error_rate_limited(), result);
 			case 'blocked':
-				return m.review_error_blocked();
+				return withScrapers(m.review_error_blocked(), result);
 			default:
 				return result.error ?? '';
 		}

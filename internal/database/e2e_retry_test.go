@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/mattn/go-sqlite3"
@@ -97,6 +98,9 @@ func TestRetryOnLocked_RetriesOnLockAndSucceeds(t *testing.T) {
 }
 
 func TestRetryOnLocked_ExhaustsRetries(t *testing.T) {
+	origDelay := lockRetryBaseDelay
+	lockRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { lockRetryBaseDelay = origDelay })
 	var attempts int
 	lockErr := &sqlite3.Error{Code: sqlite3.ErrBusy}
 	err := retryOnLocked(func() error {

@@ -5285,6 +5285,12 @@ const docTemplate = `{
                 "error_code": {
                     "type": "string"
                 },
+                "error_scrapers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "field_sources": {
                     "type": "object",
                     "additionalProperties": {

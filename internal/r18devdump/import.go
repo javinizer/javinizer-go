@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 	"unicode"
 
@@ -266,8 +267,10 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 		_ = os.Remove(tmpPath + "-shm")
 	}()
 
-	// Create all tables + indexes in one Exec.
 	schema := "CREATE TABLE dump_meta (key TEXT PRIMARY KEY, value TEXT);"
+	if testing.Testing() {
+		schema = "PRAGMA synchronous = OFF;" + schema
+	}
 	for _, s := range tableSchema {
 		schema += s.create + ";"
 	}
