@@ -32,10 +32,13 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
-// fakeSite serves one search response and one image response.
+// fakeSite serves one search response and one image response. When
+// keywords is set, only those exact search keywords list results, as on the
+// real site.
 type fakeSite struct {
 	searchStatus int
 	searchBody   []byte
+	keywords     map[string][]byte
 	imagePath    string
 	imageStatus  int
 	imageBody    []byte
@@ -47,6 +50,10 @@ func newTestScraper(t *testing.T, site fakeSite, rateLimit int) *scraper {
 		switch r.URL.Path {
 		case "/keyword/":
 			w.WriteHeader(site.searchStatus)
+			if site.keywords != nil {
+				_, _ = w.Write(site.keywords[r.URL.Query().Get("searchKeyword")])
+				return
+			}
 			_, _ = w.Write(site.searchBody)
 		case site.imagePath:
 			w.Header().Set("Content-Type", "image/jpeg")
@@ -95,8 +102,26 @@ func TestSearch(t *testing.T) {
 		{
 			name:     "site spelling with zero padding",
 			id:       "kmds-078",
-			site:     fakeSite{searchStatus: 200, searchBody: kmds, imagePath: "/pict/K/KMDS-00078/P/pac_a.jpg", imageStatus: 200, imageBody: big},
+			site:     fakeSite{searchStatus: 200, keywords: map[string][]byte{"KMDS-00078": kmds}, imagePath: "/pict/K/KMDS-00078/P/pac_a.jpg", imageStatus: 200, imageBody: big},
 			wantSite: "KMDS-00078", wantID: "KMDS-078",
+		},
+		{
+			name:     "padded id listed unpadded",
+			id:       "KMDS-00078",
+			site:     fakeSite{searchStatus: 200, keywords: map[string][]byte{"KMDS-078": bytes.ReplaceAll(kmds, []byte("KMDS-00078"), []byte("KMDS-078"))}, imagePath: "/pict/K/KMDS-078/P/pac_a.jpg", imageStatus: 200, imageBody: big},
+			wantSite: "KMDS-078", wantID: "KMDS-078",
+		},
+		{
+			name:     "DMM content id",
+			id:       "1star00835",
+			site:     fakeSite{searchStatus: 200, keywords: map[string][]byte{"STAR-835": star}, imagePath: "/pict/S/STAR-835/P/pac_a.jpg", imageStatus: 200, imageBody: big},
+			wantSite: "STAR-835", wantID: "STAR-835",
+		},
+		{
+			name:     "five-digit number needs no padded retry",
+			id:       "STAR-10835",
+			site:     fakeSite{searchStatus: 200, keywords: map[string][]byte{"STAR-835": star}},
+			wantKind: models.ScraperErrorKindNotFound,
 		},
 		{
 			name:     "small cover is not found",
@@ -175,7 +200,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestGetURL(t *testing.T) {
-	s := newTestScraper(t, fakeSite{searchStatus: 200, searchBody: fixture(t, "search_kmds00078.html")}, 0)
+	s := newTestScraper(t, fakeSite{searchStatus: 200, keywords: map[string][]byte{"KMDS-00078": fixture(t, "search_kmds00078.html")}}, 0)
 	got, err := s.GetURL(context.Background(), "KMDS-78")
 	require.NoError(t, err)
 	assert.Equal(t, s.baseURL+"/c/KMDS-00078/", got)
@@ -208,7 +233,6 @@ func TestContextCancellation(t *testing.T) {
 
 func TestImageWidthSkipsRateLimiter(t *testing.T) {
 	s := newTestScraper(t, fakeSite{imagePath: "/pict/S/STAR-835/P/pac_a.jpg", imageStatus: 200, imageBody: testJPEG(t, 1280, 861)}, 3_600_000)
-	// Consume the limiter's free slot as a page request would.
 	require.NoError(t, s.rateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

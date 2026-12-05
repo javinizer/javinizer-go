@@ -62,6 +62,29 @@ func NormalizeID(v string) string {
 	return nonAlphaNumRegex.ReplaceAllString(v, "")
 }
 
+var (
+	labelNumberRegex      = regexp.MustCompile(`^([A-Za-z]+)-?(\d+)$`)
+	dmmChannelPrefixRegex = regexp.MustCompile(`^(?:\d+|[hn]_\d+)([A-Za-z]+\d+)$`)
+)
+
+// ParseLabelNumber splits a display ID ("STAR-835", "star835") or a DMM
+// content ID ("1star00835", "118abf194") into a lowercase label and a number
+// padded to at least three digits ("star", "835"). The DMM channel prefix is
+// only stripped from hyphen-less IDs, so a hyphenated label that starts with
+// digits ("300MIUM-123") is rejected instead of misread as another label.
+func ParseLabelNumber(id string) (label, number string, ok bool) {
+	id = dmmChannelPrefixRegex.ReplaceAllString(strings.TrimSpace(id), "$1")
+	m := labelNumberRegex.FindStringSubmatch(id)
+	if m == nil {
+		return "", "", false
+	}
+	number = strings.TrimLeft(m[2], "0")
+	if len(number) < 3 {
+		number = strings.Repeat("0", 3-len(number)) + number
+	}
+	return strings.ToLower(m[1]), number, true
+}
+
 // HasJapanese reports whether v contains any Hiragana, Katakana, or Han characters.
 func HasJapanese(v string) bool {
 	for _, r := range v {

@@ -15,6 +15,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 const (
@@ -26,10 +27,7 @@ const (
 	minCoverWidth = 1000
 )
 
-var (
-	idRegex   = regexp.MustCompile(`^([a-z]+)-?(\d+)$`)
-	linkRegex = regexp.MustCompile(`href="/c/([A-Za-z0-9-]+)/"`)
-)
+var linkRegex = regexp.MustCompile(`href="/c/([A-Za-z0-9-]+)/"`)
 
 type scraper struct {
 	client      *resty.Client
@@ -133,23 +131,30 @@ func (s *scraper) detailURL(siteID string) string {
 	return s.baseURL + "/c/" + siteID + "/"
 }
 
-// findSiteID searches AV Channel and returns the normalized requested ID and the site's spelling of it.
+// findSiteID searches AV Channel and returns the normalized requested ID and
+// the site's spelling of it. id may also be a DMM content ID ("1stars00138").
 func (s *scraper) findSiteID(ctx context.Context, id string) (displayID, siteID string, err error) {
-	letters, number, ok := parseID(id)
+	label, number, ok := scraperutil.ParseLabelNumber(id)
 	if !ok {
 		return "", "", models.NewScraperNotFoundError(sourceName, fmt.Sprintf("unsupported movie ID %q", id))
 	}
-	displayID = strings.ToUpper(letters) + "-" + number
-	want := idKey(letters, number)
+	displayID = strings.ToUpper(label) + "-" + number
 
-	searchURL := s.baseURL + "/keyword/?searchKeyword=" + url.QueryEscape(displayID)
-	body, err := s.get(ctx, searchURL)
-	if err != nil {
-		return "", "", err
+	// The site search matches the keyword exactly, and some titles are listed
+	// zero-padded to five digits (KMDS-00078), so try that spelling next.
+	keywords := []string{displayID}
+	if len(number) < 5 {
+		keywords = append(keywords, strings.ToUpper(label)+"-"+strings.Repeat("0", 5-len(number))+number)
 	}
-	for _, m := range linkRegex.FindAllStringSubmatch(body, -1) {
-		if l, n, ok := parseID(m[1]); ok && idKey(l, n) == want {
-			return displayID, strings.ToUpper(m[1]), nil
+	for _, keyword := range keywords {
+		body, err := s.get(ctx, s.baseURL+"/keyword/?searchKeyword="+url.QueryEscape(keyword))
+		if err != nil {
+			return "", "", err
+		}
+		for _, m := range linkRegex.FindAllStringSubmatch(body, -1) {
+			if l, n, ok := scraperutil.ParseLabelNumber(m[1]); ok && l == label && n == number {
+				return displayID, strings.ToUpper(m[1]), nil
+			}
 		}
 	}
 	return "", "", models.NewScraperNotFoundError(sourceName, fmt.Sprintf("movie %s not found on AVChannel", displayID))
@@ -183,18 +188,4 @@ func (s *scraper) imageWidth(ctx context.Context, rawURL string) (int, error) {
 		return 0, fmt.Errorf("failed to probe AVChannel cover: %w", err)
 	}
 	return width, nil
-}
-
-// parseID splits an ID such as "STAR-835" or "kmds00078" into letters and digits.
-func parseID(id string) (letters, number string, ok bool) {
-	m := idRegex.FindStringSubmatch(strings.ToLower(strings.TrimSpace(id)))
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], m[2], true
-}
-
-// idKey ignores case and zero padding so "KMDS-00078" matches "KMDS-078".
-func idKey(letters, number string) string {
-	return letters + "-" + strings.TrimLeft(number, "0")
 }
