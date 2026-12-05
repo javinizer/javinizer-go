@@ -154,7 +154,7 @@ jobs:
               all_groups = []
               for shard_name in win_runner.VALID_SHARDS:
                   for gname, gmembers in win_runner.shard_groups(packages, shard_name):
-                      timeout = "600s" if gname in ("batch", "workflow") else "300s"
+                      timeout = "600s" if gname in ("core", "batch", "workflow") else "300s"
                       all_groups.append((shard_name, "short-tests-" + gname, timeout, gmembers))
               flattened = [package for _, _, _, members in all_groups for package in members]
               selected_shard = "${{ matrix.shard }}"

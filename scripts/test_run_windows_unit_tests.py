@@ -160,9 +160,8 @@ class WindowsUnitRunnerTests(unittest.TestCase):
             with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
                 rc = runner.run(evidence, shard="core")
             self.assertEqual(rc, 0)
-            self.assertEqual(len(calls), 3)
-            self.assertEqual(calls[1][5:], [runner.BATCH])
-            self.assertEqual(calls[2][5:], [runner.WORKFLOW])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1][5:], [runner.BATCH, runner.WORKFLOW])
             summary = json.loads((evidence / "summary.json").read_text())
             self.assertEqual(summary["shard"], "core")
             self.assertEqual(summary["validated_terminals"], [runner.BATCH, runner.WORKFLOW])

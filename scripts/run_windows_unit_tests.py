@@ -57,14 +57,12 @@ def shard_groups(packages, shard):
         raise ValueError("Unknown shard: " + str(shard))
     base = partition(packages)
     rest1, rest2 = split_rest(base[2][1])
+    if shard == "core":
+        return [("core", [BATCH, WORKFLOW])]
     if not rest1 or not rest2:
-        if shard == "core":
-            return [base[0], base[1]]
         if shard == "rest-1":
             return [("rest-1", rest1 or rest2)]
         return [("rest-2", [])]
-    if shard == "core":
-        return [base[0], base[1]]
     if shard == "rest-1":
         return [("rest-1", rest1)]
     return [("rest-2", rest2)]
