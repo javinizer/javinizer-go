@@ -13,6 +13,10 @@ import (
 )
 
 func TestApplyFailureWritebackWaitingOnRealStoreMutexNeverPublishesExpiredTransaction(t *testing.T) {
+	origTimeout := applyFailureWritebackTimeout
+	applyFailureWritebackTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { applyFailureWritebackTimeout = origTimeout })
+
 	inputs, store, db, path := newFailureWritebackFixture(t)
 	pool, err := db.DB.DB()
 	require.NoError(t, err)

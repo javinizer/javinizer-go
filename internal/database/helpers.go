@@ -29,6 +29,8 @@ func isLocked(err error) bool {
 
 const defaultLockRetries = 10
 
+var lockRetryBaseDelay = 100 * time.Millisecond
+
 func retryOnLocked(fn func() error) error {
 	var err error
 	for i := 0; i < defaultLockRetries; i++ {
@@ -36,7 +38,7 @@ func retryOnLocked(fn func() error) error {
 		if err == nil || !isLocked(err) {
 			return err
 		}
-		time.Sleep(time.Duration(100*(i+1)) * time.Millisecond)
+		time.Sleep(lockRetryBaseDelay * time.Duration(i+1))
 	}
 	return err
 }

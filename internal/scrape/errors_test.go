@@ -60,3 +60,20 @@ func TestClassifyFailures(t *testing.T) {
 		assert.Equal(t, models.ScraperErrorKindUnknown, classifyFailures(f))
 	})
 }
+
+func TestFailingScrapersForKind(t *testing.T) {
+	assert.Nil(t, failingScrapersForKind(nil, models.ScraperErrorKindUnavailable))
+
+	failures := []models.ScraperError{
+		{Scraper: "dmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: " ", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "javdb", Kind: models.ScraperErrorKindBlocked},
+		{Scraper: "dmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "libredmm", Kind: models.ScraperErrorKindUnavailable},
+		{Scraper: "r18dev", Kind: ""},
+	}
+	assert.Equal(t, []string{"dmm", "libredmm"}, failingScrapersForKind(failures, models.ScraperErrorKindUnavailable))
+	assert.Equal(t, []string{"javdb"}, failingScrapersForKind(failures, models.ScraperErrorKindBlocked))
+	assert.Equal(t, []string{"r18dev"}, failingScrapersForKind(failures, models.ScraperErrorKindUnknown))
+	assert.Nil(t, failingScrapersForKind(failures, models.ScraperErrorKindNotFound))
+}

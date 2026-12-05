@@ -12,6 +12,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMain(m *testing.M) {
+	defaultSetupArgon2Params = argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32}
+	os.Exit(m.Run())
+}
+
+func TestAuthManager_ProductionArgon2Defaults(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, uint32(64*1024), defaultArgon2Memory)
+	assert.Equal(t, uint32(1), defaultArgon2Time)
+	assert.Equal(t, uint8(4), defaultArgon2Threads)
+	assert.Equal(t, uint32(32), defaultArgon2KeyLen)
+
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	manager, err := NewAuthManager(configFile, time.Hour)
+	require.NoError(t, err)
+	manager.argon2Params = argon2Params{
+		Memory:  defaultArgon2Memory,
+		Time:    defaultArgon2Time,
+		Threads: defaultArgon2Threads,
+		KeyLen:  defaultArgon2KeyLen,
+	}
+	require.NoError(t, manager.Setup("admin", "password123"))
+
+	sessionID, err := manager.Login("admin", "password123", false)
+	require.NoError(t, err)
+	username, err := manager.AuthenticateSession(sessionID)
+	require.NoError(t, err)
+	assert.Equal(t, "admin", username)
+}
+
 func TestAuthManager_SetupLoginAndSession(t *testing.T) {
 	t.Parallel()
 

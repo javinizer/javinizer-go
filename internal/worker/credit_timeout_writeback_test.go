@@ -302,6 +302,10 @@ func TestApplyFailureWritebackFailsClosedOnPersistenceErrors(t *testing.T) {
 }
 
 func TestApplyFailureWritebackDatabaseWaitIsBounded(t *testing.T) {
+	origTimeout := applyFailureWritebackTimeout
+	applyFailureWritebackTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { applyFailureWritebackTimeout = origTimeout })
+
 	inputs, store, db, filePath := newFailureWritebackFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

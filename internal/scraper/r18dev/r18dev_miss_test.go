@@ -340,6 +340,7 @@ func TestDoRequestWithRetryCtx_RateLimited429(t *testing.T) {
 		client:            client,
 		maxRetries:        3,
 		respectRetryAfter: true,
+		retryBackoffBase:  time.Millisecond,
 		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
@@ -371,6 +372,7 @@ func TestDoRequestWithRetryCtx_RateLimited503(t *testing.T) {
 		client:            client,
 		maxRetries:        2,
 		respectRetryAfter: false,
+		retryBackoffBase:  time.Millisecond,
 		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
@@ -393,6 +395,7 @@ func TestDoRequestWithRetryCtx_MaxRetriesExceeded(t *testing.T) {
 		client:            client,
 		maxRetries:        1,
 		respectRetryAfter: false,
+		retryBackoffBase:  time.Millisecond,
 		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 

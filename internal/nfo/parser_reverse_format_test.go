@@ -2,6 +2,7 @@ package nfo
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -23,10 +24,9 @@ func TestReverseFormatNFO_Integration(t *testing.T) {
     </actor>
 </movie>`
 
-	testFile := "/tmp/test_reverse_format_nfo.xml"
+	testFile := filepath.Join(t.TempDir(), "test_reverse_format_nfo.xml")
 	err := os.WriteFile(testFile, []byte(nfoContent), 0644)
 	require.NoError(t, err, "Should create test file")
-	defer func() { _ = os.Remove(testFile) }()
 
 	// Parse the reverse format NFO
 	result, err := ParseNFO(afero.NewOsFs(), testFile)

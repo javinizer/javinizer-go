@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -19,8 +20,9 @@ import (
 // DB wraps the GORM database connection
 type DB struct {
 	*gorm.DB
-	dsn string
-	fs  afero.Fs
+	dsn                       string
+	fs                        afero.Fs
+	skipTestMigrationSnapshot bool
 }
 
 var sqliteMemoryDSNCounter atomic.Uint64
@@ -67,7 +69,11 @@ func New(cfg *Config) (*DB, error) {
 
 	switch cfg.Type {
 	case "sqlite", "":
-		dialector = sqlite.Dialector{DriverName: javinizerSQLiteDriverName, DSN: normalizeSQLiteDSN(cfg.DSN)}
+		dsn := normalizeSQLiteDSN(cfg.DSN)
+		if testing.Testing() && !strings.Contains(strings.ToLower(dsn), "_synchronous=") {
+			dsn = dsn + string(dsnParamSep(dsn)) + "_synchronous=OFF"
+		}
+		dialector = sqlite.Dialector{DriverName: javinizerSQLiteDriverName, DSN: dsn}
 	default:
 		return nil, fmt.Errorf("unsupported database type: %s", cfg.Type)
 	}

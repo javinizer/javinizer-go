@@ -109,6 +109,7 @@ type BatchFileResult struct {
 	Status          models.JobStatus              `json:"status"`
 	Error           string                        `json:"error,omitempty"`
 	ErrorCode       string                        `json:"error_code,omitempty"`
+	ErrorScrapers   []string                      `json:"error_scrapers,omitempty"`
 	// TranslationWarning is populated when metadata translation partially failed
 	// or degraded; empty when translation fully succeeded.
 	TranslationWarning string `json:"translation_warning,omitempty"`
@@ -140,6 +141,7 @@ type BatchFileResultSlim struct {
 	Status          models.JobStatus              `json:"status"`
 	Error           string                        `json:"error,omitempty"`
 	ErrorCode       string                        `json:"error_code,omitempty"`
+	ErrorScrapers   []string                      `json:"error_scrapers,omitempty"`
 	// TranslationWarningCode is exposed on the slim payload (without the raw
 	// warning string) so the UI can badge mid-run with localized copy; the full
 	// BatchFileResult carries both fields.
