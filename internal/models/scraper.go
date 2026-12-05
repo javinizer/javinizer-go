@@ -264,6 +264,14 @@ type Scraper interface {
 	Close() error
 }
 
+// ImageOnlyScraper is an optional interface for scrapers that contribute only
+// artwork (cover/poster) and no metadata. Their results complement a scrape but
+// never satisfy one on their own, so a scrape where only such scrapers succeed
+// fails instead of persisting a record without metadata.
+type ImageOnlyScraper interface {
+	ImageOnly() bool
+}
+
 // URLHandler is an optional interface for scrapers that support URL-based
 // scraping. Scrapers that implement this interface can handle direct URL input,
 // extract movie IDs from URLs, and scrape metadata from a URL.

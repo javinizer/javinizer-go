@@ -225,6 +225,32 @@ func TestNormalizeID(t *testing.T) {
 	}
 }
 
+func TestParseLabelNumber(t *testing.T) {
+	testCases := []struct {
+		input, label, number string
+		ok                   bool
+	}{
+		{"STAR-835", "star", "835", true},
+		{" star835 ", "star", "835", true},
+		{"KMDS-00078", "kmds", "078", true},
+		{"ABP-12", "abp", "012", true},
+		{"SDDE-1234", "sdde", "1234", true},
+		{"1star00835", "star", "835", true},
+		{"118abf194", "abf", "194", true},
+		{"1stars00138", "stars", "138", true},
+		{"h_1472smkcx003", "smkcx", "003", true},
+		{"300MIUM-123", "", "", false},
+		{"FC2-PPV-123", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tc := range testCases {
+		label, number, ok := ParseLabelNumber(tc.input)
+		assert.Equal(t, tc.ok, ok, tc.input)
+		assert.Equal(t, tc.label, label, tc.input)
+		assert.Equal(t, tc.number, number, tc.input)
+	}
+}
+
 func TestHasJapanese(t *testing.T) {
 	testCases := []struct {
 		name  string
