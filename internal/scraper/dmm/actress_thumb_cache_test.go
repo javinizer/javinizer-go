@@ -350,3 +350,39 @@ func TestProbeActressThumb_StopsLaunchingPastHit(t *testing.T) {
 	assert.Equal(t, base+variants[1]+".jpg", got)
 	assert.EqualValues(t, maxThumbProbes, requests.Load(), "no launches past the hit while the first guess stalls")
 }
+
+// A shared lookup is not owned by its first caller: cancelling the caller
+// that started it leaves later callers their result, and a cancelled caller
+// stops waiting at once.
+func TestTryActressThumbURLs_SharedLookupIgnoresCallerCancellation(t *testing.T) {
+	s, _, _ := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-release
+		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
+	}))
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leader := make(chan string)
+	go func() { leader <- s.tryActressThumbURLs(leaderCtx, "", "", 777) }()
+	<-started
+	follower := make(chan string)
+	go func() { follower <- s.tryActressThumbURLs(context.Background(), "", "", 777) }()
+	quitterCtx, cancelQuitter := context.WithCancel(context.Background())
+	quitter := make(chan string)
+	go func() { quitter <- s.tryActressThumbURLs(quitterCtx, "", "", 777) }()
+
+	cancelQuitter()
+	select {
+	case got := <-quitter:
+		assert.Empty(t, got)
+	case <-time.After(time.Second):
+		t.Fatal("a cancelled caller kept waiting on the shared lookup")
+	}
+	cancelLeader()
+	assert.Empty(t, <-leader)
+	close(release)
+	assert.Equal(t, cacheActressThumb, <-follower, "the leader's cancellation does not reach other callers")
+}
