@@ -225,3 +225,26 @@ func TestExtractMediaFields_UpgradesDVDCoverToDigital(t *testing.T) {
 		})
 	}
 }
+
+// Old-site parses clean the channel prefix off ContentID (1star835 ->
+// star835); the prefix check must use the page's own cid so another
+// channel's 13star00835, listed first, is not taken.
+func TestExtractMediaFields_UsesPageCIDPrefix(t *testing.T) {
+	body := searchBody(
+		content("13star00835", "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/13star00835/13star00835pl.jpg"),
+		content("1star00835", star835DigitalCover),
+	)
+	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost && r.URL.String() == videoSearchAPIURL {
+			return dmmFixtureResponse(r, http.StatusOK, body), nil
+		}
+		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
+	}))
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head><meta property="og:image" content="https://pics.dmm.co.jp/mono/movie/adult/1star835/1star835pl.jpg"></head><body></body></html>`))
+	require.NoError(t, err)
+	result := &models.ScraperResult{ID: "STAR-835", ContentID: "star835"}
+
+	s.extractMediaFields(context.Background(), result, doc, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1star835/", false, nil)
+
+	assert.Equal(t, star835DigitalCover, result.CoverURL)
+}
