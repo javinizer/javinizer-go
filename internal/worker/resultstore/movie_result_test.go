@@ -197,3 +197,16 @@ func TestMovieResultClone_PrimitiveFields_Equal(t *testing.T) {
 		t.Errorf("PartSuffix: got %q, want %q", clone.FileMatchInfo.PartSuffix, orig.FileMatchInfo.PartSuffix)
 	}
 }
+
+func TestMovieResultClone_ErrorScrapers_DeepCopy(t *testing.T) {
+	t.Parallel()
+	orig := &MovieResult{ErrorScrapers: []string{"dmm", "javdb"}}
+	clone := orig.Clone()
+	if len(clone.ErrorScrapers) != 2 || clone.ErrorScrapers[0] != "dmm" || clone.ErrorScrapers[1] != "javdb" {
+		t.Fatalf("unexpected cloned ErrorScrapers: %v", clone.ErrorScrapers)
+	}
+	clone.ErrorScrapers[0] = "r18dev"
+	if orig.ErrorScrapers[0] != "dmm" {
+		t.Fatalf("mutating clone affected original ErrorScrapers: %v", orig.ErrorScrapers)
+	}
+}

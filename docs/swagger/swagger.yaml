@@ -239,6 +239,10 @@ definitions:
         type: string
       error_code:
         type: string
+      error_scrapers:
+        items:
+          type: string
+        type: array
       field_sources:
         additionalProperties:
           type: string
