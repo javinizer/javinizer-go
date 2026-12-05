@@ -81,6 +81,14 @@ func TestFitImage_QualityControlsSize(t *testing.T) {
 	assert.Less(t, len(high), len(src), "q95 is still smaller than the q100 source")
 }
 
+func TestFitImage_SizeOnlyReencodeNeverGrows(t *testing.T) {
+	src := encodeJPEG(t, noiseImage(300, 200), 50)
+	out, changed, err := FitImage(src, FitLimits{MaxBytes: 1, Quality: 95})
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, src, out)
+}
+
 func TestFitImage_PNGBecomesJPEG(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, noiseImage(200, 150)))

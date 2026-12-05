@@ -28,7 +28,8 @@ type FitLimits struct {
 // an image larger than MaxBytes, or one that was scaled, is encoded once as
 // JPEG at Quality. The limits are expected to be chosen so that this single
 // encode lands under MaxBytes; the result is not re-checked. Images within
-// all limits are returned unchanged (changed=false).
+// all limits, and size-only re-encodes that would not shrink the file, are
+// returned unchanged (changed=false).
 func FitImage(data []byte, limits FitLimits) (out []byte, changed bool, err error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -55,6 +56,11 @@ func FitImage(data []byte, limits FitLimits) (out []byte, changed bool, err erro
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: limits.Quality}); err != nil {
 		return data, false, fmt.Errorf("encode image: %w", err)
+	}
+	// Re-encoding an already well-compressed JPEG at a higher quality can grow
+	// it; without a resize there is nothing to gain from that.
+	if !resize && buf.Len() >= len(data) {
+		return data, false, nil
 	}
 	return buf.Bytes(), true, nil
 }
