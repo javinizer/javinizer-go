@@ -16,7 +16,8 @@ import (
 //
 // Config-bridge reads: cfg.Scrapers.Overrides, cfg.Scrapers.Proxy,
 // cfg.Scrapers.FlareSolverr, cfg.Scrapers.Browser,
-// cfg.Scrapers.TimeoutSeconds, cfg.Scrapers.ScrapeActress
+// cfg.Scrapers.TimeoutSeconds, cfg.Scrapers.ScrapeActress,
+// cfg.Output.Download.DownloadProxy
 func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults map[string]models.ScraperSettings) ScraperRegistryConfig {
 	overrides := make(map[string]models.ScraperSettings, len(names))
 	for _, name := range names {
@@ -35,8 +36,17 @@ func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults m
 			}
 		}
 	}
+	// The downloader routes every download through the global download proxy
+	// when it resolves to one; scrapers that check media URLs follow it.
+	var downloadProxy *models.ProxyConfig
+	if dp := cfg.Output.Download.DownloadProxy; dp.Enabled {
+		if p := models.ResolveScraperProxy(cfg.Scrapers.Proxy, &dp); p != nil && p.URL != "" {
+			downloadProxy = &dp
+		}
+	}
 	return ScraperRegistryConfig{
 		Overrides:      overrides,
+		DownloadProxy:  downloadProxy,
 		GlobalProxy:    cfg.Scrapers.Proxy,
 		FlareSolverr:   cfg.Scrapers.FlareSolverr,
 		Browser:        cfg.Scrapers.Browser,

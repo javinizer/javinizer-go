@@ -186,9 +186,10 @@ func TestNewScraper_MediaClientsFollowDownloadRouting(t *testing.T) {
 	global := &models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
 
 	tests := []struct {
-		name        string
-		settings    models.ScraperSettings
-		wantProxied bool
+		name          string
+		settings      models.ScraperSettings
+		downloadProxy *models.ProxyConfig
+		wantProxied   bool
 	}{
 		{name: "inherit the scraper proxy", settings: models.ScraperSettings{Enabled: true}, wantProxied: true},
 		{name: "download_proxy disabled goes direct", settings: models.ScraperSettings{
@@ -196,10 +197,14 @@ func TestNewScraper_MediaClientsFollowDownloadRouting(t *testing.T) {
 			Proxy:         &models.ProxyConfig{Enabled: true},
 			DownloadProxy: &models.ProxyConfig{Enabled: false},
 		}},
+		{name: "global download proxy routes over the scraper's", settings: models.ScraperSettings{
+			Enabled:       true,
+			DownloadProxy: &models.ProxyConfig{Enabled: false},
+		}, downloadProxy: &models.ProxyConfig{Enabled: true}, wantProxied: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newScraper(&tt.settings, global, models.FlareSolverrConfig{}, dmmOptions{})
+			s := newScraper(&tt.settings, global, models.FlareSolverrConfig{}, dmmOptions{DownloadProxy: tt.downloadProxy})
 			for _, client := range []*resty.Client{s.thumbnailClient, s.mediaClient} {
 				proxied.Store(0)
 				resp, err := client.R().Head(target.URL + "/x.jpg")

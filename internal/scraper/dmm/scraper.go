@@ -77,10 +77,14 @@ type scraper struct {
 const actressThumbProbeTimeout = 5 * time.Second
 
 // newMediaClient builds a client for DMM image hosts, routed like downloads:
-// the scraper's download_proxy when set, otherwise its proxy.
-func newMediaClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig) *resty.Client {
+// the global download proxy when it routes every download, else the
+// scraper's download_proxy when set, otherwise its proxy.
+func newMediaClient(settings *models.ScraperSettings, globalProxy, downloadProxy *models.ProxyConfig) *resty.Client {
 	mediaSettings := settings.Clone()
-	if settings.DownloadProxy != nil {
+	switch {
+	case downloadProxy != nil:
+		mediaSettings.Proxy = downloadProxy
+	case settings.DownloadProxy != nil:
 		mediaSettings.Proxy = settings.DownloadProxy
 	}
 	return httpclient.InitScraperClient(&mediaSettings, globalProxy, models.FlareSolverrConfig{},
@@ -115,6 +119,7 @@ type dmmOptions struct {
 	Browser        models.BrowserConfig
 	ContentIDRepo  models.ContentIDMappingRepositoryInterface
 	ActressLookup  models.ActressDMMIDLookup
+	DownloadProxy  *models.ProxyConfig
 }
 
 // newScraper creates a new DMM scraper.
@@ -150,11 +155,11 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		// follow its routing and can go direct while pages use the proxy.
 		// A missing thumbnail redirects to a placeholder: keep the 302 as the
 		// answer, and do not retry a guess.
-		thumbnailClient: newMediaClient(settings, globalProxy).
+		thumbnailClient: newMediaClient(settings, globalProxy, opts.DownloadProxy).
 			SetTimeout(actressThumbProbeTimeout).
 			SetRetryCount(0).
 			SetRedirectPolicy(httpclient.KeepRedirectResponse),
-		mediaClient: newMediaClient(settings, globalProxy),
+		mediaClient: newMediaClient(settings, globalProxy, opts.DownloadProxy),
 	}
 	if settings.ActressThumbFromDB {
 		s.actressLookup = opts.ActressLookup

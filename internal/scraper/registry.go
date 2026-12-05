@@ -22,8 +22,11 @@ import (
 // *config.Config via ScraperRegistryConfigFromApp — the registry never sees
 // the god-pointer.
 type ScraperRegistryConfig struct {
-	Overrides      map[string]models.ScraperSettings // per-scraper settings
-	GlobalProxy    models.ProxyConfig
+	Overrides   map[string]models.ScraperSettings // per-scraper settings
+	GlobalProxy models.ProxyConfig
+	// DownloadProxy is the global download proxy, set only when it routes
+	// every download.
+	DownloadProxy  *models.ProxyConfig
 	FlareSolverr   models.FlareSolverrConfig
 	Browser        models.BrowserConfig
 	TimeoutSeconds int
@@ -39,6 +42,7 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 		deps := scraperutil.ScraperDeps{
 			Settings:       settings,
 			GlobalProxy:    &cfg.GlobalProxy,
+			DownloadProxy:  cfg.DownloadProxy,
 			FlareSolverr:   cfg.FlareSolverr,
 			TimeoutSeconds: cfg.TimeoutSeconds,
 			ScrapeActress:  cfg.ScrapeActress,
