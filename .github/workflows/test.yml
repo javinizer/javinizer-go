@@ -85,7 +85,8 @@ jobs:
                 flags["i18n"] = True
             if match_any(path, ("web/", "cmd/", "internal/", "scripts/"), shared_ci | {"go.mod", "go.sum"}, (".go",)):
                 flags["fullstack_e2e"] = True
-            if match_any(path, ("web/", "cmd/javinizer-e2e/", "cmd/javinizer/", "internal/api/", "internal/desktop/"),
+            if match_any(path, ("web/", "cmd/javinizer-e2e/", "cmd/javinizer/", "internal/api/", "internal/desktop/", "internal/version/",
+                                "scripts/diagnostics/owned_windows_console", "scripts/diagnostics/test_owned_windows_console"),
                          shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh", "scripts/diagnostics/run_owned_windows_console_experiment.py"}):
                 flags["static_e2e"] = True
             if match_any(path, (), {"Dockerfile", ".dockerignore", "go.mod", "go.sum", "web/frontend/package-lock.json",
