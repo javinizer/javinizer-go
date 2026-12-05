@@ -78,3 +78,30 @@ func TestGetURL_CardMatchUsesVideoPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, server.URL+"/video/118abp00001", got)
 }
+
+func TestGetURL_DirectRedirectMustBeTheRequestedTitle(t *testing.T) {
+	for _, tc := range []struct{ id, target string }{{"BF-342", "/video/abf00342"}, {"ABF-342", "/video/118abf00342"}} {
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/search" {
+				http.Redirect(w, r, server.URL+tc.target, http.StatusFound)
+				return
+			}
+			_, _ = fmt.Fprint(w, `<html><body>detail</body></html>`)
+		}))
+		s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+		got, err := s.GetURL(context.Background(), tc.id)
+
+		if tc.id == "BF-342" {
+			se, ok := models.AsScraperError(err)
+			require.True(t, ok, "error %v", err)
+			assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+			assert.Empty(t, got)
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, server.URL+tc.target, got)
+		}
+		server.Close()
+	}
+}

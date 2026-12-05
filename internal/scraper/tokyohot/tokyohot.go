@@ -25,7 +25,7 @@ const defaultBaseURL = "https://www.tokyo-hot.com"
 
 var (
 	productDetailHrefRe = regexp.MustCompile(`^(?:https?://[^/]+)?/product/([^/?#]+)/?(?:[?#].*)?$`)
-	productNumberRe     = regexp.MustCompile(`(?:作品番号|Product ID)\s*[:：]\s*([A-Za-z0-9_-]+)`)
+	productNumberRe     = regexp.MustCompile(`(?i)(?:作品番号|Product ID)\s*[:：]\s*([A-Za-z0-9_-]+)`)
 	runtimeRegex        = regexp.MustCompile(`(\d{1,3})`)
 	timeRuntimeRegex    = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})`)
 	dateRegex           = regexp.MustCompile(`(\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`)

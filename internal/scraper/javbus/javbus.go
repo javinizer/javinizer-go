@@ -400,7 +400,11 @@ func (s *scraper) findDetailURL(html, base, id string) string {
 		}
 
 		candidateID := scraperutil.CleanString(sel.Find("date").First().Text())
-		if idsMatch(candidateID, id) || idsMatch(path.Base(strings.TrimRight(href, "/")), id) {
+		pathID := ""
+		if u, err := url.Parse(href); err == nil {
+			pathID = path.Base(strings.TrimRight(u.Path, "/"))
+		}
+		if idsMatch(candidateID, id) || idsMatch(pathID, id) {
 			found = scraperutil.ResolveURL(base, href)
 			return false
 		}

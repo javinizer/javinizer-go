@@ -68,6 +68,7 @@ func TestGetURL_MatchesProductCardsOnly(t *testing.T) {
 	tests := []struct{ name, html, id, want string }{
 		{name: "real card behind the search chip", html: searchN1234, id: "n1234", want: "/product/n1234/"},
 		{name: "number only in the card text", html: `<a href="/product/98765/">(作品番号: BKS-016)</a>`, id: "BKS-016", want: "/product/98765/"},
+		{name: "label in any case", html: `<a href="/product/98766/">(product id: BKS-017)</a>`, id: "BKS-017", want: "/product/98766/"},
 		{name: "chip alone is not a product", html: `<a href="/product/?lang=ja">BKS-016 ×</a>`, id: "BKS-016"},
 	}
 	for _, tt := range tests {

@@ -25,7 +25,7 @@ const defaultBaseURL = "https://www.caribbeancom.com"
 var (
 	movieIDTokenRegex  = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{6})[-_](\d{2,3})(?:[^0-9]|$)`)
 	movieIDFromPageRe  = regexp.MustCompile(`(?i)/moviepages/(\d{6}[-_]\d{3})/`)
-	otherStudioRegex   = regexp.MustCompile(`(?i)1pon|10mu|paco`)
+	otherStudioRegex   = regexp.MustCompile(`(?i)1pon|10mu|paco|caribpr|muramura`)
 	movieIDFromJSONRe  = regexp.MustCompile(`(?i)"movie_id"\s*:\s*"(\d{6}-\d{3})"`)
 	movieNullJSONRe    = regexp.MustCompile(`(?i)var\s+Movie\s*=\s*null`)
 	trailerURLJSONRe   = regexp.MustCompile(`(?i)"sample_flash_url"\s*:\s*"([^"]+)"`)
@@ -182,9 +182,10 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	if m := movieIDFromPageRe.FindStringSubmatch(input); len(m) > 1 {
 		return normalizeMovieID(m[1]), true
 	}
-	// 1Pondo, 10Musume and Pacopacomama number their releases MMDDYY-NNN
-	// too, and the same digits name a different Caribbeancom title, so an
-	// input that names one of those studios is not Caribbeancom's.
+	// 1Pondo, 10Musume, Pacopacomama, Caribbeancom Premium and Muramura
+	// number their releases MMDDYY-NNN too, and the same digits name a
+	// different Caribbeancom title, so an input that names one of those
+	// studios is not Caribbeancom's.
 	if otherStudioRegex.MatchString(input) {
 		return "", false
 	}

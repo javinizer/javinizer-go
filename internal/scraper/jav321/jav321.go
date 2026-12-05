@@ -142,6 +142,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	if raw := resp.RawResponse; raw != nil && raw.Request != nil && raw.Request.URL != nil {
 		finalURL := raw.Request.URL.String()
 		if strings.Contains(finalURL, "/video/") {
+			// The search jumps straight to the nearest title; it must be
+			// the requested one.
+			if pathID := videoIDFromPath(raw.Request.URL.Path); scraperutil.MovieIDsConflict(pathID, id) {
+				return "", models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 search for %s redirected to %s", id, pathID))
+			}
 			return finalURL, nil
 		}
 	}
