@@ -104,6 +104,7 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 			return nil, fmt.Errorf("unexpected metadata request")
 		}
 	}))
+	s.mediaClient = s.client // screenshot checks go through the same fixture
 	result, err := s.ScrapeURL(context.Background(), sourceURL)
 	require.NoError(t, err)
 	require.NotNil(t, result)

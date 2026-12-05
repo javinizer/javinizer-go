@@ -131,6 +131,7 @@ func TestGetURLAndSearch_SuccessWithCachedContentID(t *testing.T) {
 	}
 	scraper.client.SetTransport(transport)
 	scraper.thumbnailClient = resty.New().SetTransport(transport)
+	scraper.mediaClient = resty.New().SetTransport(transport)
 
 	foundURL, err := scraper.GetURL(context.Background(), "IPX-535")
 	require.NoError(t, err)

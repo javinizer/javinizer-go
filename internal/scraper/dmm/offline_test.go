@@ -42,6 +42,7 @@ func stubDMMMetadataRequests(t *testing.T, s *scraper) {
 	})
 	s.client.SetTransport(rt)
 	s.thumbnailClient = resty.New().SetTransport(rt).SetRedirectPolicy(resty.NoRedirectPolicy())
+	s.mediaClient = resty.New().SetTransport(rt)
 }
 
 func stubDMMBrowser(t *testing.T, s *scraper, wantURL, html string, wantErr error) {
