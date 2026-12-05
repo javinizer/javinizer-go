@@ -79,18 +79,19 @@ func TestUpsertAmbiguousCreditLeavesOtherMoviesAlone(t *testing.T) {
 func TestUpsertAmbiguousCreditKeepsExistingLink(t *testing.T) {
 	db := newCreditTestDB(t)
 	repos := db.Repositories()
-	movie := func() *models.Movie {
+	movie := func(name string) *models.Movie {
 		return creditMovie("kept-credit", []models.MovieCredit{
-			{CreditedName: "Stage Name", Scraped: models.Actress{JapaneseName: "Stage Name"}},
+			{CreditedName: name, Scraped: models.Actress{JapaneseName: name}},
 		})
 	}
-	saved, err := repos.MovieRepo.UpsertWithTranslations(t.Context(), movie(), nil, nil)
+	saved, err := repos.MovieRepo.UpsertWithTranslations(t.Context(), movie("Stage Name"), nil, nil)
 	require.NoError(t, err)
 	require.Len(t, saved.Credits, 1)
 	linked := saved.Credits[0].ActressID
 	require.NoError(t, db.Create(&models.Actress{DMMID: 93001, JapaneseName: "Ｓｔａｇｅ　Ｎａｍｅ", Origin: ActressOriginScrape}).Error)
 
-	_, err = repos.MovieRepo.UpsertWithTranslations(t.Context(), movie(), nil, nil)
+	// The refresh spells the name with other case and width.
+	_, err = repos.MovieRepo.UpsertWithTranslations(t.Context(), movie("ｓｔａｇｅ  name"), nil, nil)
 
 	require.NoError(t, err)
 	stored, err := repos.MovieRepo.FindByContentID(t.Context(), "kept-credit")
@@ -102,6 +103,7 @@ func TestUpsertAmbiguousCreditKeepsExistingLink(t *testing.T) {
 func TestSameCreditedName(t *testing.T) {
 	require.True(t, sameCreditedName(models.MovieCredit{CreditedName: "A"}, models.MovieCredit{CreditedName: "A"}))
 	require.True(t, sameCreditedName(models.MovieCredit{CreditedJapaneseName: "あ"}, models.MovieCredit{CreditedJapaneseName: "あ"}))
+	require.True(t, sameCreditedName(models.MovieCredit{CreditedName: "Stage Name"}, models.MovieCredit{CreditedName: "ｓｔａｇｅ  name"}))
 	require.False(t, sameCreditedName(models.MovieCredit{}, models.MovieCredit{}))
 	require.False(t, sameCreditedName(models.MovieCredit{CreditedName: "A"}, models.MovieCredit{CreditedName: "B"}))
 }

@@ -955,10 +955,14 @@ func (u *MovieUpserter) ensureActressesExistTx(tx *gorm.DB, actresses []models.A
 }
 
 // sameCreditedName reports whether two credits carry the same non-empty
-// credited name (romanized or Japanese).
+// credited name (romanized or Japanese), compared as normalized name keys so
+// case, spacing and character width do not matter.
 func sameCreditedName(a, b models.MovieCredit) bool {
-	return (a.CreditedName != "" && a.CreditedName == b.CreditedName) ||
-		(a.CreditedJapaneseName != "" && a.CreditedJapaneseName == b.CreditedJapaneseName)
+	same := func(x, y string) bool {
+		key := models.NormalizeActressNameKey(x)
+		return key != "" && key == models.NormalizeActressNameKey(y)
+	}
+	return same(a.CreditedName, b.CreditedName) || same(a.CreditedJapaneseName, b.CreditedJapaneseName)
 }
 
 func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error {
