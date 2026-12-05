@@ -43,3 +43,9 @@ func TestActressDMMIDLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestNewActressDMMIDLookupNilRepo(t *testing.T) {
+	assert.Nil(t, NewActressDMMIDLookup(nil))
+	var repo *ActressRepository
+	assert.Nil(t, NewActressDMMIDLookup(repo))
+}
