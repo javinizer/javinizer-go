@@ -279,20 +279,27 @@ func (a *Aggregator) assignScreenshots(movie *models.Movie, resultsBySource map[
 	movie.Screenshots = a.getScreenshotsByPriorityWithSource(resultsBySource, priority, fieldSources)
 }
 
-// assignSourceMetadata sets SourceName and SourceURL from the first available result.
+// assignSourceMetadata sets SourceName and SourceURL from the first available
+// result in title priority. Results without a title are skipped while a titled
+// one exists: image-only sources (xcity, avchannel) return artwork only and
+// are never where the movie's metadata came from.
 func (a *Aggregator) assignSourceMetadata(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, results []*models.ScraperResult, priorityFunc func(string) []string) {
-	sourcePriority := priorityFunc("Title")
-	for _, source := range sourcePriority {
+	candidates := make([]*models.ScraperResult, 0, len(results))
+	for _, source := range priorityFunc("Title") {
 		if result, exists := resultsBySource[source]; exists {
-			movie.SourceName = result.Source
-			movie.SourceURL = result.SourceURL
-			return
+			candidates = append(candidates, result)
 		}
 	}
-	if len(results) > 0 {
-		movie.SourceName = results[0].Source
-		movie.SourceURL = results[0].SourceURL
+	candidates = append(candidates, results...) // non-empty: checked by aggregateWithPriority
+	chosen := candidates[0]
+	for _, result := range candidates {
+		if result.Title != "" {
+			chosen = result
+			break
+		}
 	}
+	movie.SourceName = chosen.Source
+	movie.SourceURL = chosen.SourceURL
 }
 
 func (a *Aggregator) getRatingByPriorityWithSource(

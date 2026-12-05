@@ -11,7 +11,7 @@ import "github.com/javinizer/javinizer-go/internal/models"
 var defaultScraperPriority = []string{
 	"r18dev", "libredmm", "dmm", "javlibrary",
 	"javdb", "javbus", "jav321", "mgstage", "tokyohot", "aventertainment",
-	"caribbeancom", "dlgetchu", "fc2", "javstash",
+	"caribbeancom", "dlgetchu", "fc2", "javstash", "xcity", "avchannel",
 }
 
 // getFirstScraperPriorityStatic returns the first element of the hardcoded
@@ -263,6 +263,10 @@ func defaultOutputConfig() OutputConfig {
 			PosterFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-poster.jpg",
 			PosterFallbackMode: "legacy",
 			MaxPosterHeight:    0, // No cap — preserve source resolution
+			MaxImageWidth:      0, // No limits — keep downloaded images as served
+			MaxImageHeight:     0,
+			MaxImageSizeKB:     0,
+			ImageQuality:       85,
 			FanartFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-fanart.jpg",
 			TrailerFormat:      "<ID>-trailer.mp4",
 			ScreenshotFormat:   "fanart<INDEX>.jpg",

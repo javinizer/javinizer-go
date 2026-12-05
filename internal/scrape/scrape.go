@@ -413,6 +413,10 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 		kind := classifyFailures(failures)
 		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil
 	}
+	if onlyImageResults(results, scrapers) {
+		kind := classifyImageOnlyFailures(failures)
+		return failedResult(cmd.MovieID, buildImageOnlyError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil
+	}
 
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 0.7, "Aggregating metadata...")
 
