@@ -467,8 +467,9 @@ output:
     # Images larger than max_image_width x max_image_height are scaled down
     # proportionally; images larger than max_image_size_kb are re-encoded. Either
     # way the image is encoded once as JPEG at image_quality. Choose the limits so
-    # that the resolution cap at this quality lands under the size cap.
-    # Posters cropped from a cover are not affected (cropping already re-encodes them).
+    # that the resolution cap at this quality lands under the size cap. A size-only
+    # re-encode that would not come out smaller keeps the original. Posters cropped
+    # from a cover are fitted to these limits too.
     max_image_width: 0
     max_image_height: 0
     max_image_size_kb: 0
