@@ -3,6 +3,7 @@ package dmm
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -25,7 +26,10 @@ const videoSearchQuery = `query AvSearch($queryWord: String, $limit: Int!) {
 // rank the exact title within the first few hits.
 const videoSearchLimit = 30
 
-var plainDisplayIDRegex = regexp.MustCompile(`^([A-Za-z]+)-(\d+)$`)
+var (
+	plainDisplayIDRegex  = regexp.MustCompile(`^([A-Za-z]+)-(\d+)$`)
+	contentIDPrefixRegex = regexp.MustCompile(`^(\d+|[hn]_\d+)[a-z]`)
+)
 
 type videoSearchResponse struct {
 	Data struct {
@@ -48,8 +52,10 @@ type videoSearchContent struct {
 // displayID (e.g. "SONE-042" -> .../sone00042pl.jpg), or "" when the title has
 // no digital release (DVD-only labels such as ABF) or the lookup fails. Only
 // plain LABEL-NUMBER IDs are looked up; remaster and suffixed IDs keep the
-// page's own images.
-func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID string) string {
+// page's own images. pageContentID is the www page's content ID; when it has a
+// DMM channel prefix (e.g. "1" in "1star835"), releases with another prefix
+// are a different studio's title and are skipped.
+func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID, pageContentID string) string {
 	m := plainDisplayIDRegex.FindStringSubmatch(displayID)
 	if m == nil {
 		return ""
@@ -85,13 +91,44 @@ func (s *scraper) findDigitalCoverURL(ctx context.Context, displayID string) str
 	}
 
 	want := normalizedContentIDWithoutPadding(normalizeContentID(displayID))
+	wantPrefix := contentIDPrefix(pageContentID)
 	for _, c := range out.Data.LegacySearchPPV.Result.Contents {
-		if c.PackageImage.LargeURL != "" && normalizedContentIDWithoutPadding(normalizeContentID(c.ID)) == want {
-			logging.Debugf("DMM: digital release %s found for %s", c.ID, displayID)
-			return c.PackageImage.LargeURL
+		if normalizedContentIDWithoutPadding(normalizeContentID(c.ID)) != want {
+			continue
 		}
+		if prefix := contentIDPrefix(c.ID); wantPrefix != "" && prefix != "" && prefix != wantPrefix {
+			continue
+		}
+		if !isDigitalCoverURL(c.PackageImage.LargeURL) {
+			continue
+		}
+		logging.Debugf("DMM: digital release %s found for %s", c.ID, displayID)
+		return c.PackageImage.LargeURL
 	}
 	return ""
+}
+
+// contentIDPrefix returns a content ID's DMM channel prefix ("1" in
+// "1star00835", "h_1472" in "h_1472smkcx003"), or "" when it has none.
+func contentIDPrefix(contentID string) string {
+	if m := contentIDPrefixRegex.FindStringSubmatch(strings.ToLower(contentID)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// isDigitalCoverURL accepts only https package images ("...pl.jpg") on DMM
+// image hosts, so an unexpected API value never becomes the cover.
+func isDigitalCoverURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasPrefix(raw, "https://") {
+		return false
+	}
+	switch u.Host {
+	case "awsimgsrc.dmm.co.jp", "awsimgsrc.dmm.com", "pics.dmm.co.jp":
+		return strings.HasSuffix(u.Path, "pl.jpg")
+	}
+	return false
 }
 
 func (s *scraper) videoSearchURL() string {

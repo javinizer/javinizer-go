@@ -28,6 +28,16 @@ const sone042SearchBody = `{"data":{"legacySearchPPV":{"result":{"contents":[
 
 const sone042DigitalCover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/sone00042/sone00042pl.jpg"
 
+const star835DigitalCover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1star00835/1star00835pl.jpg"
+
+func searchBody(contents ...string) string {
+	return `{"data":{"legacySearchPPV":{"result":{"contents":[` + strings.Join(contents, ",") + `]}}}}`
+}
+
+func content(id, largeURL string) string {
+	return `{"id":"` + id + `","packageImage":{"largeUrl":"` + largeURL + `"}}`
+}
+
 func newVideoSearchScraper(rt http.RoundTripper) *scraper {
 	return &scraper{
 		client:             resty.New().SetTransport(rt),
@@ -38,16 +48,24 @@ func newVideoSearchScraper(rt http.RoundTripper) *scraper {
 }
 
 func TestFindDigitalCoverURL(t *testing.T) {
+	otherStudio := content("13star00835", "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/13star00835/13star00835pl.jpg")
+	star835 := content("1star00835", star835DigitalCover)
 	tests := []struct {
-		name      string
-		displayID string
-		status    int
-		body      string
-		err       error
-		want      string
-		wantCalls int
+		name          string
+		displayID     string
+		pageContentID string
+		status        int
+		body          string
+		err           error
+		want          string
+		wantCalls     int
 	}{
 		{name: "matches exact title among fuzzy hits", displayID: "SONE-042", status: http.StatusOK, body: sone042SearchBody, want: sone042DigitalCover, wantCalls: 1},
+		{name: "same channel prefix matches", displayID: "STAR-835", pageContentID: "1star835", status: http.StatusOK, body: searchBody(otherStudio, star835), want: star835DigitalCover, wantCalls: 1},
+		{name: "other channel prefix is skipped", displayID: "STAR-835", pageContentID: "1star835", status: http.StatusOK, body: searchBody(otherStudio), wantCalls: 1},
+		{name: "unprefixed page accepts prefixed release", displayID: "STAR-835", pageContentID: "star835", status: http.StatusOK, body: searchBody(star835), want: star835DigitalCover, wantCalls: 1},
+		{name: "prefixed page accepts unprefixed release", displayID: "SONE-042", pageContentID: "1sone042", status: http.StatusOK, body: sone042SearchBody, want: sone042DigitalCover, wantCalls: 1},
+		{name: "non-DMM image host is ignored", displayID: "STAR-835", status: http.StatusOK, body: searchBody(content("1star00835", "https://example.com/1star00835pl.jpg")), wantCalls: 1},
 		{name: "no digital release", displayID: "ABF-289", status: http.StatusOK, body: `{"data":{"legacySearchPPV":{"result":{"contents":[]}}}}`, wantCalls: 1},
 		{name: "matching hit without image is skipped", displayID: "SONE-420", status: http.StatusOK, body: sone042SearchBody, wantCalls: 1},
 		{name: "non-200 status", displayID: "SONE-042", status: http.StatusForbidden, body: sone042SearchBody, wantCalls: 1},
@@ -66,7 +84,7 @@ func TestFindDigitalCoverURL(t *testing.T) {
 				}
 				return dmmFixtureResponse(r, tt.status, tt.body), nil
 			}))
-			assert.Equal(t, tt.want, s.findDigitalCoverURL(context.Background(), tt.displayID))
+			assert.Equal(t, tt.want, s.findDigitalCoverURL(context.Background(), tt.displayID, tt.pageContentID))
 			assert.Equal(t, tt.wantCalls, calls)
 		})
 	}
@@ -90,10 +108,9 @@ func TestFindDigitalCoverURL_Request(t *testing.T) {
 	}))
 	s.videoSearchEndpoint = "https://test.invalid/graphql"
 
-	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(context.Background(), "SONE-042"))
+	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(context.Background(), "SONE-042", "sone042"))
 	assert.Equal(t, "AvSearch", got.OperationName)
 	assert.Contains(t, got.Query, "legacySearchPPV")
-	// The API only matches "<label> <number>"; the hyphenated ID returns nothing.
 	assert.Equal(t, "sone 042", got.Variables["queryWord"])
 	assert.EqualValues(t, videoSearchLimit, got.Variables["limit"])
 }
@@ -106,20 +123,44 @@ func TestFindDigitalCoverURL_CancelledContext(t *testing.T) {
 	s.videoSearchLimiter = ratelimit.NewLimiter(1 << 40)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	assert.Empty(t, s.findDigitalCoverURL(ctx, "SONE-042"))
+	assert.Empty(t, s.findDigitalCoverURL(ctx, "SONE-042", ""))
 }
 
 func TestFindDigitalCoverURL_SeparateLimiter(t *testing.T) {
 	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(r, http.StatusOK, sone042SearchBody), nil
 	}))
-	// A page request has just taken the page limiter's only slot.
 	s.rateLimiter = ratelimit.NewLimiter(1 << 40)
 	require.NoError(t, s.rateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(ctx, "SONE-042"), "the search API does not queue behind page requests")
+	assert.Equal(t, sone042DigitalCover, s.findDigitalCoverURL(ctx, "SONE-042", ""), "the search API does not queue behind page requests")
+}
+
+func TestIsDigitalCoverURL(t *testing.T) {
+	tests := []struct {
+		url  string
+		want bool
+	}{
+		{sone042DigitalCover, true},
+		{"https://awsimgsrc.dmm.com/dig/digital/video/sone00042/sone00042pl.jpg", true},
+		{"https://pics.dmm.co.jp/digital/video/sone00042/sone00042pl.jpg", true},
+		{"http://pics.dmm.co.jp/digital/video/sone00042/sone00042pl.jpg", false},
+		{"https://pics.dmm.co.jp.example.com/sone00042pl.jpg", false},
+		{"https://pics.dmm.co.jp/digital/video/sone00042/sone00042ps.jpg", false},
+		{"https://pics.dmm.co.jp/%zz", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, isDigitalCoverURL(tt.url), tt.url)
+	}
+}
+
+func TestContentIDPrefix(t *testing.T) {
+	for id, want := range map[string]string{"1star00835": "1", "118ABF194": "118", "h_1472smkcx003": "h_1472", "sone00042": "", "": ""} {
+		assert.Equal(t, want, contentIDPrefix(id), id)
+	}
 }
 
 func TestVideoSearchURLDefault(t *testing.T) {
@@ -166,7 +207,6 @@ func TestExtractMediaFields_UpgradesDVDCoverToDigital(t *testing.T) {
 					calls++
 					return dmmFixtureResponse(r, http.StatusOK, tt.apiBody), nil
 				}
-				// Poster probes find no portrait poster.
 				return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
 			}))
 			doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head><meta property="og:image" content="` + tt.cover + `"></head><body></body></html>`))
