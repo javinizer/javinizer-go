@@ -2,6 +2,8 @@ package imageutil
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -115,6 +117,7 @@ func TestFitImage_Errors(t *testing.T) {
 	}{
 		{name: "undecodable header", data: []byte("not an image at all"), wantErr: "decode image header"},
 		{name: "above the pixel limit", data: huge.Bytes(), wantErr: "pixel limit"},
+		{name: "header claiming huge dimensions", data: pngHeaderOnly(t, 100000, 100000), wantErr: "pixel limit"},
 		{name: "corrupt body after a valid header", data: noisy[:len(noisy)/2], wantErr: "decode image"},
 		{name: "too large to encode as JPEG", data: unencodable.Bytes(), wantErr: "encode image"},
 	}
@@ -146,4 +149,22 @@ func TestFitDimensions(t *testing.T) {
 		assert.Equal(t, tt.wantW, w, "%dx%d in %dx%d", tt.w, tt.h, tt.maxW, tt.maxH)
 		assert.Equal(t, tt.wantH, h, "%dx%d in %dx%d", tt.w, tt.h, tt.maxW, tt.maxH)
 	}
+}
+
+// pngHeaderOnly returns a PNG signature and IHDR chunk declaring w x h, enough
+// for image.DecodeConfig but with no pixel data.
+func pngHeaderOnly(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:], w)
+	binary.BigEndian.PutUint32(ihdr[4:], h)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 2 // RGB
+	var buf bytes.Buffer
+	buf.WriteString("\x89PNG\r\n\x1a\n")
+	require.NoError(t, binary.Write(&buf, binary.BigEndian, uint32(len(ihdr))))
+	chunk := append([]byte("IHDR"), ihdr...)
+	buf.Write(chunk)
+	require.NoError(t, binary.Write(&buf, binary.BigEndian, crc32.ChecksumIEEE(chunk)))
+	return buf.Bytes()
 }

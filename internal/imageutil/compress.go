@@ -40,7 +40,9 @@ func FitImage(data []byte, limits FitLimits) (out []byte, changed bool, err erro
 	if !resize && (limits.MaxBytes <= 0 || int64(len(data)) <= limits.MaxBytes) {
 		return data, false, nil
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > MaxCompressPixels {
+	// Compare by division: a header claiming near-4G dimensions would overflow
+	// the product and slip past the limit.
+	if cfg.Width > 0 && cfg.Height > MaxCompressPixels/cfg.Width {
 		return data, false, fmt.Errorf("image %dx%d exceeds the %d-pixel limit", cfg.Width, cfg.Height, MaxCompressPixels)
 	}
 
