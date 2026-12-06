@@ -72,7 +72,7 @@ func TestServeTempImage_HonorsConfiguredProxy(t *testing.T) {
 			router := gin.New()
 			router.GET("/temp/image", serveTempImage(rt))
 
-			target := "http://cdn.example.com/" + name + ".jpg"
+			target := "http://localhost/" + name + ".jpg"
 			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)
