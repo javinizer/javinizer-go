@@ -49,6 +49,9 @@ func (mr *mp4BoxReader) readBox() (*mp4Box, error) {
 		size = uint64(end) - uint64(stat) + uint64(headerSize)
 	}
 
+	if size < uint64(headerSize) {
+		return nil, fmt.Errorf("invalid MP4 box size %d smaller than header %d", size, headerSize)
+	}
 	dataSize := size - uint64(headerSize)
 	readLimit := uint64(10 * 1024 * 1024)
 	if boxType == "moov" {
@@ -135,6 +138,9 @@ func parseMdhd(data []byte) (timescale uint32, duration uint64) {
 		timescale = binary.BigEndian.Uint32(data[12:16])
 		duration = uint64(binary.BigEndian.Uint32(data[16:20]))
 	} else {
+		if len(data) < 32 {
+			return 0, 0
+		}
 		timescale = binary.BigEndian.Uint32(data[20:24])
 		duration = binary.BigEndian.Uint64(data[24:32])
 	}
@@ -177,7 +183,7 @@ func parseStsdVideo(data []byte) (codec string, width, height uint16) {
 		return "", 0, 0
 	}
 	codec = string(data[off+4 : off+8])
-	if off+32 > len(data) {
+	if off+36 > len(data) {
 		return codec, 0, 0
 	}
 	width = binary.BigEndian.Uint16(data[off+32 : off+34])
@@ -198,7 +204,7 @@ func parseStsdAudio(data []byte) (codec string, channels, sampleRate uint16) {
 		return "", 0, 0
 	}
 	codec = string(data[off+4 : off+8])
-	if off+28 > len(data) {
+	if off+34 > len(data) {
 		return codec, 0, 0
 	}
 	channels = binary.BigEndian.Uint16(data[off+24 : off+26])

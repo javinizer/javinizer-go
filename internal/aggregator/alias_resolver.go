@@ -70,7 +70,7 @@ func (ar *aliasResolver) Resolve(actress *models.Actress) {
 		}
 	}
 
-	if actress.FirstName != "" && actress.LastName != "" {
+	if actress.FirstName != "" || actress.LastName != "" {
 		canonical, found := ar.lookupLocked("", actress.FirstName, actress.LastName)
 		if !found || canonical == "" {
 			return
@@ -129,6 +129,10 @@ func (ar *aliasResolver) lookupLocked(japaneseName, firstName, lastName string) 
 			return canonical, true
 		}
 		if canonical, found := ar.cacheLookupLocked(lastName + " " + firstName); found {
+			return canonical, true
+		}
+	} else if single := strings.TrimSpace(firstName + lastName); single != "" {
+		if canonical, found := ar.cacheLookupLocked(single); found {
 			return canonical, true
 		}
 	}

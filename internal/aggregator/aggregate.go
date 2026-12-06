@@ -246,12 +246,8 @@ func (a *Aggregator) assignGenres(movie *models.Movie, resultsBySource map[strin
 	priority := priorityFunc("Genre")
 	genreNames, genreSource := a.getGenresByPriorityWithSource(resultsBySource, priority)
 	movie.Genres = make([]models.Genre, 0, len(genreNames))
+	seen := make(map[string]struct{}, len(genreNames))
 	for _, name := range genreNames {
-		// Apply configured word replacements to each genre token before genre
-		// replacement + ignore-check. The old genre loop (deleted genre.go)
-		// did `name = a.applyWordReplacement(name)` first; the rewrite dropped
-		// it and wordProcessor.applyToMovie does not touch movie.Genres, so
-		// user word maps no longer normalized genre tokens.
 		replacedName := name
 		if a.wordProcessor != nil {
 			replacedName = a.wordProcessor.Apply(replacedName)
@@ -259,13 +255,18 @@ func (a *Aggregator) assignGenres(movie *models.Movie, resultsBySource map[strin
 		if a.genreProcessor != nil {
 			replacedName = a.genreProcessor.applyReplacement(replacedName)
 		}
-		ignored := false
-		if a.genreProcessor != nil {
-			ignored = a.genreProcessor.isIgnored(replacedName)
-		}
-		if ignored {
+		replacedName = strings.TrimSpace(replacedName)
+		if replacedName == "" {
 			continue
 		}
+		if a.genreProcessor != nil && a.genreProcessor.isIgnored(replacedName) {
+			continue
+		}
+		dedupKey := strings.ToLower(replacedName)
+		if _, exists := seen[dedupKey]; exists {
+			continue
+		}
+		seen[dedupKey] = struct{}{}
 		movie.Genres = append(movie.Genres, models.Genre{Name: replacedName})
 	}
 	if genreSource != "" {

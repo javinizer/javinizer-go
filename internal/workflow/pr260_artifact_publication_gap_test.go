@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -59,6 +60,14 @@ func (f *pr260ArtifactCreateFailureFS) Create(name string) (afero.File, error) {
 		return nil, errors.New("pr260 injected artifact create failure")
 	}
 	return f.Fs.Create(name)
+}
+
+func (f *pr260ArtifactCreateFailureFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if f.fail && flag&os.O_CREATE != 0 && strings.Contains(filepath.Base(name), ".nfo") {
+		f.fail = false
+		return nil, errors.New("pr260 injected artifact create failure")
+	}
+	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func pr260ArtifactDB(t *testing.T) (*database.DB, string) {

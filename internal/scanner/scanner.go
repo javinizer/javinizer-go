@@ -3,12 +3,14 @@ package scanner
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
+
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 const (
@@ -111,59 +113,44 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 		return result, nil
 	}
 
-	// Normalize filter for case-insensitive matching
 	filterLower := strings.ToLower(filter)
 
-	// Walk errors are accumulated in result.Errors by this callback. Its only
-	// other returns are SkipDir and SkipAll, which WalkDir normalizes to nil.
-	// Admission errors above remain fatal; traversal returns a partial result.
+	select {
+	case <-ctx.Done():
+		result.TimedOut = true
+		return result, nil
+	default:
+	}
+
 	fileCount := 0
-	_ = filepath.WalkDir(absPath, func(path string, d os.DirEntry, err error) error {
-		// Check context for timeout/cancellation (check every 100 files for performance)
+	_ = s.walkDirEntry(absPath, rootInfo, func(path string, info os.FileInfo, err error) error {
 		fileCount++
 		if fileCount%100 == 0 {
 			select {
 			case <-ctx.Done():
 				result.TimedOut = true
-				return filepath.SkipAll // Stop walking
+				return filepath.SkipAll
 			default:
 			}
 		}
 
 		if err != nil {
 			result.Errors = append(result.Errors, err)
-			return nil // Continue scanning
-		}
-
-		// Use lstat to detect symlinks without following them.
-		info, statErr := s.lstatInfo(path)
-		if statErr != nil {
-			result.Errors = append(result.Errors, statErr)
 			return nil
 		}
+
 		if info.Mode()&os.ModeSymlink != 0 {
 			trackSkipped(result, path)
 			return nil
 		}
 
-		// For directories: skip if filter is set and directory name doesn't match
-		// Always process the root directory regardless of filter
-		if d.IsDir() {
-			if filterLower != "" && path != absPath {
-				dirName := strings.ToLower(d.Name())
-				if !strings.Contains(dirName, filterLower) {
-					// Skip this directory entirely - don't recurse into it
-					return filepath.SkipDir
-				}
-			}
+		if info.IsDir() {
 			return nil
 		}
 
-		// For files: check if filter matches the file name
 		if filterLower != "" {
-			fileName := strings.ToLower(d.Name())
+			fileName := strings.ToLower(info.Name())
 			if !strings.Contains(fileName, filterLower) {
-				// File doesn't match filter, skip it
 				result.SkippedCount++
 				return nil
 			}
@@ -171,11 +158,10 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 
 		result.TotalScanned++
 
-		// Check if file matches criteria
-		if s.shouldIncludeFile(path, d) {
+		if s.shouldIncludeFile(path, fs.FileInfoToDirEntry(info)) {
 			fmi := models.FileMatchInfo{
 				Path:      path,
-				Name:      d.Name(),
+				Name:      info.Name(),
 				Extension: filepath.Ext(path),
 				Size:      info.Size(),
 				ModTime:   info.ModTime(),
@@ -183,10 +169,9 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 
 			result.Files = append(result.Files, fmi)
 
-			// Check if we've reached the file limit
 			if maxFiles > 0 && len(result.Files) >= maxFiles {
 				result.LimitReached = true
-				return filepath.SkipAll // Stop walking
+				return filepath.SkipAll
 			}
 		} else {
 			trackSkipped(result, path)
@@ -196,6 +181,31 @@ func (s *Scanner) ScanWithFilter(ctx context.Context, rootPath string, maxFiles 
 	})
 
 	return result, nil
+}
+
+func (s *Scanner) walkDirEntry(path string, info os.FileInfo, fn func(path string, info os.FileInfo, err error) error) error {
+	if err := fn(path, info, nil); err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	entries, err := afero.ReadDir(s.fs, path)
+	if err != nil {
+		return fn(path, info, err)
+	}
+	for _, entry := range entries {
+		childPath := filepath.Join(path, entry.Name())
+		childInfo, lstatErr := s.lstatInfo(childPath)
+		if lstatErr != nil {
+			_ = fn(childPath, nil, lstatErr)
+			continue
+		}
+		if err := s.walkDirEntry(childPath, childInfo, fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ScanSingle scans a single file or directory (non-recursive)

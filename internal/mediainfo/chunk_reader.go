@@ -63,7 +63,8 @@ func (cr *ChunkReader) ReadChunks() (formType string, chunks []RIFFChunk, err er
 	return string(ft[:]), chunks, nil
 }
 
-// readChunk reads a single RIFF chunk from the current position.
+const maxRIFFChunkSize uint32 = 64 * 1024 * 1024
+
 func (cr *ChunkReader) readChunk() (*RIFFChunk, error) {
 	var header riffChunk
 	if err := binary.Read(cr.r, binary.LittleEndian, &header); err != nil {
@@ -72,27 +73,22 @@ func (cr *ChunkReader) readChunk() (*RIFFChunk, error) {
 
 	fourCC := string(header.FourCC[:])
 	dataSize := header.Size
+	if dataSize > maxRIFFChunkSize {
+		return nil, fmt.Errorf("RIFF chunk %s size %d exceeds maximum %d bytes", fourCC, dataSize, maxRIFFChunkSize)
+	}
 
-	data := make([]byte, dataSize)
+	data := []byte{}
 	if dataSize > 0 {
-		n, err := io.ReadFull(cr.r, data)
-		if err != nil && err != io.ErrUnexpectedEOF {
-			if err == io.EOF {
-				// Truncated chunk — return partial data rather than failing
-				return &RIFFChunk{
-					FourCC: fourCC,
-					Size:   uint32(n),
-					Data:   data[:n],
-				}, nil
-			}
+		var err error
+		data, err = io.ReadAll(io.LimitReader(cr.r, int64(dataSize)))
+		if err != nil {
 			return nil, fmt.Errorf("failed to read %s chunk data: %w", fourCC, err)
 		}
-		if err == io.ErrUnexpectedEOF {
-			// Truncated chunk — return partial data rather than failing
+		if uint32(len(data)) < dataSize {
 			return &RIFFChunk{
 				FourCC: fourCC,
-				Size:   uint32(n),
-				Data:   data[:n],
+				Size:   uint32(len(data)),
+				Data:   data,
 			}, nil
 		}
 	}

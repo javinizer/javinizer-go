@@ -72,7 +72,7 @@ func TestGoogleFreeJoinsAllWorkersAfterProviderFailure(t *testing.T) {
 		default:
 		}
 		for _, req := range requests {
-			require.NoError(t, req.Context().Err())
+			require.ErrorIs(t, req.Context().Err(), context.Canceled)
 		}
 		close(second)
 		synctest.Wait()

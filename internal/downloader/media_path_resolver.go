@@ -2,6 +2,8 @@ package downloader
 
 import (
 	"fmt"
+	"net/url"
+	"path"
 	"path/filepath"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -117,16 +119,37 @@ func (r *MediaPathResolver) ResolveTrailerPath(movie *models.Movie, downloadEnab
 		return ""
 	}
 
-	// Determine extension from URL, default to .mp4
-	ext := filepath.Ext(movie.TrailerURL)
-	if ext == "" {
-		ext = ".mp4"
-	}
+	ext := extractTrailerExt(movie.TrailerURL)
 
 	trailerCtx := ctx.Clone()
-	// templateExt=ext: if the template produces a filename without extension, append it
 	fileName := r.resolveMediaPath(r.cfg.TrailerFormat, trailerCtx, movie.ID, "trailer", ext, ext)
 	return joinPath(folderPath, fileName)
+}
+
+func extractTrailerExt(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ".mp4"
+	}
+	ext := path.Ext(parsed.Path)
+	if !isSafeASCIIExt(ext) {
+		return ".mp4"
+	}
+	return ext
+}
+
+func isSafeASCIIExt(ext string) bool {
+	if len(ext) < 2 || len(ext) > 10 || ext[0] != '.' {
+		return false
+	}
+	for i := 1; i < len(ext); i++ {
+		c := ext[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum {
+			return false
+		}
+	}
+	return true
 }
 
 // ResolveScreenshotNames computes screenshot filenames (without directory).

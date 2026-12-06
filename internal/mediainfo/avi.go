@@ -246,6 +246,7 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 		}
 
 		fourCC := string(chunk.FourCC[:])
+		chunkDataPos, _ := f.Seek(0, io.SeekCurrent)
 
 		switch fourCC {
 		case "avih":
@@ -261,10 +262,13 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 			if mainHeader.MicroSecPerFrame > 0 {
 				info.FrameRate = 1000000.0 / float64(mainHeader.MicroSecPerFrame)
 			}
+			if int64(chunk.Size) > int64(binary.Size(mainHeader)) {
+				if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
+					return fmt.Errorf("failed to seek to end of avih: %w", err)
+				}
+			}
 
 		case "LIST":
-			// Validate the LIST chunk size before subtracting the 4-byte list type;
-			// a malformed size < 4 would underflow chunk.Size-4 and desync parsing.
 			if chunk.Size < 4 {
 				return fmt.Errorf("invalid LIST chunk size %d", chunk.Size)
 			}
@@ -273,7 +277,7 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 				return fmt.Errorf("failed to read strl list type: %w", err)
 			}
 			if string(listType[:]) == "strl" {
-				streamInfo, err := parseStrlList(f, currentPos+4, chunk.Size-4)
+				streamInfo, err := parseStrlList(f, chunkDataPos+4, chunk.Size-4)
 				if err != nil {
 					return err
 				}
@@ -290,13 +294,12 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 					*audioStreamFound = true
 				}
 			}
-			if _, err := f.Seek(currentPos+int64(chunk.Size), io.SeekStart); err != nil {
+			if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
 				return fmt.Errorf("failed to seek to end of list: %w", err)
 			}
 
 		default:
-			currentPos, _ := f.Seek(0, io.SeekCurrent)
-			_, _ = f.Seek(currentPos+int64(chunk.Size), io.SeekStart)
+			_, _ = f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart)
 		}
 
 		// Word alignment
@@ -349,6 +352,11 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 				}
 			case "auds":
 				stream.isAudio = true
+			}
+			if int64(chunk.Size) > int64(binary.Size(streamHeader)) {
+				if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
+					return nil, fmt.Errorf("failed to seek to end of strh: %w", err)
+				}
 			}
 
 		case "strf":
@@ -407,13 +415,11 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 				stream.codec = mapAVIAudioCodec(waveFormat.FormatTag)
 			}
 
-			// Seek to end of chunk
 			if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
 				return nil, fmt.Errorf("failed to seek to end of strl chunk: %w", err)
 			}
 
 		default:
-			// Skip unknown chunks
 			_, _ = f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart)
 		}
 

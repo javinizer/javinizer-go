@@ -1669,9 +1669,9 @@ func TestTemplateEngine_EmptyModifiers(t *testing.T) {
 			want:     "Test Movie Title",
 		},
 		{
-			name:     "Index with invalid modifier - outputs format string",
+			name:     "Index with invalid modifier - returns unpadded value",
 			template: "fanart<INDEX:xyz>.jpg",
-			want:     "fanart5yzd.jpg",
+			want:     "fanart5.jpg",
 		},
 	}
 

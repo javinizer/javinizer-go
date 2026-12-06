@@ -153,8 +153,7 @@ func TestLLMHTTPCharacterization(t *testing.T) {
 					if tc.suffix != "" {
 						assert.Equal(t, name+" translation "+tc.suffix, te.Message)
 					}
-					// The compatible fallback loop intentionally discards a parse result.
-					if tc.failure == "parse" && name != "openai-compatible" {
+					if tc.failure == "parse" {
 						require.NotNil(t, result)
 						assert.Equal(t, content, result.RawLLM)
 					} else {
@@ -210,7 +209,7 @@ func TestLLMHTTPCompatibleFallbackCharacterization(t *testing.T) {
 			wantStatus: 503,
 		},
 		{
-			name:       "invalid translation returns no partial provider result",
+			name:       "invalid translation preserves raw llm output",
 			statuses:   []int{200},
 			strategies: []string{"chat_template_kwargs"},
 			badPayload: true,
@@ -247,7 +246,8 @@ func TestLLMHTTPCompatibleFallbackCharacterization(t *testing.T) {
 				var failure *translationError
 				require.ErrorAs(t, err, &failure)
 				require.Equal(t, TranslationErrorParse, failure.Kind)
-				require.Nil(t, result)
+				require.NotNil(t, result)
+				require.Equal(t, "A response without translation formatting.", result.RawLLM)
 			} else if tc.wantStatus == 0 {
 				require.NoError(t, err)
 				require.Equal(t, []string{"translated"}, result.Texts)

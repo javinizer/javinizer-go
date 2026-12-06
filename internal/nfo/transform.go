@@ -213,16 +213,19 @@ func (g *Generator) renderConfiguredText(ctx context.Context, tmplCtx *template.
 	if tmpl == "" || !strings.Contains(tmpl, "<") || tmplCtx == nil {
 		return tmpl, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if vErr := g.templateEngine.ValidateTags(tmpl); vErr != nil {
+		logging.Warnf("nfo: dropping %s %q: %v", label, tmpl, vErr)
+		return "", nil
+	}
 	rendered, err := g.templateEngine.ExecuteWithContext(ctx, tmpl, tmplCtx)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", err
 		}
 		logging.Warnf("nfo: dropping %s %q: template error: %v", label, tmpl, err)
-		return "", nil
-	}
-	if vErr := g.templateEngine.ValidateTags(tmpl); vErr != nil {
-		logging.Warnf("nfo: dropping %s %q: %v", label, tmpl, vErr)
 		return "", nil
 	}
 	return rendered, nil

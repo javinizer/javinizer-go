@@ -377,6 +377,8 @@ func replaceActressName(actress *models.Actress, translated string) {
 
 	if strings.TrimSpace(actress.JapaneseName) != "" || (strings.TrimSpace(actress.FirstName) == "" && strings.TrimSpace(actress.LastName) == "") {
 		actress.JapaneseName = translated
+		actress.FirstName = ""
+		actress.LastName = ""
 		return
 	}
 
