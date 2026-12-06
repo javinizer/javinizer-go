@@ -52,10 +52,9 @@ func TestResolveApplyConfig_PostApplyEmitsEvents(t *testing.T) {
 	emitter := &applyConfigEventEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -89,9 +88,8 @@ func TestResolveUpdateApplyConfig_PostApplyEmitsFailureEvent(t *testing.T) {
 	emitter := &applyConfigEventEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	update, err := resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{}, contracts.UpdateRequest{})
+	update, err := resolveUpdateApplyConfig(snapshot, &stubControlledJob{}, contracts.UpdateRequest{})
 	require.NoError(t, err)
 	require.NotNil(t, update.PostApplyFunc)
 	require.NotNil(t, update.ApplyGenerationRef)
@@ -134,10 +132,9 @@ func TestResolveApplyConfig_PostApplyEmitsDuplicateWarningAudit(t *testing.T) {
 	emitter := &applyConfigEventEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)

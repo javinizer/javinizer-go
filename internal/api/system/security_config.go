@@ -97,24 +97,22 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		rt.GetRuntime().ConfigUpdateMu.Lock()
-		defer rt.GetRuntime().ConfigUpdateMu.Unlock()
+		rt.GetRuntime().WithConfigUpdateLock(func() {
+			err := svc.UpdateFromDiskSnapshot(func(newCfg *config.Config) {
+				newCfg.API.Security.AllowedDirectories = req.AllowedDirectories
+				newCfg.API.Security.DeniedDirectories = req.DeniedDirectories
+				newCfg.API.Security.AllowUNC = req.AllowUNC
+				newCfg.API.Security.AllowedUNCServers = req.AllowedUNCServers
+			})
+			if err != nil {
+				status, msg := mapConfigErrorToHTTP(err)
+				c.JSON(status, configErrorResponse(status, msg))
+				return
+			}
 
-		oldCfg := deps.CoreDeps.GetConfig()
-		newCfg := oldCfg.Clone()
-		newCfg.API.Security.AllowedDirectories = req.AllowedDirectories
-		newCfg.API.Security.DeniedDirectories = req.DeniedDirectories
-		newCfg.API.Security.AllowUNC = req.AllowUNC
-		newCfg.API.Security.AllowedUNCServers = req.AllowedUNCServers
-
-		if err := svc.ValidateAndApply(oldCfg, newCfg, nil); err != nil {
-			status, msg := mapConfigErrorToHTTP(err)
-			c.JSON(status, configErrorResponse(status, msg))
-			return
-		}
-
-		c.JSON(http.StatusOK, securityResponse{
-			Security: deps.CoreDeps.GetConfig().API.Security,
+			c.JSON(http.StatusOK, securityResponse{
+				Security: deps.CoreDeps.GetConfig().API.Security,
+			})
 		})
 	}
 }

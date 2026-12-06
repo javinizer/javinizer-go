@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -16,15 +15,6 @@ import (
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
-
-var movieEmbeddedURLRe = regexp.MustCompile(`(?i)https?://[^\s/]+@`)
-var movieQueryURLRe = regexp.MustCompile(`(?i)(https?://[^\s?#]+)[?#][^\s]+`)
-
-func redactEmbeddedURLs(s string) string {
-	s = movieEmbeddedURLRe.ReplaceAllString(s, "https://redacted:redacted@")
-	s = movieQueryURLRe.ReplaceAllString(s, "$1")
-	return s
-}
 
 func redactURLCredentials(input string) string {
 	u, err := url.Parse(input)
@@ -142,7 +132,7 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 					Operation:    models.HistoryOpScrape,
 					OriginalPath: safeInput,
 					Status:       models.HistoryStatusFailed,
-					ErrorMessage: redactEmbeddedURLs(err.Error()),
+					ErrorMessage: scrape.RedactEmbeddedURLs(err.Error()),
 				})
 			}
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
@@ -152,7 +142,7 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 		if result.Status == scrape.StatusFailed {
 			errMsg := "Movie not found"
 			if result.Message != "" {
-				errMsg = redactEmbeddedURLs(result.Message)
+				errMsg = scrape.RedactEmbeddedURLs(result.Message)
 			}
 			if deps.HistoryRepo != nil {
 				auditCtx, auditCancel := context.WithTimeout(evidenceAuditContext(scrapeCtx, req.ShowOfflineEvidence), 5*time.Second)

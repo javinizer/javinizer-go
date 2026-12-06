@@ -49,24 +49,6 @@ type BatchJobFactoryInterface interface {
 	// jobStore is nil — callers passing NewInMemoryJobStore get store
 	// registration with the no-op persistence that store carries.
 	CreatePersistentStandaloneJob(files []string, opts BatchJobOptions) StandaloneJob
-
-	// NewScrapeConfig builds a ScrapePhaseConfig with the factory's defaults filled in.
-	// Callers only provide the narrow per-call parameters.
-	NewScrapeConfig(selectedScrapers []string, strict bool, force bool) ScrapePhaseConfig
-
-	// NewApplyConfig builds an ApplyPhaseConfig with the factory's defaults filled in.
-	// Per DEEP-6: WF override removed. API handlers must call SetWorkflow on the job
-	// before calling StartApply if the job's deps.WF is nil (reconstructed jobs).
-	NewApplyConfig(organizeOpts workflow.OrganizeOptions, mergeOpts workflow.MergeOptions, dest string) ApplyPhaseConfig
-
-	// NewRescrapeCmd builds a RescrapeCmd with the factory's defaults.
-	// Per DEEP-6: WF/PosterGen/BatchCfg overrides removed. API handlers must call
-	// SetWorkflow on the job before calling Rescrape if deps.WF is nil.
-	// mergeOpts carries the resolved NFO merge policy; callers
-	// that accept preset/scalar_strategy/array_strategy should resolve them via
-	// workflow.ResolveSeamStrings and pass the resulting MergeOptions here so
-	// CompleteRescrape honors the requested merge behavior.
-	NewRescrapeCmd(movieID string, filePath string, manualSearchInput string, selectedScrapers []string, force bool, mergeOpts workflow.MergeOptions) RescrapeCmd
 }
 
 // batchJobFactory is the concrete implementation of BatchJobFactoryInterface.
@@ -142,42 +124,6 @@ func (f *batchJobFactory) CreatePersistentStandaloneJob(files []string, opts Bat
 	}
 	job := store.CreateJobBatch(files, f.buildJobConfig(opts))
 	return newStandaloneJobFromBatchJob(job)
-}
-
-// NewScrapeConfig builds a ScrapePhaseConfig with the factory's defaults filled in.
-func (f *batchJobFactory) NewScrapeConfig(selectedScrapers []string, strict bool, force bool) ScrapePhaseConfig {
-	return ScrapePhaseConfig{
-		SelectedScrapers: selectedScrapers,
-		Strict:           strict,
-		Force:            force,
-	}
-}
-
-// NewApplyConfig builds an ApplyPhaseConfig with the factory's defaults filled in.
-// Per DEEP-6: WF override removed from config. API handlers set deps.WF via SetWorkflow.
-func (f *batchJobFactory) NewApplyConfig(organizeOpts workflow.OrganizeOptions, mergeOpts workflow.MergeOptions, dest string) ApplyPhaseConfig {
-	return ApplyPhaseConfig{
-		OrganizeOptions: organizeOpts,
-		MergeOptions:    mergeOpts,
-		Destination:     dest,
-	}
-}
-
-// NewRescrapeCmd builds a RescrapeCmd with the factory's defaults.
-// Per DEEP-6: WF/PosterGen/BatchCfg overrides removed from RescrapeCmd.
-// API handlers set deps.WF via SetWorkflow before calling Rescrape.
-// mergeOpts carries the resolved NFO merge policy; callers that don't supply
-// merge options should pass a zero workflow.MergeOptions (CompleteRescrape only
-// merges when MergeEnabled is set, which the caller controls after building).
-func (f *batchJobFactory) NewRescrapeCmd(movieID string, filePath string, manualSearchInput string, selectedScrapers []string, force bool, mergeOpts workflow.MergeOptions) RescrapeCmd {
-	return RescrapeCmd{
-		MovieID:           movieID,
-		FilePath:          filePath,
-		ManualSearchInput: manualSearchInput,
-		SelectedScrapers:  selectedScrapers,
-		Force:             force,
-		Merge:             mergeOpts,
-	}
 }
 
 // buildJobConfig constructs a *JobConfig from BatchJobOptions and the factory's

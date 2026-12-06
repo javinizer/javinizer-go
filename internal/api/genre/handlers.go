@@ -1,6 +1,7 @@
 package genre
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -207,6 +208,73 @@ func createGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Han
 	}
 }
 
+type replacementDeleteOps struct {
+	label            string
+	findByID         func(context.Context, uint) (string, error)
+	deleteByID       func(context.Context, uint) error
+	findByOriginal   func(context.Context, string) (string, error)
+	deleteByOriginal func(context.Context, string) error
+}
+
+func deleteReplacementByIDOrOriginal(ops replacementDeleteOps, invalidate invalidateCaches) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		idStr := c.Query("id")
+		original := strings.TrimSpace(c.Query(originalKey))
+
+		if idStr != "" {
+			id, err := strconv.ParseUint(idStr, 10, 64)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id must be a number"})
+				return
+			}
+
+			orig, err := ops.findByID(c.Request.Context(), uint(id))
+			if err != nil {
+				if database.IsNotFound(err) {
+					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: ops.label + " not found"})
+					return
+				}
+				core.RespondInternalError(c, err)
+				return
+			}
+
+			if err := ops.deleteByID(c.Request.Context(), uint(id)); err != nil {
+				core.RespondInternalError(c, err)
+				return
+			}
+
+			invalidate()
+
+			c.JSON(http.StatusOK, gin.H{messageResponseKey: ops.label + " deleted", originalKey: orig})
+			return
+		}
+
+		if original != "" {
+			orig, err := ops.findByOriginal(c.Request.Context(), original)
+			if err != nil {
+				if database.IsNotFound(err) {
+					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: ops.label + " not found"})
+					return
+				}
+				core.RespondInternalError(c, err)
+				return
+			}
+
+			if err := ops.deleteByOriginal(c.Request.Context(), original); err != nil {
+				core.RespondInternalError(c, err)
+				return
+			}
+
+			invalidate()
+
+			c.JSON(http.StatusOK, gin.H{messageResponseKey: ops.label + " deleted", originalKey: orig})
+			return
+		}
+
+		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id or original query parameter is required"})
+	}
+}
+
 // deleteGenreReplacement godoc
 // @Summary Delete genre replacement
 // @Description Delete a genre replacement rule by original genre name
@@ -220,62 +288,29 @@ func createGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Han
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/replacements [delete]
 func deleteGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.Query("id")
-		original := strings.TrimSpace(c.Query(originalKey))
-
-		if idStr != "" {
-			id, err := strconv.ParseUint(idStr, 10, 64)
+	return deleteReplacementByIDOrOriginal(replacementDeleteOps{
+		label: "genre replacement",
+		findByID: func(ctx context.Context, id uint) (string, error) {
+			r, err := deps.GenreReplacementRepo.FindByID(ctx, id)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id must be a number"})
-				return
+				return "", err
 			}
-
-			replacement, err := deps.GenreReplacementRepo.FindByID(c.Request.Context(), uint(id))
+			return r.Original, nil
+		},
+		deleteByID: func(ctx context.Context, id uint) error {
+			return deps.GenreReplacementRepo.DeleteByID(ctx, id)
+		},
+		findByOriginal: func(ctx context.Context, orig string) (string, error) {
+			r, err := deps.GenreReplacementRepo.FindByOriginal(ctx, orig)
 			if err != nil {
-				if database.IsNotFound(err) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "genre replacement not found"})
-					return
-				}
-				core.RespondInternalError(c, err)
-				return
+				return "", err
 			}
-
-			if err := deps.GenreReplacementRepo.DeleteByID(c.Request.Context(), uint(id)); err != nil {
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			invalidate()
-
-			c.JSON(http.StatusOK, gin.H{messageResponseKey: "genre replacement deleted", originalKey: replacement.Original})
-			return
-		}
-
-		if original != "" {
-			existing, err := deps.GenreReplacementRepo.FindByOriginal(c.Request.Context(), original)
-			if err != nil {
-				if database.IsNotFound(err) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "genre replacement not found"})
-					return
-				}
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			if err := deps.GenreReplacementRepo.Delete(c.Request.Context(), original); err != nil {
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			invalidate()
-
-			c.JSON(http.StatusOK, gin.H{messageResponseKey: "genre replacement deleted", originalKey: existing.Original})
-			return
-		}
-
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id or original query parameter is required"})
-	}
+			return r.Original, nil
+		},
+		deleteByOriginal: func(ctx context.Context, orig string) error {
+			return deps.GenreReplacementRepo.Delete(ctx, orig)
+		},
+	}, invalidate)
 }
 
 type genreReplacementImportRequest struct {

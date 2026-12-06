@@ -189,12 +189,11 @@ func videoCollisionReview(rt *core.APIRuntime) gin.HandlerFunc {
 			core.RespondInternalError(c, snapErr)
 			return
 		}
-		factory := snap.BatchJobFactory()
-		if factory == nil {
+		if snap.BatchJobFactory() == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
 			return
 		}
-		cfg, err := resolveOrganizeApplyConfig(snap, factory, job, req)
+		cfg, err := resolveOrganizeApplyConfig(snap, job, req)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 			return

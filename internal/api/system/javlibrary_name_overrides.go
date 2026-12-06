@@ -129,15 +129,15 @@ func (h *javLibraryNameOverrides) get(c *gin.Context) {
 	if !validNameOverrideSourceID(c) {
 		return
 	}
-	h.updates.rt.GetRuntime().ConfigUpdateMu.Lock()
-	defer h.updates.rt.GetRuntime().ConfigUpdateMu.Unlock()
-	cfg, err := h.diskConfig(c.Param("sourceID"), false)
-	if err != nil {
-		nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, JavLibraryNameOverrideResponse{Rule: savedNameOverride(cfg, c.Param("sourceID"))})
+	h.updates.rt.GetRuntime().WithConfigUpdateLock(func() {
+		cfg, err := h.diskConfig(c.Param("sourceID"), false)
+		if err != nil {
+			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, JavLibraryNameOverrideResponse{Rule: savedNameOverride(cfg, c.Param("sourceID"))})
+	})
 }
 
 func decodeNameOverrideRequest(c *gin.Context) (*JavLibraryNameOverrideRequest, bool) {
@@ -254,38 +254,36 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 	rule.FirstName = normalize(rule.FirstName)
 	rule.LastName = normalize(rule.LastName)
 
-	h.updates.rt.GetRuntime().ConfigUpdateMu.Lock()
-	defer h.updates.rt.GetRuntime().ConfigUpdateMu.Unlock()
-	cfg, err := h.diskConfig(c.Param("sourceID"), true)
-	if err != nil {
-		nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
-		return
-	}
-	current := savedNameOverride(cfg, c.Param("sourceID"))
-	if !sameNameOverride(current, req.ExpectedRule) {
-		nameOverrideError(c, http.StatusConflict, "NAME_OVERRIDE_CONFLICT", "This saved correction changed. Reload it before saving again")
-		return
-	}
-	if cfg.Scrapers.Overrides == nil {
-		cfg.Scrapers.Overrides = make(map[string]*models.ScraperSettings)
-	}
-	settings := cfg.Scrapers.Overrides["javlibrary"]
-	if settings == nil {
-		settings = &models.ScraperSettings{}
-		// This narrow request has no enabled field. Preserve inherited module
-		// defaults rather than turning an absent block into explicit false.
-		settings.SetEnabledPresence(false)
-		cfg.Scrapers.Overrides["javlibrary"] = settings
-	}
-	if settings.ActressNameOverrides == nil {
-		settings.ActressNameOverrides = make(scraperconfig.ActressNameOverrides)
-	}
-	settings.ActressNameOverrides[c.Param("sourceID")] = rule
-	if err := h.updates.ValidateAndApply(h.updates.deps.CoreDeps.GetConfig(), cfg, nil); err != nil {
-		h.writeSaveError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, JavLibraryNameOverrideResponse{Rule: &rule})
+	h.updates.rt.GetRuntime().WithConfigUpdateLock(func() {
+		cfg, err := h.diskConfig(c.Param("sourceID"), true)
+		if err != nil {
+			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
+			return
+		}
+		current := savedNameOverride(cfg, c.Param("sourceID"))
+		if !sameNameOverride(current, req.ExpectedRule) {
+			nameOverrideError(c, http.StatusConflict, "NAME_OVERRIDE_CONFLICT", "This saved correction changed. Reload it before saving again")
+			return
+		}
+		if cfg.Scrapers.Overrides == nil {
+			cfg.Scrapers.Overrides = make(map[string]*models.ScraperSettings)
+		}
+		settings := cfg.Scrapers.Overrides["javlibrary"]
+		if settings == nil {
+			settings = &models.ScraperSettings{}
+			settings.SetEnabledPresence(false)
+			cfg.Scrapers.Overrides["javlibrary"] = settings
+		}
+		if settings.ActressNameOverrides == nil {
+			settings.ActressNameOverrides = make(scraperconfig.ActressNameOverrides)
+		}
+		settings.ActressNameOverrides[c.Param("sourceID")] = rule
+		if err := h.updates.ValidateAndApply(h.updates.deps.CoreDeps.GetConfig(), cfg, nil); err != nil {
+			h.writeSaveError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, JavLibraryNameOverrideResponse{Rule: &rule})
+	})
 }
 
 // Never expose general config errors here: they can contain unrelated settings,

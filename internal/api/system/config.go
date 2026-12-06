@@ -60,27 +60,24 @@ func updateConfig(rt *core.APIRuntime) gin.HandlerFunc {
 	svc := NewConfigUpdateService(rt, deps.ConfigFile)
 
 	return func(c *gin.Context) {
-		// Serialize updates to prevent concurrent read-modify-write races
-		rt.GetRuntime().ConfigUpdateMu.Lock()
-		defer rt.GetRuntime().ConfigUpdateMu.Unlock()
+		rt.GetRuntime().WithConfigUpdateLock(func() {
+			var req UpdateConfigRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid configuration format", Code: configInvalidCode})
+				return
+			}
 
-		// Parse incoming config
-		var req UpdateConfigRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid configuration format", Code: configInvalidCode})
-			return
-		}
+			oldCfg := deps.CoreDeps.GetConfig()
+			err := svc.ValidateAndApply(oldCfg, &req.Config, req.ProxyVerificationTokens)
+			if err != nil {
+				status, msg := mapConfigErrorToHTTP(err)
+				c.JSON(status, configErrorResponse(status, msg))
+				return
+			}
 
-		oldCfg := deps.CoreDeps.GetConfig()
-		err := svc.ValidateAndApply(oldCfg, &req.Config, req.ProxyVerificationTokens)
-		if err != nil {
-			status, msg := mapConfigErrorToHTTP(err)
-			c.JSON(status, configErrorResponse(status, msg))
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"message": "Configuration saved and reloaded successfully",
+			c.JSON(http.StatusOK, gin.H{
+				"message": "Configuration saved and reloaded successfully",
+			})
 		})
 	}
 }

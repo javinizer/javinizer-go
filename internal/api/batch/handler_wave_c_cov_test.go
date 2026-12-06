@@ -58,7 +58,6 @@ func TestRescrapeSinglePersistFailureIsWarned(t *testing.T) {
 	orch := NewRescrapeOrchestrator(RescrapeDeps{
 		JobStore:  &excludeEdgeStore{job: mockJob},
 		WfFactory: staticWfFactory{},
-		Factory:   minimalFactory{},
 		Persist:   failingPersist{err: errors.New("disk read-only")},
 	})
 	out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
@@ -85,7 +84,6 @@ func TestRescrapeSingleFinalizesOnlyAfterPersist(t *testing.T) {
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
-			Factory:   minimalFactory{},
 			Persist:   &excludeEdgeStore{},
 		})
 		out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
@@ -102,7 +100,6 @@ func TestRescrapeSingleFinalizesOnlyAfterPersist(t *testing.T) {
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
-			Factory:   minimalFactory{},
 			Persist:   failingPersist{err: errors.New("disk read-only")},
 		})
 		out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
@@ -123,7 +120,7 @@ func TestProcessBulkRescrapeMovie_CarriesHandle(t *testing.T) {
 		Movie:          &models.Movie{ID: "MV-H1"},
 		PosterRecovery: worker.NewRescapeRecoveryHandle(func() { handleFired = true }),
 	}, nil)
-	out, rec := processBulkRescrapeMovie(context.Background(), "MV-H1", mockJob, &contracts.BatchRescrapeRequest{}, minimalFactory{})
+	out, rec := processBulkRescrapeMovie(context.Background(), "MV-H1", mockJob, &contracts.BatchRescrapeRequest{})
 	require.Equal(t, models.RescrapeStatusSuccess, out.Status)
 	require.NotNil(t, rec, "handle must ride out of the per-movie conversion")
 	assert.False(t, handleFired)
@@ -142,7 +139,6 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
-			Factory:   minimalFactory{},
 			Persist:   &excludeEdgeStore{},
 		})
 		out, err := orch.BulkRescrape(context.Background(), "job-9", []string{"MV-1", "MV-2"}, &contracts.BatchRescrapeRequest{})
@@ -162,7 +158,6 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
-			Factory:   minimalFactory{},
 			Persist:   failingPersist{err: errors.New("disk read-only")},
 		})
 		out, err := orch.BulkRescrape(context.Background(), "job-9", []string{"MV-1"}, &contracts.BatchRescrapeRequest{})
@@ -179,7 +174,6 @@ func TestRescrapeBulkPersistFailureIsWarned(t *testing.T) {
 	orch := NewRescrapeOrchestrator(RescrapeDeps{
 		JobStore:  &excludeEdgeStore{job: mockJob},
 		WfFactory: staticWfFactory{},
-		Factory:   minimalFactory{},
 		Persist:   failingPersist{err: errors.New("disk read-only")},
 	})
 	// Empty movie list: pool runs zero items; the persist still runs and warns.

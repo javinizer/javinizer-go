@@ -54,14 +54,6 @@ func (f *fakeBatchJobFactory) CreateStandaloneJob([]string, worker.BatchJobOptio
 	return f.job
 }
 
-func (f *fakeBatchJobFactory) NewScrapeConfig(selectedScrapers []string, strict bool, force bool) worker.ScrapePhaseConfig {
-	return worker.ScrapePhaseConfig{SelectedScrapers: selectedScrapers, Strict: strict, Force: force}
-}
-
-func (f *fakeBatchJobFactory) NewApplyConfig(org workflow.OrganizeOptions, merge workflow.MergeOptions, dest string) worker.ApplyPhaseConfig {
-	return worker.ApplyPhaseConfig{OrganizeOptions: org, MergeOptions: merge, Destination: dest}
-}
-
 type fakeWorkflowScanner struct {
 	workflow.WorkflowInterface
 	res *workflow.ScanAndMatchResult

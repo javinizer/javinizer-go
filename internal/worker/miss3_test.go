@@ -7,7 +7,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -140,44 +139,6 @@ func TestBatchJobFactory_CreateStandaloneJob(t *testing.T) {
 	sj := factory.CreateStandaloneJob([]string{"file1.mp4"}, BatchJobOptions{})
 	require.NotNil(t, sj)
 	assert.NotEmpty(t, sj.GetID())
-}
-
-func TestBatchJobFactory_NewScrapeConfig(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	cfg := factory.NewScrapeConfig([]string{"r18dev", "dmm"}, true, false)
-	assert.Equal(t, []string{"r18dev", "dmm"}, cfg.SelectedScrapers)
-	assert.True(t, cfg.Strict)
-	assert.False(t, cfg.Force)
-}
-
-func TestBatchJobFactory_NewApplyConfig(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	cfg := factory.NewApplyConfig(
-		workflow.OrganizeOptions{MoveFiles: true},
-		workflow.MergeOptions{},
-		"/output",
-	)
-	assert.Equal(t, "/output", cfg.Destination)
-	assert.True(t, cfg.OrganizeOptions.MoveFiles)
-}
-
-func TestBatchJobFactory_NewRescrapeCmd(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	mergeOpts := workflow.MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: true}
-	cmd := factory.NewRescrapeCmd("ABC-001", "/path/file.mp4", "search input", []string{"r18dev"}, true, mergeOpts)
-	assert.Equal(t, "ABC-001", cmd.MovieID)
-	assert.Equal(t, "/path/file.mp4", cmd.FilePath)
-	assert.Equal(t, "search input", cmd.ManualSearchInput)
-	assert.Equal(t, []string{"r18dev"}, cmd.SelectedScrapers)
-	assert.True(t, cmd.Force)
-	assert.Equal(t, mergeOpts.ScalarStrategy, cmd.Merge.ScalarStrategy)
-	assert.True(t, cmd.Merge.ArrayStrategy)
-	// MergeEnabled is the caller's responsibility (set after building); the
-	// factory does not infer it from a zero/non-zero MergeOptions.
-	assert.False(t, cmd.MergeEnabled)
 }
 
 func TestBatchJobFactory_BuildJobConfig_DefaultWF(t *testing.T) {

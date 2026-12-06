@@ -358,19 +358,19 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		return fmt.Errorf("invalid seam parameters: %w", resolveErr)
 	}
 
-	applyOpts := factory.NewApplyConfig(
-		workflow.OrganizeOptions{
+	applyOpts := worker.ApplyPhaseConfig{
+		OrganizeOptions: workflow.OrganizeOptions{
 			MoveFiles:   opts.MoveFiles,
 			LinkMode:    resolved.LinkMode,
 			ForceUpdate: opts.ForceUpdate,
 		},
-		workflow.MergeOptions{
+		MergeOptions: workflow.MergeOptions{
 			ForceOverwrite: !opts.UpdateMode,
 			ScalarStrategy: resolved.ScalarStrategy,
 			ArrayStrategy:  resolved.ArrayStrategy,
 		},
-		opts.DestPath,
-	)
+		Destination: opts.DestPath,
+	}
 	applyOpts.GenerateNFO = opts.NFOEnabled
 	applyOpts.Download = opts.DownloadEnabled
 
@@ -380,7 +380,10 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 	}
 
 	job.SetRunOptions(
-		factory.NewScrapeConfig(scrapersCopy, false, opts.ForceRefresh),
+		worker.ScrapePhaseConfig{
+			SelectedScrapers: scrapersCopy,
+			Force:            opts.ForceRefresh,
+		},
 		applyOpts,
 	)
 

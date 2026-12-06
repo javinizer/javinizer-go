@@ -53,24 +53,8 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Admit before the legacy lookup so a known-deleted job returns 410,
-		// not 404. The lease excludes deletion and phase starts, but a pending
-		// job can still be cancelled before the later status check.
-		ctrlJob, lease, aErr := rt.Deps().GetJobStore().AcquireRescrapeAccess(c.Param("id"))
-		if aErr != nil {
-			switch {
-			case errors.Is(aErr, worker.ErrJobGone):
-				writeRescrapeUnavailable(c, "", true)
-			case errors.Is(aErr, worker.ErrJobNotFound):
-				writeErrorResponse(c, http.StatusNotFound, true, jobNotFoundMessage)
-			default:
-				status := models.JobStatusPending
-				var busy *worker.EditPhaseBusyError
-				if errors.As(aErr, &busy) {
-					status = busy.Status
-				}
-				writeRescrapeUnavailable(c, status, false)
-			}
+		ctrlJob, lease, ok := acquireRescrapeJob(c, rt.Deps().GetJobStore(), c.Param("id"), true)
+		if !ok {
 			return
 		}
 		defer lease()
@@ -124,18 +108,15 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Delegate to orchestrator for resolve→construct→execute pipeline.
-		factory := snap.BatchJobFactory()
-		if factory == nil {
+		if snap.BatchJobFactory() == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
 			return
 		}
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  rt.Deps().GetJobStore(),
 			WfFactory: &apiWorkflowFactory{snap: snap},
-			Factory:   factory,
 			Persist:   rt.Deps().GetJobStore(),
-			Broadcast: nil, // no progress broadcast for single rescrape
+			Broadcast: nil,
 			ServerCtx: rt.ServerCtx(),
 		})
 
@@ -194,6 +175,27 @@ func writeRescrapeOpError(c *gin.Context, err error) {
 
 // writeRescrapeUnavailable keeps admission and the later status check on the
 // same response contract for deleted and conflicting jobs.
+func acquireRescrapeJob(c *gin.Context, jobStore worker.JobStoreInterface, jobID string, notFoundSkipped bool) (worker.ControlledJob, func(), bool) {
+	ctrlJob, lease, err := jobStore.AcquireRescrapeAccess(jobID)
+	if err == nil {
+		return ctrlJob, lease, true
+	}
+	switch {
+	case errors.Is(err, worker.ErrJobGone):
+		writeRescrapeUnavailable(c, "", true)
+	case errors.Is(err, worker.ErrJobNotFound):
+		writeErrorResponse(c, http.StatusNotFound, notFoundSkipped, jobNotFoundMessage)
+	default:
+		status := models.JobStatusPending
+		var busy *worker.EditPhaseBusyError
+		if errors.As(err, &busy) {
+			status = busy.Status
+		}
+		writeRescrapeUnavailable(c, status, false)
+	}
+	return nil, nil, false
+}
+
 func writeRescrapeUnavailable(c *gin.Context, status models.JobStatus, deleted bool) {
 	if deleted {
 		writeErrorResponse(c, http.StatusGone, true, "Job has been deleted")

@@ -452,3 +452,36 @@ func TestUpdateSecurityConfig_SymlinkToRootRejected(t *testing.T) {
 	saved := deps.CoreDeps.GetConfig()
 	assert.Equal(t, []string{"/keep"}, saved.API.Security.AllowedDirectories)
 }
+
+func TestUpdateSecurityConfig_PreservesPreEnvDiskSnapshotAndHandlesLoadError(t *testing.T) {
+	allowedDir := t.TempDir()
+	diskCfg := config.DefaultConfig(nil, nil)
+	diskCfg.Logging.Level = "info"
+	tempConfigFile := t.TempDir() + "/config.yaml"
+	require.NoError(t, config.Save(diskCfg, tempConfigFile))
+
+	runtimeCfg := diskCfg.Clone()
+	runtimeCfg.Logging.Level = "debug"
+
+	coreDeps := createTestDeps(t, runtimeCfg, tempConfigFile)
+	rt := testkit.GetTestRuntime(systemDepsFromCore(coreDeps))
+	rt.SetInitialConfigs(runtimeCfg, diskCfg)
+
+	router := gin.New()
+	router.PUT("/config/security", updateSecurityConfig(rt))
+
+	body, err := json.Marshal(SecurityUpdateRequest{
+		AllowedDirectories: []string{allowedDir},
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	reloaded, err := config.Load(tempConfigFile)
+	require.NoError(t, err)
+	assert.Equal(t, "info", reloaded.Logging.Level)
+	assert.Equal(t, []string{allowedDir}, reloaded.API.Security.AllowedDirectories)
+}

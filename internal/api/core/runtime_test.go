@@ -164,3 +164,24 @@ func TestRuntimeState_ConcurrentAccess(t *testing.T) {
 		<-done
 	}
 }
+
+func TestRuntimeState_WithConfigUpdateLock(t *testing.T) {
+	rt := NewRuntimeState()
+	counter := 0
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			for range 50 {
+				rt.WithConfigUpdateLock(func() {
+					counter++
+				})
+			}
+			done <- struct{}{}
+		}()
+	}
+	<-done
+	<-done
+	if counter != 100 {
+		t.Fatalf("expected 100, got %d", counter)
+	}
+}

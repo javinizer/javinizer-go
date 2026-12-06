@@ -22,7 +22,6 @@ import (
 // parse request → call builder → launch. Builder is testable without gin.
 func resolveOrganizeApplyConfig(
 	snap *core.RuntimeSnapshot,
-	factory worker.BatchJobFactoryInterface,
 	job worker.BatchJobInterface,
 	req contracts.OrganizeRequest,
 ) (worker.ApplyPhaseConfig, error) {
@@ -113,8 +112,8 @@ func resolveOrganizeApplyConfig(
 		}
 	}
 	logging.Infof("Organize job %s: copy_only=%v operation_mode=%q link_mode=%q destination=%q", job.GetID(), req.CopyOnly, operationInput, req.LinkMode, destination)
-	applyOpts := factory.NewApplyConfig(
-		workflow.OrganizeOptions{
+	applyOpts := worker.ApplyPhaseConfig{
+		OrganizeOptions: workflow.OrganizeOptions{
 			VideoCollisionPolicy:    videoPolicy,
 			VideoCollisionDecisions: decisions,
 			VideoCollisionScope:     job.GetID(),
@@ -124,9 +123,9 @@ func resolveOrganizeApplyConfig(
 			ForceRenameFile:         forceRenameFile,
 			Skip:                    !effectiveMode.RequiresOrganize(),
 		},
-		workflow.MergeOptions{ForceOverwrite: true},
-		destination,
-	)
+		MergeOptions: workflow.MergeOptions{ForceOverwrite: true},
+		Destination:  destination,
+	}
 	applyOpts.OrganizeOptions.VideoCollisionSelectedSources = map[string]bool{}
 	if jobStatus != nil {
 		for source := range jobStatus.Results {
@@ -172,7 +171,6 @@ func resolveOrganizeApplyConfig(
 // parse request → call builder → launch. Builder is testable without gin.
 func resolveUpdateApplyConfig(
 	snap *core.RuntimeSnapshot,
-	factory worker.BatchJobFactoryInterface,
 	job worker.BatchJobInterface,
 	req contracts.UpdateRequest,
 ) (worker.ApplyPhaseConfig, error) {
@@ -195,7 +193,10 @@ func resolveUpdateApplyConfig(
 		mergeOpts := legacyMergeOptions(effective.Plan)
 		mergeOpts.ForceOverwrite = effective.MergeOverride == applyplan.MergeOverrideForceOverwrite
 		mergeOpts.PreserveNFO = effective.MergeOverride == applyplan.MergeOverridePreserveNFO
-		applyOpts = factory.NewApplyConfig(workflow.OrganizeOptions{Skip: true}, mergeOpts, "")
+		applyOpts = worker.ApplyPhaseConfig{
+			OrganizeOptions: workflow.OrganizeOptions{Skip: true},
+			MergeOptions:    mergeOpts,
+		}
 		applyOpts.GenerateNFO = !projection.SkipNFO
 		applyOpts.ForceNFO = !projection.SkipNFO
 		applyOpts.Download = !projection.SkipDownload
@@ -249,15 +250,15 @@ func resolveUpdateApplyConfig(
 		if seamErr != nil {
 			return worker.ApplyPhaseConfig{}, seamErr
 		}
-		applyOpts = factory.NewApplyConfig(
-			workflow.OrganizeOptions{Skip: true},
-			workflow.MergeOptions{
+		applyOpts = worker.ApplyPhaseConfig{
+			OrganizeOptions: workflow.OrganizeOptions{Skip: true},
+			MergeOptions: workflow.MergeOptions{
 				ForceOverwrite: forceOverwrite,
 				PreserveNFO:    preserveNFO,
 				ScalarStrategy: resolvedUpdate.ScalarStrategy,
 				ArrayStrategy:  resolvedUpdate.ArrayStrategy,
-			}, "",
-		)
+			},
+		}
 		applyOpts.GenerateNFO = !skipNFO
 		applyOpts.Download = !skipDownload
 		applyOpts.OverwriteExistingMedia = overwriteExistingMedia

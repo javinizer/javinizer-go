@@ -63,8 +63,7 @@ func TestApplyPlan_RenameInPlace_HonorsRenameFileFalse_FolderOnlyRename(t *testi
 	plan := applyplan.Default(applyplan.VideoOperationRenameInPlace, "")
 	rt := testkit.GetTestRuntime(deps)
 	jobWithPlan := &stubControlledJob{status: statusWithPlan(t, plan)}
-	factory := rt.Snapshot().BatchJobFactory()
-	applyCfg, err := resolveOrganizeApplyConfig(rt.Snapshot(), factory, jobWithPlan, contracts.OrganizeRequest{})
+	applyCfg, err := resolveOrganizeApplyConfig(rt.Snapshot(), jobWithPlan, contracts.OrganizeRequest{})
 	require.NoError(t, err)
 	require.False(t, applyCfg.OrganizeOptions.ForceRenameFile, "rename-in-place must not force file rename (#226)")
 	require.Equal(t, operationmode.OperationModeInPlace, applyCfg.OperationModeOverride)
@@ -114,7 +113,7 @@ func TestApplyPlan_RenameInPlace_HonorsRenameFileFalse_FolderOnlyRename(t *testi
 	// carries broadcasters bound to the stub job identity, so re-resolving keeps
 	// attribution honest rather than reusing cross-job plumbing.
 	job2WithPlan := &stubControlledJob{status: statusWithPlan(t, plan)}
-	applyCfg2, err := resolveOrganizeApplyConfig(rt.Snapshot(), factory, job2WithPlan, contracts.OrganizeRequest{})
+	applyCfg2, err := resolveOrganizeApplyConfig(rt.Snapshot(), job2WithPlan, contracts.OrganizeRequest{})
 	require.NoError(t, err)
 	require.False(t, applyCfg2.OrganizeOptions.ForceRenameFile)
 	wf2, err := wfFactory2.NewWorkflow(job2.ID.String())

@@ -27,7 +27,6 @@ import (
 )
 
 func TestPR378CollisionOverrideResolution(t *testing.T) {
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	snap := core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{})
 	dir := t.TempDir()
 	decision := videocollision.Decision{Source: filepath.Join(dir, "source.mp4"), Destination: filepath.Join(dir, "target.mp4"), Policy: videocollision.Skip}
@@ -50,7 +49,7 @@ func TestPR378CollisionOverrideResolution(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.req.OperationMode = string(operationmode.OperationModeInPlace)
-			cfg, err := resolveOrganizeApplyConfig(snap, factory, &stubControlledJob{}, tc.req)
+			cfg, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{}, tc.req)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				require.Nil(t, cfg.OnPhaseComplete)
@@ -139,7 +138,7 @@ func TestPR378CollisionReviewSelection(t *testing.T) {
 	deps, job, _, req, item := issue277GenerationFixture(t)
 	rt := testkit.GetTestRuntime(deps)
 	snap := rt.Snapshot()
-	cfg, err := resolveOrganizeApplyConfig(snap, snap.BatchJobFactory(), mustPR378Job(t, deps, job.GetID()), req)
+	cfg, err := resolveOrganizeApplyConfig(snap, mustPR378Job(t, deps, job.GetID()), req)
 	require.NoError(t, err)
 	status := job.GetStatus()
 	original := status.Results[item.Source]
@@ -239,7 +238,7 @@ func TestPR378CollisionReviewMissingSourceRetry(t *testing.T) {
 	require.NoError(t, os.Remove(item.Source))
 	snap := testkit.GetTestRuntime(deps).Snapshot()
 	controller := mustPR378Job(t, deps, job.GetID())
-	cfg, err := resolveOrganizeApplyConfig(snap, snap.BatchJobFactory(), controller, req)
+	cfg, err := resolveOrganizeApplyConfig(snap, controller, req)
 	require.NoError(t, err)
 	report, err := reviewVideoCollisions(t.Context(), snap, controller, cfg)
 	require.NoError(t, err)
@@ -273,11 +272,10 @@ func TestPR378SkippedCallbackGenerationOwnership(t *testing.T) {
 		}
 	})
 	job := &stubControlledJob{status: &worker.BatchJobStatus{ApplyGeneration: 99, TotalFiles: 3, Completed: 2, Failed: 1}}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	snap := core.NewSnapshotForTesting(rt, core.APIConfig{})
 	configs := make([]worker.ApplyPhaseConfig, 2)
 	for i := range configs {
-		configs[i], err = resolveOrganizeApplyConfig(snap, factory, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
+		configs[i], err = resolveOrganizeApplyConfig(snap, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
 		require.NoError(t, err)
 		atomic.StoreUint64(configs[i].ApplyGenerationRef, uint64(i+7))
 	}
