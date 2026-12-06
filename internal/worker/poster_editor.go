@@ -871,6 +871,9 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				if inFlight2 {
 					return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey target %s has an in-flight rescrape — retry after it completes", newID)}
 				}
+				if err := env.fs.MkdirAll(dir, 0o755); err != nil {
+					return fmt.Errorf("poster rekey witness dir %s: %w", dir, err)
+				}
 				wBytes, _ := json.Marshal(rekeyWitness{OldID: canonicalOldPosterID, NewID: newID, PrevRevision: prevRevision, ResultID: ownerResultID})
 				tmpPath := witnessPath + ".tmp"
 				if err := afero.WriteFile(env.fs, tmpPath, wBytes, 0o644); err != nil {
@@ -959,6 +962,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 			}
 			evictWitnessPath, err = writeEvictWitness(env.fs, dir, evictID, effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL), filePaths[0])
 			if err != nil {
+				rollbackRelocatedPosterPair(env, relocatedPosterPair, rekeyWitnessPath)
 				return fmt.Errorf("stale poster eviction witness %s: %w", evictWitnessPath, err)
 			}
 		}
@@ -981,33 +985,9 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 			sweepEvictionWitness(env.fs, evictWitnessPath)
 		}
 	}
-	if err != nil && len(relocatedPosterPair) > 0 {
-		// Commit failed → state stays on the old identity; return the pair.
-		// The witness survives an INCOMPLETE rollback (codex r40 P2) so the
-		// startup reconciler can arbitrate the leftover new-ID files.
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
-			rollbackComplete := true
-			for _, mv := range relocatedPosterPair {
-				if rbErr := env.fs.Rename(mv.dst, mv.src); rbErr != nil {
-					rollbackComplete = false
-					logging.Warnf("poster rekey rollback %s→%s failed: %v", mv.dst, mv.src, rbErr)
-				}
-			}
-			if rollbackComplete && rekeyWitnessPath != "" {
-				if rmErr := RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
-					logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
-				}
-			}
-		}
+	if err != nil && (len(relocatedPosterPair) > 0 || rekeyWitnessPath != "") {
+		rollbackRelocatedPosterPair(m.pe.currentEnv(), relocatedPosterPair, rekeyWitnessPath)
 		return err
-	}
-
-	if err != nil && rekeyWitnessPath != "" {
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
-			if rmErr := RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
-				logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
-			}
-		}
 	}
 	if err == nil && rekeyWitnessPath != "" {
 		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
@@ -1024,6 +1004,24 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 		m.evictStalePosterPair(evictTarget, evictWitnessPath)
 	}
 	return err
+}
+
+func rollbackRelocatedPosterPair(env *posterEditEnv, relocated []struct{ src, dst string }, witnessPath string) {
+	if env == nil || env.fs == nil {
+		return
+	}
+	rollbackComplete := true
+	for _, mv := range relocated {
+		if rbErr := env.fs.Rename(mv.dst, mv.src); rbErr != nil {
+			rollbackComplete = false
+			logging.Warnf("poster rekey rollback %s→%s failed: %v", mv.dst, mv.src, rbErr)
+		}
+	}
+	if rollbackComplete && witnessPath != "" {
+		if rmErr := RemoveWitnessWithRetry(env.fs, witnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
+			logging.Warnf("poster rekey witness sweep %s: %v", witnessPath, rmErr)
+		}
+	}
 }
 
 // ApplyFieldOverride applies a single-field cherry-pick from a scraper source

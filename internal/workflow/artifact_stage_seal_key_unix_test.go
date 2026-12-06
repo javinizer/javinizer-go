@@ -120,13 +120,15 @@ func TestArtifactSweepSecretCreate_POSIXValidationBeforeWrite(t *testing.T) {
 			})
 			artifactSweepSecretPath = func() (string, error) { return path, nil }
 			var created *os.File
-			artifactSweepCreateKey = func(path string) (artifactSweepKeyFile, error) {
-				f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			var createdPath string
+			artifactSweepCreateKey = func(p string) (artifactSweepKeyFile, error) {
+				f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 				require.NoError(t, err)
 				created = f
+				createdPath = p
 				switch test {
 				case "unsafe mode":
-					require.NoError(t, f.Chmod(0o660)) // Simulate storage overriding requested 0600.
+					require.NoError(t, f.Chmod(0o660))
 				case "foreign owner":
 					artifactSweepGeteuid = func() int { return os.Geteuid() + 1 }
 				case "unknown owner":
@@ -139,7 +141,7 @@ func TestArtifactSweepSecretCreate_POSIXValidationBeforeWrite(t *testing.T) {
 			require.Nil(t, key)
 			_, err = created.Write([]byte("closed?"))
 			require.Error(t, err, "rejected handle must be closed")
-			_, err = os.Lstat(path)
+			_, err = os.Lstat(createdPath)
 			if test == "unknown owner" {
 				require.NoError(t, err, "an inode identity that cannot be proven is never removed")
 				return

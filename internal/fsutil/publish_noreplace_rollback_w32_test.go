@@ -46,7 +46,7 @@ func w32WedgeStagedRemoveFails(t *testing.T, src string, sentinel error) {
 }
 
 // w32WedgeRollbackVerify substitutes the rollback re-proof.
-func w32WedgeRollbackVerify(t *testing.T, fn func(src, dst string) (bool, error)) {
+func w32WedgeRollbackVerify(t *testing.T, fn func(dst string, srcIdentity os.FileInfo) (bool, error)) {
 	t.Helper()
 	prev := publishNoReplaceRollbackVerify
 	publishNoReplaceRollbackVerify = fn
@@ -75,7 +75,7 @@ func TestPublishNoReplaceW32_RollbackForeignOccupantRefused(t *testing.T) {
 	src, dst := w32FallbackStage(t)
 	sentinel := errors.New("w32 staged remove wedged")
 	w32WedgeStagedRemoveFails(t, src, sentinel)
-	w32WedgeRollbackVerify(t, func(_, _ string) (bool, error) { return false, nil })
+	w32WedgeRollbackVerify(t, func(_ string, _ os.FileInfo) (bool, error) { return false, nil })
 
 	err := publishNoReplaceFallback(src, dst)
 	require.ErrorIs(t, err, sentinel)
@@ -91,7 +91,7 @@ func TestPublishNoReplaceW32_RollbackIndeterminateReverifyRefused(t *testing.T) 
 	sentinel := errors.New("w32 staged remove wedged")
 	reverifyErr := errors.New("w32 reverify wedged")
 	w32WedgeStagedRemoveFails(t, src, sentinel)
-	w32WedgeRollbackVerify(t, func(_, _ string) (bool, error) { return false, reverifyErr })
+	w32WedgeRollbackVerify(t, func(_ string, _ os.FileInfo) (bool, error) { return false, reverifyErr })
 
 	err := publishNoReplaceFallback(src, dst)
 	require.ErrorIs(t, err, sentinel)
@@ -107,7 +107,7 @@ func TestPublishNoReplaceW32_RollbackDestVanishedKeepsPlainError(t *testing.T) {
 	src, dst := w32FallbackStage(t)
 	sentinel := errors.New("w32 staged remove wedged")
 	w32WedgeStagedRemoveFails(t, src, sentinel)
-	w32WedgeRollbackVerify(t, func(_, _ string) (bool, error) { return false, os.ErrNotExist })
+	w32WedgeRollbackVerify(t, func(_ string, _ os.FileInfo) (bool, error) { return false, os.ErrNotExist })
 
 	err := publishNoReplaceFallback(src, dst)
 	require.ErrorIs(t, err, sentinel)
@@ -149,27 +149,25 @@ func TestPublishNoReplaceRollbackVerifyW32_RealClosureLegs(t *testing.T) {
 	src := filepath.Join(dir, "staged.bin")
 	dst := filepath.Join(dir, "poster.jpg")
 	require.NoError(t, os.WriteFile(src, []byte("staged bytes"), 0o644))
+	srcInfo, err := os.Lstat(src)
+	require.NoError(t, err)
 
-	// Destination missing: the Lstat arm fails typed.
-	ok, err := publishNoReplaceRollbackVerify(src, dst)
+	ok, err := publishNoReplaceRollbackVerify(dst, nil)
+	require.False(t, ok)
+	require.ErrorIs(t, err, os.ErrInvalid)
+
+	ok, err = publishNoReplaceRollbackVerify(dst, srcInfo)
 	require.False(t, ok)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
-	// Staged source missing: the Stat arm fails typed.
-	ok, err = publishNoReplaceRollbackVerify(filepath.Join(dir, "no-such-src"), dst)
-	require.False(t, ok)
-	require.ErrorIs(t, err, os.ErrNotExist)
-
-	// An independent occupant at dst is not the just-linked inode.
 	require.NoError(t, os.WriteFile(dst, []byte("foreign occupant"), 0o644))
-	ok, err = publishNoReplaceRollbackVerify(src, dst)
+	ok, err = publishNoReplaceRollbackVerify(dst, srcInfo)
 	require.NoError(t, err)
 	require.False(t, ok, "a different inode never verifies")
 
-	// The just-linked pair verifies.
 	require.NoError(t, os.Remove(dst))
 	require.NoError(t, os.Link(src, dst))
-	ok, err = publishNoReplaceRollbackVerify(src, dst)
+	ok, err = publishNoReplaceRollbackVerify(dst, srcInfo)
 	require.NoError(t, err)
 	require.True(t, ok)
 }

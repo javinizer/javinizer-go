@@ -118,6 +118,8 @@ func (lc *JobLifecycle) markDeleted() {
 // Callers can select on this to wait for a job to finish after requesting cancellation,
 // matching the idiomatic Go context.Done pattern.
 func (lc *JobLifecycle) Done() <-chan struct{} {
+	lc.mu.RLock()
+	defer lc.mu.RUnlock()
 	return lc.done
 }
 

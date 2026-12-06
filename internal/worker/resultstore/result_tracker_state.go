@@ -115,7 +115,7 @@ func (rt *ResultTracker) applyResultCountersLocked(filePath string, oldResult, n
 			rt.Failed++
 		}
 	}
-	if rt.Excluded[filePath] {
+	if len(rt.Excluded) > 0 {
 		rt.recalculateProgressLocked()
 	} else {
 		rt.updateProgressFromCountersLocked()

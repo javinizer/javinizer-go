@@ -57,9 +57,11 @@ func handleWebSocket(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		client := ws.NewClient(conn)
-		wsHub.Register(client)
+		if !wsHub.Register(client) {
+			_ = conn.Close()
+			return
+		}
 
-		// Start pumps
 		go client.WritePump()
 		go client.ReadPump(wsHub)
 	}

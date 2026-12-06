@@ -37,16 +37,17 @@ func NewScrapePhase() *ScrapePhase {
 // batch path). The dedicated persist pool reads Result.Movie to persist off
 // the per-goroutine critical path. It is nil for the failed/error/panic paths.
 type scrapeFileOutcome struct {
-	FilePath  string
-	MovieID   string
-	Success   bool
-	Failed    bool // true if scrape failed (not panic)
-	Panic     bool // true if goroutine panicked
-	Cancelled bool // true if scrape failed due to context.Canceled
-	PanicMsg  string
-	ErrorMsg  string
-	Result    *scrape.ScrapeResult
-	Meta      *workflow.OrchestrationMeta
+	FilePath      string
+	MovieID       string
+	Success       bool
+	Failed        bool // true if scrape failed (not panic)
+	Panic         bool
+	Cancelled     bool
+	WithheldMovie bool
+	PanicMsg      string
+	ErrorMsg      string
+	Result        *scrape.ScrapeResult
+	Meta          *workflow.OrchestrationMeta
 }
 
 // Run executes the scrape phase: setup errgroup → iterate files → dispatch
@@ -95,7 +96,8 @@ func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files [
 	)
 
 	if err := ctx.Err(); err != nil {
-		trackScrapeResults(inputs, outcomes, nil)
+		skipped := cancelUnpersistedOutcomes(inputs, outcomes, err)
+		trackScrapeResults(inputs, outcomes, skipped)
 		inputs.Lifecycle.MarkCancelled()
 		return
 	}
@@ -350,6 +352,7 @@ func interpretScrapeResult(
 	// restart must never turn it into unconstrained review/save input.
 	if cmd.SkipPersist && cmd.ForceRefresh {
 		fileResult.Movie = nil
+		outcome.WithheldMovie = true
 	}
 	// Batch DB writes happen in the bounded persistence pool. Do not expose a
 	// successful evidence report until that authoritative write has succeeded.
@@ -607,7 +610,7 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 	// place (resets association slices to reapply associations). The in-memory
 	// MovieResult.Movie shares the result.Movie pointer, so mutating it here
 	// would race with concurrent API/UI readers under -race.
-	if o.Result.OfflineEvidence != nil && ctx.Err() != nil {
+	if requiresPersistBeforeExpose(o) && ctx.Err() != nil {
 		markUnpersistedEvidenceCancelled(inputs.Updater, o.FilePath, ctx.Err())
 		return true
 	}
@@ -624,8 +627,8 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 	}
 	saved, err := database.UpsertWithDisplayTitle(ctx, inputs.MovieRepo, cloned, genreTrans, actressTrans, render)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			if o.Result.OfflineEvidence != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if requiresPersistBeforeExpose(o) {
 				markUnpersistedEvidenceCancelled(inputs.Updater, o.FilePath, err)
 				return true
 			}
@@ -727,6 +730,25 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 		Status:       models.HistoryStatusSuccess,
 	})
 	return true
+}
+
+func requiresPersistBeforeExpose(o scrapeFileOutcome) bool {
+	return o.WithheldMovie || (o.Result != nil && o.Result.OfflineEvidence != nil)
+}
+
+func cancelUnpersistedOutcomes(inputs scrapePhaseInputs, outcomes []scrapeFileOutcome, cause error) map[string]bool {
+	var skipped map[string]bool
+	for _, o := range outcomes {
+		if !o.Success || !requiresPersistBeforeExpose(o) {
+			continue
+		}
+		markUnpersistedEvidenceCancelled(inputs.Updater, o.FilePath, cause)
+		if skipped == nil {
+			skipped = make(map[string]bool)
+		}
+		skipped[o.FilePath] = true
+	}
+	return skipped
 }
 
 func classifyFileScrapeError(err error) (errMsg, errorCode string, errorScrapers []string) {

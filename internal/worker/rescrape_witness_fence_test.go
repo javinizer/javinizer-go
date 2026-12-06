@@ -634,21 +634,22 @@ func (f *mkdirFailFS) MkdirAll(p string, perm os.FileMode) error {
 	return f.Fs.MkdirAll(p, perm)
 }
 
-// Marker write failure degrades to no-marker (never bricked parking); the op
-// proceeds with legacy rsbak-only markers.
 func TestParkCanonicalPosterPairMarkerWriteFailure(t *testing.T) {
 	fs := &inflightFailFS{Fs: afero.NewMemMapFs()}
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JMW", 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/JMW/PI-W.jpg", []byte("x"), 0o644))
 	b := parkCanonicalPosterPair(fs, "/tmp/posters/JMW", "PI-W", 0)
 	require.NotNil(t, b)
-	assert.Empty(t, b.markerPath, "wedged sentinel write degrades headlessly")
-	// the legs still parked fine
-	_, ferr := fs.Stat("/tmp/posters/JMW/PI-W-full.jpg.rsbak.a1.b2") // unknown nonce — just confirm SOME rsbak matches
-	_ = ferr
+	require.Error(t, b.parkErr)
+	assert.Contains(t, b.parkErr.Error(), ".inflight-PI-W.")
+	assert.Empty(t, b.markerPath)
+	assert.False(t, b.hadCrop)
+	assert.False(t, b.hadFull)
+	_, statErr := fs.Stat("/tmp/posters/JMW/PI-W.jpg")
+	require.NoError(t, statErr)
 	hit, herr := HasParkedRescrapeConflict(fs, "/tmp/posters/JMW", "PI-W")
 	require.NoError(t, herr)
-	assert.True(t, hit, "rsbak marker landed")
+	assert.False(t, hit)
 }
 
 type inflightFailFS struct{ afero.Fs }

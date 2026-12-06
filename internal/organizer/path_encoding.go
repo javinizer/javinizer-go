@@ -92,10 +92,17 @@ func (info PathEncodingInfo) PrepareDestination(dest string) string {
 func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 	switch info.Encoding {
 	case PathEncodingUNC:
+		origSource := info.OriginalSource
+		if p.SourcePath != "" {
+			candidate := toBackslashPath(p.SourcePath)
+			if strings.HasPrefix(candidate, `\\`) {
+				origSource = candidate
+			}
+		}
 		return EncodedPaths{
-			TargetPath:    rebuildUNCPath(p, info.OriginalSource, info.Destination),
-			TargetDir:     rebuildUNCTargetDir(p, info.OriginalSource, info.Destination),
-			SourcePath:    info.OriginalSource,
+			TargetPath:    rebuildUNCPath(p, origSource, info.Destination),
+			TargetDir:     rebuildUNCTargetDir(p, origSource, info.Destination),
+			SourcePath:    origSource,
 			SubfolderPath: toBackslashPath(p.SubfolderPath),
 		}
 	case PathEncodingWindows:
