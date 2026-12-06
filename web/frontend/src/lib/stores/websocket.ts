@@ -18,19 +18,6 @@ function sameOriginWebSocketURL(): string {
 	return location.origin.replace(/^http/, 'ws') + '/ws/progress';
 }
 
-// Append the session ID as a query parameter. The browser cannot set custom
-// headers (e.g. X-Session-ID) on a WebSocket, and in the desktop app the
-// session cookie is stored against the webview origin — not 127.0.0.1:PORT —
-// so it is not sent on a direct WS connection. The auth middleware falls back
-// to the ?session= query parameter, which is how the desktop app authenticates
-// the WS upgrade.
-function withSessionParam(base: string): string {
-	const sid = BaseClient.getSessionID();
-	if (!sid) return base;
-	const sep = base.includes('?') ? '&' : '?';
-	return `${base}${sep}session=${encodeURIComponent(sid)}`;
-}
-
 interface WebSocketState {
 	connected: boolean;
 	skipped: boolean;
@@ -167,7 +154,7 @@ function createWebSocketStore() {
 						scheduleReconnect();
 						return;
 					}
-					openSocket(withSessionParam(base));
+					openSocket(BaseClient.appendSessionParam(base));
 				})
 				.catch(() => {
 					if (shouldReconnect) scheduleReconnect();
@@ -175,7 +162,7 @@ function createWebSocketStore() {
 			return;
 		}
 
-		openSocket(withSessionParam(sameOriginWebSocketURL()));
+		openSocket(BaseClient.appendSessionParam(sameOriginWebSocketURL()));
 	}
 
 	function disconnect() {

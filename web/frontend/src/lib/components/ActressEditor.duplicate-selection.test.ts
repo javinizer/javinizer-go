@@ -25,7 +25,7 @@ beforeEach(() => {
 		value: () => [],
 	});
 	vi.spyOn(apiClient.actresses, 'getAliasGroup').mockResolvedValue({ canonical: '', names: [] });
-	vi.spyOn(apiClient, 'request').mockResolvedValue([alice, betty, clara]);
+	vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([alice, betty, clara]);
 });
 afterEach(() => {
 	cleanup();
@@ -123,7 +123,7 @@ describe('catalog identity validation', () => {
 
 	it('allows a distinct catalog identity with the same name', async () => {
 		const sameName = { ...alice, id: 74 };
-		vi.mocked(apiClient.request).mockResolvedValue([sameName]);
+		vi.mocked(apiClient.searchActresses).mockResolvedValue([sameName]);
 		const view = setup([alice]);
 		await open(view, false);
 		await select(view, sameName);
@@ -137,7 +137,7 @@ describe('catalog identity validation', () => {
 		'allows unsaved identity %s without name-based deduplication',
 		async (id) => {
 			const unsaved = { ...alice, id };
-			vi.mocked(apiClient.request).mockResolvedValue([unsaved]);
+			vi.mocked(apiClient.searchActresses).mockResolvedValue([unsaved]);
 			const view = setup([alice]);
 			await open(view, false);
 			await select(view, unsaved);

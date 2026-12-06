@@ -10,11 +10,6 @@ import {
 	type PosterCropState,
 } from '../review-utils';
 
-function sessionParam(): string {
-	const sid = BaseClient.getSessionID();
-	return sid ? `?session=${encodeURIComponent(sid)}` : '';
-}
-
 export interface PosterCropDragState {
 	startX: number;
 	startY: number;
@@ -171,7 +166,9 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 		if (!currentMovie) return null;
 		const posterMovieId =
 			deps.getCurrentResult()?.movie?.id || deps.getCurrentResult()?.movie_id || currentMovie.id;
-		const fallbackURL = `/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}.jpg${sessionParam()}`;
+		const fallbackURL = BaseClient.appendSessionParam(
+			`/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}.jpg`,
+		);
 		return `${fallbackURL}${fallbackURL.includes('?') ? '&' : '?'}v=${now()}`;
 	}
 
@@ -206,7 +203,9 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 			return;
 		}
 		const posterMovieId = currentResult?.movie?.id || currentResult?.movie_id || currentMovie.id;
-		const sourceURL = `/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}-full.jpg${sessionParam()}`;
+		const sourceURL = BaseClient.appendSessionParam(
+			`/api/v1/temp/posters/${deps.getJobId()}/${posterMovieId}-full.jpg`,
+		);
 		const resolvedSourceURL = `${sourceURL}${sourceURL.includes('?') ? '&' : '?'}v=${now()}`;
 		discardPreparedCropAsset();
 		cropAssetPreparing = Boolean(deps.prepareCropAsset);

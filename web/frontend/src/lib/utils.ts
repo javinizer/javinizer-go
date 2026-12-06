@@ -13,12 +13,3 @@ export function formatBytes(bytes: number): string {
 	const i = Math.floor(Math.log(bytes) / Math.log(k));
 	return `${formatNumber(parseFloat((bytes / Math.pow(k, i)).toFixed(2)))} ${sizes[i]}`;
 }
-
-export function formatDuration(minutes: number): string {
-	const hours = Math.floor(minutes / 60);
-	const mins = minutes % 60;
-	if (hours > 0) {
-		return `${formatNumber(hours)}h ${formatNumber(mins)}m`;
-	}
-	return `${formatNumber(mins)}m`;
-}

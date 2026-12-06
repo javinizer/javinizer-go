@@ -17,7 +17,7 @@ beforeEach(() => {
 		configurable: true,
 		value: () => [],
 	});
-	vi.spyOn(apiClient, 'request').mockResolvedValue([]);
+	vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
 	vi.spyOn(apiClient.actresses, 'getAliasGroup').mockResolvedValue({ canonical: '', names: [] });
 });
 afterEach(() => {
@@ -133,7 +133,7 @@ it.each(['First Name', 'Last Name', 'Japanese Name'])(
 );
 it('does not exempt a replacement positive ID selected from the catalog', async () => {
 	const actor = { id: 71, first_name: '', last_name: 'Surname', japanese_name: '' };
-	vi.mocked(apiClient.request).mockResolvedValue([{ ...actor, id: 72 }]);
+	vi.mocked(apiClient.searchActresses).mockResolvedValue([{ ...actor, id: 72 }]);
 	const onUpdate = vi.fn();
 	const view = render(ActressEditor, { movie: { ...movie, actresses: [actor] }, onUpdate });
 	await fireEvent.click(view.getByRole('button', { name: 'Edit Actress' }));
@@ -146,7 +146,7 @@ it('does not exempt a replacement positive ID selected from the catalog', async 
 });
 it('clears the existing baseline when adding after an edit', async () => {
 	const actor = { id: 71, first_name: '', last_name: 'Surname', japanese_name: '' };
-	vi.mocked(apiClient.request).mockResolvedValue([actor]);
+	vi.mocked(apiClient.searchActresses).mockResolvedValue([actor]);
 	const onUpdate = vi.fn();
 	const view = render(ActressEditor, { movie: { ...movie, actresses: [actor] }, onUpdate });
 	await fireEvent.click(view.getByRole('button', { name: 'Edit Actress' }));

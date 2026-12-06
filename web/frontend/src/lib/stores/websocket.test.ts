@@ -11,9 +11,11 @@ vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/stores/toast', () => ({
 	toastStore: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
-vi.mock('$lib/api/clients/common', () => ({
-	BaseClient: { getSessionID: () => 'test-session' },
-}));
+vi.mock('$lib/api/clients/common', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('$lib/api/clients/common')>();
+	actual.BaseClient.getSessionID = () => 'test-session';
+	return actual;
+});
 
 // jsdom doesn't implement WebSocket; provide a minimal mock that records
 // constructions and lets a test drive readyState transitions.

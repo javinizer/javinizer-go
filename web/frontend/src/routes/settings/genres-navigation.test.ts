@@ -13,7 +13,7 @@ vi.mock('$lib/api/client', () => ({
 		getAvailableScrapers: vi.fn(),
 		getVersionStatus: vi.fn(),
 		listProfiles: vi.fn(),
-		request: vi.fn(),
+		listTokens: vi.fn(),
 		r18dev: { getDumpStatus: vi.fn() },
 		listGenreReplacements: vi.fn(),
 		listIgnoredGenres: vi.fn(),
@@ -45,7 +45,7 @@ beforeEach(() => {
 		update_available: false,
 		source: 'disabled',
 	} as Awaited<ReturnType<typeof apiClient.getVersionStatus>>);
-	vi.mocked(apiClient.request).mockResolvedValue({ tokens: [] });
+	vi.mocked(apiClient.listTokens).mockResolvedValue({ tokens: [], count: 0 });
 	vi.mocked(apiClient.r18dev.getDumpStatus).mockResolvedValue({
 		present: false,
 		running: false,

@@ -3,7 +3,11 @@ import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import Layout from './+layout.svelte';
 import { tick } from 'svelte';
 
-const titlePage = vi.hoisted(() => ({ url: { pathname: '/' }, route: { id: '/' }, error: null as null | { message: string } }));
+const titlePage = vi.hoisted(() => ({
+	url: { pathname: '/' },
+	route: { id: '/' },
+	error: null as null | { message: string },
+}));
 vi.mock('$app/state', () => ({ page: titlePage }));
 
 vi.mock('$lib/api/client', () => ({
@@ -13,11 +17,11 @@ vi.mock('$lib/api/client', () => ({
 		loginAuth: vi.fn(),
 		logoutAuth: vi.fn(),
 		getConfig: vi.fn(),
+		updateConfig: vi.fn(),
 		updateSecurityConfig: vi.fn(),
 		getScrapers: vi.fn(),
 		getCurrentWorkingDirectory: vi.fn(),
 		listOrganizedJobs: vi.fn(),
-		request: vi.fn(),
 	},
 }));
 
@@ -144,32 +148,32 @@ async function proceedToDirectories(container: HTMLElement) {
 	await fillCredentials(container);
 	await fireEvent.click(findButton(container, 'Create admin account')!);
 	await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
-	await waitFor(() =>
-		expect(container.textContent).toContain('Your admin account is secured'),
-	);
+	await waitFor(() => expect(container.textContent).toContain('Your admin account is secured'));
 	await fireEvent.click(findButton(container, 'Continue to library setup')!);
 	await waitFor(() => expect(container.textContent).toContain('Point Javinizer at your library'));
 }
 
 beforeEach(() => {
-	titlePage.url.pathname = "/";
-	titlePage.route.id = "/";
+	titlePage.url.pathname = '/';
+	titlePage.route.id = '/';
 	titlePage.error = null;
-	document.title = "";
+	document.title = '';
 	vi.clearAllMocks();
 	localStorage.clear();
 	apiClient.getAuthStatus.mockReset();
 	apiClient.getAuthStatus.mockResolvedValue(uninitializedStatus());
 	apiClient.listOrganizedJobs.mockReset();
-	apiClient.listOrganizedJobs.mockResolvedValue(
-		{ jobs: [] } as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>,
-	);
+	apiClient.listOrganizedJobs.mockResolvedValue({ jobs: [] } as unknown as Awaited<
+		ReturnType<typeof apiClient.listOrganizedJobs>
+	>);
 	bgJobMock.jobId = null;
 	apiClient.getScrapers.mockResolvedValue(scrapersResponse());
 	apiClient.getConfig.mockResolvedValue(freshConfig());
 	apiClient.getCurrentWorkingDirectory.mockResolvedValue({ path: '' });
-	apiClient.updateSecurityConfig.mockResolvedValue({ security: { allowed_directories: [] } } as unknown as Awaited<ReturnType<typeof apiClient.updateSecurityConfig>>);
-	apiClient.request.mockResolvedValue({ message: 'ok' });
+	apiClient.updateSecurityConfig.mockResolvedValue({
+		security: { allowed_directories: [] },
+	} as unknown as Awaited<ReturnType<typeof apiClient.updateSecurityConfig>>);
+	apiClient.updateConfig.mockResolvedValue({ message: 'ok' });
 	toastStore.clear();
 	vi.spyOn(toastStore, 'success');
 	vi.spyOn(toastStore, 'info');
@@ -207,7 +211,11 @@ describe('document title', () => {
 		titlePage.url.pathname = '/manual';
 		titlePage.route.id = '/manual';
 		let rejectStatus!: (error: Error) => void;
-		apiClient.getAuthStatus.mockReturnValue(new Promise((_, reject) => { rejectStatus = reject; }));
+		apiClient.getAuthStatus.mockReturnValue(
+			new Promise((_, reject) => {
+				rejectStatus = reject;
+			}),
+		);
 		render(Layout);
 		await waitFor(() => expect(document.title).toBe('Javinizer'));
 		rejectStatus(new Error('offline'));
@@ -215,12 +223,15 @@ describe('document title', () => {
 		expect(document.title).toBe('Javinizer');
 	});
 
-	it.each([false, true])('uses the fallback for unauthenticated manual routes (initialized=%s)', async (initialized) => {
-		titlePage.url.pathname = '/manual';
-		titlePage.route.id = '/manual';
-		render(Layout, { data: { authStatus: { initialized, authenticated: false } } });
-		await waitFor(() => expect(document.title).toBe('Javinizer'));
-	});
+	it.each([false, true])(
+		'uses the fallback for unauthenticated manual routes (initialized=%s)',
+		async (initialized) => {
+			titlePage.url.pathname = '/manual';
+			titlePage.route.id = '/manual';
+			render(Layout, { data: { authStatus: { initialized, authenticated: false } } });
+			await waitFor(() => expect(document.title).toBe('Javinizer'));
+		},
+	);
 
 	it('restores the fallback after logging out from the manual route', async () => {
 		titlePage.url.pathname = '/manual';
@@ -234,14 +245,17 @@ describe('document title', () => {
 });
 
 describe('authentication bootstrap', () => {
-it('renders server-authenticated navigation immediately without a blank or loading state', () => {
+	it('renders server-authenticated navigation immediately without a blank or loading state', () => {
 		apiClient.getAuthStatus.mockReturnValue(new Promise(() => {}));
-		const { getByText, queryByText } = render(Layout, { data: { authStatus: authenticatedStatus() } });
+		const { getByText, queryByText } = render(Layout, {
+			data: { authStatus: authenticatedStatus() },
+		});
 		expect(getByText('Scrape')).toBeTruthy();
 		expect(getByText('admin · Logout')).toBeTruthy();
 		expect(queryByText('Checking authentication...')).toBeNull();
 		expect(websocket.websocketStore.connect).toHaveBeenCalledTimes(1);
-	});	it('restores an in-flight job indicator on SSR-bootstrapped reload', async () => {
+	});
+	it('restores an in-flight job indicator on SSR-bootstrapped reload', async () => {
 		const bgJob = await import('$lib/stores/background-job.svelte');
 		apiClient.listOrganizedJobs.mockResolvedValue({
 			jobs: [{ id: 'job-run-1', status: 'running', current_phase: 'scrape' }],
@@ -250,7 +264,11 @@ it('renders server-authenticated navigation immediately without a blank or loadi
 		render(Layout, { data: { authStatus: authenticatedStatus() } });
 
 		await waitFor(() => expect(apiClient.listOrganizedJobs).toHaveBeenCalledTimes(1));
-		expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({ status: 'running', phase: 'scrape', limit: 1 });
+		expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({
+			status: 'running',
+			phase: 'scrape',
+			limit: 1,
+		});
 		expect(bgJob.restoreJob).toHaveBeenCalledWith('job-run-1');
 	});
 
@@ -269,9 +287,9 @@ it('renders server-authenticated navigation immediately without a blank or loadi
 	it('does not restore when no job is running', async () => {
 		const bgJob = await import('$lib/stores/background-job.svelte');
 		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
-		apiClient.listOrganizedJobs.mockResolvedValue(
-			{ jobs: [] } as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>,
-		);
+		apiClient.listOrganizedJobs.mockResolvedValue({ jobs: [] } as unknown as Awaited<
+			ReturnType<typeof apiClient.listOrganizedJobs>
+		>);
 
 		render(Layout);
 
@@ -318,7 +336,11 @@ it('renders server-authenticated navigation immediately without a blank or loadi
 
 		// no row cap: any limit would let newest-first SQL discard the scrape row
 		await waitFor(() =>
-			expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({ status: 'running', phase: 'scrape', limit: 1 }),
+			expect(apiClient.listOrganizedJobs).toHaveBeenCalledWith({
+				status: 'running',
+				phase: 'scrape',
+				limit: 1,
+			}),
 		);
 		await waitFor(() => expect(bgJob.restoreJob).toHaveBeenCalledWith('job-scrape-old'));
 	});
@@ -327,9 +349,9 @@ it('renders server-authenticated navigation immediately without a blank or loadi
 		const bgJob = await import('$lib/stores/background-job.svelte');
 		apiClient.getAuthStatus.mockResolvedValue(authenticatedStatus());
 		apiClient.listOrganizedJobs
-			.mockResolvedValueOnce(
-				{ jobs: [] } as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>,
-			)
+			.mockResolvedValueOnce({ jobs: [] } as unknown as Awaited<
+				ReturnType<typeof apiClient.listOrganizedJobs>
+			>)
 			.mockResolvedValueOnce({
 				jobs: [{ id: 'job-flip-1', status: 'running', current_phase: 'scrape' }],
 			} as unknown as Awaited<ReturnType<typeof apiClient.listOrganizedJobs>>);
@@ -412,11 +434,11 @@ it('renders server-authenticated navigation immediately without a blank or loadi
 	});
 
 	it('does not call the jobs API when unauthenticated', async () => {
-		apiClient.getAuthStatus.mockResolvedValue(
-			{ initialized: true, authenticated: false, username: null } as unknown as Awaited<
-				ReturnType<typeof apiClient.getAuthStatus>
-			>,
-		);
+		apiClient.getAuthStatus.mockResolvedValue({
+			initialized: true,
+			authenticated: false,
+			username: null,
+		} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
 
 		render(Layout);
 
@@ -542,13 +564,14 @@ describe('first-run setup wizard', () => {
 				allowed_unc_servers: ['\\\\srv\\share'],
 			}),
 		);
-		await waitFor(() => expect(apiClient.request).toHaveBeenCalledTimes(1));
-		expect(apiClient.request).toHaveBeenCalledWith(
-			'/api/v1/config',
-			expect.objectContaining({ method: 'PUT' }),
-		);
-		const calls = (apiClient.request as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-		const payload = JSON.parse((calls[0][1] as { body: string }).body);
+		await waitFor(() => expect(apiClient.updateConfig).toHaveBeenCalledTimes(1));
+		const payload = apiClient.updateConfig.mock.calls[0][0] as {
+			scrapers: {
+				priority: string[];
+				r18: { enabled: boolean };
+				javlibrary: { enabled: boolean };
+			};
+		};
 		expect(payload.scrapers.priority).toEqual(['r18', 'javlibrary']);
 		expect(payload.scrapers.r18.enabled).toBe(true);
 		expect(payload.scrapers.javlibrary.enabled).toBe(true);
@@ -624,9 +647,7 @@ describe('first-run setup wizard', () => {
 		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
 		await proceedToDirectories(container);
 
-		await waitFor(() =>
-			expect(container.textContent).toContain('/home/test/Videos'),
-		);
+		await waitFor(() => expect(container.textContent).toContain('/home/test/Videos'));
 		// The pre-filled path is staged as the default (first) allowed directory.
 		expect(apiClient.getCurrentWorkingDirectory).toHaveBeenCalledTimes(1);
 	});
@@ -640,9 +661,7 @@ describe('first-run setup wizard', () => {
 		const { container } = render(Layout);
 		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
 		await proceedToDirectories(container);
-		await waitFor(() =>
-			expect(container.textContent).toContain('/home/test/Videos'),
-		);
+		await waitFor(() => expect(container.textContent).toContain('/home/test/Videos'));
 
 		await fireEvent.click(findButton(container, 'Continue')!);
 		await waitFor(() => expect(container.textContent).toContain('Choose your metadata sources'));
@@ -690,7 +709,11 @@ describe('first-run setup wizard', () => {
 	});
 
 	it('does not clear localStorage when the app is already initialized', async () => {
-		apiClient.getAuthStatus.mockResolvedValue({ initialized: true, authenticated: false, username: null } as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
+		apiClient.getAuthStatus.mockResolvedValue({
+			initialized: true,
+			authenticated: false,
+			username: null,
+		} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
 		localStorage.setItem('javinizer_test_keep', 'keep');
 
 		const { container } = render(Layout);
@@ -700,20 +723,18 @@ describe('first-run setup wizard', () => {
 	});
 });
 
-	it('creates the admin account when submitting the credentials form', async () => {
-		apiClient.setupAuth.mockResolvedValue(
-			authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
-		);
+it('creates the admin account when submitting the credentials form', async () => {
+	apiClient.setupAuth.mockResolvedValue(
+		authenticatedStatus() as unknown as Awaited<ReturnType<typeof apiClient.setupAuth>>,
+	);
 
-		const { container } = render(Layout);
-		await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
-		await fillCredentials(container);
+	const { container } = render(Layout);
+	await waitFor(() => expect(container.textContent).toContain('Create your admin account'));
+	await fillCredentials(container);
 
-		const form = container.querySelector('#credentials-form') as HTMLFormElement;
-		await fireEvent.submit(form);
+	const form = container.querySelector('#credentials-form') as HTMLFormElement;
+	await fireEvent.submit(form);
 
-		await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
-		await waitFor(() =>
-			expect(container.textContent).toContain('Your admin account is secured'),
-		);
-	});
+	await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(container.textContent).toContain('Your admin account is secured'));
+});

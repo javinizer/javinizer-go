@@ -1,20 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { listTokens, createToken, revokeToken, regenerateToken } from './tokens';
-import { apiClient } from './client';
+import { TokenClient } from './tokens';
 
-vi.mock('./client', () => ({
-	apiClient: {
-		request: vi.fn(),
-	},
-}));
+describe('TokenClient', () => {
+	let client: TokenClient;
+	let mockRequest: ReturnType<typeof vi.spyOn>;
 
-const mockRequest = vi.mocked(apiClient.request);
+	beforeEach(() => {
+		vi.clearAllMocks();
+		client = new TokenClient('');
+		mockRequest = vi.spyOn(client, 'request');
+	});
 
-beforeEach(() => {
-	vi.clearAllMocks();
-});
-
-describe('tokens API client', () => {
 	describe('listTokens', () => {
 		it('calls GET /api/v1/tokens and returns typed response', async () => {
 			const mockResponse = {
@@ -32,18 +28,16 @@ describe('tokens API client', () => {
 			};
 			mockRequest.mockResolvedValue(mockResponse);
 
-			const result = await listTokens();
+			const result = await client.listTokens();
 
 			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens');
 			expect(result).toEqual(mockResponse);
-			expect(result.tokens).toHaveLength(1);
-			expect(result.tokens[0].name).toBe('test');
 		});
 
-		it('handles error response', async () => {
+		it('propagates errors', async () => {
 			mockRequest.mockRejectedValue(new Error('Network error'));
 
-			await expect(listTokens()).rejects.toThrow('Network error');
+			await expect(client.listTokens()).rejects.toThrow('Network error');
 		});
 	});
 
@@ -57,7 +51,7 @@ describe('tokens API client', () => {
 			};
 			mockRequest.mockResolvedValue(mockResponse);
 
-			const result = await createToken('my-token');
+			const result = await client.createToken('my-token');
 
 			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens', {
 				method: 'POST',
@@ -67,58 +61,50 @@ describe('tokens API client', () => {
 		});
 
 		it('sends empty name when no name provided', async () => {
-			const mockResponse = {
+			mockRequest.mockResolvedValue({
 				token: 'jv_abcd1234567890',
 				id: 'new-id',
 				name: '',
 				created_at: '2026-01-01T00:00:00Z',
-			};
-			mockRequest.mockResolvedValue(mockResponse);
+			});
 
-			await createToken();
+			await client.createToken();
 
 			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens', {
 				method: 'POST',
 				body: JSON.stringify({ name: '' }),
 			});
 		});
-
-		it('handles error response', async () => {
-			mockRequest.mockRejectedValue(new Error('Server error'));
-
-			await expect(createToken('test')).rejects.toThrow('Server error');
-		});
 	});
 
 	describe('revokeToken', () => {
-		it('calls DELETE /api/v1/tokens/:id', async () => {
+		it('calls DELETE /api/v1/tokens/:id with encoded id', async () => {
 			mockRequest.mockResolvedValue(undefined);
 
-			await revokeToken('token-id-123');
+			await client.revokeToken('token/id 123');
 
-			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens/token-id-123', {
+			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens/token%2Fid%20123', {
 				method: 'DELETE',
 			});
 		});
 	});
 
 	describe('regenerateToken', () => {
-		it('calls POST /api/v1/tokens/:id/regenerate', async () => {
+		it('calls POST /api/v1/tokens/:id/regenerate with encoded id', async () => {
 			const mockResponse = {
 				token: 'jv_newtoken123456',
-				id: 'existing-id',
+				id: 'existing/id',
 				name: 'regenerated',
 				created_at: '2026-01-01T00:00:00Z',
 			};
 			mockRequest.mockResolvedValue(mockResponse);
 
-			const result = await regenerateToken('existing-id');
+			const result = await client.regenerateToken('existing/id');
 
-			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens/existing-id/regenerate', {
+			expect(mockRequest).toHaveBeenCalledWith('/api/v1/tokens/existing%2Fid/regenerate', {
 				method: 'POST',
 			});
 			expect(result).toEqual(mockResponse);
-			expect(result.token).toContain('jv_');
 		});
 	});
 });

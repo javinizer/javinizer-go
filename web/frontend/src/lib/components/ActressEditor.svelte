@@ -88,9 +88,7 @@
 	async function searchActresses(query: string) {
 		const requestId = ++searchRequestId;
 		try {
-			const q = query.trim();
-			const url = q ? `/api/v1/actresses/search?q=${encodeURIComponent(q)}` : '/api/v1/actresses/search?q=';
-			const results = await apiClient.request<Actress[]>(url);
+			const results = await apiClient.searchActresses(query.trim());
 			if (requestId === searchRequestId) {
 				searchResults = results;
 			}

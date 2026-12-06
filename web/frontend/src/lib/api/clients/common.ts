@@ -8,14 +8,9 @@ import type {
 	DesktopUpgradeResponse,
 } from '../types';
 import { browser } from '$app/environment';
+import { isDesktopApp } from '$lib/utils/desktop';
 
 const sessionStorageKey = 'javinizer_session';
-
-function isDesktopApp(): boolean {
-	if (!browser) return false;
-	if (location.protocol === 'wails:') return true;
-	return location.hostname === 'wails.localhost';
-}
 
 function readStoredSession(): string | null {
 	if (!browser) return null;
@@ -148,6 +143,12 @@ export class BaseClient {
 			return stored;
 		}
 		return null;
+	}
+
+	static appendSessionParam(url: string, sessionId = BaseClient.getSessionID()): string {
+		if (!sessionId) return url;
+		const sep = url.includes('?') ? '&' : '?';
+		return `${url}${sep}session=${encodeURIComponent(sessionId)}`;
 	}
 
 	constructor(baseURL: string) {
@@ -288,10 +289,7 @@ export class SystemClient extends BaseClient {
 	withSessionParam(url: string): string {
 		if (!isDesktopApp()) return url;
 		if (!url.includes('/api/v1/')) return url;
-		const session = BaseClient.getSessionID();
-		if (!session) return url;
-		const sep = url.includes('?') ? '&' : '?';
-		return `${url}${sep}session=${encodeURIComponent(session)}`;
+		return BaseClient.appendSessionParam(url);
 	}
 
 	async getCurrentWorkingDirectory(): Promise<{ path: string }> {

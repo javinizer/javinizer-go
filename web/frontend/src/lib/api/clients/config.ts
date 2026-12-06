@@ -17,6 +17,15 @@ export class ConfigClient extends BaseClient {
 		return this.request<Config>('/api/v1/config');
 	}
 
+	async updateConfig(
+		payload: Partial<Config> & { proxy_verification_tokens?: Record<string, string> },
+	): Promise<unknown> {
+		return this.request('/api/v1/config', {
+			method: 'PUT',
+			body: JSON.stringify(payload),
+		});
+	}
+
 	async testProxy(request: ProxyTestRequest): Promise<ProxyTestResponse> {
 		return this.request<ProxyTestResponse>('/api/v1/proxy/test', {
 			method: 'POST',
