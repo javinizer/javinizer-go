@@ -242,6 +242,32 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	return fmt.Sprintf(apiURL, normalized), nil
 }
 
+const maxRateLimitWait = 60 * time.Second
+
+func (s *scraper) computeRateLimitWait(attempt int, retryAfter string) time.Duration {
+	base := s.retryBackoffBase
+	if base <= 0 {
+		base = time.Second
+	}
+	shift := min(attempt, 10)
+	backoffTime := time.Duration(1<<uint(shift)) * base
+	waitTime := backoffTime
+
+	if s.respectRetryAfter && retryAfter != "" {
+		if seconds, parseErr := strconv.Atoi(retryAfter); parseErr == nil && seconds > 0 {
+			retryAfterTime := time.Duration(min(seconds, int(maxRateLimitWait/time.Second))) * time.Second
+			waitTime = max(retryAfterTime, backoffTime)
+		}
+	}
+
+	return min(waitTime, maxRateLimitWait)
+}
+
+func isRetryExhaustedRateLimit(err error) bool {
+	se, ok := models.AsScraperError(err)
+	return ok && (se.StatusCode == http.StatusTooManyRequests || se.StatusCode == http.StatusServiceUnavailable)
+}
+
 // doRequestWithRetry performs an HTTP request with retry logic for rate limiting
 // doRequestWithRetryCtx performs an HTTP request with retry logic for rate limiting and context support
 func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty.Response, error) {
@@ -263,27 +289,10 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 			retryAfter := resp.Header().Get("Retry-After")
 
 			if attempt < s.maxRetries {
-				base := s.retryBackoffBase
-				if base <= 0 {
-					base = time.Second
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, ctxErr
 				}
-				backoffTime := time.Duration(1<<uint(attempt)) * base
-
-				var waitTime time.Duration
-
-				// Parse Retry-After header if configured to respect it
-				if s.respectRetryAfter && retryAfter != "" {
-					if seconds, parseErr := strconv.Atoi(retryAfter); parseErr == nil {
-						retryAfterTime := time.Duration(seconds) * time.Second
-						// Use the maximum of Retry-After and exponential backoff
-						waitTime = max(retryAfterTime, backoffTime)
-					}
-				}
-
-				// Fall back to exponential backoff if no Retry-After or parse failed
-				if waitTime == 0 {
-					waitTime = backoffTime
-				}
+				waitTime := s.computeRateLimitWait(attempt, retryAfter)
 
 				logging.Warnf("R18: Rate limited (%d), retrying in %v (attempt %d/%d)", resp.StatusCode(), waitTime, attempt+1, s.maxRetries)
 				s.rateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
@@ -311,6 +320,11 @@ type r18ContentIDResolver struct {
 }
 
 func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (string, bool) {
+	resolved, ok, _ := r.resolveURLWithErr(ctx, id)
+	return resolved, ok
+}
+
+func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string) (string, bool, error) {
 	s := r.scraper
 
 	// The local r18.dev dump is consulted once, up front, by Search via
@@ -364,6 +378,9 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 		resp, err := s.doRequestWithRetryCtx(ctx, dvdIDURL)
 		if err != nil {
 			logging.Debugf("R18: Failed to lookup with %s: %v", idVariation, err)
+			if isRetryExhaustedRateLimit(err) {
+				return "", false, err
+			}
 			continue
 		}
 
@@ -380,7 +397,7 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 						// Marker-carrying display identity match (H/HD-folded) — trust it.
 						contentID := lookupData.ContentID
 						logging.Debugf("R18: ✓ Resolved marker query %s (display %s) to content-id: %s", id, lookupData.DVDID, contentID)
-						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true
+						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true, nil
 					}
 					if returnedDVDID == idVariation {
 						// Exact normalized dvd_id match — trust it immediately, unless
@@ -392,7 +409,7 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 						}
 						contentID := lookupData.ContentID
 						logging.Debugf("R18: ✓ Resolved %s (tried: %s) to content-id: %s", id, idVariation, contentID)
-						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true
+						return fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, contentID), true, nil
 					}
 					// Fuzzy match: null dvd_id, but the content_id core-matches the
 					// query. Record it as a fallback but keep trying variations —
@@ -434,9 +451,12 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 	// is NOT tried first because it may itself be a non-canonical prefix
 	// (e.g. 436abf00030 for ABF-030) that core-matches but is a different product.
 	contentIDURL, err := s.resolveByContentIDVariations(ctx, id)
-	if err == nil && contentIDURL != "" {
+	if err != nil {
+		return "", false, err
+	}
+	if contentIDURL != "" {
 		logging.Debugf("R18: Resolved via content-id variations: %s", contentIDURL)
-		return contentIDURL, true
+		return contentIDURL, true, nil
 	}
 
 	// Step 3: Fall back to the fuzzy dvd_id result (null dvd_id) if variation
@@ -445,10 +465,10 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 	// surfaced it via its fuzzy match.
 	if fuzzyContentIDURL != "" && ctx.Err() == nil {
 		logging.Debugf("R18: Falling back to fuzzy dvd_id content-id: %s", fuzzyContentIDURL)
-		return fuzzyContentIDURL, true
+		return fuzzyContentIDURL, true, nil
 	}
 
-	return "", false
+	return "", false, nil
 }
 
 // Search searches for and scrapes metadata for a given movie ID with context support
@@ -490,6 +510,9 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 			return guardRemasterResult(id, res)
 		} else if fetchErr != nil {
 			logging.Debugf("R18: dump-resolved candidate %s failed for %s: %v", candidateURL, id, fetchErr)
+			if isRetryExhaustedRateLimit(fetchErr) {
+				return nil, fetchErr
+			}
 		}
 	}
 
@@ -497,7 +520,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	resolver := &r18ContentIDResolver{scraper: s}
 
 	var finalURL string
-	if resolvedURL, ok := resolver.ResolveURL(ctx, id); ok {
+	resolvedURL, ok, resolveErr := resolver.resolveURLWithErr(ctx, id)
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
+	if ok {
 		finalURL = resolvedURL
 	} else {
 		// Fallback: use normalized ID URL (normalization is total; it cannot error)
@@ -821,8 +848,8 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 
 	// Fallback: discover screenshots by probing pics.dmm.co.jp when the API returns none
 	// or when the placeholder filter removes all screenshots
-	if len(result.ScreenshotURL) == 0 && result.CoverURL != "" {
-		if discovered := imageutil.DiscoverScreenshots(result.CoverURL, s.client.GetClient()); len(discovered) > 0 {
+	if len(result.ScreenshotURL) == 0 && result.CoverURL != "" && !placeholder.ShouldSkipFilter(ctx) {
+		if discovered := imageutil.DiscoverScreenshotsCtx(ctx, result.CoverURL, s.client.GetClient()); len(discovered) > 0 {
 			logging.Debugf("r18dev: Discovered %d screenshots via cover URL probing for %s", len(discovered), result.ID)
 			result.ScreenshotURL = discovered
 		}
@@ -1007,6 +1034,9 @@ func (s *scraper) resolveByContentIDVariations(ctx context.Context, id string) (
 		if err != nil {
 			failed++
 			logging.Debugf("R18: Failed content-id variation %s: %v", variation, err)
+			if isRetryExhaustedRateLimit(err) {
+				return "", err
+			}
 			continue
 		}
 
@@ -1071,6 +1101,9 @@ func (s *scraper) resolveAwsimgsrcPoster(ctx context.Context, contentID string, 
 
 	// Try each prefix + 3-digit padded number on awsimgsrc
 	for _, prefix := range prefixes {
+		if ctx.Err() != nil {
+			return ""
+		}
 		id := prefix + series + padded3
 		u := fmt.Sprintf("https://awsimgsrc.dmm.com/dig/mono/movie/%s/%sps.jpg", id, id)
 
