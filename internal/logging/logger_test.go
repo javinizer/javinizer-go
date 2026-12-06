@@ -786,4 +786,22 @@ func TestOutputWriter_FollowsLoggerReload(t *testing.T) {
 	if !strings.Contains(string(b2), `"msg":"line-two"`) || !strings.Contains(string(b2), `"level":"error"`) || !strings.Contains(string(b2), `"msg":"panic-line"`) {
 		t.Fatalf("expected JSON-formatted entries in log2, got %q", string(b2))
 	}
+
+	log3 := filepath.Join(tmpDir, "third.log")
+	if err := InitLogger(&Config{Level: "error", Format: "json", Output: log3}); err != nil {
+		t.Fatalf("InitLogger log3: %v", err)
+	}
+	if _, err := w.Write([]byte("filtered-info\n")); err != nil {
+		t.Fatalf("OutputWriter write 3: %v", err)
+	}
+	if _, err := ErrorOutputWriter().Write([]byte("proxy-error\n")); err != nil {
+		t.Fatalf("ErrorOutputWriter write 3: %v", err)
+	}
+	b3, err := os.ReadFile(log3)
+	if err != nil {
+		t.Fatalf("read log3: %v", err)
+	}
+	if strings.Contains(string(b3), "filtered-info") || !strings.Contains(string(b3), `"msg":"proxy-error"`) {
+		t.Fatalf("expected error-only JSON entry in log3, got %q", string(b3))
+	}
 }

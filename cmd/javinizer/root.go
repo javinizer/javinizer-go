@@ -273,7 +273,7 @@ func initConfig() {
 	actualLogOutput := logCfg.Output
 
 	exitOnStartupError("initialize logger", logging.InitLogger(logCfg))
-	log.SetOutput(logging.OutputWriter())
+	log.SetOutput(logging.ErrorOutputWriter())
 
 	// Log file output location (INFO level for visibility). Use the actual logger
 	// output (which for the TUI is the stripped/relocated file-only path) rather than
