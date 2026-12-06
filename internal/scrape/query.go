@@ -7,13 +7,16 @@ import (
 	"net"
 	neturl "net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/panicutil"
-	"golang.org/x/sync/errgroup"
+	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 )
 
 type queryOutcome struct {
@@ -443,13 +446,24 @@ func classifyScraperError(scraperName string, err error, fallbackMsg string) *mo
 // cancelled are not recorded, so a user-initiated batch cancel or a per-file
 // context timeout does not pollute the breaker with false Unavailable counts.
 // The breaker is nil-safe for Scraper instances constructed without New.
+func (s *Scraper) shouldSkipPlaceholderFilter(scraperName string) bool {
+	if s.cfg == nil || len(s.cfg.ScreenshotPriority) == 0 {
+		return false
+	}
+	return !slices.Contains(s.cfg.ScreenshotPriority, scraperName)
+}
+
 func (s *Scraper) queryWithBreaker(ctx context.Context, movieID, rawInput string, scraper models.Scraper) queryOutcome {
 	if s.breaker != nil {
 		if skip := s.breaker.skipFailure(scraper.Name()); skip != nil {
 			return queryOutcome{failure: skip}
 		}
 	}
-	outcome := querySingle(ctx, movieID, rawInput, scraper)
+	queryCtx := ctx
+	if s.shouldSkipPlaceholderFilter(scraper.Name()) {
+		queryCtx = placeholder.WithSkipFilter(ctx)
+	}
+	outcome := querySingle(queryCtx, movieID, rawInput, scraper)
 	if s.breaker != nil && ctx.Err() == nil {
 		if outcome.result != nil {
 			s.breaker.recordOutcome(scraper.Name(), nil)

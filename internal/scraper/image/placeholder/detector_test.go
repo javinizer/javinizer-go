@@ -353,3 +353,24 @@ func TestFilterURLs(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterURLs_WithSkipFilterBypassesHTTPRequests(t *testing.T) {
+	assert.False(t, ShouldSkipFilter(nil))
+	assert.False(t, ShouldSkipFilter(context.Background()))
+
+	skipCtx := WithSkipFilter(context.Background())
+	assert.True(t, ShouldSkipFilter(skipCtx))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected HTTP %s request to %s", r.Method, r.URL.String())
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	urls := []string{server.URL + "/1.jpg", server.URL + "/2.jpg"}
+	cfg := Config{Enabled: true, Threshold: 10 * 1024, Hashes: []string{"deadbeef"}}
+
+	got, removed := FilterURLs(skipCtx, resty.New(), urls, cfg)
+	assert.Equal(t, urls, got)
+	assert.Equal(t, 0, removed)
+}

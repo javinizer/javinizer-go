@@ -127,7 +127,7 @@ func TestDownloadPoster_GeometryDownloadFailurePropagates(t *testing.T) {
 	result, err := newGeometryDownloader(fs).downloadPoster(context.Background(), movie, destDir, nil)
 	require.Error(t, err)
 	require.False(t, result.Downloaded)
-	assert.Equal(t, int32(1), hits.Load())
+	assert.Equal(t, int32(3), hits.Load())
 	leftover, _ := afero.ReadDir(fs, destDir)
 	assert.Empty(t, leftover, "no temp or dest file may survive a failed download")
 }

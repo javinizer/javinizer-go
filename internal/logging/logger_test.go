@@ -5,6 +5,8 @@ package logging
 // but avoid using t.Parallel() in this package.
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -660,5 +662,87 @@ func TestInitLogger_StdoutNotStripped_DoesLeak(t *testing.T) {
 	_ = r.Close()
 	if !strings.Contains(string(outBuf), "this SHOULD leak to stdout") {
 		t.Errorf("expected stdout leak but pipe captured nothing relevant: %q", string(outBuf))
+	}
+}
+
+type stubWriter struct {
+	writeFn func(p []byte) (int, error)
+}
+
+func (s stubWriter) Write(p []byte) (int, error) {
+	return s.writeFn(p)
+}
+
+func TestBuildLogrusLogger_ResilientMultiWriterContinuesAfterFailingWriter(t *testing.T) {
+	var healthy bytes.Buffer
+	brokenStdout := stubWriter{
+		writeFn: func([]byte) (int, error) {
+			return 0, errors.New("invalid handle")
+		},
+	}
+
+	logger, err := buildLogrusLogger(&Config{Level: "info", Format: "text"}, []io.Writer{brokenStdout, &healthy})
+	if err != nil {
+		t.Fatalf("buildLogrusLogger: %v", err)
+	}
+
+	logger.Info("persisted despite broken stdout")
+
+	if !strings.Contains(healthy.String(), "persisted despite broken stdout") {
+		t.Fatalf("expected healthy writer to receive log entry, got %q", healthy.String())
+	}
+}
+
+func TestBuildLogrusLogger_ResilientMultiWriterShortWriteAndAllFail(t *testing.T) {
+	shortWriter := stubWriter{
+		writeFn: func(p []byte) (int, error) {
+			if len(p) == 0 {
+				return 0, nil
+			}
+			return len(p) - 1, nil
+		},
+	}
+	errSecond := errors.New("second writer failed")
+	failingWriter := stubWriter{
+		writeFn: func([]byte) (int, error) {
+			return 0, errSecond
+		},
+	}
+
+	var healthy bytes.Buffer
+	logger, err := buildLogrusLogger(&Config{Level: "info", Format: "text"}, []io.Writer{shortWriter, &healthy})
+	if err != nil {
+		t.Fatalf("buildLogrusLogger: %v", err)
+	}
+	n, err := logger.Out.Write([]byte("hello"))
+	if err != nil || n != 5 {
+		t.Fatalf("expected (5, nil) when second writer succeeds after short write, got (%d, %v)", n, err)
+	}
+	if healthy.String() != "hello" {
+		t.Fatalf("expected healthy writer to receive %q, got %q", "hello", healthy.String())
+	}
+
+	allFailLogger, err := buildLogrusLogger(&Config{Level: "info", Format: "text"}, []io.Writer{shortWriter, failingWriter})
+	if err != nil {
+		t.Fatalf("buildLogrusLogger: %v", err)
+	}
+	n, err = allFailLogger.Out.Write([]byte("hello"))
+	if !errors.Is(err, io.ErrShortWrite) || n != 0 {
+		t.Fatalf("expected (0, io.ErrShortWrite) when all writers fail after short write, got (%d, %v)", n, err)
+	}
+
+	errFirst := errors.New("first writer failed")
+	firstFail := stubWriter{
+		writeFn: func([]byte) (int, error) {
+			return 0, errFirst
+		},
+	}
+	bothErrLogger, err := buildLogrusLogger(&Config{Level: "info", Format: "text"}, []io.Writer{firstFail, failingWriter})
+	if err != nil {
+		t.Fatalf("buildLogrusLogger: %v", err)
+	}
+	n, err = bothErrLogger.Out.Write([]byte("hello"))
+	if !errors.Is(err, errFirst) || n != 0 {
+		t.Fatalf("expected (0, %v) when all writers fail, got (%d, %v)", errFirst, n, err)
 	}
 }

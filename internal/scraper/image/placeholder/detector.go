@@ -16,6 +16,22 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
+type skipFilterKey struct{}
+
+// WithSkipFilter returns a derived context that instructs FilterURLs to bypass HTTP checks.
+func WithSkipFilter(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipFilterKey{}, true)
+}
+
+// ShouldSkipFilter reports whether placeholder filtering has been disabled on ctx.
+func ShouldSkipFilter(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	skip, _ := ctx.Value(skipFilterKey{}).(bool)
+	return skip
+}
+
 func isPlaceholder(ctx context.Context, client *resty.Client, url string, cfg Config) (bool, error) {
 	if url == "" {
 		return false, fmt.Errorf("empty URL")
@@ -132,11 +148,7 @@ const maxConcurrentChecks = 8
 // order and duplicate occurrences are preserved. Empty or disabled input
 // returns the original slice without requests.
 func FilterURLs(ctx context.Context, client *resty.Client, urls []string, cfg Config) ([]string, int) {
-	if len(urls) == 0 {
-		return urls, 0
-	}
-
-	if !cfg.Enabled {
+	if len(urls) == 0 || !cfg.Enabled || ShouldSkipFilter(ctx) {
 		return urls, 0
 	}
 

@@ -11,6 +11,7 @@ import (
 // Config holds the subset of application configuration needed by the Scrape seam.
 type Config struct {
 	ScrapersPriority        []string
+	ScreenshotPriority      []string
 	TranslationEnabled      bool
 	TranslationSettingsHash string
 	TranslationTargetLang   string
@@ -100,17 +101,18 @@ func (a *translationAdapter) Translate(ctx context.Context, movie *models.Movie)
 
 // ConfigFromAppConfig extracts Scrape-relevant fields from the application config.
 //
-// Config-bridge reads: cfg.Scrapers.Priority, cfg.Metadata.Translation.Enabled,
-// cfg.Metadata.Translation.TargetLanguage, cfg.Metadata.Translation.SettingsHash(),
-// cfg.Metadata.ActressDatabase.Enabled, cfg.Metadata.ActressDatabase.CollisionPolicy,
-// cfg.Metadata.ActressDatabase.TrustedCollisionSources, cfg.Scrapers.ScrapeActress,
-// cfg.Scrapers.UserAgent, cfg.Scrapers.Referer, cfg.System.TempDir
+// Config-bridge reads: cfg.Scrapers.Priority, cfg.Metadata.Priority.PerFieldOverride(),
+// cfg.Metadata.Translation.Enabled, cfg.Metadata.Translation.TargetLanguage,
+// cfg.Metadata.Translation.SettingsHash(), cfg.Metadata.ActressDatabase.Enabled,
+// cfg.Metadata.ActressDatabase.CollisionPolicy, cfg.Metadata.ActressDatabase.TrustedCollisionSources,
+// cfg.Scrapers.ScrapeActress, cfg.Scrapers.UserAgent, cfg.Scrapers.Referer, cfg.System.TempDir
 func ConfigFromAppConfig(cfg *config.Config) *Config {
 	if cfg == nil {
 		return nil
 	}
 	c := &Config{
 		ScrapersPriority:        cfg.Scrapers.Priority,
+		ScreenshotPriority:      cfg.Metadata.Priority.PerFieldOverride("screenshot_url"),
 		TranslationEnabled:      cfg.Metadata.Translation.Enabled,
 		TranslationTargetLang:   cfg.Metadata.Translation.TargetLanguage,
 		ActressDBEnabled:        cfg.Metadata.ActressDatabase.Enabled,
