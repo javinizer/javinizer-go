@@ -46,7 +46,7 @@ func operations() []operation {
 			return result{identity: id}, err
 		}},
 		{name: "copy-digest", digest: true, run: func(fs afero.Fs, src, dst string, p fsutil.VerifiedSourceProof) (result, error) {
-			digest, err := fsutil.CopyFileNoReplaceVerifiedDigest(fs, src, dst, p)
+			digest, _, err := fsutil.CopyFileNoReplaceVerifiedDigestMode(fs, src, dst, p, 0o600)
 			return result{digest: digest}, err
 		}},
 		{name: "copy-digest-mode", digest: true, identity: true, run: func(fs afero.Fs, src, dst string, p fsutil.VerifiedSourceProof) (result, error) {
