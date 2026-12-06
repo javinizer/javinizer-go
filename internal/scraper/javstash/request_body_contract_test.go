@@ -42,7 +42,7 @@ func TestSearchSceneRequestWireBody(t *testing.T) {
 		assert.Equal(t, int64(len(want)), r.ContentLength)
 
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"data":{"searchScene":[{"id":"fixture","code":"RECORD-100","title":"Neutral entry"}]}}`)
+		_, _ = io.WriteString(w, `{"data":{"searchScene":[{"id":"fixture","code":"雪 <&> \"Scene\"","title":"Neutral entry"}]}}`)
 	}))
 	defer server.Close()
 

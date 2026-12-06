@@ -35,6 +35,7 @@ var dateFormats = []string{
 	"2006/01/02",
 	"2006.01.02",
 	"01-02-2006",
+	"1-2-2006",
 }
 
 // ParseDate parses s against a set of common date formats and returns the first match.
@@ -126,13 +127,6 @@ func ResolveURL(base, raw string) string {
 	baseURL, err := url.Parse(base)
 	if err != nil {
 		return raw
-	}
-
-	if strings.HasPrefix(raw, "/") {
-		baseURL.Path = raw
-		baseURL.RawQuery = ""
-		baseURL.Fragment = ""
-		return baseURL.String()
 	}
 
 	ref, err := url.Parse(raw)

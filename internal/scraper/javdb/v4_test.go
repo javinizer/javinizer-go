@@ -272,10 +272,10 @@ func TestParseRatingV4(t *testing.T) {
 		wantVotes int
 		wantNil   bool
 	}{
-		{"simple rating", "3.50", 7.0, 50, false},
+		{"simple rating", "3.50", 7.0, 0, false},
 		{"rating with votes", "3.50 (1,234 votes)", 7.0, 1234, false},
 		{"empty string", "", 0, 0, true},
-		{"high rating no scale", "8.5", 8.5, 5, false},
+		{"high rating no scale", "8.5", 8.5, 0, false},
 	}
 
 	for _, tt := range tests {

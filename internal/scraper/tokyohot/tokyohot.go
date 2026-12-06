@@ -29,6 +29,8 @@ var (
 	dateRegex           = regexp.MustCompile(`(\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`)
 	tokyoHotURLIDRe     = regexp.MustCompile(`(?i)^https?://(?:www\.)?tokyo-hot\.com/product/([A-Za-z]{1,4})[-_]?(\d{2,5})(?:[A-Za-z])?(?:/?\?.*)?$`)
 	tokyoHotShortIDRe   = regexp.MustCompile(`(?i)^([A-Za-z]{1,2})[-_]?(\d{2,5})$`)
+	idHyphenRegex       = regexp.MustCompile(`(?i)\b([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*)\b`)
+	idCompactRegex      = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
 )
 
 // productIDLabels name the product ID field of a detail page.
@@ -322,7 +324,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 	}
 
 	result.Maker = extractInfoLinkValue(doc, []string{"メーカー", "Maker", "Studio"})
-	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "Series", "Genre"})
+	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "Series"})
 	result.Description = scraperutil.CleanString(doc.Find("div.sentence").First().Text())
 
 	result.Actresses = extractActresses(doc)
@@ -575,9 +577,15 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, i
 }
 
 func extractID(v string) string {
-	m := regexp.MustCompile(`([A-Za-z]+-?\d+[A-Za-z]?)`).FindStringSubmatch(v)
-	if len(m) > 1 {
-		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	v = strings.TrimSpace(v)
+	if u := scraperutil.ParseHTTPURL(v); u != nil {
+		v = u.Path
+	}
+	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	if m := idCompactRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
 	}
 	return ""
 }

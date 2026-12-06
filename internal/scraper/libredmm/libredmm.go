@@ -136,6 +136,7 @@ func (r *apiResponse) errorMessage() string {
 
 type scraper struct {
 	client          *resty.Client
+	mediaClient     *resty.Client
 	enabled         bool
 	baseURL         string
 	rateLimiter     *ratelimit.Limiter
@@ -144,7 +145,7 @@ type scraper struct {
 	settings        models.ScraperSettings
 }
 
-func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
+func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
 			httpclient.JSONAPIHeaders(),
@@ -153,8 +154,14 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
+	var mediaClient *resty.Client
+	if hasDownloadProxy(settings, downloadProxy) {
+		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
+	}
+
 	s := &scraper{
 		client:          result.Client,
+		mediaClient:     mediaClient,
 		enabled:         settings.Enabled,
 		baseURL:         scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		rateLimiter:     ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
@@ -168,6 +175,20 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	}
 
 	return s
+}
+
+func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
+	if len(downloadProxy) > 0 && downloadProxy[0] != nil {
+		return true
+	}
+	return settings != nil && settings.DownloadProxy != nil
+}
+
+func (s *scraper) mediaHTTPClient() *resty.Client {
+	if s.mediaClient != nil {
+		return s.mediaClient
+	}
+	return s.client
 }
 
 func (s *scraper) Name() string { return "libredmm" }
@@ -311,7 +332,7 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string
 				return nil, fmt.Errorf("LibreDMM returned error: %s", msg)
 			}
 			if resp.Movie != nil {
-				result := payloadToResult(resp.Movie, targetURL, fallbackID, s.client.GetClient())
+				result := payloadToResult(resp.Movie, targetURL, fallbackID, s.mediaHTTPClient().GetClient())
 				s.filterPlaceholderScreenshotsCtx(ctx, result)
 				return result, nil
 			}
@@ -832,7 +853,7 @@ func (s *scraper) filterPlaceholderScreenshotsCtx(ctx context.Context, result *m
 	}
 
 	cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
-	filtered, count := placeholder.FilterURLs(ctx, s.client, result.ScreenshotURL, cfg)
+	filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
 	if count > 0 {
 		logging.Debugf("libredmm: Filtered %d placeholder screenshots", count)
 		result.ScreenshotURL = filtered

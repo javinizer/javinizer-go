@@ -76,6 +76,39 @@ type ScraperClientResult struct {
 	ProxyEnabled bool
 }
 
+// NewFallbackScraperClient creates a no-proxy scraper client with default timeout/retry fallbacks and configured headers and cookies.
+func NewFallbackScraperClient(settings *models.ScraperSettings, opts ...ScraperHTTPClientOption) *resty.Client {
+	timeout := DefaultTimeout
+	retryCount := DefaultRetryCount
+	if settings != nil {
+		if settings.Timeout > 0 {
+			timeout = time.Duration(settings.Timeout) * time.Second
+		}
+		if settings.RetryCount > 0 || settings.HasExplicitRetryCount() {
+			retryCount = settings.RetryCount
+		}
+	}
+
+	client := NewRestyClientNoProxy(timeout, retryCount)
+
+	httpOpts := &scraperHTTPConfig{}
+	for _, opt := range opts {
+		opt(httpOpts)
+	}
+	for k, v := range httpOpts.headers {
+		client.SetHeader(k, v)
+	}
+	if len(httpOpts.cookies) > 0 {
+		if cookieHeader := (&ScraperClientBuilder{}).buildCookieHeader(httpOpts.cookies); cookieHeader != "" {
+			if existing := client.Header.Get("Cookie"); existing != "" {
+				cookieHeader = existing + "; " + cookieHeader
+			}
+			client.SetHeader("Cookie", cookieHeader)
+		}
+	}
+	return client
+}
+
 // InitScraperClient builds a scraper HTTP client from scraper and global proxy settings, applying the given options.
 func InitScraperClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, opts ...ScraperHTTPClientOption) *ScraperClientResult {
 	// Preserve decoded numeric presence instead of reconstructing a literal,
@@ -100,7 +133,9 @@ func InitScraperClient(settings *models.ScraperSettings, globalProxy *models.Pro
 	client, err := newScraperHTTPClient(&scraperCfg, globalProxy, globalFlareSolverr, allOpts...)
 	if err != nil {
 		logging.Errorf("InitScraperClient: Failed to create HTTP client: %v, using no-proxy fallback", err)
-		client = NewRestyClientNoProxy(time.Duration(settings.Timeout)*time.Second, settings.RetryCount)
+		client = NewFallbackScraperClient(settings, opts...)
+		proxyEnabled = false
+		proxyConfig = nil
 	}
 
 	if proxyEnabled && proxyConfig.URL != "" {

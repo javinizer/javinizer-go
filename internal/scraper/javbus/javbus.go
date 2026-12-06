@@ -2,7 +2,9 @@ package javbus
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"regexp"
@@ -173,24 +175,44 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		fmt.Sprintf("/uncensored/search/%s&type=0&parent=uc", url.PathEscape(id)),
 	}
 
+	hadOK := false
+	var lastErr error
 	for _, host := range searchHosts {
 		for _, p := range searchPaths {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
 			target := strings.TrimRight(host, "/") + p
 			html, status, err := s.fetchPageCtx(ctx, target)
 			if err != nil {
-				if scraperErr, ok := models.AsScraperError(err); ok && scraperErr.Kind == models.ScraperErrorKindBlocked {
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return "", err
+				}
+				if scraperErr, ok := models.AsScraperError(err); ok && (scraperErr.Kind == models.ScraperErrorKindBlocked || scraperErr.Kind == models.ScraperErrorKindRateLimited) {
+					return "", err
+				}
+				lastErr = err
+				continue
+			}
+			if status != http.StatusOK {
+				if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
+					return "", scraperutil.CheckHTTPStatus("JavBus", status)
+				}
+				if status != http.StatusNotFound {
+					lastErr = scraperutil.CheckHTTPStatus("JavBus", status)
 				}
 				continue
 			}
-			if status != 200 {
-				continue
-			}
+			hadOK = true
 
 			if detail := s.findDetailURL(html, host, id); detail != "" {
 				return s.applyLanguageToURL(detail), nil
 			}
 		}
+	}
+
+	if !hadOK && lastErr != nil {
+		return "", lastErr
 	}
 
 	return "", models.NewScraperNotFoundError("JavBus", fmt.Sprintf("movie %s not found on JavBus", id))
@@ -287,7 +309,7 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "系列", "series"})
 	result.Description = extractDescription(doc)
 
-	result.Actresses = extractActresses(doc)
+	result.Actresses = extractActresses(doc, sourceURL)
 	result.Genres = extractGenres(doc)
 
 	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(extractCoverURL(doc, sourceURL))
@@ -427,7 +449,7 @@ func extractInfoLinkValue(doc *goquery.Document, labels []string) string {
 	return value
 }
 
-func extractActresses(doc *goquery.Document) []models.ActressInfo {
+func extractActresses(doc *goquery.Document, base string) []models.ActressInfo {
 	seen := map[string]bool{}
 	actresses := make([]models.ActressInfo, 0)
 
@@ -438,7 +460,11 @@ func extractActresses(doc *goquery.Document) []models.ActressInfo {
 		}
 		seen[name] = true
 
-		info := models.ActressInfo{ThumbURL: scraperutil.CleanString(thumb)}
+		thumb = scraperutil.CleanString(thumb)
+		if thumb != "" {
+			thumb = scraperutil.ResolveURL(base, thumb)
+		}
+		info := models.ActressInfo{ThumbURL: thumb}
 		if scraperutil.HasJapanese(name) {
 			info.JapaneseName = name
 		} else {
@@ -533,8 +559,13 @@ func extractCoverURL(doc *goquery.Document, base string) string {
 			continue
 		}
 		attr := "src"
-		if strings.Contains(sel, "href") {
+		switch {
+		case strings.Contains(sel, "[href]"):
 			attr = "href"
+		case strings.Contains(sel, "[data-src]"):
+			attr = "data-src"
+		case strings.Contains(sel, "[data-original]"):
+			attr = "data-original"
 		}
 		raw := scraperutil.CleanString(node.AttrOr(attr, ""))
 		if raw == "" {

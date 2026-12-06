@@ -2,6 +2,7 @@ package dmm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -77,6 +78,8 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 	}
 
 	allCandidates := make([]urlCandidate, 0)
+	hadOK := false
+	var lastErr error
 
 	for _, searchQuery := range uniqueQueries {
 		searchURLFormatted := fmt.Sprintf(searchURL, searchQuery)
@@ -86,20 +89,31 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 		logging.Debugf("DMM: HTTP client transport proxy setting: %v", s.client.GetClient().Transport != nil)
 
 		if err := s.rateLimiter.Wait(ctx); err != nil {
-			// The concrete limiter only returns the caller's context error.
 			logging.Debugf("DMM: Context cancelled before search query '%s'", searchQuery)
 			return "", fromCache, fmt.Errorf("DMM search cancelled: %w", err)
 		}
 
 		resp, err := s.client.R().SetContext(ctx).Get(searchURLFormatted)
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				logging.Debugf("DMM: Context cancelled during search query '%s': %v", searchQuery, err)
+				return "", fromCache, fmt.Errorf("DMM search cancelled: %w", err)
+			}
 			logging.Debugf("DMM: Search request failed for query '%s': err=%v", searchQuery, err)
+			lastErr = err
 			continue
 		}
-		if resp.StatusCode() != 200 {
+		if resp.StatusCode() != http.StatusOK {
 			logging.Debugf("DMM: Search failed for query '%s': status=%d", searchQuery, resp.StatusCode())
+			if resp.StatusCode() == http.StatusForbidden || resp.StatusCode() == http.StatusUnavailableForLegalReasons || resp.StatusCode() == http.StatusTooManyRequests {
+				return "", fromCache, models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM search returned status code %d", resp.StatusCode()))
+			}
+			if resp.StatusCode() >= http.StatusInternalServerError {
+				lastErr = models.NewScraperStatusError("DMM", resp.StatusCode(), fmt.Sprintf("DMM search returned status code %d", resp.StatusCode()))
+			}
 			continue
 		}
+		hadOK = true
 
 		respBody := resp.String()
 		logging.Debugf("DMM: Search response size: %d bytes", len(respBody))
@@ -130,13 +144,34 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 		}
 	}
 
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fromCache, fmt.Errorf("DMM search cancelled: %w", ctxErr)
+	}
+
+	if len(allCandidates) == 0 && !hadOK && lastErr != nil {
+		return "", fromCache, lastErr
+	}
+
+	var directErr error
 	if len(allCandidates) == 0 {
 		logging.Debugf("DMM: No candidates from search, trying direct URL construction for %s", contentID)
-		allCandidates = s.tryDirectURLs(ctx, contentID)
+		allCandidates, directErr = s.tryDirectURLsWithErr(ctx, contentID)
 	} else if maxPriority(allCandidates) < 200 {
 		logging.Debugf("DMM: Best search candidate has low priority, trying direct URLs for %s", contentID)
-		directCandidates := s.tryDirectURLs(ctx, contentID)
+		var directCandidates []urlCandidate
+		directCandidates, directErr = s.tryDirectURLsWithErr(ctx, contentID)
 		allCandidates = append(allCandidates, directCandidates...)
+	}
+	if directErr != nil {
+		if ctx.Err() != nil || errors.Is(directErr, context.Canceled) || errors.Is(directErr, context.DeadlineExceeded) {
+			return "", fromCache, directErr
+		}
+		if se, ok := models.AsScraperError(directErr); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
+			return "", fromCache, directErr
+		}
+		if len(allCandidates) == 0 {
+			return "", fromCache, directErr
+		}
 	}
 
 	if boundMarker != "" {
@@ -160,7 +195,7 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 	return foundURL, fromCache, nil
 }
 
-func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCandidate {
+func (s *scraper) tryDirectURLsWithErr(ctx context.Context, contentID string) ([]urlCandidate, error) {
 	strippedID := cleanPrefixRegex.ReplaceAllString(strings.ToLower(contentID), "$1")
 
 	// DMM rental PPR catalog prefixes: 1=general, 2=genre, 4=HD, 5=download. Prefix 3 not used for rental.
@@ -181,19 +216,18 @@ func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCand
 	directURLs = append(directURLs, rentalURLs...)
 
 	var candidates []urlCandidate
+	hadReachable := false
+	var lastErr error
 	for _, directURL := range directURLs {
-		// A cancelled probe must not reserve a slot needed by another caller.
-		if ctx.Err() != nil {
-			return candidates
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return candidates, ctxErr
 		}
 		if err := s.rateLimiter.Wait(ctx); err != nil {
-			// The concrete limiter only returns the caller's context error.
 			logging.Debugf("DMM: Context cancelled trying direct URL")
-			return candidates
+			return candidates, err
 		}
-		// An immediately available rate-limit slot may not check cancellation.
-		if ctx.Err() != nil {
-			return candidates
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return candidates, ctxErr
 		}
 
 		resp, err := s.client.R().
@@ -201,23 +235,30 @@ func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCand
 			SetDoNotParseResponse(true).
 			Get(directURL)
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return candidates, err
+			}
 			logging.Debugf("DMM: Direct URL %s request failed: %v", directURL, err)
+			lastErr = err
 			continue
 		}
-		// Raw-response mode transfers body ownership to us on a successful
-		// request. Only headers matter for these probes: close now, without
-		// downloading the page or retaining bodies until every probe finishes.
-		// These are unverified URL candidates, not proof that a movie exists;
-		// Search must still render/parse the selected page and require a title.
-		// On request errors, net/http already closes any redirect response body.
 		if body := resp.RawBody(); body != nil {
 			_ = body.Close()
 		}
-		if resp.StatusCode() == 200 || resp.StatusCode() == 302 {
+		status := resp.StatusCode()
+		if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
+			return candidates, models.NewScraperStatusError("DMM", status, fmt.Sprintf("DMM direct URL returned status code %d", status))
+		}
+		if status >= http.StatusInternalServerError {
+			lastErr = models.NewScraperStatusError("DMM", status, fmt.Sprintf("DMM direct URL returned status code %d", status))
+			logging.Debugf("DMM: Direct URL %s returned status %d", directURL, status)
+			continue
+		}
+		hadReachable = true
+		if status == http.StatusOK || status == http.StatusFound {
 			priority := urlPriority(directURL)
 
 			extractedID := extractContentIDFromURL(directURL)
-			// Always strip rental 'r' suffix - DMM uses it across all URL types, not just /rental/
 			extractedID = stripRentalSuffix(extractedID)
 			idLen := len(extractedID)
 			logging.Debugf("DMM: ✓ Found direct URL (priority %d, ID: %s, len: %d): %s", priority, extractedID, idLen, directURL)
@@ -228,9 +269,12 @@ func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCand
 				idLength:  idLen,
 			})
 		}
-		logging.Debugf("DMM: Direct URL %s returned status %d", directURL, resp.StatusCode())
+		logging.Debugf("DMM: Direct URL %s returned status %d", directURL, status)
 	}
-	return candidates
+	if len(candidates) == 0 && !hadReachable && lastErr != nil {
+		return nil, lastErr
+	}
+	return candidates, nil
 }
 
 func urlPriority(rawURL string) int {
@@ -438,6 +482,12 @@ func rawRemasterCIDPageConflict(doc *goquery.Document, url string) bool {
 	return conflict
 }
 
+func wrapDMMStatusZeroError(msg string, err error) error {
+	se := models.NewScraperStatusError("DMM", 0, fmt.Sprintf("%s: %v", msg, err))
+	se.Cause = err
+	return se
+}
+
 func (s *scraper) ScrapeURL(ctx context.Context, url string) (*models.ScraperResult, error) {
 	if !s.CanHandleURL(url) {
 		return nil, models.NewScraperNotFoundError("DMM", "URL not handled by DMM scraper")
@@ -450,21 +500,21 @@ func (s *scraper) ScrapeURL(ctx context.Context, url string) (*models.ScraperRes
 
 		bodyHTML, err := s.fetchBrowserHTML(ctx, url)
 		if err != nil {
-			return nil, models.NewScraperStatusError("DMM", 0, fmt.Sprintf("browser fetch failed: %v", err))
+			return nil, wrapDMMStatusZeroError("browser fetch failed", err)
 		}
 
 		doc, err = goquery.NewDocumentFromReader(strings.NewReader(bodyHTML))
 		if err != nil {
-			return nil, models.NewScraperStatusError("DMM", 0, fmt.Sprintf("failed to parse HTML from browser: %v", err))
+			return nil, wrapDMMStatusZeroError("failed to parse HTML from browser", err)
 		}
 	} else {
 		if err := s.rateLimiter.Wait(ctx); err != nil {
-			return nil, models.NewScraperStatusError("DMM", 0, fmt.Sprintf("rate limit wait failed: %v", err))
+			return nil, wrapDMMStatusZeroError("rate limit wait failed", err)
 		}
 
 		resp, err := s.client.R().SetContext(ctx).Get(url)
 		if err != nil {
-			return nil, models.NewScraperStatusError("DMM", 0, fmt.Sprintf("failed to fetch URL: %v", err))
+			return nil, wrapDMMStatusZeroError("failed to fetch URL", err)
 		}
 
 		if resp.StatusCode() == 404 {

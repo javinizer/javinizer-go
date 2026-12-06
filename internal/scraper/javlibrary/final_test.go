@@ -126,8 +126,8 @@ func TestExtractActressesFinal(t *testing.T) {
 
 func TestExtractSeriesFinal(t *testing.T) {
 	s := &scraper{}
-	html := `id="video_series"><a href="/series/1">Series Name</a>`
-	series := s.extractSeries(html)
+	html := `<div id="video_series"><a href="/series/1">Series Name</a></div>`
+	series := s.extractSeries(mustParseDoc(t, html))
 	if series != "Series Name" {
 		t.Errorf("expected Series Name, got %q", series)
 	}

@@ -28,7 +28,7 @@ func (m *mappedRetryScraper) ResolveSearchQuery(input string) (string, bool) {
 }
 func (m *mappedRetryScraper) Search(_ context.Context, query string) (*models.ScraperResult, error) {
 	if strings.HasPrefix(query, "MAPPED-") {
-		return nil, errors.New("mapped query failed")
+		return nil, models.NewScraperNotFoundError(m.name, "mapped query not found")
 	}
 	return nil, context.DeadlineExceeded
 }

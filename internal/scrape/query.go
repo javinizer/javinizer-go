@@ -286,10 +286,7 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 			// second request.
 			if se, ok := models.AsScraperError(err); ok {
 				if se.Kind != models.ScraperErrorKindNotFound {
-					// Normalize the scraper name to the registry name (scraper.Name())
-					// so display labels are consistent with the normal Search failure path.
-					se.Scraper = scraper.Name()
-					outcome = queryOutcome{failure: se}
+					outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), err, "")}
 					return
 				}
 			} else {
@@ -312,17 +309,19 @@ func querySingle(ctx context.Context, movieID, rawInput string, scraper models.S
 		}
 
 		if scraperQuery != movieID {
-			retryResult, retryErr := safeSearch(ctx, scraper, movieID)
-			if retryErr == nil {
-				outcome = queryOutcome{result: retryResult}
+			if se, ok := models.AsScraperError(err); ok && se.Kind == models.ScraperErrorKindNotFound {
+				retryResult, retryErr := safeSearch(ctx, scraper, movieID)
+				if retryErr == nil {
+					outcome = queryOutcome{result: retryResult}
+					return
+				}
+				if isContextError(ctx, retryErr) {
+					outcome = queryOutcome{failure: classifyContextError(scraper.Name(), retryErr)}
+					return
+				}
+				outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), retryErr, fmt.Sprintf("%v (mapped query: %v)", retryErr, err))}
 				return
 			}
-			if isContextError(ctx, retryErr) {
-				outcome = queryOutcome{failure: classifyContextError(scraper.Name(), retryErr)}
-				return
-			}
-			outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), retryErr, fmt.Sprintf("%v (mapped query: %v)", retryErr, err))}
-			return
 		}
 
 		outcome = queryOutcome{failure: classifyScraperError(scraper.Name(), err, "")}

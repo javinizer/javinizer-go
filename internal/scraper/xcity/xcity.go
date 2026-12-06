@@ -6,6 +6,7 @@ package xcity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -61,7 +62,7 @@ type scraper struct {
 }
 
 // newScraper creates a new XCITY scraper.
-func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
+func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
 			httpclient.StandardHTMLHeaders(),
@@ -72,7 +73,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	return &scraper{
 		client:      result.Client,
-		imageClient: httpclient.NewImageClient(settings, globalProxy),
+		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
 		enabled:     settings.Enabled,
 		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		imageURL:    defaultImageURL,
@@ -213,6 +214,9 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 		detailURL = s.baseURL + link[1]
 		page, err = s.get(ctx, detailURL, "")
 		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return "", "", "", err
+			}
 			failed++
 			lastErr = err
 			continue

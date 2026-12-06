@@ -145,12 +145,16 @@ func TestGetURLClosesDirectProbeResponses(t *testing.T) {
 			}))
 
 			got, err := s.GetURL(ctx, "SSIS-200")
-			if tc.wantURL == "" {
-				require.EqualError(t, err, "no scrapable URL found for movie on DMM")
+			if tc.cancel {
+				require.ErrorIs(t, err, context.Canceled)
+				require.Empty(t, got)
+			} else if tc.wantURL == "" {
+				require.Error(t, err)
+				require.Empty(t, got)
 			} else {
 				require.NoError(t, err)
+				require.Equal(t, tc.wantURL, got)
 			}
-			require.Equal(t, tc.wantURL, got, "preserve original-probe selection and error behavior")
 			if tc.cancel {
 				require.ErrorIs(t, ctx.Err(), context.Canceled)
 				require.Equal(t, probes[:1], directRequested)

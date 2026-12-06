@@ -21,7 +21,7 @@ func TestResolveURLReferenceContract(t *testing.T) {
 		{"malformed reference", "https://example.com/dir/page", "  bad%zz  ", "bad%zz"},
 		{"malformed absolute passthrough", "https://[", "https://other.com/%zz", "https://other.com/%zz"},
 		{"protocol relative passthrough", "https://[", "//other.com/%zz", "https://other.com/%zz"},
-		{"root path preserves legacy escaping", "https://example.com/dir?q=1#old", "/image.jpg?q=2#part", "https://example.com/image.jpg%3Fq=2%23part"},
+		{"root path resolves query and fragment", "https://example.com/dir?q=1#old", "/image.jpg?q=2#part", "https://example.com/image.jpg?q=2#part"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, ResolveURL(tc.base, tc.raw)) })

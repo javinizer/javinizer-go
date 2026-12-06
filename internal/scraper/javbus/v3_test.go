@@ -263,7 +263,7 @@ func TestExtractActressesV3(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	require.NoError(t, err)
 
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	assert.GreaterOrEqual(t, len(actresses), 1)
 }
 

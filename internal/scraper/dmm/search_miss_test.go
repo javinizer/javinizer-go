@@ -108,9 +108,11 @@ func TestGetURLCtx_AllSearchQueriesFail(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(transport)
 
-	url, err := scraper.getURLCtx(context.Background(), "SSIS-100")
-	require.NoError(t, err)
-	assert.Contains(t, url, "digital/videoa")
+	_, err := scraper.getURLCtx(context.Background(), "SSIS-100")
+	require.Error(t, err)
+	se, ok := models.AsScraperError(err)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusInternalServerError, se.StatusCode)
 }
 
 // --- getURLCtx: no candidates from search or direct URLs ---

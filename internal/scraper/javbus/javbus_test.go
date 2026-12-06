@@ -189,7 +189,7 @@ func TestExtractActresses_SkipsMalformedPlaceholderNames(t *testing.T) {
 		t.Fatalf("failed to build doc: %v", err)
 	}
 
-	got := extractActresses(doc)
+	got := extractActresses(doc, "")
 	if len(got) != 0 {
 		t.Fatalf("expected 0 actresses for malformed placeholders, got %d: %#v", len(got), got)
 	}
@@ -212,7 +212,7 @@ func TestExtractActresses_ParsesValidStarNames(t *testing.T) {
 		t.Fatalf("failed to build doc: %v", err)
 	}
 
-	got := extractActresses(doc)
+	got := extractActresses(doc, "")
 	if len(got) != 1 {
 		t.Fatalf("expected 1 actress, got %d: %#v", len(got), got)
 	}

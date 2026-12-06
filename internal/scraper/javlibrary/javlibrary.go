@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	htmltext "html"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,7 @@ type scraper struct {
 	rateLimiter  *ratelimit.Limiter
 	settings     models.ScraperSettings
 	cookieMu     sync.Mutex
+	cookies      map[string]http.Cookie
 }
 
 // New creates a new JavLibrary scraper.
@@ -60,7 +62,10 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	}
 	if err != nil {
 		logging.Errorf("JavLibrary: Failed to create HTTP client with proxy/flaresolverr: %v, using explicit no-proxy fallback", err)
-		client = httpclient.NewRestyClientNoProxy(time.Duration(settings.Timeout)*time.Second, settings.RetryCount)
+		client = httpclient.NewFallbackScraperClient(settings,
+			httpclient.WithScraperHeaders(httpclient.StandardHTMLHeaders()),
+			httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+		)
 		flaresolverr = nil
 	}
 
@@ -352,6 +357,36 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	return s.parseDetailPage(detailHTML, id, detailURL, s.language)
 }
 
+func (s *scraper) storeCookies(cookies []http.Cookie) {
+	if len(cookies) == 0 {
+		return
+	}
+	s.cookieMu.Lock()
+	if s.cookies == nil {
+		s.cookies = make(map[string]http.Cookie, len(cookies))
+	}
+	for _, c := range cookies {
+		if c.Name != "" {
+			s.cookies[c.Name] = c
+		}
+	}
+	s.cookieMu.Unlock()
+}
+
+func (s *scraper) snapshotCookies() []*http.Cookie {
+	s.cookieMu.Lock()
+	defer s.cookieMu.Unlock()
+	if len(s.cookies) == 0 {
+		return nil
+	}
+	out := make([]*http.Cookie, 0, len(s.cookies))
+	for _, c := range s.cookies {
+		cc := c
+		out = append(out, &cc)
+	}
+	return out
+}
+
 // fetchPageCtx fetches a page via FlareSolverr (if enabled) or direct HTTP with context support.
 func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) {
 	// Rate limit before fetching
@@ -363,8 +398,11 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 	// so userinfo or signed query parameters never leak.
 	logURL := redactPageURL(url)
 
-	// Try direct request first and only escalate to FlareSolverr on blocked/challenge responses.
-	resp, err := s.client.R().SetContext(ctx).Get(url)
+	req := s.client.R().SetContext(ctx)
+	if cookies := s.snapshotCookies(); len(cookies) > 0 {
+		req.SetCookies(cookies)
+	}
+	resp, err := req.Get(url)
 	if err == nil && resp != nil && resp.StatusCode() == 200 {
 		html := string(resp.Body())
 		if !challengedetect.IsCloudflareChallengePage(html) {
@@ -388,12 +426,7 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 					"JavLibrary returned a Cloudflare challenge page (request blocked; check FlareSolverr/proxy configuration)",
 				)
 			}
-			// Apply cookies to client for subsequent requests (thread-safe)
-			s.cookieMu.Lock()
-			for _, c := range cookies {
-				s.client.SetCookie(&c)
-			}
-			s.cookieMu.Unlock()
+			s.storeCookies(cookies)
 			return html, nil
 		}
 		logging.Warnf("JavLibrary: FlareSolverr failed, falling back to direct request result: %v", fsErr)
@@ -484,7 +517,7 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	result.Director = s.extractField(doc, "video_director")
 	result.Maker = s.extractField(doc, "video_maker")
 	result.Label = s.extractField(doc, "video_label")
-	result.Series = s.extractSeries(html)
+	result.Series = s.extractSeries(doc)
 	result.Genres = s.extractGenres(html)
 	result.Actresses, result.CastNameEvidence = s.extractActressesWithEvidence(html)
 	result.CastNameProvenance = castNameProvenance(result.Actresses, result.CastNameEvidence)
@@ -777,21 +810,8 @@ func (s *scraper) extractDescription(html string) string {
 	return ""
 }
 
-// extractSeries extracts the series name from the video_series div
-func (s *scraper) extractSeries(html string) string {
-	// Series is in: <div id="video_series"><a href="...">SeriesName</a></div>
-	re := regexp.MustCompile(`id="video_series"[^>]*>[\s\S]*?<a[^>]*>([^<]+)</a>`)
-	matches := re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return strings.TrimSpace(matches[1])
-	}
-	// Fallback: any text near "Series:"
-	re = regexp.MustCompile(`Series:[\s\S]*?<a[^>]*>([^<]+)</a>`)
-	matches = re.FindStringSubmatch(html)
-	if len(matches) > 1 {
-		return strings.TrimSpace(matches[1])
-	}
-	return ""
+func (s *scraper) extractSeries(doc *goquery.Document) string {
+	return s.extractField(doc, "video_series")
 }
 
 // extractRating extracts the movie rating (score) from the JavLibrary page.

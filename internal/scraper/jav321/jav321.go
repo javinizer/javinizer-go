@@ -25,7 +25,10 @@ const (
 )
 
 var (
-	idRegex          = regexp.MustCompile(`([A-Za-z]+-?\d+[A-Za-z]?)`)
+	idHyphenRegex    = regexp.MustCompile(`(?i)\b([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*)\b`)
+	idCompactRegex   = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
+	leadingIDRegex   = regexp.MustCompile(`(?i)^[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*(?:\s+|$)`)
+	trailingIDRegex  = regexp.MustCompile(`(?i)(?:^|\s+)[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*$`)
 	runtimeRegex     = regexp.MustCompile(`(\d+)\s*(?:minutes|min|分)?`)
 	releaseDateRegex = regexp.MustCompile(`(\d{4}-\d{2}-\d{2})`)
 	stripTagsRegex   = regexp.MustCompile(`(?s)<[^>]*>`)
@@ -278,8 +281,22 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		Language:  "ja",
 	}
 
-	if t := scraperutil.CleanString(doc.Find(".panel-heading h3").First().Text()); t != "" {
-		result.Title = stripTrailingID(t)
+	htmlText, _ := doc.Html()
+	rawHeading := scraperutil.CleanString(doc.Find(".panel-heading h3").First().Text())
+
+	if id := extractLabeledValue(htmlText, idLabels); id != "" {
+		result.ID = strings.ToUpper(extractID(id))
+	}
+	if result.ID == "" {
+		result.ID = extractHyphenID(rawHeading)
+	}
+	if result.ID == "" {
+		result.ID = strings.ToUpper(strings.TrimSpace(fallbackID))
+	}
+	result.ContentID = result.ID
+
+	if rawHeading != "" {
+		result.Title = stripTitleID(rawHeading, result.ID)
 		result.OriginalTitle = result.Title
 	}
 	if result.Title == "" {
@@ -290,18 +307,10 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		result.Title = stripTrailingSiteName(title)
 		result.OriginalTitle = result.Title
 	}
-
-	htmlText, _ := doc.Html()
-	if id := extractLabeledValue(htmlText, idLabels); id != "" {
-		result.ID = strings.ToUpper(extractID(id))
-	}
 	if result.ID == "" {
-		result.ID = strings.ToUpper(extractID(result.Title))
+		result.ID = extractHyphenID(result.Title)
+		result.ContentID = result.ID
 	}
-	if result.ID == "" {
-		result.ID = strings.ToUpper(strings.TrimSpace(fallbackID))
-	}
-	result.ContentID = result.ID
 
 	if dateRaw := extractLabeledValue(htmlText, []string{"発売日", "配信開始日", "日期", "date"}); dateRaw != "" {
 		if m := releaseDateRegex.FindStringSubmatch(dateRaw); len(m) > 1 {
@@ -352,10 +361,11 @@ func extractLabeledValue(html string, labels []string) string {
 
 func extractLabeledAnchorValue(html string, labels []string) string {
 	for _, label := range labels {
-		// Dynamic pattern: label is a runtime parameter, cannot pre-compile
-		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*.*?<a[^>]*>(.*?)</a>`)
+		re := regexp.MustCompile(`(?is)<b>\s*` + regexp.QuoteMeta(label) + `\s*</b>\s*:\s*(.*?)(?:<br|</div>|</p>|$)`)
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			return scraperutil.CleanString(stripTags(m[1]))
+			if a := linkRegex.FindStringSubmatch(m[1]); len(a) > 1 {
+				return scraperutil.CleanString(stripTags(a[1]))
+			}
 		}
 	}
 	return ""
@@ -442,7 +452,8 @@ func extractActresses(htmlText string) []models.ActressInfo {
 
 		info := models.ActressInfo{}
 		if scraperutil.HasJapanese(name) {
-			info.JapaneseName = strings.ReplaceAll(name, "（", "(")
+			name = strings.ReplaceAll(name, "（", "(")
+			info.JapaneseName = strings.ReplaceAll(name, "）", ")")
 		} else {
 			// CleanString and the empty-name guard guarantee at least one field.
 			parts := strings.Fields(name)
@@ -570,17 +581,46 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, i
 	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "Jav321", true)
 }
 
+func extractHyphenID(v string) string {
+	v = strings.TrimSpace(v)
+	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	return ""
+}
+
 func extractID(v string) string {
 	v = strings.TrimSpace(v)
-	if m := idRegex.FindStringSubmatch(v); len(m) > 1 {
-		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	if u := scraperutil.ParseHTTPURL(v); u != nil {
+		v = u.Path
+	}
+	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	if m := idCompactRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
 	}
 	return ""
 }
 
 func stripTrailingID(title string) string {
 	title = scraperutil.CleanString(title)
-	title = idRegex.ReplaceAllString(title, "")
+	title = leadingIDRegex.ReplaceAllString(title, "")
+	title = trailingIDRegex.ReplaceAllString(title, "")
+	return scraperutil.CleanString(title)
+}
+
+func stripTitleID(title, movieID string) string {
+	title = stripTrailingID(title)
+	movieID = strings.TrimSpace(movieID)
+	if movieID == "" {
+		return title
+	}
+	idPat := regexp.QuoteMeta(movieID)
+	leadRe := regexp.MustCompile(`(?i)^` + idPat + `(?:\s+|$)`)
+	trailRe := regexp.MustCompile(`(?i)(?:^|\s+)` + idPat + `$`)
+	title = leadRe.ReplaceAllString(title, "")
+	title = trailRe.ReplaceAllString(title, "")
 	return scraperutil.CleanString(title)
 }
 

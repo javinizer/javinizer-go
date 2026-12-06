@@ -39,7 +39,7 @@ type scraper struct {
 	settings    models.ScraperSettings
 }
 
-func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
+func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
 			httpclient.StandardHTMLHeaders(),
@@ -48,7 +48,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	)
 	return &scraper{
 		client:      result.Client,
-		imageClient: httpclient.NewImageClient(settings, globalProxy),
+		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
 		enabled:     settings.Enabled,
 		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		imageURL:    defaultImageURL,
