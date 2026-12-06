@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/downloader"
@@ -20,8 +21,37 @@ import (
 // Test doubles for applyOrchImpl.Execute coverage
 // ---------------------------------------------------------------------------
 
+type noopPlanOrganizer struct{}
+
+func (noopPlanOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
+	return &organizer.OrganizeResult{}, nil
+}
+
+func (noopPlanOrganizer) PlanOrganize(_ context.Context, cmd organizer.OrganizeCmd) (*organizer.OrganizePlan, error) {
+	targetPath := ""
+	if cmd.DestDir != "" && cmd.Match.Path != "" {
+		targetPath = filepath.Join(cmd.DestDir, filepath.Base(cmd.Match.Path))
+	}
+	return &organizer.OrganizePlan{
+		SourcePath: cmd.Match.Path,
+		TargetDir:  cmd.DestDir,
+		TargetPath: targetPath,
+	}, nil
+}
+
+func (noopPlanOrganizer) PlanSourceExists(*organizer.OrganizePlan) bool { return false }
+
+func (noopPlanOrganizer) ExecuteOrganizePlan(*organizer.OrganizePlan, bool, organizer.LinkMode) (*organizer.OrganizeResult, error) {
+	return &organizer.OrganizeResult{}, nil
+}
+
+func (noopPlanOrganizer) PlanSubtitleMoves(*organizer.OrganizePlan) []models.SubtitleMove { return nil }
+
+func (noopPlanOrganizer) SubtitleSourcePaths(models.FileMatchInfo) []string { return nil }
+
 // stubOrganizer implements organizer.OrganizerInterface
 type stubOrganizer struct {
+	noopPlanOrganizer
 	result *organizer.OrganizeResult
 	err    error
 }

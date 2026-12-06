@@ -24,7 +24,9 @@ import (
 // stubOrganizerToDest skips real file organization and points the pipeline
 // at the requested destination dir, so the integrated crop test exercises
 // merge boundary + download steps with real side effects and no moves.
-type stubOrganizerToDest struct{}
+type stubOrganizerToDest struct {
+	noopPlanOrganizer
+}
 
 func (stubOrganizerToDest) Organize(_ context.Context, cmd organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
 	return &organizer.OrganizeResult{FolderPath: cmd.DestDir}, nil

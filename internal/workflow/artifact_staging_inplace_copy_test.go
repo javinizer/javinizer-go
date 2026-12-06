@@ -91,8 +91,8 @@ func TestArtifactInPlaceCopyPlanningRefusals(t *testing.T) {
 			want := ""
 			switch kind {
 			case "missing-seam":
-				orch.organizer = &stubOrganizer{}
-				want = "requires the organizer planning seam"
+				orch.organizer = nil
+				want = "organize requires an organizer"
 			case "plan-error":
 				planner.err = errors.New("original plan refused")
 				want = planner.err.Error()

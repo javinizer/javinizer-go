@@ -42,7 +42,7 @@ func (r *WordReplacementRepository) Create(ctx context.Context, replacement *mod
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
 	}
-	return r.BaseRepository.Create(ctx, replacement)
+	return WrapDuplicateKey(r.BaseRepository.Create(ctx, replacement))
 }
 
 // Upsert inserts the word replacement or updates the existing record matched by its original text.

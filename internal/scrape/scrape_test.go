@@ -170,7 +170,7 @@ func (f *testFixture) build() *Scraper {
 	if cfg.TranslationEnabled {
 		cfg.TranslationSettingsHash = f.cfg.Metadata.Translation.SettingsHash()
 	}
-	return New(f.registry, f.agg, database.NewActressRepository(f.db), f.movieRepo, f.httpClient, cfg, nil, nil)
+	return New(f.registry, f.agg, database.NewActressRepository(f.db), f.movieRepo, cfg, nil)
 }
 
 func TestScrape_EmptyMovieID(t *testing.T) {

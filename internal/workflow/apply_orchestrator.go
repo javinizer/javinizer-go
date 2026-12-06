@@ -444,17 +444,10 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 // Organize failure releasing its parked claim covers the residual
 // priming→worker vanish window.
 func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error) {
-	if cmd.Organize.Skip {
+	if cmd.Organize.Skip || o.organizer == nil {
 		return organizer.DuplicatePriming{}, nil
 	}
-	planner, ok := o.organizer.(interface {
-		PlanOrganize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizePlan, error)
-		PlanSourceExists(*organizer.OrganizePlan) bool
-	})
-	if !ok {
-		return organizer.DuplicatePriming{}, nil
-	}
-	plan, err := planner.PlanOrganize(ctx, organizer.OrganizeCmd{
+	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{
 		Match:           cmd.Match,
 		Movie:           cmd.Movie,
 		DestDir:         cmd.DestPath,
@@ -468,7 +461,7 @@ func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) 
 	if err != nil {
 		return organizer.DuplicatePriming{}, err
 	}
-	if plan.TargetPath != "" && !planner.PlanSourceExists(plan) {
+	if plan.TargetPath != "" && !o.organizer.PlanSourceExists(plan) {
 		return organizer.DuplicatePriming{}, nil
 	}
 	if decision, ok := cmd.Organize.VideoCollisionDecisions[filepath.Clean(plan.SourcePath)]; ok && decision.Policy == "skip" && filepath.Clean(decision.Source) == filepath.Clean(plan.SourcePath) && filepath.Clean(decision.Destination) == filepath.Clean(plan.TargetPath) {
@@ -483,6 +476,9 @@ func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) 
 
 // stepOrganize executes the organize step: move/link files to destination.
 func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
+	if o.organizer == nil {
+		return fmt.Errorf("organize requires an organizer")
+	}
 	organizeCmd := organizer.OrganizeCmd{
 		Match:            cmd.Match,
 		Movie:            state.movie,
@@ -500,10 +496,6 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 	// and the NFO still target the staged folder structure without the
 	// multi-GB payload ever being copied into the staging tree.
 	if state.artifact != nil && state.artifact.videoStagingDeferred() {
-		planner, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
-			return fmt.Errorf("video-deferred organize requires the organizer planning seam")
-		}
 		organizeToDestination := cmd.OperationMode == "" || cmd.OperationMode == operationmode.OperationModeOrganize
 		if state.artifact.inPlace || organizeToDestination {
 			// Apply path budgets to the real destination. A temporary stage
@@ -512,7 +504,7 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 			organizeCmd.Match.Path = state.artifact.sourcePath
 			organizeCmd.DestDir = state.artifact.finalRoot
 		}
-		plan, planErr := planner.PlanOrganize(ctx, organizeCmd)
+		plan, planErr := o.organizer.PlanOrganize(ctx, organizeCmd)
 		if planErr != nil {
 			return planErr
 		}
@@ -546,18 +538,11 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 		return nil
 	}
 	if state.artifact != nil && state.artifact.inPlace {
-		// Copy-only in-place work must stay inside the private stage. Planning
-		// against the real source preserves dedicated-folder selection and
-		// conflict checks, but the first execute may only rename staged files.
-		planner, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
-			return fmt.Errorf("in-place staged organize requires the organizer planning seam")
-		}
 		finalCmd := organizeCmd
 		finalCmd.Match = state.artifact.original.Match
 		finalCmd.Match.Path = state.artifact.sourcePath
 		finalCmd.DestDir = state.artifact.original.DestPath
-		plan, err := planner.PlanOrganize(ctx, finalCmd)
+		plan, err := o.organizer.PlanOrganize(ctx, finalCmd)
 		if err != nil {
 			return err
 		}

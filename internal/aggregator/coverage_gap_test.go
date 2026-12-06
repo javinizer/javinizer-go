@@ -12,35 +12,6 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// aggregator.go – Config() and TemplateEngine() non-nil receiver paths
-// ---------------------------------------------------------------------------
-
-func TestConfig_NonNilReceiver(t *testing.T) {
-	cfg := &Config{
-		Metadata:         &MetadataConfig{},
-		ScrapersPriority: []string{"r18dev"},
-	}
-	agg := New(cfg, nil, nil, nil)
-	require.NotNil(t, agg)
-
-	result, err := agg.Config()
-	assert.NoError(t, err)
-	assert.Same(t, cfg, result)
-}
-
-func TestTemplateEngine_NonNilReceiver(t *testing.T) {
-	cfg := &Config{
-		Metadata:         &MetadataConfig{},
-		ScrapersPriority: []string{"r18dev"},
-	}
-	agg := New(cfg, nil, nil, nil)
-	require.NotNil(t, agg)
-
-	te, err := agg.TemplateEngine()
-	assert.NoError(t, err)
-	assert.NotNil(t, te)
-}
-
 // ---------------------------------------------------------------------------
 // aggregator.go – New() with nil TemplateEngine (line 104-106)
 // ---------------------------------------------------------------------------

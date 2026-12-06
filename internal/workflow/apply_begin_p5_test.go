@@ -11,6 +11,7 @@ import (
 )
 
 type beginGuardOrganizer struct {
+	noopPlanOrganizer
 	calls int
 }
 

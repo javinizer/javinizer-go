@@ -59,7 +59,7 @@ func durableRefreshWorkflow(db *database.DB, source *durableRefreshSource) *Work
 	appcfg := config.DefaultConfig(nil, nil)
 	agg := aggregator.New(&aggregator.Config{Metadata: aggregator.MetadataConfigFromApp(&appcfg.Metadata), ScrapersPriority: []string{source.Name()}}, nil, nil, nil)
 	repo := database.NewMovieRepository(db)
-	engine := scrape.New(registry, agg, database.NewActressRepository(db), repo, nil, &scrape.Config{ScrapersPriority: []string{source.Name()}, ScrapeActress: true, ActressDBEnabled: true}, nil, nil)
+	engine := scrape.New(registry, agg, database.NewActressRepository(db), repo, &scrape.Config{ScrapersPriority: []string{source.Name()}, ScrapeActress: true, ActressDBEnabled: true}, nil)
 	return &Workflow{scrape: newScrapeOrchestrator(engine, repo, "", nil, nfo.NFONameConfig{}, nil)}
 }
 

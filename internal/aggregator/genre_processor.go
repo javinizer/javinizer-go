@@ -11,26 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// genreProcessorInterface defines the contract for genre replacement and filtering.
-// Extracted from Aggregator to isolate genre concerns with their own cache and mutex.
-type genreProcessorInterface interface {
-	// applyReplacement applies genre replacement if one exists in the cache.
-	// Returns the replacement if found, or the original if no mapping exists.
-	// When auto-add is enabled and a repo is available, unknown genres are
-	// persisted as identity mappings.
-	applyReplacement(original string) string
-
-	// isIgnored checks whether a genre should be excluded based on compiled
-	// regex patterns from the ignore_genres config or exact string matches.
-	isIgnored(genre string) bool
-
-	// Reload refreshes the genre replacement cache from the database.
-	Reload(ctx context.Context)
-}
-
-// genreProcessor owns genre replacement and regex-based filtering.
-// Each instance has its own cache, mutex, and repository — no shared mutable
-// state with the parent Aggregator.
 type genreProcessor struct {
 	cfg                *MetadataConfig
 	repo               genreLookup

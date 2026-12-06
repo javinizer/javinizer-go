@@ -128,6 +128,7 @@ func TestRevalidateAdmittedSourceStatFaultRefuses(t *testing.T) {
 }
 
 type identityProbeExecutor struct {
+	noopPlanOrganizer
 	moves []models.SubtitleMove
 }
 

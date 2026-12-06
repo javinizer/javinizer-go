@@ -25,9 +25,7 @@ func verifiedStagePublish(t *testing.T, orch *applyOrchImpl, org organizer.Organ
 	t.Helper()
 	stage, _, err := orch.prepareArtifact(context.Background(), cmd)
 	require.NoError(t, err)
-	executor, ok := org.(artifactPlanExecutor)
-	require.True(t, ok)
-	stagedPlan, planErr := executor.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, MoveFiles: true, OperationMode: stage.original.OperationMode})
+	stagedPlan, planErr := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, MoveFiles: true, OperationMode: stage.original.OperationMode})
 	require.NoError(t, planErr)
 	state := &applyPipelineState{operationID: "op", organizeResult: &organizer.OrganizeResult{NewPath: stagedPlan.TargetPath, FolderPath: stagedPlan.TargetDir}}
 	return stage, state, stage.publish(context.Background(), orch, state, nil)

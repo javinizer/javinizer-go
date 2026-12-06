@@ -38,7 +38,7 @@ func TestVideoCollisionPreflightRefusalGates(t *testing.T) {
 			case "invalid-policy":
 				cmd.Organize.VideoCollisionPolicy = "invalid"
 			case "no-executor":
-				env.orch.organizer = noPlanOrganizer{}
+				env.orch.organizer = nil
 				cmd.Organize.VideoCollisionPolicy = videocollision.Skip
 			case "plan-error":
 				planner.err = os.ErrPermission

@@ -18,6 +18,7 @@ import (
 // read-only priming seam (PlanOrganize + PlanSourceExists) the workflow's
 // planning leg asserts on (codex r2 P2).
 type primingStubOrganizer struct {
+	noopPlanOrganizer
 	plan        *organizer.OrganizePlan
 	planErr     error
 	sourceGone  bool // PlanSourceExists reports false (source vanished)

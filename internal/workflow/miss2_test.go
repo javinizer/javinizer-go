@@ -490,9 +490,8 @@ func TestBuildScraper_NilMovieRepo(t *testing.T) {
 	scrapeCfg := scrape.ConfigFromAppConfig(cfg)
 	aggCfg := aggregator.ConfigFromAppConfig(cfg)
 	registry := scraperutil.NewScraperRegistry()
-	fs := afero.NewMemMapFs()
 
-	_, _, err = buildScraper(scrapeCfg, aggCfg, nil, registry, nil, fs,
+	_, _, err = buildScraper(scrapeCfg, aggCfg, nil, registry,
 		database.ContentRepos{MovieRepo: nil},
 		database.ReplacementRepos{},
 	)
