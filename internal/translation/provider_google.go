@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -100,34 +99,9 @@ func translateWithGooglePaid(ctx context.Context, httpClient httpclient.HTTPClie
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := httpClient.Do(req)
+	respBody, err := executeTranslationRequest(httpClient, req, "google paid")
 	if err != nil {
-		// Wrap raw transport errors as a typed provider error so the request URL
-		// (which carries the API key in paid mode) is not leaked through logs/errors.
-		logging.Debugf("google paid translation request failed (texts=%d)", len(texts))
-		return nil, &translationError{
-			Kind:    TranslationErrorProvider,
-			Message: "google paid translation request failed",
-		}
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationResponseSize))
-	if err != nil {
-		logging.Debugf("google paid translation response read failed: %v", err)
-		return nil, &translationError{
-			Kind:    TranslationErrorProvider,
-			Message: "google paid translation response read failed",
-		}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// Status-only message: do not embed the provider response body, which can
-		// contain diagnostics or echo the translated text.
-		return nil, &translationError{
-			Kind:       TranslationErrorHTTPStatus,
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("google paid translation failed with status %d", resp.StatusCode),
-		}
+		return nil, err
 	}
 
 	var decoded googlePaidTranslateResponse
@@ -248,27 +222,9 @@ func performGoogleFreeTranslation(ctx context.Context, httpClient httpclient.HTT
 		return googleFreeResult{err: &translationError{Kind: TranslationErrorProvider, Message: "google free translation: failed to build request"}}
 	}
 
-	resp, err := httpClient.Do(req)
+	respBody, err := executeTranslationRequest(httpClient, req, "google free")
 	if err != nil {
-		// Wrap raw transport errors so the request URL (which carries the q= text)
-		// is not leaked through logs/errors.
-		logging.Debugf("google free translation request failed (text length=%d)", len(text))
-		return googleFreeResult{err: &translationError{Kind: TranslationErrorProvider, Message: "google free translation request failed"}}
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTranslationResponseSize))
-	if readErr != nil {
-		logging.Debugf("google free translation response read failed: %v", readErr)
-		return googleFreeResult{err: &translationError{Kind: TranslationErrorProvider, Message: "google free translation response read failed"}}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		logging.Debugf("Translation (google-free): HTTP %d (text length=%d, body length=%d)", resp.StatusCode, len(text), len(respBody))
-		return googleFreeResult{err: &translationError{
-			Kind:       TranslationErrorHTTPStatus,
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("google free translation failed with status %d", resp.StatusCode),
-		}}
+		return googleFreeResult{err: err}
 	}
 
 	translated, err := parseGoogleFreeResponse(respBody)
