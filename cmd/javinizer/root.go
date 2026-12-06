@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -203,9 +200,7 @@ func isConfigMigrateCommand(cmd *cobra.Command) bool {
 
 // Execute runs the root command
 func Execute() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return rootCmd.ExecuteContext(ctx)
+	return rootCmd.Execute()
 }
 
 // exitOnStartupError reports a failed CLI initialization stage before exiting.
@@ -224,7 +219,7 @@ func initConfig() {
 		if _, err := os.Stat(cfgFile); os.IsNotExist(err) {
 			return
 		}
-		preCfg, err := config.Load(cfgFile)
+		preCfg, err := config.LoadForMigration(cfgFile)
 		if err != nil {
 			exitOnStartupError("load config", err)
 			return

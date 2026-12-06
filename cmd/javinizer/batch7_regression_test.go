@@ -49,7 +49,7 @@ func TestInitConfig_ExplicitConfigFlagBeatsJAVINIZER_CONFIG(t *testing.T) {
 func TestInitConfig_ConfigMigrateDoesNotAutoMigrateLegacyOrCreateMissing(t *testing.T) {
 	tmpDir := t.TempDir()
 	legacyPath := filepath.Join(tmpDir, "legacy.yaml")
-	legacyContent := "config_version: 2\nserver:\n  port: 8765\n"
+	legacyContent := "config_version: 2\nserver:\n  port: 8765\nscrapers:\n  r18:\n    enabled: true\n"
 	require.NoError(t, os.WriteFile(legacyPath, []byte(legacyContent), 0o600))
 
 	parent := &cobra.Command{Use: "config"}
