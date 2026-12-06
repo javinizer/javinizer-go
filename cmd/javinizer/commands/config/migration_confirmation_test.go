@@ -94,3 +94,38 @@ func TestMigrationRejectsUnsupportedLegacyVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, backups)
 }
+
+func TestLegacyMigrationHandlesRemovedScraperKeysWithoutResurrection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	legacyYAML := "config_version: 2\nserver:\n  port: 9999\nscrapers:\n  dmm:\n    enabled: false\n    removed_legacy_key: true\n"
+	require.NoError(t, os.WriteFile(path, []byte(legacyYAML), 0o600))
+	t.Setenv("JAVINIZER_CONFIG", path)
+	oldContext := appconfig.GetMigrationContext()
+	t.Cleanup(func() { appconfig.SetMigrationContext(oldContext) })
+
+	dryCmd := newMigrateCommand()
+	dryCmd.SetArgs([]string{"--dry-run"})
+	require.NoError(t, dryCmd.Execute())
+
+	inputPath := filepath.Join(dir, "answer")
+	require.NoError(t, os.WriteFile(inputPath, []byte("y\n"), 0o600))
+	input, err := os.Open(inputPath)
+	require.NoError(t, err)
+	oldStdin := os.Stdin
+	os.Stdin = input
+	t.Cleanup(func() { os.Stdin = oldStdin; require.NoError(t, input.Close()) })
+
+	cmd := newMigrateCommand()
+	require.NoError(t, cmd.Execute())
+
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NotContains(t, string(after), "removed_legacy_key")
+	require.Contains(t, string(after), "config_version: 3")
+
+	loaded, err := appconfig.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, appconfig.CurrentConfigVersion, loaded.ConfigVersion)
+	require.Empty(t, loaded.Scrapers.Overrides)
+}

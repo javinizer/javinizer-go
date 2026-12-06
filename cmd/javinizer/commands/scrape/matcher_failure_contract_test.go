@@ -23,7 +23,7 @@ func TestRunMatcherFailurePreservesBorrowedDatabase(t *testing.T) {
 	cfg.Matching.RegexPattern = "[unterminated"
 	require.NoError(t, config.Save(cfg, path))
 	_, err = config.LoadOrCreate(path)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "file_matching.regex_pattern is invalid")
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	registry := scraperutil.NewScraperRegistry()
@@ -38,7 +38,7 @@ func TestRunMatcherFailurePreservesBorrowedDatabase(t *testing.T) {
 	movie, results, err := scrape.Run(context.Background(), scrape.NewCommand(), []string{"TEST-001"}, path, deps)
 	require.Nil(t, movie)
 	require.Nil(t, results)
-	require.ErrorContains(t, err, "failed to create factory config: buildMatcher:")
+	require.ErrorContains(t, err, "file_matching.regex_pattern is invalid")
 	var syntaxErr *syntax.Error
 	require.ErrorAs(t, err, &syntaxErr)
 	require.Equal(t, syntax.ErrMissingBracket, syntaxErr.Code)

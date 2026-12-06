@@ -7,13 +7,14 @@ import (
 )
 
 func getMigration(fromVersion int) (Migration, bool) {
-	m, ok := migrations[fromVersion]
-	return m, ok
+	return lookupMigration(fromVersion)
 }
 
 func resetMigrations() {
+	migrationMu.Lock()
 	migrations = make(map[int]Migration)
 	migrationContext = MigrationContext{}
+	migrationMu.Unlock()
 }
 
 // restoreRealMigrations re-registers the production LegacyMigration.

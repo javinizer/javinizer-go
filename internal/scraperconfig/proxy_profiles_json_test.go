@@ -507,3 +507,31 @@ func TestProxyConfig_UnmarshalJSON_MalformedProfilesReceiverUnchanged(t *testing
 		})
 	}
 }
+
+func TestProxyConfig_UnmarshalJSON_NullIsNoOp(t *testing.T) {
+	t.Parallel()
+
+	p := ProxyConfig{
+		Enabled:        true,
+		DefaultProfile: "main",
+		Profiles: map[string]ProxyProfile{
+			"main": {URL: "http://main:8080"},
+		},
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(`null`), &p))
+	assert.True(t, p.Enabled)
+	assert.Equal(t, "main", p.DefaultProfile)
+	assert.Equal(t, "http://main:8080", p.Profiles["main"].URL)
+
+	require.NoError(t, (&p).UnmarshalJSON([]byte(`  null  `)))
+	assert.True(t, p.Enabled)
+	assert.Equal(t, "main", p.DefaultProfile)
+
+	type wrapper struct {
+		Proxy ProxyConfig `json:"proxy"`
+	}
+	w := wrapper{Proxy: p}
+	require.NoError(t, json.Unmarshal([]byte(`{"proxy": null}`), &w))
+	assert.Equal(t, "http://main:8080", w.Proxy.Profiles["main"].URL)
+}

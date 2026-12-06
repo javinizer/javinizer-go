@@ -56,9 +56,33 @@ func (cs *ConfigStorage) Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// LoadForMigration reads configuration from a YAML file, allowing legacy schema versions
+// to bypass strict v3 scraper validation so they can reach migration.
+func LoadForMigration(path string) (*Config, error) {
+	return defaultStorage().LoadForMigration(path)
+}
+
+// LoadForMigration reads configuration from a YAML file using the configured filesystem,
+// allowing legacy schema versions to bypass strict v3 validation.
+func (cs *ConfigStorage) LoadForMigration(path string) (*Config, error) {
+	data, err := afero.ReadFile(cs.fs, path)
+	if err != nil {
+		if isNotExist(err) {
+			return DefaultConfig(nil, nil), nil
+		}
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+	return decodeConfigForMigrationBytes(data)
+}
+
 // Save writes the configuration to a YAML file.
 func Save(cfg *Config, path string) error {
 	return defaultStorage().Save(cfg, path)
+}
+
+// SaveFresh writes the configuration to a YAML file without merging into any existing file on disk.
+func SaveFresh(cfg *Config, path string) error {
+	return defaultStorage().SaveFresh(cfg, path)
 }
 
 // SaveSparse saves a config using sparse diff + reconciliation via the default OS storage.
@@ -179,6 +203,38 @@ func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile fu
 	return nil
 }
 
+// SaveFresh writes the configuration to a YAML file using the configured filesystem
+// without merging into any existing file on disk.
+func (cs *ConfigStorage) SaveFresh(cfg *Config, path string) error {
+	dir := filepath.Dir(path)
+	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
+		return fmt.Errorf("failed to create config directory: %w", err)
+	}
+
+	unlock, err := cs.acquireLock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return cs.writeConfigFreshLocked(cfg, path, configToYAMLDocument, defaultYAMLEncoderFactory)
+}
+
+func (cs *ConfigStorage) writeConfigFreshLocked(cfg *Config, path string, toYAMLDoc func(*Config) (*yaml.Node, error), factory func(io.Writer) yamlEncoder) error {
+	doc, err := toYAMLDoc(cfg)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := encodeYAMLDocumentWith(&buf, doc, factory); err != nil {
+		return err
+	}
+	if err := cs.atomicReplace(path, buf.Bytes(), FilePerm); err != nil {
+		return fmt.Errorf("failed to write config file: %w", err)
+	}
+	return nil
+}
+
 // LoadOrCreate loads config from file or creates it with defaults.
 func LoadOrCreate(path string) (*Config, error) {
 	return defaultStorage().LoadOrCreate(path)
@@ -201,44 +257,17 @@ func (cs *ConfigStorage) LoadOrCreate(path string) (*Config, error) {
 
 // loadExisting applies migrations and runtime preparation to an existing config.
 func (cs *ConfigStorage) loadExisting(path string) (*Config, error) {
-	cfg, err := cs.Load(path)
+	cfg, err := cs.LoadForMigration(path)
 	if err != nil {
 		return nil, err
 	}
 
 	if cfg.ConfigVersion < CurrentConfigVersion {
-		SetMigrationContext(MigrationContext{
-			ConfigPath: path,
-			DryRun:     false,
-		})
-
-		if cfg.ConfigVersion <= 2 {
-			fmt.Fprintf(os.Stderr, "\n⚠️  WARNING: Your config (version %d) is outdated.\n", cfg.ConfigVersion)
-			fmt.Fprintf(os.Stderr, "   A backup will be created at: %s.bak-<timestamp>\n", path)
-			fmt.Fprintf(os.Stderr, "   A fresh configuration will be generated from defaults.\n")
-			fmt.Fprintf(os.Stderr, "   Your previous settings will NOT be preserved.\n\n")
-			fmt.Fprintf(os.Stderr, "[Proceeding with migration...]\n")
-		}
-
-		if err := MigrateToCurrent(cfg); err != nil {
-			return nil, fmt.Errorf("migration failed: %w", err)
-		}
-
-		ctx := GetMigrationContext()
-		if ctx.BackupPath != "" {
-			fmt.Fprintf(os.Stderr, "✓ Backup created: %s\n", ctx.BackupPath)
-		}
-		fmt.Fprintf(os.Stderr, "✓ Config migrated to version %d\n\n", cfg.ConfigVersion)
-
-		if err := cs.Save(cfg, path); err != nil {
-			return nil, fmt.Errorf("failed to save migrated config: %w", err)
-		}
-
-		reloaded, err := cs.Load(path)
+		migrated, err := cs.migrateExistingConfig(path)
 		if err != nil {
-			return nil, fmt.Errorf("failed to re-load migrated config: %w", err)
+			return nil, err
 		}
-		cfg = reloaded
+		cfg = migrated
 	}
 
 	diskCfg := cfg.Clone()
@@ -257,6 +286,54 @@ func (cs *ConfigStorage) loadExisting(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func (cs *ConfigStorage) migrateExistingConfig(path string) (*Config, error) {
+	unlock, err := cs.acquireLock(path)
+	if err != nil {
+		return nil, fmt.Errorf("migration failed: %w", err)
+	}
+	defer unlock()
+
+	cfg, err := cs.LoadForMigration(path)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConfigVersion >= CurrentConfigVersion {
+		return cfg, nil
+	}
+
+	if cfg.ConfigVersion <= 2 {
+		fmt.Fprintf(os.Stderr, "\n⚠️  WARNING: Your config (version %d) is outdated.\n", cfg.ConfigVersion)
+		fmt.Fprintf(os.Stderr, "   A backup will be created at: %s.bak-<timestamp>\n", path)
+		fmt.Fprintf(os.Stderr, "   A fresh configuration will be generated from defaults.\n")
+		fmt.Fprintf(os.Stderr, "   Your previous settings will NOT be preserved.\n\n")
+		fmt.Fprintf(os.Stderr, "[Proceeding with migration...]\n")
+	}
+
+	ctx := MigrationContext{
+		ConfigPath: path,
+		DryRun:     false,
+		fs:         cs.fs,
+	}
+	if err := migrateToCurrentWithContext(cfg, &ctx); err != nil {
+		return nil, fmt.Errorf("migration failed: %w", err)
+	}
+
+	if ctx.BackupPath != "" {
+		fmt.Fprintf(os.Stderr, "✓ Backup created: %s\n", ctx.BackupPath)
+	}
+	fmt.Fprintf(os.Stderr, "✓ Config migrated to version %d\n\n", cfg.ConfigVersion)
+
+	if err := cs.writeConfigFreshLocked(cfg, path, configToYAMLDocument, defaultYAMLEncoderFactory); err != nil {
+		return nil, fmt.Errorf("failed to save migrated config: %w", err)
+	}
+
+	reloaded, err := cs.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to re-load migrated config: %w", err)
+	}
+	return reloaded, nil
 }
 
 // createFromEmbedded creates a new config file from the embedded example.
@@ -522,6 +599,32 @@ func loadLocked(path string) (*Config, error) {
 // and atomically writes it. Caller must hold the file lock.
 func writeLocked(path string, cfg *Config) error {
 	return defaultStorage().writeConfigLocked(cfg, path, os.ReadFile, configToYAMLDocument, defaultYAMLEncoderFactory)
+}
+
+func detectConfigVersionFromBytes(data []byte) (int, error) {
+	var probe struct {
+		ConfigVersion int `yaml:"config_version"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return 0, fmt.Errorf("failed to parse config file: %w", err)
+	}
+	return probe.ConfigVersion, nil
+}
+
+func decodeConfigForMigrationBytes(data []byte) (*Config, error) {
+	version, err := detectConfigVersionFromBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	if version < CurrentConfigVersion {
+		if cfg, err := decodeConfig(data); err == nil {
+			return cfg, nil
+		}
+		cfg := DefaultConfig(nil, nil)
+		cfg.ConfigVersion = version
+		return cfg, nil
+	}
+	return decodeConfig(data)
 }
 
 func decodeConfig(data []byte) (*Config, error) {

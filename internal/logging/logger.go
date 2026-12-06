@@ -55,7 +55,33 @@ type LoggerInitializer interface {
 
 // loggerInit holds the atomic logger state and implements LoggerInitializer.
 type loggerInit struct {
+	mu      sync.Mutex
 	current atomic.Value // holds *loggerState
+}
+
+type closeGuardedWriter struct {
+	mu     sync.RWMutex
+	closed bool
+	wc     io.WriteCloser
+}
+
+func (w *closeGuardedWriter) Write(p []byte) (int, error) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return 0, os.ErrClosed
+	}
+	return w.wc.Write(p)
+}
+
+func (w *closeGuardedWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	w.closed = true
+	return w.wc.Close()
 }
 
 // newLoggerInit creates a LoggerInitializer backed by a fresh atomic.Value.
@@ -121,7 +147,8 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 						return nil, nil, fmt.Errorf("failed to create log file %q: %w", output, err)
 					}
 					_ = file.Close()
-					_ = info
+				} else if info.IsDir() {
+					return nil, nil, fmt.Errorf("log output %q is a directory", output)
 				}
 
 				lj := &lumberjack.Logger{
@@ -131,16 +158,18 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 					MaxAge:     cfg.MaxAgeDays,
 					Compress:   cfg.Compress,
 				}
-				writers = append(writers, lj)
-				closers = append(closers, lj) // Track for cleanup
+				guarded := &closeGuardedWriter{wc: lj}
+				writers = append(writers, guarded)
+				closers = append(closers, guarded)
 			} else {
 				// No rotation - plain file append
 				file, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, config.FilePerm)
 				if err != nil {
 					return nil, nil, fmt.Errorf("failed to open log file %q: %w", output, err)
 				}
-				writers = append(writers, file)
-				closers = append(closers, file) // Track for cleanup
+				guarded := &closeGuardedWriter{wc: file}
+				writers = append(writers, guarded)
+				closers = append(closers, guarded)
 			}
 		}
 	}
@@ -228,7 +257,28 @@ func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error)
 // This function is safe to call multiple times for config reloading.
 //
 // The three-step orchestrator: resolve writers → build logger → swap + cleanup.
+func closeLoggerClosers(state *loggerState, errFormat string) {
+	for _, c := range state.closers {
+		func(closer io.Closer) {
+			defer func() {
+				if r := recover(); r != nil {
+					_, _ = fmt.Fprintf(os.Stderr, "Logger closer panicked: %v\n", r)
+				}
+			}()
+			if err := closer.Close(); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, errFormat, err)
+			}
+		}(c)
+	}
+}
+
 func (li *loggerInit) Init(cfg *Config) error {
+	li.mu.Lock()
+	defer li.mu.Unlock()
+	return li.initLocked(cfg)
+}
+
+func (li *loggerInit) initLocked(cfg *Config) error {
 	if cfg == nil {
 		cfg = &Config{
 			Level:  "info",
@@ -261,25 +311,10 @@ func (li *loggerInit) Init(cfg *Config) error {
 
 	prevValue := li.current.Swap(newState)
 
-	// Close previous file handles to prevent leaks
 	if prevValue != nil {
 		prevState, ok := prevValue.(*loggerState)
-		// Guard against typed nil pointer (can happen after closeLogger)
 		if ok && prevState != nil {
-			// Close old files asynchronously to avoid blocking this call
-			go func(state *loggerState) {
-				defer func() {
-					if r := recover(); r != nil {
-						_, _ = fmt.Fprintf(os.Stderr, "Logger async closer panicked: %v\n", r)
-					}
-				}()
-				for _, c := range state.closers {
-					if err := c.Close(); err != nil {
-						// Log to new logger (or stderr as fallback)
-						_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to close old log file: %v\n", err)
-					}
-				}
-			}(prevState)
+			closeLoggerClosers(prevState, "Warning: failed to close old log file: %v\n")
 		}
 	}
 
@@ -293,11 +328,11 @@ func InitLogger(cfg *Config) error {
 	return globalInit.Init(cfg)
 }
 
-// CloseLogger synchronously closes the current logger's file handles and resets
-// the global logger state to nil. Used by tests that need to ensure all file
-// handles are released before t.TempDir() cleanup, and by the TUI on shutdown.
-func CloseLogger() {
-	prevValue := globalInit.current.Swap((*loggerState)(nil))
+func (li *loggerInit) close() {
+	li.mu.Lock()
+	defer li.mu.Unlock()
+
+	prevValue := li.current.Swap((*loggerState)(nil))
 	if prevValue == nil {
 		return
 	}
@@ -305,11 +340,14 @@ func CloseLogger() {
 	if !ok || prevState == nil {
 		return
 	}
-	for _, c := range prevState.closers {
-		if err := c.Close(); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to close log file during shutdown: %v\n", err)
-		}
-	}
+	closeLoggerClosers(prevState, "Warning: failed to close log file during shutdown: %v\n")
+}
+
+// CloseLogger synchronously closes the current logger's file handles and resets
+// the global logger state to nil. Used by tests that need to ensure all file
+// handles are released before t.TempDir() cleanup, and by the TUI on shutdown.
+func CloseLogger() {
+	globalInit.close()
 }
 
 // L returns the current Logger instance from the package-level singleton.
@@ -334,8 +372,13 @@ func (li *loggerInit) L() Logger {
 func (li *loggerInit) getLogrus() *logrus.Logger {
 	v := li.current.Load()
 	if v == nil {
-		_ = li.Init(nil)
+		li.mu.Lock()
 		v = li.current.Load()
+		if v == nil {
+			_ = li.initLocked(nil)
+			v = li.current.Load()
+		}
+		li.mu.Unlock()
 	}
 
 	state, ok := v.(*loggerState)

@@ -69,6 +69,9 @@ func (p *ProxyConfig) UnmarshalYAML(node *yaml.Node) error {
 
 // UnmarshalJSON decodes ProxyConfig preserving profiles presence semantics.
 func (p *ProxyConfig) UnmarshalJSON(data []byte) error {
+	if isNullJSONValue(data) {
+		return nil
+	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err

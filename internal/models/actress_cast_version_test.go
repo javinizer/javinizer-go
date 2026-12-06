@@ -22,3 +22,17 @@ func TestActressCastVersionCanonicalizesOrderAndFields(t *testing.T) {
 		t.Fatalf("cast field change did not change version: %q", got)
 	}
 }
+
+func TestActressCastVersionTieBreakingDelimiterAndFullFields(t *testing.T) {
+	a := Actress{ID: 1, DMMID: 10, FirstName: "ab", LastName: "c"}
+	b := Actress{ID: 1, DMMID: 10, FirstName: "a", LastName: "bc"}
+	if got1, got2 := ActressCastVersion([]Actress{a, b}), ActressCastVersion([]Actress{b, a}); got1 != got2 {
+		t.Fatalf("delimiter collision broke order invariance: %q vs %q", got1, got2)
+	}
+
+	c := Actress{ID: 1, DMMID: 10, FirstName: "Same", LastName: "Name", ThumbURL: "https://a.invalid/1.jpg", Aliases: "x", Origin: "dmm", Verified: false}
+	d := Actress{ID: 1, DMMID: 10, FirstName: "Same", LastName: "Name", ThumbURL: "https://b.invalid/2.jpg", Aliases: "y", Origin: "r18dev", Verified: true}
+	if got1, got2 := ActressCastVersion([]Actress{c, d}), ActressCastVersion([]Actress{d, c}); got1 != got2 {
+		t.Fatalf("extra field differences broke order invariance: %q vs %q", got1, got2)
+	}
+}

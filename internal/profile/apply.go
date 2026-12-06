@@ -379,7 +379,7 @@ func toInt(val any) (int, error) {
 	case uint:
 		return int(v), nil
 	case float64:
-		if math.Trunc(v) != v {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < float64(math.MinInt) || v > float64(math.MaxInt) || (v > 0 && uint64(v) > math.MaxInt) || math.Trunc(v) != v {
 			return 0, fmt.Errorf("expected integer, got %v", v)
 		}
 		return int(v), nil

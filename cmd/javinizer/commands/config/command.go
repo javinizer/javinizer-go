@@ -45,7 +45,7 @@ For current configs, this is a no-op.`,
 				return fmt.Errorf("config file not found: %s", configPath)
 			}
 
-			cfg, err := config.Load(configPath)
+			cfg, err := config.LoadForMigration(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
@@ -102,7 +102,7 @@ For current configs, this is a no-op.`,
 				fmt.Printf("✓ Backup created: %s\n", ctx.BackupPath)
 			}
 
-			if err := config.Save(cfg, configPath); err != nil {
+			if err := config.SaveFresh(cfg, configPath); err != nil {
 				return fmt.Errorf("failed to save migrated config: %w", err)
 			}
 
