@@ -14,6 +14,7 @@ import (
 )
 
 type castGateOrganizer struct {
+	noopPlanOrganizer
 	calls int
 	fs    afero.Fs
 }

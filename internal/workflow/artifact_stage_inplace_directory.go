@@ -32,11 +32,10 @@ func (s *artifactStage) relocateInPlaceDirectory(ctx context.Context, o *applyOr
 	if err := s.revalidateAdmittedSource(s.sourcePath, s.sourceIdentity); err != nil {
 		return err
 	}
-	executor, ok := o.organizer.(artifactPlanExecutor)
-	if !ok {
-		return fmt.Errorf("in-place directory publication requires planned execution")
+	if o.organizer == nil {
+		return fmt.Errorf("in-place directory publication requires an organizer")
 	}
-	plan, err := executor.PlanOrganize(ctx, organizer.OrganizeCmd{Match: s.original.Match, Movie: s.original.Movie, DestDir: s.finalRoot, ForceUpdate: s.original.Organize.ForceUpdate, MoveFiles: true, OperationMode: s.original.OperationMode, ForceRenameFile: s.original.Organize.ForceRenameFile})
+	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: s.original.Match, Movie: s.original.Movie, DestDir: s.finalRoot, ForceUpdate: s.original.Organize.ForceUpdate, MoveFiles: true, OperationMode: s.original.OperationMode, ForceRenameFile: s.original.Organize.ForceRenameFile})
 	if err != nil {
 		return fmt.Errorf("plan in-place directory publication: %w", err)
 	}

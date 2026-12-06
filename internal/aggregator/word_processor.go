@@ -78,26 +78,6 @@ func buildWordReplacementSorted(entries []wordReplacementEntry) []wordReplacemen
 	return sorted
 }
 
-// WordProcessorInterface defines the contract for word replacement.
-// Extracted from Aggregator to isolate word-replacement concerns with
-// their own cache, sorted list, and mutex.
-type wordProcessorInterface interface {
-	// Apply replaces occurrences of known words in the input text according
-	// to the word-replacement cache. Replacements are applied longest-first
-	// to avoid partial matches.
-	Apply(text string) string
-
-	// applyToMovie applies word replacements to all text fields of a Movie,
-	// including translations.
-	applyToMovie(movie *models.Movie)
-
-	// Reload refreshes the word replacement cache from the database.
-	Reload(ctx context.Context)
-}
-
-// WordProcessor owns word replacement logic.
-// Each instance has its own cache, sorted replacement list, and mutex —
-// no shared mutable state with the parent Aggregator.
 type wordProcessor struct {
 	cfg    *MetadataConfig
 	repo   wordLookup

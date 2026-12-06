@@ -64,7 +64,7 @@ func TestScrapePartialAggregateContentIDFallbackDoesNotReplaceEvidence(t *testin
 					source := &fallbackIdentityScraper{mockScraper: mockScraper{name: "identity-adapter", enabled: true, result: raw}, resolved: tc.resolved}
 					f.registry.RegisterInstance(source)
 					aggregate := &partialIdentityAggregator{movie: &models.Movie{ID: "ABC-001", ContentID: tc.aggregate, Title: "Aggregate title"}}
-					engine := New(f.registry, aggregate, nil, f.movieRepo, nil, &Config{ScrapersPriority: []string{"identity-adapter"}}, nil, nil)
+					engine := New(f.registry, aggregate, nil, f.movieRepo, &Config{ScrapersPriority: []string{"identity-adapter"}}, nil)
 					cmd := ScrapeCmd{MovieID: "ABC-001", ForceRefresh: true}
 					if selected {
 						cmd.SelectedScrapers = []string{"identity-adapter"}

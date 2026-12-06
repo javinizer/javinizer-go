@@ -324,14 +324,13 @@ func (o *applyOrchImpl) preflightVideoCollision(ctx context.Context, cmd *ApplyC
 	if cmd.Organize.Skip || cmd.DryRun || (cmd.Organize.ForceUpdate && cmd.Organize.VideoCollisionPolicy == "" && len(cmd.Organize.VideoCollisionDecisions) == 0) {
 		return false, nil
 	}
-	executor, ok := o.organizer.(artifactPlanExecutor)
-	if !ok {
+	if o.organizer == nil {
 		if policy != videocollision.Fail || len(cmd.Organize.VideoCollisionDecisions) > 0 {
 			return false, fmt.Errorf("video collision review requires planned organizer execution")
 		}
 		return false, nil
 	}
-	plan, err := executor.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: cmd.DestPath, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: cmd.DestPath, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
 	if err != nil {
 		return false, err
 	}

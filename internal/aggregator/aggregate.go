@@ -377,7 +377,7 @@ func resolveNameKey(japaneseName, firstName, lastName string) string {
 // ConvertAlias), this keying path is gated only by ActressDatabase.Enabled:
 // removing duplicates is always correct. Falls back to resolveNameKey when
 // the resolver is absent, disabled, or has no alias for the name.
-func resolveCanonicalNameKey(resolver aliasResolverInterface, japaneseName, firstName, lastName string) string {
+func resolveCanonicalNameKey(resolver *aliasResolver, japaneseName, firstName, lastName string) string {
 	if resolver != nil {
 		if canonical := resolver.CanonicalName(japaneseName, firstName, lastName); canonical != "" {
 			if k := models.NormalizeActressNameKey(canonical); k != "" {

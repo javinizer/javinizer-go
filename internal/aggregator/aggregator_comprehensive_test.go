@@ -752,20 +752,6 @@ func TestAggregateWithAllFields(t *testing.T) {
 	assert.Equal(t, "en", movie.Translations[0].Language)
 }
 
-// TestAggregator_NilReceiverMethods tests that nil-receiver calls return errors
-func TestAggregator_NilReceiverMethods(t *testing.T) {
-	var agg *Aggregator
-	cfg, err := agg.Config()
-	assert.Nil(t, cfg)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "nil Aggregator")
-
-	te, err := agg.TemplateEngine()
-	assert.Nil(t, te)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "nil Aggregator")
-}
-
 func TestNewAggregatorResolvesDefaultPriority(t *testing.T) {
 	// Test with empty config - priority should be derived from scraper registrations
 	// (which won't happen in this test since scrapers aren't imported)

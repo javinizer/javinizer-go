@@ -63,7 +63,7 @@ func TestAliasCreditEvidence(t *testing.T) {
 					}
 					require.Equal(t, wantCanonical, aggregated.Actresses[0].FullName())
 					repo := database.NewMovieRepository(db)
-					engine := scrape.New(registry, agg, database.NewActressRepository(db), repo, nil, &scrape.Config{ScrapersPriority: []string{source.Name()}, ActressDBEnabled: true, ScrapeActress: true}, nil, nil)
+					engine := scrape.New(registry, agg, database.NewActressRepository(db), repo, &scrape.Config{ScrapersPriority: []string{source.Name()}, ActressDBEnabled: true, ScrapeActress: true}, nil)
 					wf := &Workflow{scrape: newScrapeOrchestrator(engine, repo, "<ACTORS>", template.NewEngine(), nfo.NFONameConfig{UseCreditedName: useCredited}, nil)}
 					result, meta, err := wf.Scrape(t.Context(), scrape.ScrapeCmd{MovieID: "ALIAS-101"})
 					require.NoError(t, err)

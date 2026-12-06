@@ -379,8 +379,7 @@ func TestDeferredMultipartAdmissionAndOccupiedDestination(t *testing.T) {
 			require.NoError(t, err)
 			cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
 			cmd.Organize.VideoCollisionPolicy = tc.policy
-			planner := env.orch.organizer.(artifactPlanExecutor)
-			plan, err := planner.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, MoveFiles: true})
+			plan, err := env.orch.organizer.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, MoveFiles: true})
 			require.NoError(t, err)
 			target := filepath.Join(plan.TargetDir, stagedArtifactSiblingName(filepath.Base(env.source), filepath.Base(plan.TargetPath), filepath.Base(multipart)))
 			if tc.decision {

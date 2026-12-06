@@ -178,14 +178,14 @@ func TestEnrichActressFields_PartialUpdateUncovered(t *testing.T) {
 // --- Cache (cache.go) ---
 
 func TestTryCache_NilMovieRepoUncovered(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, &Config{}, nil, nil)
+	s := New(nil, nil, nil, nil, &Config{}, nil)
 	result := s.tryCache(context.Background(), ScrapeCmd{MovieID: "TEST-001"}, nil, time.Time{})
 	assert.Nil(t, result)
 }
 
 func TestTryCache_FindByIDNotFoundUncovered(t *testing.T) {
 	mockMovieRepo := &mockMovieRepository{findErr: database.ErrNotFound}
-	s := New(nil, nil, nil, mockMovieRepo, nil, &Config{}, nil, nil)
+	s := New(nil, nil, nil, mockMovieRepo, &Config{}, nil)
 	result := s.tryCache(context.Background(), ScrapeCmd{MovieID: "TEST-001"}, nil, time.Time{})
 	assert.Nil(t, result)
 }
@@ -240,7 +240,7 @@ func TestQuerySingle_PanicRecoveryUncovered(t *testing.T) {
 }
 
 func TestQueryAll_EmptyScrapersUncovered(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, &Config{}, nil, nil)
+	s := New(nil, nil, nil, nil, &Config{}, nil)
 	results, failures := s.queryAll(context.Background(), "MOV-001", "MOV-001", "", nil, time.Now())
 	assert.Nil(t, results)
 	assert.Nil(t, failures)
@@ -250,7 +250,7 @@ func TestQueryAll_SingleScraperUncovered(t *testing.T) {
 	registry := scraperutil.NewScraperRegistry()
 	registry.RegisterInstance(&mockScraper{name: "test", enabled: true, result: &models.ScraperResult{ID: "MOV-001", Title: "Test"}, err: nil})
 	scrapers := registry.GetInstancesByPriorityForInput([]string{"test"}, "")
-	s := New(registry, nil, nil, nil, nil, &Config{}, nil, nil)
+	s := New(registry, nil, nil, nil, &Config{}, nil)
 	results, failures := s.queryAll(context.Background(), "MOV-001", "MOV-001", "", scrapers, time.Now())
 	require.Len(t, results, 1)
 	assert.Equal(t, "MOV-001", results[0].ID)
@@ -258,7 +258,7 @@ func TestQueryAll_SingleScraperUncovered(t *testing.T) {
 }
 
 func TestResolveContentID_NoScraperNamesUncovered(t *testing.T) {
-	s := New(nil, nil, nil, nil, nil, &Config{}, nil, nil)
+	s := New(nil, nil, nil, nil, &Config{}, nil)
 	assert.Equal(t, "MOV-001", s.resolveContentID(context.Background(), "MOV-001", nil))
 }
 

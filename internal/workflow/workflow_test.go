@@ -135,7 +135,7 @@ func (f *testFixture) build() *Workflow {
 	sharedEngine := template.NewEngine()
 
 	translator := scrape.NewTranslatorFromApp(&f.cfg.Metadata.Translation)
-	scraper, _, _ := buildScraper(scrapeCfg, aggCfg, translator, f.registry, f.httpClient, f.fs, f.db.Repositories().ContentRepos, f.db.Repositories().ReplacementRepos)
+	scraper, _, _ := buildScraper(scrapeCfg, aggCfg, translator, f.registry, f.db.Repositories().ContentRepos, f.db.Repositories().ReplacementRepos)
 
 	return &Workflow{
 		scrape:    newScrapeOrchestrator(scraper, f.movieRepo, f.cfg.Metadata.NFO.Format.DisplayTitle, sharedEngine, nfo.NFONameConfig{}, nil),

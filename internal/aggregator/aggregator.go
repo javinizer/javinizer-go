@@ -2,7 +2,6 @@ package aggregator
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/template"
@@ -41,37 +40,15 @@ var _ AggregatorInterface = (*Aggregator)(nil)
 type Aggregator struct {
 	cfg                *Config
 	templateEngine     template.EngineInterface
-	genreProcessor     genreProcessorInterface
-	wordProcessor      wordProcessorInterface
-	aliasResolver      aliasResolverInterface
-	actressMerger      actressMergerInterface
-	resolvedPriorities map[string][]string // Cached resolved priorities — set once in New(), read-only thereafter. Do NOT mutate after construction.
-}
-
-// Config returns the aggregator's configuration.
-func (a *Aggregator) Config() (*Config, error) {
-	if a == nil {
-		return nil, fmt.Errorf("Config called on nil Aggregator")
-	}
-	return a.cfg, nil
-}
-
-// TemplateEngine returns the aggregator's template engine.
-func (a *Aggregator) TemplateEngine() (template.EngineInterface, error) {
-	if a == nil {
-		return nil, fmt.Errorf("TemplateEngine called on nil Aggregator")
-	}
-	return a.templateEngine, nil
+	genreProcessor     *genreProcessor
+	wordProcessor      *wordProcessor
+	aliasResolver      *aliasResolver
+	actressMerger      *actressMerger
+	resolvedPriorities map[string][]string
 }
 
 // ReloadReplacementCaches refreshes the genre, word, and alias replacement
-// caches from their backing repositories. This is the targeted alternative
-// to destroying and rebuilding the entire WorkflowFactory: only the
-// in-memory replacement maps are swapped, so the scraper, matcher,
-// organizer, downloader, and NFO generator remain cached.
-//
-// The reload is individually safe per sub-processor (each owns its own mutex)
-// and is safe to call concurrently with ongoing aggregation.
+// caches from their backing repositories.
 func (a *Aggregator) ReloadReplacementCaches(ctx context.Context) {
 	if a == nil {
 		return
@@ -88,18 +65,7 @@ func (a *Aggregator) ReloadReplacementCaches(ctx context.Context) {
 }
 
 // New creates a new aggregator with injected sub-modules.
-// This is the single constructor — callers construct sub-modules
-// externally and pass them in:
-//
-//	agg := aggregator.New(cfg,
-//	    aggregator.NewGenreProcessor(cfg.Metadata, genreRepo),
-//	    aggregator.NewWordProcessor(cfg.Metadata, wordRepo),
-//	    aggregator.NewAliasResolver(cfg.Metadata, aliasRepo),
-//	)
-//
-// Pass nil sub-modules when their features are not needed or no database
-// is available.
-func New(cfg *Config, genreProcessor genreProcessorInterface, wordProcessor wordProcessorInterface, aliasResolver aliasResolverInterface) *Aggregator {
+func New(cfg *Config, gp *genreProcessor, wp *wordProcessor, ar *aliasResolver) *Aggregator {
 	if cfg == nil {
 		return nil
 	}
@@ -110,9 +76,9 @@ func New(cfg *Config, genreProcessor genreProcessorInterface, wordProcessor word
 	agg := &Aggregator{
 		cfg:            cfg,
 		templateEngine: te,
-		genreProcessor: genreProcessor,
-		wordProcessor:  wordProcessor,
-		aliasResolver:  aliasResolver,
+		genreProcessor: gp,
+		wordProcessor:  wp,
+		aliasResolver:  ar,
 		actressMerger:  newActressMerger(),
 	}
 	agg.resolvePriorities()

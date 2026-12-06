@@ -91,7 +91,7 @@ func TestTryCache_RetranslationSettingsChangePropagatesTranslationWarning(t *tes
 			return "current-hash-9999"
 		}(),
 	}
-	s := New(nil, nil, database.NewActressRepository(db), movieRepo, nil, scrapeCfg, translator, nil)
+	s := New(nil, nil, database.NewActressRepository(db), movieRepo, scrapeCfg, translator)
 
 	result := s.tryCache(context.Background(), ScrapeCmd{MovieID: "ABC-001"}, nil, time.Now())
 
@@ -179,7 +179,7 @@ func TestTryCache_RetranslationEmitsSingleStructuredWarn(t *testing.T) {
 		TranslationTargetLang:   "en",
 		TranslationSettingsHash: "current-hash-9999",
 	}
-	s := New(nil, nil, database.NewActressRepository(db), movieRepo, nil, scrapeCfg, translator, nil)
+	s := New(nil, nil, database.NewActressRepository(db), movieRepo, scrapeCfg, translator)
 
 	result := s.tryCache(context.Background(), ScrapeCmd{MovieID: "ABC-429"}, nil, time.Now())
 

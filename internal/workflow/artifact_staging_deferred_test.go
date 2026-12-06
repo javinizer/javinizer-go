@@ -88,14 +88,6 @@ func TestPrepareArtifactInPlaceCopyKeepsStagedVideoCopy(t *testing.T) {
 	assert.True(t, exists, "in-place stages a real video copy")
 }
 
-type noPlanOrganizer struct{}
-
-func (noPlanOrganizer) Organize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
-	return nil, errors.New("unused")
-}
-
-// The deferred organize step requires the planner seam: an organizer without
-// PlanOrganize must fail the organize step instead of silently doing nothing.
 func TestDeferredOrganizeRequiresPlanningSeam(t *testing.T) {
 	base, root, _, _, _, _, match := pr260FencedFiles(t, "defer-noseam")
 	dest := filepath.Join(root, "library")
@@ -107,8 +99,10 @@ func TestDeferredOrganizeRequiresPlanningSeam(t *testing.T) {
 		Organize:         OrganizeOptions{MoveFiles: true},
 		Download:         true,
 	}
-	_, err := (&applyOrchImpl{fs: base, organizer: noPlanOrganizer{}}).Execute(context.Background(), cmd)
-	require.ErrorContains(t, err, "planning seam")
+	orch := &applyOrchImpl{fs: base, organizer: nil}
+	_, err := orch.Execute(context.Background(), cmd)
+	require.ErrorContains(t, err, "artifact publication has no organize result")
+	require.ErrorContains(t, orch.stepOrganize(context.Background(), cmd, &applyPipelineState{movie: cmd.Movie}, &stepCompletion{}), "organize requires an organizer")
 }
 
 // A planning failure in the deferred organize step aborts the pipeline.

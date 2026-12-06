@@ -37,20 +37,6 @@ var observeBoundPrimaryPublish = (*downloader.ReplacementBatch).ObservePublishRe
 
 func (s *artifactStage) videoStagingDeferred() bool { return s != nil && s.videoDeferred }
 
-type artifactPlanExecutor interface {
-	PlanOrganize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizePlan, error)
-	PlanSourceExists(*organizer.OrganizePlan) bool
-	ExecuteOrganizePlan(*organizer.OrganizePlan, bool, organizer.LinkMode) (*organizer.OrganizeResult, error)
-	PlanSubtitleMoves(*organizer.OrganizePlan) []models.SubtitleMove
-}
-
-// artifactSubtitleSelector exposes the organizer's configured source policy
-// independently of destination planning and its probe/admission freeze.
-// Organizers without this seam do not authorize subtitle staging.
-type artifactSubtitleSelector interface {
-	SubtitleSourcePaths(models.FileMatchInfo) []string
-}
-
 type artifactSibling struct {
 	sourcePath string
 	stagedPath string
@@ -170,11 +156,10 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 	}
 	var duplicatePlan *organizer.OrganizePlan
 	if tracker := cmd.Organize.DuplicateTracker; tracker != nil && !cmd.Organize.Skip {
-		executor, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
+		if o.organizer == nil {
 			return nil, cmd, fmt.Errorf("artifact staging blocked: organizer has no planned execution seam")
 		}
-		plan, planErr := executor.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+		plan, planErr := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
 		if planErr != nil {
 			return nil, cmd, fmt.Errorf("plan artifact duplicate claim: %w", planErr)
 		}
@@ -254,8 +239,8 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			return nil, cmd, fmt.Errorf("artifact staging source directory: %w", readErr)
 		}
 		selectedSubtitles := map[string]bool{}
-		if selector, ok := o.organizer.(artifactSubtitleSelector); ok {
-			for _, path := range selector.SubtitleSourcePaths(cmd.Match) {
+		if o.organizer != nil {
+			for _, path := range o.organizer.SubtitleSourcePaths(cmd.Match) {
 				selectedSubtitles[filepath.Clean(path)] = true
 			}
 		}
@@ -657,8 +642,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		if stagedVideo == "" {
 			stagedVideo = s.stagedSource
 		}
-		executor, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
+		if o.organizer == nil {
 			return fmt.Errorf("artifact publication blocked: organizer has no planned execution seam")
 		}
 		match := s.original.Match
@@ -674,11 +658,11 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			organizeCmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
 			organizeCmd.StagingFinalDir = s.finalRoot
 		}
-		plan, err := executor.PlanOrganize(ctx, organizeCmd)
+		plan, err := o.organizer.PlanOrganize(ctx, organizeCmd)
 		if err != nil {
 			return fmt.Errorf("replan artifact publication: %w", err)
 		}
-		if !executor.PlanSourceExists(plan) {
+		if !o.organizer.PlanSourceExists(plan) {
 			return fmt.Errorf("artifact publication staged source disappeared: %s", stagedVideo)
 		}
 		artifactDestinations, preflightErr := s.treeDestinations(stagedVideo, filepath.Dir(s.stagedSource), filepath.Dir(stagedVideo), plan.TargetDir)
@@ -755,7 +739,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			// vacating the journaled occupant: a late claimant then hits the
 			// organizer's no-replace guard instead of being destroyed.
 			organizeCmd.ForceUpdate = false
-			guardedPlan, planErr := executor.PlanOrganize(ctx, organizeCmd)
+			guardedPlan, planErr := o.organizer.PlanOrganize(ctx, organizeCmd)
 			if planErr != nil {
 				return fmt.Errorf("guard staged video publication: %w", planErr)
 			}
@@ -817,7 +801,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			// execution leaves it in place, and the outcome reconcile never has
 			// it to retract.
 			journaledSubtitleEndpoints := map[string]bool{}
-			for _, mv := range executor.PlanSubtitleMoves(plan) {
+			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
 				if journaledSubtitleEndpoints[filepath.Clean(mv.NewPath)] {
 					continue
 				}
@@ -846,7 +830,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			// then carries the first source's digest, matching the bytes execute
 			// lands and the reconciler's one-pin-per-endpoint keep-set.
 			armedSidecarEndpoints := map[string]bool{}
-			for _, mv := range executor.PlanSubtitleMoves(plan) {
+			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
 				if armedSidecarEndpoints[filepath.Clean(mv.NewPath)] {
 					continue
 				}
@@ -907,7 +891,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		// paths: a source replaced or rewritten during the merge/download/NFO
 		// interval must abort here — publishing it would land bytes the
 		// metadata/NFO was never generated for (or destroy a foreign original).
-		if err := s.revalidateDirectSources(executor, plan); err != nil {
+		if err := s.revalidateDirectSources(o.organizer, plan); err != nil {
 			return err
 		}
 		// …and bind the validation to the publication act itself (codex P1,
@@ -949,7 +933,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			// enumerate staging-owned paths and never match.
 			plan.BindVerifiedSubtitleSources(s.siblingSourceProofs())
 		}
-		finalResult, err = executor.ExecuteOrganizePlan(plan, publishMove, s.original.Organize.LinkMode)
+		finalResult, err = o.organizer.ExecuteOrganizePlan(plan, publishMove, s.original.Organize.LinkMode)
 		if primaryResident && finalResult != nil {
 			// A later failure must report final resident/sidecar outcomes, not
 			// the temporary staging result still held by the pipeline.

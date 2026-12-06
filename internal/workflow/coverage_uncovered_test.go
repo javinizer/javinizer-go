@@ -1430,7 +1430,9 @@ func TestApplyOrchImpl_Execute_OrganizeError_WithRevertLog(t *testing.T) {
 }
 
 // failingOrganizer always returns an error
-type failingOrganizer struct{}
+type failingOrganizer struct {
+	noopPlanOrganizer
+}
 
 func (f *failingOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
 	return nil, errors.New("organization failed")

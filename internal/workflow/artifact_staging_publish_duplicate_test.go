@@ -21,9 +21,7 @@ func TestPR260PublicationDuplicateResolvedClaimBranches(t *testing.T) {
 			dest := filepath.Join(root, "library")
 			movie := &models.Movie{ContentID: "pr260-duplicate", ID: "PR260-DUPLICATE"}
 			orch := pr260RealApply(base, movie, organizer.MediaFormatConfig{}, nil, false)
-			planner, ok := orch.organizer.(artifactPlanExecutor)
-			require.True(t, ok)
-			plan, err := planner.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: match, Movie: movie, DestDir: dest, MoveFiles: true, ForceUpdate: tc.force})
+			plan, err := orch.organizer.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: match, Movie: movie, DestDir: dest, MoveFiles: true, ForceUpdate: tc.force})
 			require.NoError(t, err)
 			tracker := organizer.NewDuplicateTracker(false)
 			winner := filepath.Join(root, "incoming", "winner.mp4")

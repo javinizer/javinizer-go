@@ -19,17 +19,9 @@ type actressMergeOptions struct {
 	Priority      []string
 	SkipUnknown   bool
 	UnknownText   string
-	AliasResolver aliasResolverInterface
+	AliasResolver *aliasResolver
 }
 
-// actressMergerInterface defines the contract for actress merge operations.
-// Allows the Aggregator to accept either a real actressMerger or a test mock.
-type actressMergerInterface interface {
-	Merge(sources []actressSource, opts actressMergeOptions) []models.Actress
-}
-
-// actressMerger owns the actress priority-based merge logic.
-// Stateless — all configuration is passed per-call via actressMergeOptions.
 type actressMerger struct{}
 
 // newActressMerger creates a new actressMerger.
@@ -190,4 +182,3 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 }
 
 // Compile-time interface check
-var _ actressMergerInterface = (*actressMerger)(nil)
