@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -88,18 +87,13 @@ func runMerge(cmd *cobra.Command, configFile string) error {
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewActressRepository(deps.DB)
+	repo := database.NewActressRepository(db)
 	preview, err := repo.PreviewMergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
 	if err != nil {
 		return err
@@ -219,18 +213,13 @@ func promptConfirmation(cmd *cobra.Command) bool {
 }
 
 func runActressExport(cmd *cobra.Command, args []string, configFile string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewActressRepository(deps.DB)
+	repo := database.NewActressRepository(db)
 	actresses, err := repo.List(context.Background(), 0, 0)
 	if err != nil {
 		return fmt.Errorf("failed to list actresses: %w", err)
@@ -310,18 +299,13 @@ func runActressImport(cmd *cobra.Command, args []string, configFile string) erro
 		return fmt.Errorf("no actresses found in import file")
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewActressRepository(deps.DB)
+	repo := database.NewActressRepository(db)
 	summary := importActressRecordsWithOptions(cmd.Context(), repo, actresses, database.ActressImportOptions{OverwriteNames: overwriteNames, OverwriteLegacyNames: overwriteLegacyNames})
 
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported: %d, Skipped: %d, Errors: %d\nCreated: %d, Updated: %d, Unchanged: %d, Protected: %d, Conflicted: %d\n", summary.Imported, summary.Skipped, summary.Errors, summary.Created, summary.Updated, summary.Unchanged, summary.Protected, summary.Conflicted)

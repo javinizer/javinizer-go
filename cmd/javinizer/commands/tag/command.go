@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/spf13/cobra"
@@ -100,22 +99,13 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 	movieID := args[0]
 	tags := args[1:]
 
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() {
-		_ = deps.Close()
-	}()
-
-	repo := database.NewMovieTagRepository(deps.DB)
+	repo := database.NewMovieTagRepository(db)
 
 	addedTags := []string{}
 	for _, tag := range tags {
@@ -146,22 +136,13 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() {
-		_ = deps.Close()
-	}()
-
-	repo := database.NewMovieTagRepository(deps.DB)
+	repo := database.NewMovieTagRepository(db)
 
 	// List tags for specific movie
 	if len(args) == 1 {
@@ -215,22 +196,13 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	movieID := args[0]
 
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() {
-		_ = deps.Close()
-	}()
-
-	repo := database.NewMovieTagRepository(deps.DB)
+	repo := database.NewMovieTagRepository(db)
 
 	// Remove specific tag
 	if len(args) == 2 {
@@ -258,20 +230,13 @@ func runSearch(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	tag := args[0]
 
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewMovieTagRepository(deps.DB)
+	repo := database.NewMovieTagRepository(db)
 
 	movieIDs, err := repo.GetMoviesWithTag(ctx, tag)
 	if err != nil {
@@ -296,20 +261,13 @@ func runAllTags(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewMovieTagRepository(deps.DB)
+	repo := database.NewMovieTagRepository(db)
 
 	tags, err := repo.GetUniqueTagsList(ctx)
 	if err != nil {

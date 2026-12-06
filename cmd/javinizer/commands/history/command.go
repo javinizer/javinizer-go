@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -77,18 +76,13 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 		return runHistoryListBatch(cmd, batchID, configFile)
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
+	logger := history.NewLogger(database.NewHistoryRepository(db))
 
 	// Get flags
 	limit, _ := cmd.Flags().GetInt("limit")
@@ -175,18 +169,13 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
+	logger := history.NewLogger(database.NewHistoryRepository(db))
 
 	stats, err := logger.GetStats(ctx)
 	if err != nil {
@@ -217,18 +206,13 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 	}
 	movieID := args[0]
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
+	logger := history.NewLogger(database.NewHistoryRepository(db))
 
 	records, err := logger.GetByMovieID(ctx, movieID)
 	if err != nil {
@@ -286,18 +270,13 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
+	logger := history.NewLogger(database.NewHistoryRepository(db))
 
 	days, _ := cmd.Flags().GetInt("days")
 
@@ -336,19 +315,14 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	jobRepo := database.NewJobRepository(deps.DB)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(deps.DB)
+	jobRepo := database.NewJobRepository(db)
+	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
 	// Load job
 	job, err := jobRepo.FindByID(ctx, batchID)

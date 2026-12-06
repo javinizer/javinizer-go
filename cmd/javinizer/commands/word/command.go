@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -79,18 +78,13 @@ func NewCommand() *cobra.Command {
 }
 
 func runWordList(cmd *cobra.Command, args []string, configFile string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewWordReplacementRepository(deps.DB)
+	repo := database.NewWordReplacementRepository(db)
 
 	replacements, err := repo.List(context.Background())
 	if err != nil {
@@ -132,18 +126,13 @@ func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("invalid --mode %q (valid: %s, %s)", mode, models.MatchModeLiteral, models.MatchModeWildcard)
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewWordReplacementRepository(deps.DB)
+	repo := database.NewWordReplacementRepository(db)
 
 	wordReplacement := &models.WordReplacement{
 		Original:    original,
@@ -163,18 +152,13 @@ func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
 func runWordRemove(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewWordReplacementRepository(deps.DB)
+	repo := database.NewWordReplacementRepository(db)
 
 	if err := repo.Delete(context.Background(), original); err != nil {
 		return fmt.Errorf("failed to remove word replacement: %w", err)
@@ -186,18 +170,13 @@ func runWordRemove(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runWordExport(cmd *cobra.Command, args []string, configFile string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewWordReplacementRepository(deps.DB)
+	repo := database.NewWordReplacementRepository(db)
 
 	replacements, err := repo.List(context.Background())
 	if err != nil {
@@ -258,18 +237,13 @@ func runWordImport(cmd *cobra.Command, args []string, configFile string) error {
 		}
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewWordReplacementRepository(deps.DB)
+	repo := database.NewWordReplacementRepository(db)
 
 	imported := 0
 	skipped := 0

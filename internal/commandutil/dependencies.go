@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -208,44 +207,14 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 	if opts != nil && opts.DB != nil {
 		deps.DB = opts.DB
 	} else {
-		// Ensure database directory exists before opening database
-		// This prevents "unable to open database file" errors on clean installs
-		dbDir := filepath.Dir(cfg.Database.DSN)
-		if err := os.MkdirAll(dbDir, config.DirPerm); err != nil {
-			return nil, fmt.Errorf("failed to create database directory: %w", err)
-		}
-
-		// Initialize database
-		db, err := database.New(&database.Config{
-			Type:     cfg.Database.Type,
-			DSN:      cfg.Database.DSN,
-			LogLevel: cfg.Database.LogLevel,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize database: %w", err)
-		}
-
-		// Run startup migrations before initializing dependent services.
 		ctx := context.Background()
 		if opts != nil && opts.Ctx != nil {
 			ctx = opts.Ctx
 		}
-		if err := db.RunMigrationsOnStartup(ctx); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("failed to run migrations: %w", err)
+		db, err := OpenDB(ctx, cfg)
+		if err != nil {
+			return nil, err
 		}
-
-		// Seed default word replacements after migrations so both CLI and API
-		// paths get them. Previously this was only called in the API path,
-		// which was a latent bug in the CLI path.
-		database.SeedDefaultWordReplacements(ctx, database.NewWordReplacementRepository(db))
-
-		// Seed built-in actress alias mappings (well-known stage-name changes).
-		// Insert-only: user-curated aliases are never overwritten. Populated
-		// regardless of actress_database.enabled so the data is ready if the
-		// feature is later turned on; the aliasResolver only reads it when enabled.
-		database.SeedDefaultActressAliases(ctx, database.NewActressAliasRepository(db))
-
 		deps.DB = db
 		ownsDB = true
 	}

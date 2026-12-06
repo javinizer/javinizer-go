@@ -840,3 +840,53 @@ func TestRunBatchCommand_ProfileOverridePrecedenceAndEdgeCases(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to create organize profile workflow")
 	})
 }
+
+func TestOpenDBAndOpenCLIDB(t *testing.T) {
+	t.Run("OpenDB rejects nil config and handles nil ctx", func(t *testing.T) {
+		var nilCtx context.Context
+		_, err := OpenDB(nilCtx, nil)
+		require.Error(t, err)
+
+		cfg := config.DefaultConfig(nil, nil)
+		cfg.Database.DSN = filepath.Join(t.TempDir(), "seeded.db")
+		db, err := OpenDB(nilCtx, cfg)
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+
+		words, err := database.NewWordReplacementRepository(db).List(context.Background())
+		require.NoError(t, err)
+		assert.NotEmpty(t, words, "OpenDB must seed default word replacements")
+	})
+
+	t.Run("OpenCLIDB honors JAVINIZER_DB env override and ignores scraper override errors", func(t *testing.T) {
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "config.yaml")
+		envDB := filepath.Join(dir, "env-override.sqlite")
+		require.NoError(t, os.WriteFile(cfgPath, []byte("config_version: 3\ndatabase:\n  type: sqlite\n  dsn: "+filepath.Join(dir, "disk.sqlite")+"\nscrapers:\n  r18dev:\n    base_url: ftp://invalid.example\n"), 0o600))
+		t.Setenv("JAVINIZER_DB", envDB)
+
+		cfg, db, err := OpenCLIDB(context.Background(), cfgPath)
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+
+		assert.Equal(t, envDB, cfg.Database.DSN)
+		_, statErr := os.Stat(envDB)
+		require.NoError(t, statErr)
+	})
+
+	t.Run("OpenCLIDB wraps config load and DB init errors", func(t *testing.T) {
+		dir := t.TempDir()
+		badCfg := filepath.Join(dir, "bad.yaml")
+		require.NoError(t, os.WriteFile(badCfg, []byte(":\tinvalid"), 0o600))
+		_, _, err := OpenCLIDB(context.Background(), badCfg)
+		require.ErrorContains(t, err, "failed to load config:")
+
+		badDBParent := filepath.Join(dir, "blocker")
+		require.NoError(t, os.WriteFile(badDBParent, []byte("file"), 0o600))
+		dbErrCfg := filepath.Join(dir, "dberr.yaml")
+		require.NoError(t, os.WriteFile(dbErrCfg, []byte("config_version: 3\ndatabase:\n  type: sqlite\n  dsn: "+filepath.Join(badDBParent, "sub.db")+"\n"), 0o600))
+		t.Setenv("JAVINIZER_DB", "")
+		_, _, err = OpenCLIDB(context.Background(), dbErrCfg)
+		require.ErrorContains(t, err, "failed to initialize dependencies:")
+	})
+}
