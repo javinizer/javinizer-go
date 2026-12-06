@@ -288,7 +288,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		result.ID = strings.ToUpper(extractID(id))
 	}
 	if result.ID == "" {
-		result.ID = strings.ToUpper(extractID(rawHeading))
+		result.ID = extractHyphenID(rawHeading)
 	}
 	if result.ID == "" {
 		result.ID = strings.ToUpper(strings.TrimSpace(fallbackID))
@@ -308,7 +308,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		result.OriginalTitle = result.Title
 	}
 	if result.ID == "" {
-		result.ID = strings.ToUpper(extractID(result.Title))
+		result.ID = extractHyphenID(result.Title)
 		result.ContentID = result.ID
 	}
 
@@ -579,6 +579,14 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
 	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "Jav321", true)
+}
+
+func extractHyphenID(v string) string {
+	v = strings.TrimSpace(v)
+	if m := idHyphenRegex.FindStringSubmatch(v); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	return ""
 }
 
 func extractID(v string) string {

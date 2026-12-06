@@ -41,7 +41,7 @@ func TestBatch6_MediaClientHonorsGlobalAndSettingsDownloadProxy(t *testing.T) {
 		ls := sc.(*scraper)
 		require.NotNil(t, ls.mediaClient)
 		assert.Same(t, ls.mediaClient, ls.mediaHTTPClient())
-		_, _ = ls.mediaHTTPClient().R().SetContext(context.Background()).Head("http://images.invalid/ss.jpg")
+		_, _ = ls.mediaHTTPClient().R().SetContext(context.Background()).Head("http://127.0.0.1:1/ss.jpg")
 		assert.Equal(t, int32(1), dlHits.Load())
 	})
 
@@ -64,7 +64,7 @@ func TestBatch6_MediaClientHonorsGlobalAndSettingsDownloadProxy(t *testing.T) {
 			DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl"},
 		}, globalProxy, models.FlareSolverrConfig{})
 		require.NotNil(t, ls.mediaClient)
-		_, _ = ls.mediaHTTPClient().R().SetContext(context.Background()).Head("http://images.invalid/ss.jpg")
+		_, _ = ls.mediaHTTPClient().R().SetContext(context.Background()).Head("http://127.0.0.1:1/ss.jpg")
 		assert.Equal(t, int32(1), dlHits.Load())
 	})
 }

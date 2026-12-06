@@ -66,7 +66,7 @@ func TestBatch6_RegisterConstructorHonorsGlobalDownloadProxy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	xs := sc.(*scraper)
-	_, _, ok = xs.dimensions(context.Background(), "http://images.invalid/test.jpg")
+	_, _, ok = xs.dimensions(context.Background(), "http://127.0.0.1:1/test.jpg")
 	assert.False(t, ok)
 	assert.Equal(t, int32(1), dlProxyHits.Load())
 }

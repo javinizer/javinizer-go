@@ -58,7 +58,9 @@ func TestBatch6_ScrapeURLPreservesCauseOnStatusZeroErrors(t *testing.T) {
 		s := &scraper{
 			enabled:     true,
 			rateLimiter: ratelimit.NewLimiter(0),
-			client:      resty.New(),
+			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+				return nil, r.Context().Err()
+			})),
 		}
 		_, err := s.ScrapeURL(ctx, "https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=ipx00535/")
 		require.ErrorIs(t, err, context.Canceled)

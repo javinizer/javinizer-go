@@ -41,4 +41,24 @@ func TestBatch6_ExtractIDAndStripTitleIDAndParentheses(t *testing.T) {
 	assert.Equal(t, "H90 Busty Part1 S1", res.Title)
 	require.Len(t, res.Actresses, 1)
 	assert.Equal(t, "桜もも(別名)", res.Actresses[0].JapaneseName)
+
+	noLabelDoc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><body>
+		<div class="panel-heading"><h3>H90 Busty Part1 S1</h3></div>
+	</body></html>`))
+	require.NoError(t, err)
+	fallbackRes := parseDetailPage(noLabelDoc, "https://jp.jav321.com/video/abc123", "ABC-123")
+	assert.Equal(t, "ABC-123", fallbackRes.ID)
+	assert.Equal(t, "H90 Busty Part1 S1", fallbackRes.Title)
+
+	headingIDDoc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><body>
+		<div class="panel-heading"><h3>H90 Busty Part1 S1 T28-623</h3></div>
+	</body></html>`))
+	require.NoError(t, err)
+	headingIDRes := ParseHTML(headingIDDoc, "https://jp.jav321.com/video/t28623")
+	assert.Equal(t, "T28-623", headingIDRes.ID)
+
+	titleOnlyDoc, err := goquery.NewDocumentFromReader(strings.NewReader(`<html><head><title>H90 Busty Part1 S1 ABC-999 - JAV321</title></head><body></body></html>`))
+	require.NoError(t, err)
+	titleOnlyRes := ParseHTML(titleOnlyDoc, "https://jp.jav321.com/video/abc999")
+	assert.Equal(t, "ABC-999", titleOnlyRes.ID)
 }

@@ -191,7 +191,7 @@ func TestBatch6_MediaClientHonorsDownloadProxy(t *testing.T) {
 	rs := sc.(*scraper)
 	require.NotNil(t, rs.mediaClient)
 	assert.Same(t, rs.mediaClient, rs.mediaHTTPClient())
-	_, _ = rs.mediaHTTPClient().R().SetContext(context.Background()).Head("http://pics.dmm.co.jp/test.jpg")
+	_, _ = rs.mediaHTTPClient().R().SetContext(context.Background()).Head("http://127.0.0.1:1/test.jpg")
 	assert.Equal(t, int32(1), dlHits.Load())
 
 	rsSettings := newScraper(&models.ScraperSettings{
