@@ -270,7 +270,7 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 	redactedProxy := cfg.Scrapers.Proxy.Redact()
 	reqBody, err := json.Marshal(contracts.ProxyTestRequest{
 		Mode:      "direct",
-		TargetURL: "http://example.com/ip",
+		TargetURL: "http://localhost/ip",
 		Proxy:     redactedProxy,
 	})
 	require.NoError(t, err)
