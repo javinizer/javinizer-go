@@ -39,8 +39,8 @@ func recordCreditReassignmentTx(tx *gorm.DB, movieContentID string, sourceActres
 func moveCreditReassignmentsTx(tx *gorm.DB, sourceActressID, targetActressID uint) error {
 	var rows []models.MovieCreditReassignment
 	if err := tx.Where(
-		"source_actress_id = ? OR target_actress_id = ? OR source_actress_id = ?",
-		sourceActressID, sourceActressID, targetActressID,
+		"source_actress_id = ? OR target_actress_id = ? OR source_actress_id = ? OR target_actress_id = ?",
+		sourceActressID, sourceActressID, targetActressID, targetActressID,
 	).Order("updated_at ASC, id ASC").Find(&rows).Error; err != nil {
 		return err
 	}
@@ -67,6 +67,18 @@ func moveCreditReassignmentsTx(tx *gorm.DB, sourceActressID, targetActressID uin
 		}
 		key := reassignmentKey{movieContentID: row.MovieContentID, sourceActressID: row.SourceActressID}
 		byKey[key] = row
+	}
+	for key, row := range byKey {
+		if row.TargetActressID == targetActressID {
+			if next, ok := byKey[reassignmentKey{movieContentID: row.MovieContentID, sourceActressID: targetActressID}]; ok {
+				if row.SourceActressID == next.TargetActressID {
+					delete(byKey, key)
+					continue
+				}
+				row.TargetActressID = next.TargetActressID
+				byKey[key] = row
+			}
+		}
 	}
 
 	if err := tx.Where("id IN ?", ids).Delete(&models.MovieCreditReassignment{}).Error; err != nil {

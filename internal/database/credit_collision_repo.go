@@ -104,22 +104,16 @@ func (r *CreditCollisionRepository) resolveSupersededOpenDeferredTx(tx *gorm.DB,
 
 // ListOpenByMovie returns open collisions for the given movie.
 func (r *CreditCollisionRepository) ListOpenByMovie(ctx context.Context, movieContentID string) ([]models.CreditCollision, error) {
-	var collisions []models.CreditCollision
-	err := r.GetDB().WithContext(ctx).
-		Where("movie_content_id = ? AND status = ?", movieContentID, models.CollisionStatusOpen).
-		Order("id ASC").
-		Find(&collisions).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("open collisions for movie %s", movieContentID), err)
-	}
-	return collisions, nil
+	return r.ListOpenByMovieTx(r.GetDB().WithContext(ctx), movieContentID)
 }
 
 // ListOpenByMovieTx is the transaction-scoped form of ListOpenByMovie.
 func (r *CreditCollisionRepository) ListOpenByMovieTx(tx *gorm.DB, movieContentID string) ([]models.CreditCollision, error) {
 	var collisions []models.CreditCollision
-	err := tx.Where("movie_content_id = ? AND status = ?", movieContentID, models.CollisionStatusOpen).
-		Order("id ASC").
+	err := tx.Model(&models.CreditCollision{}).
+		Joins("LEFT JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
+		Where("credit_collisions.movie_content_id = ? AND credit_collisions.status = ? AND (movie_credits.id IS NULL OR movie_credits.suppressed = ?)", movieContentID, models.CollisionStatusOpen, false).
+		Order("credit_collisions.id ASC").
 		Find(&collisions).Error
 	if err != nil {
 		return nil, wrapDBErr("list", fmt.Sprintf("open collisions for movie %s", movieContentID), err)
@@ -131,7 +125,8 @@ func (r *CreditCollisionRepository) ListOpenByMovieTx(tx *gorm.DB, movieContentI
 func (r *CreditCollisionRepository) HasOpenForMovie(ctx context.Context, movieContentID string) (bool, error) {
 	var count int64
 	err := r.GetDB().WithContext(ctx).Model(&models.CreditCollision{}).
-		Where("movie_content_id = ? AND status = ?", movieContentID, models.CollisionStatusOpen).
+		Joins("LEFT JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
+		Where("credit_collisions.movie_content_id = ? AND credit_collisions.status = ? AND (movie_credits.id IS NULL OR movie_credits.suppressed = ?)", movieContentID, models.CollisionStatusOpen, false).
 		Count(&count).Error
 	if err != nil {
 		return false, wrapDBErr("count", fmt.Sprintf("open collisions for movie %s", movieContentID), err)
@@ -144,7 +139,7 @@ func (r *CreditCollisionRepository) ListOpenByActress(ctx context.Context, actre
 	var collisions []models.CreditCollision
 	err := r.GetDB().WithContext(ctx).
 		Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("movie_credits.actress_id = ? AND credit_collisions.status = ?", actressID, models.CollisionStatusOpen).
+		Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.status = ?", actressID, false, models.CollisionStatusOpen).
 		Order("credit_collisions.id ASC").
 		Find(&collisions).Error
 	if err != nil {

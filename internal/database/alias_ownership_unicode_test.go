@@ -5,8 +5,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -161,9 +163,26 @@ func TestAliasOwnerConflictErrorContainsActionableOwners(t *testing.T) {
 
 func TestAliasClaimDatabaseLockFailsClosed(t *testing.T) {
 	db := newCreditTestDB(t)
-	require.NoError(t, db.Exec("CREATE TRIGGER lock_alias_claim BEFORE INSERT ON actress_aliases BEGIN SELECT RAISE(ABORT, 'database is locked'); END").Error)
+	origDelay := lockRetryBaseDelay
+	lockRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { lockRetryBaseDelay = origDelay })
+	name := "test:alias-claim-sqlite-busy"
+	attempts := 0
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		if tx.Statement != nil && tx.Statement.Schema != nil && tx.Statement.Schema.Table == "actress_aliases" {
+			attempts++
+			_ = tx.AddError(sqlite3.Error{Code: sqlite3.ErrBusy})
+		}
+	}))
+	t.Cleanup(func() { _ = db.Callback().Create().Remove(name) })
 	err := NewActressAliasRepository(db).Create(t.Context(), &models.ActressAlias{AliasName: "Locked Alias", CanonicalName: "Owner"})
-	require.ErrorIs(t, err, ErrActressAliasOwnershipConflict)
+	require.Error(t, err)
+	require.True(t, isLocked(err))
+	require.NotErrorIs(t, err, ErrActressAliasOwnershipConflict)
+	require.Equal(t, defaultLockRetries, attempts)
+	var count int64
+	require.NoError(t, db.Model(&models.ActressAlias{}).Count(&count).Error)
+	require.Zero(t, count)
 }
 
 func TestConcurrentNormalizedAliasClaimsFailClosed(t *testing.T) {

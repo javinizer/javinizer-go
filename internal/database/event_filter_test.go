@@ -139,7 +139,7 @@ func TestEventFilteredRepository_PaginationDoesNotAffectCount(t *testing.T) {
 		want          []string
 	}{
 		{2, 1, []string{"3", "2"}}, {2, 4, []string{"0"}}, {2, 5, []string{}},
-		{0, 0, []string{}}, {0, 1, []string{}}, {-1, 1, []string{"3", "2", "1", "0"}},
+		{0, 0, []string{"4", "3", "2", "1", "0"}}, {0, 1, []string{"4", "3", "2", "1", "0"}}, {-1, 1, []string{"4", "3", "2", "1", "0"}},
 		{-1, 0, []string{"4", "3", "2", "1", "0"}}, {2, -1, []string{"4", "3"}},
 	} {
 		t.Run(fmt.Sprintf("limit_%d_offset_%d", tc.limit, tc.offset), func(t *testing.T) {

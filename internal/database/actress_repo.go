@@ -95,6 +95,7 @@ func (r *ActressRepository) Update(ctx context.Context, actress *models.Actress)
 			*actress = current
 			return nil
 		}
+		actress.AmbiguityQuarantined = current.AmbiguityQuarantined
 		if err := tx.Save(actress).Error; err != nil {
 			return wrapDBErr("update", fmt.Sprintf("actress %s", actress.JapaneseName), err)
 		}
@@ -1003,9 +1004,10 @@ func fillEmptyActressFields(existing, incoming *models.Actress) {
 // time that hold no credits and no aliases. Returns the pruned count.
 func (r *ActressRepository) DeleteStaleCandidates(ctx context.Context, olderThan time.Time) (int64, error) {
 	var pruned int64
+	cutoff := olderThan.UTC().Format(sqliteTimeFormat)
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var candidates []models.Actress
-		if err := tx.Where("verified = ? AND updated_at < ?", false, olderThan).Where("NOT " + candidateDismissalExists).Order("id").Find(&candidates).Error; err != nil {
+		if err := tx.Where("verified = ? AND datetime(updated_at) < datetime(?)", false, cutoff).Where("NOT " + candidateDismissalExists).Order("id").Find(&candidates).Error; err != nil {
 			return wrapDBErr("list", "stale candidates", err)
 		}
 		for i := range candidates {
@@ -1029,7 +1031,7 @@ WHERE actress_id = ?
 DELETE FROM actresses
 WHERE id = ?
   AND verified = 0
-  AND updated_at < ?
+  AND datetime(updated_at) < datetime(?)
   AND NOT EXISTS (SELECT 1 FROM actress_candidate_dismissals d WHERE d.actress_id = actresses.id)
   AND id NOT IN (SELECT DISTINCT actress_id FROM movie_credits)
   AND NOT EXISTS (
@@ -1043,7 +1045,7 @@ WHERE id = ?
       WHERE mr.source_actress_id = actresses.id
          OR mr.target_actress_id = actresses.id
   )`
-			args := []interface{}{candidates[i].ID, olderThan}
+			args := []interface{}{candidates[i].ID, cutoff}
 			if len(keys) > 0 {
 				query += `
   AND NOT EXISTS (

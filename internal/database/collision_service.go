@@ -546,7 +546,7 @@ func reconcileActressCollisionsTx(tx *gorm.DB, actressID uint) error {
 	var collisions []models.CreditCollision
 	if err := tx.Model(&models.CreditCollision{}).
 		Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("movie_credits.actress_id = ? AND credit_collisions.field IN ?", actressID, []string{
+		Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.field IN ?", actressID, false, []string{
 			models.CreditFieldCreditedName,
 			models.CreditFieldReportedThumb,
 			models.CreditFieldIdentityLink,
@@ -561,8 +561,10 @@ func reconcileActressCollisionsTx(tx *gorm.DB, actressID uint) error {
 		canonicalValue := canonicalName
 		matches := false
 		switch collision.Field {
-		case models.CreditFieldCreditedName, models.CreditFieldIdentityLink:
+		case models.CreditFieldCreditedName:
 			matches = actressNameMatchesCanonicalRepresentations(collision.ReportedValue, &actress)
+		case models.CreditFieldIdentityLink:
+			matches = actress.Verified && actressNameMatchesCanonicalRepresentations(collision.ReportedValue, &actress)
 		case models.CreditFieldReportedThumb:
 			canonicalValue = actress.ThumbURL
 			matches = strings.TrimSpace(collision.ReportedValue) != "" && strings.TrimSpace(canonicalValue) != "" && collision.ReportedValue == canonicalValue
@@ -571,7 +573,9 @@ func reconcileActressCollisionsTx(tx *gorm.DB, actressID uint) error {
 			"canonical_value": canonicalValue,
 			colUpdatedAt:      time.Now().UTC(),
 		}
-		if collision.Field == models.CreditFieldIdentityLink && actress.AmbiguityQuarantined {
+		if collision.Field == models.CreditFieldIdentityLink && actress.AmbiguityQuarantined &&
+			collision.Resolution != models.CollisionResolutionBySuppression &&
+			collision.Resolution != models.CollisionResolutionByRemoval {
 			updates[colStatus] = models.CollisionStatusOpen
 			updates[colResolution] = ""
 		} else if collision.Status == models.CollisionStatusOpen && !collision.UserPinned && matches {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"gorm.io/gorm/clause"
+
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -53,18 +55,18 @@ func (r *WordReplacementRepository) Upsert(ctx context.Context, replacement *mod
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
 	}
-	existing, err := r.FindByOriginal(ctx, replacement.Original)
-	if err != nil {
-		if !IsNotFound(err) {
-			return err
+	replacement.UpdatedAt = r.GetDB().NowFunc()
+	if err := retryOnLocked(func() error {
+		return r.GetDB().WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "original"}},
+			DoUpdates: clause.AssignmentColumns([]string{"replacement", "match_mode", colUpdatedAt}),
+		}, clause.Returning{}).Create(replacement).Error
+	}); err != nil {
+		op := "create"
+		if _, findErr := r.FindByOriginal(ctx, replacement.Original); findErr == nil {
+			op = "update"
 		}
-		return r.Create(ctx, replacement)
-	}
-
-	replacement.ID = existing.ID
-	replacement.CreatedAt = existing.CreatedAt
-	if err := r.GetDB().WithContext(ctx).Save(replacement).Error; err != nil {
-		return wrapDBErr("update", fmt.Sprintf("word replacement %s", replacement.Original), err)
+		return wrapDBErr(op, fmt.Sprintf("word replacement %s", replacement.Original), err)
 	}
 	return nil
 }
