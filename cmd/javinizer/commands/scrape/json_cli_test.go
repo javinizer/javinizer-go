@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,8 +80,10 @@ func TestRunScrapeJSON_InvalidOutputValue(t *testing.T) {
 func TestRunScrapeJSON_LoggerErrorEmitsJSON(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	tmpDir := t.TempDir()
+	logDir := filepath.Join(tmpDir, "logdir")
+	require.NoError(t, os.Mkdir(logDir, 0o755))
 	cfgPath := filepath.Join(tmpDir, "config.yaml")
-	cfgContent := "config_version: 3\nlogging:\n  level: invalid\nscrapers:\n  priority:\n    - e2emock\n"
+	cfgContent := "config_version: 3\nlogging:\n  level: info\n  output: " + strconv.Quote(logDir) + "\nscrapers:\n  priority:\n    - e2emock\n"
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0o600))
 	t.Setenv("JAVINIZER_CONFIG", cfgPath)
 	cmd := NewCommand()

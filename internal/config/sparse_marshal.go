@@ -67,6 +67,9 @@ func resolveScraperOverridesForDiff(cfg, defaults *Config, scraperDefaults map[s
 		seeded.Scrapers.Overrides = make(map[string]*models.ScraperSettings, len(diffCfg.Scrapers.Overrides))
 	}
 	for name, override := range diffCfg.Scrapers.Overrides {
+		if override == nil {
+			continue
+		}
 		def, ok := scraperDefaults[name]
 		if !ok {
 			continue

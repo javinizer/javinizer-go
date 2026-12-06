@@ -358,6 +358,10 @@ func (m *Movie) Clone() *Movie {
 			}
 		}
 	}
+	if m.TrustedCollisionSources != nil {
+		clone.TrustedCollisionSources = make([]string, len(m.TrustedCollisionSources))
+		copy(clone.TrustedCollisionSources, m.TrustedCollisionSources)
+	}
 	if m.Screenshots != nil {
 		clone.Screenshots = make([]string, len(m.Screenshots))
 		copy(clone.Screenshots, m.Screenshots)

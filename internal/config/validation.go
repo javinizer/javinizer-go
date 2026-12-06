@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -415,6 +416,29 @@ func validateConfigStructure(cfg *Config) error {
 	}
 	if cfg.System.ImageCacheMaxSizeMB < 0 {
 		return fmt.Errorf("system.image_cache_max_size_mb must be >= 0 (0 disables the quota)")
+	}
+
+	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
+		return fmt.Errorf("server.port must be between 0 and 65535")
+	}
+
+	if cfg.Matching.RegexEnabled && cfg.Matching.RegexPattern != "" {
+		if _, err := regexp.Compile(cfg.Matching.RegexPattern); err != nil {
+			return fmt.Errorf("file_matching.regex_pattern is invalid: %w", err)
+		}
+	}
+
+	if cfg.Logging.Level != "" {
+		switch strings.ToLower(cfg.Logging.Level) {
+		case "panic", "fatal", "error", "warn", "warning", "info", "debug", "trace":
+		default:
+			return fmt.Errorf("logging.level must be one of: trace, debug, info, warn, warning, error, fatal, panic")
+		}
+	}
+	switch strings.ToLower(cfg.Logging.Format) {
+	case "", "text", "json":
+	default:
+		return fmt.Errorf("logging.format must be one of: text, json")
 	}
 
 	// Validate logging rotation settings

@@ -30,6 +30,7 @@ func (c *Config) Clone() *Config {
 	cp.Metadata.RequiredFields = cloneStringSlice(c.Metadata.RequiredFields)
 	cp.Metadata.Priority.Priority = cloneStringSlice(c.Metadata.Priority.Priority)
 	cp.Metadata.Priority.Fields = deepCopyFieldsMap(c.Metadata.Priority.Fields)
+	cp.Metadata.ActressDatabase.TrustedCollisionSources = cloneStringSlice(c.Metadata.ActressDatabase.TrustedCollisionSources)
 
 	// Deep-copy OpenAICompatible.EnableThinking *bool pointer
 	if c.Metadata.Translation.OpenAICompatible.EnableThinking != nil {

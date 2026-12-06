@@ -1,9 +1,12 @@
 package profile
 
 import (
+	"maps"
+
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/scraperconfig"
 )
 
 // ProfileOverrides holds sparse config overrides for a profile.
@@ -331,4 +334,270 @@ func hasOutputOverrides(o *OutputOverride) bool {
 		o.DownloadTrailer != nil ||
 		o.DownloadActress != nil ||
 		o.DownloadTimeout != nil
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneStringSlicePtr(p *[]string) *[]string {
+	if p == nil {
+		return nil
+	}
+	cp := cloneStringSlice(*p)
+	return &cp
+}
+
+func cloneExtraValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(val))
+		for k, item := range val {
+			cp[k] = cloneExtraValue(item)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(val))
+		for i, item := range val {
+			cp[i] = cloneExtraValue(item)
+		}
+		return cp
+	case []string:
+		return cloneStringSlice(val)
+	case *bool:
+		return clonePtr(val)
+	case scraperconfig.ActressNameOverrides:
+		return maps.Clone(val)
+	case map[string]scraperconfig.ActressNameOverride:
+		return maps.Clone(val)
+	default:
+		return v
+	}
+}
+
+func cloneProfileOverrides(src ProfileOverrides) ProfileOverrides {
+	return ProfileOverrides{
+		Scrapers: cloneScrapersOverride(src.Scrapers),
+		Metadata: cloneMetadataOverride(src.Metadata),
+		Matching: cloneMatchingOverride(src.Matching),
+		Output:   cloneOutputOverride(src.Output),
+	}
+}
+
+func cloneScrapersOverride(src *ScrapersOverride) *ScrapersOverride {
+	if src == nil {
+		return nil
+	}
+	cp := &ScrapersOverride{
+		Priority:      cloneStringSlicePtr(src.Priority),
+		ScrapeActress: clonePtr(src.ScrapeActress),
+	}
+	if src.Overrides != nil {
+		cp.Overrides = make(map[string]*ScraperSettingsOverride, len(src.Overrides))
+		for name, ov := range src.Overrides {
+			if ov == nil {
+				cp.Overrides[name] = nil
+				continue
+			}
+			item := &ScraperSettingsOverride{
+				Enabled:  clonePtr(ov.Enabled),
+				Language: clonePtr(ov.Language),
+			}
+			if ov.Extra != nil {
+				item.Extra = make(map[string]any, len(ov.Extra))
+				for k, v := range ov.Extra {
+					item.Extra[k] = cloneExtraValue(v)
+				}
+			}
+			cp.Overrides[name] = item
+		}
+	}
+	return cp
+}
+
+func cloneMetadataOverride(src *MetadataOverride) *MetadataOverride {
+	if src == nil {
+		return nil
+	}
+	var priority *config.PriorityConfig
+	if src.Priority != nil {
+		p := &config.PriorityConfig{
+			Priority: cloneStringSlice(src.Priority.Priority),
+		}
+		if src.Priority.Fields != nil {
+			p.Fields = make(map[string][]string, len(src.Priority.Fields))
+			for field, order := range src.Priority.Fields {
+				p.Fields[field] = cloneStringSlice(order)
+			}
+		}
+		priority = p
+	}
+	return &MetadataOverride{
+		Priority:         priority,
+		NFO:              cloneNFOOverride(src.NFO),
+		IgnoreGenres:     cloneStringSlicePtr(src.IgnoreGenres),
+		RequiredFields:   cloneStringSlicePtr(src.RequiredFields),
+		Translation:      cloneTranslationOverride(src.Translation),
+		ActressDatabase:  cloneActressDatabaseOverride(src.ActressDatabase),
+		GenreReplacement: cloneGenreReplacementOverride(src.GenreReplacement),
+		WordReplacement:  cloneWordReplacementOverride(src.WordReplacement),
+		TagDatabase:      cloneTagDatabaseOverride(src.TagDatabase),
+	}
+}
+
+func cloneNFOOverride(src *NFOOverride) *NFOOverride {
+	if src == nil {
+		return nil
+	}
+	return &NFOOverride{
+		Enabled:              clonePtr(src.Enabled),
+		PerFile:              clonePtr(src.PerFile),
+		IncludeFanart:        clonePtr(src.IncludeFanart),
+		IncludeTrailer:       clonePtr(src.IncludeTrailer),
+		IncludeStreamDetails: clonePtr(src.IncludeStreamDetails),
+		IncludeOriginalPath:  clonePtr(src.IncludeOriginalPath),
+		ActressAsTag:         clonePtr(src.ActressAsTag),
+		AddGenericRole:       clonePtr(src.AddGenericRole),
+		AltNameRole:          clonePtr(src.AltNameRole),
+		UseCreditedName:      clonePtr(src.UseCreditedName),
+		IncludeActressImages: clonePtr(src.IncludeActressImages),
+		DisplayTitle:         clonePtr(src.DisplayTitle),
+		FilenameTemplate:     clonePtr(src.FilenameTemplate),
+		FirstNameOrder:       clonePtr(src.FirstNameOrder),
+		ActressLanguageJA:    clonePtr(src.ActressLanguageJA),
+		RatingSource:         clonePtr(src.RatingSource),
+		Tagline:              clonePtr(src.Tagline),
+		UnknownActressMode:   clonePtr(src.UnknownActressMode),
+		UnknownActressText:   clonePtr(src.UnknownActressText),
+		Tag:                  cloneStringSlicePtr(src.Tag),
+		Credits:              cloneStringSlicePtr(src.Credits),
+	}
+}
+
+func cloneTranslationOverride(src *TranslationOverride) *TranslationOverride {
+	if src == nil {
+		return nil
+	}
+	var fields *TranslationFieldsOverride
+	if src.Fields != nil {
+		fields = &TranslationFieldsOverride{
+			Title:         clonePtr(src.Fields.Title),
+			OriginalTitle: clonePtr(src.Fields.OriginalTitle),
+			Description:   clonePtr(src.Fields.Description),
+			Director:      clonePtr(src.Fields.Director),
+			Maker:         clonePtr(src.Fields.Maker),
+			Label:         clonePtr(src.Fields.Label),
+			Series:        clonePtr(src.Fields.Series),
+			Genres:        clonePtr(src.Fields.Genres),
+			Actresses:     clonePtr(src.Fields.Actresses),
+		}
+	}
+	return &TranslationOverride{
+		Enabled:                 clonePtr(src.Enabled),
+		Provider:                clonePtr(src.Provider),
+		SourceLanguage:          clonePtr(src.SourceLanguage),
+		TargetLanguage:          clonePtr(src.TargetLanguage),
+		ApplyToPrimary:          clonePtr(src.ApplyToPrimary),
+		OverwriteExistingTarget: clonePtr(src.OverwriteExistingTarget),
+		Fields:                  fields,
+	}
+}
+
+func cloneActressDatabaseOverride(src *ActressDatabaseOverride) *ActressDatabaseOverride {
+	if src == nil {
+		return nil
+	}
+	return &ActressDatabaseOverride{
+		Enabled:         clonePtr(src.Enabled),
+		AutoAdd:         clonePtr(src.AutoAdd),
+		ConvertAlias:    clonePtr(src.ConvertAlias),
+		CollisionPolicy: clonePtr(src.CollisionPolicy),
+	}
+}
+
+func cloneGenreReplacementOverride(src *GenreReplacementOverride) *GenreReplacementOverride {
+	if src == nil {
+		return nil
+	}
+	return &GenreReplacementOverride{
+		Enabled: clonePtr(src.Enabled),
+		AutoAdd: clonePtr(src.AutoAdd),
+	}
+}
+
+func cloneWordReplacementOverride(src *WordReplacementOverride) *WordReplacementOverride {
+	if src == nil {
+		return nil
+	}
+	return &WordReplacementOverride{
+		Enabled: clonePtr(src.Enabled),
+	}
+}
+
+func cloneTagDatabaseOverride(src *TagDatabaseOverride) *TagDatabaseOverride {
+	if src == nil {
+		return nil
+	}
+	return &TagDatabaseOverride{
+		Enabled: clonePtr(src.Enabled),
+	}
+}
+
+func cloneMatchingOverride(src *MatchingOverride) *MatchingOverride {
+	if src == nil {
+		return nil
+	}
+	return &MatchingOverride{
+		Extensions:      cloneStringSlicePtr(src.Extensions),
+		MinSizeMB:       clonePtr(src.MinSizeMB),
+		ExcludePatterns: cloneStringSlicePtr(src.ExcludePatterns),
+		RegexEnabled:    clonePtr(src.RegexEnabled),
+		RegexPattern:    clonePtr(src.RegexPattern),
+	}
+}
+
+func cloneOutputOverride(src *OutputOverride) *OutputOverride {
+	if src == nil {
+		return nil
+	}
+	return &OutputOverride{
+		FolderFormat:            clonePtr(src.FolderFormat),
+		FileFormat:              clonePtr(src.FileFormat),
+		SubfolderFormat:         cloneStringSlicePtr(src.SubfolderFormat),
+		ActressDelimiter:        clonePtr(src.ActressDelimiter),
+		MaxTitleLength:          clonePtr(src.MaxTitleLength),
+		MaxPathLength:           clonePtr(src.MaxPathLength),
+		FirstNameOrder:          clonePtr(src.FirstNameOrder),
+		ActressLanguageJA:       clonePtr(src.ActressLanguageJA),
+		OperationMode:           clonePtr(src.OperationMode),
+		RenameFile:              clonePtr(src.RenameFile),
+		AllowRevert:             clonePtr(src.AllowRevert),
+		GroupActress:            clonePtr(src.GroupActress),
+		GroupActressMin:         clonePtr(src.GroupActressMin),
+		GroupActressName:        clonePtr(src.GroupActressName),
+		GroupUnknownActressName: clonePtr(src.GroupUnknownActressName),
+		MoveSubtitles:           clonePtr(src.MoveSubtitles),
+		MoveFiles:               clonePtr(src.MoveFiles),
+		SubtitleExtensions:      cloneStringSlicePtr(src.SubtitleExtensions),
+		PosterFallbackMode:      clonePtr(src.PosterFallbackMode),
+		PosterFormat:            clonePtr(src.PosterFormat),
+		MaxPosterHeight:         clonePtr(src.MaxPosterHeight),
+		FanartFormat:            clonePtr(src.FanartFormat),
+		TrailerFormat:           clonePtr(src.TrailerFormat),
+		ScreenshotFormat:        clonePtr(src.ScreenshotFormat),
+		ScreenshotFolder:        clonePtr(src.ScreenshotFolder),
+		ScreenshotPadding:       clonePtr(src.ScreenshotPadding),
+		ActressFolder:           clonePtr(src.ActressFolder),
+		ActressFormat:           clonePtr(src.ActressFormat),
+		DownloadCover:           clonePtr(src.DownloadCover),
+		DownloadPoster:          clonePtr(src.DownloadPoster),
+		DownloadExtrafanart:     clonePtr(src.DownloadExtrafanart),
+		DownloadTrailer:         clonePtr(src.DownloadTrailer),
+		DownloadActress:         clonePtr(src.DownloadActress),
+		DownloadTimeout:         clonePtr(src.DownloadTimeout),
+	}
 }

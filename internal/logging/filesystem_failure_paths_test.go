@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,9 +18,9 @@ func TestFailedWriterReloadPreservesActiveLogger(t *testing.T) {
 			init := newLoggerInit()
 			require.NoError(t, init.Init(&Config{Level: "info", Format: "text", Output: activePath}))
 			active := init.getLogrus()
-			activeFile, ok := active.Out.(*os.File)
+			activeCloser, ok := active.Out.(io.Closer)
 			require.True(t, ok)
-			t.Cleanup(func() { require.NoError(t, activeFile.Close()) })
+			t.Cleanup(func() { require.NoError(t, activeCloser.Close()) })
 			active.Info("before rejected reload")
 			first := filepath.Join(root, "first.log")
 			bad := filepath.Join(root, "bad")

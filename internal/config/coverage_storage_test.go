@@ -296,7 +296,7 @@ func TestCovLoadOrCreate_MigrationSaveError(t *testing.T) {
 func TestCovLoadOrCreate_MigrationReloadError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("server:\n  port: 8088\n"), 0o644))
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 2, renameFailAfter: -1}, noopLockFactory)
+	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 3, renameFailAfter: -1}, noopLockFactory)
 	_, err := cs.LoadOrCreate("/cfg/c.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to re-load migrated config")

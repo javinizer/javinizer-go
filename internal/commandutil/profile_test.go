@@ -837,7 +837,7 @@ func TestRunBatchCommand_ProfileOverridePrecedenceAndEdgeCases(t *testing.T) {
 			CompletionMessage: "Sort complete!",
 		})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create organize profile workflow")
+		assert.Contains(t, err.Error(), "file_matching.regex_pattern is invalid")
 	})
 }
 

@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
-	"os"
+	"sync"
 	"time"
+
+	"github.com/spf13/afero"
 )
 
 // Migration transforms a Config from one schema version to the next.
@@ -14,36 +16,62 @@ type Migration interface {
 	Migrate(cfg *Config) error
 }
 
+type contextAwareMigration interface {
+	migrateWithContext(cfg *Config, ctx *MigrationContext) error
+}
+
 // MigrationContext carries environment settings shared across migration runs.
 type MigrationContext struct {
 	ConfigPath string
 	DryRun     bool
 	BackupPath string
+	fs         afero.Fs
 }
 
-var migrationContext MigrationContext
+var (
+	migrationMu      sync.RWMutex
+	migrationRunMu   sync.Mutex
+	migrationContext MigrationContext
+	migrations       = make(map[int]Migration)
+)
 
 // SetMigrationContext stores the context used by subsequent migrations.
 func SetMigrationContext(ctx MigrationContext) {
+	migrationMu.Lock()
 	migrationContext = ctx
+	migrationMu.Unlock()
 }
 
 // GetMigrationContext returns the currently active migration context.
 func GetMigrationContext() MigrationContext {
-	return migrationContext
+	migrationMu.RLock()
+	ctx := migrationContext
+	migrationMu.RUnlock()
+	return ctx
 }
-
-var migrations = make(map[int]Migration)
 
 // RegisterMigration registers a migration as the handler for each of its source versions.
 func RegisterMigration(m Migration) {
+	migrationMu.Lock()
 	for _, v := range m.FromVersions() {
 		migrations[v] = m
 	}
+	migrationMu.Unlock()
+}
+
+func lookupMigration(fromVersion int) (Migration, bool) {
+	migrationMu.RLock()
+	m, ok := migrations[fromVersion]
+	migrationMu.RUnlock()
+	return m, ok
 }
 
 // MigrateToCurrent applies registered migrations until cfg reaches CurrentConfigVersion.
 func MigrateToCurrent(cfg *Config) error {
+	return migrateToCurrentWithContext(cfg, nil)
+}
+
+func migrateToCurrentWithContext(cfg *Config, ctx *MigrationContext) error {
 	if cfg == nil {
 		return fmt.Errorf("config is nil")
 	}
@@ -53,17 +81,32 @@ func MigrateToCurrent(cfg *Config) error {
 	}
 
 	for cfg.ConfigVersion < CurrentConfigVersion {
-		m, ok := migrations[cfg.ConfigVersion]
+		m, ok := lookupMigration(cfg.ConfigVersion)
 		if !ok {
 			return fmt.Errorf("no migration from version %d. This version is not supported", cfg.ConfigVersion)
 		}
-		if err := m.Migrate(cfg); err != nil {
+		if err := runMigrationStep(m, cfg, ctx); err != nil {
 			return fmt.Errorf("migration failed: %w", err)
 		}
 		cfg.ConfigVersion = m.ToVersion()
 	}
 
 	return nil
+}
+
+func runMigrationStep(m Migration, cfg *Config, ctx *MigrationContext) error {
+	if ctx != nil {
+		if cm, ok := m.(contextAwareMigration); ok {
+			return cm.migrateWithContext(cfg, ctx)
+		}
+		migrationRunMu.Lock()
+		defer migrationRunMu.Unlock()
+		SetMigrationContext(*ctx)
+		err := m.Migrate(cfg)
+		*ctx = GetMigrationContext()
+		return err
+	}
+	return m.Migrate(cfg)
 }
 
 // LegacyMigration migrates configs from versions 0, 1, and 2 to version 3 by
@@ -89,19 +132,32 @@ func (m *LegacyMigration) Description() string {
 // Migrate backs up the existing config file and resets cfg to the embedded defaults.
 func (m *LegacyMigration) Migrate(cfg *Config) error {
 	ctx := GetMigrationContext()
+	prevBackup := ctx.BackupPath
+	if err := m.migrateWithContext(cfg, &ctx); err != nil {
+		return err
+	}
+	if ctx.BackupPath != prevBackup {
+		SetMigrationContext(ctx)
+	}
+	return nil
+}
 
+func (m *LegacyMigration) migrateWithContext(cfg *Config, ctx *MigrationContext) error {
 	if ctx.ConfigPath != "" && !ctx.DryRun {
-		if _, err := os.Stat(ctx.ConfigPath); err == nil {
+		fs := ctx.fs
+		if fs == nil {
+			fs = afero.NewOsFs()
+		}
+		if _, err := fs.Stat(ctx.ConfigPath); err == nil {
 			backupPath := fmt.Sprintf("%s.bak-%s", ctx.ConfigPath, time.Now().Format("20060102-150405"))
-			data, err := os.ReadFile(ctx.ConfigPath)
+			data, err := afero.ReadFile(fs, ctx.ConfigPath)
 			if err != nil {
 				return fmt.Errorf("failed to read config for backup: %w", err)
 			}
-			if err := os.WriteFile(backupPath, data, FilePerm); err != nil {
+			if err := afero.WriteFile(fs, backupPath, data, FilePerm); err != nil {
 				return fmt.Errorf("failed to create backup: %w", err)
 			}
 			ctx.BackupPath = backupPath
-			SetMigrationContext(ctx)
 		}
 	}
 

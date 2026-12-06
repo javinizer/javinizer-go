@@ -67,7 +67,7 @@ func (p *Profile) CopyDefaultsFrom(src *Profile) {
 	if len(src.SelectedScrapers) > 0 {
 		p.SelectedScrapers = append([]string(nil), src.SelectedScrapers...)
 	}
-	p.Overrides = src.Overrides
+	p.Overrides = cloneProfileOverrides(src.Overrides)
 }
 
 // PrepareNew normalizes identity fields and initializes a fresh ID and version.

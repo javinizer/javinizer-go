@@ -14,11 +14,16 @@ func ActressCastVersion(actresses []Actress) string {
 		if ordered[i].ID != ordered[j].ID {
 			return ordered[i].ID < ordered[j].ID
 		}
-		return fmt.Sprint(ordered[i].DMMID, ordered[i].FirstName, ordered[i].LastName, ordered[i].JapaneseName) < fmt.Sprint(ordered[j].DMMID, ordered[j].FirstName, ordered[j].LastName, ordered[j].JapaneseName)
+		return actressCastVersionKey(ordered[i]) < actressCastVersionKey(ordered[j])
 	})
 	h := sha256.New()
 	for _, actress := range ordered {
-		_, _ = fmt.Fprintf(h, "%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v\n", actress.ID, actress.DMMID, actress.FirstName, actress.LastName, actress.JapaneseName, actress.ThumbURL, actress.Aliases, actress.NameKey, actress.Verified, actress.Origin)
+		_, _ = fmt.Fprintf(h, "%s\n", actressCastVersionKey(actress))
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func actressCastVersionKey(actress Actress) string {
+	return fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s",
+		actress.ID, actress.DMMID, actress.FirstName, actress.LastName, actress.JapaneseName, actress.ThumbURL, actress.Aliases, actress.NameKey, actress.Verified, actress.Origin)
 }

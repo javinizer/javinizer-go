@@ -474,8 +474,19 @@ func TestSnapshotForProfile_AdditionalBranchesAndDoubleCheckRace(t *testing.T) {
 			},
 		},
 	})
-	badRegexSnap, err := rt.SnapshotForProfile(ctx, "prof-bad-regex")
-	require.NoError(t, err)
+	_, err = rt.SnapshotForProfile(ctx, "prof-bad-regex")
+	require.ErrorContains(t, err, "file_matching.regex_pattern is invalid")
+
+	badCfg := cfg.Clone()
+	badCfg.Matching.RegexEnabled = true
+	badCfg.Matching.RegexPattern = badRegex
+	badRegexSnap := &RuntimeSnapshot{
+		rt:             rt,
+		cfg:            badCfg,
+		profileID:      "prof-bad-regex",
+		profileName:    "Bad Regex",
+		profileDestDir: "/dest/bad",
+	}
 	assert.Equal(t, "Bad Regex", badRegexSnap.ProfileName())
 	assert.Equal(t, "/dest/bad", badRegexSnap.ProfileDestinationDir())
 	_, err = badRegexSnap.WorkflowFactory()
