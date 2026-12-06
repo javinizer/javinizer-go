@@ -5,6 +5,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 )
 
 // contentIDCandidate represents a candidate content ID found during search
@@ -149,7 +150,7 @@ func hrefPaddingEquivalentCID(href, id string) bool {
 	if urlCID == "" {
 		return false
 	}
-	return normalizeCIDPadding(stripRentalSuffixMarkerAware(urlCID)) == normalizeCIDPadding(id)
+	return remasterid.NormalizeCIDPadding(remasterid.StripRentalSuffix(urlCID)) == remasterid.NormalizeCIDPadding(id)
 }
 
 // extractCandidateURLs extracts and prioritizes URLs from search results

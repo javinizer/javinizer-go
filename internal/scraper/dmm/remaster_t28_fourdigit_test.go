@@ -7,6 +7,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,16 +71,16 @@ func TestT28FourDigitCandidateAdmission(t *testing.T) {
 	assert.Empty(t, extractRemasterContentIDCandidates(docFor("t281234h"), "t28", "h", ""),
 		"the T-series cid must not satisfy a T28-1234H query either")
 
-	assert.True(t, anchoredSeriesMatches("t281234h", "t"))
-	assert.False(t, anchoredSeriesMatches("t281234h", "t28"))
-	assert.False(t, anchoredSeriesMatches("9t281234h", "t"))
-	assert.False(t, anchoredSeriesMatches("t2801234h", "t"))
+	assert.True(t, remasterid.AnchoredCIDSeriesMatches("t281234h", "t"))
+	assert.False(t, remasterid.AnchoredCIDSeriesMatches("t281234h", "t28"))
+	assert.False(t, remasterid.AnchoredCIDSeriesMatches("9t281234h", "t"))
+	assert.False(t, remasterid.AnchoredCIDSeriesMatches("t2801234h", "t"))
 	// The pinned boundary arms stay put.
-	assert.True(t, anchoredSeriesMatches("t28123h", "t"))
-	assert.False(t, anchoredSeriesMatches("t28123h", "t28"))
-	assert.True(t, anchoredSeriesMatches("t2800123h", "t28"))
-	assert.True(t, anchoredSeriesMatches("9t28123h", "t28"))
-	assert.True(t, anchoredSeriesMatches("9t281234h", "t28"))
+	assert.True(t, remasterid.AnchoredCIDSeriesMatches("t28123h", "t"))
+	assert.False(t, remasterid.AnchoredCIDSeriesMatches("t28123h", "t28"))
+	assert.True(t, remasterid.AnchoredCIDSeriesMatches("t2800123h", "t28"))
+	assert.True(t, remasterid.AnchoredCIDSeriesMatches("9t28123h", "t28"))
+	assert.True(t, remasterid.AnchoredCIDSeriesMatches("9t281234h", "t28"))
 
 	assert.True(t, cachedRemasterIdentityMatches("T281234H", "t281234h", "h", "t", "", false))
 	assert.False(t, cachedRemasterIdentityMatches("T281234H", "9t281234h", "h", "t", "", false))

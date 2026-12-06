@@ -7,6 +7,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,5 +78,5 @@ func TestExtractRemasterCandidates_SeparatorPinnedTSeries(t *testing.T) {
 	assert.True(t, cachedRemasterIdentityMatches("x", "t28123h", "h", "t", "", false))
 	assert.False(t, cachedRemasterIdentityMatches("x", "t28123h", "h", "t28", "", false))
 	assert.True(t, cachedRemasterIdentityMatches("x", "9t28123h", "h", "t28", "", false))
-	assert.False(t, anchoredSeriesMatches("t28123", "t"), "marker-free cids never match a series")
+	assert.False(t, remasterid.AnchoredCIDSeriesMatches("t28123", "t"), "marker-free cids never match a series")
 }

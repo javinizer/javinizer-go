@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +35,7 @@ func TestScrapeURLUnprovenT28PrefixRequiresVerifiedPage(t *testing.T) {
 			cid := source.prefix + "t28" + source.tail + source.suffix + marker
 			assert.Empty(t, t28CidDisplayID(cid), "unproven prefix cannot derive a display ID")
 			folded, wrongMarker := "H", "AI"
-			tNumber, t28Number := "28"+source.tail, trimDisplayZeros(source.tail)
+			tNumber, t28Number := "28"+source.tail, remasterid.TrimNumberZeros(source.tail)
 			if marker == "ai" {
 				folded, wrongMarker = "AI", "H"
 				tNumber, t28Number = "28999", "456"

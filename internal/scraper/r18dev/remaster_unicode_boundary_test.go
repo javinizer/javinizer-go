@@ -3,6 +3,7 @@ package r18dev
 import (
 	"context"
 	"fmt"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,7 +25,7 @@ func TestUnicodeWhitespaceRemasterBoundary(t *testing.T) {
 		} {
 			query := strings.ReplaceAll(tc.display, " ", string(r))
 			t.Run(fmt.Sprintf("U%04X/%s", r, tc.display), func(t *testing.T) {
-				require.Equal(t, canonicalRemasterDisplayID(tc.display), canonicalRemasterDisplayID(query))
+				require.Equal(t, remasterid.CanonicalDisplayID(tc.display), remasterid.CanonicalDisplayID(query))
 				for _, mode := range []string{"http", "store"} {
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 						w.Header().Set("Content-Type", "application/json")
@@ -38,7 +39,7 @@ func TestUnicodeWhitespaceRemasterBoundary(t *testing.T) {
 					server.Close()
 					require.NoError(t, err, mode)
 					require.Equal(t, tc.cid, res.ContentID)
-					require.Equal(t, canonicalRemasterDisplayID(tc.display), res.ID)
+					require.Equal(t, remasterid.CanonicalDisplayID(tc.display), res.ID)
 				}
 			})
 		}

@@ -3,6 +3,7 @@ package r18dev
 import (
 	"context"
 	"fmt"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestRemasterNumericCandidatesPreserveOriginalPriority(t *testing.T) {
 				assert.False(t, seen[cid], "duplicate %s", cid)
 				seen[cid] = true
 			}
-			if isRawRemasterContentIDQuery(id) || strings.Contains(id, "-") {
+			if remasterid.IsRawCIDShape(id) || strings.Contains(id, "-") {
 				assert.Equal(t, original, candidates)
 			}
 		})
@@ -69,7 +70,7 @@ func TestSearchCompactNumericDisplayFallbackKeepsLiteralPrecedence(t *testing.T)
 			for _, useDump := range []bool{false, true} {
 				name := fmt.Sprintf("%s/exact=%t/dump=%t", tc.query, exactPresent, useDump)
 				t.Run(name, func(t *testing.T) {
-					require.False(t, isRawRemasterContentIDQuery(tc.query))
+					require.False(t, remasterid.IsRawCIDShape(tc.query))
 					raw := strings.ToLower(tc.query)
 					cids := []string{tc.canonical}
 					want := tc.canonical
@@ -112,7 +113,7 @@ func TestSearchCompactNumericDisplayFallbackKeepsLiteralPrecedence(t *testing.T)
 func TestSearchRawNumericIdentitiesKeepMarkerAndPrefix(t *testing.T) {
 	for _, query := range []string{"abc01234hd", "1abc123456hd", "h_003abc123456hd", "1abc123456789012345678901234567890hd"} {
 		t.Run(query, func(t *testing.T) {
-			require.True(t, isRawRemasterContentIDQuery(query))
+			require.True(t, remasterid.IsRawCIDShape(query))
 			store := numericContractStore(t, query)
 			var hits []string
 			transport := &byURLTransport{responder: func(_ int, path string) (int, string) {

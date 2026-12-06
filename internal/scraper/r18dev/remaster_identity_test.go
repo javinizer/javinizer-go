@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +32,7 @@ func TestRawRemasterSuffixIdentity(t *testing.T) {
 		t.Run(tc.query+"_"+tc.cid, func(t *testing.T) {
 			marker, series := classifyRemaster(tc.query)
 			assert.Equal(t, tc.want, cidMatchesRemasterQuery(tc.cid, tc.query, marker, series))
-			if isRawRemasterContentIDQuery(tc.query) {
+			if remasterid.IsRawCIDShape(tc.query) {
 				body := []byte(`{"content_id":"` + tc.cid + `","dvd_id":"RCT-156-HD"}`)
 				assert.Equal(t, tc.want, markerVariationAccept(body, tc.query, marker, series))
 			}

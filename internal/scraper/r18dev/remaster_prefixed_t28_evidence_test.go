@@ -3,6 +3,7 @@ package r18dev
 import (
 	"context"
 	"fmt"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -197,7 +198,7 @@ func TestPrefixedT28MarkerAndSuffixEvidence(t *testing.T) {
 					marker, series := classifyRemaster(query)
 					body := []byte(fmt.Sprintf(`{"content_id":%q,"dvd_id":%q}`, cid, query))
 					require.True(t, markerVariationAccept(body, query, marker, series))
-					require.True(t, rawDisplayMatchesCID(cid, query))
+					require.True(t, remasterid.RawDisplayMatchesCID(cid, query))
 					require.False(t, cidMatchesRemasterFuzzyQuery(cid, query, marker, series))
 					require.Empty(t, resolveIDs(&r18Response{ContentID: cid}))
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +210,7 @@ func TestPrefixedT28MarkerAndSuffixEvidence(t *testing.T) {
 					res, err := s.Search(context.Background(), query)
 					require.NoError(t, err)
 					require.Equal(t, cid, res.ContentID)
-					require.Equal(t, canonicalRemasterDisplayID(query), res.ID)
+					require.Equal(t, remasterid.CanonicalDisplayID(query), res.ID)
 				})
 			}
 		}
@@ -220,7 +221,7 @@ func TestPrefixedT28RawEchoDoesNotProveBoundary(t *testing.T) {
 	for _, dvd := range []string{"55t28123h", "9t28123h", "h_66t28123h", "unparseable", ""} {
 		t.Run(dvd, func(t *testing.T) {
 			cid := "55t28123h"
-			require.False(t, rawDisplayMatchesCID(cid, dvd))
+			require.False(t, remasterid.RawDisplayMatchesCID(cid, dvd))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprintf(w, `{"content_id":%q,"dvd_id":%q}`, cid, dvd)
@@ -234,7 +235,7 @@ func TestPrefixedT28RawEchoDoesNotProveBoundary(t *testing.T) {
 		})
 	}
 	for _, dvd := range []string{"T28123H", "T2800123H", "T-28123-HD", "T28-123-HD"} {
-		require.True(t, rawDisplayMatchesCID("55t28123h", dvd), dvd)
+		require.True(t, remasterid.RawDisplayMatchesCID("55t28123h", dvd), dvd)
 	}
 }
 
@@ -243,9 +244,9 @@ func TestPrefixedT28ExistingIdentityControls(t *testing.T) {
 		t.Run(prefix, func(t *testing.T) {
 			cid := prefix + "t2800123h"
 			query := prefix + "t28123h"
-			_, unresolved := unprovenT28CIDNumber(cid)
+			_, unresolved := remasterid.UnprovenT28CIDNumber(cid)
 			require.False(t, unresolved)
-			require.True(t, rawRemasterCIDEqual(cid, query))
+			require.True(t, remasterid.RawCIDEqual(cid, query))
 			require.Equal(t, "T28-123H", resolveIDs(&r18Response{ContentID: cid}))
 			require.True(t, cidMatchesRemasterFuzzyQuery(cid, "T28-123-HD", "h", "t28"))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -260,11 +261,11 @@ func TestPrefixedT28ExistingIdentityControls(t *testing.T) {
 			require.Equal(t, "T28-123H", res.ID)
 		})
 	}
-	require.True(t, rawRemasterCIDEqual("1rct00156h", "1rct156h"))
-	require.False(t, rawRemasterCIDEqual("1t2800123h", "55t28123h"))
-	require.True(t, rawRemasterCIDEqual("55t28123h", "55T28123H"))
-	require.False(t, rawDisplayMatchesCID("55t28123h", "T-28124-HD"))
-	require.False(t, rawDisplayMatchesCID("55t28123h", "T28-124-HD"))
-	require.False(t, rawDisplayMatchesCID("55t28123h", "T-28123-EHD"))
-	require.False(t, rawDisplayMatchesCID("55t28123h", "T-28123-AI"))
+	require.True(t, remasterid.RawCIDEqual("1rct00156h", "1rct156h"))
+	require.False(t, remasterid.RawCIDEqual("1t2800123h", "55t28123h"))
+	require.True(t, remasterid.RawCIDEqual("55t28123h", "55T28123H"))
+	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28124-HD"))
+	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T28-124-HD"))
+	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28123-EHD"))
+	require.False(t, remasterid.RawDisplayMatchesCID("55t28123h", "T-28123-AI"))
 }

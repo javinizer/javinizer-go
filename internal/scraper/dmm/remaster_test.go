@@ -13,6 +13,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 )
 
 type remasterRoundTripper struct {
@@ -113,7 +114,7 @@ func TestRemasterMarkerRentalStrip(t *testing.T) {
 		"oreco183":     "oreco183",
 	}
 	for in, want := range cases {
-		assert.Equal(t, want, stripRentalSuffixMarkerAware(in), in)
+		assert.Equal(t, want, remasterid.StripRentalSuffix(in), in)
 	}
 }
 

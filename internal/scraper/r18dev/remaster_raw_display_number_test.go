@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,7 +47,7 @@ func TestRawDisplayMatchesCID_NumberBinding(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, rawDisplayMatchesCID(tc.cid, tc.display))
+			assert.Equal(t, tc.expected, remasterid.RawDisplayMatchesCID(tc.cid, tc.display))
 		})
 	}
 }

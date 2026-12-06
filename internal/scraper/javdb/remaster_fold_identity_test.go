@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,9 +96,9 @@ func TestRemasterFoldMatchRankPinnedIdentity(t *testing.T) {
 }
 
 func TestTrimRemasterNumberPadding(t *testing.T) {
-	assert.Equal(t, "156", trimRemasterNumberPadding("0156"))
-	assert.Equal(t, "28123", trimRemasterNumberPadding("28123"))
-	assert.Equal(t, "0", trimRemasterNumberPadding("000"))
+	assert.Equal(t, "156", remasterid.TrimNumberZeros("0156"))
+	assert.Equal(t, "28123", remasterid.TrimNumberZeros("28123"))
+	assert.Equal(t, "0", remasterid.TrimNumberZeros("000"))
 }
 
 func TestAllDigits(t *testing.T) {

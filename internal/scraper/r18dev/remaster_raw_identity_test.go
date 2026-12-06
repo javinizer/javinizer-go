@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +32,7 @@ func TestRawRemasterRequiresLiteralIdentity(t *testing.T) {
 		t.Run(tc.query+"_"+tc.cid, func(t *testing.T) {
 			marker, series := classifyRemaster(tc.query)
 			require.NotEmpty(t, marker)
-			require.True(t, isRawRemasterContentIDQuery(tc.query))
+			require.True(t, remasterid.IsRawCIDShape(tc.query))
 			assert.Equal(t, tc.want, cidMatchesRemasterQuery(tc.cid, tc.query, marker, series))
 			body := []byte(`{"content_id":"` + tc.cid + `","dvd_id":null}`)
 			assert.Equal(t, tc.want, markerVariationAccept(body, tc.query, marker, series))
@@ -82,5 +83,5 @@ func TestSearchRemasterUnderscoreCatalogPrefixes(t *testing.T) {
 	}
 	assert.False(t, cidMatchesMarker("h_003abc00123h", "h", "rct"))
 	assert.False(t, cidMatchesMarker("n_600abc00123", "h", "abc"))
-	assert.False(t, isRawRemasterContentIDQuery("ABC_123_HD"))
+	assert.False(t, remasterid.IsRawCIDShape("ABC_123_HD"))
 }
