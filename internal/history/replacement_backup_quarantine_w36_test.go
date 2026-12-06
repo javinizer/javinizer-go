@@ -213,11 +213,11 @@ func TestBackupQuarantineHoldW36_RestoreFailureClassifiedAndRetryable(t *testing
 
 	// A foreign claimant takes the journaled name mid-hold.
 	require.NoError(t, afero.WriteFile(base, backup, []byte("foreign claimant at the journaled name"), 0o644))
-	err = hold.restore()
+	err = hold.Restore()
 	require.Error(t, err)
 	require.ErrorIs(t, err, errBackupQuarantineRestoreFailed,
 		"the failed move-back rides the typed class callers route on")
-	require.True(t, hold.moved, "a failed move-back keeps the compensation retryable")
+	require.True(t, hold.Moved(), "a failed move-back keeps the compensation retryable")
 	require.Equal(t, "foreign claimant at the journaled name", string(mustRead2(t, base, backup)),
 		"the claimant is never clobbered (no-replace compensation)")
 	names := w26DirQuarNames(t, base, "/w36h")
@@ -226,8 +226,8 @@ func TestBackupQuarantineHoldW36_RestoreFailureClassifiedAndRetryable(t *testing
 
 	// Claimant gone: the retried compensation lands exactly once.
 	require.NoError(t, base.Remove(backup))
-	require.NoError(t, hold.restore())
-	require.False(t, hold.moved)
+	require.NoError(t, hold.Restore())
+	require.False(t, hold.Moved())
 	require.Equal(t, "old", string(mustRead2(t, base, backup)))
 	require.Empty(t, w26DirQuarNames(t, base, "/w36h"))
 }

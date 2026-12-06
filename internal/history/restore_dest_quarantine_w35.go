@@ -77,7 +77,7 @@ func removeRestoredDestQuarantined(fs afero.Fs, dest, phase string, id restoredD
 	if err != nil {
 		return err
 	}
-	return hold.removeVerified()
+	return hold.RemoveVerified()
 }
 
 // quarantineRestoredDestForUnlink binds dest's CURRENT occupant to the

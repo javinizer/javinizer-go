@@ -31,14 +31,8 @@ ignore:
   # Compiled only on non-Unix hosts; no coverage-upload job can ever hit them,
   # so their diff lines permanently failed the server-side patch gate (see the
   # earlier e2e/desktop entries for precedent).
-  - "internal/history/restore_source_identity_other.go"
-  - "internal/history/restore_source_nofollow_other.go"
-  - "internal/downloader/restore_source_identity_other.go"
-  - "internal/downloader/restore_source_nofollow_other.go"
-  # //go:build windows companions to the stubs above — compiled only on
-  # Windows hosts, so no coverage-upload job ever hits them either.
-  - "internal/history/restore_source_nofollow_windows.go"
-  - "internal/downloader/restore_source_nofollow_windows.go"
+  - "internal/fsutil/open_nofollow_other.go"
+  - "internal/fsutil/open_nofollow_windows.go"
   # //go:build windows leg of the wave-30 publish-with-reverify helper
   # (PublishStagedBound): MoveFileEx cannot rename an open Go handle, so the
   # Windows leg keeps a prove-close-publish-reverify posture that compiles

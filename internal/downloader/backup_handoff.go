@@ -185,15 +185,7 @@ func releaseClaimedReservation(fsys afero.Fs, backupPath string, claim os.FileIn
 // overwriteBackupReservationStillOurs (wave-36); wave-38 shares it between
 // the exchange leg's dest side and the take-aside proof.
 func destPlaceholderMatchesClaim(cur, claim os.FileInfo) bool {
-	if cur == nil || cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() || cur.Size() != 0 || !cur.ModTime().Equal(claim.ModTime()) {
-		return false
-	}
-	if claimDev, claimIno, claimOK := restoreSourceIdentity(claim); claimOK {
-		if curDev, curIno, curOK := restoreSourceIdentity(cur); curOK && (claimDev != curDev || claimIno != curIno) {
-			return false
-		}
-	}
-	return true
+	return fsutil.BackupQuarantinePlaceholderMatches(cur, claim)
 }
 
 // releaseExchangedPlaceholder — built untagged although only the Linux

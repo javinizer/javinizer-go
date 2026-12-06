@@ -479,7 +479,7 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 						diverged = true
 					}
 					if diverged {
-						if rerr := hold.restore(); rerr != nil {
+						if rerr := hold.Restore(); rerr != nil {
 							// Wave-36 (codex local review round 6, PR#215 finding F3):
 							// the move-back failed — the journaled backup name is
 							// unowned (a foreign claimant holds it or the publish
@@ -491,13 +491,13 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 							// retry; the quarantined bytes stay recoverable manually).
 							absoluteBackupPath, _ := filepath.Abs(e.Backup)
 							if markErr := markReplacementEntryRestorePendingKind(ctx, r.batchFileOpRepo, op.ID, sweepSlash(e.Backup), models.RestorePendingKindRearmRefused); markErr != nil {
-								logging.Warnf("replacement restore %s: destination diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left as-is, destination untouched, verified bytes recoverable at the quarantine name %s", absoluteBackupPath, rerr, markErr, hold.quarantine)
+								logging.Warnf("replacement restore %s: destination diverged after the backup was quarantined, the verified move-back failed (%v), AND the rearm-refused marker could not be persisted (%v) — entry left as-is, destination untouched, verified bytes recoverable at the quarantine name %s", absoluteBackupPath, rerr, markErr, hold.QuarantinePath())
 							}
-							return fmt.Errorf("restored %s → %s but the destination diverged after the backup was quarantined and the verified move-back failed: %v — the journaled name is unowned; entry marked restore-pending (rearm-refused), verified bytes recoverable at the quarantine name %s", e.Backup, dest, rerr, hold.quarantine)
+							return fmt.Errorf("restored %s → %s but the destination diverged after the backup was quarantined and the verified move-back failed: %v — the journaled name is unowned; entry marked restore-pending (rearm-refused), verified bytes recoverable at the quarantine name %s", e.Backup, dest, rerr, hold.QuarantinePath())
 						}
 						return fmt.Errorf("restored %s → %s but the destination diverged after the backup was quarantined (foreign swap or deletion inside the check-to-delete window); backup restored to its journaled name, journal entry left live, destination untouched", e.Backup, dest)
 					}
-					rmErr = hold.removeVerified()
+					rmErr = hold.RemoveVerified()
 				}
 				if rmErr != nil {
 					// Wave-32 (finding R4): the vanished class marked the
@@ -1042,7 +1042,11 @@ var restoreOpenReplacementSource = openRestoreSourceNoFollow
 // forwards restoreSourceNoFollow to os.OpenFile, while MemMapFs ignores the
 // unknown flag bit and relies on the caller's Lstat gate.
 func openRestoreSourceNoFollow(fsys afero.Fs, backup string) (afero.File, error) {
-	return fsys.OpenFile(backup, os.O_RDONLY|restoreSourceNoFollow, 0)
+	f, err := fsutil.OpenReadOnlyNoFollow(fsys, backup)
+	if errors.Is(err, fsutil.ErrOpenNoFollowSymlink) {
+		return nil, refuseRestoreSource(backup, "backup became a symlink before open")
+	}
+	return f, err
 }
 
 // restoreStagingOwnershipFn forwards the history restore path to the wave-7

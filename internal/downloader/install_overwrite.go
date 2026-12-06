@@ -1590,7 +1590,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		// and only then is the QUARANTINED object unlinked.
 		hold, rmErr := quarantineRollbackBackupForRemoval(d.fs, backupPath, copyFacts.copied, "install-confirm rollback")
 		if rmErr == nil && !rollbackRestoredDestStillOurs(d.fs, destPath, copyFacts.restored) {
-			if rerr := hold.restore(); rerr != nil {
+			if rerr := hold.Restore(); rerr != nil {
 				// Finding F2 (codex P2 PR#215, mirroring history's wave-36 F3
 				// caller shape): the move-back failed — the journaled backup name
 				// is unowned (a foreign claimant holds it or the publish wedged)
@@ -1599,14 +1599,14 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 				// stat/copy/remove the foreign occupant at that name, so the
 				// rearm-refused pending kind persists instead (journal-only
 				// retry; the quarantined bytes stay recoverable manually).
-				markRollbackQuarantineRestoreFailed(ctx, ledger, destPath, backupPath, hold.quarantine, rerr)
-				return false, true, fmt.Errorf("install-confirm failed: %w (rollback restore of %s landed but the destination diverged after the backup was quarantined and the verified move-back failed: %v — the journaled backup name is unowned; entry marked restore-pending (rearm-refused), restored bytes recoverable at the quarantine name %s)", cErr, destPath, rerr, hold.quarantine)
+				markRollbackQuarantineRestoreFailed(ctx, ledger, destPath, backupPath, hold.QuarantinePath(), rerr)
+				return false, true, fmt.Errorf("install-confirm failed: %w (rollback restore of %s landed but the destination diverged after the backup was quarantined and the verified move-back failed: %v — the journaled backup name is unowned; entry marked restore-pending (rearm-refused), restored bytes recoverable at the quarantine name %s)", cErr, destPath, rerr, hold.QuarantinePath())
 			}
 			logging.Warnf("downloader: confirm-failure rollback of %s restored the pre-existing bytes but the destination diverged after the backup was quarantined — backup %s restored to its journaled name, journal entry stays armed, destination untouched", destPath, backupPath)
 			return false, true, fmt.Errorf("install-confirm failed: %w (rollback restore of %s landed but the destination diverged after the backup was quarantined; backup restored to %s, journal entry stays armed, destination untouched)", cErr, destPath, backupPath)
 		}
 		if rmErr == nil {
-			rmErr = hold.removeVerified()
+			rmErr = hold.RemoveVerified()
 		}
 		if rmErr != nil {
 			if errors.Is(rmErr, errRollbackQuarantineRestoreFailed) {
@@ -1616,7 +1616,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 				// the armed state as rearm-refused pending (journal-only retry).
 				quarantine := "(unknown)"
 				if hold != nil {
-					quarantine = hold.quarantine
+					quarantine = hold.QuarantinePath()
 				}
 				markRollbackQuarantineRestoreFailed(ctx, ledger, destPath, backupPath, quarantine, rmErr)
 				return false, true, fmt.Errorf("install-confirm failed, rolled back to pre-existing bytes, but backup cleanup failed and the verified move-back also failed: %w (confirmation error: %v; journaled backup name unowned; entry marked restore-pending (rearm-refused), restored bytes recoverable at the quarantine name)", rmErr, cErr)

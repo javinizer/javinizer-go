@@ -7,6 +7,8 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
 // Wave-9 (codex P2 follow-up): the restore source open moved behind the
@@ -73,4 +75,17 @@ func TestW9OpenRestoreSourceNoFollowDefault(t *testing.T) {
 
 	_, err = openRestoreSourceNoFollow(fs, "/bk/absent.dlbak")
 	require.True(t, errors.Is(err, os.ErrNotExist), "plain open errors surface unchanged, got %v", err)
+
+	symlinkFs := &w9OpenErrFs{Fs: fs, err: fsutil.ErrOpenNoFollowSymlink}
+	_, err = openRestoreSourceNoFollow(symlinkFs, backup)
+	require.True(t, errors.Is(err, ErrRestoreSourceRefused))
+}
+
+type w9OpenErrFs struct {
+	afero.Fs
+	err error
+}
+
+func (f *w9OpenErrFs) OpenFile(string, int, os.FileMode) (afero.File, error) {
+	return nil, f.err
 }

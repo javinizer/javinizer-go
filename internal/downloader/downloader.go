@@ -2,8 +2,8 @@ package downloader
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -29,7 +29,11 @@ var restoreOpenReplacementSource = openRestoreSourceNoFollow
 // forwards restoreSourceNoFollow to os.OpenFile, while MemMapFs ignores the
 // unknown flag bit and relies on the caller's Lstat gate.
 func openRestoreSourceNoFollow(fsys afero.Fs, backup string) (afero.File, error) {
-	return fsys.OpenFile(backup, os.O_RDONLY|restoreSourceNoFollow, 0)
+	f, err := fsutil.OpenReadOnlyNoFollow(fsys, backup)
+	if errors.Is(err, fsutil.ErrOpenNoFollowSymlink) {
+		return nil, refuseRestoreSource(backup, "backup became a symlink before open")
+	}
+	return f, err
 }
 
 // Downloader handles media file downloads
