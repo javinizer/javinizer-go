@@ -86,3 +86,30 @@ func TestLimiter_CancelAfterCooldownClampsRollbackToCooldownUntil(t *testing.T) 
 	assert.False(t, limiter.nextAllowedTime.Before(expectedFloor), "cancelled waiter must not roll nextAllowedTime before cooldownUntil")
 	limiter.mu.Unlock()
 }
+
+func TestLimiter_NilWaitAndSlotDelayRollbackSafety(t *testing.T) {
+	var nilLimiter *Limiter
+	require.NoError(t, nilLimiter.Wait(context.Background()))
+
+	limiter := NewLimiter(20 * time.Millisecond)
+	require.NoError(t, limiter.Wait(context.Background()))
+
+	cancel1, res1 := startObservedLimiterWait(t, limiter)
+	cancel2, res2 := startObservedLimiterWait(t, limiter)
+	defer func() {
+		cancel2()
+		<-res2
+	}()
+
+	limiter.mu.Lock()
+	beforeCooldown := limiter.nextAllowedTime
+	limiter.mu.Unlock()
+
+	limiter.Cooldown(10*time.Millisecond, 100*time.Millisecond)
+	cancel1()
+	require.ErrorIs(t, <-res1, context.Canceled)
+
+	limiter.mu.Lock()
+	assert.False(t, limiter.nextAllowedTime.Before(beforeCooldown), "canceling an earlier waiter after stagger increase must not erase a later waiter's slot")
+	limiter.mu.Unlock()
+}

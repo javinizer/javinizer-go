@@ -97,7 +97,13 @@ func NormalizeDMMScreenshotURL(raw string) string {
 //
 // Returns nil if the cover URL is not a pics.dmm.co.jp digital/video URL or no screenshots are found.
 func DiscoverScreenshots(coverURL string, client *http.Client) []string {
-	if coverURL == "" {
+	return DiscoverScreenshotsCtx(context.Background(), coverURL, client)
+}
+
+// DiscoverScreenshotsCtx probes pics.dmm.co.jp for screenshot URLs derived from
+// coverURL, stopping early if ctx is cancelled.
+func DiscoverScreenshotsCtx(ctx context.Context, coverURL string, client *http.Client) []string {
+	if coverURL == "" || ctx.Err() != nil {
 		return nil
 	}
 
@@ -144,7 +150,7 @@ func DiscoverScreenshots(coverURL string, client *http.Client) []string {
 		if cid != contentID {
 			cidDir = strings.Replace(dir, contentID, cid, 1)
 		}
-		if screenshots := probeScreenshots(cidDir, cid, client); len(screenshots) > 0 {
+		if screenshots := probeScreenshots(ctx, cidDir, cid, client); len(screenshots) > 0 {
 			return screenshots
 		}
 	}
@@ -176,7 +182,7 @@ func depadContentID(contentID string) string {
 
 // probeScreenshots tries jp-{1..50}.jpg for the given content_id and directory.
 // Stops at the first non-200 response or redirect to a placeholder image.
-func probeScreenshots(dir, contentID string, client *http.Client) []string {
+func probeScreenshots(ctx context.Context, dir, contentID string, client *http.Client) []string {
 	checkClient := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -194,9 +200,12 @@ func probeScreenshots(dir, contentID string, client *http.Client) []string {
 
 	var screenshots []string
 	for i := 1; i <= 50; i++ {
+		if ctx.Err() != nil {
+			break
+		}
 		screenshotURL := fmt.Sprintf("https://pics.dmm.co.jp%s/%sjp-%d.jpg", dir, contentID, i)
 
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodHead, screenshotURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, screenshotURL, nil)
 		if err != nil {
 			break
 		}

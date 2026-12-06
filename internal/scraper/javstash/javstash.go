@@ -215,6 +215,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	resp, err := s.client.R().
+		SetContext(ctx).
 		SetHeader("Content-Type", "application/json").
 		SetHeader("ApiKey", s.apiKey).
 		SetBody(req).

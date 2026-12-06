@@ -39,7 +39,7 @@ func TestLimiterReservedSlotCancellationAfterSchedulingDelay(t *testing.T) {
 					t.Fatal("real cancellation was not delivered")
 				}
 
-				require.ErrorIs(t, limiter.waitForReservedSlot(ctx, mySlot, delay), context.Canceled)
+				require.ErrorIs(t, limiter.waitForReservedSlot(ctx, mySlot, delay, delay), context.Canceled)
 				if laterReservation {
 					require.Equal(t, before, limiterSchedule(limiter), "canceling an earlier waiter must not reclaim a later reservation")
 				} else {

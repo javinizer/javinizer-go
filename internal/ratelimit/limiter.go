@@ -45,6 +45,9 @@ func (l *Limiter) Cooldown(wait, stagger time.Duration) {
 // cancelled pending waiter releases only a tail reservation, preserving later
 // callers' slots. Cancellation racing a successful grant may consume that slot.
 func (l *Limiter) Wait(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
 	for {
 		l.mu.Lock()
 		now := time.Now()
@@ -65,10 +68,11 @@ func (l *Limiter) Wait(ctx context.Context) error {
 
 		waitDuration := l.nextAllowedTime.Sub(now)
 		mySlot := l.nextAllowedTime // Save the slot we reserved (our wake-up time)
-		l.nextAllowedTime = l.nextAllowedTime.Add(l.delay)
+		slotDelay := l.delay
+		l.nextAllowedTime = l.nextAllowedTime.Add(slotDelay)
 		l.mu.Unlock()
 
-		if err := l.waitForReservedSlot(ctx, mySlot, waitDuration); err != nil {
+		if err := l.waitForReservedSlot(ctx, mySlot, slotDelay, waitDuration); err != nil {
 			return err
 		}
 
@@ -84,7 +88,7 @@ func (l *Limiter) Wait(ctx context.Context) error {
 // waitForReservedSlot waits using the duration captured at reservation time.
 // Scheduling can delay entry until after mySlot; cancellation must still avoid
 // rolling the schedule back into the past.
-func (l *Limiter) waitForReservedSlot(ctx context.Context, mySlot time.Time, waitDuration time.Duration) error {
+func (l *Limiter) waitForReservedSlot(ctx context.Context, mySlot time.Time, slotDelay, waitDuration time.Duration) error {
 	select {
 	case <-time.After(waitDuration):
 		return nil
@@ -92,8 +96,8 @@ func (l *Limiter) waitForReservedSlot(ctx context.Context, mySlot time.Time, wai
 		l.mu.Lock()
 		// Only rollback if nextAllowedTime hasn't been advanced past our slot's end.
 		// This prevents erasing slots reserved by other waiters who came after us.
-		if !l.nextAllowedTime.After(mySlot.Add(l.delay)) {
-			newTime := l.nextAllowedTime.Add(-l.delay)
+		if !l.nextAllowedTime.After(mySlot.Add(slotDelay)) {
+			newTime := l.nextAllowedTime.Add(-slotDelay)
 			// Clamp to not go before now - we can't give away slots in the past
 			if now := time.Now(); newTime.Before(now) {
 				newTime = now
