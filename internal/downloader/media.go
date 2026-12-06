@@ -57,6 +57,14 @@ func (d *Downloader) downloadCover(ctx context.Context, movie *models.Movie, des
 	return d.downloadWithRetry(ctx, movie.Poster.CoverURL, destPath, MediaTypeCover, overwriteExisting, dedup, resolveDownloadLedger(options))
 }
 
+func shouldFallbackPosterToCover(ctx context.Context, err error, sourceWasCover bool, posterURL, coverURL string) bool {
+	if err == nil || sourceWasCover || coverURL == "" || coverURL == posterURL || ctx.Err() != nil {
+		return false
+	}
+	var sErr *statusError
+	return errors.As(err, &sErr) || isRetryableError(err)
+}
+
 func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, options ...any) (finalResult *DownloadResult, finalErr error) {
 	startTime := time.Now()
 	defer func() {
@@ -103,7 +111,15 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		if !overwriteExisting {
 			releaseDownloadOwnerClaim(dedup, owner.logicalKey, owner.ownerKey)
 		}
-		return d.downloadWithRetry(ctx, posterURL, destPath, MediaTypePoster, overwriteExisting, dedup, ledger, owner)
+		res, err := d.downloadWithRetry(ctx, posterURL, destPath, MediaTypePoster, overwriteExisting, dedup, ledger, owner)
+		if shouldFallbackPosterToCover(ctx, err, sourceWasCover, posterURL, movie.Poster.CoverURL) {
+			logging.Warnf("downloadPoster: poster download failed for %s (%v), falling back to cover", movie.ID, err)
+			fallbackMovie := movie.Clone()
+			fallbackMovie.Poster.PosterURL = ""
+			fallbackMovie.Poster.ShouldCropPoster = true
+			return d.downloadPoster(ctx, fallbackMovie, destDir, multipart, options...)
+		}
+		return res, err
 	}
 
 	result := &DownloadResult{
@@ -206,6 +222,10 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 	// The crop source keeps its original bytes: manual crop bounds are bound
 	// to its fingerprint, and the cropped poster is re-encoded anyway.
 	fullResult, err := d.downloadWithRetry(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
+	if !manualIntent && shouldFallbackPosterToCover(ctx, err, sourceWasCover, posterURL, movie.Poster.CoverURL) {
+		logging.Warnf("downloadPoster: poster download failed for %s (%v), falling back to cover", movie.ID, err)
+		fullResult, err = d.downloadWithRetry(ctx, movie.Poster.CoverURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
+	}
 	fullResult.LocalPath = ""
 	if err != nil || !fullResult.Downloaded {
 		fullResult.Downloaded = false

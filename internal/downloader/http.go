@@ -444,6 +444,17 @@ func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string
 	return info, f, nil
 }
 
+// ValidateMediaFile checks that tempPath is not an HTML, JSON, XML, or text
+// error document disguised as media.
+func ValidateMediaFile(fs afero.Fs, tempPath, contentType, destPath string) error {
+	_, handle, err := validateDownloadedMedia(fs, tempPath, contentType, destPath)
+	if err != nil {
+		return err
+	}
+	_ = handle.Close()
+	return nil
+}
+
 func resolveDownloadOptions(options []any) (bool, *sync.Map) {
 	var overwriteExisting bool
 	var dedup *sync.Map
@@ -763,7 +774,9 @@ func IsRetryableStatusCode(statusCode int) bool {
 	switch statusCode {
 	case http.StatusServiceUnavailable,
 		http.StatusInternalServerError,
-		http.StatusTooManyRequests:
+		http.StatusTooManyRequests,
+		http.StatusGatewayTimeout,
+		http.StatusRequestTimeout:
 		return true
 	default:
 		return false

@@ -89,7 +89,11 @@ func TestApplyPosterRecropPreservesCover(t *testing.T) {
 				require.False(t, errors.Is(err, downloader.ErrPosterRecropRequired))
 			}
 			cover := filepath.Join(root, "CROP-1-fanart.jpg")
-			require.Equal(t, []string{cover}, result.DownloadPaths)
+			expectedPaths := []string{cover}
+			if !refusal {
+				expectedPaths = append(expectedPaths, filepath.Join(root, "CROP-1-poster.jpg"))
+			}
+			require.Equal(t, expectedPaths, result.DownloadPaths)
 			got, err := afero.ReadFile(fs, cover)
 			require.NoError(t, err)
 			require.Equal(t, source.Bytes(), got)

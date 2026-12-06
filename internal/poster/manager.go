@@ -316,10 +316,8 @@ func (pm *PosterManager) fetchPosterAttempt(ctx context.Context, rawURL, userAge
 		downloadReq.Header.Set("User-Agent", userAgent)
 	}
 	downloadReq.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-	if referer != "" {
-		downloadReq.Header.Set("Referer", referer)
-	} else if parsed, parseErr := url.Parse(rawURL); parseErr == nil && parsed.Host != "" {
-		downloadReq.Header.Set("Referer", parsed.Scheme+"://"+parsed.Host+"/")
+	if resolvedReferer := httpclientiface.ResolveMediaReferer(rawURL, referer); resolvedReferer != "" {
+		downloadReq.Header.Set("Referer", resolvedReferer)
 	}
 
 	resp, err := pm.httpClient.Do(downloadReq)
@@ -328,8 +326,10 @@ func (pm *PosterManager) fetchPosterAttempt(ctx context.Context, rawURL, userAge
 	}
 	defer func() { _ = drainAndClose(resp.Body) }()
 
+	var stallBody *downloader.StallReader
 	if pm.idleTimeout > 0 {
-		resp.Body = downloader.NewStallReader(resp.Body, pm.idleTimeout, ctx)
+		stallBody = downloader.NewStallReader(resp.Body, pm.idleTimeout, ctx)
+		resp.Body = stallBody
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -344,6 +344,9 @@ func (pm *PosterManager) fetchPosterAttempt(ctx context.Context, rawURL, userAge
 
 	written, err := io.Copy(tmpFile, io.LimitReader(resp.Body, maxPosterSize+1))
 	closeErr := tmpFile.Close()
+	if stallBody != nil && err == nil {
+		stallBody.Disarm()
+	}
 	if err != nil {
 		_ = pm.fs.Remove(tempDownloadPath)
 		return "", downloader.IsRetryableError(err), fmt.Errorf("failed to write image: %w", err)
@@ -356,6 +359,18 @@ func (pm *PosterManager) fetchPosterAttempt(ctx context.Context, rawURL, userAge
 	if written >= maxPosterSize+1 {
 		_ = pm.fs.Remove(tempDownloadPath)
 		return "", false, fmt.Errorf("image too large (max 50 MB)")
+	}
+	if written == 0 {
+		_ = pm.fs.Remove(tempDownloadPath)
+		return "", true, fmt.Errorf("downloaded empty poster image (0 bytes)")
+	}
+	if resp.ContentLength > 0 && written != resp.ContentLength {
+		_ = pm.fs.Remove(tempDownloadPath)
+		return "", true, fmt.Errorf("downloaded poster image truncated (%d of %d bytes)", written, resp.ContentLength)
+	}
+	if err := downloader.ValidateMediaFile(pm.fs, tempDownloadPath, resp.Header.Get("Content-Type"), posterID); err != nil {
+		_ = pm.fs.Remove(tempDownloadPath)
+		return "", false, err
 	}
 
 	return tempDownloadPath, false, nil
