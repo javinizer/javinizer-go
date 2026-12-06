@@ -368,5 +368,20 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 			_, _ = s.Write([]byte("not-inner-tls"))
 		}), httpProxyNoPort, "93.184.216.34:443", "target.test")
 		require.Error(t, err)
+
+		stalledCtx, stalledCancel := context.WithCancel(context.Background())
+		reqReceived := make(chan struct{})
+		stalledBase := baseWithPipe(func(s net.Conn) {
+			_, _ = http.ReadRequest(bufio.NewReader(s))
+			close(reqReceived)
+			_, _ = io.Copy(io.Discard, s)
+		})
+		stalledBase.TLSHandshakeTimeout = 5 * time.Second
+		go func() {
+			<-reqReceived
+			stalledCancel()
+		}()
+		_, err = dialHTTPSViaProxy(stalledCtx, stalledBase, httpProxyNoPort, "93.184.216.34:443", "target.test")
+		require.Error(t, err)
 	})
 }
