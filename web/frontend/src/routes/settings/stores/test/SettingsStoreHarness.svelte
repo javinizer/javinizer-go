@@ -1,21 +1,11 @@
 <script lang="ts">
 	import { createSettingsStore } from '../settings-store.svelte';
 
-	const noop = () => {};
-	const settings = createSettingsStore({
-		getProfileTestResults: () => ({}),
-		getGlobalProxyTestResult: () => null,
-		getGlobalFlareSolverrTestResult: () => null,
-		getVerificationTokens: () => ({}),
-		clearTestResults: noop,
-		invalidateGlobalProxyTest: noop,
-		invalidateGlobalFlareSolverrTest: noop,
-		onConfigInitialized: noop,
-	});
+	const settings = createSettingsStore();
 </script>
 
 <button
-	onclick={settings.handleSave}
+	onclick={() => settings.handleSave()}
 	disabled={settings.loading || settings.saveConfigMutation.isPending}
 >Save</button>
 <button onclick={settings.reloadConfig}>Reload</button>
