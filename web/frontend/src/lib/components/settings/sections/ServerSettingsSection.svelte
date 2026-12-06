@@ -47,16 +47,25 @@
 		}
 	}
 
-	function sanitizeTempDir(value: string): string {
-		value = value.trim();
-		value = value.replace(/\.\.[\\/]/g, '');
-		value = value.replace(/^[\\/]+|[\\/]+$/g, '');
-		return value;
+	function sanitizeTempDir(value: string, trimTrailing = false): string {
+		let sanitized = value.replace(/\.\.[\\/]/g, '').replace(/(^|[\\/])\.\.$/g, '$1');
+		if (trimTrailing) {
+			sanitized = sanitized.trim();
+			if (sanitized.length > 1 && !/^[A-Za-z]:[\\/]$/.test(sanitized)) {
+				sanitized = sanitized.replace(/[\\/]+$/, '');
+			}
+		}
+		return sanitized;
 	}
 
 	function handleTempDirInput(e: Event) {
 		const target = e.target as HTMLInputElement;
-		config.system.temp_dir = sanitizeTempDir(target.value);
+		config.system.temp_dir = sanitizeTempDir(target.value, false);
+	}
+
+	function handleTempDirBlur(e: Event) {
+		const target = e.target as HTMLInputElement;
+		config.system.temp_dir = sanitizeTempDir(target.value, true);
 	}
 
 	onMount(() => {
@@ -143,6 +152,7 @@
 				type="text"
 				value={config.system.temp_dir}
 				oninput={handleTempDirInput}
+				onblur={handleTempDirBlur}
 				class={inputClass}
 				placeholder="data/temp"
 			/>

@@ -26,7 +26,8 @@
 				onchange={(e) => {
 					config.file_matching.extensions = e.currentTarget.value
 						.split(',')
-						.map((s) => s.trim());
+						.map((s) => s.trim())
+						.filter((s) => s.length > 0);
 				}}
 				class={inputClass}
 				placeholder=".mp4, .mkv, .avi"

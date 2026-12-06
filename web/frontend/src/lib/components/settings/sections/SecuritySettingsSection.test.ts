@@ -56,7 +56,12 @@ function makeConfig(overrides: Partial<SettingsConfig['api']['security']> = {}):
 				...overrides,
 			},
 		},
-		system: { umask: '', version_check_enabled: false, version_check_interval_hours: 0, temp_dir: '' },
+		system: {
+			umask: '',
+			version_check_enabled: false,
+			version_check_interval_hours: 0,
+			temp_dir: '',
+		},
 		scrapers: {} as never,
 		metadata: {} as never,
 		file_matching: { regex_enabled: false, regex_pattern: '' },
@@ -123,18 +128,20 @@ describe('SecuritySettingsSection', () => {
 	it('adds an allowed directory from the path input', async () => {
 		const { container } = renderSection(makeConfig());
 		await expandSection(container);
-		const input = container.querySelector('input[placeholder*="Add a directory"]') as HTMLInputElement;
+		const input = container.querySelector(
+			'input[placeholder*="Add a directory"]',
+		) as HTMLInputElement;
 		expect(input).toBeTruthy();
 		await fireEvent.input(input, { target: { value: '/new/dir' } });
-		const addBtn = container.querySelector('button[title="Add allowed directory"]') as HTMLButtonElement;
+		const addBtn = container.querySelector(
+			'button[title="Add allowed directory"]',
+		) as HTMLButtonElement;
 		await fireEvent.click(addBtn);
 		expect(container.textContent).toContain('/new/dir');
 	});
 
 	it('disables the Save button until the draft is dirty', async () => {
-		const { container } = renderSection(
-			makeConfig({ allowed_directories: ['/existing'] }),
-		);
+		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
 		await expandSection(container);
 		const buttons = Array.from(container.querySelectorAll('button'));
 		const save = buttons.find((b) => b.textContent?.includes('Save Security')) as HTMLButtonElement;
@@ -150,12 +157,14 @@ describe('SecuritySettingsSection', () => {
 		expect(save).toBeTruthy();
 		expect(save.hasAttribute('disabled')).toBe(true);
 
-		const removeBtn = container.querySelector('button[aria-label^="Remove allowed directory"]') as HTMLButtonElement;
+		const removeBtn = container.querySelector(
+			'button[aria-label^="Remove allowed directory"]',
+		) as HTMLButtonElement;
 		expect(removeBtn).toBeTruthy();
 		await fireEvent.click(removeBtn);
 
-		save = Array.from(container.querySelectorAll('button')).find(
-			(b) => b.textContent?.includes('Save Security'),
+		save = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Save Security'),
 		) as HTMLButtonElement;
 		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
 
@@ -189,11 +198,13 @@ describe('SecuritySettingsSection', () => {
 		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
 		await expandSection(container);
 
-		const removeBtn = container.querySelector('button[aria-label^="Remove allowed directory"]') as HTMLButtonElement;
+		const removeBtn = container.querySelector(
+			'button[aria-label^="Remove allowed directory"]',
+		) as HTMLButtonElement;
 		await fireEvent.click(removeBtn);
 
-		const save = Array.from(container.querySelectorAll('button')).find(
-			(b) => b.textContent?.includes('Save Security'),
+		const save = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Save Security'),
 		) as HTMLButtonElement;
 		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
 		await fireEvent.click(save);
@@ -228,11 +239,13 @@ describe('SecuritySettingsSection', () => {
 		const { container } = renderSection(makeConfig({ allowed_directories: ['/existing'] }));
 		await expandSection(container);
 
-		const removeBtn = container.querySelector('button[aria-label^="Remove allowed directory"]') as HTMLButtonElement;
+		const removeBtn = container.querySelector(
+			'button[aria-label^="Remove allowed directory"]',
+		) as HTMLButtonElement;
 		await fireEvent.click(removeBtn);
 
-		const save = Array.from(container.querySelectorAll('button')).find(
-			(b) => b.textContent?.includes('Save Security'),
+		const save = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Save Security'),
 		) as HTMLButtonElement;
 		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
 		await fireEvent.click(save);
@@ -251,15 +264,63 @@ describe('SecuritySettingsSection', () => {
 		const { container } = renderSection(config);
 		await expandSection(container);
 
-		const input = container.querySelector('input[placeholder*="Add a directory"]') as HTMLInputElement;
+		const input = container.querySelector(
+			'input[placeholder*="Add a directory"]',
+		) as HTMLInputElement;
 		expect(input).toBeTruthy();
 		await fireEvent.input(input, { target: { value: '/mnt/videos' } });
-		const addBtn = container.querySelector('button[title="Add allowed directory"]') as HTMLButtonElement;
+		const addBtn = container.querySelector(
+			'button[title="Add allowed directory"]',
+		) as HTMLButtonElement;
 		await fireEvent.click(addBtn);
 
-		await waitFor(() =>
-			expect(config.api.security.allowed_directories).toEqual(['/mnt/videos']),
-		);
+		await waitFor(() => expect(config.api.security.allowed_directories).toEqual(['/mnt/videos']));
 	});
 
+	it('adopts a reloaded config prop after Save Security without clobbering it', async () => {
+		mockUpdateSecurityConfig.mockResolvedValue({
+			security: {
+				allowed_directories: ['/saved-first'],
+				denied_directories: [],
+				max_files_per_scan: 0,
+				scan_timeout_seconds: 0,
+				allowed_origins: [],
+				allow_unc: false,
+				allowed_unc_servers: [],
+				rate_limit: { requests_per_minute: 0 },
+				trusted_proxies: [],
+				force_secure_cookies: false,
+			},
+		});
+		mockGetConfig.mockResolvedValue(
+			makeConfig({ allowed_directories: ['/saved-first'] }) as unknown as SettingsConfig,
+		);
+
+		const initialConfig = makeConfig({ allowed_directories: ['/initial'] });
+		const { container, rerender } = renderSection(initialConfig);
+		await expandSection(container);
+
+		const removeBtn = container.querySelector(
+			'button[aria-label^="Remove allowed directory"]',
+		) as HTMLButtonElement;
+		await fireEvent.click(removeBtn);
+
+		const save = Array.from(container.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('Save Security'),
+		) as HTMLButtonElement;
+		await waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
+		await fireEvent.click(save);
+		await waitFor(() => expect(container.textContent).toContain('/saved-first'));
+
+		const reloadedConfig = makeConfig({ allowed_directories: ['/reloaded-from-disk'] });
+		await rerender({
+			config: reloadedConfig,
+			inputClass: 'w-full',
+			selectClass: 'w-full',
+		});
+
+		await waitFor(() => expect(container.textContent).toContain('/reloaded-from-disk'));
+		expect(container.textContent).not.toContain('/saved-first');
+		expect(reloadedConfig.api.security.allowed_directories).toEqual(['/reloaded-from-disk']);
+	});
 });

@@ -1008,4 +1008,55 @@ describe('Settings Profile Editor', () => {
 			overrides: {},
 		});
 	});
+
+	it('keeps profile active after slug change and skips export toast when cancelled (P1-57, P3-18)', async () => {
+		const { goto } = await import('$app/navigation');
+		vi.mocked(goto).mockImplementation(async (url: string | URL) => {
+			const parsed = url instanceof URL ? url : new URL(String(url), 'http://localhost');
+			pageStore.set({
+				url: {
+					pathname: parsed.pathname,
+					searchParams: parsed.searchParams,
+					toString: () => parsed.toString(),
+				},
+			});
+		});
+
+		const p1 = makeProfile({ id: 'prof-1', slug: 'old-slug', name: 'Old Slug Profile' });
+		const renamed = makeProfile({ id: 'prof-1', slug: 'new-slug', name: 'Old Slug Profile' });
+		vi.mocked(apiClient.listProfiles).mockResolvedValue({ profiles: [p1], total: 1 });
+		vi.mocked(apiClient.getProfile).mockResolvedValue(p1);
+		vi.mocked(apiClient.updateProfile).mockResolvedValue(renamed);
+		vi.mocked(apiClient.exportProfile).mockResolvedValue('slug: new-slug\n');
+		vi.mocked(saveYamlFile).mockResolvedValue({ saved: false });
+
+		pageStore.set({
+			url: {
+				pathname: '/settings',
+				searchParams: new URLSearchParams('profile=old-slug'),
+				toString: () => 'http://localhost/settings?profile=old-slug',
+			},
+		});
+
+		const view = renderPage();
+		await view.findByText(m.settings_profile_basics_title());
+
+		await fireEvent.input(view.getByLabelText(m.settings_profile_slug_label()), {
+			target: { value: 'new-slug' },
+		});
+		await fireEvent.click(view.getByRole('button', { name: m.common_save_changes() }));
+
+		await waitFor(() =>
+			expect(toastStore.success).toHaveBeenCalledWith(m.settings_profile_saved_toast(), 4000),
+		);
+		expect(toastStore.error).not.toHaveBeenCalled();
+		expect((view.getByLabelText(m.settings_profile_label()) as HTMLSelectElement).value).toBe(
+			'prof-1',
+		);
+
+		vi.mocked(toastStore.success).mockClear();
+		await fireEvent.click(view.getByRole('button', { name: m.settings_profile_export_yaml() }));
+		await waitFor(() => expect(saveYamlFile).toHaveBeenCalled());
+		expect(toastStore.success).not.toHaveBeenCalled();
+	});
 });

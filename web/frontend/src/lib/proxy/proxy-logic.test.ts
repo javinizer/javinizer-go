@@ -127,6 +127,8 @@ describe('proxy config helpers', () => {
 					priority: [],
 					proxy: {},
 					flaresolverr: {},
+					browser: {},
+					scrape_actress: true,
 					user_agent: 'ua',
 					referer: 'ref',
 					timeout_seconds: 10,
@@ -138,8 +140,10 @@ describe('proxy config helpers', () => {
 		).toEqual(['dmm', 'r18dev']);
 	});
 
-	it('initializes missing proxy profiles and default_profile', () => {
-		const cfg: { scrapers?: { proxy?: ProxyConfig } } = {};
+	it('initializes missing proxy profiles with empty url even when default_profile is preset', () => {
+		const cfg: { scrapers?: { proxy?: ProxyConfig } } = {
+			scrapers: { proxy: { enabled: true, default_profile: 'main', profiles: {} } },
+		};
 		ensureProxyProfilesInitialized(cfg);
 		expect(cfg.scrapers?.proxy?.default_profile).toBe('main');
 		expect(cfg.scrapers?.proxy?.profiles?.main).toEqual({ url: '', username: '', password: '' });

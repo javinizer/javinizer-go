@@ -11,7 +11,7 @@ vi.mock('$lib/api/client', () => ({
 	apiClient: { listWordReplacements: vi.fn(), createWordReplacement: vi.fn() },
 }));
 vi.mock('$lib/stores/toast', () => ({
-	toastStore: { success: vi.fn(), error: vi.fn() },
+	toastStore: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
 
 let client: QueryClient;
@@ -190,4 +190,46 @@ it('ignores other keys without locking the next valid submission', async () => {
 	expect(apiClient.createWordReplacement).not.toHaveBeenCalled();
 	await fireEvent.click(add);
 	await waitFor(() => expect(toastStore.success).toHaveBeenCalledTimes(1));
+});
+
+it('warns instead of claiming success when duplicate POST returns unchanged existing replacement', async () => {
+	vi.mocked(apiClient.createWordReplacement).mockResolvedValue({
+		id: 7,
+		original: 'First',
+		replacement: 'ExistingValue',
+		match_mode: 'literal',
+	} as WordReplacement);
+	const { add } = await mountDraft('First', 'NewValue');
+	await fireEvent.click(add);
+	await waitFor(() => expect(toastStore.warning).toHaveBeenCalledTimes(1));
+	expect(toastStore.success).not.toHaveBeenCalled();
+});
+
+it('displays total count and supports paginating beyond 200 word replacements', async () => {
+	vi.mocked(apiClient.listWordReplacements).mockImplementation(async (params) => {
+		const offset = params?.offset ?? 0;
+		return {
+			replacements: [
+				{
+					id: offset + 1,
+					original: `orig-${offset}`,
+					replacement: `rep-${offset}`,
+					match_mode: 'literal',
+				} as WordReplacement,
+			],
+			total: 250,
+			count: 1,
+			limit: params?.limit ?? 200,
+			offset,
+		};
+	});
+
+	const view = render(Words, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+	await waitFor(() => expect(view.getByText('orig-0')).toBeTruthy());
+	expect(view.getByText(/250/)).toBeTruthy();
+
+	const nextBtn = view.getByRole('button', { name: 'Next page' });
+	await fireEvent.click(nextBtn);
+	await waitFor(() => expect(view.getByText('orig-200')).toBeTruthy());
+	expect(apiClient.listWordReplacements).toHaveBeenCalledWith({ limit: 200, offset: 200 });
 });

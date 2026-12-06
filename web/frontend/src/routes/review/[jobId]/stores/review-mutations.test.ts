@@ -167,24 +167,55 @@ describe('review mutations route-change reconciliation', () => {
 			id: 'job-a',
 			results: {
 				[firstPath]: { result_id: 'result-a', movie_id: 'movie-1', revision: 7, movie: firstMovie },
-				[secondPath]: { result_id: 'result-b', movie_id: 'movie-1', revision: 8, movie: latestMovie },
+				[secondPath]: {
+					result_id: 'result-b',
+					movie_id: 'movie-1',
+					revision: 8,
+					movie: latestMovie,
+				},
 			},
 		} as unknown as BatchJobResponse;
-		const editedMovies = new Map<string, Movie>([[firstPath, firstMovie], [secondPath, latestMovie]]);
+		const editedMovies = new Map<string, Movie>([
+			[firstPath, firstMovie],
+			[secondPath, latestMovie],
+		]);
 		const updateBatchMovie = vi.fn().mockRejectedValue(new Error('409 cast conflict'));
 		const toastError = vi.fn();
 		const deps = {
-			getJobId: () => 'job-a', getJob: () => job, setJob: vi.fn(), isCurrentOperation: () => true,
-			getRouteGeneration: () => 1, skipJobSync: vi.fn(), clearEditStorage: vi.fn(),
-			clearEditedMovies: vi.fn(), clearPosterPreviewOverrides: vi.fn(), getEditedMovies: () => editedMovies,
-			getCurrentResult: () => undefined, getPosterPreviewOverrides: () => new Map(),
-			getPosterCropStates: () => new Map(), getCropMetrics: () => null, getCropBox: () => null,
-			getQueryClient: () => queryClient, getCurrentMovieIndex: () => 0, setCurrentMovieIndex: vi.fn(),
-			getMovieResultsLength: () => 2, gotoJobs: vi.fn(), setShowPosterCropModal: vi.fn(),
-			updateBatchMoviePosterFromURL: vi.fn(), getBatchMovieSources: vi.fn(), overrideBatchMovieField: vi.fn(),
-			excludeBatchMovie: vi.fn(), updateBatchMovie, updateBatchMoviePosterCrop: vi.fn(),
-			batchExcludeMovies: vi.fn(), bulkRescrapeMovies: vi.fn(), getSelectedMovieIds: () => new Set<string>(),
-			clearSelectedMovieIds: vi.fn(), deleteSelectedMovieId: vi.fn(), toastSuccess: vi.fn(), toastError,
+			getJobId: () => 'job-a',
+			getJob: () => job,
+			setJob: vi.fn(),
+			isCurrentOperation: () => true,
+			getRouteGeneration: () => 1,
+			skipJobSync: vi.fn(),
+			clearEditStorage: vi.fn(),
+			clearEditedMovies: vi.fn(),
+			clearPosterPreviewOverrides: vi.fn(),
+			getEditedMovies: () => editedMovies,
+			getCurrentResult: () => undefined,
+			getPosterPreviewOverrides: () => new Map(),
+			getPosterCropStates: () => new Map(),
+			getCropMetrics: () => null,
+			getCropBox: () => null,
+			getQueryClient: () => queryClient,
+			getCurrentMovieIndex: () => 0,
+			setCurrentMovieIndex: vi.fn(),
+			getMovieResultsLength: () => 2,
+			gotoJobs: vi.fn(),
+			setShowPosterCropModal: vi.fn(),
+			updateBatchMoviePosterFromURL: vi.fn(),
+			getBatchMovieSources: vi.fn(),
+			overrideBatchMovieField: vi.fn(),
+			excludeBatchMovie: vi.fn(),
+			updateBatchMovie,
+			updateBatchMoviePosterCrop: vi.fn(),
+			batchExcludeMovies: vi.fn(),
+			bulkRescrapeMovies: vi.fn(),
+			getSelectedMovieIds: () => new Set<string>(),
+			clearSelectedMovieIds: vi.fn(),
+			deleteSelectedMovieId: vi.fn(),
+			toastSuccess: vi.fn(),
+			toastError,
 		} as Parameters<typeof createReviewMutations>[0];
 
 		const mutations = createReviewMutations(deps);
@@ -192,7 +223,9 @@ describe('review mutations route-change reconciliation', () => {
 
 		expect(updateBatchMovie).toHaveBeenCalledOnce();
 		expect(updateBatchMovie).toHaveBeenCalledWith(
-			'job-a', 'result-b', expect.objectContaining({ cast_version: 'cast-v7', maker: 'User Maker' }),
+			'job-a',
+			'result-b',
+			expect.objectContaining({ cast_version: 'cast-v7', maker: 'User Maker' }),
 			{ 'result-a': 7, 'result-b': 8 },
 		);
 		expect(toastError).toHaveBeenCalled();
@@ -200,19 +233,162 @@ describe('review mutations route-change reconciliation', () => {
 	});
 });
 
-it.each([undefined,false,true])('bulk request serializes only explicit evidence opt-in (%s)', async (enabled) => {
-	const bulkRescrapeMovies=vi.fn().mockResolvedValue({results:[],succeeded:0,failed:0});
-	const deps={getQueryClient:()=>new QueryClient(),getJobId:()=> 'job-a',getRouteGeneration:()=>1,isCurrentOperation:()=>false,bulkRescrapeMovies} as unknown as Parameters<typeof createReviewMutations>[0];
-	await createReviewMutations(deps).bulkRescrapeMutation.mutateAsync({jobId:'job-a',generation:1,movieIds:['ABC-001'],selectedScrapers:['r18dev'],showOfflineEvidence:enabled});
-	const request=bulkRescrapeMovies.mock.calls[0][1]; if(enabled) expect(request.show_offline_evidence).toBe(true); else expect(request).not.toHaveProperty('show_offline_evidence');
-});
-it.each([false,true])('late bulk snapshot preserves newer evidence presence=%s and editor geometry', async (present) => {
-	const file='/media/a.mp4'; let current=makeJob(file,makeMovie('EVIDENCE-001')); const report={outcome:'evidence_available',admitted_at:'stored',snapshot_digest:'A'};
-	let deliver!:(value:unknown)=>void; const response=new Promise(resolve=>{deliver=resolve;}); const edited=new Map([[file,{...makeMovie('EVIDENCE-001'),poster_crop_source_full:true}]]);
-	const deps={getQueryClient:()=>new QueryClient(),getJobId:()=> 'job-a',getRouteGeneration:()=>1,getJob:()=>current,setJob:(job:BatchJobResponse)=>{current=job;},isCurrentOperation:()=>true,skipJobSync:vi.fn(),getEditedMovies:()=>edited,toastSuccess:vi.fn(),toastError:vi.fn(),bulkRescrapeMovies:()=>response} as unknown as Parameters<typeof createReviewMutations>[0];
-	const pending=createReviewMutations(deps).bulkRescrapeMutation.mutateAsync({jobId:'job-a',generation:1,movieIds:['EVIDENCE-001'],selectedScrapers:['r18dev'],showOfflineEvidence:true});
-	const returned=structuredClone(current); returned.results[file].revision=2; returned.results[file].offline_evidence=present?undefined:report;
-	current=structuredClone(current); current.results[file].revision=3; current.results[file].offline_evidence=present?report:undefined; const latest=current.results[file];
-	deliver({job:returned,results:[{movie_id:'EVIDENCE-001',status:'success'}],succeeded:1,failed:0}); await pending;
-	expect(current.results[file]).toBe(latest); expect(edited.get(file)?.poster_crop_source_full).toBe(true);
+it.each([undefined, false, true])(
+	'bulk request serializes only explicit evidence opt-in (%s)',
+	async (enabled) => {
+		const bulkRescrapeMovies = vi.fn().mockResolvedValue({ results: [], succeeded: 0, failed: 0 });
+		const deps = {
+			getQueryClient: () => new QueryClient(),
+			getJobId: () => 'job-a',
+			getRouteGeneration: () => 1,
+			isCurrentOperation: () => false,
+			bulkRescrapeMovies,
+		} as unknown as Parameters<typeof createReviewMutations>[0];
+		await createReviewMutations(deps).bulkRescrapeMutation.mutateAsync({
+			jobId: 'job-a',
+			generation: 1,
+			movieIds: ['ABC-001'],
+			selectedScrapers: ['r18dev'],
+			showOfflineEvidence: enabled,
+		});
+		const request = bulkRescrapeMovies.mock.calls[0][1];
+		if (enabled) expect(request.show_offline_evidence).toBe(true);
+		else expect(request).not.toHaveProperty('show_offline_evidence');
+	},
+);
+it.each([false, true])(
+	'late bulk snapshot preserves newer evidence presence=%s and editor geometry',
+	async (present) => {
+		const file = '/media/a.mp4';
+		let current = makeJob(file, makeMovie('EVIDENCE-001'));
+		const report = { outcome: 'evidence_available', admitted_at: 'stored', snapshot_digest: 'A' };
+		let deliver!: (value: unknown) => void;
+		const response = new Promise((resolve) => {
+			deliver = resolve;
+		});
+		const edited = new Map([
+			[file, { ...makeMovie('EVIDENCE-001'), poster_crop_source_full: true }],
+		]);
+		const deps = {
+			getQueryClient: () => new QueryClient(),
+			getJobId: () => 'job-a',
+			getRouteGeneration: () => 1,
+			getJob: () => current,
+			setJob: (job: BatchJobResponse) => {
+				current = job;
+			},
+			isCurrentOperation: () => true,
+			skipJobSync: vi.fn(),
+			getEditedMovies: () => edited,
+			toastSuccess: vi.fn(),
+			toastError: vi.fn(),
+			bulkRescrapeMovies: () => response,
+		} as unknown as Parameters<typeof createReviewMutations>[0];
+		const pending = createReviewMutations(deps).bulkRescrapeMutation.mutateAsync({
+			jobId: 'job-a',
+			generation: 1,
+			movieIds: ['EVIDENCE-001'],
+			selectedScrapers: ['r18dev'],
+			showOfflineEvidence: true,
+		});
+		const returned = structuredClone(current);
+		returned.results[file].revision = 2;
+		returned.results[file].offline_evidence = present ? undefined : report;
+		current = structuredClone(current);
+		current.results[file].revision = 3;
+		current.results[file].offline_evidence = present ? report : undefined;
+		const latest = current.results[file];
+		deliver({
+			job: returned,
+			results: [{ movie_id: 'EVIDENCE-001', status: 'success' }],
+			succeeded: 1,
+			failed: 0,
+		});
+		await pending;
+		expect(current.results[file]).toBe(latest);
+		expect(edited.get(file)?.poster_crop_source_full).toBe(true);
+	},
+);
+
+it('clears dirty editedMovies, posterPreviewOverrides, and storage when excluding a movie', async () => {
+	const queryClient = new QueryClient();
+	vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+	const part1 = '/media/MOV-1-pt1.mp4';
+	const part2 = '/media/MOV-1-pt2.mp4';
+	const other = '/media/MOV-2.mp4';
+	const job = {
+		id: 'job-ex',
+		results: {
+			[part1]: { result_id: 'r1', movie_id: 'MOV-1', movie: makeMovie('MOV-1') },
+			[part2]: { result_id: 'r2', movie_id: 'mov-1', movie: makeMovie('MOV-1') },
+			[other]: { result_id: 'r3', movie_id: 'MOV-2', movie: makeMovie('MOV-2') },
+		},
+	} as unknown as BatchJobResponse;
+	const editedMovies = new Map<string, Movie>([
+		[part1, makeMovie('MOV-1')],
+		[part2, makeMovie('MOV-1')],
+		[other, makeMovie('MOV-2')],
+	]);
+	const previews = new Map([
+		[part1, { url: '/p1', version: 1 }],
+		[part2, { url: '/p2', version: 1 }],
+		[other, { url: '/p3', version: 1 }],
+	]);
+	sessionStorage.setItem(
+		'javinizer.review.editedMovies.job-ex',
+		JSON.stringify({ [part1]: makeMovie('MOV-1'), [other]: makeMovie('MOV-2') }),
+	);
+	const deps = {
+		getJobId: () => 'job-ex',
+		getJob: () => job,
+		setJob: vi.fn(),
+		isCurrentOperation: () => true,
+		getRouteGeneration: () => 1,
+		skipJobSync: vi.fn(),
+		clearEditStorage: vi.fn(),
+		clearEditedMovies: vi.fn(),
+		clearPosterPreviewOverrides: vi.fn(),
+		getEditedMovies: () => editedMovies,
+		getCurrentResult: () => undefined,
+		getPosterPreviewOverrides: () => previews,
+		getPosterCropStates: () => new Map(),
+		getCropMetrics: () => null,
+		getCropBox: () => null,
+		getQueryClient: () => queryClient,
+		getCurrentMovieIndex: () => 0,
+		setCurrentMovieIndex: vi.fn(),
+		getMovieResultsLength: () => 2,
+		gotoJobs: vi.fn(),
+		setShowPosterCropModal: vi.fn(),
+		updateBatchMoviePosterFromURL: vi.fn(),
+		getBatchMovieSources: vi.fn(),
+		overrideBatchMovieField: vi.fn(),
+		excludeBatchMovie: vi.fn().mockResolvedValue({}),
+		updateBatchMovie: vi.fn(),
+		updateBatchMoviePosterCrop: vi.fn(),
+		batchExcludeMovies: vi.fn(),
+		bulkRescrapeMovies: vi.fn(),
+		getSelectedMovieIds: () => new Set<string>(),
+		clearSelectedMovieIds: vi.fn(),
+		deleteSelectedMovieId: vi.fn(),
+		toastSuccess: vi.fn(),
+		toastError: vi.fn(),
+	} as Parameters<typeof createReviewMutations>[0];
+
+	const mutations = createReviewMutations(deps);
+	await mutations.excludeMovieMutation.mutateAsync({
+		jobId: 'job-ex',
+		resultId: 'r1',
+		generation: 1,
+	});
+
+	expect(editedMovies.has(part1)).toBe(false);
+	expect(editedMovies.has(part2)).toBe(false);
+	expect(editedMovies.has(other)).toBe(true);
+	expect(previews.has(part1)).toBe(false);
+	expect(previews.has(part2)).toBe(false);
+	expect(previews.has(other)).toBe(true);
+	expect(
+		JSON.parse(sessionStorage.getItem('javinizer.review.editedMovies.job-ex') ?? '{}'),
+	).toEqual({ [other]: makeMovie('MOV-2') });
 });

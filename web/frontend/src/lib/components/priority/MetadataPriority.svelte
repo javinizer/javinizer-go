@@ -157,8 +157,10 @@
 	// Update global priority
 	function updateGlobalPriority(newPriority: string[]) {
 		if (!config.scrapers) config.scrapers = {};
-		config.scrapers.priority = newPriority;
-		// Create a deep clone to trigger reactivity
+		config.scrapers.priority = applyEnabledReorderToFull(
+			getGlobalPriority(config),
+			newPriority
+		);
 		onUpdate(JSON.parse(JSON.stringify(config)));
 	}
 

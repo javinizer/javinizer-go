@@ -8,17 +8,31 @@
 	import { toastStore } from '$lib/stores/toast';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
 	import { saveJsonFile } from '$lib/utils/download';
-	import { Trash2, Plus, Loader2, Search, X, Check, Pencil, ArrowDownUp, ChevronsDownUp, ArrowLeft, Tags, Download, Upload, Ban, Star } from 'lucide-svelte';
+	import { Trash2, Plus, Loader2, Search, X, Check, Pencil, ArrowDownUp, ChevronsDownUp, ArrowLeft, Tags, Download, Upload, Ban, Star, ChevronLeft, ChevronRight } from 'lucide-svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import { createGenreReplacementsQuery, createIgnoredGenresQuery, createFavoriteGenresQuery } from '$lib/query/queries';
 
 	const queryClient = useQueryClient();
 
-	const replacementsQuery = createGenreReplacementsQuery();
+	const pageSize = 500;
+	let currentPage = $state(1);
+
+	const replacementsQuery = createGenreReplacementsQuery(() => ({
+		limit: pageSize,
+		offset: (currentPage - 1) * pageSize,
+	}));
 	let replacements = $derived<GenreReplacement[]>(replacementsQuery.data?.replacements ?? []);
+	let totalReplacements = $derived(replacementsQuery.data?.total ?? replacements.length);
+	let totalPages = $derived(Math.max(1, Math.ceil(totalReplacements / pageSize)));
 	let loading = $derived(replacementsQuery.isPending);
 	let error = $derived<string | null>(replacementsQuery.error?.message ?? null);
+
+	$effect(() => {
+		if (replacementsQuery.data && currentPage > totalPages) {
+			currentPage = totalPages;
+		}
+	});
 
 	let newOriginal = $state('');
 	let newReplacement = $state('');
@@ -62,10 +76,17 @@
 	const addMutation = createMutation(() => ({
 		mutationFn: ({ original, replacement }: { original: string; replacement: string }) =>
 			apiClient.createGenreReplacement({ original, replacement }),
-		onSuccess: (_data, { original, replacement }) => {
+		onSuccess: (data, { original, replacement }) => {
 			newOriginal = '';
 			newReplacement = '';
-			toastStore.success(m.genres_added({ original, replacement }), 3000);
+			if (data && data.replacement !== undefined && data.replacement !== replacement) {
+				toastStore.warning(
+					`"${data.original || original}" already exists with replacement "${data.replacement}". Edit the existing rule to change it.`,
+					5000,
+				);
+			} else {
+				toastStore.success(m.genres_added({ original, replacement }), 3000);
+			}
 			void queryClient.invalidateQueries({ queryKey: ['genre-replacements'] });
 		},
 		onError: (err: Error) => {
@@ -327,9 +348,9 @@
 			importMutation.mutate({ replacements });
 		} catch (err) {
 			toastStore.error(m.genres_invalid_json({ error: err instanceof Error ? err.message : String(err) }), 4000);
+		} finally {
+			target.value = '';
 		}
-
-		target.value = '';
 	}
 </script>
 
@@ -733,15 +754,43 @@
 						</div>
 					</div>
 
-					{#if searchQuery.trim()}
-						<p class="text-xs text-muted-foreground pt-1">
-							{m.genres_showing_of({ shown: filteredAndSorted.length, total: replacements.length })}
-						</p>
-					{:else}
-						<p class="text-xs text-muted-foreground pt-1">
-							{m.genres_replacements_configured({ count: replacements.length })}
-						</p>
-					{/if}
+					<div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+						{#if searchQuery.trim()}
+							<p class="text-xs text-muted-foreground">
+								{m.genres_showing_of({ shown: filteredAndSorted.length, total: totalReplacements })}
+							</p>
+						{:else}
+							<p class="text-xs text-muted-foreground">
+								{m.genres_replacements_configured({ count: totalReplacements })}
+							</p>
+						{/if}
+
+						{#if totalPages > 1}
+							<div class="flex items-center gap-2">
+								<span class="text-xs text-muted-foreground">
+									{m.actresses_page_of({ current: currentPage, total: totalPages })}
+								</span>
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={() => (currentPage = Math.max(1, currentPage - 1))}
+									disabled={currentPage <= 1}
+									aria-label="Previous page"
+								>
+									<ChevronLeft class="h-4 w-4" />
+								</Button>
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={() => (currentPage = Math.min(totalPages, currentPage + 1))}
+									disabled={currentPage >= totalPages}
+									aria-label="Next page"
+								>
+									<ChevronRight class="h-4 w-4" />
+								</Button>
+							</div>
+						{/if}
+					</div>
 				{/if}
 			</div>
 

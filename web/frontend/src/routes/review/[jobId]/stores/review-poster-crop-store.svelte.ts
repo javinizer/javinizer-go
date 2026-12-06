@@ -409,6 +409,8 @@ export function createReviewPosterCropStore(deps: ReviewPosterCropStoreDeps) {
 	}
 
 	function resetForJob() {
+		stopPosterCropDrag();
+		discardPreparedCropAsset();
 		showPosterCropModal = false;
 		posterCropLoadError = null;
 		cropSourceURL = '';

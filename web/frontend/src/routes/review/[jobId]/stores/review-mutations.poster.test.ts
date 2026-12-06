@@ -321,22 +321,22 @@ describe.each<MutationKind>(['URL', 'crop'])('poster %s success reconciliation',
 		expect(h.editedMovies).toEqual(h.initialOverlays);
 		expect(h.getJob().results[targetPath].revision).toBe(resultId === 'missing' ? 1 : 99);
 	});
-	it('keeps request, preview, invalidation and modal behavior in the callback', async () => {
+	it('updates preview and crop state for mutated family siblings rather than unrelated visible result', async () => {
 		const h = setup(kind);
-		// Existing callbacks intentionally use the currently visible result for preview.
-		h.setCurrentResult(h.initialJob.results[siblingPath]);
+		h.setCurrentResult(h.initialJob.results[unrelatedPath]);
 		await h.run();
+		const expectedPreview = {
+			url: kind === 'URL' ? urlResponse.cropped_poster_url : cropResponse.cropped_poster_url,
+			version: 1234,
+		};
 		expect(h.previews).toEqual(
 			new Map([
-				[
-					siblingPath,
-					{
-						url: kind === 'URL' ? urlResponse.cropped_poster_url : cropResponse.cropped_poster_url,
-						version: 1234,
-					},
-				],
+				[targetPath, expectedPreview],
+				[siblingPath, expectedPreview],
+				[noMoviePath, expectedPreview],
 			]),
 		);
+		expect(h.previews.has(unrelatedPath)).toBe(false);
 		expect(h.invalidateQueries.mock.calls).toEqual([
 			[{ queryKey: ['batch-job', 'job-a'] }],
 			[{ queryKey: ['batch-job-slim', 'job-a'] }],
@@ -357,24 +357,28 @@ describe.each<MutationKind>(['URL', 'crop'])('poster %s success reconciliation',
 				1000,
 				identity,
 			);
-			expect(h.cropStates.get(siblingPath)).toEqual({
+			const expectedCropState = {
 				xRatio: 0.05,
 				yRatio: 20 / 300,
 				widthRatio: 0.5,
 				heightRatio: 0.5,
-			});
+			};
+			expect(h.cropStates.get(targetPath)).toEqual(expectedCropState);
+			expect(h.cropStates.get(siblingPath)).toEqual(expectedCropState);
+			expect(h.cropStates.get(noMoviePath)).toEqual(expectedCropState);
+			expect(h.cropStates.has(unrelatedPath)).toBe(false);
 			expect(h.deps.setShowPosterCropModal).toHaveBeenCalledWith(false);
 			expect(h.deps.toastSuccess).toHaveBeenCalledOnce();
 		}
 		expect(h.deps.toastError).not.toHaveBeenCalled();
 	});
-	it('reconciles without a visible result and skips preview state', async () => {
+	it('reconciles mutated family previews even without a visible currentResult', async () => {
 		const h = setup(kind);
 		h.setCurrentResult(undefined);
 		await h.run();
 		expect(h.deps.setJob).toHaveBeenCalledOnce();
-		expect(h.previews.size).toBe(0);
-		expect(h.cropStates.size).toBe(0);
+		expect(h.previews.size).toBe(3);
+		expect(h.cropStates.size).toBe(kind === 'crop' ? 3 : 0);
 	});
 	it('does not reconcile a job removed while the request is pending', async () => {
 		const h = setup(kind);

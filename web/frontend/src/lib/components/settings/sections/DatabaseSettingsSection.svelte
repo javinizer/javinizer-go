@@ -4,6 +4,7 @@
 	import SettingsSubsection from '$lib/components/settings/SettingsSubsection.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
+	import { commaListEqual, formatCommaList, parseCommaList } from '$lib/utils/comma-list';
 	import type { SettingsConfig } from '$lib/api/types';
 
 	interface Props {
@@ -13,6 +14,24 @@
 	}
 
 	let { config, inputClass, selectClass }: Props = $props();
+
+	let lastConfigRef: SettingsConfig | null = null;
+	let ignoreGenresDraft = $state('');
+	let requiredFieldsDraft = $state('');
+
+	$effect(() => {
+		const cfg = config;
+		const configChanged = cfg !== lastConfigRef;
+		const externalIgnore = cfg.metadata?.ignore_genres;
+		const externalRequired = cfg.metadata?.required_fields;
+		if (configChanged || !commaListEqual(parseCommaList(ignoreGenresDraft), externalIgnore)) {
+			ignoreGenresDraft = formatCommaList(externalIgnore);
+		}
+		if (configChanged || !commaListEqual(parseCommaList(requiredFieldsDraft), externalRequired)) {
+			requiredFieldsDraft = formatCommaList(externalRequired);
+		}
+		lastConfigRef = cfg;
+	});
 </script>
 
 <SettingsSection title={m.settings_database_title()} description={m.settings_database_desc()} defaultExpanded={false}>
@@ -77,26 +96,32 @@
 		<FormTextInput
 			label={m.settings_database_ignore_genres_label()}
 			description={m.settings_database_ignore_genres_desc()}
-			value={config.metadata.ignore_genres?.join(', ') ?? ''}
+			value={ignoreGenresDraft}
 			placeholder={m.settings_database_ignore_genres_placeholder()}
 			onchange={(val) => {
-				config.metadata.ignore_genres = val
-					.split(',')
-					.map((s) => s.trim())
-					.filter((s) => s.length > 0);
+				ignoreGenresDraft = val;
+				config.metadata.ignore_genres = parseCommaList(val);
+			}}
+			onblur={(val) => {
+				const parsed = parseCommaList(val);
+				config.metadata.ignore_genres = parsed;
+				ignoreGenresDraft = formatCommaList(parsed);
 			}}
 		/>
 
 		<FormTextInput
 			label={m.settings_database_required_fields_label()}
 			description={m.settings_database_required_fields_desc()}
-			value={config.metadata.required_fields?.join(', ') ?? ''}
+			value={requiredFieldsDraft}
 			placeholder={m.settings_database_required_fields_placeholder()}
 			onchange={(val) => {
-				config.metadata.required_fields = val
-					.split(',')
-					.map((s) => s.trim())
-					.filter((s) => s.length > 0);
+				requiredFieldsDraft = val;
+				config.metadata.required_fields = parseCommaList(val);
+			}}
+			onblur={(val) => {
+				const parsed = parseCommaList(val);
+				config.metadata.required_fields = parsed;
+				requiredFieldsDraft = formatCommaList(parsed);
 			}}
 		/>
 	</SettingsSubsection>

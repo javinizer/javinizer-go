@@ -630,7 +630,7 @@
 
 			<div class="flex-1 overflow-auto p-6">
 				<FileBrowser
-					initialPath={store.initialPath}
+					initialPath={store.tempDestinationPath || store.destinationPath || store.initialPath}
 					onFileSelect={store.handleDestinationSelect}
 					onPathChange={store.handleDestinationPathChange}
 					multiSelect={false}

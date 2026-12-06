@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -115,5 +115,89 @@ describe('jobs page profile badges', () => {
 		expect(defaultBadgeRow.querySelectorAll('span')).toHaveLength(2);
 
 		expect(apiClient.listProfiles).not.toHaveBeenCalled();
+	});
+});
+
+describe('jobs page revert, pagination clamping, and error handling', () => {
+	it('hides Revert on 0-revertible jobs, awaits revert confirmation, and warns on skipped operations', async () => {
+		vi.spyOn(apiClient, 'getConfig').mockResolvedValue({
+			output: { allow_revert: true },
+		} as unknown as Config);
+		vi.spyOn(apiClient, 'listBatchJobs').mockResolvedValue({
+			jobs: [
+				jobFixture({
+					id: 'job-zero-0000',
+					status: 'organized',
+					operation_count: 1,
+					reverted_count: 1,
+					noop_count: 0,
+				}),
+				jobFixture({
+					id: 'job-rev-1111',
+					status: 'organized',
+					operation_count: 2,
+					reverted_count: 0,
+					noop_count: 0,
+				}),
+			],
+		});
+		let resolveRevert!: (value: {
+			job_id: string;
+			status: string;
+			total: number;
+			succeeded: number;
+			skipped: number;
+			failed: number;
+		}) => void;
+		const revertSpy = vi.spyOn(apiClient, 'revertBatchJob').mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveRevert = resolve;
+				}),
+		);
+		const warningSpy = vi.spyOn(toastStore, 'warning');
+
+		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+
+		await waitFor(() => {
+			expect(view.queryByText('job-rev-')).not.toBeNull();
+		});
+
+		const revertButtons = view.getAllByRole('button', { name: m.jobs_revert() });
+		expect(revertButtons).toHaveLength(1);
+
+		await fireEvent.click(revertButtons[0]);
+		const confirmBtn = await view.findByRole('button', {
+			name: m.revert_aria_batch({ count: 2 }),
+		});
+		await fireEvent.click(confirmBtn);
+
+		expect(revertSpy).toHaveBeenCalledWith('job-rev-1111');
+		await waitFor(() => expect(view.queryByText(m.revert_reverting())).not.toBeNull());
+
+		resolveRevert({
+			job_id: 'job-rev-1111',
+			status: 'completed',
+			total: 2,
+			succeeded: 1,
+			skipped: 1,
+			failed: 0,
+		});
+
+		await waitFor(() => expect(warningSpy).toHaveBeenCalled());
+	});
+
+	it('toasts errors when cancel or dismiss fails', async () => {
+		vi.spyOn(apiClient, 'listBatchJobs').mockResolvedValue({
+			jobs: [jobFixture({ id: 'job-fail-1111', status: 'running' })],
+		});
+		vi.spyOn(apiClient, 'cancelBatchJob').mockRejectedValue(new Error('cancel boom'));
+		const errorSpy = vi.spyOn(toastStore, 'error');
+
+		const view = render(JobsPage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
+		const cancelBtn = await view.findByRole('button', { name: m.jobs_cancel() });
+		await fireEvent.click(cancelBtn);
+
+		await waitFor(() => expect(errorSpy).toHaveBeenCalledWith('cancel boom'));
 	});
 });

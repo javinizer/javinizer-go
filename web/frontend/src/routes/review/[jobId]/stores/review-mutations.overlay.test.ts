@@ -108,4 +108,45 @@ describe('overlayFieldOverride', () => {
 		overlayFieldOverride(target, 'maker', src);
 		expect(target.director).toBe('Orig Director');
 	});
+
+	it('poster_url and cover_url (without explicit poster) sync cropped_poster_url', () => {
+		const target = makeMovie({
+			poster_url: 'https://old/poster.jpg',
+			cropped_poster_url: '/temp/old-crop.jpg',
+		});
+		const src = makeMovie({
+			poster_url: 'https://new/poster.jpg',
+			cropped_poster_url: '/temp/new-crop.jpg',
+		});
+		overlayFieldOverride(target, 'poster_url', src);
+		expect(target.cropped_poster_url).toBe('/temp/new-crop.jpg');
+
+		const coverTarget = makeMovie({
+			poster_url: '',
+			cropped_poster_url: '/temp/old-cover-crop.jpg',
+		});
+		const coverSrc = makeMovie({
+			cover_url: 'https://new/cover.jpg',
+			cropped_poster_url: '/temp/new-cover-crop.jpg',
+		});
+		overlayFieldOverride(coverTarget, 'cover_url', coverSrc);
+		expect(coverTarget.cropped_poster_url).toBe('/temp/new-cover-crop.jpg');
+	});
+
+	it('actresses override syncs credits and cast_version alongside actresses', () => {
+		const target = makeMovie({
+			actresses: [{ id: 1 }],
+			credits: [{ actress_id: 1 } as never],
+			cast_version: 'v1',
+		});
+		const src = makeMovie({
+			actresses: [{ id: 2 }],
+			credits: [{ actress_id: 2 } as never],
+			cast_version: 'v2',
+		});
+		overlayFieldOverride(target, 'actresses', src);
+		expect(target.actresses).toEqual([{ id: 2 }]);
+		expect(target.credits).toEqual([{ actress_id: 2 }]);
+		expect(target.cast_version).toBe('v2');
+	});
 });

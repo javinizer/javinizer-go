@@ -233,9 +233,9 @@ describe('real review selection characterization', () => {
 		expect([...state.selectedMovieIds]).toEqual(['C', 'D']);
 	});
 
-	it('bulk exclude includes only selected visible multipart results and clears hidden selections', async () => {
+	it('bulk exclude sends one representative result_id per visible selected multipart group and clears hidden selections', async () => {
 		const exclude = vi.spyOn(apiClient, 'batchExcludeMovies').mockResolvedValue({
-			excluded: ['C', 'C-part2'],
+			excluded: ['C'],
 			failed: [],
 		} as never);
 		const { state } = await mount();
@@ -244,7 +244,7 @@ describe('real review selection characterization', () => {
 		onlyComplete(state);
 		await state.bulkExcludeMovies();
 		await waitFor(() =>
-			expect(exclude).toHaveBeenCalledWith('selection-job', { result_ids: ['C', 'C-part2'] }),
+			expect(exclude).toHaveBeenCalledWith('selection-job', { result_ids: ['C'] }),
 		);
 		await waitFor(() => expect(state.selectedCount).toBe(0));
 		expect(state.selectionMode).toBe(true);

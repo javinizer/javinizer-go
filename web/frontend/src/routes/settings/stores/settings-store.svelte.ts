@@ -32,6 +32,7 @@ export interface SettingsStore {
 	selectClass: string;
 	configQuery: ReturnType<typeof createConfigQuery>;
 	reloadConfig: () => Promise<void>;
+	invalidateConfig: () => void;
 	handleSave: (options?: SaveConfigOptions) => void;
 	saveConfigMutation: { isPending: boolean; mutate: (options?: SaveConfigOptions) => void };
 	fetchTranslationModels: () => Promise<void>;
@@ -138,6 +139,10 @@ export function createSettingsStore(): SettingsStore {
 		},
 	}));
 
+	function invalidateConfig(): void {
+		void queryClient.invalidateQueries({ queryKey: ['config'] });
+	}
+
 	function handleSave(options?: SaveConfigOptions) {
 		if (!config) return;
 		saveConfigMutation.mutate(options);
@@ -206,6 +211,7 @@ export function createSettingsStore(): SettingsStore {
 			return configQuery;
 		},
 		reloadConfig,
+		invalidateConfig,
 		handleSave,
 		get saveConfigMutation() {
 			return saveConfigMutation;

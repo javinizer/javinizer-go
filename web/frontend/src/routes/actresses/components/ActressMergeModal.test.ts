@@ -167,3 +167,16 @@ it('disables close, pair selection, policy, field controls, skip and apply while
 		expect(element.matches(':disabled')).toBe(true);
 	}
 });
+
+it('shows queue complete banner instead of select-at-least-two after merging 2 actresses', () => {
+	const view = render(ActressMergeModal, {
+		...props(),
+		selectedIds: [1],
+		mergeSourceQueue: [],
+		mergeCurrentSourceId: null,
+		mergePreview: null,
+		mergeSummary: { success: 1, failed: 0, messages: ['Merged #2 into #1'] },
+	});
+	expect(view.getByText('Queue complete.')).toBeTruthy();
+	expect(view.queryByText(/Select at least 2 actresses/)).toBeNull();
+});

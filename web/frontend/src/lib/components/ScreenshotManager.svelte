@@ -86,7 +86,7 @@ import { tooltip } from '$lib/actions/tooltip';
 			poster_url: posterUrl,
 			cover_url: coverUrl,
 			trailer_url: trailerUrl,
-			...((clearCrop || clearCropState) ? { should_crop_poster: false, cropped_poster_url: '' } : {})
+			...((clearCrop || clearCropState) ? { should_crop_poster: false, cropped_poster_url: '', poster_crop_bounds: null, poster_crop_source_full: false } : {})
 		});
 		clearCropState = false;
 	}

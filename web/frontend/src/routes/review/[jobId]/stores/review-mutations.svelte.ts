@@ -22,7 +22,12 @@ import {
 } from '../review-utils';
 import { overlayFieldOverride } from './overlay-field-override';
 import { reconcilePosterSuccess } from './poster-success-reconciliation';
-import { applyCropEcho, clearCropGeometry, rescrapeClearedMovieKeys } from './poster-crop-sync';
+import {
+	applyCropEcho,
+	clearCropGeometry,
+	rescrapeClearedMovieKeys,
+	siblingResultFilePaths,
+} from './poster-crop-sync';
 import { buildMovieToSave, rebaseOverlayOntoMovie } from './save-helpers';
 import { acceptsResultSnapshot, reconcileJobSnapshot } from './reconcile-job-snapshot';
 import * as m from '$lib/paraglide/messages';
@@ -63,7 +68,12 @@ interface ReviewMutationsDeps {
 		body: { field: string; source: string },
 	) => Promise<FieldOverrideResponse>;
 	excludeBatchMovie: (jobId: string, resultId: string) => Promise<unknown>;
-	updateBatchMovie: (jobId: string, resultId: string, movie: Movie, expectedResultRevision?: number | Record<string, number>) => Promise<unknown>;
+	updateBatchMovie: (
+		jobId: string,
+		resultId: string,
+		movie: Movie,
+		expectedResultRevision?: number | Record<string, number>,
+	) => Promise<unknown>;
 	updateBatchMoviePosterCrop: (
 		jobId: string,
 		resultId: string,
@@ -134,14 +144,27 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 		Error,
 		{ resultId: string; url: string; jobId: string; generation: number }
 	>(() => ({
-		mutationFn: async ({ resultId, url, jobId: mutationJobId, generation: mutationGeneration }: { resultId: string; url: string; jobId: string; generation: number }) => {
+		mutationFn: async ({
+			resultId,
+			url,
+			jobId: mutationJobId,
+			generation: mutationGeneration,
+		}: {
+			resultId: string;
+			url: string;
+			jobId: string;
+			generation: number;
+		}) => {
 			return {
 				data: await deps.updateBatchMoviePosterFromURL(mutationJobId, resultId, { url }),
 				mutationJobId,
 				generation: mutationGeneration,
 			};
 		},
-		onSuccess: (payload: { data: PosterFromURLResponse; mutationJobId: string; generation: number }, { resultId }) => {
+		onSuccess: (
+			payload: { data: PosterFromURLResponse; mutationJobId: string; generation: number },
+			{ resultId },
+		) => {
 			const { data, mutationJobId, generation } = payload;
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const currentJob = deps.getJob();
@@ -167,11 +190,13 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				}
 			}
 
-			const currentResult = deps.getCurrentResult();
-			if (currentResult) {
-				deps.getPosterPreviewOverrides().set(currentResult.file_path, {
+			const targetPaths = siblingResultFilePaths(currentJob?.results, resultId);
+			const version = Date.now();
+			const previewOverrides = deps.getPosterPreviewOverrides();
+			for (const filePath of targetPaths) {
+				previewOverrides.set(filePath, {
 					url: data.cropped_poster_url,
-					version: Date.now(),
+					version,
 				});
 			}
 
@@ -185,28 +210,64 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 
 	function applyPosterFromUrl(resultId: string, url: string) {
 		if (!deps.getJob() || posterFromUrlMutation.isPending) return;
-		posterFromUrlMutation.mutate({ resultId, url, jobId: deps.getJobId(), generation: deps.getRouteGeneration() });
+		posterFromUrlMutation.mutate({
+			resultId,
+			url,
+			jobId: deps.getJobId(),
+			generation: deps.getRouteGeneration(),
+		});
 	}
 
 	async function applyPosterFromUrlAsync(resultId: string, url: string) {
 		if (!deps.getJob()) return;
-		await posterFromUrlMutation.mutateAsync({ resultId, url, jobId: deps.getJobId(), generation: deps.getRouteGeneration() });
+		await posterFromUrlMutation.mutateAsync({
+			resultId,
+			url,
+			jobId: deps.getJobId(),
+			generation: deps.getRouteGeneration(),
+		});
 	}
 
-	const excludeMovieMutation = createMutation<unknown, Error, { jobId: string; resultId: string; generation: number }>(() => ({
-		mutationFn: async ({ jobId: mutationJobId, resultId, generation: mutationGeneration }: { jobId: string; resultId: string; generation: number }) => {
+	const excludeMovieMutation = createMutation<
+		unknown,
+		Error,
+		{ jobId: string; resultId: string; generation: number }
+	>(() => ({
+		mutationFn: async ({
+			jobId: mutationJobId,
+			resultId,
+			generation: mutationGeneration,
+		}: {
+			jobId: string;
+			resultId: string;
+			generation: number;
+		}) => {
 			return deps.excludeBatchMovie(mutationJobId, resultId);
 		},
 		onSuccess: async (_data, { resultId, jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const job = deps.getJob();
-			for (const [, r] of Object.entries(job?.results ?? {})) {
+			const excludedPaths = new Set<string>(siblingResultFilePaths(job?.results, resultId));
+			for (const [filePath, r] of Object.entries(job?.results ?? {})) {
 				const fr = r as FileResult;
 				if (fr.result_id === resultId) {
 					deps.deleteSelectedMovieId(fr.movie_id);
+					excludedPaths.add(filePath);
 					break;
 				}
 			}
+			const editedMovies = deps.getEditedMovies();
+			const previewOverrides = deps.getPosterPreviewOverrides();
+			const excludedPathList = Array.from(excludedPaths);
+			for (const filePath of excludedPathList) {
+				editedMovies.delete(filePath);
+				previewOverrides.delete(filePath);
+			}
+			removeStoredOverlayPaths(`javinizer.review.editedMovies.${mutationJobId}`, excludedPathList);
+			removeStoredOverlayPaths(
+				`javinizer.review.posterPreviewOverrides.${mutationJobId}`,
+				excludedPathList,
+			);
 			deps.toastSuccess(m.review_movie_excluded());
 			void invalidateJobQueries(mutationJobId);
 
@@ -307,8 +368,10 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				);
 			});
 
-const ops = Array.from(latestByFamily.entries());
-			const settled = await Promise.allSettled(savePromises.filter((p): p is Promise<unknown> => p !== null));
+			const ops = Array.from(latestByFamily.entries());
+			const settled = await Promise.allSettled(
+				savePromises.filter((p): p is Promise<unknown> => p !== null),
+			);
 			// codex P2-F: paths come by family-key lookup — latestByFamily reorders
 			// (delete+set) on interleaved sibling edits, so positional indexing of
 			// familyPathsByKey would misalign them.
@@ -366,11 +429,15 @@ const ops = Array.from(latestByFamily.entries());
 			}
 			const post = queryClient.getQueryState(qk);
 			const refreshed = (() => {
-				if (!refreshSucceeded || post?.status !== 'success' || post.fetchStatus !== 'idle') return false;
+				if (!refreshSucceeded || post?.status !== 'success' || post.fetchStatus !== 'idle')
+					return false;
 				return post.dataUpdateCount > before;
 			})();
 			if (refreshed) deps.onRefreshSuccess?.();
-			else deps.onRefreshFailure?.(refreshFailure ?? post?.error ?? new Error(m.review_refresh_error()));
+			else
+				deps.onRefreshFailure?.(
+					refreshFailure ?? post?.error ?? new Error(m.review_refresh_error()),
+				);
 			// codex cloud P2 (@338): fulfilled families clear on PATCH SUCCESS alone — a
 			// failed refresh never strands them (a stale whole-movie overlay can
 			// resend the old snapshot and overwrite intervening changes).
@@ -386,7 +453,9 @@ const ops = Array.from(latestByFamily.entries());
 			if (failed.length > 0) {
 				// Partial failure: clean families were cleared above; rejected
 				// overlays stay + baseline advance via refetch, so retry works.
-				deps.toastError(m.review_save_edits_failed({ error: `${failed.length} movie(s) rejected` }));
+				deps.toastError(
+					m.review_save_edits_failed({ error: `${failed.length} movie(s) rejected` }),
+				);
 			}
 			if (failed.length > 0 && refreshed) {
 				// codex P1: rebase rejected overlays onto the refreshed server movie —
@@ -414,7 +483,10 @@ const ops = Array.from(latestByFamily.entries());
 				for (const [fp, mv] of deps.getEditedMovies()) remaining[fp] = mv;
 				try {
 					if (Object.keys(remaining).length > 0) {
-						sessionStorage.setItem(`javinizer.review.editedMovies.${mutationJobId}`, JSON.stringify(remaining));
+						sessionStorage.setItem(
+							`javinizer.review.editedMovies.${mutationJobId}`,
+							JSON.stringify(remaining),
+						);
 					} else {
 						sessionStorage.removeItem(`javinizer.review.editedMovies.${mutationJobId}`);
 					}
@@ -462,7 +534,13 @@ const ops = Array.from(latestByFamily.entries());
 			maxPosterHeight?: number;
 			identity?: { revision: number; fingerprint: string };
 		}) => {
-			return deps.updateBatchMoviePosterCrop(mutationJobId, resultId, crop, maxPosterHeight, identity);
+			return deps.updateBatchMoviePosterCrop(
+				mutationJobId,
+				resultId,
+				crop,
+				maxPosterHeight,
+				identity,
+			);
 		},
 		onSuccess: (response: PosterCropResponse, { resultId, jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
@@ -484,19 +562,21 @@ const ops = Array.from(latestByFamily.entries());
 				}
 			}
 
-			const currentResultVal = deps.getCurrentResult();
-			if (currentResultVal) {
-				deps.getPosterPreviewOverrides().set(currentResultVal.file_path, {
+			const targetPaths = siblingResultFilePaths(job?.results, resultId);
+			const version = Date.now();
+			const previewOverrides = deps.getPosterPreviewOverrides();
+			const cropMetricsVal = deps.getCropMetrics();
+			const cropBoxVal = deps.getCropBox();
+			const normalizedCrop =
+				cropMetricsVal && cropBoxVal ? normalizeCropBox(cropBoxVal, cropMetricsVal) : null;
+			const cropStates = deps.getPosterCropStates();
+			for (const filePath of targetPaths) {
+				previewOverrides.set(filePath, {
 					url: response.cropped_poster_url,
-					version: Date.now(),
+					version,
 				});
-
-				const cropMetricsVal = deps.getCropMetrics();
-				const cropBoxVal = deps.getCropBox();
-				if (cropMetricsVal && cropBoxVal) {
-					deps
-						.getPosterCropStates()
-						.set(currentResultVal.file_path, normalizeCropBox(cropBoxVal, cropMetricsVal));
+				if (normalizedCrop) {
+					cropStates.set(filePath, normalizedCrop);
 				}
 			}
 
@@ -518,30 +598,70 @@ const ops = Array.from(latestByFamily.entries());
 		maxPosterHeight?: number,
 		identity?: { revision: number; fingerprint: string },
 	) {
-		await posterCropMutation.mutateAsync({ jobId, generation: deps.getRouteGeneration(), resultId, crop, maxPosterHeight, identity });
+		await posterCropMutation.mutateAsync({
+			jobId,
+			generation: deps.getRouteGeneration(),
+			resultId,
+			crop,
+			maxPosterHeight,
+			identity,
+		});
 	}
 
-	const bulkExcludeMutation = createMutation<BatchExcludeResponse, Error, { resultIds: string[]; jobId: string; generation: number }>(() => ({
-		mutationFn: async ({ resultIds, jobId: mutationJobId, generation: mutationGeneration }: { resultIds: string[]; jobId: string; generation: number }) => {
+	const bulkExcludeMutation = createMutation<
+		BatchExcludeResponse,
+		Error,
+		{ resultIds: string[]; jobId: string; generation: number }
+	>(() => ({
+		mutationFn: async ({
+			resultIds,
+			jobId: mutationJobId,
+			generation: mutationGeneration,
+		}: {
+			resultIds: string[];
+			jobId: string;
+			generation: number;
+		}) => {
 			return deps.batchExcludeMovies(mutationJobId, { result_ids: resultIds });
 		},
 		onSuccess: (data, { jobId: mutationJobId, generation }) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
+			const previousJob = deps.getJob();
 			if (data.job) {
 				deps.skipJobSync();
 				deps.setJob(data.job, mutationJobId, generation);
 			}
 
+			const excludedMovieIds = new Set((data.excluded ?? []).map((id) => id.toLowerCase()));
+			const excludedPaths = new Set<string>();
+			for (const [filePath, isExcluded] of Object.entries(data.job?.excluded ?? {})) {
+				if (isExcluded) excludedPaths.add(filePath);
+			}
+			for (const [filePath, result] of Object.entries(previousJob?.results ?? {})) {
+				const fr = result as FileResult;
+				if (fr.movie_id && excludedMovieIds.has(fr.movie_id.toLowerCase())) {
+					excludedPaths.add(filePath);
+				}
+			}
+			const editedMovies = deps.getEditedMovies();
+			const previewOverrides = deps.getPosterPreviewOverrides();
+			const excludedPathList = Array.from(excludedPaths);
+			for (const filePath of excludedPathList) {
+				editedMovies.delete(filePath);
+				previewOverrides.delete(filePath);
+			}
+			removeStoredOverlayPaths(`javinizer.review.editedMovies.${mutationJobId}`, excludedPathList);
+			removeStoredOverlayPaths(
+				`javinizer.review.posterPreviewOverrides.${mutationJobId}`,
+				excludedPathList,
+			);
+
 			deps.clearSelectedMovieIds();
 
 			if (data.failed.length > 0) {
-				deps.toastError(
-					m.review_exclude_failed_count({ count: data.failed.length }),
-				);
+				deps.toastError(m.review_exclude_failed_count({ count: data.failed.length }));
 			} else {
-				deps.toastSuccess(
-					m.review_excluded_count({ count: data.excluded.length }),
-				);
+				deps.toastSuccess(m.review_excluded_count({ count: data.excluded.length }));
 			}
 
 			void invalidateJobQueries(mutationJobId);
@@ -552,16 +672,20 @@ const ops = Array.from(latestByFamily.entries());
 		},
 	}));
 
-	const bulkRescrapeMutation = createMutation<BulkRescrapeResponse, Error, {
-		jobId: string;
-		generation: number;
-		movieIds: string[];
-		selectedScrapers: string[];
-		showOfflineEvidence?: boolean;
-		preset?: string;
-		scalarStrategy?: string;
-		arrayStrategy?: string;
-	}>(() => ({
+	const bulkRescrapeMutation = createMutation<
+		BulkRescrapeResponse,
+		Error,
+		{
+			jobId: string;
+			generation: number;
+			movieIds: string[];
+			selectedScrapers: string[];
+			showOfflineEvidence?: boolean;
+			preset?: string;
+			scalarStrategy?: string;
+			arrayStrategy?: string;
+		}
+	>(() => ({
 		mutationFn: async ({
 			jobId: mutationJobId,
 			generation: mutationGeneration,
@@ -576,7 +700,7 @@ const ops = Array.from(latestByFamily.entries());
 			generation: number;
 			movieIds: string[];
 			selectedScrapers: string[];
-		showOfflineEvidence?: boolean;
+			showOfflineEvidence?: boolean;
 			preset?: string;
 			scalarStrategy?: string;
 			arrayStrategy?: string;
@@ -662,7 +786,10 @@ const ops = Array.from(latestByFamily.entries());
 		}) => {
 			return deps.overrideBatchMovieField(mutationJobId, resultId, { field, source });
 		},
-		onSuccess: (data: FieldOverrideResponse, { resultId, field, source, jobId: mutationJobId, generation }) => {
+		onSuccess: (
+			data: FieldOverrideResponse,
+			{ resultId, field, source, jobId: mutationJobId, generation },
+		) => {
 			if (!isCurrentJob(mutationJobId, generation)) return;
 			const currentJob = deps.getJob();
 			if (currentJob && data.movie) {
@@ -670,22 +797,26 @@ const ops = Array.from(latestByFamily.entries());
 					...currentJob,
 					results: { ...currentJob.results },
 				};
+				let targetFilePath: string | null = null;
 				for (const [filePath, result] of Object.entries(updatedJob.results)) {
 					const r = result as FileResult;
 					if (r.result_id === resultId) {
+						targetFilePath = filePath;
 						updatedJob.results[filePath] = {
 							...r,
 							movie: data.movie,
 							field_sources: data.field_sources ?? r.field_sources,
 							actress_sources: data.actress_sources ?? r.actress_sources,
-							// codex r24: advance the CAS baseline without a refetch.
 							...(data.revision !== undefined ? { revision: data.revision } : {}),
 						};
+						break;
 					}
 				}
 				if (data.revisions && Object.keys(data.revisions).length > 0) {
 					const resultToPath = new Map(
-						Object.entries(updatedJob.results).map(([fp, r]) => [(r as FileResult).result_id, fp] as const),
+						Object.entries(updatedJob.results).map(
+							([fp, r]) => [(r as FileResult).result_id, fp] as const,
+						),
 					);
 					for (const [rid, revision] of Object.entries(data.revisions)) {
 						const filePath = resultToPath.get(rid);
@@ -698,15 +829,22 @@ const ops = Array.from(latestByFamily.entries());
 				deps.skipJobSync();
 				deps.setJob(updatedJob, mutationJobId, generation);
 
-				// Overlay the overridden field onto any in-flight edit so a subsequent
-				// Save doesn't clobber the override (and unsaved edits to other fields survive).
-				const editedMovies = deps.getEditedMovies();
-				for (const [filePath, movie] of editedMovies) {
-					const editedResultId = currentJob.results?.[filePath]?.result_id;
-					if (editedResultId === resultId && data.movie) {
+				if (targetFilePath) {
+					const editedMovies = deps.getEditedMovies();
+					const previewOverrides = deps.getPosterPreviewOverrides();
+					const isPosterOverride =
+						field === 'poster_url' || field === 'should_crop_poster' || field === 'cover_url';
+					const movie = editedMovies.get(targetFilePath);
+					if (movie && data.movie) {
 						const merged: Movie = { ...movie };
 						overlayFieldOverride(merged, field, data.movie);
-						editedMovies.set(filePath, merged);
+						editedMovies.set(targetFilePath, merged);
+					}
+					if (
+						isPosterOverride &&
+						(field !== 'cover_url' || !(movie?.poster_url ?? data.movie.poster_url))
+					) {
+						previewOverrides.delete(targetFilePath);
 					}
 				}
 			}
@@ -716,12 +854,18 @@ const ops = Array.from(latestByFamily.entries());
 		onError: (err: Error, variables: { jobId: string; generation: number }) => {
 			if (!isCurrentJob(variables.jobId, variables.generation)) return;
 			deps.toastError(m.review_field_override_failed({ error: err.message }));
-			},
+		},
 	}));
 
 	async function applyFieldOverrideAsync(resultId: string, field: string, source: string) {
 		if (!deps.getJob()) return;
-		await fieldOverrideMutation.mutateAsync({ jobId: deps.getJobId(), generation: deps.getRouteGeneration(), resultId, field, source });
+		await fieldOverrideMutation.mutateAsync({
+			jobId: deps.getJobId(),
+			generation: deps.getRouteGeneration(),
+			resultId,
+			field,
+			source,
+		});
 	}
 
 	return {

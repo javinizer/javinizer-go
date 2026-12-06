@@ -331,4 +331,96 @@ describe('offline evidence operation and stale-response ownership', () => {
 		expect(calls.toastError).toHaveLength(0);
 		expect(store.bulkRescraping).toBe(false);
 	});
+
+	it('reconciles multipart sibling revisions, movie_id, errors, overrides, and ignores navigation to another movie', async () => {
+		const part1Path = '/tmp/IPX-951-pt1.mp4';
+		const part2Path = '/tmp/IPX-951-pt2.mp4';
+		const otherPath = '/tmp/OTHER-001.mp4';
+		const part1 = makeResult({
+			result_id: 'res-p1',
+			file_path: part1Path,
+			movie_id: 'OLD-951',
+			status: 'failed',
+			error: 'previous scrape error',
+			error_code: 'credit_conflict',
+			revision: 1,
+			is_multi_part: true,
+			part_number: 1,
+		});
+		const part2 = makeResult({
+			result_id: 'res-p2',
+			file_path: part2Path,
+			movie_id: 'old-951',
+			status: 'failed',
+			error: 'previous scrape error',
+			revision: 2,
+			is_multi_part: true,
+			part_number: 2,
+		});
+		const other = makeResult({
+			result_id: 'res-other',
+			file_path: otherPath,
+			movie_id: 'OTHER-001',
+			revision: 5,
+		});
+		let currentJob: BatchJobResponse = {
+			id: 'job-1',
+			status: 'completed',
+			results: {
+				[part1Path]: part1,
+				[part2Path]: part2,
+				[otherPath]: other,
+			},
+		} as unknown as BatchJobResponse;
+		const editedMovies = new Map<string, Movie>([
+			[part1Path, makeMovie('OLD-951')],
+			[part2Path, makeMovie('OLD-951')],
+			[otherPath, makeMovie('OTHER-001')],
+		]);
+		const onRescrapeComplete = vi.fn();
+		const rescrapedMovie = makeMovie('IPX-951');
+		const store = createReviewRescrapeStore({
+			getJobId: () => 'job-1',
+			getCurrentResult: () => other,
+			getJob: () => currentJob,
+			setJob: (job) => {
+				currentJob = job;
+			},
+			isCurrentOperation: () => true,
+			getRouteGeneration: () => 1,
+			getEditedMovies: () => editedMovies,
+			getAvailableScrapers: () => [{ name: 'stub', enabled: true } as Scraper],
+			setAvailableScrapers: () => {},
+			onRescrapeComplete,
+			toastSuccess: vi.fn(),
+			toastError: vi.fn(),
+			api: {
+				getScrapers: async () => [{ name: 'stub', enabled: true } as Scraper],
+				rescrapeBatchMovie: vi.fn().mockResolvedValue({
+					movie: rescrapedMovie,
+					revision: 3,
+					revisions: { 'res-p1': 3, 'res-p2': 4 },
+				}),
+			},
+		});
+
+		await store.openRescrapeModal('res-p1');
+		await store.executeRescrape();
+
+		expect(currentJob.results[part1Path].movie).toEqual(rescrapedMovie);
+		expect(currentJob.results[part1Path].movie_id).toBe('IPX-951');
+		expect(currentJob.results[part1Path].revision).toBe(3);
+		expect(currentJob.results[part1Path].error).toBeUndefined();
+		expect(currentJob.results[part1Path].error_code).toBeUndefined();
+		expect(currentJob.results[part2Path].movie).toEqual(part2.movie);
+		expect(currentJob.results[part2Path].movie_id).toBe('old-951');
+		expect(currentJob.results[part2Path].status).toBe('failed');
+		expect(currentJob.results[part2Path].revision).toBe(4);
+		expect(currentJob.results[part2Path].error).toBe('previous scrape error');
+		expect(currentJob.results[otherPath].movie_id).toBe('OTHER-001');
+		expect(editedMovies.has(part1Path)).toBe(false);
+		expect(editedMovies.has(part2Path)).toBe(true);
+		expect(editedMovies.has(otherPath)).toBe(true);
+		expect(onRescrapeComplete).toHaveBeenCalledWith('job-1', [part1Path]);
+	});
 });

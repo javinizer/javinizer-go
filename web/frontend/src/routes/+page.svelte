@@ -122,12 +122,12 @@
 	});
 
 	$effect(() => {
-		const cwd = cwdQuery.data?.path;
-		if (!cwd || !browser) return;
+		const cwd = cwdQuery.data?.path ?? '';
+		if (!browser) return;
 		const savedInput = localStorage.getItem(STORAGE_KEY_INPUT);
 		const savedOutput = localStorage.getItem(STORAGE_KEY_OUTPUT);
-		inputPath = savedInput || cwd;
-		outputPath = savedOutput || cwd;
+		if (savedInput || cwd) inputPath = savedInput || cwd;
+		if (savedOutput || cwd) outputPath = savedOutput || cwd;
 	});
 
 

@@ -8,6 +8,7 @@
 		value: string;
 		placeholder?: string;
 		onchange: (value: string) => void;
+		onblur?: (value: string) => void;
 		disabled?: boolean;
 		showTagList?: boolean;
 		layout?: 'row' | 'stacked';
@@ -22,6 +23,7 @@
 		value = $bindable(''),
 		placeholder,
 		onchange,
+		onblur,
 		disabled = false,
 		showTagList = false,
 		layout = 'row',
@@ -59,6 +61,11 @@
 	function handleInput(event: Event) {
 		const target = event.target as HTMLInputElement;
 		onchange(target.value);
+	}
+
+	function handleBlur(event: Event) {
+		const target = event.target as HTMLInputElement;
+		onblur?.(target.value);
 	}
 
 	function toggleTags() {
@@ -128,6 +135,7 @@
 			{id}
 			bind:value
 			oninput={handleInput}
+			onblur={handleBlur}
 			onfocus={() => (hasSelection = true)}
 			{placeholder}
 			{disabled}
@@ -157,6 +165,7 @@
 				{id}
 				bind:value
 				oninput={handleInput}
+				onblur={handleBlur}
 				onfocus={() => (hasSelection = true)}
 				{placeholder}
 				{disabled}
