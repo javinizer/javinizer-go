@@ -46,3 +46,43 @@ func TestLimiter_CooldownDelaysAndStaggersConcurrentCallers(t *testing.T) {
 	assert.Equal(t, stagger, limiter.delay)
 	limiter.mu.Unlock()
 }
+
+func TestLimiter_CooldownPostponesAlreadyQueuedWaiters(t *testing.T) {
+	limiter := NewLimiter(40 * time.Millisecond)
+	require.NoError(t, limiter.Wait(context.Background()))
+
+	start := time.Now()
+	queuedDone := make(chan time.Duration, 1)
+	go func() {
+		require.NoError(t, limiter.Wait(context.Background()))
+		queuedDone <- time.Since(start)
+	}()
+
+	time.Sleep(10 * time.Millisecond)
+	cooldownStart := time.Now()
+	limiter.Cooldown(100*time.Millisecond, 40*time.Millisecond)
+
+	elapsedFromStart := <-queuedDone
+	elapsedFromCooldown := time.Since(cooldownStart)
+	assert.GreaterOrEqual(t, elapsedFromStart, 100*time.Millisecond, "already queued waiter must not return before cooldown expires")
+	assert.GreaterOrEqual(t, elapsedFromCooldown, 90*time.Millisecond)
+}
+
+func TestLimiter_CancelAfterCooldownClampsRollbackToCooldownUntil(t *testing.T) {
+	limiter := NewLimiter(time.Hour)
+	require.NoError(t, limiter.Wait(context.Background()))
+
+	cancel, res := startObservedLimiterWait(t, limiter)
+	limiter.Cooldown(90*time.Minute, time.Hour)
+
+	limiter.mu.Lock()
+	expectedFloor := limiter.cooldownUntil
+	limiter.mu.Unlock()
+
+	cancel()
+	require.ErrorIs(t, <-res, context.Canceled)
+
+	limiter.mu.Lock()
+	assert.False(t, limiter.nextAllowedTime.Before(expectedFloor), "cancelled waiter must not roll nextAllowedTime before cooldownUntil")
+	limiter.mu.Unlock()
+}
