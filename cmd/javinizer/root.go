@@ -42,6 +42,7 @@ var (
 	verboseFlag       bool
 	originalLogOutput string
 	currentCmd        *cobra.Command
+	applyUmaskFn      = applyUmask
 )
 
 // rootCmd represents the base command
@@ -224,17 +225,15 @@ func initConfig() {
 	exitOnStartupError("apply environment overrides", err)
 
 	// Apply umask AFTER env overrides, BEFORE creating log files
+	umaskUnsupported := false
 	if cfg.System.Umask != "" {
 		umaskValue, err := strconv.ParseUint(cfg.System.Umask, 8, 32)
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Invalid umask value '%s': %v\n", cfg.System.Umask, err)
+		} else if _, applied := applyUmaskFn(int(umaskValue)); applied {
+			config.StoreUmask(int(umaskValue))
 		} else {
-			_, applied := applyUmask(int(umaskValue))
-			if applied {
-				config.StoreUmask(int(umaskValue))
-			} else {
-				_, _ = fmt.Fprintf(os.Stderr, "Umask not supported on this platform\n")
-			}
+			umaskUnsupported = true
 		}
 	}
 
@@ -288,6 +287,9 @@ func initConfig() {
 	}
 
 	logging.Debugf("Loaded configuration from: %s", cfgFile)
+	if umaskUnsupported {
+		logging.Debug("Umask not supported on this platform")
+	}
 
 	// Log environment variable overrides
 	if os.Getenv("LOG_LEVEL") != "" {

@@ -18,23 +18,41 @@ func NewLimiter(delay time.Duration) *Limiter {
 	return &Limiter{delay: delay}
 }
 
+// Cooldown pushes the next allowed slot forward by at least wait and raises
+// the spacing floor to at least stagger so concurrent callers resume in
+// staggered slots instead of stampeding after a rate limit.
+func (l *Limiter) Cooldown(wait, stagger time.Duration) {
+	if l == nil || wait <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if stagger > l.delay {
+		l.delay = stagger
+	}
+	target := time.Now().Add(wait)
+	if target.After(l.nextAllowedTime) {
+		l.nextAllowedTime = target
+	}
+}
+
 // Wait blocks until the next allowed slot, respecting ctx cancellation.
 // Cancellation observed before reservation leaves the schedule unchanged. A
 // cancelled pending waiter releases only a tail reservation, preserving later
 // callers' slots. Cancellation racing a successful grant may consume that slot.
 func (l *Limiter) Wait(ctx context.Context) error {
-	if l.delay <= 0 {
+	l.mu.Lock()
+	now := time.Now()
+	if l.delay <= 0 && (l.nextAllowedTime.IsZero() || !now.Before(l.nextAllowedTime)) {
+		l.mu.Unlock()
 		return nil
 	}
-
-	l.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		l.mu.Unlock()
 		return err
 	}
 
-	now := time.Now()
-	if l.nextAllowedTime.IsZero() || now.After(l.nextAllowedTime) {
+	if l.nextAllowedTime.IsZero() || !now.Before(l.nextAllowedTime) {
 		l.nextAllowedTime = now.Add(l.delay)
 		l.mu.Unlock()
 		return nil
