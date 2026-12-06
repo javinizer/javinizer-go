@@ -1,4 +1,4 @@
-import { getCreditFailureKind, getCreditGuidance } from '../logic/credit-guidance';
+import { getCreditGuidance } from '../logic/credit-guidance';
 import { onDestroy, onMount, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { browser } from '$app/environment';
@@ -10,8 +10,7 @@ import {
 } from '$lib/utils/review-tab-sync';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
-import { ApiError, BaseClient } from '$lib/api/clients/common';
-import { translateErrorCode } from '$lib/i18n/api-messages';
+import { BaseClient } from '$lib/api/clients/common';
 import { createConfigQuery } from '$lib/query/queries';
 import type {
 	BatchJobResponse,
@@ -66,192 +65,45 @@ import { buildMovieOverride, rebaseOverlayOntoMovie } from './save-helpers';
 import { acceptsResultSnapshot, reconcileJobSnapshot } from './reconcile-job-snapshot';
 import { clearCropGeometry, siblingResultFilePaths } from './poster-crop-sync';
 import { getReviewDetailTimeoutMs } from '../review-config';
+import { deriveReviewLoadPhase, validateReviewJobResponse } from './review-load-state';
 import {
-	deriveReviewLoadPhase,
-	isAbortError,
-	validateReviewJobResponse,
-} from './review-load-state';
+	buildReviewApplyOverrides,
+	formatReviewLoadError,
+	getApplyEligibleFilePaths,
+	hydrateReviewApplyControls,
+	isApplyInProgress,
+	isCreditBlockedResult,
+	shouldClearUnstartedApplyRecovery,
+	shouldHydrateReviewApplyControls,
+	withCustomReviewMergeStrategy,
+	type ReviewApplyControlState,
+	type ReviewMergePreset,
+} from './review-apply-controls';
+import {
+	buildVideoCollisionRequest,
+	collectFailedApplyPaths,
+	createApplyRecoveryStore,
+	readVideoCollisionDecisions,
+	writeVideoCollisionDecisions,
+} from './review-apply-recovery';
 import * as m from '$lib/paraglide/messages';
+
+export {
+	buildReviewApplyOverrides,
+	hydrateReviewApplyControls,
+	isApplyInProgress,
+	isCreditBlockedResult,
+	shouldClearUnstartedApplyRecovery,
+	shouldHydrateReviewApplyControls,
+	withCustomReviewMergeStrategy,
+	type ReviewApplyControlState,
+	type ReviewMergePreset,
+};
 
 interface MovieGroup {
 	movieId: string;
 	results: FileResult[];
 	primaryResult: FileResult;
-}
-
-export type ReviewMergePreset = 'conservative' | 'gap-fill' | 'aggressive';
-
-export interface ReviewApplyControlState {
-	destinationPath: string;
-	forceOverwrite: boolean;
-	preserveNfo: boolean;
-	skipNfo: boolean;
-	skipDownload: boolean;
-	overwriteExistingMedia: boolean;
-	applyPreset?: ReviewMergePreset;
-	applyScalarStrategy: ScalarMergeStrategy;
-	applyArrayStrategy: ArrayMergeStrategy;
-}
-
-export function hydrateReviewApplyControls(job: BatchJobResponse): ReviewApplyControlState {
-	const plan = job.apply_plan;
-	return {
-		destinationPath: plan ? (plan.destination ?? '') : (job.destination ?? ''),
-		forceOverwrite: false,
-		preserveNfo: false,
-		skipNfo: plan?.nfo_output === 'skip',
-		skipDownload: plan?.media_policy === 'skip',
-		overwriteExistingMedia: plan?.media_policy === 'replace',
-		applyPreset: plan?.merge?.source_preset,
-		applyScalarStrategy: plan?.merge?.scalar_strategy ?? 'prefer-nfo',
-		applyArrayStrategy: plan?.merge?.array_strategy ?? 'merge',
-	};
-}
-
-export function shouldHydrateReviewApplyControls(
-	hydratedJobId: string | null,
-	job: BatchJobResponse,
-	routeJobId: string,
-): boolean {
-	return job.id === routeJobId && hydratedJobId !== job.id;
-}
-
-export function withCustomReviewMergeStrategy(
-	state: ReviewApplyControlState,
-	change: { scalar?: ScalarMergeStrategy; array?: ArrayMergeStrategy },
-): ReviewApplyControlState {
-	return {
-		...state,
-		applyScalarStrategy: change.scalar ?? state.applyScalarStrategy,
-		applyArrayStrategy: change.array ?? state.applyArrayStrategy,
-		applyPreset: undefined,
-	};
-}
-
-export function buildReviewApplyOverrides(
-	state: ReviewApplyControlState,
-	isUpdateMode: boolean,
-	operationMode: ReviewApplyOverrides['operation_mode'],
-): ReviewApplyOverrides {
-	const overrides: ReviewApplyOverrides = {
-		operation_mode: operationMode,
-		destination: state.destinationPath,
-		skip_nfo: state.skipNfo,
-		skip_download: state.skipDownload,
-		overwrite_existing_media: state.overwriteExistingMedia,
-	};
-	if (isUpdateMode) {
-		overrides.preset = state.applyPreset;
-		overrides.scalar_strategy = state.applyScalarStrategy;
-		overrides.array_strategy = state.applyArrayStrategy;
-		overrides.force_overwrite = state.forceOverwrite;
-		overrides.preserve_nfo = state.preserveNfo;
-	}
-	return overrides;
-}
-function formatReviewLoadError(error: unknown, fallback: string): string | null {
-	if (!error || isAbortError(error)) return null;
-	if (error instanceof ApiError) {
-		const detail = error.message.trim().slice(0, 240);
-		return translateErrorCode(error.code ?? '', error.params ?? null, detail || fallback);
-	}
-	return fallback;
-}
-
-export function isApplyInProgress(job: BatchJobResponse): boolean {
-	const activeFileCount = Object.keys(job.results ?? {}).filter(
-		(filePath) => !job.excluded?.[filePath],
-	).length;
-	return (
-		(job.status === 'running' &&
-			(job.update || (activeFileCount > 0 && job.completed + job.failed >= activeFileCount))) ||
-		(job.status === 'completed' && job.failed > 0)
-	);
-}
-
-export function shouldClearUnstartedApplyRecovery(
-	loadedJob: Pick<BatchJobResponse, 'status' | 'failed' | 'apply_generation'>,
-	recovery: Pick<ApplyRecoveryState, 'preApplyGeneration' | 'failed' | 'succeeded'>,
-	localApplyPending: boolean,
-): boolean {
-	if (localApplyPending) return false;
-	const hasRecordedApplyOutcome =
-		Object.keys(recovery.failed).length > 0 || recovery.succeeded.length > 0;
-	return (
-		!hasRecordedApplyOutcome &&
-		(loadedJob.status === 'failed' ||
-			loadedJob.status === 'cancelled' ||
-			(loadedJob.status === 'completed' && loadedJob.failed > 0)) &&
-		recovery.preApplyGeneration !== undefined &&
-		loadedJob.apply_generation === recovery.preApplyGeneration
-	);
-}
-
-export function isCreditBlockedResult(result: FileResult): boolean {
-	return getCreditFailureKind(result) !== null;
-}
-
-function validRecoveryOptions(value: unknown): boolean {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-	const options = value as Record<string, unknown>;
-	for (const key of [
-		'force_overwrite',
-		'preserve_nfo',
-		'overwrite_existing_media',
-		'skip_nfo',
-		'skip_download',
-	]) {
-		if (options[key] !== undefined && typeof options[key] !== 'boolean') return false;
-	}
-	const choices: Record<string, string[]> = {
-		video_collision_policy: ['fail', 'skip', 'replace'],
-		preset: ['conservative', 'gap-fill', 'aggressive'],
-		scalar_strategy: [
-			'prefer-nfo',
-			'prefer-scraper',
-			'preserve-existing',
-			'fill-missing-only',
-			'merge-arrays',
-		],
-		array_strategy: ['merge', 'replace'],
-		operation_mode: [
-			'organize',
-			'in-place',
-			'in-place-norenamefolder',
-			'metadata-artwork',
-			'preview',
-		],
-	};
-	for (const [key, allowed] of Object.entries(choices)) {
-		if (options[key] !== undefined && !allowed.includes(options[key] as string)) return false;
-	}
-	if (options.destination !== undefined && typeof options.destination !== 'string') return false;
-	if (
-		options.retry_file_paths !== undefined &&
-		(!Array.isArray(options.retry_file_paths) ||
-			options.retry_file_paths.some((path) => typeof path !== 'string'))
-	)
-		return false;
-	if (options.video_collision_decisions !== undefined) {
-		if (
-			!options.video_collision_decisions ||
-			typeof options.video_collision_decisions !== 'object' ||
-			Array.isArray(options.video_collision_decisions)
-		)
-			return false;
-		for (const [path, raw] of Object.entries(options.video_collision_decisions)) {
-			if (!raw || typeof raw !== 'object') return false;
-			const decision = raw as Record<string, unknown>;
-			if (
-				decision.source !== path ||
-				typeof decision.destination !== 'string' ||
-				typeof decision.review_token !== 'string' ||
-				!['fail', 'skip', 'replace'].includes(decision.policy as string)
-			)
-				return false;
-		}
-	}
-	return options.overrides === undefined || validRecoveryOptions(options.overrides);
 }
 
 export function createReviewState(
@@ -286,156 +138,16 @@ export function createReviewState(
 		}
 	}
 
-	// Apply receipts belong to this tab. Session storage survives reloads without
-	// allowing another tab to overwrite or erase an in-flight attempt. Shared
-	// legacy localStorage recovery is deliberately not adopted.
-	const applyRecoveryKey = (targetJobId: string) => `javinizer.review.applyRecovery.${targetJobId}`;
-	const failedRecoveryWrites = new Set<string>();
-	const recoveryWriteSnapshots = new Map<string, string | null>();
+	const applyRecoveryStore = createApplyRecoveryStore({
+		isBrowser: () => browser,
+		getJob: () => job,
+	});
 	let currentApplyRecovery: ApplyRecoveryState | null = null;
-
-	function readApplyRecovery(targetJobId: string): ApplyRecoveryState | null {
-		if (!browser || failedRecoveryWrites.has(targetJobId)) return null;
-		try {
-			const raw = sessionStorage.getItem(applyRecoveryKey(targetJobId));
-			if (!raw) return null;
-			const parsed = JSON.parse(raw) as Partial<ApplyRecoveryState>;
-			const organizeOperations: OrganizeOperation[] = ['move', 'copy', 'hardlink', 'softlink'];
-			const modes = [
-				'organize',
-				'in-place',
-				'in-place-norenamefolder',
-				'metadata-artwork',
-				'preview',
-			];
-			if (
-				parsed.jobId !== targetJobId ||
-				(parsed.operation !== 'organize' && parsed.operation !== 'update') ||
-				typeof parsed.skipNfo !== 'boolean' ||
-				typeof parsed.skipDownload !== 'boolean' ||
-				(parsed.operation === 'organize' &&
-					(!organizeOperations.includes(parsed.organizeOperation as OrganizeOperation) ||
-						typeof parsed.destination !== 'string' ||
-						!modes.includes(parsed.operationMode ?? ''))) ||
-				(parsed.preApplyGeneration !== undefined &&
-					(typeof parsed.preApplyGeneration !== 'number' ||
-						!Number.isSafeInteger(parsed.preApplyGeneration) ||
-						parsed.preApplyGeneration < 0)) ||
-				typeof parsed.acceptedApplyGeneration !== 'number' ||
-				!Number.isSafeInteger(parsed.acceptedApplyGeneration) ||
-				parsed.acceptedApplyGeneration <= 0 ||
-				(parsed.operation === 'update' && !validRecoveryOptions(parsed.updateOptions)) ||
-				(parsed.overrides !== undefined && !validRecoveryOptions(parsed.overrides)) ||
-				(parsed.eligibleFilePaths !== undefined && !Array.isArray(parsed.eligibleFilePaths)) ||
-				(parsed.succeeded !== undefined && !Array.isArray(parsed.succeeded))
-			) {
-				clearApplyRecovery(targetJobId);
-				return null;
-			}
-			// A valid record for a different generation may belong to another tab.
-			if (job?.id !== targetJobId || job.apply_generation !== parsed.acceptedApplyGeneration)
-				return null;
-			recoveryWriteSnapshots.set(targetJobId, raw);
-			const failed = parsed.failed && typeof parsed.failed === 'object' ? parsed.failed : {};
-			const eligibleFilePaths = Array.isArray(parsed.eligibleFilePaths)
-				? parsed.eligibleFilePaths.filter(
-						(filePath): filePath is string => typeof filePath === 'string',
-					)
-				: [];
-			const succeeded = Array.isArray(parsed.succeeded)
-				? parsed.succeeded.filter((filePath): filePath is string => typeof filePath === 'string')
-				: [];
-			return {
-				jobId: parsed.jobId,
-				operation: parsed.operation,
-				preApplyGeneration: parsed.preApplyGeneration,
-				acceptedApplyGeneration: parsed.acceptedApplyGeneration,
-				operationMode: parsed.operationMode,
-				destination: typeof parsed.destination === 'string' ? parsed.destination : '',
-				skipNfo: parsed.skipNfo,
-				skipDownload: parsed.skipDownload,
-				organizeOperation: (parsed.organizeOperation as OrganizeOperation | undefined) ?? 'move',
-				overrides: parsed.overrides,
-				updateOptions: parsed.updateOptions,
-				failed: failed as Record<string, string>,
-				succeeded,
-				eligibleFilePaths,
-			};
-		} catch {
-			clearApplyRecovery(targetJobId);
-			return null;
-		}
-	}
-
-	function writeApplyRecovery(recovery: ApplyRecoveryState): boolean {
-		if (!browser) return true;
-		let previousRecord: string | null | undefined;
-		try {
-			previousRecord = sessionStorage.getItem(applyRecoveryKey(recovery.jobId));
-		} catch {
-			// Unreadable storage is not proof that no older authority exists.
-		}
-		try {
-			const raw = JSON.stringify(recovery);
-			sessionStorage.setItem(applyRecoveryKey(recovery.jobId), raw);
-			recoveryWriteSnapshots.set(recovery.jobId, raw);
-			failedRecoveryWrites.delete(recovery.jobId);
-			return true;
-		} catch {
-			// A failed replacement must not revive an older operation's options.
-			// Keep the active controller usable, but revoke stale disk recovery.
-			failedRecoveryWrites.add(recovery.jobId);
-			const removed = clearApplyRecovery(recovery.jobId);
-			if (previousRecord === null || removed) {
-				recoveryWriteSnapshots.set(recovery.jobId, null);
-				return true;
-			}
-			recoveryWriteSnapshots.delete(recovery.jobId);
-			return false;
-		}
-	}
-
-	function clearApplyRecovery(targetJobId: string): boolean {
-		if (!browser) return true;
-		try {
-			sessionStorage.removeItem(applyRecoveryKey(targetJobId));
-			return true;
-		} catch {
-			// Blocked storage cannot establish or clear a trusted retry context.
-			return false;
-		}
-	}
-
-	function ownsRecoveryStorage(targetJobId: string): boolean {
-		if (!browser) return true;
-		try {
-			if (
-				recoveryWriteSnapshots.has(targetJobId) &&
-				sessionStorage.getItem(applyRecoveryKey(targetJobId)) ===
-					recoveryWriteSnapshots.get(targetJobId)
-			)
-				return true;
-		} catch {
-			// A delayed callback cannot revoke or overwrite an unreadable owner.
-		}
-		failedRecoveryWrites.add(targetJobId);
-		recoveryWriteSnapshots.delete(targetJobId);
-		return false;
-	}
-
-	function writeOwnedApplyRecovery(recovery: ApplyRecoveryState) {
-		if (ownsRecoveryStorage(recovery.jobId)) writeApplyRecovery(recovery);
-	}
-
-	function getApplyEligibleFilePaths(batchJob: BatchJobResponse | null): string[] {
-		if (!batchJob) return [];
-		return Object.entries(batchJob.results ?? {})
-			.filter(
-				([filePath, result]) =>
-					!batchJob.excluded?.[filePath] && result.status === 'completed' && !!result.movie,
-			)
-			.map(([filePath]) => filePath);
-	}
+	const readApplyRecovery = (targetJobId: string) => applyRecoveryStore.read(targetJobId);
+	const writeApplyRecovery = (recovery: ApplyRecoveryState) => applyRecoveryStore.write(recovery);
+	const clearApplyRecovery = (targetJobId: string) => applyRecoveryStore.clear(targetJobId);
+	const writeOwnedApplyRecovery = (recovery: ApplyRecoveryState) =>
+		applyRecoveryStore.writeOwned(recovery);
 
 	const queryClient = useQueryClient();
 
@@ -638,62 +350,29 @@ export function createReviewState(
 	});
 	let videoDecisionsJobId = $state('');
 	function failedApplyPaths(recovery?: ApplyRecoveryState | null) {
-		const paths = new Set(Object.keys(recovery?.failed ?? {}));
-		for (const [path, status] of fileStatuses) {
-			if (status.status === 'failed') paths.add(path);
-		}
-		for (const [path, result] of Object.entries(job?.results ?? {})) {
-			if (result.status === 'failed' && !result.recovery_warning && result.movie) paths.add(path);
-		}
-		return Array.from(paths).filter(
-			(path) =>
-				!job?.excluded?.[path] &&
-				!job?.results?.[path]?.recovery_warning &&
-				!fileStatuses.get(path)?.recovery_warning &&
-				!currentCommittedWarning(path),
-		);
+		return collectFailedApplyPaths({
+			job,
+			fileStatuses,
+			recovery,
+			currentCommittedWarning,
+		});
 	}
 	function videoCollisionRequest() {
-		const options =
+		const retryOptions =
 			organizeController.retryOptions ??
 			(organizeController.hasApplyContext ? null : readApplyRecovery(jobId));
-		if (options?.operation === 'organize') {
-			const paths = failedApplyPaths('failed' in options ? options : null);
-			const current = buildReviewOverrides();
-			return {
-				destination: options.destination,
-				operation_mode: options.operationMode as ReviewApplyOverrides['operation_mode'],
-				copy_only: options.organizeOperation !== 'move',
-				link_mode:
-					options.organizeOperation === 'hardlink'
-						? ('hard' as const)
-						: options.organizeOperation === 'softlink'
-							? ('soft' as const)
-							: undefined,
-				retry_file_paths: paths,
-				overrides: {
-					...options.overrides,
-					video_collision_policy: current.video_collision_policy,
-					video_collision_decisions: Object.fromEntries(
-						Object.entries(current.video_collision_decisions ?? {}).filter(([path]) =>
-							paths.includes(path),
-						),
-					),
-				},
-			};
-		}
-		return {
-			destination: destinationPath,
-			operation_mode: getEffectiveOperationMode() as ReviewApplyOverrides['operation_mode'],
-			copy_only: organizeOperation !== 'move',
-			link_mode:
-				organizeOperation === 'hardlink'
-					? ('hard' as const)
-					: organizeOperation === 'softlink'
-						? ('soft' as const)
-						: undefined,
-			overrides: buildReviewOverrides(),
-		};
+		const failedPaths =
+			retryOptions?.operation === 'organize'
+				? failedApplyPaths('failed' in retryOptions ? retryOptions : null)
+				: [];
+		return buildVideoCollisionRequest({
+			retryOptions,
+			failedPaths,
+			currentOverrides: buildReviewOverrides(),
+			destinationPath,
+			effectiveOperationMode: getEffectiveOperationMode(),
+			organizeOperation,
+		});
 	}
 	function currentVideoCollisionSignature() {
 		return JSON.stringify([
@@ -741,15 +420,7 @@ export function createReviewState(
 		try {
 			if (videoDecisionsJobId !== targetJobId) {
 				videoDecisionsJobId = targetJobId;
-				videoCollisionDecisions = {};
-				if (browser) {
-					const saved = sessionStorage.getItem(`javinizer.review.videoCollisions.${targetJobId}`);
-					if (saved) {
-						const parsed = JSON.parse(saved);
-						if (validRecoveryOptions({ video_collision_decisions: parsed }))
-							videoCollisionDecisions = parsed;
-					}
-				}
+				videoCollisionDecisions = readVideoCollisionDecisions(targetJobId, browser);
 			}
 			const signature = currentVideoCollisionSignature();
 			videoCollisionAttemptSignature = signature;
@@ -784,8 +455,7 @@ export function createReviewState(
 			};
 		videoCollisionDecisions = next;
 		try {
-			if (browser)
-				sessionStorage.setItem(`javinizer.review.videoCollisions.${jobId}`, JSON.stringify(next));
+			writeVideoCollisionDecisions(jobId, next, browser);
 		} catch {
 			videoCollisionError = m.review_retry_storage_unavailable();
 			return;
@@ -1772,9 +1442,7 @@ export function createReviewState(
 		},
 		clearApplyRecovery: () => {
 			currentApplyRecovery = null;
-			failedRecoveryWrites.add(jobId);
-			if (ownsRecoveryStorage(jobId)) clearApplyRecovery(jobId);
-			recoveryWriteSnapshots.delete(jobId);
+			applyRecoveryStore.clearOwned(jobId);
 		},
 		navigateBrowse: async (completedApplyGeneration) => {
 			// Cleanup warnings may arrive after the controller scheduled its timer,

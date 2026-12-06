@@ -4,6 +4,8 @@ import type {
 	AuthCredentialsRequest,
 	AuthStatusResponse,
 	VersionStatusResponse,
+	DesktopUpgradeRequest,
+	DesktopUpgradeResponse,
 } from '../types';
 import { browser } from '$app/environment';
 
@@ -294,5 +296,12 @@ export class SystemClient extends BaseClient {
 
 	async getCurrentWorkingDirectory(): Promise<{ path: string }> {
 		return this.request<{ path: string }>('/api/v1/cwd');
+	}
+
+	async upgradeDesktop(request: DesktopUpgradeRequest): Promise<DesktopUpgradeResponse> {
+		return this.request<DesktopUpgradeResponse>('/api/v1/desktop/upgrade', {
+			method: 'POST',
+			body: JSON.stringify(request),
+		});
 	}
 }
