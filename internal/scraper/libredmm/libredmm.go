@@ -138,8 +138,6 @@ type scraper struct {
 	client          *resty.Client
 	enabled         bool
 	baseURL         string
-	proxyOverride   *models.ProxyConfig
-	downloadProxy   *models.ProxyConfig
 	rateLimiter     *ratelimit.Limiter
 	pollInterval    time.Duration
 	maxPollAttempts int
@@ -154,20 +152,11 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 			map[string]string{"Accept-Language": "ja,en-US;q=0.8,en;q=0.6"},
 		)),
 	)
-	client := result.Client
-
-	base := strings.TrimSpace(settings.BaseURL)
-	if base == "" {
-		base = defaultBaseURL
-	}
-	base = strings.TrimRight(base, "/")
 
 	s := &scraper{
-		client:          client,
+		client:          result.Client,
 		enabled:         settings.Enabled,
-		baseURL:         base,
-		proxyOverride:   settings.Proxy,
-		downloadProxy:   settings.DownloadProxy,
+		baseURL:         scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		rateLimiter:     ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		pollInterval:    defaultPollInterval,
 		maxPollAttempts: defaultPollAttempts,
@@ -195,12 +184,7 @@ func (s *scraper) Close() error {
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "libredmm.com" || strings.HasSuffix(host, ".libredmm.com")
+	return scraperutil.URLMatchesHost(rawURL, "libredmm.com")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
@@ -258,14 +242,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "libredmm.com" || strings.HasSuffix(host, ".libredmm.com") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "libredmm.com")
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {

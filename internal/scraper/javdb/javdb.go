@@ -43,15 +43,13 @@ var (
 
 // scraper implements the JavDB scraper.
 type scraper struct {
-	client        *resty.Client
-	flaresolverr  *httpclient.FlareSolverr
-	enabled       bool
-	baseURL       string
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
-	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings // stores the full settings for Config() method
-	cookieMu      sync.Mutex             // protects cookie mutations on shared client
+	client       *resty.Client
+	flaresolverr *httpclient.FlareSolverr
+	enabled      bool
+	baseURL      string
+	rateLimiter  *ratelimit.Limiter
+	settings     models.ScraperSettings
+	cookieMu     sync.Mutex
 }
 
 // New creates a new JavDB scraper.
@@ -82,20 +80,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		flaresolverr = nil
 	}
 
-	baseURL := settings.BaseURL
-	if baseURL == "" {
-		baseURL = defaultBaseURL
-	}
-
 	s := &scraper{
-		client:        client,
-		flaresolverr:  flaresolverr,
-		enabled:       settings.Enabled,
-		baseURL:       strings.TrimRight(baseURL, "/"),
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		settings:      *settings,
+		client:       client,
+		flaresolverr: flaresolverr,
+		enabled:      settings.Enabled,
+		baseURL:      scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+		rateLimiter:  ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:     *settings,
 	}
 
 	if usingProxy && proxyCfg != nil {
@@ -222,17 +213,8 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return result, nil
 }
 
-// ResolveDownloadProxyForHost declares JavDB-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "jdbstatic.com" || strings.HasSuffix(host, ".jdbstatic.com") ||
-		host == "javdb.com" || strings.HasSuffix(host, ".javdb.com") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "jdbstatic.com", "javdb.com")
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {

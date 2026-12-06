@@ -21,6 +21,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // supportedLanguages lists the language codes supported by JavLibrary.
@@ -29,16 +30,14 @@ var supportedLanguages = []string{"en", "ja", "cn", "tw"}
 
 // scraper implements the JavLibrary scraper.
 type scraper struct {
-	client        *resty.Client
-	flaresolverr  *httpclient.FlareSolverr
-	enabled       bool
-	baseURL       string
-	language      string
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
-	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings // stores the full settings for Config() method
-	cookieMu      sync.Mutex             // protects cookie mutations on shared client
+	client       *resty.Client
+	flaresolverr *httpclient.FlareSolverr
+	enabled      bool
+	baseURL      string
+	language     string
+	rateLimiter  *ratelimit.Limiter
+	settings     models.ScraperSettings
+	cookieMu     sync.Mutex
 }
 
 // New creates a new JavLibrary scraper.
@@ -84,15 +83,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	}
 
 	return &scraper{
-		client:        client,
-		flaresolverr:  flaresolverr,
-		enabled:       settings.Enabled,
-		baseURL:       baseURL,
-		language:      language,
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:      settings.Clone(),
+		client:       client,
+		flaresolverr: flaresolverr,
+		enabled:      settings.Enabled,
+		baseURL:      baseURL,
+		language:     language,
+		rateLimiter:  ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:     settings.Clone(),
 	}
 }
 
@@ -127,28 +124,12 @@ func (s *scraper) Close() error {
 	return nil
 }
 
-// ResolveDownloadProxyForHost declares JavLibrary-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	// JavLibrary uses c.impact.jp for its image CDN alongside javlibrary.com
-	if host == "javlibrary.com" || strings.HasSuffix(host, ".javlibrary.com") ||
-		host == "c.impact.jp" || strings.HasSuffix(host, ".c.impact.jp") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "javlibrary.com", "c.impact.jp")
 }
 
-// GetURL returns the search URL for a given ID
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "javlibrary.com" || strings.HasSuffix(host, ".javlibrary.com")
+	return scraperutil.URLMatchesHost(rawURL, "javlibrary.com")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {

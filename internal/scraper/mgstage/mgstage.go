@@ -33,8 +33,6 @@ type scraper struct {
 	productClient *resty.Client
 	enabled       bool
 	usingProxy    bool
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
 	rateLimiter   *ratelimit.Limiter
 	settings      models.ScraperSettings
 }
@@ -73,8 +71,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		productClient: newClient().Client.SetRedirectPolicy(httpclient.KeepRedirectResponse),
 		enabled:       settings.Enabled,
 		usingProxy:    usingProxy,
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
 		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		settings:      *settings,
 	}
@@ -103,28 +99,12 @@ func (s *scraper) Close() error {
 	return nil
 }
 
-// ResolveDownloadProxyForHost declares MGStage-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "mgstage.com" || strings.HasSuffix(host, ".mgstage.com") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "mgstage.com")
 }
 
-// ResolveSearchQuery normalizes MGStage-specific IDs from free-form input.
-// This is primarily used by batch scraping to preserve 3-digit numeric prefixes
-// (e.g., "259LUXU-1806"), which generic filename matching can strip to "LUXU-1806".
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "mgstage.com" || strings.HasSuffix(host, ".mgstage.com")
+	return scraperutil.URLMatchesHost(rawURL, "mgstage.com")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
