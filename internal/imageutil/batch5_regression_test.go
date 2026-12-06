@@ -14,6 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type ctxErrRoundTripper struct{}
+
+func (ctxErrRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, r.Context().Err()
+}
+
 func TestGetImageDimensionsWithContext_RespectsCancelAndNoEnvProxy(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -29,7 +35,7 @@ func TestGetImageDimensionsWithContext_RespectsCancelAndNoEnvProxy(t *testing.T)
 	_, _, err := GetImageDimensionsWithContext(ctx, srv.URL+"/img.jpg", srv.Client())
 	require.ErrorIs(t, err, context.Canceled)
 
-	posterURL, shouldCrop := GetOptimalPosterURLWithContext(ctx, "https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg", srv.Client())
+	posterURL, shouldCrop := GetOptimalPosterURLWithContext(ctx, "https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg", &http.Client{Transport: ctxErrRoundTripper{}})
 	assert.Equal(t, "https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg", posterURL)
 	assert.True(t, shouldCrop)
 
