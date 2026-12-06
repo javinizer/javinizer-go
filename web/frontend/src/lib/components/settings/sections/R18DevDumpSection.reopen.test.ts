@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 	downloadDump: vi.fn(),
 	clearDump: vi.fn(),
 }));
-const configApi = vi.hoisted(() => ({ getConfig: vi.fn(), request: vi.fn() }));
+const configApi = vi.hoisted(() => ({ getConfig: vi.fn(), updateConfig: vi.fn() }));
 const ws = vi.hoisted(() => ({
 	messages: [] as Frame[],
 	subscribers: new Set<(s: { messages: Frame[] }) => void>(),
@@ -20,7 +20,7 @@ vi.mock('$lib/api/client', () => ({
 	apiClient: {
 		r18dev: api,
 		config: { getConfig: configApi.getConfig },
-		request: configApi.request,
+		updateConfig: configApi.updateConfig,
 	},
 }));
 vi.mock('$lib/stores/websocket', () => ({
@@ -137,7 +137,7 @@ describe('R18DevDumpSection reopened status', () => {
 		api.downloadDump.mockResolvedValue(undefined);
 		api.clearDump.mockResolvedValue(undefined);
 		configApi.getConfig.mockResolvedValue({ metadata: {} });
-		configApi.request.mockResolvedValue({});
+		configApi.updateConfig.mockResolvedValue({});
 	});
 	afterEach(() => {
 		cleanup();
@@ -218,7 +218,9 @@ describe('R18DevDumpSection reopened status', () => {
 	)(
 		'ignores a stale $terminal frame throughout a newer running job: present=$present fails=$fails',
 		async ({ terminal, present, fails }) => {
-			ws.messages = [{ ...errorFrame('stale terminal failure'), message: terminal, status: terminal }];
+			ws.messages = [
+				{ ...errorFrame('stale terminal failure'), message: terminal, status: terminal },
+			];
 			let current = status({ present, running: true });
 			api.getDumpStatus.mockImplementation(() => Promise.resolve(current));
 			await mountSection();
@@ -252,14 +254,16 @@ describe('R18DevDumpSection reopened status', () => {
 	)(
 		'ignores the retained $terminal frame if the resumed job finishes before its first poll: fails=$fails',
 		async ({ terminal, fails }) => {
-			ws.messages = [{ ...errorFrame('retained old failure'), message: terminal, status: terminal }];
-			api.getDumpStatus
-				.mockResolvedValueOnce(status({ running: true }))
-				.mockResolvedValue(status({
+			ws.messages = [
+				{ ...errorFrame('retained old failure'), message: terminal, status: terminal },
+			];
+			api.getDumpStatus.mockResolvedValueOnce(status({ running: true })).mockResolvedValue(
+				status({
 					present: true,
 					last_error: fails ? 'finished new job failure' : '',
 					last_error_kind: fails ? 'import' : '',
-				}));
+				}),
+			);
 			await mountSection();
 			await advancePoll();
 			expect(screen.getByRole('button', { name: /Upload Dump/ })).toBeTruthy();
@@ -467,7 +471,7 @@ describe('R18DevDumpSection reopened status', () => {
 			.mockReturnValueOnce(older.promise);
 		await mountSection();
 		await fireEvent.click(screen.getByRole('button', { name: /^Refresh$/ }));
-		configApi.request.mockRejectedValueOnce(new Error('new configuration failure'));
+		configApi.updateConfig.mockRejectedValueOnce(new Error('new configuration failure'));
 		await fireEvent.click(screen.getByRole('switch'));
 		await settle();
 		older.resolve(status({ present: true, running: true, last_error: oldFailure }));
@@ -517,8 +521,8 @@ describe('R18DevDumpSection reopened status', () => {
 		expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
 		config.resolve({ metadata: {} });
 		await settle();
-		expect(configApi.request).toHaveBeenCalledTimes(1);
-		const payload = JSON.parse(configApi.request.mock.calls[0][1].body);
+		expect(configApi.updateConfig).toHaveBeenCalledTimes(1);
+		const payload = configApi.updateConfig.mock.calls[0][0];
 		expect(payload.metadata.r18dev_dump.enabled).toBe(false);
 		expect(screen.queryByText(new RegExp(oldFailure))).toBeNull();
 	});
@@ -526,7 +530,7 @@ describe('R18DevDumpSection reopened status', () => {
 	it('freshness: an obsolete mount rejection cannot hide a newer configuration error', async () => {
 		const older = deferred<DumpStatus>();
 		api.getDumpStatus.mockReturnValueOnce(older.promise);
-		configApi.request.mockRejectedValueOnce(new Error('new configuration failure'));
+		configApi.updateConfig.mockRejectedValueOnce(new Error('new configuration failure'));
 		await mountSection();
 		await fireEvent.click(screen.getByRole('switch'));
 		await settle();
@@ -554,7 +558,7 @@ describe('R18DevDumpSection reopened status', () => {
 						}),
 					);
 			} else {
-				configApi.request.mockRejectedValueOnce(new Error('new configuration failure'));
+				configApi.updateConfig.mockRejectedValueOnce(new Error('new configuration failure'));
 				api.getDumpStatus.mockResolvedValue(status({ present: true }));
 			}
 			await mountSection();

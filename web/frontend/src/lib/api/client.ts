@@ -8,6 +8,7 @@ import { ConfigClient } from './clients/config';
 import { R18DevClient } from './clients/r18dev';
 import { ActressNameSyncClient } from './clients/actress-name-sync';
 import { ProfileClient } from './clients/profiles';
+import { TokenClient } from './clients/tokens';
 
 /**
  * APIClient composes domain-scoped sub-clients for all API endpoints.
@@ -44,6 +45,7 @@ class APIClient {
 	readonly r18dev: R18DevClient;
 	readonly actressNameSync: ActressNameSyncClient;
 	readonly profiles: ProfileClient;
+	readonly tokens: TokenClient;
 
 	constructor(baseURL?: string) {
 		const url = baseURL ?? getAPIBaseURL();
@@ -63,6 +65,7 @@ class APIClient {
 		this.r18dev = new R18DevClient(url);
 		this.actressNameSync = new ActressNameSyncClient(url);
 		this.profiles = new ProfileClient(url);
+		this.tokens = new TokenClient(url);
 	}
 
 	// Shared request method — delegates to SystemClient (which extends BaseClient)
@@ -415,6 +418,9 @@ class APIClient {
 	async getConfig() {
 		return this.config.getConfig();
 	}
+	async updateConfig(payload: Parameters<ConfigClient['updateConfig']>[0]) {
+		return this.config.updateConfig(payload);
+	}
 	async testProxy(request: Parameters<ConfigClient['testProxy']>[0]) {
 		return this.config.testProxy(request);
 	}
@@ -426,6 +432,19 @@ class APIClient {
 	}
 	async updateSecurityConfig(request: Parameters<ConfigClient['updateSecurityConfig']>[0]) {
 		return this.config.updateSecurityConfig(request);
+	}
+
+	async listTokens() {
+		return this.tokens.listTokens();
+	}
+	async createToken(name?: string) {
+		return this.tokens.createToken(name);
+	}
+	async revokeToken(id: string) {
+		return this.tokens.revokeToken(id);
+	}
+	async regenerateToken(id: string) {
+		return this.tokens.regenerateToken(id);
 	}
 
 	async listProfiles(options?: RequestOptions) {

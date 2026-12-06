@@ -215,10 +215,7 @@
 				if (!fresh.ui) fresh.ui = { language: 'auto' };
 				fresh.ui.language = localeChoice;
 			}
-			await apiClient.request('/api/v1/config', {
-				method: 'PUT',
-				body: JSON.stringify(fresh),
-			});
+			await apiClient.updateConfig(fresh);
 			toastStore.success(m.setup_toast_complete(), 4000);
 			onComplete();
 		} catch (e) {

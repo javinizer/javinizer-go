@@ -437,21 +437,6 @@ export function createReviewState(
 		return loaded;
 	}
 
-	async function tryLoadScrapersForActiveProfile(
-		targetJobId: string,
-		targetGeneration: number,
-	): Promise<boolean> {
-		try {
-			await ensureScrapersForActiveProfile();
-			return jobId === targetJobId && routeGeneration === targetGeneration;
-		} catch {
-			if (jobId === targetJobId && routeGeneration === targetGeneration) {
-				toastStore.error(m.review_failed_to_load_scrapers());
-			}
-			return false;
-		}
-	}
-
 	async function swapProfile(newProfileId: string) {
 		if (!job || profileSwapDisabled) return;
 		const targetJobId = jobId;
@@ -947,75 +932,11 @@ export function createReviewState(
 	}
 
 	async function openBulkRescrapeModal() {
-		if (selectedMovieIds.size === 0) return;
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
-		rescrapeController.rescrapeMovieId = '';
-		rescrapeController.bulkRescrapeMovieIds = Array.from(selectedMovieIds);
-		rescrapeController.rescrapeSelectedScrapers = availableScrapers
-			.filter((s) => s.enabled)
-			.map((s) => s.name);
-		rescrapeController.manualSearchMode = false;
-		rescrapeController.manualSearchInput = '';
-		rescrapeController.rescrapePreset = undefined;
-		rescrapeController.rescrapeScalarStrategy = 'prefer-nfo';
-		rescrapeController.rescrapeArrayStrategy = 'merge';
-		rescrapeController.showRescrapeModal = true;
+		await rescrapeController.openBulkRescrapeModal(Array.from(selectedMovieIds));
 	}
 
 	async function executeBulkRescrape(mode?: { showOfflineEvidence?: boolean }) {
-		if (rescrapeController.bulkRescrapeMovieIds.length === 0) return;
-		const selectedScrapers = rescrapeController.rescrapeSelectedScrapers;
-		if (selectedScrapers.length === 0) {
-			toastStore.error(m.review_select_at_least_one_scraper());
-			return;
-		}
-
-		rescrapeController.bulkRescraping = true;
-		rescrapeController.bulkRescrapeProgress = rescrapeController.bulkRescrapeMovieIds.map((id) => ({
-			movie_id: id,
-			status: 'pending',
-		}));
-		rescrapeController.showRescrapeModal = false;
-
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		try {
-			const result = await runForJob(targetJobId, () =>
-				mutations.bulkRescrapeMutation.mutateAsync({
-					jobId: targetJobId,
-					generation: targetGeneration,
-					movieIds: rescrapeController.bulkRescrapeMovieIds,
-					showOfflineEvidence: mode?.showOfflineEvidence === true,
-					selectedScrapers,
-					preset: rescrapeController.rescrapePreset,
-					scalarStrategy: rescrapeController.rescrapeScalarStrategy || undefined,
-					arrayStrategy: rescrapeController.rescrapeArrayStrategy || undefined,
-				}),
-			);
-
-			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
-			rescrapeController.bulkRescrapeProgress = result.results.map((r) => ({
-				movie_id: r.movie_id,
-				status: r.status,
-				error: r.error,
-			}));
-
-			if (result.job && jobId === targetJobId) {
-				skipJobSync = true;
-				acceptJobSnapshot(JSON.parse(JSON.stringify(result.job)));
-			}
-
-			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
-		} catch (error) {
-			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
-			const errorMessage = error instanceof Error ? error.message : String(error);
-			toastStore.error(m.review_bulk_rescrape_failed({ error: errorMessage }));
-		} finally {
-			if (jobId === targetJobId && routeGeneration === targetGeneration)
-				rescrapeController.bulkRescraping = false;
-		}
+		await rescrapeController.executeBulkRescrape(mode);
 	}
 
 	function clearPosterPreviewOverride() {
@@ -1439,6 +1360,16 @@ export function createReviewState(
 		setAvailableScrapers: (scrapers) => {
 			availableScrapers = scrapers;
 		},
+		prepareScrapers: () => invalidateScrapersIfProfileChanged(job),
+		executeBulkRescrapeRequest: (params) =>
+			runForJob(params.jobId, () => mutations.bulkRescrapeMutation.mutateAsync(params)),
+		onBulkRescrapeComplete: (result, targetJobId) => {
+			if (result.job && jobId === targetJobId) {
+				skipJobSync = true;
+				acceptJobSnapshot(JSON.parse(JSON.stringify(result.job)));
+			}
+			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
+		},
 		toastSuccess: (message, duration) => toastStore.success(message, duration),
 		toastError: (message, duration) => toastStore.error(message, duration),
 		api: {
@@ -1539,34 +1470,16 @@ export function createReviewState(
 	}
 
 	async function openRescrapeModal(movieId: string) {
-		rescrapeController.bulkRescrapeMovieIds = [];
-		rescrapeController.rescrapeTargetResult = null;
 		const group = movieGroups.find((g) => g.movieId === movieId);
 		if (!group) {
 			toastStore.error(m.review_unable_to_open_rescrape());
 			return;
 		}
-		invalidateScrapersIfProfileChanged(job);
 		await rescrapeController.openRescrapeModal(group.primaryResult.result_id);
 	}
 
 	async function openRescrapeModalForFailed(result: FileResult) {
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		rescrapeController.bulkRescrapeMovieIds = [];
-		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
-		rescrapeController.rescrapeTargetResult = result;
-		rescrapeController.rescrapeMovieId = result.movie_id;
-		rescrapeController.rescrapeResultId = result.result_id;
-		rescrapeController.rescrapeSelectedScrapers = availableScrapers
-			.filter((s) => s.enabled)
-			.map((s) => s.name);
-		rescrapeController.manualSearchMode = true;
-		rescrapeController.manualSearchInput = '';
-		rescrapeController.rescrapePreset = undefined;
-		rescrapeController.rescrapeScalarStrategy = 'prefer-nfo';
-		rescrapeController.rescrapeArrayStrategy = 'merge';
-		rescrapeController.showRescrapeModal = true;
+		await rescrapeController.openRescrapeModalForFailed(result);
 	}
 
 	async function executeRescrape(mode?: {

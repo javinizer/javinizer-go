@@ -3,7 +3,7 @@
 	import { formatDate } from '$lib/i18n/format';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { createApiTokensQuery } from '$lib/query/queries';
-	import { createToken, revokeToken, regenerateToken } from '$lib/api/tokens';
+	import { apiClient } from '$lib/api/client';
 	import type { CreateTokenResponse } from '$lib/types/token';
 	import { toastStore } from '$lib/stores/toast';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
@@ -27,7 +27,7 @@
 	let newTokenName = $state('');
 
 	const createTokenMutation = createMutation(() => ({
-		mutationFn: (name?: string) => createToken(name),
+		mutationFn: (name?: string) => apiClient.createToken(name),
 		onSuccess: (data: CreateTokenResponse) => {
 			newTokenName = '';
 			toastStore.success(m.settings_api_token_created_toast(), 3000);
@@ -40,7 +40,7 @@
 	}));
 
 	const revokeTokenMutation = createMutation(() => ({
-		mutationFn: (id: string) => revokeToken(id),
+		mutationFn: (id: string) => apiClient.revokeToken(id),
 		onSuccess: () => {
 			toastStore.success(m.settings_api_token_revoked_toast(), 3000);
 			void queryClient.invalidateQueries({ queryKey: ['api-tokens'] });
@@ -51,7 +51,7 @@
 	}));
 
 	const regenerateTokenMutation = createMutation(() => ({
-		mutationFn: (id: string) => regenerateToken(id),
+		mutationFn: (id: string) => apiClient.regenerateToken(id),
 		onSuccess: (data: CreateTokenResponse) => {
 			toastStore.success(m.settings_api_token_regenerated_toast(), 3000);
 			onTokenDisplay?.(data);

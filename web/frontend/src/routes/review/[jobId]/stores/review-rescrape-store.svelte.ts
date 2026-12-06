@@ -1,7 +1,9 @@
+import * as m from '$lib/paraglide/messages';
 import { SvelteMap } from 'svelte/reactivity';
 import type {
 	BatchJobResponse,
 	BatchRescrapeResponse,
+	BulkRescrapeResponse,
 	FileResult,
 	Movie,
 	Scraper,
@@ -28,6 +30,18 @@ export interface ReviewRescrapeStoreDeps {
 	getEditedMovies: () => Map<string, Movie>;
 	getAvailableScrapers: () => Scraper[];
 	setAvailableScrapers: (scrapers: Scraper[]) => void;
+	prepareScrapers?: () => void;
+	executeBulkRescrapeRequest?: (params: {
+		jobId: string;
+		generation: number;
+		movieIds: string[];
+		showOfflineEvidence: boolean;
+		selectedScrapers: string[];
+		preset: string | undefined;
+		scalarStrategy: string | undefined;
+		arrayStrategy: string | undefined;
+	}) => Promise<BulkRescrapeResponse>;
+	onBulkRescrapeComplete?: (result: BulkRescrapeResponse, targetJobId: string) => void;
 	toastSuccess: (message: string, duration?: number) => void;
 	toastError: (message: string, duration?: number) => void;
 	api: {
@@ -90,27 +104,163 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		}
 	}
 
-	async function openRescrapeModal(resultId: string) {
-		const targetJobId = deps.getJobId();
-		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
+	async function ensureScrapersLoaded(
+		targetJobId: string,
+		targetGeneration: number,
+		errorMessage: string,
+	): Promise<boolean> {
+		deps.prepareScrapers?.();
 		if (deps.getAvailableScrapers().length === 0) {
 			try {
 				deps.setAvailableScrapers(await deps.api.getScrapers());
 			} catch {
-				deps.toastError('Failed to load scrapers');
-				return;
+				if (!deps.isCurrentOperation || deps.isCurrentOperation(targetJobId, targetGeneration)) {
+					deps.toastError(errorMessage);
+				}
+				return false;
 			}
 		}
-		if (deps.isCurrentOperation && !deps.isCurrentOperation(targetJobId, targetGeneration)) return;
+		return !deps.isCurrentOperation || deps.isCurrentOperation(targetJobId, targetGeneration);
+	}
 
-		rescrapeResultId = resultId;
+	function prepareModal(options: {
+		movieId?: string;
+		resultId?: string;
+		targetResult: FileResult | null;
+		bulkMovieIds: string[];
+		manualSearch: boolean;
+		resetStrategies: boolean;
+	}) {
+		bulkRescrapeMovieIds = options.bulkMovieIds;
+		rescrapeTargetResult = options.targetResult;
+		if (options.movieId !== undefined) rescrapeMovieId = options.movieId;
+		if (options.resultId !== undefined) rescrapeResultId = options.resultId;
 		rescrapeSelectedScrapers = deps
 			.getAvailableScrapers()
 			.filter((scraper) => scraper.enabled)
 			.map((scraper) => scraper.name);
-		manualSearchMode = false;
+		manualSearchMode = options.manualSearch;
 		manualSearchInput = '';
+		if (options.resetStrategies) {
+			rescrapePreset = undefined;
+			rescrapeScalarStrategy = 'prefer-nfo';
+			rescrapeArrayStrategy = 'merge';
+		}
 		showRescrapeModal = true;
+	}
+
+	async function openRescrapeModal(resultId: string) {
+		const targetJobId = deps.getJobId();
+		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
+		bulkRescrapeMovieIds = [];
+		rescrapeTargetResult = null;
+		if (!(await ensureScrapersLoaded(targetJobId, targetGeneration, 'Failed to load scrapers'))) {
+			return;
+		}
+		prepareModal({
+			resultId,
+			targetResult: null,
+			bulkMovieIds: [],
+			manualSearch: false,
+			resetStrategies: false,
+		});
+	}
+
+	async function openBulkRescrapeModal(movieIds: string[]) {
+		if (movieIds.length === 0) return;
+		const targetJobId = deps.getJobId();
+		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
+		if (
+			!(await ensureScrapersLoaded(
+				targetJobId,
+				targetGeneration,
+				m.review_failed_to_load_scrapers(),
+			))
+		) {
+			return;
+		}
+		prepareModal({
+			movieId: '',
+			targetResult: null,
+			bulkMovieIds: movieIds,
+			manualSearch: false,
+			resetStrategies: true,
+		});
+	}
+
+	async function openRescrapeModalForFailed(result: FileResult) {
+		const targetJobId = deps.getJobId();
+		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
+		bulkRescrapeMovieIds = [];
+		if (
+			!(await ensureScrapersLoaded(
+				targetJobId,
+				targetGeneration,
+				m.review_failed_to_load_scrapers(),
+			))
+		) {
+			return;
+		}
+		prepareModal({
+			movieId: result.movie_id,
+			resultId: result.result_id,
+			targetResult: result,
+			bulkMovieIds: [],
+			manualSearch: true,
+			resetStrategies: true,
+		});
+	}
+
+	async function executeBulkRescrape(mode?: { showOfflineEvidence?: boolean }) {
+		if (bulkRescrapeMovieIds.length === 0) return;
+		const selectedScrapers = rescrapeSelectedScrapers;
+		if (selectedScrapers.length === 0) {
+			deps.toastError(m.review_select_at_least_one_scraper());
+			return;
+		}
+		if (!deps.executeBulkRescrapeRequest) return;
+
+		bulkRescraping = true;
+		bulkRescrapeProgress = bulkRescrapeMovieIds.map((id) => ({
+			movie_id: id,
+			status: 'pending',
+		}));
+		showRescrapeModal = false;
+
+		const targetJobId = deps.getJobId();
+		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
+		try {
+			const result = await deps.executeBulkRescrapeRequest({
+				jobId: targetJobId,
+				generation: targetGeneration,
+				movieIds: bulkRescrapeMovieIds,
+				showOfflineEvidence: mode?.showOfflineEvidence === true,
+				selectedScrapers,
+				preset: rescrapePreset,
+				scalarStrategy: rescrapeScalarStrategy || undefined,
+				arrayStrategy: rescrapeArrayStrategy || undefined,
+			});
+
+			if (deps.isCurrentOperation && !deps.isCurrentOperation(targetJobId, targetGeneration)) {
+				return;
+			}
+			bulkRescrapeProgress = result.results.map((r) => ({
+				movie_id: r.movie_id,
+				status: r.status,
+				error: r.error,
+			}));
+			deps.onBulkRescrapeComplete?.(result, targetJobId);
+		} catch (error) {
+			if (deps.isCurrentOperation && !deps.isCurrentOperation(targetJobId, targetGeneration)) {
+				return;
+			}
+			const errorMessage = error instanceof Error ? error.message : String(error);
+			deps.toastError(m.review_bulk_rescrape_failed({ error: errorMessage }));
+		} finally {
+			if (!deps.isCurrentOperation || deps.isCurrentOperation(targetJobId, targetGeneration)) {
+				bulkRescraping = false;
+			}
+		}
 	}
 
 	async function executeRescrape(mode?: {
@@ -286,9 +436,6 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		get rescrapeTargetResult() {
 			return rescrapeTargetResult;
 		},
-		set rescrapeTargetResult(v: FileResult | null) {
-			rescrapeTargetResult = v;
-		},
 		get rescrapePreset() {
 			return rescrapePreset;
 		},
@@ -310,27 +457,21 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		get bulkRescraping() {
 			return bulkRescraping;
 		},
-		set bulkRescraping(v: boolean) {
-			bulkRescraping = v;
-		},
 		get bulkRescrapeProgress() {
 			return bulkRescrapeProgress;
 		},
-		set bulkRescrapeProgress(v: { movie_id: string; status: string; error?: string }[]) {
-			bulkRescrapeProgress = v;
-		},
 		get bulkRescrapeMovieIds() {
 			return bulkRescrapeMovieIds;
-		},
-		set bulkRescrapeMovieIds(v: string[]) {
-			bulkRescrapeMovieIds = v;
 		},
 		dismissBulkRescrapeProgress() {
 			bulkRescrapeProgress = [];
 		},
 		applyRescrapePreset,
 		openRescrapeModal,
+		openBulkRescrapeModal,
+		openRescrapeModalForFailed,
 		executeRescrape,
+		executeBulkRescrape,
 		resetForJob,
 	};
 }

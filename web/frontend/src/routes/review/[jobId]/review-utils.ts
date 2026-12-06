@@ -1,3 +1,5 @@
+import { BaseClient } from '$lib/api/clients/common';
+
 export interface PosterPreviewOverride {
 	url: string;
 	version: number;
@@ -68,11 +70,7 @@ export function resolvePosterUrl(
 	}
 
 	if (resolved.startsWith('/api/v1/')) {
-		const sid = getSessionID();
-		if (sid) {
-			const sep = resolved.includes('?') ? '&' : '?';
-			resolved = `${resolved}${sep}session=${encodeURIComponent(sid)}`;
-		}
+		resolved = BaseClient.appendSessionParam(resolved, getSessionID());
 	}
 	return resolved;
 }

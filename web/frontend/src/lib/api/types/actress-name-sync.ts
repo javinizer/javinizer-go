@@ -1,4 +1,3 @@
-export const ACTRESS_NAME_SYNC_MAX_SELECTION = 500;
 export const ACTRESS_NAME_SYNC_MAX_PAGE_SIZE = 100;
 export const ACTRESS_NAME_SYNC_MAX_JOB_PAGE_SIZE = 32;
 export interface ActressNameSyncStatus {

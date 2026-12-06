@@ -320,10 +320,7 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		deps.setError(null);
 		config.scrapers.proxy.profiles = { ...config.scrapers.proxy.profiles };
 		try {
-			await apiClient.request('/api/v1/config', {
-				method: 'PUT',
-				body: JSON.stringify({ ...config, proxy_verification_tokens: verificationTokens }),
-			});
+			await apiClient.updateConfig({ ...config, proxy_verification_tokens: verificationTokens });
 			toastStore.success(m.settings_proxy_profile_saved({ name: profileName }), 4000);
 		} catch (e) {
 			const errMsg = e instanceof Error ? e.message : m.settings_proxy_profile_save_failed();

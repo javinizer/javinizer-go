@@ -287,4 +287,48 @@ describe('offline evidence operation and stale-response ownership', () => {
 		expect(calls.setJob).toHaveLength(0);
 		expect(calls.toastSuccess).toHaveLength(0);
 	});
+
+	it('opens bulk and failed rescrape modals and executes bulk rescrape', async () => {
+		const { store, deps, calls } = makeStore();
+		const executeBulkRescrapeRequest = vi.fn().mockResolvedValue({
+			results: [{ movie_id: 'IPX-951', status: 'completed' }],
+		});
+		const onBulkRescrapeComplete = vi.fn();
+		const bulkStore = createReviewRescrapeStore({
+			...deps,
+			executeBulkRescrapeRequest,
+			onBulkRescrapeComplete,
+		});
+
+		await bulkStore.openBulkRescrapeModal(['IPX-951']);
+		expect(bulkStore.showRescrapeModal).toBe(true);
+		expect(bulkStore.bulkRescrapeMovieIds).toEqual(['IPX-951']);
+		expect(bulkStore.rescrapeSelectedScrapers).toEqual(['stub']);
+		expect(bulkStore.manualSearchMode).toBe(false);
+
+		await bulkStore.executeBulkRescrape({ showOfflineEvidence: true });
+		expect(executeBulkRescrapeRequest).toHaveBeenCalledWith(
+			expect.objectContaining({
+				jobId: 'job-1',
+				movieIds: ['IPX-951'],
+				showOfflineEvidence: true,
+				selectedScrapers: ['stub'],
+			}),
+		);
+		expect(bulkStore.bulkRescraping).toBe(false);
+		expect(bulkStore.bulkRescrapeProgress).toEqual([
+			{ movie_id: 'IPX-951', status: 'completed', error: undefined },
+		]);
+		expect(onBulkRescrapeComplete).toHaveBeenCalledTimes(1);
+
+		const failed = makeResult({ result_id: 'FAIL-1', movie_id: 'FAIL-1', status: 'failed' });
+		await bulkStore.openRescrapeModalForFailed(failed);
+		expect(bulkStore.showRescrapeModal).toBe(true);
+		expect(bulkStore.manualSearchMode).toBe(true);
+		expect(bulkStore.rescrapeTargetResult).toEqual(failed);
+		expect(bulkStore.rescrapeResultId).toBe('FAIL-1');
+		expect(bulkStore.bulkRescrapeMovieIds).toEqual([]);
+		expect(calls.toastError).toHaveLength(0);
+		expect(store.bulkRescraping).toBe(false);
+	});
 });

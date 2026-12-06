@@ -1,6 +1,5 @@
 import { createQuery } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
-import { listTokens } from '$lib/api/tokens';
 import { isTerminalStatus } from '$lib/utils/job-progress';
 
 export function createConfigQuery(enabled?: () => boolean) {
@@ -97,7 +96,7 @@ export function createWordReplacementsQuery(opts?: { limit?: number }) {
 export function createApiTokensQuery() {
 	return createQuery(() => ({
 		queryKey: ['api-tokens'],
-		queryFn: () => listTokens(),
+		queryFn: () => apiClient.listTokens(),
 		staleTime: 30_000,
 	}));
 }
