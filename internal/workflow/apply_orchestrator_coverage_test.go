@@ -46,6 +46,8 @@ type stubNFOGen struct {
 	err           error
 	lastVideoPath string
 	lastNameCfg   nfo.NFONameConfig
+	mergeResult   nfo.MergeWithExistingResult
+	merger        nfo.GeneratorInterface
 }
 
 func (s *stubNFOGen) Generate(_ context.Context, _ *models.Movie, _, _, _ string, _ []string) error {
@@ -62,34 +64,14 @@ func (s *stubNFOGen) ResolveAndGenerate(_ context.Context, _ *models.Movie, _ st
 	return s.resolvedPath, s.err
 }
 
-// applyStubNFO implements nfo.NFOInterface for apply orchestrator tests.
-// Separate from mockNFOInterface in compare_orchestrator_test.go to avoid conflicts.
-type applyStubNFO struct {
-	mergeResult nfo.MergeWithExistingResult
-}
-
-func (s *applyStubNFO) ParseNFO(_ afero.Fs, _ string) (*nfo.ParseResult, error) {
-	return nil, nil
-}
-
-func (s *applyStubNFO) MergeMovieMetadataWithOptions(_ *models.Movie, _ *models.Movie, _ nfo.MergeStrategy, _ bool) (*nfo.MergeResult, error) {
-	return nil, nil
-}
-
-func (s *applyStubNFO) MergeWithExistingNFO(movie *models.Movie, _ nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
-	if s.mergeResult.Movie != nil {
+func (s *stubNFOGen) MergeWithExistingNFO(movie *models.Movie, opts nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
+	if s.merger != nil {
+		return s.merger.MergeWithExistingNFO(movie, opts)
+	}
+	if s.mergeResult.Movie != nil || s.mergeResult.Err != nil {
 		return s.mergeResult
 	}
-	// Default: pass movie through unchanged
 	return nfo.MergeWithExistingResult{Movie: movie}
-}
-
-func (s *applyStubNFO) ResolveNFOFilename(_ *models.Movie, _ nfo.NFONameConfig) string {
-	return ""
-}
-
-func (s *applyStubNFO) ResolveNFOPath(_ string, _ *models.Movie, _ nfo.NFONameConfig, _ string) (string, []string) {
-	return "", nil
 }
 
 // stubTagRepo implements database.MovieTagRepositoryInterface
@@ -220,8 +202,8 @@ func TestApplyOrchImpl_Execute_NilMovie(t *testing.T) {
 
 func TestApplyOrchImpl_Execute_NilContext(t *testing.T) {
 	impl := &applyOrchImpl{
-		fs:  afero.NewMemMapFs(),
-		nfo: &applyStubNFO{},
+		fs:     afero.NewMemMapFs(),
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(nil, ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -238,8 +220,8 @@ func TestApplyOrchImpl_Execute_NilContext(t *testing.T) {
 
 func TestApplyOrchImpl_Execute_SkipOrganize(t *testing.T) {
 	impl := &applyOrchImpl{
-		fs:  afero.NewMemMapFs(),
-		nfo: &applyStubNFO{},
+		fs:     afero.NewMemMapFs(),
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -264,7 +246,7 @@ func TestApplyOrchImpl_Execute_OrganizeSuccess(t *testing.T) {
 				FolderPath: "/dest/TEST-001",
 			},
 		},
-		nfo: &applyStubNFO{},
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -287,7 +269,7 @@ func TestApplyOrchImpl_Execute_OrganizeError(t *testing.T) {
 		organizer: &stubOrganizer{
 			err: errors.New("organize failed"),
 		},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: noOpRevertLog{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -315,7 +297,7 @@ func TestApplyOrchImpl_Execute_DownloadError(t *testing.T) {
 		downloader: &stubDownloader{
 			err: errors.New("download failed"),
 		},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: noOpRevertLog{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -341,7 +323,7 @@ func TestApplyOrchImpl_Execute_DownloadPartialError(t *testing.T) {
 		downloader: &stubDownloader{
 			err: &downloader.DownloadPartialError{Attempted: 2, Succeeded: 0},
 		},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: noOpRevertLog{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -375,7 +357,7 @@ func TestApplyOrchImpl_Execute_DownloadPartialErrorPreservesPaths(t *testing.T) 
 			},
 			err: &downloader.DownloadPartialError{Attempted: 2, Succeeded: 0},
 		},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: noOpRevertLog{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -404,7 +386,7 @@ func TestApplyOrchImpl_Execute_DownloadSuccess(t *testing.T) {
 				CreatedPaths: []string{"/dest/poster.jpg"},
 			},
 		},
-		nfo: &applyStubNFO{},
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -433,7 +415,6 @@ func TestApplyOrchImpl_Execute_NFOUsesPostOrganizePathWhenMoved(t *testing.T) {
 				FolderPath: "/dest",
 			},
 		},
-		nfo:       &applyStubNFO{},
 		nfoGen:    nfoGen,
 		revertLog: noOpRevertLog{},
 	}
@@ -458,7 +439,6 @@ func TestApplyOrchImpl_Execute_NFOUsesOriginalPathWhenOrganizeSkipped(t *testing
 	nfoGen := &stubNFOGen{resolvedPath: "/dest/TEST-001.nfo"}
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
 		nfoGen:    nfoGen,
 		revertLog: noOpRevertLog{},
 	}
@@ -483,7 +463,7 @@ func TestApplyOrchImpl_Execute_DownloadSkippedDryRun(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:         afero.NewMemMapFs(),
 		downloader: &stubDownloader{}, // would panic if called
-		nfo:        &applyStubNFO{},
+		nfoGen:     &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -508,7 +488,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationError(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			err: errors.New("nfo generation failed"),
 		},
-		nfo:       &applyStubNFO{},
 		revertLog: noOpRevertLog{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -534,7 +513,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationSuccess(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "/dest/TEST-001.nfo",
 		},
-		nfo: &applyStubNFO{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -557,7 +535,6 @@ func TestApplyOrchImpl_Execute_NFOSkippedDryRun(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
 		nfoGen: &stubNFOGen{}, // would return empty path if called
-		nfo:    &applyStubNFO{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -582,7 +559,6 @@ func TestApplyOrchImpl_Execute_NFOSkippedEmptyResolvedPath(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "", // empty means generation was skipped
 		},
-		nfo: &applyStubNFO{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -603,7 +579,7 @@ func TestApplyOrchImpl_Execute_NFOSkippedEmptyResolvedPath(t *testing.T) {
 func TestApplyOrchImpl_Execute_DisplayTitleApplied(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:             afero.NewMemMapFs(),
-		nfo:            &applyStubNFO{},
+		nfoGen:         &stubNFOGen{},
 		applyCfg:       ApplyConfig{DisplayTitle: "[<ID>] <TITLE>"},
 		templateEngine: template.NewEngine(),
 	}
@@ -625,7 +601,7 @@ func TestApplyOrchImpl_Execute_DisplayTitleApplied(t *testing.T) {
 func TestApplyOrchImpl_Execute_DisplayTitleFallbackToTitle(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:       afero.NewMemMapFs(),
-		nfo:      &applyStubNFO{},
+		nfoGen:   &stubNFOGen{},
 		applyCfg: ApplyConfig{DisplayTitle: ""}, // no display title template
 	}
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
@@ -647,7 +623,7 @@ func TestApplyOrchImpl_Execute_DisplayTitleFallbackToTitle(t *testing.T) {
 func TestApplyOrchImpl_Execute_DisplayTitleWithCustomSource(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:             afero.NewMemMapFs(),
-		nfo:            &applyStubNFO{},
+		nfoGen:         &stubNFOGen{},
 		applyCfg:       ApplyConfig{DisplayTitle: "[<ID>] <TITLE>"},
 		templateEngine: template.NewEngine(),
 	}
@@ -672,7 +648,7 @@ func TestApplyOrchImpl_Execute_MergeStep(t *testing.T) {
 	mergedMovie := &models.Movie{ID: "TEST-001", Title: "Merged Title"}
 	impl := &applyOrchImpl{
 		fs: afero.NewMemMapFs(),
-		nfo: &applyStubNFO{
+		nfoGen: &stubNFOGen{
 			mergeResult: nfo.MergeWithExistingResult{
 				Movie:        mergedMovie,
 				Merged:       true,
@@ -713,7 +689,7 @@ func TestApplyOrchImpl_Execute_ProgressReporter(t *testing.T) {
 				FolderPath: "/dest/TEST-001",
 			},
 		},
-		nfo: &applyStubNFO{},
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(ctx, ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -735,7 +711,7 @@ func TestApplyOrchImpl_Execute_WithRevertLog_Success(t *testing.T) {
 	rl := &recordingRevertLog{}
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -761,7 +737,7 @@ func TestApplyOrchImpl_Execute_WithRevertLog_Failure(t *testing.T) {
 		organizer: &stubOrganizer{
 			err: errors.New("organize failed"),
 		},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -789,7 +765,7 @@ func TestApplyOrchImpl_Execute_MultipartDownload(t *testing.T) {
 				CreatedPaths: []string{"/dest/poster.jpg"},
 			},
 		},
-		nfo: &applyStubNFO{},
+		nfoGen: &stubNFOGen{},
 	}
 	match := models.FileMatchInfo{
 		Path:        "/src/ABC-001-cd1.mp4",
@@ -820,7 +796,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationWithTagRepo(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "/dest/TEST-001.nfo",
 		},
-		nfo:     &applyStubNFO{},
 		tagRepo: &stubTagRepo{tags: []string{"tag1", "tag2"}},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -845,7 +820,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationWithTagRepoError(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "/dest/TEST-001.nfo",
 		},
-		nfo:     &applyStubNFO{},
 		tagRepo: &stubTagRepo{err: errors.New("tag repo error")},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -870,7 +844,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationNilTagRepo(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "/dest/TEST-001.nfo",
 		},
-		nfo:     &applyStubNFO{},
 		tagRepo: nil,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -907,7 +880,6 @@ func TestApplyOrchImpl_Execute_FullSuccessPath(t *testing.T) {
 		nfoGen: &stubNFOGen{
 			resolvedPath: "/dest/TEST-001/TEST-001.nfo",
 		},
-		nfo:            &applyStubNFO{},
 		applyCfg:       ApplyConfig{DisplayTitle: "[<ID>] <TITLE>"},
 		templateEngine: template.NewEngine(),
 		revertLog:      rl,
@@ -950,7 +922,7 @@ func TestApplyOrchImpl_Execute_OrganizeResultChangesTargetDir(t *testing.T) {
 				CreatedPaths: []string{"/actual-dest/poster.jpg"},
 			},
 		},
-		nfo: &applyStubNFO{},
+		nfoGen: &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -976,7 +948,7 @@ func TestApplyOrchImpl_Execute_RevertLogBeginError(t *testing.T) {
 	rl := &recordingRevertLog{beginErr: errors.New("begin failed")}
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: rl,
 	}
 	// A failed Begin is a hard precondition for a non-dry-run apply.
@@ -998,7 +970,7 @@ func TestApplyOrchImpl_Execute_DryRunSkipsRevertJournal(t *testing.T) {
 	rl := &recordingRevertLog{beginErr: errors.New("begin failed")}
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -1024,7 +996,7 @@ func TestApplyOrchImpl_Execute_DryRunFailureSkipsCompleteFailed(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
 		organizer: &stubOrganizer{err: errors.New("organize boom")},
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -1047,7 +1019,7 @@ func TestApplyOrchImpl_Execute_DryRunFailureSkipsCompleteFailed(t *testing.T) {
 func TestApplyOrchImpl_Execute_RevertLogCompleteErrorOnSuccess(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: completeErrorRevertLog{completeErr: errors.New("complete failed")},
 	}
 	// Should not return error when Complete fails on success path
@@ -1068,7 +1040,7 @@ func TestApplyOrchImpl_Execute_NilOrganizer_SkipFalse(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
 		organizer: nil,
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 	}
 	// When organizer is nil and Skip is false, organize step is still skipped
 	// because of the `!cmd.Organize.Skip && o.organizer != nil` check
@@ -1090,7 +1062,7 @@ func TestApplyOrchImpl_Execute_NilDownloader(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:         afero.NewMemMapFs(),
 		downloader: nil,
-		nfo:        &applyStubNFO{},
+		nfoGen:     &stubNFOGen{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -1111,7 +1083,6 @@ func TestApplyOrchImpl_Execute_NilNFOGenerator(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
 		nfoGen: nil,
-		nfo:    &applyStubNFO{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
@@ -1138,7 +1109,6 @@ func TestNewApplyOrchestrator(t *testing.T) {
 		&stubOrganizer{},
 		&stubDownloader{},
 		&stubNFOGen{},
-		&applyStubNFO{},
 		ApplyConfig{NFONameCfg: nfo.NFONameConfig{}, DisplayTitle: "test-template"},
 		template.NewEngine(),
 		noOpRevertLog{},
@@ -1151,7 +1121,6 @@ func TestNewApplyOrchestrator(t *testing.T) {
 	assert.NotNil(t, orch.organizer)
 	assert.NotNil(t, orch.downloader)
 	assert.NotNil(t, orch.nfoGen)
-	assert.NotNil(t, orch.nfo)
 }
 
 // TestApplyOrchImpl_Execute_PartialFailureReportsCompletedSteps verifies that
@@ -1168,7 +1137,6 @@ func TestApplyOrchImpl_Execute_PartialFailureReportsCompletedSteps(t *testing.T)
 				CreatedPaths: []string{"/dest/poster.jpg"},
 			},
 		},
-		nfo:       &applyStubNFO{},
 		nfoGen:    &stubNFOGen{err: errors.New("nfo generation failed")},
 		revertLog: noOpRevertLog{},
 	}
@@ -1196,7 +1164,6 @@ func TestApplyOrchImpl_Execute_NFOGenerationThreadsMultipart(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
 		nfoGen: nfoGen,
-		nfo:    &applyStubNFO{},
 	}
 	match := models.FileMatchInfo{
 		Path:        "/src/ABC-001-cd1.mp4",

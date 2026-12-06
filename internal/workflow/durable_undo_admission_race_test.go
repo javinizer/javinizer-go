@@ -76,7 +76,7 @@ func newDurableAdmissionFixture(t *testing.T, replacement bool) *durableAdmissio
 	f.row = &models.BatchFileOperation{BatchJobID: "durable-admission", MovieID: "ADMISSION-001", OriginalPath: f.primary, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
 	require.NoError(t, f.repo.Create(t.Context(), f.row))
 	f.id = strconv.FormatUint(uint64(f.row.ID), 10)
-	f.log = NewDBRevertLog(f.publisherRepo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil, nil)
+	f.log = NewDBRevertLog(f.publisherRepo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil)
 	return f
 }
 

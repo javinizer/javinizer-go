@@ -61,14 +61,11 @@ func (g *Generator) transformMovieForNFO(ctx context.Context, movie *models.Movi
 	thumbs := g.resolvePosterThumbs(movie)
 	fanartThumbs := g.resolveFanart(movie)
 	trailerURL := g.resolveTrailer(movie)
-	fi := g.resolveStreamDetails(ctx, videoFilePath)
+	videoInfo, fi := g.analyzeVideo(ctx, videoFilePath)
 	originalPath := g.resolveOriginalPath(movie)
 	tmplCtx := g.movieTemplateContext(ctx, movie, videoFilePath, partSuffix, partNumber, isMultiPart)
-	// When stream details are enabled, the video is already analyzed by
-	// resolveStreamDetails above; seed the template context cache so <RESOLUTION>
-	// and other media tags reuse that analysis instead of re-analyzing.
-	if fi != nil {
-		g.seedSharedMediaInfo(ctx, fi, videoFilePath, tmplCtx)
+	if videoInfo != nil {
+		tmplCtx.SetCachedMediaInfo(videoInfo)
 	}
 	tagline, err := g.resolveTagline(ctx, tmplCtx)
 	if err != nil {
@@ -177,37 +174,12 @@ func (g *Generator) resolveTrailer(movie *models.Movie) string {
 	return ""
 }
 
-// resolveStreamDetails extracts stream details from the video file when IncludeStreamDetails is enabled.
-func (g *Generator) resolveStreamDetails(ctx context.Context, videoFilePath string) *fileInfo {
-	if !g.config.IncludeStreamDetails || videoFilePath == "" {
-		return nil
-	}
-	if streamDetails := g.extractStreamDetails(ctx, videoFilePath); streamDetails != nil {
-		return &fileInfo{StreamDetails: streamDetails}
-	}
-	return nil
-}
-
 // resolveOriginalPath returns the original file name when IncludeOriginalPath is enabled.
 func (g *Generator) resolveOriginalPath(movie *models.Movie) string {
 	if g.config.IncludeOriginalPath && movie.OriginalFileName != "" {
 		return movie.OriginalFileName
 	}
 	return ""
-}
-
-// seedSharedMediaInfo pre-seeds the template context's cached media info when
-// stream details were already extracted, so <RESOLUTION> and other media tags
-// reuse the analysis instead of invoking mediainfo.Analyze a second time on the
-// same file. When stream details are disabled (fi == nil) the template context
-// still analyzes lazily as before.
-func (g *Generator) seedSharedMediaInfo(ctx context.Context, fi *fileInfo, videoFilePath string, tmplCtx *template.Context) {
-	if fi == nil {
-		return
-	}
-	if videoInfo, analyzeErr := g.mediaInfoAnalyze(ctx, videoFilePath); analyzeErr == nil {
-		tmplCtx.SetCachedMediaInfo(videoInfo)
-	}
 }
 
 // resolveTagline renders the configured tagline against the movie. The docs

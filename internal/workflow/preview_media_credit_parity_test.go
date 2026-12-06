@@ -70,7 +70,7 @@ func TestPreviewMediaPathsMatchDownloaderCreditRendering(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			dcs := extractDomainConfigs(app)
 			previewCfg, _ := buildOrchestratorConfigs(app, dcs, fs, nil, engine)
-			preview := newPreviewOrchestrator(fs, nil, previewCfg, dcs.nfoNameCfg, engine, nil, nil).(*previewOrchImpl)
+			preview := newPreviewOrchestrator(fs, nil, previewCfg, dcs.nfoNameCfg, engine, nil).(*previewOrchImpl)
 			dest := filepath.Join("/library", tc.name)
 			paths := preview.resolveMediaPaths(movie, nil, &organizer.OrganizePlan{}, organizer.EncodedPaths{TargetDir: dest}, nil, operationmode.OperationModeOrganize, true, false)
 

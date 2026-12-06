@@ -79,7 +79,7 @@ func runFnMock(repo *mocks.MockBatchFileOperationRepositoryInterface, id uint, c
 // publishes completion-owned columns without copying stale unrelated metadata.
 func TestW9CompleteMergesAgainstFreshInTxRow(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	staleJournal := models.MarshalLedgerJSON(models.GeneratedFilesJSON{
 		Replacements: []models.ReplacementEntry{{Destination: "/dst/a.jpg", Backup: "/dst/a.jpg.dlbak.1", DestSeq: 1}},
@@ -133,7 +133,7 @@ func TestW9CompleteMergesAgainstFreshInTxRow(t *testing.T) {
 // resurrected, and the record is still marked failed with its journal intact.
 func TestW9CompleteFailedMergesAgainstFreshInTxRow(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	staleJournal := models.MarshalLedgerJSON(models.GeneratedFilesJSON{
 		Replacements: []models.ReplacementEntry{
@@ -182,7 +182,7 @@ func TestW9CompleteFailedMergesAgainstFreshInTxRow(t *testing.T) {
 // instead of resurrecting the row through a full Save upsert.
 func TestW9CompleteJournalTxNotFound(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	repo.On("FindByID", mock.Anything, uint(9)).Return(&models.BatchFileOperation{ID: 9, RevertStatus: models.RevertStatusApplied}, nil)
 	repo.On("UpdateJournalInTx", mock.Anything, uint(9), mock.Anything).
@@ -199,7 +199,7 @@ func TestW9CompleteJournalTxNotFound(t *testing.T) {
 // with the caller name and blocks all completion-owned column changes.
 func TestW9CompleteFailedJournalTxError(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	repo.On("FindByID", mock.Anything, uint(10)).Return(&models.BatchFileOperation{ID: 10, RevertStatus: models.RevertStatusApplied}, nil)
 	repo.On("UpdateJournalInTx", mock.Anything, uint(10), mock.Anything).Return(fmt.Errorf("disk I/O error"))
@@ -354,7 +354,7 @@ func TestW9CompleteThenCompleteFailedKeepsFailedStatus(t *testing.T) {
 // MoveBack, skipped/planned entries journal nothing.
 func TestW9CompleteJournalsCopiedSubtitlesAsDelete(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	var txPersisted string
 	repo.On("FindByID", mock.Anything, uint(11)).Return(&models.BatchFileOperation{
@@ -389,7 +389,7 @@ func TestW9CompleteJournalsCopiedSubtitlesAsDelete(t *testing.T) {
 // twin of the #224 phase E journal boundary.
 func TestW9CompleteFailedJournalsCopiedSubtitlesAsDelete(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w9", nil, nil, nil)
 
 	var txPersisted string
 	var saved models.BatchFileOperation

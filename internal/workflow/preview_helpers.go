@@ -8,8 +8,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, nfoNameCfg nfo.NFONameConfig, perFile bool, nfoEnabled bool, nfoIface nfo.NFOFieldMerger, folderPath string) (string, []string) {
-	if !nfoEnabled || nfoIface == nil {
+func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, nfoNameCfg nfo.NFONameConfig, perFile bool, nfoEnabled bool, engine template.EngineInterface, folderPath string) (string, []string) {
+	if !nfoEnabled {
 		return "", nil
 	}
 
@@ -32,7 +32,7 @@ func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, n
 				nfCfg := nfoNameCfg
 				nfCfg.IsMultiPart = result.IsMultiPart
 				nfCfg.PartSuffix = result.PartSuffix
-				nfoFileName := nfoIface.ResolveNFOFilename(movie, nfCfg)
+				nfoFileName := nfo.ResolveNFOFilename(engine, movie, nfCfg)
 				nfoFilePath := organizer.JoinPath(folderPath, nfoFileName)
 				nfoPaths = append(nfoPaths, nfoFilePath)
 			}
@@ -43,7 +43,7 @@ func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, n
 	} else {
 		nfCfg := nfoNameCfg
 		nfCfg.IsMultiPart = isMultiPart
-		nfoFileName := nfoIface.ResolveNFOFilename(movie, nfCfg)
+		nfoFileName := nfo.ResolveNFOFilename(engine, movie, nfCfg)
 		nfoPath = organizer.JoinPath(folderPath, nfoFileName)
 	}
 

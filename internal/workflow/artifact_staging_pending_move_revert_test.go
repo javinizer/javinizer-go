@@ -30,7 +30,7 @@ func TestPendingSiblingMoveIntentCrashReplayKeepsSourceAndPinnedCopy(t *testing.
 	fs, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "pending-sibling-crash")
 	dest := filepath.Join(root, "library")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-sibling-crash", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-sibling-crash", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{MoveFiles: true}})
 	require.NoError(t, err)
 

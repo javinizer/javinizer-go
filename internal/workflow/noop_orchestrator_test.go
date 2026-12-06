@@ -105,7 +105,7 @@ func TestWorkflow_ScanAndMatch_NotConfigured(t *testing.T) {
 
 func TestNewRevertLogFromConfig_Disabled(t *testing.T) {
 	// Recording is independent of AllowRevert; only nil repo/cfg returns noOpRevertLog.
-	rl := NewRevertLogFromConfig(nil, &RevertLogConfig{AllowRevert: false}, "", nil, nil, nil, nil)
+	rl := NewRevertLogFromConfig(nil, &RevertLogConfig{AllowRevert: false}, "", nil, nil, nil)
 	assert.IsType(t, noOpRevertLog{}, rl, "nil repo should return noOpRevertLog (defensive)")
 }
 

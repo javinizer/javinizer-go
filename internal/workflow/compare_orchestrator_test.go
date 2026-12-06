@@ -12,21 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockNFOFieldMerger implements nfo.NFOFieldMerger for testing the compare orchestrator.
-type mockNFOFieldMerger struct{}
-
-func (m *mockNFOFieldMerger) MergeWithExistingNFO(_ *models.Movie, _ nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
-	return nfo.MergeWithExistingResult{}
-}
-
-func (m *mockNFOFieldMerger) ResolveNFOFilename(_ *models.Movie, _ nfo.NFONameConfig) string {
-	return ""
-}
-
-func (m *mockNFOFieldMerger) ResolveNFOPath(_ string, _ *models.Movie, _ nfo.NFONameConfig, _ string) (string, []string) {
-	return "", nil
-}
-
 // writeTestNFO writes a minimal NFO file to the in-memory filesystem for
 // compare orchestrator tests that call nfo.ParseNFO directly.
 func writeTestNFO(t *testing.T, fs afero.Fs, path string, movie *models.Movie) {
@@ -59,7 +44,6 @@ func TestCompareOrchestrator_PresetConservative(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},
@@ -86,7 +70,6 @@ func TestCompareOrchestrator_PresetAggressive(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},
@@ -112,7 +95,6 @@ func TestCompareOrchestrator_NoPreset_UsesProvidedStrategy(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},
@@ -226,7 +208,6 @@ func TestCompareOrchestrator_DifferencesPopulated(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},
@@ -263,7 +244,6 @@ func TestCompareOrchestrator_PreferNFO_CodePrefixedNFOTitleDoesNotPolluteMergedT
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},
@@ -298,7 +278,6 @@ func TestCompareOrchestrator_PreferNFO_ManualNFOTitleIsPreserved(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: scrapedData},
 		},

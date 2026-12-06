@@ -93,7 +93,7 @@ func TestPR260ConfiguredCreditNameRealOutputs(t *testing.T) {
 			dlCfg := downloader.ConfigFromAppConfig(app, nameCfg)
 			genCfg := nfo.ConfigFromAppConfig(app, nameCfg)
 			engine := template.NewEngine()
-			orch := newApplyOrchestrator(fs, organizer.NewOrganizer(fs, orgCfg, engine, nil), downloader.NewDownloader(server.Client(), fs, dlCfg, engine), nfo.NewGenerator(fs, genCfg), nil, ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
+			orch := newApplyOrchestrator(fs, organizer.NewOrganizer(fs, orgCfg, engine, nil), downloader.NewDownloader(server.Client(), fs, dlCfg, engine), nfo.NewGenerator(fs, genCfg), ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
 			match := models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}
 			cmd := ApplyCmd{Movie: snapshot, PublicationFence: reopened.Repositories().MovieRepo.(database.ApplyPublicationFencer), Match: match, DestPath: "/library", Organize: OrganizeOptions{MoveFiles: true}, Download: true, GenerateNFO: true, OperationMode: operationmode.OperationModeOrganize}
 			result, err := orch.Execute(context.Background(), cmd)

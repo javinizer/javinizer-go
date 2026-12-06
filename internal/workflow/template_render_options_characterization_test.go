@@ -163,7 +163,7 @@ func TestTemplateRenderOptionsPreviewMediaCaller(t *testing.T) {
 			engine := &renderPolicyRecordingEngine{EngineInterface: template.NewEngine()}
 			// Deliberately conflicting NFO settings must not supply preview media policy.
 			otherNFO := nfo.NFONameConfig{FirstNameOrder: !tc.cfg.FirstNameOrder, ActressLanguageJA: !tc.cfg.ActressLanguageJA, UseCreditedName: !tc.cfg.UseCreditedName, GroupActress: !tc.cfg.GroupActress, GroupActressName: "Wrong group", ActressDelimiter: " WRONG "}
-			preview := newPreviewOrchestrator(afero.NewMemMapFs(), nil, cfg, otherNFO, engine, nil, nil).(*previewOrchImpl)
+			preview := newPreviewOrchestrator(afero.NewMemMapFs(), nil, cfg, otherNFO, engine, nil).(*previewOrchImpl)
 			files := []models.FileMatchInfo{{Path: "/source/part-B.mp4", IsMultiPart: true, PartNumber: 2, PartSuffix: "-B"}}
 			paths := preview.resolveMediaPaths(movie, files, &organizer.OrganizePlan{}, organizer.EncodedPaths{TargetDir: "/library"}, nil, operationmode.OperationModeOrganize, true, false)
 			require.Equal(t, filepath.Join("/library", "poster-"+tc.wantNames+"-02-B.jpg"), paths.PosterPath)

@@ -20,7 +20,7 @@ func TestCompleteFailedAcceptsRepositoryNilRecordWithoutMutation(t *testing.T) {
 			repo.On("FindByID", mock.Anything, uint(42)).Return((*models.BatchFileOperation)(nil), nil).Once()
 			fs := afero.NewMemMapFs()
 			require.NoError(t, afero.WriteFile(fs, "/library/movie.nfo", []byte("existing metadata"), 0600))
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "missing-record", fs, nil, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "missing-record", fs, nil, nil)
 			require.NoError(t, log.CompleteFailed(context.Background(), "42", result))
 			body, err := afero.ReadFile(fs, "/library/movie.nfo")
 			require.NoError(t, err)

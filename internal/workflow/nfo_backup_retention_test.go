@@ -47,8 +47,8 @@ func TestNFOBackupRetentionEnabledRestartUndoAndPrune(t *testing.T) {
 			require.NoError(t, err)
 			org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>"}, engine, mt)
 			gen := nfo.NewGenerator(fs, &nfo.Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: engine})
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "synthetic-job", fs, nil, nil, nil)
-			orch := newApplyOrchestrator(fs, org, nil, gen, nfo.NewNFOImplementor(fs, &nfo.Config{FilenameTemplate: "<ID>.nfo"}, engine), ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"}}, engine, log, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "synthetic-job", fs, nil, nil)
+			orch := newApplyOrchestrator(fs, org, nil, gen, ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"}}, engine, log, nil, nil)
 			cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: dir, Organize: OrganizeOptions{Skip: true}, OperationMode: operationmode.OperationModeMetadataArtwork, GenerateNFO: true, Merge: MergeOptions{ScalarStrategy: nfo.PreferScraper}, OverwriteExistingMedia: true, PublicationFence: replacedArtifactFence{&movie}}
 			result, err := orch.Execute(ctx, cmd)
 			require.NoError(t, err)

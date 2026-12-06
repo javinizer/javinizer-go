@@ -18,7 +18,7 @@ func TestOrchestratorsRejectMissingFilesystem(t *testing.T) {
 		before.SelectedScrapers = append([]string(nil), cmd.SelectedScrapers...)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		orch := newCompareOrchestrator(nil, nil, nil, nil)
+		orch := newCompareOrchestrator(nil, nil, nil)
 
 		result, err := orch.Execute(ctx, cmd)
 

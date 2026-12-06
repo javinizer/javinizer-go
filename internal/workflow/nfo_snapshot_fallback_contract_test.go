@@ -34,7 +34,7 @@ func TestCaptureSnapshotFallsBackAfterPreferredNFOReadFailure(t *testing.T) {
 	fs := &snapshotPreferredReadFailureFS{Fs: base, denied: preferred}
 	cfg := &nfo.Config{FilenameTemplate: "<TITLE>.nfo"}
 	engine := template.NewEngine()
-	log := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: cfg}, "snapshot-fallback", fs, engine, nfo.NewNFOImplementor(fs, cfg, engine), nil)
+	log := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: cfg}, "snapshot-fallback", fs, engine, nil)
 	cmd := ApplyCmd{
 		Movie:    &models.Movie{ID: "SNAP-001", Title: "Preferred"},
 		Match:    models.FileMatchInfo{Path: filepath.Join(dir, "SNAP-001.mp4"), MovieID: "SNAP-001"},

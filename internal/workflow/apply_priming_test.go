@@ -72,7 +72,7 @@ func TestApplyOrch_PlanDuplicatePriming(t *testing.T) {
 	}
 
 	newOrch := func(org organizer.OrganizerInterface) *applyOrchImpl {
-		return newApplyOrchestrator(afero.NewMemMapFs(), org, nil, nil, nil, ApplyConfig{}, nil, nil, nil, nil)
+		return newApplyOrchestrator(afero.NewMemMapFs(), org, nil, nil, ApplyConfig{}, nil, nil, nil, nil)
 	}
 
 	t.Run("skipped organize registers no claim and never plans", func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestApplyOrch_PlanDuplicatePriming_RealOrganizerResidentGate(t *testing.T) 
 		OperationMode: operationmode.OperationModeOrganize,
 	}, nil, nil)
 	require.NoError(t, fs.MkdirAll("/dest/ABC-123", 0o755))
-	impl := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, nil, nil, nil, nil)
+	impl := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, nil, nil, nil, nil)
 	cmd := ApplyCmd{
 		Movie:    &models.Movie{ID: "ABC-123"},
 		Match:    models.FileMatchInfo{MovieID: "ABC-123", Path: "/dest/ABC-123/ABC-123.mkv", Name: "ABC-123.mkv", Extension: ".mkv"},

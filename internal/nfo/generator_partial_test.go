@@ -710,7 +710,7 @@ func TestExtractStreamDetails_CancelledContext_Partial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
-	result := g.extractStreamDetails(ctx, "/some/video.mp4")
+	_, result := g.analyzeVideo(ctx, "/some/video.mp4")
 	assert.Nil(t, result)
 }
 

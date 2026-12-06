@@ -21,17 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stubNFOFileMerger emulates MergeWithExistingNFO returning a freshly merged
-// movie (the real merger rebuilds a new Movie and never sees the runtime-only
-// crop geometry).
-type stubNFOFileMerger struct {
-	result nfo.MergeWithExistingResult
-}
-
-func (s *stubNFOFileMerger) MergeWithExistingNFO(_ *models.Movie, _ nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
-	return s.result
-}
-
 // stubOrganizerToDest skips real file organization and points the pipeline
 // at the requested destination dir, so the integrated crop test exercises
 // merge boundary + download steps with real side effects and no moves.
@@ -126,7 +115,7 @@ func TestApplyMergeBoundary_SourceUnchangedKeepsGeometry(t *testing.T) {
 	freshMerged := &models.Movie{ID: "IPX-535"}
 	freshMerged.Poster.PosterURL = "https://cdn/p.jpg"
 
-	orch := &applyOrchImpl{nfo: &stubNFOFileMerger{result: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
+	orch := &applyOrchImpl{nfoGen: &stubNFOGen{mergeResult: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
 	state := &applyPipelineState{movie: pre}
 	steps := &stepCompletion{}
 
@@ -169,7 +158,7 @@ func TestApplyMergeBoundary_SourceChangedRetainsIdentityGate(t *testing.T) {
 	freshMerged := &models.Movie{ID: "IPX-535"}
 	freshMerged.Poster.PosterURL = "https://cdn/new.jpg"
 
-	orch := &applyOrchImpl{nfo: &stubNFOFileMerger{result: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
+	orch := &applyOrchImpl{nfoGen: &stubNFOGen{mergeResult: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
 	state := &applyPipelineState{movie: pre}
 
 	require.NoError(t, orch.stepMerge(ApplyCmd{}, state, &stepCompletion{}))
@@ -186,7 +175,7 @@ func TestApplyMergeBoundary_CoverChangedRetainsIdentityGate(t *testing.T) {
 	freshMerged := &models.Movie{ID: "IPX-535"}
 	freshMerged.Poster.CoverURL = "https://cdn/new-cover.jpg"
 
-	orch := &applyOrchImpl{nfo: &stubNFOFileMerger{result: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
+	orch := &applyOrchImpl{nfoGen: &stubNFOGen{mergeResult: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
 	state := &applyPipelineState{movie: pre}
 
 	require.NoError(t, orch.stepMerge(ApplyCmd{}, state, &stepCompletion{}))
@@ -204,7 +193,7 @@ func TestApplyMergeBoundary_NonFullSourceGeometryDropped(t *testing.T) {
 	freshMerged := &models.Movie{ID: "IPX-535"}
 	freshMerged.Poster.PosterURL = "https://cdn/p.jpg"
 
-	orch := &applyOrchImpl{nfo: &stubNFOFileMerger{result: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
+	orch := &applyOrchImpl{nfoGen: &stubNFOGen{mergeResult: nfo.MergeWithExistingResult{Movie: freshMerged, Merged: true}}}
 	state := &applyPipelineState{movie: pre}
 
 	require.NoError(t, orch.stepMerge(ApplyCmd{}, state, &stepCompletion{}))

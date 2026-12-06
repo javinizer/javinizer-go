@@ -98,7 +98,7 @@ func pr260RealApply(fs afero.Fs, movie *models.Movie, media organizer.MediaForma
 	if posterClient != nil {
 		dl = downloader.NewDownloader(posterClient, fs, &downloader.Config{DownloadPoster: true, MediaFormatConfig: media}, engine)
 	}
-	return newApplyOrchestrator(fs, org, dl, gen, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
+	return newApplyOrchestrator(fs, org, dl, gen, ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
 }
 
 func TestPR260RealArtifactInterleavingDoesNotPublishStaleOutputs(t *testing.T) {

@@ -67,13 +67,13 @@ func TestIndependentResidentDirectoryCheckpointCrash(t *testing.T) {
 				}
 				db := open()
 				repo := database.NewBatchFileOperationRepository(db)
-				log := &independentCrashDirectoryLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "independent-crash", fs, nil, nil, nil), at: at, after: after}
+				log := &independentCrashDirectoryLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "independent-crash", fs, nil, nil), at: at, after: after}
 				movie := models.Movie{ID: "ABC-123", ContentID: "independent-crash"}
 				engine := template.NewEngine()
 				mt, e := matcher.NewMatcher(&matcher.Config{})
 				require.NoError(t, e)
 				org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, engine, mt)
-				orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, log, nil, nil)
+				orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, log, nil, nil)
 				cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, PublicationFence: inplaceReviewFence{&movie}}
 				func() {
 					defer func() {

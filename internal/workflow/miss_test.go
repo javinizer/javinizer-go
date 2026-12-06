@@ -56,25 +56,6 @@ func (m *mockMatcherForPreview) MatchFile(_ models.FileMatchInfo) *matcher.Match
 
 func (m *mockMatcherForPreview) MatchString(_ string) string { return "" }
 
-// mockNFOFieldMergerForPreview implements nfo.NFOFieldMerger for preview tests.
-type mockNFOFieldMergerForPreview struct {
-	nfoFilename string
-	nfoPath     string
-	legacyPaths []string
-}
-
-func (m *mockNFOFieldMergerForPreview) MergeWithExistingNFO(_ *models.Movie, _ nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
-	return nfo.MergeWithExistingResult{}
-}
-
-func (m *mockNFOFieldMergerForPreview) ResolveNFOFilename(_ *models.Movie, _ nfo.NFONameConfig) string {
-	return m.nfoFilename
-}
-
-func (m *mockNFOFieldMergerForPreview) ResolveNFOPath(_ string, _ *models.Movie, _ nfo.NFONameConfig, _ string) (string, []string) {
-	return m.nfoPath, m.legacyPaths
-}
-
 func TestPreviewOrchImpl_Execute_CancelledContext(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	orch := newPreviewOrchestrator(
@@ -83,7 +64,6 @@ func TestPreviewOrchImpl_Execute_CancelledContext(t *testing.T) {
 		PreviewConfig{},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -105,7 +85,6 @@ func TestPreviewOrchImpl_Execute_NilMovie(t *testing.T) {
 		PreviewConfig{},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -155,10 +134,6 @@ func TestPreviewOrchImpl_Execute_BasicPreview(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{
-			nfoFilename: "ABC-001.nfo",
-			nfoPath:     "/output/ABC-123/ABC-001.nfo",
-		},
 		nil,
 	).(*previewOrchImpl)
 
@@ -214,7 +189,6 @@ func TestPreviewOrchImpl_Execute_InPlaceNoRenameWithEmptySourcePath(t *testing.T
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -259,7 +233,6 @@ func TestPreviewOrchImpl_Execute_InPlaceWithDotSourcePath(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -304,7 +277,6 @@ func TestPreviewOrchImpl_Execute_DefaultOperationMode(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -345,7 +317,6 @@ func TestPreviewOrchImpl_Execute_StrategyPlanError(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -393,7 +364,6 @@ func TestPreviewOrchImpl_Execute_SkipNFO(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -439,7 +409,6 @@ func TestPreviewOrchImpl_Execute_SkipDownload(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -493,10 +462,6 @@ func TestPreviewOrchImpl_Execute_MultipartWithPerFileNFO(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{
-			nfoFilename: "ABC-123.nfo",
-			nfoPath:     "/output/ABC-123/ABC-123.nfo",
-		},
 		nil,
 	).(*previewOrchImpl)
 
@@ -544,7 +509,6 @@ func TestPreviewOrchImpl_Execute_CancelledDuringPlanComputation(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -642,24 +606,10 @@ func TestGenerateNFOPaths_NFODisabled(t *testing.T) {
 	nfoPath, nfoPaths := generateNFOPaths(
 		&models.Movie{ID: "TEST-001"},
 		nil,
-		nfo.NFONameConfig{},
+		nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"},
 		false,
 		false, // NFO disabled
-		&mockNFOFieldMergerForPreview{nfoFilename: "TEST-001.nfo"},
-		"/output",
-	)
-	assert.Empty(t, nfoPath)
-	assert.Nil(t, nfoPaths)
-}
-
-func TestGenerateNFOPaths_NilNFOIface(t *testing.T) {
-	nfoPath, nfoPaths := generateNFOPaths(
-		&models.Movie{ID: "TEST-001"},
-		nil,
-		nfo.NFONameConfig{},
-		false,
-		true, // NFO enabled but nil iface
-		nil,
+		template.NewEngine(),
 		"/output",
 	)
 	assert.Empty(t, nfoPath)
@@ -672,10 +622,10 @@ func TestGenerateNFOPaths_SingleFileNFO(t *testing.T) {
 		[]models.FileMatchInfo{
 			{Path: "/source/TEST-001.mp4", Name: "TEST-001.mp4", MovieID: "TEST-001"},
 		},
-		nfo.NFONameConfig{},
+		nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"},
 		false, // perFile=false
 		true,  // NFO enabled
-		&mockNFOFieldMergerForPreview{nfoFilename: "TEST-001.nfo"},
+		template.NewEngine(),
 		"/output/TEST-001",
 	)
 	assert.Equal(t, filepath.FromSlash("/output/TEST-001/TEST-001.nfo"), nfoPath)
@@ -689,10 +639,10 @@ func TestGenerateNFOPaths_PerFileNFO(t *testing.T) {
 			{Path: "/source/ABC-123-cd1.mp4", Name: "ABC-123-cd1.mp4", MovieID: "ABC-123", IsMultiPart: true, PartSuffix: "-cd1"},
 			{Path: "/source/ABC-123-cd2.mp4", Name: "ABC-123-cd2.mp4", MovieID: "ABC-123", IsMultiPart: true, PartSuffix: "-cd2"},
 		},
-		nfo.NFONameConfig{},
+		nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo", PerFile: true},
 		true, // perFile=true
 		true, // NFO enabled
-		&mockNFOFieldMergerForPreview{nfoFilename: "ABC-123.nfo"},
+		template.NewEngine(),
 		"/output/ABC-123",
 	)
 	assert.NotEmpty(t, nfoPath)
@@ -706,10 +656,10 @@ func TestGenerateNFOPaths_PerFileNFOWithEmptyPaths(t *testing.T) {
 			{Path: "", Name: "ABC-123-cd1.mp4", MovieID: "ABC-123", IsMultiPart: true, PartSuffix: "-cd1"},
 			{Path: "/source/ABC-123-cd2.mp4", Name: "ABC-123-cd2.mp4", MovieID: "ABC-123", IsMultiPart: true, PartSuffix: "-cd2"},
 		},
-		nfo.NFONameConfig{},
+		nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo", PerFile: true},
 		true, // perFile=true
 		true, // NFO enabled
-		&mockNFOFieldMergerForPreview{nfoFilename: "ABC-123.nfo"},
+		template.NewEngine(),
 		"/output/ABC-123",
 	)
 	// Only the second file has a non-empty path
@@ -1069,7 +1019,6 @@ func TestPreviewOrchImpl_Execute_NilContextDoesNotPanic(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 
@@ -1097,7 +1046,6 @@ func TestPreviewOrchImpl_Execute_FastPathReturnsResolvedOpMode(t *testing.T) {
 		},
 		nfo.NFONameConfig{},
 		template.NewEngine(),
-		&mockNFOFieldMergerForPreview{},
 		nil,
 	).(*previewOrchImpl)
 

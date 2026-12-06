@@ -870,6 +870,6 @@ func TestExtractStreamDetails_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result := gen.extractStreamDetails(ctx, "/nonexistent/video.mp4")
-	assert.Nil(t, result, "extractStreamDetails should return nil on cancelled context")
+	_, result := gen.analyzeVideo(ctx, "/nonexistent/video.mp4")
+	assert.Nil(t, result, "analyzeVideo should return nil on cancelled context")
 }

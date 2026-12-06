@@ -144,7 +144,7 @@ func TestRevertLogW25_CompleteNilResultPersistFailureSurfaces(t *testing.T) {
 	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CNF-1")
 	sentinel := errors.New("w25 column store wedged")
 	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil, nil)
+		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
 	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
 	require.NoError(t, readErr)
 	err := broken.Complete(ctx, opID, nil)
@@ -165,7 +165,7 @@ func TestRevertLogW25_CompletePostApplyPersistFailureSurfaces(t *testing.T) {
 	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CPA-1")
 	sentinel := errors.New("w25 column store wedged")
 	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil, nil)
+		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
 	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
 	require.NoError(t, readErr)
 	err := broken.Complete(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "W25CPA-1"}})
@@ -185,7 +185,7 @@ func TestRevertLogW25_CompleteFailedNilResultPersistFailureSurfaces(t *testing.T
 	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CFN-1")
 	sentinel := errors.New("w25 column store wedged")
 	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil, nil)
+		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
 	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
 	require.NoError(t, readErr)
 	err := broken.CompleteFailed(ctx, opID, nil)
@@ -206,7 +206,7 @@ func TestRevertLogW25_CompleteFailedJournalMergeFailureSurfaces(t *testing.T) {
 	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CFJ-1")
 	sentinel := errors.New("w25 journal store wedged")
 	broken := NewDBRevertLog(&w25FailJournalRepo{w25FailNonJournalRepo{repo: repo, err: sentinel}},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil, nil)
+		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
 	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
 	require.NoError(t, readErr)
 	err := broken.CompleteFailed(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "W25CFJ-1"}})
@@ -221,5 +221,5 @@ func TestRevertLogW25_CompleteFailedJournalMergeFailureSurfaces(t *testing.T) {
 // can Begin a row before swapping in a failing wrapper.
 func newP3RecorderLog(t *testing.T, repo *database.BatchFileOperationRepository) RevertLog {
 	t.Helper()
-	return NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil, nil)
+	return NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
 }

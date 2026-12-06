@@ -43,8 +43,8 @@ func TestCanceledResidentApplyReconcilesRecovery(t *testing.T) {
 					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 					repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-					log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil, nil), repo: repo, mode: finalFailure}
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
+					log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil), repo: repo, mode: finalFailure}
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					output := ""
@@ -369,9 +369,9 @@ func TestResidentPublicationTerminalWrites(t *testing.T) {
 			primary := filepath.Join(targetDir, env.movie.ID+".mp4")
 			require.NoError(t, os.Link(env.source, primary))
 			repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-			log := &terminalPublicationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil, nil), repo: repo, checkpoint: checkpoint}
+			log := &terminalPublicationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), repo: repo, checkpoint: checkpoint}
 			org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-			orch := newApplyOrchestrator(env.fs, org, nil, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
+			orch := newApplyOrchestrator(env.fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 			result, err := orch.Execute(t.Context(), ApplyCmd{Movie: &env.movie, Match: env.match, DestPath: env.dest, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: postPublishFence{movie: &env.movie}})
 			require.ErrorIs(t, err, errReconcileTransaction)
 			ledger := p3Ledger(t, env.repo, result.OperationID)
@@ -457,9 +457,9 @@ func TestInPlaceResidentPublicationHoldAfterFailedReconciliation(t *testing.T) {
 	alias := filepath.Join(filepath.Dir(env.source), env.movie.ID+".mp4")
 	require.NoError(t, os.Link(env.source, alias))
 	repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-	log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil, nil), repo: repo, mode: "transaction"}
+	log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), repo: repo, mode: "transaction"}
 	org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeInPlace}, template.NewEngine(), mt)
-	orch := newApplyOrchestrator(env.fs, org, nil, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
+	orch := newApplyOrchestrator(env.fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	fence := postPublishFence{movie: &env.movie, err: context.Canceled, after: func() {
@@ -498,7 +498,7 @@ func TestPublicationPendingAtomicFailureRetainsHoldUntilRetry(t *testing.T) {
 	row := &models.BatchFileOperation{BatchJobID: env.jobID, MovieID: env.movie.ID, OriginalPath: env.source, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PrimaryResident: true, PublicationPending: true, Delete: []string{output}})}
 	require.NoError(t, env.repo.Create(t.Context(), row))
 	id := strconv.FormatUint(uint64(row.ID), 10)
-	log := NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil, nil)
+	log := NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil)
 	result := &ApplyResult{OrganizeResult: &organizer.OrganizeResult{PrimaryResident: true, OriginalPath: env.source}, PublicationRecovery: &models.PublicationRecovery{Managed: []string{output}}}
 	before, err := env.repo.FindByID(t.Context(), row.ID)
 	require.NoError(t, err)

@@ -75,7 +75,7 @@ func TestIndependentCopyIntentBoundary(t *testing.T) {
 							mt, err := matcher.NewMatcher(&matcher.Config{})
 							require.NoError(t, err)
 							org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, mt)
-							orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "boundary", fs, nil, nil, nil), nil, nil)
+							orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "boundary", fs, nil, nil), nil, nil)
 							cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: move}, OperationMode: mode}
 							if f := reflect.ValueOf(&cmd).Elem().FieldByName("PublicationFence"); f.IsValid() {
 								f.Set(reflect.ValueOf(independentCopyFence{&movie}))

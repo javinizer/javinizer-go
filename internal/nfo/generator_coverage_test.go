@@ -253,8 +253,9 @@ func TestResolveAndGenerate_BrokenTemplateSkips(t *testing.T) {
 	assert.Empty(t, nfoPath)
 }
 
-func TestDefaultMediaAnalyzer_Analyze_NonExistent(t *testing.T) {
-	analyzer := defaultMediaAnalyzer{}
-	_, err := analyzer.Analyze(context.Background(), "/nonexistent/video.mp4")
-	assert.Error(t, err)
+func TestAnalyzeVideo_NonExistent(t *testing.T) {
+	gen := NewGenerator(nil, &Config{IncludeStreamDetails: true})
+	info, fi := gen.analyzeVideo(context.Background(), "/nonexistent/video.mp4")
+	assert.Nil(t, info)
+	assert.Nil(t, fi)
 }

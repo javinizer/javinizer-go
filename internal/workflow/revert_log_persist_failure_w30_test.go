@@ -53,8 +53,7 @@ func w30RevertLog(t *testing.T, repo database.BatchFileOperationRepositoryInterf
 	return NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-w30-persist-fail", fs, template.NewEngine(),
-		nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-w30-persist-fail", fs, template.NewEngine(), nil)
 }
 
 func w30Begin(t *testing.T, rl RevertLog) string {
@@ -77,7 +76,7 @@ func TestDBRevertLogW30_CaptureSnapshotPersistFailureWarns(t *testing.T) {
 	fs := afero.NewMemMapFs()
 
 	// Begin + snapshot against the healthy repo first.
-	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-snapshot", fs, template.NewEngine(), nil, nil)
+	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-snapshot", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
 	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}
@@ -101,7 +100,7 @@ func TestDBRevertLogW30_CompleteFailedNilResultPersistFailureSurfaces(t *testing
 	repo := database.NewBatchFileOperationRepository(db)
 	fs := afero.NewMemMapFs()
 
-	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-nil", fs, template.NewEngine(), nil, nil)
+	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-nil", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
 	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}
@@ -122,7 +121,7 @@ func TestDBRevertLogW30_CompleteFailedPostMutationPersistFailureSurfaces(t *test
 	repo := database.NewBatchFileOperationRepository(db)
 	fs := afero.NewMemMapFs()
 
-	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-post", fs, template.NewEngine(), nil, nil)
+	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-post", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
 	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}

@@ -41,7 +41,6 @@ type previewOrchImpl struct {
 	nfoNameCfg     nfo.NFONameConfig
 	templateEngine template.EngineInterface
 	pathResolver   *downloader.MediaPathResolver
-	nfoIface       nfo.NFOFieldMerger
 	logger         logging.Logger
 }
 
@@ -53,7 +52,6 @@ func newPreviewOrchestrator(
 	previewCfg PreviewConfig,
 	nfoNameCfg nfo.NFONameConfig,
 	templateEngine template.EngineInterface,
-	nfoIface nfo.NFOFieldMerger,
 	logger logging.Logger,
 ) previewOrchestrator {
 	if templateEngine == nil {
@@ -66,7 +64,6 @@ func newPreviewOrchestrator(
 		nfoNameCfg:     nfoNameCfg,
 		templateEngine: templateEngine,
 		pathResolver:   pathResolverFromConfig(previewCfg.PathCfg, templateEngine),
-		nfoIface:       nfoIface,
 		logger:         logger,
 	}
 }
@@ -254,7 +251,7 @@ func (o *previewOrchImpl) resolveMediaPaths(
 	var nfoPath string
 	var nfoPaths []string
 	if !skipNFO {
-		nfoPath, nfoPaths = generateNFOPaths(movie, fileResults, o.nfoNameCfg, o.previewCfg.NFOPerFile, o.previewCfg.NFOEnabled, o.nfoIface, folderPath)
+		nfoPath, nfoPaths = generateNFOPaths(movie, fileResults, o.nfoNameCfg, o.previewCfg.NFOPerFile, o.previewCfg.NFOEnabled, o.templateEngine, folderPath)
 	}
 
 	var posterPath, fanartPath string

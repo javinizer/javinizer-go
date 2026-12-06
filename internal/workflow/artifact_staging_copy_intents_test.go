@@ -196,9 +196,9 @@ func setupCopyIntentE2E(t *testing.T, slug string) *copyIntentE2EEnv {
 	engine := template.NewEngine()
 	org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, engine, nil)
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
-	orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
 	return &copyIntentE2EEnv{
 		db: db, fs: fs, repo: repo, orch: orch, org: org, movie: movie,
 		source: source, subtitle: subtitle, multipart: multipart, unrelated: unrelated,
@@ -317,7 +317,7 @@ func TestPublishExcludesByteIdenticalArtifactsFromDeleteLedger(t *testing.T) {
 			dest := filepath.Join(root, "library")
 			real := organizer.NewOrganizer(base, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 			repo := database.NewBatchFileOperationRepository(db)
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil)
 			orch := &applyOrchImpl{fs: base, organizer: real, revertLog: log}
 			cmd := copyIntentCommand(&movie, match, dest)
 			cmd.OverwriteExistingMedia = tc.overwrite

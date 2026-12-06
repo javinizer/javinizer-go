@@ -47,7 +47,7 @@ func TestRevertCorrectness_OrganizePath_SingleRecord(t *testing.T) {
 	rl := workflow.NewDBRevertLog(repo, workflow.NewRevertLogConfig(
 		cfg.Output.Operation.AllowRevert,
 		nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	), "organize-job-1", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	), "organize-job-1", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 	match := revertTestMatch("TEST-001")
@@ -103,7 +103,7 @@ func TestRevertCorrectness_UpdatePath_SingleRecord(t *testing.T) {
 	rl := workflow.NewDBRevertLog(repo, workflow.NewRevertLogConfig(
 		cfg.Output.Operation.AllowRevert,
 		nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	), "update-job-1", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	), "update-job-1", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-002", Title: "Test Movie 2"}
 	match := revertTestMatch("TEST-002")
@@ -156,7 +156,7 @@ func TestRevertCorrectness_RevertDisabled_RecordsStillWritten(t *testing.T) {
 	rl := workflow.NewRevertLogFromConfig(repo, workflow.NewRevertLogConfig(
 		cfg.Output.Operation.AllowRevert,
 		nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	), "disabled-job-1", afero.NewOsFs(), nil, nil, nil)
+	), "disabled-job-1", afero.NewOsFs(), nil, nil)
 
 	movie := &models.Movie{ID: "TEST-003", Title: "Test Movie 3"}
 	match := revertTestMatch("TEST-003")
@@ -201,7 +201,7 @@ func TestRevertCorrectness_OrganizePath_PostApplyStatePersisted(t *testing.T) {
 	rl := workflow.NewDBRevertLog(repo, workflow.NewRevertLogConfig(
 		cfg.Output.Operation.AllowRevert,
 		nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	), "organize-job-2", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	), "organize-job-2", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-004", Title: "Test Movie 4"}
 	match := revertTestMatch("TEST-004")
@@ -259,7 +259,7 @@ func TestRevertCorrectness_UpdatePath_NFOSnapshotPopulated(t *testing.T) {
 	rl := workflow.NewDBRevertLog(repo, workflow.NewRevertLogConfig(
 		cfg.Output.Operation.AllowRevert,
 		nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	), "update-job-2", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	), "update-job-2", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-005", Title: "Test Movie 5"}
 	match := revertTestMatch("TEST-005")
@@ -317,7 +317,7 @@ func TestRevertCorrectness_MultipleFiles_NoDoubleWrite(t *testing.T) {
 		rl := workflow.NewDBRevertLog(repo, workflow.NewRevertLogConfig(
 			cfg.Output.Operation.AllowRevert,
 			nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-		), "multi-job-1", afero.NewOsFs(), template.NewEngine(), nil, nil)
+		), "multi-job-1", afero.NewOsFs(), template.NewEngine(), nil)
 		match := revertTestMatch(movieID)
 		cmd := workflow.ApplyCmd{
 			Movie:    &models.Movie{ID: movieID, Title: fmt.Sprintf("Movie %s", movieID)},

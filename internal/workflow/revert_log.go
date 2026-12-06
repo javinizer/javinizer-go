@@ -265,14 +265,14 @@ type dbRevertLog struct {
 	jobID          string
 	fs             afero.Fs
 	templateEngine template.EngineInterface
-	nfoFieldMerger nfo.NFOFieldMerger
+	resolveNFOPath func(baseDir string, movie *models.Movie, cfg nfo.NFONameConfig, videoFilePath string, engine template.EngineInterface) (string, []string)
 	logger         logging.Logger
 }
 
 // NewDBRevertLog returns a RevertLog that persists batch file operation records through repo.
-func NewDBRevertLog(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, nfoFieldMerger nfo.NFOFieldMerger, logger logging.Logger) RevertLog {
+func NewDBRevertLog(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, logger logging.Logger) RevertLog {
 	logger = resolveLogger(logger)
-	return &dbRevertLog{repo: repo, cfg: cfg, jobID: jobID, fs: fs, templateEngine: templateEngine, nfoFieldMerger: nfoFieldMerger, logger: logger}
+	return &dbRevertLog{repo: repo, cfg: cfg, jobID: jobID, fs: fs, templateEngine: templateEngine, resolveNFOPath: nfo.ResolveNFOPath, logger: logger}
 }
 
 func readNFOSnapshot(logger logging.Logger, fs afero.Fs, candidatePaths ...string) nfoSnapshotResult {
@@ -922,13 +922,7 @@ func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd
 		}
 	}
 
-	// resolve NFO paths through the NFOFieldMerger seam instead of
-	// reaching into the nfo package directly.
-	var nfoPath string
-	var legacyPaths []string
-	if l.nfoFieldMerger != nil {
-		nfoPath, legacyPaths = l.nfoFieldMerger.ResolveNFOPath(sourceDir, cmd.Movie, nameCfg, cmd.Match.Path)
-	}
+	nfoPath, legacyPaths := l.resolveNFOPath(sourceDir, cmd.Movie, nameCfg, cmd.Match.Path, l.templateEngine)
 
 	snapshotCandidates := []string{nfoPath}
 	snapshotCandidates = append(snapshotCandidates, legacyPaths...)
@@ -1507,11 +1501,11 @@ func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepos
 //
 // Returns noOpRevertLog only when there is no repository or no config to write
 // to (defensive — callers in production always pass non-nil repo and cfg).
-func NewRevertLogFromConfig(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, nfoFieldMerger nfo.NFOFieldMerger, logger logging.Logger) RevertLog {
+func NewRevertLogFromConfig(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, logger logging.Logger) RevertLog {
 	if cfg == nil || repo == nil {
 		return noOpRevertLog{}
 	}
-	return NewDBRevertLog(repo, cfg, jobID, fs, templateEngine, nfoFieldMerger, logger)
+	return NewDBRevertLog(repo, cfg, jobID, fs, templateEngine, logger)
 }
 
 func buildResultGeneratedFilesJSON(logger logging.Logger, nfoPath string, subtitles []models.SubtitleMove, downloads []string, result *organizer.OrganizeResult) string {

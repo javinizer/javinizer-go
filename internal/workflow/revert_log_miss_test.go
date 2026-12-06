@@ -45,7 +45,7 @@ func TestMiss_noOpRevertLog_Complete(t *testing.T) {
 
 // NewRevertLogFromConfig: nil config returns noOp
 func TestMiss_NewRevertLogFromConfig_NilConfig(t *testing.T) {
-	log := NewRevertLogFromConfig(nil, nil, "job1", nil, nil, nil, nil)
+	log := NewRevertLogFromConfig(nil, nil, "job1", nil, nil, nil)
 	_, ok := log.(noOpRevertLog)
 	assert.True(t, ok)
 }
@@ -55,7 +55,7 @@ func TestMiss_NewRevertLogFromConfig_NilConfig(t *testing.T) {
 func TestMiss_NewRevertLogFromConfig_RevertDisabled(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	cfg := &RevertLogConfig{AllowRevert: false}
-	log := NewRevertLogFromConfig(mockRepo, cfg, "job1", nil, nil, nil, nil)
+	log := NewRevertLogFromConfig(mockRepo, cfg, "job1", nil, nil, nil)
 	_, ok := log.(*dbRevertLog)
 	assert.True(t, ok)
 }
@@ -64,7 +64,7 @@ func TestMiss_NewRevertLogFromConfig_RevertDisabled(t *testing.T) {
 func TestMiss_NewRevertLogFromConfig_RevertEnabled(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	cfg := &RevertLogConfig{AllowRevert: true}
-	log := NewRevertLogFromConfig(mockRepo, cfg, "job1", nil, nil, nil, nil)
+	log := NewRevertLogFromConfig(mockRepo, cfg, "job1", nil, nil, nil)
 	_, ok := log.(*dbRevertLog)
 	assert.True(t, ok)
 }
@@ -72,7 +72,7 @@ func TestMiss_NewRevertLogFromConfig_RevertEnabled(t *testing.T) {
 // dbRevertLog.Begin: nil Movie returns empty opID
 func TestMiss_dbRevertLog_Begin_NilMovie(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: nil})
 	assert.Empty(t, opID)
@@ -82,7 +82,7 @@ func TestMiss_dbRevertLog_Begin_NilMovie(t *testing.T) {
 // dbRevertLog.Begin: Create error
 func TestMiss_dbRevertLog_Begin_CreateError(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("Create", mock.Anything, mock.AnythingOfType("*models.BatchFileOperation")).Return(fmt.Errorf("db error"))
 
@@ -100,7 +100,7 @@ func TestMiss_dbRevertLog_Begin_CreateError(t *testing.T) {
 // dbRevertLog.Begin: success with move operation
 func TestMiss_dbRevertLog_Begin_SuccessMove(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("Create", mock.Anything, mock.AnythingOfType("*models.BatchFileOperation")).Return(nil).Run(func(args mock.Arguments) {
 		op := args.Get(1).(*models.BatchFileOperation)
@@ -120,7 +120,7 @@ func TestMiss_dbRevertLog_Begin_SuccessMove(t *testing.T) {
 // dbRevertLog.Begin: update mode
 func TestMiss_dbRevertLog_Begin_UpdateMode(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("Create", mock.Anything, mock.AnythingOfType("*models.BatchFileOperation")).Return(nil).Run(func(args mock.Arguments) {
 		op := args.Get(1).(*models.BatchFileOperation)
@@ -140,7 +140,7 @@ func TestMiss_dbRevertLog_Begin_UpdateMode(t *testing.T) {
 // dbRevertLog.CaptureSnapshot: empty opID
 func TestMiss_dbRevertLog_CaptureSnapshot_EmptyOpID(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	// Should not call repo — empty opID
 	log.CaptureSnapshot(context.Background(), "", ApplyCmd{})
@@ -149,7 +149,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_EmptyOpID(t *testing.T) {
 // dbRevertLog.CaptureSnapshot: nil Movie
 func TestMiss_dbRevertLog_CaptureSnapshot_NilMovie(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	// Should not call repo — nil Movie
 	log.CaptureSnapshot(context.Background(), "1", ApplyCmd{Movie: nil})
@@ -158,7 +158,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_NilMovie(t *testing.T) {
 // dbRevertLog.CaptureSnapshot: invalid opID
 func TestMiss_dbRevertLog_CaptureSnapshot_InvalidOpID(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	// Should not call repo — invalid opID
 	log.CaptureSnapshot(context.Background(), "not-a-number", ApplyCmd{Movie: &models.Movie{ID: "TEST"}})
@@ -167,7 +167,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_InvalidOpID(t *testing.T) {
 // dbRevertLog.CaptureSnapshot: FindByID returns error
 func TestMiss_dbRevertLog_CaptureSnapshot_FindError(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, fmt.Errorf("db error"))
 
@@ -180,7 +180,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_FindError(t *testing.T) {
 // dbRevertLog.CaptureSnapshot: FindByID returns nil
 func TestMiss_dbRevertLog_CaptureSnapshot_FindNil(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, nil)
 
@@ -193,7 +193,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_FindNil(t *testing.T) {
 // dbRevertLog.Complete: empty opID returns nil
 func TestMiss_dbRevertLog_Complete_EmptyOpID(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	err := log.Complete(context.Background(), "", nil)
 	assert.NoError(t, err)
@@ -202,7 +202,7 @@ func TestMiss_dbRevertLog_Complete_EmptyOpID(t *testing.T) {
 // dbRevertLog.Complete: invalid opID returns nil
 func TestMiss_dbRevertLog_Complete_InvalidOpID(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	err := log.Complete(context.Background(), "not-a-number", nil)
 	assert.NoError(t, err)
@@ -211,7 +211,7 @@ func TestMiss_dbRevertLog_Complete_InvalidOpID(t *testing.T) {
 // dbRevertLog.Complete: zero opID returns nil
 func TestMiss_dbRevertLog_Complete_ZeroOpID(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	err := log.Complete(context.Background(), "0", nil)
 	assert.NoError(t, err)
@@ -220,7 +220,7 @@ func TestMiss_dbRevertLog_Complete_ZeroOpID(t *testing.T) {
 // dbRevertLog.Complete: FindByID returns error
 func TestMiss_dbRevertLog_Complete_FindError(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, fmt.Errorf("db error"))
 
@@ -232,7 +232,7 @@ func TestMiss_dbRevertLog_Complete_FindError(t *testing.T) {
 // dbRevertLog.Complete: FindByID returns nil
 func TestMiss_dbRevertLog_Complete_FindNil(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, nil)
 
@@ -254,7 +254,7 @@ func expectMissCompletionJournal(repo *mocks.MockBatchFileOperationRepositoryInt
 // dbRevertLog.Complete: nil result → mark as failed
 func TestMiss_dbRevertLog_Complete_NilResult(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           1,
@@ -271,7 +271,7 @@ func TestMiss_dbRevertLog_Complete_NilResult(t *testing.T) {
 // dbRevertLog.Complete: nil result, Update returns error
 func TestMiss_dbRevertLog_Complete_NilResultUpdateError(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           1,
@@ -290,7 +290,7 @@ func TestMiss_dbRevertLog_Complete_NilResultUpdateError(t *testing.T) {
 // dbRevertLog.Complete: success result
 func TestMiss_dbRevertLog_Complete_SuccessResult(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           1,
@@ -317,7 +317,7 @@ func TestMiss_dbRevertLog_Complete_SuccessResult(t *testing.T) {
 // dbRevertLog.Complete: success result, Update returns error
 func TestMiss_dbRevertLog_Complete_SuccessResultUpdateError(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil, nil)
+	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           1,
@@ -461,7 +461,7 @@ func TestMiss_dbRevertLog_CaptureSnapshot_NFOFound(t *testing.T) {
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	cfg := &RevertLogConfig{AllowRevert: true, NFOCfg: &nfo.Config{FilenameTemplate: "<ID>"}}
 	engine := template.NewEngine()
-	log := NewDBRevertLog(mockRepo, cfg, "job1", fs, engine, nil, nil)
+	log := NewDBRevertLog(mockRepo, cfg, "job1", fs, engine, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           1,

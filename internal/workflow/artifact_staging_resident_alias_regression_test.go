@@ -56,7 +56,7 @@ func TestResidentPrimaryCaseAliasRepeatAndUndo(t *testing.T) {
 					movie := models.Movie{ID: "ABC-123", ContentID: "resident-case-alias"}
 					engine := template.NewEngine()
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, engine, nil)
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-alias", fs, nil, nil, nil), nil, nil)
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-alias", fs, nil, nil), nil, nil)
 					cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: move}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: postPublishFence{movie: &movie}}
 					for attempt := 0; attempt < 2; attempt++ {
 						result, err := orch.Execute(context.Background(), cmd)
@@ -172,7 +172,7 @@ func TestResidentPrimaryAliasLateTargetSubstitution(t *testing.T) {
 					}
 					substituted, _ = os.Lstat(target)
 				}}
-				orch := newApplyOrchestrator(fs, late, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-late", fs, nil, nil, nil), nil, nil)
+				orch := newApplyOrchestrator(fs, late, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-late", fs, nil, nil), nil, nil)
 				cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: move}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: postPublishFence{movie: &movie}}
 				result, err := orch.Execute(context.Background(), cmd)
 				require.Error(t, err, "a frozen resident may not turn into an unjournaled install")

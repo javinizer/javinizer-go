@@ -6,7 +6,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
-	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +22,7 @@ func TestMergeWithExistingNFO_ForceOverwrite_SkipsMerge(t *testing.T) {
 	match := models.FileMatchInfo{Path: "/source/ABC-123.mp4", MovieID: "ABC-123"}
 
 	// NFOInterface carries its own infrastructure deps.
-	nfoIface := nfo.NewNFOImplementor(fs, nfoConfig, template.NewEngine())
+	nfoIface := nfo.NewGenerator(fs, nfoConfig)
 	result := nfoIface.MergeWithExistingNFO(movie, nfo.MergeWithExistingOptions{
 		Match:          match,
 		ForceOverwrite: true,
@@ -46,7 +45,7 @@ func TestMergeWithExistingNFO_NoExistingNFO(t *testing.T) {
 	movie := &models.Movie{ID: "ABC-123", Title: "Scraped Title"}
 	match := models.FileMatchInfo{Path: "/source/ABC-123.mp4", MovieID: "ABC-123"}
 
-	nfoIface := nfo.NewNFOImplementor(fs, nfoConfig, template.NewEngine())
+	nfoIface := nfo.NewGenerator(fs, nfoConfig)
 	result := nfoIface.MergeWithExistingNFO(movie, nfo.MergeWithExistingOptions{
 		Match: match,
 	})
@@ -75,7 +74,7 @@ func TestMergeWithExistingNFO_PreserveNFO_PreservesExistingFields(t *testing.T) 
 	movie := &models.Movie{ID: "ABC-123", Title: "Scraped Title"}
 	match := models.FileMatchInfo{Path: "/source/ABC-123.mp4", MovieID: "ABC-123"}
 
-	nfoIface := nfo.NewNFOImplementor(fs, nfoConfig, template.NewEngine())
+	nfoIface := nfo.NewGenerator(fs, nfoConfig)
 	result := nfoIface.MergeWithExistingNFO(movie, nfo.MergeWithExistingOptions{
 		Match:       match,
 		PreserveNFO: true,
@@ -106,7 +105,7 @@ func TestMergeWithExistingNFO_PreferScraper_UsesScrapedValues(t *testing.T) {
 	movie := &models.Movie{ID: "ABC-123", Title: "Scraped Title"}
 	match := models.FileMatchInfo{Path: "/source/ABC-123.mp4", MovieID: "ABC-123"}
 
-	nfoIface := nfo.NewNFOImplementor(fs, nfoConfig, template.NewEngine())
+	nfoIface := nfo.NewGenerator(fs, nfoConfig)
 	result := nfoIface.MergeWithExistingNFO(movie, nfo.MergeWithExistingOptions{
 		Match:          match,
 		ScalarStrategy: nfo.PreferScraper,
@@ -129,7 +128,7 @@ func TestMergeWithExistingNFO_MalformedNFO_ReturnsUnmerged(t *testing.T) {
 	movie := &models.Movie{ID: "ABC-123", Title: "Scraped Title"}
 	match := models.FileMatchInfo{Path: "/source/ABC-123.mp4", MovieID: "ABC-123"}
 
-	nfoIface := nfo.NewNFOImplementor(fs, nfoConfig, template.NewEngine())
+	nfoIface := nfo.NewGenerator(fs, nfoConfig)
 	result := nfoIface.MergeWithExistingNFO(movie, nfo.MergeWithExistingOptions{
 		Match: match,
 	})

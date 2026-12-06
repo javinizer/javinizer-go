@@ -31,7 +31,7 @@ func dryRunLedgerOrchestrator(rl RevertLog) *applyOrchImpl {
 	return &applyOrchImpl{
 		fs:         afero.NewMemMapFs(),
 		downloader: &stubDownloader{},
-		nfo:        &applyStubNFO{},
+		nfoGen:     &stubNFOGen{},
 		revertLog:  rl,
 	}
 }

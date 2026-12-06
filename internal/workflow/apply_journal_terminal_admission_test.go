@@ -182,7 +182,7 @@ func TestApplyJournalAdmissionPausedWritersObserveTerminalInsideTransaction(t *t
 		t.Run(applyAdmissionWriters(t.Context(), &durableAdmissionFixture{})[i].name, func(t *testing.T) {
 			f := newApplyAdmissionFixture(t)
 			barrier := &durableAdmissionBarrierRepo{BatchFileOperationRepositoryInterface: f.publisherRepo, beforeTx: make(chan struct{}), resume: make(chan struct{})}
-			old := NewDBRevertLog(barrier, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil, nil).(*dbRevertLog)
+			old := NewDBRevertLog(barrier, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil).(*dbRevertLog)
 			writer := applyAdmissionWriters(t.Context(), f)[i]
 			done := make(chan error, 1)
 			var release sync.Once
@@ -385,7 +385,7 @@ func TestApplyJournalTerminalExactRetryAfterAtomicSQLFailure(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			f := newApplyAdmissionFixture(t)
 			releaseFailure := failCompletionSQL(t, f.repo)
-			log := NewDBRevertLog(f.publisherRepo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil, nil)
+			log := NewDBRevertLog(f.publisherRepo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil)
 			result := applyAdmissionLateResult(f, false, true)
 			complete := log.Complete
 			wantStatus := models.RevertStatusApplied
@@ -486,7 +486,7 @@ func TestApplyJournalTerminalFailedTransactionAllowsOriginalRecoveryRetry(t *tes
 	before := applyAdmissionRead(t, f)
 	injected := errors.New("injected terminal journal transaction failure")
 	repo := &applyAdmissionJournalFailureRepo{BatchFileOperationRepositoryInterface: f.publisherRepo, fail: injected}
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil)
 	recovery := f.completion(false, false)
 	recovery.DownloadPaths = []string{f.artifact}
 	recovery.PublicationRecovery = &models.PublicationRecovery{Managed: []string{f.artifact}, Deletes: []models.DeleteEntry{owned}, Unresolved: true}

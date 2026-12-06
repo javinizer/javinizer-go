@@ -73,22 +73,22 @@ func TestW1CRevertLogMutatorsNilRows(t *testing.T) {
 	recordRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	recordRepo.On("FindOperationsByDestination", mock.Anything, mock.Anything).Return([]models.BatchFileOperation(nil), nil)
 	recordRepo.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(notFoundTx)
-	recordLog := NewDBRevertLog(recordRepo, nil, "job", nil, nil, nil, nil)
+	recordLog := NewDBRevertLog(recordRepo, nil, "job", nil, nil, nil)
 	require.Error(t, recordLog.RecordReplacement(ctx, "1", "/dest/file.jpg", "/dest/file.jpg.bak"))
 
 	releaseRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	releaseRepo.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(notFoundTx)
-	releaseLog := NewDBRevertLog(releaseRepo, nil, "job", nil, nil, nil, nil)
+	releaseLog := NewDBRevertLog(releaseRepo, nil, "job", nil, nil, nil)
 	require.Error(t, releaseLog.ReleaseReplacement(ctx, "1", "/dest/file.jpg", "/dest/file.jpg.bak"))
 
 	confirmRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	confirmRepo.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(notFoundTx)
-	confirmLog := NewDBRevertLog(confirmRepo, nil, "job", nil, nil, nil, nil)
+	confirmLog := NewDBRevertLog(confirmRepo, nil, "job", nil, nil, nil)
 	require.Error(t, confirmLog.ConfirmReplacement(ctx, "1", "/dest/file.jpg", "/dest/file.jpg.bak"))
 
 	seedRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	seedRepo.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(notFoundTx)
-	seedLog := NewDBRevertLog(seedRepo, nil, "job", nil, nil, nil, nil).(*dbRevertLog)
+	seedLog := NewDBRevertLog(seedRepo, nil, "job", nil, nil, nil).(*dbRevertLog)
 	require.Error(t, seedLog.seedRoot(ctx, "1", "/dest/root"))
 }
 
@@ -111,7 +111,7 @@ func TestW1CReleaseReplacementKeepsUnmatchedEntries(t *testing.T) {
 		require.Len(t, next.Replacements, 1, "unmatched entries are kept")
 		return err
 	})
-	log := NewDBRevertLog(repo, nil, "job", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job", nil, nil, nil)
 
 	// The requested pair is absent, so the existing entry takes the append
 	// arm and the idempotent no-change return follows.
@@ -139,6 +139,6 @@ func TestW1CNextDestSequenceSkipsMalformedRows(t *testing.T) {
 		return err
 	})
 
-	log := NewDBRevertLog(repo, nil, "job", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job", nil, nil, nil)
 	require.NoError(t, log.RecordReplacement(ctx, "1", destination, "/dest/new.bak"))
 }

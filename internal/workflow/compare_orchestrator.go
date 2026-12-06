@@ -21,20 +21,17 @@ type compareOrchestrator interface {
 	Execute(ctx context.Context, cmd CompareCmd) (*CompareResult, error)
 }
 
-// compareOrchImpl owns the compare pipeline: parse NFO, scrape fresh, merge.
 type compareOrchImpl struct {
 	fs      afero.Fs
-	merger  nfo.NFOFieldMerger
 	scraper scrape.ScraperInterface
 	logger  logging.Logger
 }
 
 var _ compareOrchestrator = (*compareOrchImpl)(nil)
 
-func newCompareOrchestrator(fs afero.Fs, merger nfo.NFOFieldMerger, scraper scrape.ScraperInterface, logger logging.Logger) compareOrchestrator {
+func newCompareOrchestrator(fs afero.Fs, scraper scrape.ScraperInterface, logger logging.Logger) compareOrchestrator {
 	return &compareOrchImpl{
 		fs:      fs,
-		merger:  merger,
 		scraper: scraper,
 		logger:  logger,
 	}

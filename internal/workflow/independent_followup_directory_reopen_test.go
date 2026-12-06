@@ -54,7 +54,7 @@ func TestIndependentFailedDirectoryRollbackReopenMissingSource(t *testing.T) {
 	mt, err := matcher.NewMatcher(&matcher.Config{})
 	require.NoError(t, err)
 	org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, engine, mt)
-	orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "failed-directory", fs, nil, nil, nil), nil, nil)
+	orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "failed-directory", fs, nil, nil), nil, nil)
 	cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: root, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, PublicationFence: postPublishFence{movie: &movie}}
 	result, err := orch.Execute(t.Context(), cmd)
 	require.Error(t, err)
