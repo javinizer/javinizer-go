@@ -54,3 +54,26 @@ func TestInitConfig_UnsupportedUmaskDoesNotWriteToStderr(t *testing.T) {
 	require.NoError(t, logErr)
 	assert.Contains(t, string(logBytes), "Umask not supported on this platform")
 }
+
+func TestExitOnStartupError_CallsWriteCrashLogAndOsExit(t *testing.T) {
+	origExit := osExit
+	exitCode := 0
+	osExit = func(code int) { exitCode = code }
+	t.Cleanup(func() { osExit = origExit })
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	origStderr := os.Stderr
+	os.Stderr = w
+
+	exitOnStartupError("load config", assert.AnError)
+
+	_ = w.Close()
+	os.Stderr = origStderr
+	stderrBytes, readErr := io.ReadAll(r)
+	_ = r.Close()
+	require.NoError(t, readErr)
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, string(stderrBytes), "Failed to load config:")
+}

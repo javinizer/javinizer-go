@@ -746,3 +746,41 @@ func TestBuildLogrusLogger_ResilientMultiWriterShortWriteAndAllFail(t *testing.T
 		t.Fatalf("expected (0, %v) when all writers fail, got (%d, %v)", errFirst, n, err)
 	}
 }
+
+func TestOutputWriter_FollowsLoggerReload(t *testing.T) {
+	tmpDir := t.TempDir()
+	log1 := filepath.Join(tmpDir, "first.log")
+	log2 := filepath.Join(tmpDir, "second.log")
+
+	if err := InitLogger(&Config{Level: "info", Format: "text", Output: log1}); err != nil {
+		t.Fatalf("InitLogger log1: %v", err)
+	}
+	defer CloseLogger()
+
+	w := OutputWriter()
+	if _, err := w.Write([]byte("line-one\n")); err != nil {
+		t.Fatalf("OutputWriter write 1: %v", err)
+	}
+
+	if err := InitLogger(&Config{Level: "info", Format: "text", Output: log2}); err != nil {
+		t.Fatalf("InitLogger log2: %v", err)
+	}
+	if _, err := w.Write([]byte("line-two\n")); err != nil {
+		t.Fatalf("OutputWriter write 2: %v", err)
+	}
+
+	b1, err := os.ReadFile(log1)
+	if err != nil {
+		t.Fatalf("read log1: %v", err)
+	}
+	b2, err := os.ReadFile(log2)
+	if err != nil {
+		t.Fatalf("read log2: %v", err)
+	}
+	if !strings.Contains(string(b1), "line-one") {
+		t.Fatalf("expected log1 to contain line-one, got %q", string(b1))
+	}
+	if !strings.Contains(string(b2), "line-two") {
+		t.Fatalf("expected log2 to contain line-two, got %q", string(b2))
+	}
+}

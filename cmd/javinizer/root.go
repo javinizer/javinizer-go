@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -203,8 +204,8 @@ func Execute() error {
 // exitOnStartupError reports a failed CLI initialization stage before exiting.
 func exitOnStartupError(stage string, err error) {
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "Failed to %s: %v\n", stage, err)
-		os.Exit(1)
+		writeCrashLog(fmt.Sprintf("Failed to %s: %v", stage, err))
+		osExit(1)
 	}
 }
 
@@ -272,6 +273,7 @@ func initConfig() {
 	actualLogOutput := logCfg.Output
 
 	exitOnStartupError("initialize logger", logging.InitLogger(logCfg))
+	log.SetOutput(logging.OutputWriter())
 
 	// Log file output location (INFO level for visibility). Use the actual logger
 	// output (which for the TUI is the stripped/relocated file-only path) rather than

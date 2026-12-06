@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -157,10 +158,13 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 }
 
 type resilientMultiWriter struct {
+	mu      sync.Mutex
 	writers []io.Writer
 }
 
 func (w *resilientMultiWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	wroteAny := false
 	var firstErr error
 	for _, writer := range w.writers {
@@ -510,6 +514,23 @@ func (n *noOpLogger) Warn(_ ...any)             {}
 func (n *noOpLogger) Warnf(_ string, _ ...any)  {}
 func (n *noOpLogger) Error(_ ...any)            {}
 func (n *noOpLogger) Errorf(_ string, _ ...any) {}
+
+type dynamicLogWriter struct {
+	mu   sync.Mutex
+	init *loggerInit
+}
+
+func (w *dynamicLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.init.getLogrus().Out.Write(p)
+}
+
+// OutputWriter returns a concurrency-safe io.Writer that always writes to the
+// currently active logger's output and follows InitLogger reloads.
+func OutputWriter() io.Writer {
+	return &dynamicLogWriter{init: globalInit}
+}
 
 // SetOutput swaps the global logger's output writer and returns a restoration
 // function. Intended for tests that need to assert on log output. Call the
