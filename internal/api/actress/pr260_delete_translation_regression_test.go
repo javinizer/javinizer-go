@@ -32,7 +32,8 @@ func TestRegisteredDeleteActressRemovesTranslationsWithForeignKeysOnOrOff(t *tes
 
 			gin.SetMode(gin.TestMode)
 			router := gin.New()
-			RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+			v1 := router.Group("/api/v1")
+			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodDelete, "/api/v1/actresses/"+itoa(actress.ID), nil)
 			router.ServeHTTP(response, request)

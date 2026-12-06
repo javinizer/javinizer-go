@@ -63,7 +63,8 @@ func TestBatchMovieSaveDoesNotUndoCollisionRelinkWithStaleSnapshot(t *testing.T)
 	runtime := testkit.GetTestRuntime(deps)
 	router.GET("/api/v1/batch/:id", getBatchJob(runtime))
 	router.PATCH("/api/v1/batch/:id/results/:resultId", updateBatchMovie(runtime))
-	actressapi.RegisterRoutes(router.Group("/api/v1"), actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	actressapi.RegisterRoutes(v1, v1, actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 
 	getBatch := func() contracts.BatchJobResponse {
 		t.Helper()
@@ -166,7 +167,8 @@ func TestBatchMovieSaveRejectsExplicitStaleCastAfterCollisionRelink(t *testing.T
 	runtime := testkit.GetTestRuntime(deps)
 	router.GET("/api/v1/batch/:id", getBatchJob(runtime))
 	router.PATCH("/api/v1/batch/:id/results/:resultId", updateBatchMovie(runtime))
-	actressapi.RegisterRoutes(router.Group("/api/v1"), actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	actressapi.RegisterRoutes(v1, v1, actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 
 	before := doJSON(t, router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil)
 	require.Equal(t, http.StatusOK, before.Code, before.Body.String())
@@ -244,7 +246,8 @@ func TestBatchMovieSaveRejectsExplicitStaleCastAfterCanonicalAdoption(t *testing
 	runtime := testkit.GetTestRuntime(deps)
 	router.GET("/api/v1/batch/:id", getBatchJob(runtime))
 	router.PATCH("/api/v1/batch/:id/results/:resultId", updateBatchMovie(runtime))
-	actressapi.RegisterRoutes(router.Group("/api/v1"), actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	actressapi.RegisterRoutes(v1, v1, actressapi.NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 
 	before := doJSON(t, router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil)
 	require.Equal(t, http.StatusOK, before.Code, before.Body.String())

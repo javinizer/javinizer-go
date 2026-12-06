@@ -133,7 +133,7 @@ func newFixture(t *testing.T, writeMiddleware ...gin.HandlerFunc) *fixture {
 	svc := &serviceStub{}
 	h := &handler{service: func() syncService { return svc }, lifetime: rt, origins: func() []string { return []string{"https://trusted.example", "*", "null", "wails://wails.localhost"} }}
 	router := gin.New()
-	protected := router.Group("/api/v1", auth.RequireTokenOrSession(deps))
+	protected := router.Group("/api/v1", auth.RequireTokenOrSession(rt))
 	writes := protected.Group("", writeMiddleware...)
 	h.register(protected, writes)
 	return &fixture{router: router, runtime: rt, service: svc, handler: h}

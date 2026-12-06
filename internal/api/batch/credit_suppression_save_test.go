@@ -71,7 +71,8 @@ func newSuppressionFixtureWithConfig(t *testing.T, parts int, cfg *config.Config
 	f.router = gin.New()
 	f.router.GET("/batch/:id", getBatchJob(rt))
 	f.router.PATCH("/batch/:id/results/:resultId", updateBatchMovie(rt))
-	actressapi.RegisterRoutes(f.router.Group("/"), actressapi.NewActressDeps(f.deps.Repos.ContentRepos, f.deps.Repos.TranslationRepos))
+	root := f.router.Group("/")
+	actressapi.RegisterRoutes(root, root, actressapi.NewActressDeps(f.deps.Repos.ContentRepos, f.deps.Repos.TranslationRepos))
 	return f
 }
 

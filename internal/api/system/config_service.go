@@ -39,10 +39,14 @@ func NewConfigUpdateService(rt *core.APIRuntime, configFile string) *ConfigUpdat
 }
 
 func (s *ConfigUpdateService) scraperResolver() models.ScraperConfigResolverInterface {
-	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
+	if s.deps == nil || s.deps.CoreDeps == nil {
 		return nil
 	}
-	return s.deps.CoreDeps.ScraperRegistry
+	reg := s.deps.CoreDeps.GetRegistryOptional()
+	if reg == nil {
+		return nil
+	}
+	return reg
 }
 
 func (s *ConfigUpdateService) loadDiskSnapshot() (*config.Config, error) {

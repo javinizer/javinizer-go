@@ -112,6 +112,7 @@ type sessionFileItem struct {
 // AuthManager manages single-user credentials and in-memory sessions.
 type AuthManager struct {
 	mu                   sync.RWMutex
+	loginMu              sync.Mutex
 	credentialPath       string
 	sessionPath          string
 	credentials          *storedCredentials
@@ -129,6 +130,7 @@ type AuthManager struct {
 	loginBlockedUntil      time.Time
 	disableRateLimit       bool
 	argon2Params           argon2Params
+	verifyCredentialsFn    func(*storedCredentials, string, string) bool
 }
 
 // SetApiTokenRepo configures the API token repository used for token validation.

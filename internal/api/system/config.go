@@ -1,6 +1,7 @@
 package system
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
+
+const maxConfigBodySize = 10 << 20
 
 // UpdateConfigRequest represents a configuration update request with proxy verification.
 type UpdateConfigRequest struct {
@@ -62,13 +65,19 @@ func updateConfig(rt *core.APIRuntime) gin.HandlerFunc {
 	svc := NewConfigUpdateService(rt, deps.ConfigFile)
 
 	return func(c *gin.Context) {
-		rt.GetRuntime().WithConfigUpdateLock(func() {
-			var req UpdateConfigRequest
-			if err := c.ShouldBindJSON(&req); err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid configuration format", Code: configInvalidCode})
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxConfigBodySize)
+		var req UpdateConfigRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				c.JSON(http.StatusRequestEntityTooLarge, contracts.ErrorResponse{Error: "Configuration request is too large", Code: configInvalidCode})
 				return
 			}
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid configuration format", Code: configInvalidCode})
+			return
+		}
 
+		rt.EnsureRuntime().WithConfigUpdateLock(func() {
 			oldCfg := deps.CoreDeps.GetConfig()
 			err := svc.ValidateAndApply(oldCfg, &req.Config, req.ProxyVerificationTokens)
 			if err != nil {

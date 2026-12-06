@@ -17,6 +17,11 @@ func startImageCacheCleanup(rt *APIRuntime, opts imageCacheCleanupOptions) {
 		interval = 24 * time.Hour
 	}
 
+	done := rt.TrackServerDaemon()
+	if done == nil {
+		return
+	}
+
 	ctx := rt.ServerCtx()
 
 	sweep := func() {
@@ -41,9 +46,9 @@ func startImageCacheCleanup(rt *APIRuntime, opts imageCacheCleanupOptions) {
 		}
 	}
 
-	go sweep()
-
 	go func() {
+		defer done()
+		sweep()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {

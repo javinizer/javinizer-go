@@ -106,6 +106,12 @@ func createWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Hand
 		}
 
 		if err := deps.WordReplacementRepo.Create(c.Request.Context(), replacement); err != nil {
+			if database.IsDuplicateKey(err) {
+				if existing, findErr := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), req.Original); findErr == nil && existing != nil {
+					c.JSON(http.StatusOK, existing)
+					return
+				}
+			}
 			core.RespondInternalError(c, err)
 			return
 		}

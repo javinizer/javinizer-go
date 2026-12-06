@@ -389,34 +389,20 @@ type importSummaryResponse struct {
 
 func exportActresses(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Stream the actress table to the response in chunks instead of
-		// materializing the entire table in memory. For a library with 100k+
-		// actresses, buffering every record would allocate hundreds of
-		// megabytes and risk OOM.
 		const chunkSize = 1000
+		offset := 0
+		chunk, err := deps.ActressRepo.List(c.Request.Context(), chunkSize, offset)
+		if err != nil {
+			core.RespondInternalError(c, err)
+			return
+		}
 		c.Header("Content-Type", "application/json")
 		enc := json.NewEncoder(c.Writer)
-		first := true
 		if _, err := c.Writer.Write([]byte("[")); err != nil {
 			return
 		}
-		offset := 0
-		for {
-			chunk, err := deps.ActressRepo.List(c.Request.Context(), chunkSize, offset)
-			if err != nil {
-				// Once the header/body has started we can no longer swap to a
-				// 500; log and stop writing so the client sees a truncated
-				// stream rather than a corrupt buffer.
-				if first {
-					core.RespondInternalError(c, err)
-					return
-				}
-				logging.Errorf("exportActresses: streaming aborted: %v", err)
-				return
-			}
-			if len(chunk) == 0 {
-				break
-			}
+		first := true
+		for len(chunk) > 0 {
 			for _, actress := range chunk {
 				if !first {
 					if _, err := c.Writer.Write([]byte(",")); err != nil {
@@ -429,6 +415,11 @@ func exportActresses(deps ActressDeps) gin.HandlerFunc {
 				first = false
 			}
 			offset += len(chunk)
+			chunk, err = deps.ActressRepo.List(c.Request.Context(), chunkSize, offset)
+			if err != nil {
+				logging.Errorf("exportActresses: streaming aborted: %v", err)
+				return
+			}
 		}
 		if _, err := c.Writer.Write([]byte("]")); err != nil {
 			return

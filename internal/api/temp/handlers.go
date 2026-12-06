@@ -216,10 +216,10 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 
 		if result.err != nil {
 			if result.persistFailed && len(result.body) > 0 {
+				c.Header("Content-Type", result.contentType)
 				c.Header("Cache-Control", "private, max-age=300")
 				c.Header("X-Content-Type-Options", "nosniff")
-				c.Header("Content-Security-Policy", imageProxyCSP)
-				c.Data(http.StatusOK, result.contentType, result.body)
+				writeImageBody(c, result.body)
 				return
 			}
 			if staleFile != nil && serveStaleFile(c, staleFile, staleCT) {

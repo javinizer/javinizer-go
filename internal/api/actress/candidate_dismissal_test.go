@@ -23,7 +23,8 @@ func candidateDismissalEnv(t *testing.T) (*database.DB, *gin.Engine) {
 	require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
 	repos := db.Repositories()
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	return db, router
 }
 
@@ -155,7 +156,8 @@ func TestCandidateDismissalWinsAfterPromotionHandlerPrecheck(t *testing.T) {
 	content := repos.ContentRepos
 	content.ActressRepo = &dismissAfterPromotionPrecheckRepo{ActressRepositoryInterface: repos.ActressRepo, actual: database.NewActressRepository(db)}
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(content, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(content, repos.TranslationRepos))
 	response := candidateRequest(router, http.MethodPost, "candidates/"+itoa(candidate.ID)+"/promote")
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 	require.JSONEq(t, `{"error":"candidate is dismissed; restore it before promotion"}`, response.Body.String())

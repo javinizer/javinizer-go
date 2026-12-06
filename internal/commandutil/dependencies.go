@@ -344,6 +344,17 @@ func (d *CoreDeps) SetConfig(cfg *config.Config) {
 	d.config.Store(cfg)
 }
 
+// GetRegistryOptional returns the current scraper registry or nil if unavailable (thread-safe).
+func (d *CoreDeps) GetRegistryOptional() *scraperutil.ScraperRegistry {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	reg := d.ScraperRegistry
+	d.mu.RUnlock()
+	return reg
+}
+
 // GetRegistry returns the current scraper registry (thread-safe).
 // Panics if ScraperRegistry is nil — this indicates a construction bug
 // (NewDependenciesWithOptions always initializes the registry).

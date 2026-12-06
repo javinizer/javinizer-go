@@ -198,6 +198,12 @@ func createGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Han
 		}
 
 		if err := deps.GenreReplacementRepo.Create(c.Request.Context(), replacement); err != nil {
+			if database.IsDuplicateKey(err) {
+				if existing, findErr := deps.GenreReplacementRepo.FindByOriginal(c.Request.Context(), req.Original); findErr == nil && existing != nil {
+					c.JSON(http.StatusOK, existing)
+					return
+				}
+			}
 			core.RespondInternalError(c, err)
 			return
 		}

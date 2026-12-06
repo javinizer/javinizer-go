@@ -63,7 +63,8 @@ func newCatalogUpdateFixture(t *testing.T) catalogUpdateFixture {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	return catalogUpdateFixture{db: db, repos: repos, router: router, actress: actress, movie: movie, alias: alias, collision: collision, pinned: pinned, unrelated: unrelated, unrelatedA: unrelatedAlias}
 }
 
@@ -207,7 +208,8 @@ func TestPromoteCandidateOptionalBodyHTTPContract(t *testing.T) {
 			require.NoError(t, db.Create(&unrelated).Error)
 
 			router := gin.New()
-			RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+			v1 := router.Group("/api/v1")
+			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", test.body)
 			if test.contentType != "" {
 				request.Header.Set("Content-Type", test.contentType)
@@ -250,7 +252,8 @@ func TestPromoteCandidateOptionalBodyRejectsInvalidJSON(t *testing.T) {
 			candidate := models.Actress{FirstName: "Candidate", Verified: false, Origin: database.ActressOriginScrape}
 			require.NoError(t, db.Create(&candidate).Error)
 			router := gin.New()
-			RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+			v1 := router.Group("/api/v1")
+			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", strings.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -272,7 +275,8 @@ func TestPromoteCandidateEmptyBodyStatusContracts(t *testing.T) {
 	verified := models.Actress{FirstName: "Verified", Verified: true, Origin: database.ActressOriginUser}
 	require.NoError(t, db.Create(&verified).Error)
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 
 	for _, test := range []struct {
 		name string

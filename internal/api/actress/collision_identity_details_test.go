@@ -31,7 +31,8 @@ func TestListCollisionsExplainsIdenticalIdentityNames(t *testing.T) {
 	require.NoError(t, db.Create(&collision).Error)
 	repos := db.Repositories()
 	router := gin.New()
-	RegisterRoutes(router.Group("/"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	root := router.Group("/")
+	RegisterRoutes(root, root, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	for _, linked := range []models.Actress{candidate, other} {
 		require.NoError(t, db.Model(&credit).Update("actress_id", linked.ID).Error)
 		response := httptest.NewRecorder()

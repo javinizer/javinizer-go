@@ -25,6 +25,10 @@ func handleWebSocket(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		runtime := rt.GetRuntime()
+		if runtime == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "websocket hub unavailable"})
+			return
+		}
 		wsHub := runtime.WebSocketHub()
 		if wsHub == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "websocket hub unavailable"})

@@ -49,7 +49,8 @@ func TestPromoteCandidateRejectsVerificationAfterHandlerPrecheck(t *testing.T) {
 	content := repos.ContentRepos
 	content.ActressRepo = wrapped
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(content, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(content, repos.TranslationRepos))
 	body := bytes.NewBufferString(`{"first_name":"Stale","last_name":"Request","thumb_url":"https://example.test/stale.jpg"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", body)
 	request.Header.Set("Content-Type", "application/json")
@@ -121,7 +122,8 @@ func TestMergeSourceCanonicalDeletesTargetOnlyStaleTranslationForPublicGet(t *te
 func mergeAndGetActressWithTranslations(t *testing.T, repos database.Repositories, targetID, sourceID uint, resolutions map[string]string) models.Actress {
 	t.Helper()
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	mergeBody, err := json.Marshal(map[string]any{"target_id": targetID, "source_id": sourceID, "resolutions": resolutions})
 	require.NoError(t, err)
 	mergeRequest := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
@@ -152,7 +154,8 @@ func TestMergeTargetCanonicalDoesNotExposeSourceTranslation(t *testing.T) {
 	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: source.ID, Language: "en", DisplayName: "Stale Source Translation", SourceName: source.FullName()}).Error)
 
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	mergeBody, err := json.Marshal(map[string]any{"target_id": target.ID, "source_id": source.ID})
 	require.NoError(t, err)
 	mergeRequest := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
@@ -184,7 +187,8 @@ func TestCanonicalEditAPIInvalidatesProviderTranslationBeforePublicRead(t *testi
 	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actress.ID, Language: "en", DisplayName: "Before EN", SourceName: "translation:openai"}).Error)
 
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	body := bytes.NewBufferString(`{"first_name":"After","last_name":"Person","japanese_name":"","dmm_id":0,"thumb_url":"","aliases":""}`)
 	update := httptest.NewRequest(http.MethodPut, "/api/v1/actresses/"+itoa(actress.ID), body)
 	update.Header.Set("Content-Type", "application/json")

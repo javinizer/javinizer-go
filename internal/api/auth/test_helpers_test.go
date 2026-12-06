@@ -40,14 +40,15 @@ func NewServer(deps *core.APIDeps) *gin.Engine {
 	})
 
 	router := gin.Default()
-	system.RegisterCoreRoutes(router, testkit.GetTestRuntime(deps))
-	realtime.RegisterRoutes(router, testkit.GetTestRuntime(deps), RequireTokenOrSession(deps))
+	rt := testkit.GetTestRuntime(deps)
+	system.RegisterCoreRoutes(router, rt)
+	realtime.RegisterRoutes(router, rt, RequireTokenOrSession(rt))
 
 	v1 := router.Group("/api/v1")
-	RegisterPublicRoutes(v1, testkit.GetTestRuntime(deps))
+	RegisterPublicRoutes(v1, rt)
 
 	protected := v1.Group("")
-	protected.Use(RequireTokenOrSession(deps))
+	protected.Use(RequireTokenOrSession(rt))
 
 	actressDeps := actress.NewActressDeps(deps.Repos.ContentRepos, deps.Repos.TranslationRepos)
 	genreDeps := genre.NewGenreDeps(deps.Repos.ReplacementRepos, deps.Repos.TranslationRepos)
@@ -60,14 +61,14 @@ func NewServer(deps *core.APIDeps) *gin.Engine {
 	tokenSvc := token.NewTokenService(deps.Repos.ApiTokenRepo)
 
 	movie.RegisterRoutes(protected, movieDeps)
-	actress.RegisterRoutes(protected, actressDeps)
+	actress.RegisterRoutes(protected, protected, actressDeps)
 	genre.RegisterRoutes(protected, genreDeps, func() {})
-	system.RegisterRoutes(protected, testkit.GetTestRuntime(deps))
+	system.RegisterRoutes(protected, protected, rt)
 	apiversion.RegisterRoutes(protected, deps)
-	file.RegisterRoutes(protected, testkit.GetTestRuntime(deps))
-	batch.RegisterRoutes(protected, testkit.GetTestRuntime(deps))
-	history.RegisterRoutes(protected, deps.Repos.HistoryRepo)
-	jobs.RegisterRoutes(protected, jobsDeps)
+	file.RegisterRoutes(protected, rt)
+	batch.RegisterRoutes(protected, rt)
+	history.RegisterRoutes(protected, protected, deps.Repos.HistoryRepo)
+	jobs.RegisterRoutes(protected, protected, jobsDeps)
 	events.RegisterRoutes(protected, deps.Repos.EventRepo)
 	token.RegisterRoutes(protected, protected, tokenSvc)
 

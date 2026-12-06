@@ -71,7 +71,8 @@ func TestNameOverrideInitialSnapshotAllocatesAbsentMap(t *testing.T) {
 			}
 			initialRegistry := deps.CoreDeps.GetRegistry()
 			router := gin.New()
-			system.RegisterRoutes(router.Group("/api/v1"), rt)
+			v1 := router.Group("/api/v1")
+			system.RegisterRoutes(v1, v1, rt)
 			rule := scraperconfig.ActressNameOverride{SourceName: "Yorimoto Shiori", FirstName: "Shiori", LastName: "Yorimoto"}
 			request := func(method string, expected *scraperconfig.ActressNameOverride, next scraperconfig.ActressNameOverride) *httptest.ResponseRecorder {
 				t.Helper()

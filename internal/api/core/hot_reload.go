@@ -173,9 +173,7 @@ func (r *APIRuntime) invalidateFactoriesLocked(cfg *config.Config) {
 	r.batchJobFactory.Invalidate()
 	r.InvalidateProfileCache("")
 
-	// Invalidate poster manager on RuntimeState so it is reconstructed with
-	// fresh config (e.g., tempDir may have changed) on next access.
-	if r.Runtime != nil {
-		r.Runtime.InvalidatePosterManager()
+	if rs := r.GetRuntime(); rs != nil {
+		rs.InvalidatePosterManager()
 	}
 }
