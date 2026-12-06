@@ -112,6 +112,7 @@ type sessionFileItem struct {
 // AuthManager manages single-user credentials and in-memory sessions.
 type AuthManager struct {
 	mu                   sync.RWMutex
+	loginMu              sync.Mutex
 	credentialPath       string
 	sessionPath          string
 	credentials          *storedCredentials

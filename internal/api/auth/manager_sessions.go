@@ -64,6 +64,9 @@ func (m *AuthManager) Setup(username, password string) error {
 func (m *AuthManager) Login(username, password string, rememberMe bool) (string, error) {
 	normalizedUsername := strings.TrimSpace(username)
 
+	m.loginMu.Lock()
+	defer m.loginMu.Unlock()
+
 	m.mu.Lock()
 	if m.credentials == nil {
 		m.mu.Unlock()

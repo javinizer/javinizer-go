@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,4 +164,63 @@ func TestAuthManager_LoginReChecksRateLimitAfterVerification(t *testing.T) {
 	close(release)
 	err = <-loginDone
 	assert.ErrorIs(t, err, ErrLoginRateLimited)
+}
+
+func TestAuthManager_LoginSerializesConcurrentVerificationsAndEnforcesLockout(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	manager, err := NewAuthManager(configFile, time.Hour)
+	require.NoError(t, err)
+	manager.argon2Params = argon2Params{Memory: 1024, Time: 1, Threads: 1, KeyLen: 32}
+	require.NoError(t, manager.Setup("admin", "password123"))
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	var totalCalls atomic.Int32
+	manager.verifyCredentialsFn = func(creds *storedCredentials, username, password string) bool {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		totalCalls.Add(1)
+		time.Sleep(10 * time.Millisecond)
+		inFlight.Add(-1)
+		return verifyCredentials(creds, username, password)
+	}
+
+	const attempts = maxFailedLoginAttempts + 2
+	start := make(chan struct{})
+	errs := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, loginErr := manager.Login("admin", "wrong-password", false)
+			errs <- loginErr
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	var invalidCount, rateLimitedCount int
+	for loginErr := range errs {
+		switch loginErr {
+		case ErrInvalidCredentials:
+			invalidCount++
+		case ErrLoginRateLimited:
+			rateLimitedCount++
+		default:
+			t.Fatalf("unexpected login error: %v", loginErr)
+		}
+	}
+
+	assert.Equal(t, int32(1), maxInFlight.Load(), "concurrent password verifications must be serialized")
+	assert.Equal(t, int32(maxFailedLoginAttempts), totalCalls.Load(), "lockout must stop verification before hashing extra attempts")
+	assert.Equal(t, maxFailedLoginAttempts, invalidCount)
+	assert.Equal(t, attempts-maxFailedLoginAttempts, rateLimitedCount)
 }
