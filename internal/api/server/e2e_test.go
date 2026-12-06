@@ -67,14 +67,10 @@ func setupDBAndServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 				MovieRepo:   database.NewMovieRepository(db),
 				ActressRepo: database.NewActressRepository(db),
 			},
-			HistoryRepos: database.HistoryRepos{
-				HistoryRepo:     database.NewHistoryRepository(db),
-				JobRepo:         database.NewJobRepository(db),
-				BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
-			},
-			SystemRepos: database.SystemRepos{
-				EventRepo: database.NewEventRepository(db),
-			},
+			HistoryRepo:     database.NewHistoryRepository(db),
+			JobRepo:         database.NewJobRepository(db),
+			BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
+			EventRepo:       database.NewEventRepository(db),
 			ReplacementRepos: database.ReplacementRepos{
 				GenreReplacementRepo: database.NewGenreReplacementRepository(db),
 				WordReplacementRepo:  database.NewWordReplacementRepository(db),

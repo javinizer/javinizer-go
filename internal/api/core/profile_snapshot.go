@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
-	"github.com/javinizer/javinizer-go/internal/scraper/e2emock"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/javinizer/javinizer-go/internal/worker"
@@ -131,26 +130,14 @@ func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config,
 	return mergedCfg, err
 }
 
-func newRegisteredScraperRegistry() *scraperutil.ScraperRegistry {
-	reg := scraperutil.NewScraperRegistry()
-	if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
-		e2emock.Register(reg)
-	} else {
-		scraper.RegisterAll(reg)
-	}
-	return reg
-}
-
 func mergeAndValidateProfileConfig(baseCfg *config.Config, p *profile.Profile) (*config.Config, *scraperutil.ScraperRegistry, error) {
 	mergedCfg, err := profile.ApplyProfile(baseCfg, p)
 	if err != nil {
 		return nil, nil, err
 	}
-	reg := newRegisteredScraperRegistry()
-	_ = mergedCfg.Scrapers.Finalize(reg)
-	mergedCfg.RecomputeWarnings()
-	if err := config.ValidateScraperOverrides(mergedCfg); err != nil {
-		return nil, nil, fmt.Errorf("invalid scraper configuration: %w", err)
+	reg := commandutil.NewRegisteredScraperRegistry(nil)
+	if err := commandutil.FinalizeAndValidateScrapers(mergedCfg, reg); err != nil {
+		return nil, nil, err
 	}
 	return mergedCfg, reg, nil
 }

@@ -24,10 +24,8 @@ func newTestAPIDeps(t *testing.T, jobRepo *mocks.MockJobRepositoryInterface, opR
 	t.Helper()
 	return &core.APIDeps{
 		Repos: database.Repositories{
-			HistoryRepos: database.HistoryRepos{
-				JobRepo:         jobRepo,
-				BatchFileOpRepo: opRepo,
-			},
+			JobRepo:         jobRepo,
+			BatchFileOpRepo: opRepo,
 		},
 	}
 }

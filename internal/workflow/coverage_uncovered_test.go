@@ -1170,9 +1170,7 @@ func TestWorkflowFactoryConfig_NilScraper(t *testing.T) {
 			ContentRepos: database.ContentRepos{
 				MovieRepo: database.NewMovieRepository(db),
 			},
-			HistoryRepos: database.HistoryRepos{
-				BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
-			},
+			BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
 		},
 	}
 	// Per DEEP-8: NewWorkflowFactory no longer requires Scraper — it creates noOp sub-orchestrators.

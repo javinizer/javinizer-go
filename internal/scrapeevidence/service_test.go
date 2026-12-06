@@ -402,6 +402,6 @@ func TestReleaseJoinsActiveResolutionAndSanitizesPresentation(t *testing.T) {
 	require.Empty(t, s.slots)
 	require.Nil(t, state.provider)
 	for raw, want := range map[string]string{"https://user:pass@fixtures.invalid/path?token=hidden#fragment": "https://fixtures.invalid/path", "http://fixtures.invalid?": "http://fixtures.invalid", "file:///secret": "", "not a URL": "", "https://[": ""} {
-		require.Equal(t, want, presentationURL(raw))
+		require.Equal(t, want, offline.PresentationURL(raw))
 	}
 }

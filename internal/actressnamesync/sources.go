@@ -2,26 +2,18 @@ package actressnamesync
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/javinizer/javinizer-go/internal/actresscache"
-	"github.com/javinizer/javinizer-go/internal/actresscache/artifactstore"
 	"github.com/javinizer/javinizer-go/internal/actresscache/offline"
 	"github.com/javinizer/javinizer-go/internal/actressmetadata"
 )
 
 func sourceChoice(e actresscache.Evidence) SourceChoice {
 	key, _ := actresscache.SourceKey(e.Source, e.SourceID)
-	displayURL := ""
-	if u, err := url.Parse(e.Provenance.SourceURL); err == nil {
-		u.User = nil
-		u.RawQuery = ""
-		u.Fragment = ""
-		displayURL = u.String()
-	}
+	displayURL := offline.PresentationURL(e.Provenance.SourceURL)
 	return SourceChoice{SourceKey: key, SourceID: e.SourceID, JapaneseName: e.Metadata.JapaneseName, Aliases: append([]string{}, e.Metadata.Aliases...), SourceURL: displayURL, ObservedAt: e.Provenance.ObservedAt}
 }
 func (s *Service) initialize() {
@@ -46,12 +38,7 @@ func (s *Service) initialize() {
 }
 
 func (s *Service) loadGeneration(ctx context.Context) (*generation, error) {
-	store, err := artifactstore.Open(s.opts.ArtifactDirectory, offline.DefaultLimits().Store)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = store.Close() }()
-	view, err := store.Load(ctx)
+	view, err := offline.LoadView(ctx, s.opts.ArtifactDirectory)
 	if err != nil {
 		return nil, err
 	}
