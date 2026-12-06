@@ -64,10 +64,8 @@ func setupJobsTestDeps(t *testing.T) (*core.APIDeps, *database.DB) {
 
 	deps := &core.APIDeps{
 		Repos: database.Repositories{
-			HistoryRepos: database.HistoryRepos{
-				JobRepo:         jobRepo,
-				BatchFileOpRepo: batchFileOpRepo,
-			},
+			JobRepo:         jobRepo,
+			BatchFileOpRepo: batchFileOpRepo,
 		},
 		JobStore: jobStore,
 	}

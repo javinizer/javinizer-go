@@ -38,9 +38,7 @@ func setupEventsTestDeps(t *testing.T) (*core.APIDeps, *database.DB) {
 
 	deps := &core.APIDeps{
 		Repos: database.Repositories{
-			SystemRepos: database.SystemRepos{
-				EventRepo: eventRepo,
-			},
+			EventRepo: eventRepo,
 		},
 	}
 

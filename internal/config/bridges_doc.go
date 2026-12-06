@@ -37,7 +37,6 @@
 // │ internal/scrape      │ NewTranslatorFromApp                               │
 // │ internal/scraper     │ ScraperRegistryConfigFromApp                       │
 // │ internal/translation │ ConfigFromApp                                      │
-// │ internal/workflow    │ workflowConfigFromAppConfig                        │
 // └──────────────────────┴──────────────────────────────────────────────────────┘
 //
 // Reverse index — config field paths → bridges that read them:

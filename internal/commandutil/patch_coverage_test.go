@@ -19,7 +19,7 @@ func TestNewQueryOnlyDependencies_FinalizeError(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	orig := finalizeScrapersConfig
 	t.Cleanup(func() { finalizeScrapersConfig = orig })
-	finalizeScrapersConfig = func(c *config.ScrapersConfig, reg *scraperutil.ScraperRegistry) error {
+	finalizeScrapersConfig = func(c *config.ScrapersConfig, resolver models.ScraperConfigResolverInterface) error {
 		return errors.New("finalize boom")
 	}
 	tmpDir := t.TempDir()

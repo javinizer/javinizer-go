@@ -16,22 +16,6 @@ type ContentRepos struct {
 	DB                   *DB
 }
 
-// HistoryRepos groups repositories for job and file-operation tracking.
-// Callers that manage batch job lifecycle accept this sub-struct.
-type HistoryRepos struct {
-	HistoryRepo     HistoryRepositoryInterface
-	BatchFileOpRepo BatchFileOperationRepositoryInterface
-	JobRepo         JobRepositoryInterface
-}
-
-// SystemRepos groups repositories for cross-cutting system concerns:
-// event logging and API token management.
-type SystemRepos struct {
-	EventRepo    EventRepositoryInterface
-	ApiTokenRepo ApiTokenRepositoryInterface
-	ProfileRepo  ProfileRepositoryInterface
-}
-
 // TranslationRepos groups repositories for translation lookups.
 type TranslationRepos struct {
 	GenreTranslationRepo   GenreTranslationRepositoryInterface
@@ -46,22 +30,23 @@ type ReplacementRepos struct {
 	WordReplacementRepo  WordReplacementRepositoryInterface
 }
 
-// Repositories is the top-level repository bag. It embeds the five
-// domain-oriented sub-structs so that existing code reading
-// repos.MovieRepo continues to work unchanged.
-//
-// New callers that only need a subset should accept the relevant
-// sub-struct (ContentRepos, HistoryRepos, etc.) instead.
+// Repositories is the top-level repository bag. It embeds domain-oriented
+// sub-structs consumed by downstream services alongside top-level lifecycle
+// and system repositories.
 type Repositories struct {
 	ContentRepos
-	HistoryRepos
-	SystemRepos
 	TranslationRepos
 	ReplacementRepos
+
+	HistoryRepo     HistoryRepositoryInterface
+	BatchFileOpRepo BatchFileOperationRepositoryInterface
+	JobRepo         JobRepositoryInterface
+	EventRepo       EventRepositoryInterface
+	ApiTokenRepo    ApiTokenRepositoryInterface
+	ProfileRepo     ProfileRepositoryInterface
 }
 
-// Repositories constructs and returns the full repository bag for the
-// database, wiring up all domain-oriented sub-structs.
+// Repositories constructs and returns the full repository bag for the database.
 func (db *DB) Repositories() Repositories {
 	return Repositories{
 		ContentRepos: ContentRepos{
@@ -75,16 +60,6 @@ func (db *DB) Repositories() Repositories {
 			CreditCollisionRepo:  NewCreditCollisionRepository(db),
 			DB:                   db,
 		},
-		HistoryRepos: HistoryRepos{
-			HistoryRepo:     NewHistoryRepository(db),
-			BatchFileOpRepo: NewBatchFileOperationRepository(db),
-			JobRepo:         NewJobRepository(db),
-		},
-		SystemRepos: SystemRepos{
-			EventRepo:    NewEventRepository(db),
-			ApiTokenRepo: NewApiTokenRepository(db),
-			ProfileRepo:  NewProfileRepository(db),
-		},
 		TranslationRepos: TranslationRepos{
 			GenreTranslationRepo:   newGenreTranslationRepository(db),
 			ActressTranslationRepo: newActressTranslationRepository(db),
@@ -94,5 +69,11 @@ func (db *DB) Repositories() Repositories {
 			GenreReplacementRepo: NewGenreReplacementRepository(db),
 			WordReplacementRepo:  NewWordReplacementRepository(db),
 		},
+		HistoryRepo:     NewHistoryRepository(db),
+		BatchFileOpRepo: NewBatchFileOperationRepository(db),
+		JobRepo:         NewJobRepository(db),
+		EventRepo:       NewEventRepository(db),
+		ApiTokenRepo:    NewApiTokenRepository(db),
+		ProfileRepo:     NewProfileRepository(db),
 	}
 }

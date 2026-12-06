@@ -114,14 +114,44 @@ func NewDependencies(cfg *config.Config) (*CoreDeps, error) {
 }
 
 var (
-	finalizeScrapersConfig = func(c *config.ScrapersConfig, reg *scraperutil.ScraperRegistry) error {
-		return c.Finalize(reg)
+	finalizeScrapersConfig = func(c *config.ScrapersConfig, resolver models.ScraperConfigResolverInterface) error {
+		return c.Finalize(resolver)
 	}
 	newScraperRegistryFrom = scraper.NewDefaultScraperRegistryFrom
 )
 
-func finalizeAndValidateScrapers(cfg *config.Config, reg *scraperutil.ScraperRegistry) error {
-	if err := finalizeScrapersConfig(&cfg.Scrapers, reg); err != nil {
+// UseE2EScrapers reports whether offline E2E mock scrapers are enabled via environment.
+func UseE2EScrapers() bool {
+	return os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true"
+}
+
+// ApplyE2EScraperConfigIfEnabled overlays E2E mock scraper settings onto cfg when enabled.
+func ApplyE2EScraperConfigIfEnabled(cfg *config.Config) {
+	if cfg != nil && UseE2EScrapers() {
+		e2emock.ApplyToConfig(cfg)
+	}
+}
+
+// NewRegisteredScraperRegistry creates a scraper registry populated with either
+// the offline E2E mock scrapers or all production scrapers. When cfg is non-nil
+// and E2E scrapers are enabled, E2E scraper defaults are applied to cfg.
+func NewRegisteredScraperRegistry(cfg *config.Config) *scraperutil.ScraperRegistry {
+	reg := scraperutil.NewScraperRegistry()
+	if UseE2EScrapers() {
+		e2emock.Register(reg)
+		if cfg != nil {
+			e2emock.ApplyToConfig(cfg)
+		}
+	} else {
+		scraper.RegisterAll(reg)
+	}
+	return reg
+}
+
+// FinalizeAndValidateScrapers binds resolver to cfg.Scrapers, recomputes
+// configuration warnings, and validates per-scraper overrides.
+func FinalizeAndValidateScrapers(cfg *config.Config, resolver models.ScraperConfigResolverInterface) error {
+	if err := finalizeScrapersConfig(&cfg.Scrapers, resolver); err != nil {
 		return fmt.Errorf("failed to finalize scraper config: %w", err)
 	}
 	cfg.RecomputeWarnings()
@@ -137,15 +167,9 @@ func NewQueryOnlyDependencies(cfg *config.Config) (*CoreDeps, error) {
 		return nil, fmt.Errorf("config cannot be nil")
 	}
 
-	reg := scraperutil.NewScraperRegistry()
-	if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
-		e2emock.Register(reg)
-		e2emock.ApplyToConfig(cfg)
-	} else {
-		scraper.RegisterAll(reg)
-	}
+	reg := NewRegisteredScraperRegistry(cfg)
 
-	if err := finalizeAndValidateScrapers(cfg, reg); err != nil {
+	if err := FinalizeAndValidateScrapers(cfg, reg); err != nil {
 		return nil, err
 	}
 
@@ -229,27 +253,16 @@ func NewDependenciesWithOptions(cfg *config.Config, opts *DependenciesOptions) (
 	// Use injected registry or create real one
 	if opts != nil && opts.ScraperRegistry != nil {
 		deps.ScraperRegistry = opts.ScraperRegistry
-		if err := finalizeAndValidateScrapers(cfg, opts.ScraperRegistry); err != nil {
+		if err := FinalizeAndValidateScrapers(cfg, opts.ScraperRegistry); err != nil {
 			if ownsDB {
 				_ = deps.DB.Close()
 			}
 			return nil, err
 		}
 	} else {
-		reg := scraperutil.NewScraperRegistry()
-		// E2E seam: when JAVINIZER_E2E_SCRAPERS=true, substitute the deterministic
-		// offline e2emock scraper for the full real-scraper set. Mirrors the
-		// JAVINIZER_E2E_AUTH hook used by the API E2E binary; lets the CLI e2e
-		// suite (test/e2e/cli) drive sort/scrape/info through the real binary
-		// without network access. Production runs are unaffected (env unset).
-		if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
-			e2emock.Register(reg)
-			e2emock.ApplyToConfig(cfg)
-		} else {
-			scraper.RegisterAll(reg)
-		}
+		reg := NewRegisteredScraperRegistry(cfg)
 
-		if err := finalizeAndValidateScrapers(cfg, reg); err != nil {
+		if err := FinalizeAndValidateScrapers(cfg, reg); err != nil {
 			if ownsDB {
 				_ = deps.DB.Close()
 			}

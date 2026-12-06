@@ -20,7 +20,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/profile"
-	"github.com/javinizer/javinizer-go/internal/scraper/e2emock"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
@@ -533,9 +532,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	factory := rt.factory
 
 	if organizeProfile != nil {
-		if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
-			e2emock.ApplyToConfig(applyAppCfg)
-		}
+		ApplyE2EScraperConfigIfEnabled(applyAppCfg)
 		applyWF, applyWFErr := newApplyPhaseWorkflow(applyAppCfg, bs, opts.BatchJobID)
 		if applyWFErr != nil {
 			return fmt.Errorf("failed to create organize profile workflow: %w", applyWFErr)

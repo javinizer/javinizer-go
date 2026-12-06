@@ -90,10 +90,8 @@ func TestAPIDeps_BatchHandlerDependencies(t *testing.T) {
 			ContentRepos: database.ContentRepos{
 				MovieRepo: movieRepo,
 			},
-			HistoryRepos: database.HistoryRepos{
-				JobRepo:         jobRepo,
-				BatchFileOpRepo: batchFileOpRepo,
-			},
+			JobRepo:         jobRepo,
+			BatchFileOpRepo: batchFileOpRepo,
 		},
 		JobStore: jobStore,
 		Fs:       fs,
@@ -288,10 +286,8 @@ func TestAPIDeps_AllFields(t *testing.T) {
 				MovieRepo:   movieRepo,
 				ActressRepo: actressRepo,
 			},
-			HistoryRepos: database.HistoryRepos{
-				HistoryRepo: historyRepo,
-				JobRepo:     jobRepo,
-			},
+			HistoryRepo: historyRepo,
+			JobRepo:     jobRepo,
 		},
 		JobStore:   jobStore,
 		TokenStore: tokenStore,
@@ -423,15 +419,11 @@ func TestRepositories(t *testing.T) {
 				MovieRepo:   movieRepo,
 				ActressRepo: actressRepo,
 			},
-			HistoryRepos: database.HistoryRepos{
-				HistoryRepo:     historyRepo,
-				JobRepo:         jobRepo,
-				BatchFileOpRepo: batchFileOpRepo,
-			},
-			SystemRepos: database.SystemRepos{
-				EventRepo:    eventRepo,
-				ApiTokenRepo: apiTokenRepo,
-			},
+			HistoryRepo:     historyRepo,
+			JobRepo:         jobRepo,
+			BatchFileOpRepo: batchFileOpRepo,
+			EventRepo:       eventRepo,
+			ApiTokenRepo:    apiTokenRepo,
 			TranslationRepos: database.TranslationRepos{
 				GenreTranslationRepo:   genreTranslationRepo,
 				ActressTranslationRepo: actressTranslationRepo,
