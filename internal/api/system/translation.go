@@ -52,7 +52,6 @@ type DeepLUsageRequest struct {
 // @Router /api/v1/translation/models [post]
 func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		_ = deps
 		var req contracts.TranslationModelsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid request format"})
@@ -61,6 +60,7 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 
 		provider := strings.ToLower(strings.TrimSpace(req.Provider))
 		baseURL := strings.TrimSpace(req.BaseURL)
+		apiKey := resolveTranslationAPIKey(deps, provider, req.APIKey)
 
 		switch provider {
 		case "openai", "openai-compatible":
@@ -68,11 +68,11 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
 				return
 			}
-			if provider == "openai" && strings.TrimSpace(req.APIKey) == "" {
+			if provider == "openai" && apiKey == "" {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required for model discovery"})
 				return
 			}
-			models, err := fetchOpenAICompatibleModels(c.Request.Context(), baseURL, req.APIKey)
+			models, err := fetchOpenAICompatibleModels(c.Request.Context(), baseURL, apiKey)
 			if err != nil {
 				c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: "Failed to fetch models: " + err.Error()})
 				return
@@ -83,11 +83,11 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
 				return
 			}
-			if strings.TrimSpace(req.APIKey) == "" {
+			if apiKey == "" {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required for model discovery"})
 				return
 			}
-			models, err := fetchAnthropicModels(c.Request.Context(), baseURL, req.APIKey)
+			models, err := fetchAnthropicModels(c.Request.Context(), baseURL, apiKey)
 			if err != nil {
 				c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: "Failed to fetch models: " + err.Error()})
 				return
@@ -228,7 +228,6 @@ func fetchAnthropicModels(ctx context.Context, baseURL, apiKey string) ([]string
 // @Router /api/v1/translation/deepl/usage [post]
 func getDeepLUsage(deps *core.APIDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		_ = deps
 		var req DeepLUsageRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid request format"})
@@ -256,7 +255,7 @@ func getDeepLUsage(deps *core.APIDeps) gin.HandlerFunc {
 			return
 		}
 
-		apiKey := strings.TrimSpace(req.APIKey)
+		apiKey := resolveTranslationAPIKey(deps, "deepl", req.APIKey)
 		if apiKey == "" {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required"})
 			return
@@ -269,6 +268,29 @@ func getDeepLUsage(deps *core.APIDeps) gin.HandlerFunc {
 		}
 
 		c.JSON(http.StatusOK, usage)
+	}
+}
+
+func resolveTranslationAPIKey(deps *core.APIDeps, provider, requestedKey string) string {
+	trimmed := strings.TrimSpace(requestedKey)
+	if trimmed != models.RedactedValue {
+		return trimmed
+	}
+	if deps == nil || deps.CoreDeps == nil || !deps.CoreDeps.HasConfig() {
+		return ""
+	}
+	cfg := deps.CoreDeps.GetConfig()
+	switch provider {
+	case "openai":
+		return strings.TrimSpace(cfg.Metadata.Translation.OpenAI.APIKey)
+	case "openai-compatible":
+		return strings.TrimSpace(cfg.Metadata.Translation.OpenAICompatible.APIKey)
+	case "anthropic":
+		return strings.TrimSpace(cfg.Metadata.Translation.Anthropic.APIKey)
+	case "deepl":
+		return strings.TrimSpace(cfg.Metadata.Translation.DeepL.APIKey)
+	default:
+		return ""
 	}
 }
 

@@ -3,14 +3,16 @@ package system
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 // UpdateConfigRequest represents a configuration update request with proxy verification.
@@ -175,18 +177,17 @@ func validateProxySaveConfig(deps *core.APIDeps, newCfg *config.Config, tokens m
 		oldProxy.DefaultProfile != normalizedProxy.DefaultProfile ||
 		!proxyProfilesEqual(oldProxy.Profiles, normalizedProxy.Profiles)
 
-	if globalChanged {
+	if globalChanged && normalizedProxy.Enabled {
 		if err := verifyChangedProxySettings(deps.TokenStore, tokens, "global", "proxy", normalizedProxy); err != nil {
 			return err
 		}
 	}
 
-	// Check if FlareSolverr settings changed
 	flareSolverrChanged := oldCfg.Scrapers.FlareSolverr.Enabled != newCfg.Scrapers.FlareSolverr.Enabled ||
 		oldCfg.Scrapers.FlareSolverr.URL != newCfg.Scrapers.FlareSolverr.URL ||
 		oldCfg.Scrapers.FlareSolverr.Timeout != newCfg.Scrapers.FlareSolverr.Timeout
 
-	if flareSolverrChanged {
+	if flareSolverrChanged && newCfg.Scrapers.FlareSolverr.Enabled {
 		return verifyChangedProxySettings(deps.TokenStore, tokens, "flaresolverr", "flaresolverr", newCfg.Scrapers.FlareSolverr)
 	}
 
@@ -268,6 +269,15 @@ func preserveRedactedSecrets(old, new *config.Config) {
 		if newSettings.APIKey == models.RedactedValue {
 			newSettings.APIKey = oldSettings.APIKey
 		}
+		if len(oldSettings.Cookies) > 0 && len(newSettings.Cookies) > 0 {
+			for cookieName, cookieVal := range newSettings.Cookies {
+				if cookieVal == models.RedactedValue {
+					if oldVal, exists := oldSettings.Cookies[cookieName]; exists {
+						newSettings.Cookies[cookieName] = oldVal
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -286,6 +296,24 @@ func preserveRedactedProxyProfiles(old, new map[string]models.ProxyProfile) {
 		if newProfile.Password == models.RedactedValue {
 			newProfile.Password = oldProfile.Password
 		}
+		if isRedactedProxyURLMatch(oldProfile, newProfile) {
+			newProfile.URL = oldProfile.URL
+		}
 		new[k] = newProfile
 	}
+}
+
+func isRedactedProxyURLMatch(oldProfile, newProfile models.ProxyProfile) bool {
+	if newProfile.URL == "" || oldProfile.URL == "" {
+		return false
+	}
+	oldRedactedURL := oldProfile.Redact().URL
+	if newProfile.URL == oldRedactedURL {
+		return true
+	}
+	if !strings.Contains(newProfile.URL, models.RedactedValue) {
+		return false
+	}
+	escaped := strings.ReplaceAll(newProfile.URL, models.RedactedValue, url.PathEscape(models.RedactedValue))
+	return escaped == oldRedactedURL
 }

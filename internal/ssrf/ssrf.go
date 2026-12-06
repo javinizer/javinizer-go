@@ -1,17 +1,34 @@
 package ssrf
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+const (
+	// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
+	ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+	schemeHTTP           = "http"
+	schemeHTTPS          = "https"
+)
+
+// ProxyTrustedCIDRsFromEnv parses ProxyTrustedCIDRsEnv into allowed IP networks and any invalid entries.
+func ProxyTrustedCIDRsFromEnv() ([]*net.IPNet, []string) {
+	return ParseCIDRs(os.Getenv(ProxyTrustedCIDRsEnv))
+}
 
 var (
 	lookupIPMu sync.RWMutex
@@ -153,7 +170,7 @@ func checkURL(ctx context.Context, rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+	if parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS {
 		return fmt.Errorf("SSRF blocked: non-http(s) scheme %q", parsed.Scheme)
 	}
 	host := parsed.Hostname()
@@ -180,11 +197,218 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 	transport.Proxy = nil
 	wrapTransportWithSSRFCheck(transport, nil, 30*time.Second)
 
+	return NewSSRFSafeClientWithTransport(transport, timeout)
+}
+
+// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection
+// and pins target IP addresses when forwarding through HTTP(S) proxies.
+func NewSSRFSafeClientWithTransport(transport *http.Transport, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport:     transport,
+		Transport:     NewPinnedProxyRoundTripper(transport, nil),
 		Timeout:       timeout,
 		CheckRedirect: checkRedirect,
 	}
+}
+
+type idleClosingBody struct {
+	io.ReadCloser
+	closeIdle func()
+}
+
+func (b *idleClosingBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.closeIdle()
+	return err
+}
+
+type pinnedProxyRoundTripper struct {
+	transport          *http.Transport
+	allowedTargetCIDRs []*net.IPNet
+	roundTrip          func(*http.Transport, *http.Request) (*http.Response, error)
+}
+
+// NewPinnedProxyRoundTripper wraps transport so HTTP(S) proxy requests validate
+// and pin destination IP addresses instead of delegating DNS resolution to the proxy.
+func NewPinnedProxyRoundTripper(transport *http.Transport, allowedTargetCIDRs []*net.IPNet) http.RoundTripper {
+	if transport == nil || transport.Proxy == nil {
+		return transport
+	}
+	return &pinnedProxyRoundTripper{
+		transport:          transport,
+		allowedTargetCIDRs: copyCIDRs(allowedTargetCIDRs),
+		roundTrip: func(tr *http.Transport, req *http.Request) (*http.Response, error) {
+			return tr.RoundTrip(req)
+		},
+	}
+}
+
+func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := p.transport.Proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL == nil {
+		return p.roundTrip(p.transport, req)
+	}
+	if req.URL.Scheme != schemeHTTP && req.URL.Scheme != schemeHTTPS {
+		return nil, fmt.Errorf("SSRF blocked: non-http(s) scheme %q", req.URL.Scheme)
+	}
+	host := req.URL.Hostname()
+	if host == "" {
+		return nil, fmt.Errorf("SSRF blocked: empty hostname")
+	}
+	ips, err := resolveAllowedIPs(req.Context(), host, p.allowedTargetCIDRs)
+	if err != nil {
+		return nil, err
+	}
+	port := req.URL.Port()
+	if port == "" {
+		if req.URL.Scheme == schemeHTTPS {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	pinnedAddr := net.JoinHostPort(ips[0].String(), port)
+	if req.URL.Scheme == schemeHTTPS {
+		tr := p.transport.Clone()
+		tr.Proxy = nil
+		tr.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialHTTPSViaProxy(ctx, p.transport, proxyURL, pinnedAddr, host)
+		}
+		resp, err := p.roundTrip(tr, req)
+		if err != nil {
+			tr.CloseIdleConnections()
+			return nil, err
+		}
+		resp.Body = &idleClosingBody{ReadCloser: resp.Body, closeIdle: tr.CloseIdleConnections}
+		return resp, nil
+	}
+	cloned := req.Clone(req.Context())
+	if cloned.Host == "" {
+		cloned.Host = req.URL.Host
+	}
+	cloned.URL.Host = pinnedAddr
+	return p.roundTrip(p.transport, cloned)
+}
+
+func cloneTLSConfigForHost(base *tls.Config, serverName string) *tls.Config {
+	var cfg *tls.Config
+	if base != nil {
+		cfg = base.Clone()
+	} else {
+		cfg = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	cfg.ServerName = serverName
+	return cfg
+}
+
+func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.URL, pinnedTargetAddr, targetHost string) (net.Conn, error) {
+	proxyHost := proxyURL.Hostname()
+	proxyPort := proxyURL.Port()
+	if proxyPort == "" {
+		if proxyURL.Scheme == schemeHTTPS {
+			proxyPort = "443"
+		} else {
+			proxyPort = "80"
+		}
+	}
+	dialFn := base.DialContext
+	if dialFn == nil {
+		dialFn = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	}
+	conn, err := dialFn(ctx, "tcp", net.JoinHostPort(proxyHost, proxyPort))
+	if err != nil {
+		return nil, err
+	}
+	handshakeTimeout := base.TLSHandshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = 10 * time.Second
+	}
+	ioCtx, cancelIO := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancelIO()
+	rawConn := conn
+	stopClose := context.AfterFunc(ioCtx, func() {
+		_ = rawConn.SetDeadline(time.Now())
+		_ = rawConn.Close()
+	})
+	defer stopClose()
+
+	if proxyURL.Scheme == schemeHTTPS {
+		outerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, proxyHost))
+		if err := outerConn.HandshakeContext(ioCtx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		conn = outerConn
+	}
+	connectReq := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Opaque: pinnedTargetAddr},
+		Host:   pinnedTargetAddr,
+		Header: make(http.Header),
+	}
+	if proxyURL.User != nil {
+		pw, _ := proxyURL.User.Password()
+		creds := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
+		connectReq.Header.Set("Proxy-Authorization", "Basic "+creds)
+	}
+	if err := connectReq.Write(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("proxy CONNECT %s failed: %s", pinnedTargetAddr, resp.Status)
+	}
+	innerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, targetHost))
+	if err := innerConn.HandshakeContext(ioCtx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return innerConn, nil
+}
+
+// PinnedDialer dials resolved, SSRF-validated IP addresses and implements proxy.Dialer and proxy.ContextDialer.
+type PinnedDialer struct {
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+// NewPinnedDialer creates a dialer that validates resolved IPs against public ranges and allowedCIDRs.
+func NewPinnedDialer(allowedCIDRs []*net.IPNet, dialTimeout time.Duration) *PinnedDialer {
+	if dialTimeout <= 0 {
+		dialTimeout = 30 * time.Second
+	}
+	base := (&net.Dialer{Timeout: dialTimeout}).DialContext
+	return &PinnedDialer{
+		dialContext: pinnedDialerWithTimeout(base, copyCIDRs(allowedCIDRs), dialTimeout),
+	}
+}
+
+// DialContext validates and dials addr using ctx.
+func (d *PinnedDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.dialContext(ctx, network, addr)
+}
+
+// Dial validates and dials addr using a background context.
+func (d *PinnedDialer) Dial(network, addr string) (net.Conn, error) {
+	return d.dialContext(context.Background(), network, addr)
+}
+
+func copyCIDRs(allowedCIDRs []*net.IPNet) []*net.IPNet {
+	var copied []*net.IPNet
+	for _, cidr := range allowedCIDRs {
+		if cidr != nil {
+			copied = append(copied, cidr)
+		}
+	}
+	return copied
 }
 
 // WrapTransportWithSSRFCheck wraps the given transport's dialer to block connections to private or internal IP addresses.
@@ -199,13 +423,7 @@ func WrapTransportWithAllowedCIDRs(transport *http.Transport, allowedCIDRs []*ne
 	if len(dialBudget) > 0 {
 		budget = dialBudget[0]
 	}
-	var copied []*net.IPNet
-	for _, cidr := range allowedCIDRs {
-		if cidr != nil {
-			copied = append(copied, cidr)
-		}
-	}
-	return wrapTransportWithSSRFCheck(transport, copied, budget)
+	return wrapTransportWithSSRFCheck(transport, copyCIDRs(allowedCIDRs), budget)
 }
 
 func wrapTransportWithSSRFCheck(transport *http.Transport, allowedCIDRs []*net.IPNet, dialTimeout time.Duration) *http.Transport {

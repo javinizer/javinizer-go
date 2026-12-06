@@ -114,12 +114,14 @@ type ScannerNarrowConfig struct {
 // TempNarrowConfig holds the fields consumed by temp handlers that serve
 // ephemeral poster images and proxy remote images for the preview UI.
 type TempNarrowConfig struct {
-	TempDir             string // temp directory for batch artifacts
-	ScraperUserAgent    string // user-agent for proxied image requests
-	ScraperReferer      string // referer for proxied image requests
-	ImageCacheEnabled   bool   // server-side image cache on/off
-	ImageCacheTTLHours  int    // cache TTL in hours
-	ImageCacheMaxSizeMB int    // image cache disk quota in MB (0 disables)
+	TempDir             string             // temp directory for batch artifacts
+	ScraperUserAgent    string             // user-agent for proxied image requests
+	ScraperReferer      string             // referer for proxied image requests
+	ProxyConfig         models.ProxyConfig // scraper proxy config for proxied image fetches
+	DownloadProxyConfig models.ProxyConfig // download proxy config for proxied image fetches
+	ImageCacheEnabled   bool               // server-side image cache on/off
+	ImageCacheTTLHours  int                // cache TTL in hours
+	ImageCacheMaxSizeMB int                // image cache disk quota in MB (0 disables)
 }
 
 // MatcherNarrowConfig holds the fields consumed by the runtime manager
@@ -178,6 +180,8 @@ func (c APIConfig) TempConfig() *TempNarrowConfig {
 		TempDir:             c.TempDir,
 		ScraperUserAgent:    c.ScraperUserAgent,
 		ScraperReferer:      c.ScraperReferer,
+		ProxyConfig:         c.ProxyConfig,
+		DownloadProxyConfig: c.DownloadProxyConfig,
 		ImageCacheEnabled:   c.ImageCacheEnabled,
 		ImageCacheTTLHours:  c.ImageCacheTTLHours,
 		ImageCacheMaxSizeMB: c.ImageCacheMaxSizeMB,

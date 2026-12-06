@@ -184,7 +184,7 @@ func TestMiss_NewRestyClientWithFlareSolverr_EnabledWithProxy(t *testing.T) {
 func TestMiss_FlareSolverr_ResetPersistentSession_EmptySessionID(t *testing.T) {
 	fs := &FlareSolverr{}
 	// Should be a no-op with empty sessionID
-	fs.resetPersistentSessionLocked("")
+	fs.resetPersistentSession("")
 	assert.Equal(t, "", fs.persistentSessionID)
 }
 
