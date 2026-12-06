@@ -266,6 +266,18 @@ func (c *countingWritesFs) OpenFile(name string, flag int, perm os.FileMode) (af
 	return f, nil
 }
 
+func (c *countingWritesFs) Rename(oldname, newname string) error {
+	if err := c.Fs.Rename(oldname, newname); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.writes[filepath.ToSlash(oldname)]; n > 0 {
+		c.writes[filepath.ToSlash(newname)] += n
+	}
+	return nil
+}
+
 func (c *countingWritesFs) count(path string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

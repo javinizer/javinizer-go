@@ -140,7 +140,7 @@ func TestDownloadFromURL_CropParkFailureRestoresFull(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-4-full.jpg", []byte("origfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-4.jpg", []byte("origcrop"), 0o644))
-	fs := renameFailWhereFS{Fs: base, fail: func(_, n string) bool { return strings.HasSuffix(n, "BAD-4.jpg.dlbak") }}
+	fs := renameFailWhereFS{Fs: base, fail: func(_, n string) bool { return strings.Contains(n, "BAD-4.jpg.") && strings.HasSuffix(n, ".dlbak") }}
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-4", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to park previous cropped poster")
@@ -166,15 +166,16 @@ func TestDownloadFromURL_CropParkFailureRestoreWarns(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-5-full.jpg", []byte("origfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-5.jpg", []byte("origcrop"), 0o644))
 	wedged := func(o, n string) bool {
-		return strings.HasSuffix(n, "BAD-5.jpg.dlbak") ||
+		return (strings.Contains(n, "BAD-5.jpg.") && strings.HasSuffix(n, ".dlbak")) ||
 			(strings.HasSuffix(o, ".dlbak") && n == filepath.ToSlash(dir)+"/BAD-5-full.jpg")
 	}
 	fs := renameFailWhereFS{Fs: base, fail: wedged}
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-5", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to park previous cropped poster")
-	_, bakErr := base.Stat(dir + "/BAD-5-full.jpg.dlbak")
-	assert.NoError(t, bakErr, "full park survives its wedged restore")
+	baks, bakErr := afero.Glob(base, dir+"/BAD-5-full.jpg.*.dlbak")
+	require.NoError(t, bakErr)
+	assert.Len(t, baks, 1, "full park survives its wedged restore")
 }
 
 // Failure-path restore warns: copy fails AND the deferred restores wedge —
@@ -200,9 +201,10 @@ func TestDownloadFromURL_DeferRestoreWarns(t *testing.T) {
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job2", "BAD-6", srv.URL+"/img.jpg", "", "")
 	require.Error(t, err)
-	for _, p := range []string{dir + "/BAD-6-full.jpg.dlbak", dir + "/BAD-6.jpg.dlbak"} {
-		_, stErr := base.Stat(p)
-		assert.NoError(t, stErr, "wedged restore keeps the parked original: %s", p)
+	for _, pattern := range []string{dir + "/BAD-6-full.jpg.*.dlbak", dir + "/BAD-6.jpg.*.dlbak"} {
+		baks, stErr := afero.Glob(base, pattern)
+		require.NoError(t, stErr)
+		assert.Len(t, baks, 1, "wedged restore keeps the parked original: %s", pattern)
 	}
 }
 
@@ -316,8 +318,9 @@ func TestDownloadFromURL_FinalizeFailureRestoreAlsoFails(t *testing.T) {
 	require.ErrorContains(t, err, "failed to finalize image download")
 	_, cErr := base.Stat(dir + "/FIN-2-full.jpg")
 	assert.Error(t, cErr, "canon removed pre-finalize; restore wedged — absent")
-	_, bakErr := base.Stat(dir + "/FIN-2-full.jpg.dlbak")
-	assert.NoError(t, bakErr, "parked original retained for salvage")
+	baks, bakErr := afero.Glob(base, dir+"/FIN-2-full.jpg.*.dlbak")
+	require.NoError(t, bakErr)
+	assert.Len(t, baks, 1, "parked original retained for salvage")
 }
 
 // local-review coverage: the undecidable-crop-stat arm whose restore rename
@@ -342,8 +345,9 @@ func TestDownloadFromURL_CropStatErrorRestoreAlsoFails(t *testing.T) {
 	crop, cerr := afero.ReadFile(base, dir+"/CST-2.jpg")
 	require.NoError(t, cerr)
 	assert.Equal(t, "originalcrop", string(crop), "healthy crop canon never touched")
-	_, bakErr := base.Stat(dir + "/CST-2-full.jpg.dlbak")
-	assert.NoError(t, bakErr, "restore wedged — parked full leg retained for salvage")
+	baks, bakErr := afero.Glob(base, dir+"/CST-2-full.jpg.*.dlbak")
+	require.NoError(t, bakErr)
+	assert.Len(t, baks, 1, "restore wedged — parked full leg retained for salvage")
 }
 
 // local codex review P1 (crop leg): the undecidable-crop-stat arm must undo

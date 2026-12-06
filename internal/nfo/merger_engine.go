@@ -150,7 +150,6 @@ var stringMergeSpecs = []stringMergeSpec{
 	{"OriginalFileName", func(m *models.Movie) string { return m.OriginalFileName }, func(m *models.Movie) string { return m.OriginalFileName }, func(m *models.Movie, v string) { m.OriginalFileName = v }},
 	{"SourceName", func(m *models.Movie) string { return m.SourceName }, func(m *models.Movie) string { return m.SourceName }, func(m *models.Movie, v string) { m.SourceName = v }},
 	{"SourceURL", func(m *models.Movie) string { return m.SourceURL }, func(m *models.Movie) string { return m.SourceURL }, func(m *models.Movie, v string) { m.SourceURL = v }},
-	{"CroppedPosterURL", func(m *models.Movie) string { return m.Poster.CroppedPosterURL }, func(m *models.Movie) string { return m.Poster.CroppedPosterURL }, func(m *models.Movie, v string) { m.Poster.CroppedPosterURL = v }},
 	{"OriginalPosterURL", func(m *models.Movie) string { return m.Poster.OriginalPosterURL }, func(m *models.Movie) string { return m.Poster.OriginalPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalPosterURL = v }},
 	{"OriginalCroppedPosterURL", func(m *models.Movie) string { return m.Poster.OriginalCroppedPosterURL }, func(m *models.Movie) string { return m.Poster.OriginalCroppedPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalCroppedPosterURL = v }},
 	{"OriginalCoverURL", func(m *models.Movie) string { return m.Poster.OriginalCoverURL }, func(m *models.Movie) string { return m.Poster.OriginalCoverURL }, func(m *models.Movie, v string) { m.Poster.OriginalCoverURL = v }},
@@ -347,6 +346,7 @@ func mergeAvailableMovieMetadata(scraped, nfo *models.Movie, scalarStrategy Merg
 	}
 	merged.Genres = mergeGenres("Genres", scraped.Genres, nfo.Genres, arrayStrategy, fm)
 	merged.Screenshots = mergeStringSlice("Screenshots", scraped.Screenshots, nfo.Screenshots, arrayStrategy, fm)
+	merged.Translations = mergeTranslations("Translations", scraped.Translations, nfo.Translations, arrayStrategy, fm)
 
 	// Timestamps
 	merged.CreatedAt = scraped.CreatedAt
@@ -568,6 +568,12 @@ func mergeStringSlice(fieldName string, scraped, nfo []string, strategy MergeStr
 	})
 }
 
+func mergeTranslations(fieldName string, scraped, nfo []models.MovieTranslation, strategy MergeStrategy, fm *fieldMerger) []models.MovieTranslation {
+	return mergeSlice(fieldName, scraped, nfo, strategy, fm, func(t models.MovieTranslation) string {
+		return strings.ToLower(strings.TrimSpace(t.Language))
+	})
+}
+
 // metadataFields lists all Movie fields tracked for provenance, excluding CreatedAt/UpdatedAt.
 var metadataFields = []string{
 	"ID", contentIDField, "DisplayTitle", "Title", "OriginalTitle",
@@ -586,7 +592,9 @@ var metadataFields = []string{
 // float64, bool, *bool, *time.Time, slice). Spec tables are the single source
 // of truth — there is no fallback to a hand-maintained switch.
 func isFieldEmptySpec(fieldName string, movie *models.Movie) bool {
-	// Check string specs
+	if fieldName == "CroppedPosterURL" {
+		return strings.TrimSpace(movie.Poster.CroppedPosterURL) == ""
+	}
 	for _, spec := range stringMergeSpecs {
 		if spec.name == fieldName {
 			return strings.TrimSpace(spec.getS(movie)) == ""

@@ -604,6 +604,8 @@ func validateMultipartGroups(validated []MatchResult, demotedIdx map[int]bool) {
 			}
 			validated[i].PartNumber = 0
 			validated[i].PartSuffix = ""
+			validated[i].MultipartPattern = ""
+			validated[i].TrailingPrefix = ""
 		}
 	}
 }

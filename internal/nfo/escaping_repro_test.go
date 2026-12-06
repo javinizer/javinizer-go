@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -51,6 +52,14 @@ type failingWriteFile struct {
 
 func (fs *failingWriteFs) Create(name string) (afero.File, error) {
 	f, err := fs.Fs.Create(name)
+	if err != nil {
+		return nil, err
+	}
+	return &failingWriteFile{File: f}, nil
+}
+
+func (fs *failingWriteFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	f, err := fs.Fs.OpenFile(name, flag, perm)
 	if err != nil {
 		return nil, err
 	}

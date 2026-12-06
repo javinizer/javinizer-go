@@ -637,23 +637,42 @@ func newModifierPipeline(e *Engine) []modifierStep {
 			return value, false
 		},
 
-		// Step 6: Padding modifiers for numeric fields (INDEX, PART, DISC).
 		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
 			switch tagName {
 			case "INDEX", "PART", "DISC":
 				if modifier != "" && value != "" {
-					// Preserve original behavior: use modifier as format width even if invalid
-					// (e.g., <INDEX:xyz> with Index=5 produces "5yzd" via fmt.Sprintf("%0xyzd", 5))
-					format := fmt.Sprintf("%%0%sd", modifier)
-					num, parseErr := strconv.Atoi(value)
-					if parseErr == nil {
-						return fmt.Sprintf(format, num), true
+					if width, ok := parsePaddingWidth(modifier); ok {
+						if num, parseErr := strconv.Atoi(value); parseErr == nil {
+							return fmt.Sprintf("%0*d", width, num), true
+						}
 					}
+					return value, true
 				}
 			}
 			return value, false
 		},
 	}
+}
+
+const maxNumericPaddingWidth = 9
+
+func parsePaddingWidth(modifier string) (int, bool) {
+	if modifier == "" {
+		return 0, false
+	}
+	for i := 0; i < len(modifier); i++ {
+		if modifier[i] < '0' || modifier[i] > '9' {
+			return 0, false
+		}
+	}
+	trimmed := strings.TrimLeft(modifier, "0")
+	if trimmed == "" {
+		return 0, false
+	}
+	if len(trimmed) > 1 {
+		return maxNumericPaddingWidth, true
+	}
+	return int(trimmed[0] - '0'), true
 }
 
 // formatDateFromString formats a date string (expected "2006-01-02") according to a pattern.
@@ -1090,17 +1109,13 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 		return parsedModifier{}
 	}
 
-	// Extract DELIM=value first so the value can freely contain commas.
-	// The keyword is case-insensitive but the value itself is preserved as-is.
 	var delimited string
 	delimSet := false
 	prefix := modifier
-	if idx := strings.Index(strings.ToUpper(modifier), "DELIM="); idx >= 0 {
+	if idx := indexDelimKeyword(modifier); idx >= 0 {
 		delimSet = true
 		delimited = modifier[idx+len("DELIM="):]
 		prefix = modifier[:idx]
-		// Trim any trailing comma in prefix so the keyword-split step doesn't
-		// see an empty trailing element.
 		prefix = strings.TrimRight(prefix, ",")
 	}
 
@@ -1221,4 +1236,28 @@ func isUnknownActressName(name string) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(name), "unknown")
+}
+
+func indexDelimKeyword(s string) int {
+	const keyword = "DELIM="
+	if len(s) < len(keyword) {
+		return -1
+	}
+	for i := 0; i <= len(s)-len(keyword); i++ {
+		match := true
+		for j := 0; j < len(keyword); j++ {
+			b := s[i+j]
+			if b >= 'a' && b <= 'z' {
+				b -= 'a' - 'A'
+			}
+			if b != keyword[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
 }

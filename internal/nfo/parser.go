@@ -33,16 +33,16 @@ func ParseNFO(fs afero.Fs, filePath string) (*ParseResult, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	// Limit reader to prevent memory exhaustion on large files
-	limited := io.LimitReader(f, maxNFOSize)
+	limited := &io.LimitedReader{R: f, N: maxNFOSize}
 
-	// Parse XML using streaming decoder
 	decoder := xml.NewDecoder(limited)
 	var nfoMovie Movie
 	if err := decoder.Decode(&nfoMovie); err != nil {
-		// Check if error is due to size limit
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return nil, fmt.Errorf("NFO file exceeds maximum size of %d bytes", maxNFOSize)
+		if (err == io.EOF || err == io.ErrUnexpectedEOF) && limited.N == 0 {
+			var extra [1]byte
+			if n, _ := f.Read(extra[:]); n > 0 {
+				return nil, fmt.Errorf("NFO file exceeds maximum size of %d bytes", maxNFOSize)
+			}
 		}
 		return nil, fmt.Errorf("failed to parse NFO XML: %w", err)
 	}

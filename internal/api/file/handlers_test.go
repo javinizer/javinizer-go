@@ -935,7 +935,7 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 	router := gin.New()
 	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
-	t.Run("recursive scan with filter skips non-matching directories", func(t *testing.T) {
+	t.Run("recursive scan with filter traverses non-matching directories", func(t *testing.T) {
 		reqBody := contracts.ScanRequest{Path: tempDir, Recursive: true, Filter: "IPX"}
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
@@ -952,18 +952,16 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 		err = json.Unmarshal(w.Body.Bytes(), &response)
 		require.NoError(t, err)
 
-		// Should find: IPX-001.mp4 (root), IPX-002.mp4 (in IPX-folder)
-		// Should NOT find: ABC-001.mp4 (doesn't match filter), IPX-003.mp4 (in OTHER-folder which doesn't match)
-		assert.Equal(t, 2, response.Count, "Filter should only find files in matching directories")
+		assert.Equal(t, 3, response.Count)
 
 		paths := make([]string, len(response.Files))
 		for i, f := range response.Files {
 			paths[i] = f.Path
 		}
-		assert.True(t, containsPath(paths, "IPX-001.mp4"), "Should find IPX-001.mp4 in root (matches filter)")
-		assert.True(t, containsPath(paths, "IPX-002.mp4"), "Should find IPX-002.mp4 in IPX-folder")
-		assert.False(t, containsPath(paths, "ABC-001.mp4"), "Should NOT find ABC-001.mp4 (doesn't match filter)")
-		assert.False(t, containsPath(paths, "IPX-003.mp4"), "Should NOT find IPX-003.mp4 (in OTHER-folder which doesn't match)")
+		assert.True(t, containsPath(paths, "IPX-001.mp4"))
+		assert.True(t, containsPath(paths, "IPX-002.mp4"))
+		assert.True(t, containsPath(paths, "IPX-003.mp4"))
+		assert.False(t, containsPath(paths, "ABC-001.mp4"))
 	})
 
 	t.Run("recursive scan without filter finds all files", func(t *testing.T) {
@@ -1004,8 +1002,7 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 		err = json.Unmarshal(w.Body.Bytes(), &response)
 		require.NoError(t, err)
 
-		// Should still find IPX files (case insensitive)
-		assert.Equal(t, 2, response.Count, "Lowercase filter should match uppercase directories/files")
+		assert.Equal(t, 3, response.Count)
 	})
 }
 
