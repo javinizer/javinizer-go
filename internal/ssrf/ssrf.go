@@ -1,7 +1,10 @@
 package ssrf
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -266,17 +269,14 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 			port = "80"
 		}
 	}
-	cloned := req.Clone(req.Context())
-	if cloned.Host == "" {
-		cloned.Host = req.URL.Host
-	}
-	cloned.URL.Host = net.JoinHostPort(ips[0].String(), port)
-	if cloned.URL.Scheme == schemeHTTPS && net.ParseIP(host) == nil {
+	pinnedAddr := net.JoinHostPort(ips[0].String(), port)
+	if req.URL.Scheme == schemeHTTPS {
 		tr := p.transport.Clone()
-		if tr.TLSClientConfig.ServerName == "" {
-			tr.TLSClientConfig.ServerName = host
+		tr.Proxy = nil
+		tr.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialHTTPSViaProxy(ctx, p.transport, proxyURL, pinnedAddr, host)
 		}
-		resp, err := p.roundTrip(tr, cloned)
+		resp, err := p.roundTrip(tr, req)
 		if err != nil {
 			tr.CloseIdleConnections()
 			return nil, err
@@ -284,7 +284,82 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 		resp.Body = &idleClosingBody{ReadCloser: resp.Body, closeIdle: tr.CloseIdleConnections}
 		return resp, nil
 	}
+	cloned := req.Clone(req.Context())
+	if cloned.Host == "" {
+		cloned.Host = req.URL.Host
+	}
+	cloned.URL.Host = pinnedAddr
 	return p.roundTrip(p.transport, cloned)
+}
+
+func cloneTLSConfigForHost(base *tls.Config, serverName string) *tls.Config {
+	var cfg *tls.Config
+	if base != nil {
+		cfg = base.Clone()
+	} else {
+		cfg = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	cfg.ServerName = serverName
+	return cfg
+}
+
+func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.URL, pinnedTargetAddr, targetHost string) (net.Conn, error) {
+	proxyHost := proxyURL.Hostname()
+	proxyPort := proxyURL.Port()
+	if proxyPort == "" {
+		if proxyURL.Scheme == schemeHTTPS {
+			proxyPort = "443"
+		} else {
+			proxyPort = "80"
+		}
+	}
+	dialFn := base.DialContext
+	if dialFn == nil {
+		dialFn = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	}
+	conn, err := dialFn(ctx, "tcp", net.JoinHostPort(proxyHost, proxyPort))
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL.Scheme == schemeHTTPS {
+		outerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, proxyHost))
+		if err := outerConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		conn = outerConn
+	}
+	connectReq := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Opaque: pinnedTargetAddr},
+		Host:   pinnedTargetAddr,
+		Header: make(http.Header),
+	}
+	if proxyURL.User != nil {
+		pw, _ := proxyURL.User.Password()
+		creds := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
+		connectReq.Header.Set("Proxy-Authorization", "Basic "+creds)
+	}
+	if err := connectReq.Write(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("proxy CONNECT %s failed: %s", pinnedTargetAddr, resp.Status)
+	}
+	innerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, targetHost))
+	if err := innerConn.HandshakeContext(ctx); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return innerConn, nil
 }
 
 // PinnedDialer dials resolved, SSRF-validated IP addresses and implements proxy.Dialer and proxy.ContextDialer.
