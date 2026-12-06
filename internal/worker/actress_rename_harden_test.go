@@ -45,7 +45,7 @@ func TestUpdateMovie_TitleOnlyEdit_NoActressWrites(t *testing.T) {
 		Movie:         &models.Movie{ID: "ABC-001", Title: "Old", Actresses: []models.Actress{a1, a2}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 
 	// Title-only edit: actresses unchanged.
@@ -78,7 +78,7 @@ func TestUpdateMovie_Rename_PreservesCreatedAt(t *testing.T) {
 		Movie:         &models.Movie{ID: "ABF-153", Actresses: []models.Actress{a}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	edited := a
 	edited.FirstName = "Umis"
@@ -114,7 +114,7 @@ func TestUpdateMovie_Rename_BumpsUpdatedAtOnlyForRenamed(t *testing.T) {
 		Movie:         &models.Movie{ID: "M-1", Actresses: []models.Actress{a, b}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	editedA := a
 	editedA.FirstName = "Umis"
@@ -148,7 +148,7 @@ func TestUpdateMovie_Rename_DMMIDZeroCollision_StaysByD(t *testing.T) {
 		}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	// Rename A's JapaneseName to "X" (collides with B's "X").
 	require.NoError(t, ej.UpdateMovie(context.Background(), "file1.mp4",
@@ -178,7 +178,7 @@ func TestUpdateMovie_Rename_MultiPart_Idempotent(t *testing.T) {
 		Movie:         &models.Movie{ID: "ABF-153", Actresses: []models.Actress{a}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	edited := a
 	edited.FirstName = "Umis"
@@ -220,7 +220,7 @@ func TestUpdateMovie_Rename_StaleID_CreatesFreshNotResurrected(t *testing.T) {
 		}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	require.NoError(t, ej.UpdateMovie(context.Background(), "file1.mp4",
 		&models.Movie{ID: "M-1", Actresses: []models.Actress{

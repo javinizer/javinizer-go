@@ -352,7 +352,6 @@ func startScrapeUseCase(
 		Update:                update,
 		ApplyPlan:             plan,
 		WF:                    wf,
-		FileMatchInfo:         matchInfo,
 	})
 
 	// A shutdown racing admitted persistence must join this path, cancel the

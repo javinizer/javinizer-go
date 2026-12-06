@@ -316,16 +316,6 @@ type JobCanceller interface {
 // Handler-oriented composites
 // ---------------------------------------------------------------------------
 
-// EditableJob is the composite interface for movie editing handlers.
-// returned by JobStore.GetJobForEdit for movie_edit and exclude handlers.
-// movie persistence is routed through UpdateMovie, which persists
-// to DB before updating in-memory state — callers no longer call MovieRepo directly.
-type EditableJob interface {
-	JobReader
-	resultstore.MovieLookup
-	JobEditor
-}
-
 // ControlledJob is the composite interface for phase execution handlers.
 // returned by JobStore.GetJobForControl for rescrape, organize,
 // scrape, cancel, and revert handlers.
@@ -556,15 +546,6 @@ func (je *jobEditorImpl) WithMovieEditLock(movieID string, fn func(m *LockedMovi
 	return je.editor().WithMovieEditLock(movieID, fn)
 }
 
-// editableJobAdapter satisfies EditableJob by composing jobReaderImpl,
-// resultstore.MovieLookup, and jobEditorImpl. genuinely decomposed —
-// no *BatchJob embedding.
-type editableJobAdapter struct {
-	JobReader
-	resultstore.MovieLookup
-	JobEditor
-}
-
 // phaseControllerImpl satisfies PhaseController using closures from BatchJob.
 // replaces *BatchJob embedding in controlledJobAdapter,
 // eliminating the direct dependency on *BatchJob for the control path.
@@ -676,7 +657,6 @@ func (s *standaloneJobAdapter) Run(ctx context.Context) error {
 var (
 	_ JobReader         = (*jobReaderImpl)(nil)
 	_ JobEditor         = (*jobEditorImpl)(nil)
-	_ EditableJob       = (*editableJobAdapter)(nil)
 	_ ControlledJob     = (*controlledJobAdapter)(nil)
 	_ BatchJobInterface = (*batchJobAdapter)(nil)
 	_ StandaloneJob     = (*standaloneJobAdapter)(nil)

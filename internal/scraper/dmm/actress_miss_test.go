@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -165,8 +166,16 @@ func TestNormalizeActressThumbURL_LeadingWhitespace(t *testing.T) {
 
 func TestTryActressThumbURLs_FoundViaHTTP(t *testing.T) {
 	var calls atomic.Int32
+	bothIn := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if calls.Add(1) == 2 {
+			close(bothIn)
+		}
+		select {
+		case <-bothIn:
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
 		assert.Equal(t, http.MethodHead, r.Method)
 		assert.Contains(t, []string{"/mono/actjpgs/hatano_yui.jpg", "/mono/actjpgs/yui_hatano.jpg"}, r.URL.Path)
 		w.WriteHeader(http.StatusOK)

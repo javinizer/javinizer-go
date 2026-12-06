@@ -1,9 +1,8 @@
 # Mockery v3 configuration for javinizer-go
-# Generates type-safe mocks for all repository and client interfaces
+# Generates type-safe mocks for actively used test seams
 # Usage: make mocks
 
 packages:
-  # Repository interfaces (8 total) from internal/database/
   github.com/javinizer/javinizer-go/internal/database:
     config:
       dir: "internal/mocks"
@@ -12,24 +11,17 @@ packages:
     interfaces:
       MovieRepositoryInterface:
       ActressRepositoryInterface:
-      MovieCreditRepositoryInterface:
+      ActressAliasRepositoryInterface:
       CreditCollisionRepositoryInterface:
       GenreReplacementRepositoryInterface:
+      GenreRepositoryInterface:
+      GenreTranslationRepositoryInterface:
+      WordReplacementRepositoryInterface:
       HistoryRepositoryInterface:
       BatchFileOperationRepositoryInterface:
       EventRepositoryInterface:
-      MovieTagRepositoryInterface:
-      ActressAliasRepositoryInterface:
-      ContentIDMappingRepositoryInterface:
-      GenreTranslationRepositoryInterface:
-      ActressTranslationRepositoryInterface:
       JobRepositoryInterface:
-      ApiTokenRepositoryInterface:
-      WordReplacementRepositoryInterface:
-      GenreRepositoryInterface:
-      ProfileRepositoryInterface:
 
-  # HTTP client interface from internal/httpclient
   github.com/javinizer/javinizer-go/internal/httpclient:
     config:
       dir: "internal/mocks"
@@ -38,7 +30,6 @@ packages:
     interfaces:
       HTTPClient:
 
-  # Scraper interface from internal/models
   github.com/javinizer/javinizer-go/internal/models:
     config:
       dir: "internal/mocks"
@@ -46,39 +37,7 @@ packages:
       pkgname: "mocks"
     interfaces:
       Scraper:
-      URLHandler:
-      DownloadProxyResolver:
 
-  # Aggregator interface from internal/aggregator
-  github.com/javinizer/javinizer-go/internal/aggregator:
-    config:
-      dir: "internal/mocks"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "mocks"
-    interfaces:
-      AggregatorInterface:
-
-  # ScraperInterface from internal/scrape
-  github.com/javinizer/javinizer-go/internal/scrape:
-    config:
-      dir: "internal/mocks"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "mocks"
-    interfaces:
-      ScraperInterface:
-
-  # WorkflowInterface from internal/workflow
-  # NOTE: Separate directory to avoid import cycle:
-  #   downloader_test → internal/mocks → workflow → downloader
-  github.com/javinizer/javinizer-go/internal/workflow:
-    config:
-      dir: "internal/mocks/workflow"
-      filename: "{{.InterfaceName}}.go"
-      pkgname: "workflowmocks"
-    interfaces:
-      WorkflowInterface:
-
-  # EventEmitter interface from internal/eventlog
   github.com/javinizer/javinizer-go/internal/eventlog:
     config:
       dir: "internal/mocks"
@@ -87,14 +46,18 @@ packages:
     interfaces:
       EventEmitter:
 
-  # EditableJob and ControlledJob from internal/worker
-  # NOTE: Separate directory to avoid import cycle with API tests
+  github.com/javinizer/javinizer-go/internal/workflow:
+    config:
+      dir: "internal/mocks/workflow"
+      filename: "{{.InterfaceName}}.go"
+      pkgname: "workflowmocks"
+    interfaces:
+      WorkflowInterface:
+
   github.com/javinizer/javinizer-go/internal/worker:
     config:
       dir: "internal/mocks/worker"
       filename: "{{.InterfaceName}}.go"
       pkgname: "workermocks"
     interfaces:
-      EditableJob:
-      ControlledJob:
       BatchJobInterface:

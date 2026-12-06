@@ -1,60 +1,24 @@
 package worker
 
 import (
-	"context"
-
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/matcher"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// BatchJobOptions carries only the per-call varying fields for job construction.
-// Infrastructure dependencies (workflow, matcher, posterGen, BatchJobConfig) are
-// owned by the BatchJobFactory — callers do not need to know about them.
-//
-// This is the "narrow waist" of the construction seam: adding a new per-call
-// field changes BatchJobOptions and the factory, not 3+ callers independently.
+// BatchJobOptions carries per-call overrides for batch job construction.
 type BatchJobOptions struct {
-	// Job identification (pre-generated for API; empty for auto-generated)
-	ID string
-
-	// Per-job configuration
+	ID                    string
 	ProfileID             string
 	Destination           string
 	OperationModeOverride operationmode.OperationMode
 	Update                *bool
 	ApplyPlan             *applyplan.Plan
-
-	// Per-call scrape configuration
-	SelectedScrapers []string
-	Strict           bool
-	Force            bool
-	FileMatchInfo    map[string]models.FileMatchInfo
-
-	// Per-call apply configuration
-	OrganizeOptions     workflow.OrganizeOptions
-	MergeOptions        workflow.MergeOptions
-	GenerateNFO         bool
-	Download            bool
-	DownloadExtrafanart *bool
-	DryRun              bool
-
-	// Hooks (apply-phase only)
-	PreApplyFunc  func(ctx context.Context, afc *ApplyFileContext) error
-	PostApplyFunc func(ctx context.Context, afc *ApplyFileContext, afr *ApplyFileResult)
-
-	// Per-call rescrape configuration
-	ManualSearchInput string
-
-	// WF override: if set, used for this job instead of the factory's default.
-	// The API handler creates a per-job WF via GetBatchWorkflow(jobID) and
-	// passes it here. When empty, the factory's default WF is used (CLI/TUI).
-	WF workflow.WorkflowInterface
+	WF                    workflow.WorkflowInterface
 }
 
 // BatchJobFactoryInterface encapsulates job construction and phase configuration.

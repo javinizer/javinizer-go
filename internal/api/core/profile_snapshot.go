@@ -131,17 +131,22 @@ func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config,
 	return mergedCfg, err
 }
 
-func mergeAndValidateProfileConfig(baseCfg *config.Config, p *profile.Profile) (*config.Config, *scraperutil.ScraperRegistry, error) {
-	mergedCfg, err := profile.ApplyProfile(baseCfg, p)
-	if err != nil {
-		return nil, nil, err
-	}
+func newRegisteredScraperRegistry() *scraperutil.ScraperRegistry {
 	reg := scraperutil.NewScraperRegistry()
 	if os.Getenv("JAVINIZER_E2E_SCRAPERS") == "true" {
 		e2emock.Register(reg)
 	} else {
 		scraper.RegisterAll(reg)
 	}
+	return reg
+}
+
+func mergeAndValidateProfileConfig(baseCfg *config.Config, p *profile.Profile) (*config.Config, *scraperutil.ScraperRegistry, error) {
+	mergedCfg, err := profile.ApplyProfile(baseCfg, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg := newRegisteredScraperRegistry()
 	_ = mergedCfg.Scrapers.Finalize(reg)
 	mergedCfg.RecomputeWarnings()
 	if err := config.ValidateScraperOverrides(mergedCfg); err != nil {

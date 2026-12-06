@@ -19,7 +19,7 @@ func TestReviewManualNameEditProtectsAgainstImportOverwrite(t *testing.T) {
 			jq := NewJobStore(nil, nil, repos.MovieRepo, "", nil, nil, WithActressRepo(repos.ActressRepo))
 			job := jq.CreateJobBatch([]string{"file1.mp4"})
 			job.results.UpdateFileResult("file1.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "ABC-001"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ABC-001", Actresses: []models.Actress{a}}})
-			ej, ok := jq.GetJobForEdit(job.ID.String())
+			ej, ok := jq.GetBatchJob(job.ID.String())
 			require.True(t, ok)
 			edited := a
 			edited.FirstName = "Manual"

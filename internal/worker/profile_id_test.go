@@ -36,9 +36,9 @@ func TestBatchJob_ProfileIDLifecycleAndPersistence(t *testing.T) {
 	assert.Equal(t, "prof-a", job.GetProfileID())
 	assert.Equal(t, "prof-a", job.GetStatus().ProfileID)
 
-	editable, ok := store.GetJobForEdit("job-prof-1")
+	batchJob, ok := store.GetBatchJob("job-prof-1")
 	require.True(t, ok)
-	assert.Equal(t, "prof-a", editable.GetProfileID())
+	assert.Equal(t, "prof-a", batchJob.GetProfileID())
 
 	ctrl, ok := store.GetJobForControl("job-prof-1")
 	require.True(t, ok)
@@ -47,7 +47,7 @@ func TestBatchJob_ProfileIDLifecycleAndPersistence(t *testing.T) {
 	require.NoError(t, job.SetProfileID("prof-b"))
 	assert.Equal(t, "prof-b", job.GetProfileID())
 	assert.Equal(t, "prof-b", job.GetStatus().ProfileID)
-	assert.Equal(t, "prof-b", editable.GetProfileID())
+	assert.Equal(t, "prof-b", batchJob.GetProfileID())
 
 	row, err := jobRepo.FindByID(context.Background(), "job-prof-1")
 	require.NoError(t, err)

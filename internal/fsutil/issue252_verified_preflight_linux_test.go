@@ -31,7 +31,7 @@ func issue252VerifiedOperations() []issue252VerifiedOperation {
 			return err
 		}},
 		{"copy-digest", func(fs afero.Fs, src, dst string, p VerifiedSourceProof) error {
-			_, err := CopyFileNoReplaceVerifiedDigest(fs, src, dst, p)
+			_, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, src, dst, p, stagingFileMode())
 			return err
 		}},
 		{"copy-digest-mode", func(fs afero.Fs, src, dst string, p VerifiedSourceProof) error {
@@ -345,7 +345,7 @@ func issue252AllStreamOperations() []issue252VerifiedOperation {
 			return CopyFileNoReplace(fs, src, dst)
 		}},
 		issue252VerifiedOperation{"legacy-copy-digest", func(fs afero.Fs, src, dst string, _ VerifiedSourceProof) error {
-			_, err := CopyFileNoReplaceDigest(fs, src, dst)
+			_, err := copyFileNoReplaceDigest(fs, src, dst)
 			return err
 		}},
 		issue252VerifiedOperation{"legacy-cross-device-move", func(fs afero.Fs, src, dst string, _ VerifiedSourceProof) error {

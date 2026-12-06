@@ -18,70 +18,7 @@ import (
 // deterministically.
 type LinkFunc func(oldname, newname string) error
 
-// LinkFileNoReplaceVerified installs the hard link src→dst bound to a
-// caller-admitted source identity (codex P1, PRRT_kwDORn9KaM6nEnUw) — the
-// hard-link twin of MoveFileNoReplaceVerified / CopyFileNoReplaceVerified.
-// Those composites pin the consumed object through a rename take-aside or an
-// open descriptor; a hard link admits NEITHER binding: link(2) resolves the
-// source BY NAME at the kernel, so a rename-swap landing between the caller's
-// last validation and the link instant re-points the name at a replacement
-// object, and an unverified install publishes a link to THAT — the
-// destination then shares an inode with bytes the admission never proved and
-// the "hard link IS the admitted object" ownership certificate (the deferred
-// publication's mode-keyed pin) would attest a foreign object.
-//
-// The install is therefore bound at the two points the kernel allows:
-//
-//  1. PRE-LINK: the source is opened through openVerifiedSource (delete-shared
-//     on Windows) and the handle's own Stat is re-proven against the admission
-//     proof before the destination is touched — a swap that already landed
-//     refuses typed (ErrTakeAsideForeign) with nothing installed.
-//  2. POST-LINK: link(2) is atomically no-clobber (EEXIST on an occupied
-//     destination), and dst then ALIASES whatever object src named at the link
-//     instant — so the installed entry itself is re-proven against the same
-//     admission proof (no-follow lookup). A swap that won the open→link window
-//     fails that proof. The cleanup binds to the link operation's OWN identity
-//     (codex P1, PRRT_kwDORn9KaM6npnwi): the admitted pre-link object is the
-//     only node this composite provably installed, so an entry still aliasing
-//     it is unlinked through UnlinkVerified bound to THAT captured identity —
-//     never dst's CURRENT one. An entry diverging from it is UNPROVEN: another
-//     writer may have renamed the fresh install aside and replanted dst inside
-//     the link→lstat window, and authenticating the unlink against the entry's
-//     own current identity would delete that foreign successor. Such an entry
-//     is therefore RETAINED byte-intact (unproven outcomes retain — the
-//     round-46 precedent): the typed refusal (ErrTakeAsideForeign) joins
-//     ErrPublishCompleted — the doubt class, since this operation's own bytes
-//     may still stand at another name — AND ErrPublishSuccessorUnproven (codex
-//     P1, PRRT_kwDORn9KaM6nsX9a), the affirmative divergence marker telling the
-//     caller's observe/rollback machinery that the destination's current
-//     occupant is explicitly NOT provably this operation's installed output:
-//     the successor is retained byte-intact, never observed/adopted as the
-//     installed record (which would arm UnlinkVerified against the successor's
-//     own identity) — the same adopt-not posture a wedged compensation avoids
-//     by retaining the PROVEN install. The refused object stays put at the
-//     source name throughout.
-//
-// Lookup classes after the link: NotExist proves nothing stands at the
-// destination (plain refusal — the doubt-as-published class would lie); any
-// other indeterminate answer keeps ErrPublishCompleted, since a bound cleanup
-// has no identity to unlink and the publish may stand. Classification,
-// occupancy, and adoption legs (lexical self / same-inode no-op, typed
-// ErrPublishCollision) mirror the verified move/copy twins through
-// classifyNoreplaceDestination. The link call's own failure passes through
-// unwrapped so callers keep their EXDEV / permission classification. A nil
-// proof preserves the legacy by-name behavior unchanged.
-func LinkFileNoReplaceVerified(fs afero.Fs, src, dst string, link LinkFunc, proof VerifiedSourceProof) error {
-	_, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, link, proof)
-	return err
-}
-
-// LinkFileNoReplaceVerifiedInstall is LinkFileNoReplaceVerified with the
-// INSTALLED entry's proven identity handed back (codex P1,
-// PRRT_kwDORn9KaM6p3Dq1): the composite re-proves the entry it installed
-// against the admitted pre-link object, so that proven stat IS the identity a
-// caller must bind its record to — a later name lookup could authenticate a
-// successor another writer planted after the install. A nil proof keeps the
-// legacy by-name behavior and yields no identity.
+// LinkFileNoReplaceVerifiedInstall installs a verified no-replace hard link and returns its bound install identity.
 func LinkFileNoReplaceVerifiedInstall(fs afero.Fs, src, dst string, link LinkFunc, proof VerifiedSourceProof) (*BoundInstallIdentity, error) {
 	if proof == nil {
 		return nil, link(src, dst)

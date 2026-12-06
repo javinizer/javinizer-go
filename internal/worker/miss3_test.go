@@ -221,7 +221,7 @@ func TestStandaloneJob_UpdateMovie(t *testing.T) {
 		Movie:         &models.Movie{ID: "OLD-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdateMovie(context.Background(), "file1.mp4", &models.Movie{ID: "NEW-001", Title: "Updated"})
 	require.NoError(t, err)
@@ -239,7 +239,7 @@ func TestStandaloneJob_ExcludeFile(t *testing.T) {
 		Movie:         &models.Movie{ID: "EXC-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	ej.ExcludeFile("file1.mp4")
 
@@ -255,7 +255,7 @@ func TestStandaloneJob_ExcludeFile_TriggersCancel(t *testing.T) {
 		Movie:         &models.Movie{ID: "EXC-002"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	ej.ExcludeFile("file1.mp4")
 
@@ -278,7 +278,7 @@ func TestStandaloneJob_UpdatePosterCrop(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "UPC-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdatePosterCrop("UPC-001", "https://example.com/cropped.jpg", nil, false)
 	require.NoError(t, err)
@@ -302,7 +302,7 @@ func TestStandaloneJob_UpdatePosterFromURL(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "UPU-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdatePosterFromURL(context.TODO(), "UPU-001", "https://example.com/new.jpg", "https://example.com/new-cropped.jpg")
 	require.NoError(t, err)

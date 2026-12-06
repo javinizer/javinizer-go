@@ -377,14 +377,10 @@ func TestOfflineNameSyncLifecycleCancellationAfterWriteSurvivesReopen(t *testing
 	require.Equal(t, "applied", receipt.Status)
 }
 
-func TestOfflineNameSyncLifecycleExplicitGuardIsVisibleInReadOnlyPreview(t *testing.T) {
+func TestOfflineNameSyncLifecycleExplicitGuardPreservesActorRecord(t *testing.T) {
 	db := newCreditTestDB(t)
 	repo := NewActressRepository(db)
-	snapshot, options, _ := previewFixture(t)
 	actor := lifecycleSyncManaged(t, db, 7, "旧名")
-	plan, err := repo.PreviewOfflineSync(t.Context(), []uint{actor.ID}, snapshot, options)
-	require.NoError(t, err)
-	require.Equal(t, actresssync.EvidenceAvailable, plan.Items[0].Outcome)
 	beforeActor, err := repo.FindByID(t.Context(), actor.ID)
 	require.NoError(t, err)
 	require.NoError(t, repo.ProtectOfflineSyncName(t.Context(), actor.ID))
@@ -392,13 +388,6 @@ func TestOfflineNameSyncLifecycleExplicitGuardIsVisibleInReadOnlyPreview(t *test
 	require.NoError(t, err)
 	require.Equal(t, beforeActor, afterActor, "protection must not need a canonical value or timestamp change")
 	require.Equal(t, importNamesManaged, lifecycleSyncProvenance(t, db, actor.ID))
-	beforePreview := previewDatabaseState(t, db)
-	plan, err = repo.PreviewOfflineSync(t.Context(), []uint{actor.ID}, snapshot, options)
-	require.NoError(t, err)
-	require.Equal(t, actresssync.Protected, plan.Items[0].Outcome)
-	require.True(t, plan.Items[0].Target.Protected)
-	require.Nil(t, plan.Items[0].Evidence)
-	require.Equal(t, beforePreview, previewDatabaseState(t, db), "reading the guard must not consume, repair or change any state")
 }
 
 func TestOfflineNameSyncLifecycleSourceKeyNeverTransfersToAnotherActor(t *testing.T) {

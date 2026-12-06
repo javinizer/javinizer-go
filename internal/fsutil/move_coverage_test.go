@@ -38,21 +38,21 @@ func TestMoveFileFs_MkdirAllFails(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/src.txt", []byte("data"), 0644))
 
 	roFs := afero.NewReadOnlyFs(fs)
-	err := MoveFileFs(roFs, "/src.txt", "/nested/dir/dst.txt")
+	_, err := MoveFileFsDestReplaced(roFs, "/src.txt", "/nested/dir/dst.txt")
 	assert.Error(t, err, "MkdirAll should fail on readonly fs")
 }
 
 func TestMoveFileFs_RenameFailsNonCrossDevice(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	// Source doesn't exist → Rename fails with a non-cross-device error
-	err := MoveFileFs(fs, "/nonexistent.txt", "/dst.txt")
+	_, err := MoveFileFsDestReplaced(fs, "/nonexistent.txt", "/dst.txt")
 	assert.Error(t, err)
 	assert.NotContains(t, err.Error(), "cross-device", "should be a regular rename error")
 }
 
 func TestMoveFileFs_SourceNotFoundMemMap(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	err := MoveFileFs(fs, "/no-such-file.txt", "/dst.txt")
+	_, err := MoveFileFsDestReplaced(fs, "/no-such-file.txt", "/dst.txt")
 	assert.Error(t, err)
 }
 

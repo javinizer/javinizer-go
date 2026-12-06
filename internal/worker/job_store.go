@@ -684,24 +684,6 @@ func (s *JobStore) GetJob(id string) (*BatchJobStatus, bool) {
 	return job.GetStatus(), true
 }
 
-// GetJobForEdit retrieves an EditableJob for movie editing operations.
-// returns an editableJobAdapter composing jobReaderImpl +
-// ResultTracker + jobEditorImpl. This decouples the edit path from *BatchJob.
-func (s *JobStore) GetJobForEdit(id string) (EditableJob, bool) {
-	s.mu.RLock()
-	job, ok := s.jobs[models.JobID(id)]
-	s.mu.RUnlock()
-	if !ok {
-		return nil, false
-	}
-	a := job.getAdapters()
-	return &editableJobAdapter{
-		JobReader:   a.reader,
-		MovieLookup: a.movieLookup,
-		JobEditor:   a.editor,
-	}, true
-}
-
 // GetJobForControl retrieves a ControlledJob for phase execution operations.
 // returns a controlledJobAdapter composing jobReaderImpl +
 // ResultTracker + *BatchJob (for PhaseController) + JobLifecycle.
