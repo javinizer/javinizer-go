@@ -35,8 +35,8 @@ func (p *mkvProber) canProbe(header []byte) bool {
 	return false
 }
 
-func (p *mkvProber) Probe(_ context.Context, f FileReader) (*VideoInfo, error) {
-	return analyzeMKV(f)
+func (p *mkvProber) Probe(ctx context.Context, f FileReader) (*VideoInfo, error) {
+	return analyzeMKVWithContext(ctx, f)
 }
 
 const (
@@ -66,7 +66,7 @@ const (
 	elemCues          uint32 = 0x1C53BB6B
 )
 
-func analyzeMKV(f FileReader) (*VideoInfo, error) {
+func analyzeMKVWithContext(ctx context.Context, f FileReader) (*VideoInfo, error) {
 	info := &VideoInfo{
 		Container: "mkv",
 	}
@@ -83,13 +83,15 @@ func analyzeMKV(f FileReader) (*VideoInfo, error) {
 	er := newEBMLReader(f)
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		elem, err := er.readElement()
 		if err != nil {
 			if err == io.EOF || err == io.ErrUnexpectedEOF {
 				break
 			}
-			// Propagate unexpected EBML parse errors instead of swallowing them,
-			// so truncated/corrupt MKVs don't return partial metadata as success.
 			return nil, fmt.Errorf("failed to parse MKV element: %w", err)
 		}
 
@@ -98,7 +100,13 @@ func analyzeMKV(f FileReader) (*VideoInfo, error) {
 			parseEBMLHeader(er, elem.size)
 
 		case elemSegment:
-			parseSegment(er, elem.size, info)
+			complete, segErr := parseSegmentWithContext(ctx, er, elem.size, info)
+			if segErr != nil {
+				return nil, segErr
+			}
+			if complete {
+				goto done
+			}
 
 		case elemCluster, elemCues:
 			if elem.size > 0 {
@@ -137,8 +145,7 @@ func parseEBMLHeader(er *ebmlReader, size int64) {
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	for {
 		elem, err := subER.readElement()
@@ -149,44 +156,50 @@ func parseEBMLHeader(er *ebmlReader, size int64) {
 	}
 }
 
-func parseSegment(er *ebmlReader, size int64, info *VideoInfo) {
-	var limitReader io.Reader
-	if size > 0 {
-		limitReader = io.LimitReader(er.r, size)
-	} else {
-		limitReader = er.r
-	}
+func parseSegmentWithContext(ctx context.Context, er *ebmlReader, size int64, info *VideoInfo) (bool, error) {
+	subER := er.subReader(size)
 
-	subER := newEBMLReader(limitReader)
-
+	var gotInfo, gotTracks bool
+segLoop:
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
 		elem, err := subER.readElement()
 		if err != nil {
-			return
+			break segLoop
 		}
 
 		switch elem.id {
 		case elemInfo:
 			parseSegmentInfo(subER, elem.size, info)
+			gotInfo = true
 
 		case elemTracks:
 			parseTracks(subER, elem.size, info)
+			gotTracks = true
 
 		case elemCluster, elemCues:
 			if elem.size > 0 {
 				if err := subER.skipBytes(elem.size); err != nil {
-					return
+					break segLoop
 				}
 			}
 
 		default:
 			if elem.size > 0 && elem.data == nil {
 				if err := subER.skipBytes(elem.size); err != nil {
-					return
+					break segLoop
 				}
 			}
 		}
+
+		if gotInfo && gotTracks {
+			return true, nil
+		}
 	}
+	return false, nil //nolint:nilerr // EOF or truncated segment ends parsing cleanly
 }
 
 func parseSegmentInfo(er *ebmlReader, size int64, info *VideoInfo) {
@@ -194,8 +207,7 @@ func parseSegmentInfo(er *ebmlReader, size int64, info *VideoInfo) {
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	var timecodeScale uint64 = 1000000
 
@@ -232,8 +244,7 @@ func parseTracks(er *ebmlReader, size int64, info *VideoInfo) {
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	for {
 		elem, err := subER.readElement()
@@ -260,8 +271,7 @@ func parseTrackEntry(er *ebmlReader, size int64, info *VideoInfo) {
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	var trackType uint64
 	var codecID string
@@ -319,8 +329,7 @@ func parseVideoElement(er *ebmlReader, size int64, pixelWidth, pixelHeight *uint
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	for {
 		elem, err := subER.readElement()
@@ -352,8 +361,7 @@ func parseAudioElement(er *ebmlReader, size int64, samplingFreq *float64, channe
 		return
 	}
 
-	limitReader := io.LimitReader(er.r, size)
-	subER := newEBMLReader(limitReader)
+	subER := er.subReader(size)
 
 	for {
 		elem, err := subER.readElement()

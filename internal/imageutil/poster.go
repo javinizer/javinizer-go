@@ -1,6 +1,7 @@
 package imageutil
 
 import (
+	"context"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -44,25 +45,27 @@ const (
 // poster. Returning shouldCrop=false here would cause the downloader to
 // save the landscape cover unchanged as poster.jpg (see issue #31).
 func GetOptimalPosterURL(coverURL string, client *http.Client) (posterURL string, shouldCrop bool) {
+	return GetOptimalPosterURLWithContext(context.Background(), coverURL, client)
+}
+
+// GetOptimalPosterURLWithContext finds the highest-quality poster URL using ctx.
+func GetOptimalPosterURLWithContext(ctx context.Context, coverURL string, client *http.Client) (posterURL string, shouldCrop bool) {
 	if coverURL == "" {
 		return "", false
 	}
 
-	// Extract the content ID and construct awsimgsrc poster URL
 	awsimgsrcPosterURL := constructAwsimgsrcPosterURL(coverURL)
 	if awsimgsrcPosterURL == "" {
 		logging.Debug("ImageUtil: Could not construct awsimgsrc poster URL, will crop cover")
 		return coverURL, true
 	}
 
-	// Check the resolution of the awsimgsrc poster
-	width, height, err := GetImageDimensions(awsimgsrcPosterURL, client)
+	width, height, err := GetImageDimensionsWithContext(ctx, awsimgsrcPosterURL, client)
 	if err != nil {
 		logging.Debugf("ImageUtil: Failed to check awsimgsrc poster dimensions: %v, will crop cover", err)
 		return coverURL, true
 	}
 
-	// Check if the poster meets quality requirements
 	if width >= MinPosterWidth && height >= MinPosterHeight {
 		logging.Debugf("ImageUtil: Using high-quality awsimgsrc poster (%dx%d): %s", width, height, awsimgsrcPosterURL)
 		return awsimgsrcPosterURL, false
@@ -158,15 +161,31 @@ func swapDMMCoverSuffix(url, suffix string) string {
 	}
 }
 
-// GetImageDimensions fetches an image and returns its dimensions
-func GetImageDimensions(url string, client *http.Client) (width, height int, err error) {
+func defaultNoProxyClient() *http.Client {
+	transport := http.DefaultTransport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.Proxy = nil
+		transport = tr
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+	}
+}
+
+// GetImageDimensions fetches an image and returns its pixel dimensions.
+func GetImageDimensions(imageURL string, client *http.Client) (width, height int, err error) {
+	return GetImageDimensionsWithContext(context.Background(), imageURL, client)
+}
+
+// GetImageDimensionsWithContext fetches an image using ctx and returns its pixel dimensions.
+func GetImageDimensionsWithContext(ctx context.Context, imageURL string, client *http.Client) (width, height int, err error) {
 	if client == nil {
-		client = &http.Client{
-			Timeout: 10 * time.Second,
-		}
+		client = defaultNoProxyClient()
 	}
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to create request: %w", err)
 	}

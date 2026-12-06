@@ -154,11 +154,9 @@ func translateWithGoogleFree(ctx context.Context, httpClient httpclient.HTTPClie
 	var errOnce sync.Once
 
 	for i, text := range texts {
-		select {
-		case <-ctx.Done():
-			_ = eg.Wait()
-			return nil, ctx.Err()
-		default:
+		if err := egCtx.Err(); err != nil {
+			admissionErr = err
+			break
 		}
 
 		if err := sem.Acquire(egCtx, 1); err != nil {
@@ -181,6 +179,7 @@ func translateWithGoogleFree(ctx context.Context, httpClient httpclient.HTTPClie
 				errOnce.Do(func() {
 					firstErr = result.err
 				})
+				return result.err
 			}
 			return nil
 		})

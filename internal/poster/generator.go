@@ -69,6 +69,13 @@ func (g *ScrapePosterGenerator) WithSSRFCheck(fn ssrfCheckFunc) *ScrapePosterGen
 	return &cp
 }
 
+func (g *ScrapePosterGenerator) checkURL(rawURL string) error {
+	if g.ssrfCheck == nil {
+		return nil
+	}
+	return g.ssrfCheck(rawURL)
+}
+
 // GeneratePoster downloads and stores a poster for the movie, falling back to the cover URL when no poster URL is set.
 func (g *ScrapePosterGenerator) GeneratePoster(ctx context.Context, jobID string, movie *models.Movie) error {
 	if g.manager == nil || movie == nil {
@@ -83,17 +90,20 @@ func (g *ScrapePosterGenerator) GeneratePoster(ctx context.Context, jobID string
 		return fmt.Errorf("no poster or cover URL available")
 	}
 
-	// Pass the explicit referer if set; otherwise let DownloadFromURL auto-derive
-	// it from the download URL's origin (it already implements that fallback).
-	// jobID is the batch job ID so posters are stored under the correct directory
-	// and accessible via the temp poster API endpoint.
 	fellBackToCover := false
-	result, err := g.manager.DownloadFromURL(ctx, jobID, movie.ID, posterURL, g.userAgent, g.referer)
+	var result *cropResult
+	err := g.checkURL(posterURL)
+	if err == nil {
+		result, err = g.manager.DownloadFromURL(ctx, jobID, movie.ID, posterURL, g.userAgent, g.referer)
+	}
 	if err != nil && ctx.Err() == nil && movie.Poster.PosterURL != "" && movie.Poster.CoverURL != "" && movie.Poster.CoverURL != posterURL {
 		logging.Warnf("[scrape] Failed to create temp poster for %s (%s): %s, falling back to cover", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))
 		posterURL = movie.Poster.CoverURL
 		fellBackToCover = true
-		result, err = g.manager.DownloadFromURL(ctx, jobID, movie.ID, posterURL, g.userAgent, g.referer)
+		err = g.checkURL(posterURL)
+		if err == nil {
+			result, err = g.manager.DownloadFromURL(ctx, jobID, movie.ID, posterURL, g.userAgent, g.referer)
+		}
 	}
 	if err != nil {
 		sanitizedErr := sanitizedErrorFrom(err)
@@ -148,18 +158,25 @@ func (g *ScrapePosterGenerator) StagePoster(ctx context.Context, jobID string, m
 		return nil, fmt.Errorf("no poster or cover URL available")
 	}
 	fellBackToCover := false
-	staged, err := g.manager.StagePosterDownload(ctx, StagePosterRequest{
-		JobID: jobID, PosterID: movie.ID, URL: posterURL,
-		UserAgent: g.userAgent, Referer: g.referer,
-	})
-	if err != nil && ctx.Err() == nil && movie.Poster.PosterURL != "" && movie.Poster.CoverURL != "" && movie.Poster.CoverURL != posterURL {
-		logging.Warnf("[scrape] Failed to stage temp poster for %s (%s): %s, falling back to cover", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))
-		posterURL = movie.Poster.CoverURL
-		fellBackToCover = true
+	var staged *StagedPoster
+	err := g.checkURL(posterURL)
+	if err == nil {
 		staged, err = g.manager.StagePosterDownload(ctx, StagePosterRequest{
 			JobID: jobID, PosterID: movie.ID, URL: posterURL,
 			UserAgent: g.userAgent, Referer: g.referer,
 		})
+	}
+	if err != nil && ctx.Err() == nil && movie.Poster.PosterURL != "" && movie.Poster.CoverURL != "" && movie.Poster.CoverURL != posterURL {
+		logging.Warnf("[scrape] Failed to stage temp poster for %s (%s): %s, falling back to cover", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))
+		posterURL = movie.Poster.CoverURL
+		fellBackToCover = true
+		err = g.checkURL(posterURL)
+		if err == nil {
+			staged, err = g.manager.StagePosterDownload(ctx, StagePosterRequest{
+				JobID: jobID, PosterID: movie.ID, URL: posterURL,
+				UserAgent: g.userAgent, Referer: g.referer,
+			})
+		}
 	}
 	if err != nil {
 		logging.Warnf("[scrape] Failed to stage temp poster for %s (%s): %s (continuing anyway)", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))

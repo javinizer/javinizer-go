@@ -72,7 +72,7 @@ func TestAVISubparserFailureBoundaries(t *testing.T) {
 	}{
 		{"truncated main header", riffFailureChunk("avih", 56, nil), -1, "failed to read avih: EOF"},
 		{"truncated stream header", riffFailureChunk("LIST", 16, append([]byte("strl"), []byte("strh")...)), -1, "failed to read chunk in strl: unexpected EOF"},
-		{"list end seek", riffFailureChunk("LIST", 4, []byte("movi")), 4, "failed to seek to end of list: injected parser seek failure"},
+		{"list end seek", riffFailureChunk("LIST", 4, []byte("movi")), 12, "failed to seek to end of list: injected parser seek failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &parserSeekFailure{bytes.NewReader(tc.data), func(o int64, w int) bool { return o == tc.failOffset && w == io.SeekStart }}

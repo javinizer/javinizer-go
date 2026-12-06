@@ -95,5 +95,16 @@ func (a *anthropicChatAdapter) DecodeResponse(providerName string, respBody []by
 	if len(decoded.Content) == 0 {
 		return nil, &translationError{Kind: TranslationErrorParse, Message: fmt.Sprintf("%s response contained no content blocks", providerName)}
 	}
-	return buildLLMTranslationResult(strings.TrimSpace(decoded.Content[0].Text), textCount)
+	var textParts []string
+	for _, block := range decoded.Content {
+		if block.Type == "" || block.Type == "text" {
+			if trimmed := strings.TrimSpace(block.Text); trimmed != "" {
+				textParts = append(textParts, trimmed)
+			}
+		}
+	}
+	if len(textParts) == 0 {
+		return nil, &translationError{Kind: TranslationErrorParse, Message: fmt.Sprintf("%s response contained no text content blocks", providerName)}
+	}
+	return buildLLMTranslationResult(strings.Join(textParts, "\n"), textCount)
 }

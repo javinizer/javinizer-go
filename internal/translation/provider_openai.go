@@ -104,6 +104,7 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 	thinkingEnabled := p.cfg.OpenAICompatible.EffectiveEnableThinking()
 	strategies := buildOpenAICompatibleThinkingStrategies(baseURL, model, p.cfg.OpenAICompatible)
 
+	var lastResult *translationResult
 	var lastErr error
 	for _, strategy := range strategies {
 		adapter := &openAIChatAdapter{
@@ -116,6 +117,7 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 			return result, nil
 		}
 
+		lastResult = result
 		lastErr = err
 		if strategy == openAICompatibleThinkingStrategyNone || !isRetryableThinkingStrategyError(err) {
 			break
@@ -124,7 +126,7 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 		logging.Debugf("Translation (openai-compatible): thinking strategy %q failed (%s), trying fallback", strategy, safeErrorDetail(err))
 	}
 
-	return nil, lastErr
+	return lastResult, lastErr
 }
 
 // openAIUsesDefaultTemperature omits sampling overrides for known reasoning-default models.

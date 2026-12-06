@@ -184,7 +184,7 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 	// audit F-R3-2b: park PRE-EXISTING canonical legs before overwriting — a
 	// failed download must restore the committed state's bytes, not destroy
 	// them (a 200-but-undecodable body previously deleted a healthy pair).
-	fullParked := tempFullPath + ".dlbak"
+	fullParked := uniqueStagedSibling(tempFullPath, "dlbak")
 	hadFull := false
 	if _, stErr := pm.fs.Stat(tempFullPath); stErr == nil {
 		if rnErr := pm.fs.Rename(tempFullPath, fullParked); rnErr != nil {
@@ -210,7 +210,7 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		return nil, fmt.Errorf("failed to finalize image download: %w", err)
 	}
 
-	cropParked := tempCroppedPath + ".dlbak"
+	cropParked := uniqueStagedSibling(tempCroppedPath, "dlbak")
 	hadCrop := false
 	if _, stErr := pm.fs.Stat(tempCroppedPath); stErr == nil {
 		if rnErr := pm.fs.Rename(tempCroppedPath, cropParked); rnErr != nil {
@@ -274,6 +274,8 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		}
 	}
 
+	sourceWidth, sourceHeight, _ := imageutil.ImageDimensions(pm.fs, tempFullPath)
+
 	croppedURL := fmt.Sprintf("/api/v1/temp/posters/%s/%s.jpg?v=%d", url.PathEscape(jobID), url.PathEscape(posterID), time.Now().UnixMilli())
 
 	success = true
@@ -282,6 +284,8 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		FullPath:          tempFullPath,
 		CroppedURL:        croppedURL,
 		SourceFull:        true,
+		SourceWidth:       sourceWidth,
+		SourceHeight:      sourceHeight,
 		SourceRevision:    identity.Revision,
 		SourceFingerprint: identity.Fingerprint,
 	}, nil
