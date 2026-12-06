@@ -30,27 +30,34 @@ func (f *failingReadDirFs) Open(name string) (afero.File, error) {
 
 func TestScanWithFilter_TraversesNonMatchingSubdirsAndUsesInjectedFs(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll("/library/2026/StudioA", 0o755))
-	require.NoError(t, afero.WriteFile(fs, "/library/2026/StudioA/IPX-123.mp4", []byte("video"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, "/library/2026/StudioA/SSIS-999.mp4", []byte("video"), 0o644))
+	root, err := filepath.Abs("/library")
+	require.NoError(t, err)
+	subDir := filepath.Join(root, "2026", "StudioA")
+	require.NoError(t, fs.MkdirAll(subDir, 0o755))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(subDir, "IPX-123.mp4"), []byte("video"), 0o644))
+	require.NoError(t, afero.WriteFile(fs, filepath.Join(subDir, "SSIS-999.mp4"), []byte("video"), 0o644))
 
 	s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
-	res, err := s.ScanWithFilter(context.Background(), "/library", 0, "IPX-123")
+	res, err := s.ScanWithFilter(context.Background(), root, 0, "IPX-123")
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
-	assert.Equal(t, filepath.FromSlash("/library/2026/StudioA/IPX-123.mp4"), res.Files[0].Path)
+	assert.Equal(t, filepath.Join(subDir, "IPX-123.mp4"), res.Files[0].Path)
 	assert.Equal(t, 1, res.SkippedCount)
 }
 
 func TestScanWithFilter_RecordsReadDirErrorsAndContinues(t *testing.T) {
 	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/root/bad", 0o755))
-	require.NoError(t, base.MkdirAll("/root/good", 0o755))
-	require.NoError(t, afero.WriteFile(base, "/root/good/IPX-123.mp4", []byte("video"), 0o644))
+	root, err := filepath.Abs("/root")
+	require.NoError(t, err)
+	badDir := filepath.Join(root, "bad")
+	goodDir := filepath.Join(root, "good")
+	require.NoError(t, base.MkdirAll(badDir, 0o755))
+	require.NoError(t, base.MkdirAll(goodDir, 0o755))
+	require.NoError(t, afero.WriteFile(base, filepath.Join(goodDir, "IPX-123.mp4"), []byte("video"), 0o644))
 
-	fs := &failingReadDirFs{Fs: base, failDir: filepath.FromSlash("/root/bad")}
+	fs := &failingReadDirFs{Fs: base, failDir: badDir}
 	s := NewScanner(fs, &Config{Extensions: []string{".mp4"}})
-	res, err := s.ScanWithFilter(context.Background(), "/root", 0, "")
+	res, err := s.ScanWithFilter(context.Background(), root, 0, "")
 	require.NoError(t, err)
 	require.Len(t, res.Errors, 1)
 	require.Len(t, res.Files, 1)
@@ -59,9 +66,11 @@ func TestScanWithFilter_RecordsReadDirErrorsAndContinues(t *testing.T) {
 
 func TestScanWithFilter_CancelledContextMidWalk(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll("/root", 0o755))
+	root, err := filepath.Abs("/root")
+	require.NoError(t, err)
+	require.NoError(t, fs.MkdirAll(root, 0o755))
 	for i := 0; i < 150; i++ {
-		require.NoError(t, afero.WriteFile(fs, filepath.Join("/root", "f"+string(rune('a'+i%26))+string(rune('0'+i/26))+".mp4"), []byte("v"), 0o644))
+		require.NoError(t, afero.WriteFile(fs, filepath.Join(root, "f"+string(rune('a'+i%26))+string(rune('0'+i/26))+".mp4"), []byte("v"), 0o644))
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -74,7 +83,7 @@ func TestScanWithFilter_CancelledContextMidWalk(t *testing.T) {
 	}}
 
 	s := NewScanner(wrap, &Config{Extensions: []string{".mp4"}})
-	res, err := s.ScanWithFilter(ctx, "/root", 0, "")
+	res, err := s.ScanWithFilter(ctx, root, 0, "")
 	require.NoError(t, err)
 	assert.True(t, res.TimedOut)
 }
