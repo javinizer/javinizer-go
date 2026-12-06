@@ -49,6 +49,9 @@ func newReverseProxyHandler(target string, choosePath ChooseSavePathFunc) http.H
 			req.SetXForwarded()
 			// Route by the API server's host so gin sees the expected Host.
 			req.Out.Host = parsed.Host
+			if origins := req.In.Header.Values("Origin"); len(origins) == 1 && isDesktopWebviewOrigin(origins[0]) {
+				req.Out.Header.Set("Origin", parsed.Scheme+"://"+parsed.Host)
+			}
 		},
 		ModifyResponse: rewriteSessionCookies,
 	}
@@ -70,6 +73,25 @@ func newReverseProxyHandler(target string, choosePath ChooseSavePathFunc) http.H
 		}
 		proxy.ServeHTTP(w, r)
 	})
+}
+
+//nolint:unused // reached only via newReverseProxyHandler, which is //go:build desktop
+func isDesktopWebviewOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	if strings.EqualFold(u.Scheme, "wails") {
+		return true
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1", "wails.localhost":
+		return true
+	}
+	return false
 }
 
 // rewriteSessionCookies rewrites Set-Cookie headers from the API server so the

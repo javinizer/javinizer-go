@@ -16,8 +16,7 @@ func NewCommand() *cobra.Command {
 		Use:   "init",
 		Short: "Initialize configuration and database",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Get config file from persistent flag (set by root command)
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return run(cmd, configFile, defaultInitDeps())
 		},
 	}
@@ -42,10 +41,9 @@ func defaultInitDeps() initDeps {
 func run(cmd *cobra.Command, configFile string, deps initDeps) error {
 	fmt.Println("Initializing Javinizer...")
 
-	// Load or create configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 
 	// Create data directory

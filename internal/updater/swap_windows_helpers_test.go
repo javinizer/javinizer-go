@@ -113,8 +113,7 @@ func TestNewWindowsHelperCmd_NoVisibleWindow(t *testing.T) {
 
 	cmd := newWindowsHelperCmd(pid, exe, batch, staged)
 
-	// The helper is invoked as: cmd.exe /c <batch> <pid> <exe> <staged>
-	wantArgs := []string{"cmd.exe", "/c", batch, strconv.Itoa(pid), exe, staged}
+	wantArgs := []string{"cmd.exe", "/c", "call", batch, strconv.Itoa(pid), exe, staged}
 	if len(cmd.Args) != len(wantArgs) {
 		t.Fatalf("cmd.Args length = %d, want %d; got %#v", len(cmd.Args), len(wantArgs), cmd.Args)
 	}
@@ -154,5 +153,22 @@ func TestNewWindowsHelperCmd_NoVisibleWindow(t *testing.T) {
 	if cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
 		t.Errorf("stdio must be nil so the helper never touches the parent's pipes; "+
 			"got stdin=%v stdout=%v stderr=%v", cmd.Stdin, cmd.Stdout, cmd.Stderr)
+	}
+}
+
+func TestNewWindowsHelperCmd_SpacesInPathsUseCallPrefix(t *testing.T) {
+	exe := `C:\Users\John Doe\AppData\Local\Javinizer\Javinizer.exe`
+	batch := `C:\Users\John Doe\AppData\Local\Temp\javinizer-update-99.bat`
+	staged := `C:\Users\John Doe\AppData\Local\Javinizer\.javinizer-bundle-upgrade-99.tmp`
+
+	cmd := newWindowsHelperCmd(99, exe, batch, staged)
+	wantArgs := []string{"cmd.exe", "/c", "call", batch, "99", exe, staged}
+	if len(cmd.Args) != len(wantArgs) {
+		t.Fatalf("cmd.Args length = %d, want %d; got %#v", len(cmd.Args), len(wantArgs), cmd.Args)
+	}
+	for i, want := range wantArgs {
+		if cmd.Args[i] != want {
+			t.Fatalf("cmd.Args[%d] = %q, want %q", i, cmd.Args[i], want)
+		}
 	}
 }

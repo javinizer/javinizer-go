@@ -300,8 +300,8 @@ func writeTokenListTable(output io.Writer, entries []tokenListEntry) error {
 			if name == "" {
 				name = "(unnamed)"
 			}
-			if len(name) > 30 {
-				name = name[:27] + "..."
+			if runes := []rune(name); len(runes) > 30 {
+				name = string(runes[:27]) + "..."
 			}
 
 			lastUsed := "never"

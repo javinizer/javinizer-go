@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/cobra"
+
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/spf13/cobra"
 )
 
 // NewCommand creates the config CLI command and its subcommands.
@@ -36,9 +38,9 @@ For legacy configs (v0, v1, v2), this will:
 
 For current configs, this is a no-op.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configPath := filepath.Join("configs", "config.yaml")
-			if envPath := os.Getenv("JAVINIZER_CONFIG"); envPath != "" {
-				configPath = envPath
+			configPath := commandutil.ResolveConfigPath(cmd)
+			if configPath == "" {
+				configPath = filepath.Join("configs", "config.yaml")
 			}
 
 			if _, err := os.Stat(configPath); os.IsNotExist(err) {

@@ -60,7 +60,7 @@ func newDownloadCmd() *cobra.Command {
 		Use:   "download",
 		Short: "Download the latest r18.dev dump and build the lookup database",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return runDownload(cmd.Context(), cmd.OutOrStdout(), configFile, false)
 		},
 	}
@@ -71,7 +71,7 @@ func newUpdateCmd() *cobra.Command {
 		Use:   "update",
 		Short: "Re-download the dump only if a newer version is available",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return runDownload(cmd.Context(), cmd.OutOrStdout(), configFile, true)
 		},
 	}
@@ -82,7 +82,7 @@ func newStatusCmd() *cobra.Command {
 		Use:   "status",
 		Short: "Show local dump statistics (rows, source date, size)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return runStatus(cmd.OutOrStdout(), configFile)
 		},
 	}
@@ -94,16 +94,16 @@ func newSearchCmd() *cobra.Command {
 		Short: "Look up a dvd_id or content_id in the local dump",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return runSearch(cmd.OutOrStdout(), configFile, args[0])
 		},
 	}
 }
 
 func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly bool) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 	path := resolveDumpPath(cfg)
 
@@ -162,9 +162,9 @@ func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly
 }
 
 func runStatus(w io.Writer, configFile string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 	path := resolveDumpPath(cfg)
 
@@ -200,9 +200,9 @@ func runStatus(w io.Writer, configFile string) error {
 }
 
 func runSearch(w io.Writer, configFile, id string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
 	path := resolveDumpPath(cfg)
 

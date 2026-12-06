@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -287,5 +289,50 @@ func TestLogsErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRunLogsList_TruncatesJapaneseUTF8RunesSafely(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "config.yaml")
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Database.DSN = filepath.Join(tmpDir, "logs.db")
+	if err := config.Save(cfg, cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	_, db, err := commandutil.OpenCLIDB(context.Background(), cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := database.NewEventRepository(db)
+	ctxBytes, err := json.Marshal(map[string]any{"error": strings.Repeat("漢", 90)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Create(context.Background(), &models.Event{
+		EventType: models.EventCategoryScraper,
+		Severity:  models.SeverityError,
+		Source:    "dmm",
+		Message:   strings.Repeat("あ", 70),
+		Context:   string(ctxBytes),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := executeLogs(t, context.Background(), cfgPath, "list")
+	if err != nil {
+		t.Fatalf("executeLogs failed: %v", err)
+	}
+	if !utf8.ValidString(out) {
+		t.Fatalf("output is not valid UTF-8: %q", out)
+	}
+	if !strings.Contains(out, strings.Repeat("あ", 57)+"...") {
+		t.Fatalf("expected rune-truncated message in output: %q", out)
+	}
+	if !strings.Contains(out, strings.Repeat("漢", 77)+"...") {
+		t.Fatalf("expected rune-truncated error in output: %q", out)
 	}
 }

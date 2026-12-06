@@ -263,11 +263,11 @@ func TestRunHistoryRevert_ScrapeIDsNonExistent(t *testing.T) {
 
 	output := captureMissOutput(t, func() {
 		err := rootCmd.Execute()
-		require.NoError(t, err)
+		require.Error(t, err)
 	})
 
-	// Should still succeed — errors are printed per-movie
 	assert.Contains(t, output, "Failed to revert")
+	assert.NotContains(t, output, "reverted successfully")
 }
 
 // --- runHistoryRevert: scrape-ids with multiple IDs ---
@@ -385,11 +385,11 @@ func TestRunHistoryRevert_ScrapeIDsWhitespace(t *testing.T) {
 
 	output := captureMissOutput(t, func() {
 		err := rootCmd.Execute()
-		require.NoError(t, err)
+		require.Error(t, err)
 	})
 
-	// WSH-001 doesn't exist, so it should print failure
 	assert.Contains(t, output, "Failed to revert")
+	assert.NotContains(t, output, "reverted successfully")
 }
 
 // --- runHistoryRevert: batch revert with failed/skipped outcomes ---

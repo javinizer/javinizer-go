@@ -89,7 +89,7 @@ func TestStartServerContinuesAfterPortPersistenceFailure(t *testing.T) {
 	logged, err := os.ReadFile(logPath)
 	require.NoError(t, err)
 	require.Contains(t, string(logged), fmt.Sprintf("desktop: failed to persist port %d to config", port))
-	require.Contains(t, string(logged), "failed to atomically replace config file")
+	require.Contains(t, string(logged), "failed to read config file")
 	preserved, err := os.ReadFile(savedPath)
 	require.NoError(t, err)
 	require.Equal(t, original, preserved)

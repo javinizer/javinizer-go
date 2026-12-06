@@ -135,7 +135,17 @@ func (s *Service) GetStatus(ctx context.Context) (*updateState, error) {
 		}()
 	}
 
+	state.Available = s.computeAvailable(state.Version, state.Prerelease)
+
 	return state, nil
+}
+
+func (s *Service) computeAvailable(cachedVersion string, prerelease bool) bool {
+	if cachedVersion == "" {
+		return false
+	}
+	isPrerelease := prerelease || IsPrerelease(cachedVersion)
+	return CompareVersions(version.Short(), cachedVersion) < 0 && (!isPrerelease || !s.stableOnly)
 }
 
 // Wait blocks until any background check goroutine spawned by GetStatus has
@@ -208,8 +218,7 @@ func (s *Service) forceCheckLocked(ctx context.Context) *updateState {
 				cached.CheckedAt = nowISO8601()
 				cached.Source = UpdateSourceCached
 				cached.Error = ""
-				cached.Available = CompareVersions(version.Short(), cached.Version) < 0 &&
-					(!cached.Prerelease || !s.stableOnly)
+				cached.Available = s.computeAvailable(cached.Version, cached.Prerelease)
 				_ = s.store.SaveState(cached)
 				logging.Debugf("Update check: not modified (304), keeping cached state")
 				return cached
@@ -223,12 +232,11 @@ func (s *Service) forceCheckLocked(ctx context.Context) *updateState {
 
 		logging.Debugf("Update check failed: %v", err)
 
-		// Try to load existing state
 		state, loadErr := s.store.LoadState()
 		if loadErr == nil && state != nil {
-			// Update error in existing state
 			state.Error = err.Error()
 			state.Source = UpdateSourceCached
+			state.Available = s.computeAvailable(state.Version, state.Prerelease)
 			_ = s.store.SaveState(state)
 			return state
 		}

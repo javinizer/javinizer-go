@@ -3,6 +3,7 @@ package word_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -217,16 +218,18 @@ func TestWordExport_WithData(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"word", "export"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
 
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
 	assert.Contains(t, stdout, `"original": "WordA"`)
 	assert.Contains(t, stdout, `"replacement": "A"`)
 	assert.Contains(t, stdout, `"original": "WordB"`)
 	assert.Contains(t, stdout, `"replacement": "B"`)
-	assert.Contains(t, stdout, "word replacement(s)")
+	assert.NotContains(t, stdout, "word replacement(s)")
+	assert.Contains(t, stderr, "word replacement(s)")
 }
 
 func TestWordExport_DefaultsSeeded(t *testing.T) {
@@ -238,13 +241,14 @@ func TestWordExport_DefaultsSeeded(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "export"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
-	// NewDependencies seeds defaults, so export always has entries
-	assert.Contains(t, stdout, "word replacement(s)")
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
+	assert.NotContains(t, stdout, "word replacement(s)")
+	assert.Contains(t, stderr, "word replacement(s)")
 }
 
 func TestWordImport_Valid(t *testing.T) {

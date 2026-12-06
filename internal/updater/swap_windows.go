@@ -89,7 +89,7 @@ func (w *windowsSwapper) SwapAndRelaunch(ctx context.Context, stagedPath string,
 // the caller starts it and releases the process handle so the helper
 // outlives the parent.
 func newWindowsHelperCmd(oldPID int, exePath, batchPath, stagedPath string) *exec.Cmd {
-	cmd := exec.Command("cmd.exe", "/c", batchPath, strconv.Itoa(oldPID), exePath, stagedPath)
+	cmd := exec.Command("cmd.exe", "/c", "call", batchPath, strconv.Itoa(oldPID), exePath, stagedPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windowsHelperCreationFlags,
 		HideWindow:    true,

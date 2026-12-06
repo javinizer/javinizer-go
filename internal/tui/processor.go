@@ -67,7 +67,9 @@ func (r *simpleRunner) Wait() error {
 	r.wg.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return errors.Join(r.errs...)
+	err := errors.Join(r.errs...)
+	r.errs = nil
+	return err
 }
 
 func (r *simpleRunner) Stop() {
@@ -178,7 +180,10 @@ func NewProcessingCoordinator(
 // loadOptions returns the current ProcessorOptions snapshot.
 // The returned struct is a value copy — callers can read fields without races.
 func (pc *processingCoordinator) loadOptions() ProcessorOptions {
-	return pc.opts.Load().(ProcessorOptions)
+	if v := pc.opts.Load(); v != nil {
+		return v.(ProcessorOptions)
+	}
+	return ProcessorOptions{}
 }
 
 // applyOptions loads the current ProcessorOptions, applies the mutator, and stores
@@ -265,10 +270,9 @@ func (pc *processingCoordinator) ProcessFiles(
 
 	logging.Debugf("ProcessFiles called with %d files", len(files))
 
-	// Collect matched file paths
 	filePaths := make([]string, 0, len(files))
+	fileMatches := make(map[string]models.FileMatchInfo, len(files))
 	for _, file := range files {
-		// Skip directories and unmatched files
 		if file.IsDir || !file.Matched {
 			continue
 		}
@@ -277,16 +281,23 @@ func (pc *processingCoordinator) ProcessFiles(
 			continue
 		}
 		filePaths = append(filePaths, file.Path)
-		_ = match // match data is passed through the matches map
+		fileMatches[file.Path] = match
 	}
 
 	if len(filePaths) == 0 {
 		return nil
 	}
 
-	// Submit a background task that uses BatchJob.Subscribe() for progress
+	optsSnapshot := pc.loadOptions()
+	if optsSnapshot.ScraperPriority != nil {
+		optsSnapshot.ScraperPriority = append([]string(nil), optsSnapshot.ScraperPriority...)
+	}
+	if optsSnapshot.CustomScraperPriority != nil {
+		optsSnapshot.CustomScraperPriority = append([]string(nil), optsSnapshot.CustomScraperPriority...)
+	}
+
 	if err := pc.runner.Go(func() error {
-		return pc.runBatchJob(ctx, filePaths)
+		return pc.runBatchJob(ctx, filePaths, fileMatches, optsSnapshot)
 	}); err != nil {
 		return fmt.Errorf("failed to start batch process: %w", err)
 	}
@@ -312,9 +323,7 @@ func (pc *processingCoordinator) Stop() {
 
 // runBatchJob creates a BatchJob for the given files, subscribes to events,
 // and forwards per-movie progress to the JobEvent channel.
-func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []string) error {
-	// Load a single consistent snapshot of all options.
-	opts := pc.loadOptions()
+func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []string, fileMatches map[string]models.FileMatchInfo, opts ProcessorOptions) error {
 
 	// Derive the job context from the runner's cancellable context so that
 	// Stop() (which cancels the runner) propagates into job execution and the
@@ -384,6 +393,7 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		worker.ScrapePhaseConfig{
 			SelectedScrapers: scrapersCopy,
 			Force:            opts.ForceRefresh,
+			FileMatchInfo:    fileMatches,
 		},
 		applyOpts,
 	)

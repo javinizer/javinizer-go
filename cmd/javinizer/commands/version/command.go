@@ -3,12 +3,13 @@ package version
 import (
 	"context"
 	"fmt"
-	"os"
 
+	"github.com/spf13/cobra"
+
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
 	"github.com/javinizer/javinizer-go/internal/version"
-	"github.com/spf13/cobra"
 )
 
 // updateChecker, when non-nil, is injected into the update service so tests
@@ -93,7 +94,7 @@ func NewCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if check {
-				configFile, _ := cmd.Flags().GetString("config")
+				configFile := commandutil.ResolveConfigPath(cmd)
 				outcome, err := runVersionCheck(cmd.Context(), configFile)
 				if err != nil {
 					return err
@@ -155,11 +156,6 @@ func NewCommand() *cobra.Command {
 }
 
 func loadConfigForCheck(configFile string) (*config.Config, error) {
-	// Mirror root command behavior: JAVINIZER_CONFIG overrides --config.
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" {
-		configFile = envConfig
-	}
-
-	// LoadOrCreate already applies and validates environment overrides.
+	configFile = commandutil.ResolveConfigFile(nil, configFile)
 	return config.LoadOrCreate(configFile)
 }

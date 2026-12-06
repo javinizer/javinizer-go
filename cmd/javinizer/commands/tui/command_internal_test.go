@@ -3,6 +3,7 @@ package tui
 import (
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/stretchr/testify/assert"
@@ -103,12 +104,12 @@ func TestConfigureTUILogging_EmptyOutputFallsBackToDefault(t *testing.T) {
 // while LoadOrCreate loaded from the env path.
 func TestResolveConfigPath(t *testing.T) {
 	t.Setenv("JAVINIZER_CONFIG", "/custom/env-config.yaml")
-	assert.Equal(t, "/custom/env-config.yaml", resolveConfigPath("configs/config.yaml"),
-		"JAVINIZER_CONFIG should override the --config flag value")
+	assert.Equal(t, "/custom/env-config.yaml", commandutil.ResolveConfigFile(nil, "configs/config.yaml"),
+		"JAVINIZER_CONFIG should apply when --config is default")
 }
 
 func TestResolveConfigPath_FallsBackToFlag(t *testing.T) {
 	t.Setenv("JAVINIZER_CONFIG", "")
-	assert.Equal(t, "configs/config.yaml", resolveConfigPath("configs/config.yaml"),
+	assert.Equal(t, "configs/config.yaml", commandutil.ResolveConfigFile(nil, "configs/config.yaml"),
 		"empty JAVINIZER_CONFIG should fall back to the --config flag value")
 }

@@ -65,6 +65,9 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	forceRefresh, _ := cmd.Flags().GetBool("force-refresh")
 	forceOverwrite, _ := cmd.Flags().GetBool("force-overwrite")
 	preserveNFO, _ := cmd.Flags().GetBool("preserve-nfo")
+	if forceOverwrite && preserveNFO {
+		return fmt.Errorf("--force-overwrite and --preserve-nfo cannot be used together")
+	}
 	overwriteExistingMedia, _ := cmd.Flags().GetBool("overwrite-existing-media")
 	if overwriteExistingMedia && !downloadMedia {
 		return fmt.Errorf("--overwrite-existing-media requires --download=true")

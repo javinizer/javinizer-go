@@ -135,8 +135,7 @@ func TestMiss_LoadConfigForCheck_InvalidConfig(t *testing.T) {
 
 // --- loadConfigForCheck: JAVINIZER_CONFIG overrides configFile parameter ---
 
-func TestMiss_LoadConfigForCheck_EnvOverridesFile(t *testing.T) {
-	// When JAVINIZER_CONFIG is set, it should take precedence over the configFile param
+func TestMiss_LoadConfigForCheck_EnvOverridesDefault(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "env-priority.yaml")
 	configText := `config_version: 3
@@ -147,10 +146,21 @@ system:
 	require.NoError(t, os.WriteFile(cfgPath, []byte(configText), 0644))
 	t.Setenv("JAVINIZER_CONFIG", cfgPath)
 
-	configPath := testutil.UnreachableConfigPath(t)
-	cfg, err := loadConfigForCheck(configPath)
+	cfg, err := loadConfigForCheck("configs/config.yaml")
 	require.NoError(t, err)
 	assert.False(t, cfg.System.VersionCheckEnabled)
+
+	explicitPath := filepath.Join(tmpDir, "explicit.yaml")
+	explicitText := `config_version: 3
+system:
+  version_check_enabled: true
+  version_check_interval_hours: 12
+`
+	require.NoError(t, os.WriteFile(explicitPath, []byte(explicitText), 0644))
+	explicitCfg, err := loadConfigForCheck(explicitPath)
+	require.NoError(t, err)
+	assert.True(t, explicitCfg.System.VersionCheckEnabled)
+	assert.Equal(t, 12, explicitCfg.System.VersionCheckIntervalHours)
 }
 
 // --- NewCommand: --check with network error (context cancelled) ---

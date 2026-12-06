@@ -86,7 +86,7 @@ func TestRunBatchJob_PropagatesDryRunAndOrganizeEnabled(t *testing.T) {
 			}
 			pc.opts.Store(tc.opts)
 
-			err := pc.runBatchJob(context.Background(), []string{"/in/IPX-123.mp4"})
+			err := pc.runBatchJob(context.Background(), []string{"/in/IPX-123.mp4"}, nil, pc.loadOptions())
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantDryRun, job.applyCfg.DryRun)
 			assert.Equal(t, tc.wantSkipOrg, job.applyCfg.OrganizeOptions.Skip)

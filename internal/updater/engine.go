@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -354,6 +355,7 @@ func (e *Engine) Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResu
 	e.setState(StateSwapping, latest.Version)
 	pid := os.Getpid()
 	if err := e.swapper.SwapAndRelaunch(ctx, staged, pid); err != nil {
+		cleanupStagedBundle(staged, tmpPath)
 		e.fail("spawn swap helper: " + err.Error())
 		return nil, fmt.Errorf("spawn swap helper: %w", err)
 	}
@@ -402,4 +404,17 @@ func (e *Engine) setStatus(s Status) {
 	e.statusMu.Lock()
 	e.status = s
 	e.statusMu.Unlock()
+}
+
+func cleanupStagedBundle(staged, tmpPath string) {
+	if staged != "" {
+		_ = os.RemoveAll(staged)
+		parent := filepath.Dir(staged)
+		if strings.HasPrefix(filepath.Base(parent), ".javinizer-stage-") {
+			_ = os.RemoveAll(parent)
+		}
+	}
+	if tmpPath != "" && tmpPath != staged {
+		_ = os.Remove(tmpPath)
+	}
 }

@@ -3,6 +3,7 @@ package genre_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -401,16 +402,18 @@ func TestRunGenreExport_WithData(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"genre", "export"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
 
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
 	assert.Contains(t, stdout, `"original": "アクション"`)
 	assert.Contains(t, stdout, `"replacement": "Action"`)
 	assert.Contains(t, stdout, `"original": "ドラマ"`)
 	assert.Contains(t, stdout, `"replacement": "Drama"`)
-	assert.Contains(t, stdout, "Exported 2 genre replacement(s)")
+	assert.NotContains(t, stdout, "Exported 2 genre replacement(s)")
+	assert.Contains(t, stderr, "Exported 2 genre replacement(s)")
 }
 
 func TestRunGenreExport_Empty(t *testing.T) {
@@ -422,13 +425,15 @@ func TestRunGenreExport_Empty(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "export"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
 	assert.Contains(t, stdout, "[]")
-	assert.Contains(t, stdout, "Exported 0 genre replacement(s)")
+	assert.NotContains(t, stdout, "Exported 0 genre replacement(s)")
+	assert.Contains(t, stderr, "Exported 0 genre replacement(s)")
 }
 
 func TestRunGenreExport_ToFile(t *testing.T) {

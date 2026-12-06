@@ -204,7 +204,7 @@ func TestBoost_RunExport_Stdout(t *testing.T) {
 
 	assert.Contains(t, output, "SciFi")
 	assert.Contains(t, output, "Science Fiction")
-	assert.Contains(t, output, "Exported 1 genre replacement(s) to stdout")
+	assert.NotContains(t, output, "Exported 1 genre replacement(s) to stdout")
 }
 
 // --- runExport: to file ---
@@ -250,7 +250,7 @@ func TestBoost_RunExport_Empty(t *testing.T) {
 	})
 
 	assert.Contains(t, output, "[]")
-	assert.Contains(t, output, "Exported 0 genre replacement(s)")
+	assert.NotContains(t, output, "Exported 0 genre replacement(s)")
 }
 
 // --- runGenreImport: valid import ---

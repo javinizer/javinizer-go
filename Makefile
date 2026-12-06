@@ -283,7 +283,10 @@ deps:
 
 # Install the binary
 install: web-build
-	./scripts/with_embedded_web.sh go build $(LDFLAGS) -o $(GOPATH)/bin/javinizer ./cmd/javinizer
+	@GOBIN_DIR="$$(go env GOBIN)"; \
+	if [ -z "$$GOBIN_DIR" ]; then GOBIN_DIR="$$(go env GOPATH | cut -d: -f1)/bin"; fi; \
+	mkdir -p "$$GOBIN_DIR" && \
+	./scripts/with_embedded_web.sh go build $(LDFLAGS) -o "$$GOBIN_DIR/javinizer" ./cmd/javinizer
 
 # Format code
 fmt:
