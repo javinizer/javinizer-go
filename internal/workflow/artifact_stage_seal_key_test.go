@@ -61,33 +61,20 @@ func TestReadArtifactSweepSecret_Validation(t *testing.T) {
 	})
 }
 
-type sweepKeyCloseHook struct {
-	*os.File
-	afterClose func()
-}
-
-func (f *sweepKeyCloseHook) Close() error {
-	err := f.File.Close()
-	f.afterClose()
-	return err
-}
-
 func TestArtifactSweepSecretCreate_RevalidatePublishedKey(t *testing.T) {
 	for _, change := range []string{"replaced", "removed"} {
 		t.Run(change, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), artifactStageSecretName)
-			oldPath, oldCreate := artifactSweepSecretPath, artifactSweepCreateKey
-			t.Cleanup(func() { artifactSweepSecretPath, artifactSweepCreateKey = oldPath, oldCreate })
+			oldPath, oldPublish := artifactSweepSecretPath, artifactSweepPublishKey
+			t.Cleanup(func() { artifactSweepSecretPath, artifactSweepPublishKey = oldPath, oldPublish })
 			artifactSweepSecretPath = func() (string, error) { return path, nil }
-			artifactSweepCreateKey = func(path string) (artifactSweepKeyFile, error) {
-				f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-				require.NoError(t, err)
-				return &sweepKeyCloseHook{f, func() {
-					require.NoError(t, os.Remove(path))
-					if change == "replaced" {
-						require.NoError(t, os.WriteFile(path, make([]byte, artifactStageSecretBytes), 0o600))
-					}
-				}}, nil
+			artifactSweepPublishKey = func(src, dst string) error {
+				require.NoError(t, oldPublish(src, dst))
+				require.NoError(t, os.Remove(dst))
+				if change == "replaced" {
+					require.NoError(t, os.WriteFile(dst, make([]byte, artifactStageSecretBytes), 0o600))
+				}
+				return nil
 			}
 			key, err := defaultArtifactSweepSecretKey()
 			require.Error(t, err)

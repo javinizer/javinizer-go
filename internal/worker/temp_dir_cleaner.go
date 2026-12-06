@@ -424,34 +424,30 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 	if err != nil {
 		return 0
 	}
-	// Witness belt (F-R5-2): unresolved witness ⇒ arbitrators own the poster.
 	witnessed := map[string]struct{}{}
+	addWitnessed := func(id string) {
+		if k := strings.ToLower(strings.TrimSpace(id)); k != "" {
+			witnessed[k] = struct{}{}
+		}
+	}
 	for _, e := range entries {
 		name := e.Name()
 		switch {
 		case strings.HasPrefix(name, promoteWitnessPrefix) && strings.HasSuffix(name, ".json"):
 			base := strings.TrimSuffix(strings.TrimPrefix(name, promoteWitnessPrefix), ".json")
 			if id, uerr := url.PathUnescape(base); uerr == nil {
-				witnessed[id] = struct{}{}
+				addWitnessed(id)
 			} else {
-				witnessed[base] = struct{}{}
+				addWitnessed(base)
 			}
 		case strings.HasPrefix(name, rekeyWitnessPrefix) && strings.HasSuffix(name, ".json"):
-			// audit F-R6-1: rekey witnesses are CONTENT-matched at BOTH legs —
-			// a filename-OLD-only belt would let a parked NEW-side leg be
-			// swept/restored under an unresolved relocation. Corrupt content
-			// falls back to the filename-derived OLD id (legacy parity).
 			rawBase := strings.TrimSuffix(strings.TrimPrefix(name, rekeyWitnessPrefix), ".json")
-			witnessed[rawBase] = struct{}{}
+			addWitnessed(rawBase)
 			if data, rerr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rerr == nil {
 				var w rekeyWitness
 				if json.Unmarshal(data, &w) == nil {
-					if w.OldID != "" {
-						witnessed[w.OldID] = struct{}{}
-					}
-					if w.NewID != "" {
-						witnessed[w.NewID] = struct{}{}
-					}
+					addWitnessed(w.OldID)
+					addWitnessed(w.NewID)
 				}
 			}
 		case strings.HasPrefix(name, cropWitnessPrefix) && strings.HasSuffix(name, ".json"):
@@ -460,8 +456,21 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 				continue
 			}
 			var cw cropWitness
-			if json.Unmarshal(data, &cw) == nil && cw.PosterID != "" {
-				witnessed[cw.PosterID] = struct{}{}
+			if json.Unmarshal(data, &cw) == nil {
+				addWitnessed(cw.PosterID)
+			}
+		case strings.HasPrefix(name, evictWitnessPrefix) && strings.HasSuffix(name, ".json"):
+			base := strings.TrimSuffix(strings.TrimPrefix(name, evictWitnessPrefix), ".json")
+			if id, uerr := url.PathUnescape(base); uerr == nil {
+				addWitnessed(id)
+			} else {
+				addWitnessed(base)
+			}
+			if data, rerr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rerr == nil {
+				var ew evictWitness
+				if json.Unmarshal(data, &ew) == nil {
+					addWitnessed(ew.OldID)
+				}
 			}
 		}
 	}
@@ -524,7 +533,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			continue // tokens sweep at finalization once no base-parking legs pend
 		}
 		switch {
-		case strings.HasPrefix(name, promoteWitnessPrefix) || strings.HasPrefix(name, rekeyWitnessPrefix) || strings.HasPrefix(name, cropWitnessPrefix):
+		case strings.HasPrefix(name, promoteWitnessPrefix) || strings.HasPrefix(name, rekeyWitnessPrefix) || strings.HasPrefix(name, cropWitnessPrefix) || strings.HasPrefix(name, evictWitnessPrefix):
 			continue // witness files are never parked backups (F-R5-3 belt)
 		case strings.HasSuffix(name, ".dlbak"):
 			canon = strings.TrimSuffix(name, ".dlbak") // legacy + manager park
@@ -546,7 +555,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 		default:
 			base = strings.TrimSuffix(base, jpgExtension)
 		}
-		if _, fenced := witnessed[base]; fenced {
+		if _, fenced := witnessed[strings.ToLower(strings.TrimSpace(base))]; fenced {
 			continue // arbitrators own this poster (F-R5-2)
 		}
 		if rsbakNonce != "" {

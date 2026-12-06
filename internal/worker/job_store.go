@@ -626,17 +626,15 @@ func (s *JobStore) createJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 		job.deps.CollisionRepo = s.collisionRepo
 	}
 
-	s.mu.Lock()
-	s.jobs[job.ID] = job
-	s.mu.Unlock()
-	// Clear any stale tombstone when an explicit-ID job is recreated
-	// (deleted-job-recreation window codex r36). Bind its own flight after
-	// replacing any sealed coordinator left by the deleted instance.
 	s.tombstones.Unmark(job.ID.String())
 	s.bindPersistFlight(job)
 	s.attachEditDeps(job)
 
-	if err := s.persistence.PersistJob(job); err != nil {
+	s.mu.Lock()
+	s.jobs[job.ID] = job
+	s.mu.Unlock()
+
+	if err := s.PersistJob(job); err != nil {
 		logging.Warnf("Failed to persist new job %s: %v", job.ID.String(), err)
 		if s.initialPersistErrFn != nil {
 			s.initialPersistErrFn(err)

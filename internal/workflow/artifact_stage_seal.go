@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -69,6 +70,7 @@ var (
 	artifactSweepUserHomeDir    = os.UserHomeDir
 	artifactSweepMkdirAll       = os.MkdirAll
 	artifactSweepCreateKey      = defaultArtifactSweepCreateKey
+	artifactSweepPublishKey     = defaultArtifactSweepPublishKey
 	artifactSweepUnlinkVerified = fsutil.UnlinkVerified
 	artifactSweepStatKey        = func(f *os.File) (os.FileInfo, error) { return f.Stat() }
 	artifactSweepReadKey        = func(r io.Reader) ([]byte, error) {
@@ -84,6 +86,10 @@ type artifactSweepKeyFile interface {
 
 func defaultArtifactSweepCreateKey(path string) (artifactSweepKeyFile, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+}
+
+func defaultArtifactSweepPublishKey(src, dst string) error {
+	return fsutil.PublishNoReplace(afero.NewOsFs(), src, dst)
 }
 
 // defaultArtifactSweepSecretPath locates the sealing key under the per-user
@@ -125,31 +131,24 @@ func defaultArtifactSweepSecretKey() ([]byte, error) {
 	if mkErr := artifactSweepMkdirAll(filepath.Dir(path), 0o700); mkErr != nil {
 		return nil, fmt.Errorf("create artifact sweep key dir: %w", mkErr)
 	}
-	drawn := make([]byte, artifactStageSecretBytes)
-	if _, randErr := artifactSweepRand(drawn); randErr != nil {
+	buf := make([]byte, artifactStageSecretBytes+16)
+	if _, randErr := artifactSweepRand(buf); randErr != nil {
 		return nil, fmt.Errorf("draw artifact sweep key: %w", randErr)
 	}
-	handle, createErr := artifactSweepCreateKey(path)
+	drawn := buf[:artifactStageSecretBytes]
+	tmpPath := path + ".tmp." + hex.EncodeToString(buf[artifactStageSecretBytes:])
+	handle, createErr := artifactSweepCreateKey(tmpPath)
 	if createErr != nil {
-		if os.IsExist(createErr) {
-			// A concurrent process won the create; its key is the key.
-			return readArtifactSweepSecret(path)
-		}
-		return nil, fmt.Errorf("create artifact sweep key %s: %w", path, createErr)
+		return nil, fmt.Errorf("create artifact sweep key %s: %w", tmpPath, createErr)
 	}
-	// Requested mode is not evidence of the effective mode (for example on
-	// ACL-managed storage). Validate the opened inode before writing any secret.
-	// A create rejected before any complete secret was written is discarded
-	// (bound to this inode): no process can have observed a key from it, and
-	// leaving it would wedge every later load as corrupt once storage is fixed.
 	info, statErr := handle.Stat()
 	if statErr != nil {
 		_ = handle.Close()
-		return nil, fmt.Errorf("stat artifact sweep key %s: %w", path, statErr)
+		return nil, fmt.Errorf("stat artifact sweep key %s: %w", tmpPath, statErr)
 	}
-	if err := validateArtifactSweepSecret(path, info); err != nil {
+	if err := validateArtifactSweepSecret(tmpPath, info); err != nil {
 		_ = handle.Close()
-		discardUnpublishedArtifactSweepKey(path, info)
+		discardUnpublishedArtifactSweepKey(tmpPath, info)
 		return nil, err
 	}
 	if n, writeErr := handle.Write(drawn); writeErr != nil || n != len(drawn) {
@@ -160,14 +159,23 @@ func defaultArtifactSweepSecretKey() ([]byte, error) {
 			info = written
 		}
 		_ = handle.Close()
-		discardUnpublishedArtifactSweepKey(path, info)
-		return nil, fmt.Errorf("write artifact sweep key %s: %w", path, writeErr)
+		discardUnpublishedArtifactSweepKey(tmpPath, info)
+		return nil, fmt.Errorf("write artifact sweep key %s: %w", tmpPath, writeErr)
+	}
+	if written, err := handle.Stat(); err == nil {
+		info = written
 	}
 	if closeErr := handle.Close(); closeErr != nil {
-		return nil, fmt.Errorf("close artifact sweep key %s: %w", path, closeErr)
+		discardUnpublishedArtifactSweepKey(tmpPath, info)
+		return nil, fmt.Errorf("close artifact sweep key %s: %w", tmpPath, closeErr)
 	}
-	// Revalidate the published path before using the key. A changed key or
-	// unsafe effective permissions during creation must fail closed too.
+	if pubErr := artifactSweepPublishKey(tmpPath, path); pubErr != nil {
+		discardUnpublishedArtifactSweepKey(tmpPath, info)
+		if errors.Is(pubErr, fsutil.ErrPublishCollision) || os.IsExist(pubErr) {
+			return readArtifactSweepSecret(path)
+		}
+		return nil, fmt.Errorf("publish artifact sweep key %s: %w", path, pubErr)
+	}
 	published, err := readArtifactSweepSecret(path)
 	if err != nil {
 		return nil, err

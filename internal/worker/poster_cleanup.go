@@ -152,13 +152,11 @@ func parkCanonicalPosterPair(fs afero.Fs, dir, id string, prevRev uint64) *rescr
 	// CompleteRescrape leaves canon = uncommitted bytes).
 	payload, _ := json.Marshal(inFlightMeta{PosterID: id, PrevRevision: prevRev})
 	if mErr := afero.WriteFile(b.fs, b.markerPath, payload, 0o644); mErr != nil {
-		// codex cloud P2: an UNWRITABLE sentinel means generation would run
-		// unfenced — crop/download admission would see neither marker nor a
-		// parked leg between key release and CAS commit. Refuse like any
-		// failed park.
-		logging.Warnf("in-flight marker write %s: %v — refusing generation", b.markerPath, mErr)
+		markerPath := b.markerPath
+		logging.Warnf("in-flight marker write %s: %v — refusing generation", markerPath, mErr)
 		b.markerPath = ""
-		b.parkErr = fmt.Errorf("in-flight marker write %s: %w", b.markerPath, mErr)
+		b.parkErr = fmt.Errorf("in-flight marker write %s: %w", markerPath, mErr)
+		return b
 	}
 	legs := []struct {
 		path string

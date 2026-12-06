@@ -48,16 +48,15 @@ var (
 	// never delete it. Same seam discipline as the link/remove pair: a
 	// running host kernel cannot be coerced into the swap-inside-window
 	// orderings, so tests replay them here.
-	publishNoReplaceRollbackVerify = func(src, dst string) (bool, error) {
-		srcInfo, serr := os.Stat(src)
-		if serr != nil {
-			return false, serr
+	publishNoReplaceRollbackVerify = func(dst string, srcIdentity os.FileInfo) (bool, error) {
+		if srcIdentity == nil {
+			return false, os.ErrInvalid
 		}
 		dstInfo, derr := os.Lstat(dst)
 		if derr != nil {
 			return false, derr
 		}
-		return os.SameFile(srcInfo, dstInfo), nil
+		return os.SameFile(srcIdentity, dstInfo), nil
 	}
 	// publishNoReplaceRemoveBound is the staged-source cleanup counterpart of
 	// publishNoReplaceRemove (codex P2, PR#215): the SameFile proof on src and
@@ -191,7 +190,7 @@ func publishNoReplaceFallback(src, dst string) error {
 		// deleted by the pathname rollback; the name is now left untouched
 		// and the refusal goes typed (never ErrPublishCompleted — the name is
 		// not provably ours).
-		linked, verr := publishNoReplaceRollbackVerify(src, dst)
+		linked, verr := publishNoReplaceRollbackVerify(dst, srcIdentity)
 		switch {
 		case verr != nil && os.IsNotExist(verr):
 			// The destination vanished on its own: no foreign bytes are

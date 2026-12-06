@@ -211,17 +211,28 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 		actualProfileID := c.job.cfg.profileID
 		c.job.mu.RUnlock()
 		if actualProfileID != *cfg.ExpectedProfileID {
-			c.job.lifecycle.applyGeneration = applyGeneration - 1
-			c.job.lifecycle.Status = models.JobStatusCompleted
+			if c.job.lifecycle.applyGeneration == applyGeneration {
+				c.job.lifecycle.applyGeneration = applyGeneration - 1
+			}
+			wasCancelled := c.job.lifecycle.cancelled || c.job.lifecycle.Status == models.JobStatusCancelled
 			c.job.lifecycle.currentPhase = ""
 			c.job.lifecycle.CancelFunc = nil
-			c.job.lifecycle.CompletedAt = claim.prevCompletedAt
-			c.job.lifecycle.done = claim.prevDone
-			c.job.lifecycle.phaseDone = claim.prevPhaseDone
+			if !wasCancelled {
+				c.job.lifecycle.closeDoneIfOpen()
+				c.job.lifecycle.Status = models.JobStatusCompleted
+				c.job.lifecycle.CompletedAt = claim.prevCompletedAt
+				c.job.lifecycle.done = claim.prevDone
+				c.job.lifecycle.phaseDone = claim.prevPhaseDone
+			}
 			c.job.lifecycle.mu.Unlock()
 			release()
 			cancel()
 			close(pd)
+			if wasCancelled && persistFn != nil {
+				if perr := persistFn(); perr != nil {
+					logging.Warnf("job %s: aborted-apply cancel persist failed: %v", c.job.ID.String(), perr)
+				}
+			}
 			return fmt.Errorf("%w: expected %q but got %q", ErrApplyProfileMismatch, *cfg.ExpectedProfileID, actualProfileID)
 		}
 		c.job.lifecycle.mu.Unlock()
