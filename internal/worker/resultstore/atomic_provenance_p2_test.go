@@ -125,22 +125,19 @@ func TestAtomicUpdateFileResultWithProvenance_ExcludedFileRecalculates(t *testin
 	assert.Equal(t, "scraper", s.GetProvenance("/f/x.mp4").FieldSources["title"])
 }
 
-// Bare states (no constructor) must not panic on the provenance map — the
-// lazy-init leg keeps reconstructed/minimal states safe.
 func TestAtomicUpdateFileResultWithProvenance_NilProvenanceMapInitialized(t *testing.T) {
-	state := &resultTrackerState{
+	rt := &ResultTracker{
 		Results:      map[string]*MovieResult{"/f/bare.mp4": {Status: models.JobStatusRunning}},
 		Excluded:     map[string]bool{},
 		movieIDIndex: map[string][]string{},
 	}
-	ru := &resultUpdater{resultTrackerState: state}
-	err := ru.AtomicUpdateFileResultWithProvenance("/f/bare.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
+	err := rt.AtomicUpdateFileResultWithProvenance("/f/bare.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
 		require.Nil(t, prov)
 		return cur, &ProvenanceData{FieldSources: map[string]string{"a": "b"}}, nil
 	})
 	require.NoError(t, err)
-	require.NotNil(t, state.Provenance)
-	assert.Equal(t, "b", state.Provenance["/f/bare.mp4"].FieldSources["a"])
+	require.NotNil(t, rt.Provenance)
+	assert.Equal(t, "b", rt.Provenance["/f/bare.mp4"].FieldSources["a"])
 }
 
 var errSimulated = errSimulatedType{}
@@ -149,32 +146,27 @@ type errSimulatedType struct{}
 
 func (errSimulatedType) Error() string { return "simulated callback failure" }
 
-// codex P3 R13-1: returning the inputs unchanged declines the write — no
-// revision bump, no publish. False revisions poison later captured-revision
-// checks and poster-recovery arbitration.
 func TestAtomicUpdateFileResultWithProvenance_IdentitySkipPublishesNothing(t *testing.T) {
-	state := &resultTrackerState{
+	rt := &ResultTracker{
 		Results:      map[string]*MovieResult{"/f/skip.mp4": {Status: models.JobStatusRunning, Revision: 4}},
 		Excluded:     map[string]bool{},
 		Provenance:   map[string]*ProvenanceData{"/f/skip.mp4": {FieldSources: map[string]string{"title": "orig"}}},
 		movieIDIndex: map[string][]string{},
 	}
-	ru := &resultUpdater{resultTrackerState: state}
 
-	err := ru.AtomicUpdateFileResultWithProvenance("/f/skip.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
-		return cur, prov, nil // declined — concurrent rekey changed the family
+	err := rt.AtomicUpdateFileResultWithProvenance("/f/skip.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
+		return cur, prov, nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, uint64(4), state.Results["/f/skip.mp4"].Revision, "no phantom revision")
-	assert.Equal(t, "orig", state.Provenance["/f/skip.mp4"].FieldSources["title"])
+	assert.Equal(t, uint64(4), rt.Results["/f/skip.mp4"].Revision, "no phantom revision")
+	assert.Equal(t, "orig", rt.Provenance["/f/skip.mp4"].FieldSources["title"])
 
-	// A REAL change beside the skip convention still publishes.
-	err = ru.AtomicUpdateFileResultWithProvenance("/f/skip.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
+	err = rt.AtomicUpdateFileResultWithProvenance("/f/skip.mp4", func(cur *MovieResult, prov *ProvenanceData) (*MovieResult, *ProvenanceData, error) {
 		cur.Status = models.JobStatusCompleted
 		return cur, prov, nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, uint64(5), state.Results["/f/skip.mp4"].Revision, "mutations still advance the revision")
+	assert.Equal(t, uint64(5), rt.Results["/f/skip.mp4"].Revision, "mutations still advance the revision")
 }
 
 func TestUpsertFileResultWithProvenance_InitializesNilMap(t *testing.T) {

@@ -464,7 +464,7 @@ func TestExcludeFamilyCommitterFoldCancelIntoTx(t *testing.T) {
 func TestScrapePhaseRunDeferPersistsThroughEmptyRun(t *testing.T) {
 	calls := 0
 	persist := persistFunc(func() error { calls++; return errors.New("disk read-only") })
-	p := &scrapePhase{}
+	p := &ScrapePhase{}
 	lifecycle := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{}), phaseDone: make(chan struct{}), CancelFunc: func() {}}
 	inputs := scrapePhaseInputs{
 		JobID:       models.NewJobID(),

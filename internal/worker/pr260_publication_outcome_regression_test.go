@@ -44,7 +44,7 @@ func TestPR260PublicationStaleWorkerOutcomeAndFreshRetry(t *testing.T) {
 	deps.HistoryRepo = repos.HistoryRepo
 	store := NewInMemoryJobStore(WithHistoryRepo(repos.HistoryRepo))
 	job := store.CreateJobBatch([]string{path}, &JobConfig{BatchJobDeps: deps})
-	job.ResultsWriter().UpdateFileResult(path, &resultstore.MovieResult{
+	job.Results().UpdateFileResult(path, &resultstore.MovieResult{
 		ResultID:       "stale-result",
 		FileMatchInfo:  models.FileMatchInfo{Path: path, MovieID: movie.ID},
 		Movie:          movie.Clone(),

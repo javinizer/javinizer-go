@@ -370,7 +370,7 @@ func fromURLFixtureRealJob(t *testing.T, movieID string) (*coreDepsOut, *worker.
 	}))
 	t.Cleanup(imgSrv.Close)
 
-	job.ResultsWriter().UpdateFileResult("/path/to/"+movieID+".mp4", &resultstore.MovieResult{
+	job.Results().UpdateFileResult("/path/to/"+movieID+".mp4", &resultstore.MovieResult{
 		ResultID:      movieID,
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/" + movieID + ".mp4", MovieID: movieID},
 		Movie:         &models.Movie{ID: movieID},

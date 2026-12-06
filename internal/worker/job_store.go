@@ -523,24 +523,11 @@ func (s *JobStore) recoverOrphanedJobs() {
 	}
 }
 
-// jobAdapters holds pre-built adapter components for a BatchJob.
-// Constructed once by buildAdapters and consumed by the public JobStore
-// methods (CreateJob, GetJobForEdit, GetJobForControl) to eliminate
-// duplicated closure wiring.
 type jobAdapters struct {
-	reader          JobReader
-	movieLookup     resultstore.MovieLookup
-	phaseController PhaseController
-	canceller       JobCanceller
-	editor          JobEditor
+	controlled *controlledJobAdapter
+	batch      *batchJobAdapter
 }
 
-// buildAdapters constructs all adapter components for a BatchJob.
-// Each public method assembles its return value from a subset of these
-// components, avoiding the ~20 lines of duplicated closure wiring that
-// previously appeared in CreateJob, GetJobForEdit, and GetJobForControl.
-// Per the result-store extraction: job.results is a resultstore.Store, which
-// satisfies MovieLookup, so movieLookup is wired directly from job.results.
 func buildAdapters(job *BatchJob) *jobAdapters {
 	jr := &jobReaderImpl{
 		id:          job.ID.String(),
@@ -549,47 +536,36 @@ func buildAdapters(job *BatchJob) *jobAdapters {
 		results:     job.results,
 		snapshotFn:  job.GetStatus,
 		subscribeFn: job.Subscribe,
-		resultsFn:   job.results.GetResults,
+	}
+	editor := &jobEditorImpl{
+		store:        job.results,
+		lifecycle:    job.lifecycle,
+		posterEditor: job.posterEditor,
+		movieRepo:    job.deps.MovieRepo,
+		actressRepo:  job.deps.ActressRepo,
 	}
 	return &jobAdapters{
-		reader:      jr,
-		movieLookup: job.results,
-		phaseController: &phaseControllerImpl{
-			startScrape:      job.controller.StartScrape,
-			startApply:       job.controller.StartApply,
-			wait:             job.controller.Wait,
-			rescrape:         job.controller.Rescrape,
-			setWorkflow:      job.controller.SetWorkflow,
-			setBatchCfg:      job.controller.SetBatchCfg,
-			setJobStatus:     job.controller.SetJobStatus,
-			setOperationMode: job.controller.SetOperationModeOverride,
-			setProfileID:     job.controller.SetProfileID,
-			setPersistError:  job.controller.SetPersistError,
+		controlled: &controlledJobAdapter{
+			JobReader:       jr,
+			MovieLookup:     job.results,
+			PhaseController: job.controller,
+			JobCanceller:    job.lifecycle,
 		},
-		canceller: job.lifecycle,
-		editor: &jobEditorImpl{
-			store:        job.results,
-			lifecycle:    job.lifecycle,
-			posterEditor: job.posterEditor,
-			movieRepo:    job.deps.MovieRepo,
-			actressRepo:  job.deps.ActressRepo,
+		batch: &batchJobAdapter{
+			results:         job.results,
+			JobReader:       jr,
+			MovieLookup:     job.results,
+			PhaseController: job.controller,
+			JobCanceller:    job.lifecycle,
+			JobEditor:       editor,
 		},
 	}
 }
 
 // CreateJob creates a new batch job and returns it as a BatchJobInterface.
-// Per DEEP-1: returns the unified lifecycle seam instead of ControlledJob,
-// giving API handlers a single interface for the full batch job lifecycle.
 func (s *JobStore) CreateJob(files []string, jobCfg ...*JobConfig) BatchJobInterface {
 	job := s.createJob(files, jobCfg...)
-	a := job.getAdapters()
-	return &batchJobAdapter{
-		JobReader:       a.reader,
-		MovieLookup:     a.movieLookup,
-		PhaseController: a.phaseController,
-		JobCanceller:    a.canceller,
-		JobEditor:       a.editor,
-	}
+	return job.getAdapters().batch
 }
 
 // CreateJobBatch creates a new batch job and returns the concrete *BatchJob.
@@ -685,9 +661,6 @@ func (s *JobStore) GetJob(id string) (*BatchJobStatus, bool) {
 }
 
 // GetJobForControl retrieves a ControlledJob for phase execution operations.
-// returns a controlledJobAdapter composing jobReaderImpl +
-// ResultTracker + *BatchJob (for PhaseController) + JobLifecycle.
-// For the unified seam, prefer GetBatchJob which returns BatchJobInterface.
 func (s *JobStore) GetJobForControl(id string) (ControlledJob, bool) {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -695,19 +668,10 @@ func (s *JobStore) GetJobForControl(id string) (ControlledJob, bool) {
 	if !ok {
 		return nil, false
 	}
-	a := job.getAdapters()
-	return &controlledJobAdapter{
-		JobReader:       a.reader,
-		MovieLookup:     a.movieLookup,
-		PhaseController: a.phaseController,
-		JobCanceller:    a.canceller,
-	}, true
+	return job.getAdapters().controlled, true
 }
 
 // GetBatchJob retrieves a BatchJobInterface for full lifecycle operations.
-// Per DEEP-1: returns the unified seam for batch handlers that need both
-// edit and control access, eliminating the need to juggle GetJobForEdit
-// and GetJobForControl separately.
 func (s *JobStore) GetBatchJob(id string) (BatchJobInterface, bool) {
 	s.mu.RLock()
 	job, ok := s.jobs[models.JobID(id)]
@@ -715,15 +679,7 @@ func (s *JobStore) GetBatchJob(id string) (BatchJobInterface, bool) {
 	if !ok {
 		return nil, false
 	}
-	a := job.getAdapters()
-	return &batchJobAdapter{
-		results:         job.Results(),
-		JobReader:       a.reader,
-		MovieLookup:     a.movieLookup,
-		PhaseController: a.phaseController,
-		JobCanceller:    a.canceller,
-		JobEditor:       a.editor,
-	}, true
+	return job.getAdapters().batch, true
 }
 
 // deleteJobFromDB deletes a job from the database via the job repository.
