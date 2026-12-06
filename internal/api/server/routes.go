@@ -138,7 +138,6 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 
 	var rateLimiter *middleware.IPRateLimiter
 	apiCfg := rt.GetAPIConfig()
-	secCfg := apiCfg.SecurityConfig()
 	if rpm := apiCfg.RateLimitRPM; rpm > 0 {
 		rateLimiter = middleware.NewIPRateLimiter(rate.Every(time.Minute/time.Duration(rpm)), rpm)
 	}
@@ -150,20 +149,16 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	genreDeps := genre.NewGenreDeps(deps.Repos.ReplacementRepos, deps.Repos.TranslationRepos)
 	genreDeps.ConfigStore = genre.NewRuntimeGenreConfigStore(rt, deps.ConfigFile)
 	genreInvalidateCaches := core.InvalidateWorkflowCachesOnRuntime(rt)
-	// History handlers call the repository directly — no intermediate service needed.
 	jobsDeps := jobs.NewJobDeps(deps.Repos.JobRepo, deps.Repos.BatchFileOpRepo, deps.JobStore, deps.Reverter, deps.EventEmitter, apiCfg.AllowRevert)
-	// Per W-3: the factory must always be available when the API layer runs
-	// (API server starts after bootstrapping). If PosterGen is nil, pass nil
-	// rather than constructing a new one outside the factory.
-	posterGenForMovie := rt.GetPosterGen()
-	if posterGenForMovie == nil {
+	jobsDeps.AllowRevertFn = func() bool { return rt.GetAPIConfig().AllowRevert }
+	if rt.GetPosterGen() == nil {
 		logging.Error("registerAPIV1Routes: workflow factory PosterGen is nil — poster generation will be unavailable")
 	}
 	movieDeps := movie.NewMovieDeps(deps.Repos.MovieRepo,
 		movie.WithWorkflow(rt.GetWorkflow),
 		movie.WithOfflineEvidence(rt.BeginOfflineScrapeEvidence),
-		movie.WithAllowedDirs(secCfg.AllowedDirectories),
-		movie.WithPosterGen(posterGenForMovie),
+		movie.WithAllowedDirsFn(func() []string { return rt.GetAPIConfig().SecurityConfig().AllowedDirectories }),
+		movie.WithPosterGenFn(rt.GetPosterGen),
 		movie.WithRequestTimeoutFn(func() time.Duration { return rt.GetAPIConfig().RequestTimeout }),
 		movie.WithHistoryRepo(deps.Repos.HistoryRepo),
 	)

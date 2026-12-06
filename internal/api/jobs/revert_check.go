@@ -25,7 +25,7 @@ func revertCheck(deps JobDeps) gin.HandlerFunc {
 		jobID := c.Param("id")
 
 		// Guard: revert must be explicitly enabled in config
-		if !deps.AllowRevert {
+		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}

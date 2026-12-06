@@ -191,8 +191,8 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 		// Generate temp poster for the scraped movie.
 		// Poster generation was moved out of the scrape orchestrator;
 		// API endpoints that call wf.Scrape() directly must do it explicitly.
-		if deps.PosterGen != nil && result.Movie != nil {
-			_ = deps.PosterGen.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
+		if pg := deps.getPosterGen(); pg != nil && result.Movie != nil {
+			_ = pg.GeneratePoster(evidencePosterContext(c.Request.Context(), scrapeCtx, req.ShowOfflineEvidence), models.SentinelJobID().String(), result.Movie)
 		}
 
 		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {

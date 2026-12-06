@@ -22,9 +22,17 @@ type JobDeps struct {
 	JobRepo         database.JobRepositoryInterface
 	BatchFileOpRepo database.BatchFileOperationRepositoryInterface
 	JobStore        worker.JobStoreInterface
-	Reverter        history.BatchReverter // Per D-10: interface, not concrete *history.Reverter
+	Reverter        history.BatchReverter
 	EventEmitter    eventlog.EventEmitter
 	AllowRevert     bool
+	AllowRevertFn   func() bool
+}
+
+func (d JobDeps) allowRevert() bool {
+	if d.AllowRevertFn != nil {
+		return d.AllowRevertFn()
+	}
+	return d.AllowRevert
 }
 
 // NewJobDeps creates a JobDeps from individual dependencies.

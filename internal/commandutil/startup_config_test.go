@@ -1,41 +1,43 @@
 package commandutil
 
 import (
-	"path/filepath"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestLoadCLIConfig(t *testing.T) {
-	t.Run("loads config and applies flags", func(t *testing.T) {
-		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-		cfg, err := LoadCLIConfig(cfgPath, "invalid cli config", func(c *config.Config) {
-			c.Server.Port = 9876
-		})
-		require.NoError(t, err)
-		require.NotNil(t, cfg)
-		assert.Equal(t, 9876, cfg.Server.Port)
+func TestResolveConfigPath(t *testing.T) {
+	t.Run("uses JAVINIZER_CONFIG when flag not explicitly set", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "/env/config.yaml")
+		cmd := &cobra.Command{Use: "test"}
+		cmd.Flags().String("config", "configs/config.yaml", "")
+		assert.Equal(t, "/env/config.yaml", ResolveConfigPath(cmd))
 	})
 
-	t.Run("wraps load error", func(t *testing.T) {
-		dirPath := t.TempDir()
-		cfg, err := LoadCLIConfig(dirPath, "invalid cli config", nil)
-		require.Error(t, err)
-		assert.Nil(t, cfg)
-		assert.Contains(t, err.Error(), "failed to load config:")
+	t.Run("explicit --config flag wins over JAVINIZER_CONFIG", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "/env/config.yaml")
+		cmd := &cobra.Command{Use: "test"}
+		cmd.Flags().String("config", "configs/config.yaml", "")
+		require.NoError(t, cmd.Flags().Set("config", "/flag/config.yaml"))
+		assert.Equal(t, "/flag/config.yaml", ResolveConfigPath(cmd))
 	})
 
-	t.Run("wraps prepare error with context", func(t *testing.T) {
-		cfgPath := filepath.Join(t.TempDir(), "config.yaml")
-		cfg, err := LoadCLIConfig(cfgPath, "invalid cli config", func(c *config.Config) {
-			c.Scrapers.Override("r18dev").Enabled = true
-			c.Scrapers.Override("r18dev").SetRateLimit(-1)
-		})
-		require.Error(t, err)
-		assert.Nil(t, cfg)
-		assert.Contains(t, err.Error(), "invalid cli config:")
+	t.Run("nil cmd uses JAVINIZER_CONFIG when set", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "/env/config.yaml")
+		assert.Equal(t, "/env/config.yaml", ResolveConfigPath(nil))
+	})
+
+	t.Run("explicit non-default fallback wins when env set", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "/env/config.yaml")
+		assert.Equal(t, "/custom/config.yaml", ResolveConfigFile(nil, "/custom/config.yaml"))
+	})
+
+	t.Run("returns default when JAVINIZER_CONFIG unset", func(t *testing.T) {
+		t.Setenv("JAVINIZER_CONFIG", "")
+		cmd := &cobra.Command{Use: "test"}
+		cmd.Flags().String("config", "configs/config.yaml", "")
+		assert.Equal(t, "configs/config.yaml", ResolveConfigPath(cmd))
 	})
 }
