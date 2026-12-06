@@ -11,9 +11,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/mattn/go-sqlite3"
-	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -61,63 +58,35 @@ func toProfileResponse(p *profile.Profile) ProfileResponse {
 	}
 }
 
-func validateAndEncodeProfile(rt *core.APIRuntime, p *profile.Profile) (*models.Profile, error) {
-	if err := profile.Validate(p); err != nil {
-		return nil, err
+func runtimeProfileValidator(rt *core.APIRuntime) func(*profile.Profile) error {
+	return func(p *profile.Profile) error {
+		_, err := rt.EffectiveProfileConfig(p)
+		return err
 	}
-	if p.DefaultApplyPlan != nil {
-		p.DefaultApplyPlan, _ = applyplan.Normalize(p.DefaultApplyPlan)
-	}
-	if _, err := rt.EffectiveProfileConfig(p); err != nil {
-		return nil, err
-	}
-	return profile.EncodeModel(p)
 }
 
-func isUniqueConstraintErr(err error) bool {
-	if err == nil {
-		return false
+func respondProfileWriteError(c *gin.Context, err error) {
+	var valErr *profile.ValidationError
+	if errors.As(err, &valErr) {
+		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: valErr.Error()})
+		return
 	}
-	if errors.Is(err, gorm.ErrDuplicatedKey) || errors.Is(err, database.ErrDuplicateKey) {
-		return true
+	if database.IsNotFound(err) {
+		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
+		return
 	}
-	var sqliteErr sqlite3.Error
-	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrConstraint {
-		return true
+	if errors.Is(err, profile.ErrSlugConflict) {
+		c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
+		return
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate")
+	core.RespondInternalError(c, err)
 }
 
 func persistNewProfile(ctx context.Context, c *gin.Context, rt *core.APIRuntime, repo database.ProfileRepositoryInterface, p *profile.Profile) {
-	model, err := validateAndEncodeProfile(rt, p)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+	if err := profile.Create(ctx, repo, p, runtimeProfileValidator(rt)); err != nil {
+		respondProfileWriteError(c, err)
 		return
 	}
-
-	dup, dupErr := repo.FindBySlug(ctx, p.Slug)
-	if dupErr != nil && !database.IsNotFound(dupErr) {
-		core.RespondInternalError(c, dupErr)
-		return
-	}
-	if dup != nil {
-		c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: fmt.Sprintf("profile slug %q already exists", p.Slug)})
-		return
-	}
-
-	if err := repo.Create(ctx, model); err != nil {
-		if isUniqueConstraintErr(err) {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: fmt.Sprintf("profile slug %q already exists", p.Slug)})
-			return
-		}
-		core.RespondInternalError(c, err)
-		return
-	}
-
-	p.Version = model.Version
-	p.CreatedAt = model.CreatedAt
-	p.UpdatedAt = model.UpdatedAt
 	c.JSON(http.StatusCreated, toProfileResponse(p))
 }
 
@@ -222,24 +191,14 @@ func createProfile(rt *core.APIRuntime) gin.HandlerFunc {
 				core.RespondInternalError(c, err)
 				return
 			}
-			p.Description = src.Description
-			p.SourceDir = src.SourceDir
-			p.DestinationDir = src.DestinationDir
-			p.DefaultApplyPlan = applyplan.Clone(src.DefaultApplyPlan)
-			if len(src.SelectedScrapers) > 0 {
-				p.SelectedScrapers = append([]string(nil), src.SelectedScrapers...)
-			}
-			p.Overrides = src.Overrides
+			p.CopyDefaultsFrom(src)
 		}
 
 		if req.Name != nil {
-			p.Name = strings.TrimSpace(*req.Name)
+			p.Name = *req.Name
 		}
 		if req.Slug != nil {
-			p.Slug = strings.TrimSpace(*req.Slug)
-		}
-		if p.Slug == "" && p.Name != "" {
-			p.Slug = profile.NormalizeSlug(p.Name)
+			p.Slug = *req.Slug
 		}
 		if req.Description != nil {
 			p.Description = *req.Description
@@ -264,9 +223,7 @@ func createProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		p.ID = uuid.New().String()
-		p.Version = 1
-
+		profile.PrepareNew(p)
 		persistNewProfile(ctx, c, rt, repo, p)
 	}
 }
@@ -298,16 +255,10 @@ func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		name := strings.TrimSpace(req.Name)
-		slug := strings.TrimSpace(req.Slug)
-		if slug == "" && name != "" {
-			slug = profile.NormalizeSlug(name)
-		}
-
 		p := &profile.Profile{
 			ID:               existingModel.ID,
-			Slug:             slug,
-			Name:             name,
+			Slug:             req.Slug,
+			Name:             req.Name,
 			Description:      req.Description,
 			SourceDir:        req.SourceDir,
 			DestinationDir:   req.DestinationDir,
@@ -315,41 +266,14 @@ func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			SelectedScrapers: append([]string(nil), req.SelectedScrapers...),
 			Overrides:        req.Overrides,
 		}
+		p.NormalizeIdentity()
 
-		model, err := validateAndEncodeProfile(rt, p)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		dup, dupErr := repo.FindBySlug(ctx, p.Slug)
-		if dupErr != nil && !database.IsNotFound(dupErr) {
-			core.RespondInternalError(c, dupErr)
-			return
-		}
-		if dup != nil && dup.ID != existingModel.ID {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: fmt.Sprintf("profile slug %q already exists", p.Slug)})
-			return
-		}
-
-		if err := repo.Update(ctx, model); err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-				return
-			}
-			if isUniqueConstraintErr(err) {
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: fmt.Sprintf("profile slug %q already exists", p.Slug)})
-				return
-			}
-			core.RespondInternalError(c, err)
+		if err := profile.Update(ctx, repo, p, runtimeProfileValidator(rt)); err != nil {
+			respondProfileWriteError(c, err)
 			return
 		}
 
 		rt.InvalidateProfileCache(existingModel.ID)
-
-		p.Version = model.Version
-		p.CreatedAt = model.CreatedAt
-		p.UpdatedAt = model.UpdatedAt
 		c.JSON(http.StatusOK, toProfileResponse(p))
 	}
 }
@@ -488,14 +412,7 @@ func importProfile(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		p.Name = strings.TrimSpace(p.Name)
-		p.Slug = strings.TrimSpace(p.Slug)
-		if p.Slug == "" && p.Name != "" {
-			p.Slug = profile.NormalizeSlug(p.Name)
-		}
-		p.ID = uuid.New().String()
-		p.Version = 1
-
+		profile.PrepareNew(p)
 		persistNewProfile(c.Request.Context(), c, rt, repo, p)
 	}
 }

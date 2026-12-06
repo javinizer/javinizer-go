@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -392,16 +391,6 @@ func (f *faultProfileRepo) Delete(ctx context.Context, id string) error {
 		return f.deleteFn(ctx, id)
 	}
 	return f.ProfileRepositoryInterface.Delete(ctx, id)
-}
-
-func TestIsUniqueConstraintErr(t *testing.T) {
-	assert.False(t, isUniqueConstraintErr(nil))
-	assert.True(t, isUniqueConstraintErr(fmt.Errorf("wrapped: %w", gorm.ErrDuplicatedKey)))
-	assert.True(t, isUniqueConstraintErr(fmt.Errorf("wrapped: %w", database.ErrDuplicateKey)))
-	assert.True(t, isUniqueConstraintErr(sqlite3.Error{Code: sqlite3.ErrConstraint}))
-	assert.True(t, isUniqueConstraintErr(errors.New("UNIQUE constraint failed: profiles.slug")))
-	assert.True(t, isUniqueConstraintErr(errors.New("duplicate entry")))
-	assert.False(t, isUniqueConstraintErr(errors.New("connection refused")))
 }
 
 func TestProfileHandlers_UpdateDeleteImportAndRepoFaultPaths(t *testing.T) {

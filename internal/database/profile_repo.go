@@ -36,7 +36,7 @@ func (r *ProfileRepository) Create(ctx context.Context, profile *models.Profile)
 		profile.Overrides = "{}"
 	}
 	if err := r.db.WithContext(ctx).Create(profile).Error; err != nil {
-		return wrapDBErr("create", fmt.Sprintf("profile %s", profile.ID), err)
+		return wrapDBErr("create", fmt.Sprintf("profile %s", profile.ID), WrapDuplicateKey(err))
 	}
 	return nil
 }
@@ -76,7 +76,7 @@ func (r *ProfileRepository) Update(ctx context.Context, profile *models.Profile)
 		})
 	})
 	if err != nil {
-		return wrapDBErr("update", fmt.Sprintf("profile %s", profile.ID), err)
+		return wrapDBErr("update", fmt.Sprintf("profile %s", profile.ID), WrapDuplicateKey(err))
 	}
 	*profile = updated
 	return nil
