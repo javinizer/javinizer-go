@@ -183,8 +183,7 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 		ProxyURL: httpclient.SanitizeProxyURL(proxyProfile.URL),
 	}
 
-	trustedCIDRs := proxyTrustedCIDRs()
-	transport, err := httpclient.NewSSRFSafeTransport(proxyProfile, trustedCIDRs, 30*time.Second)
+	transport, err := httpclient.NewSSRFSafeTransport(proxyProfile, proxyTrustedCIDRs(), 30*time.Second)
 	if err != nil {
 		result.DurationMS = time.Since(start).Milliseconds()
 		result.Message = fmt.Sprintf("failed to create proxy transport: %v", err)
@@ -194,7 +193,7 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 
 	client := resty.New()
 	client.SetTimeout(30 * time.Second)
-	client.SetTransport(ssrf.NewPinnedProxyRoundTripper(transport, trustedCIDRs))
+	client.SetTransport(transport)
 	client.SetRedirectPolicy(resty.NoRedirectPolicy())
 
 	if userAgent == "" {
