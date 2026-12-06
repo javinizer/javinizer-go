@@ -267,7 +267,9 @@
 	}
 
 	function getFilePathsSorted(): string[] {
-		return sortedAndFilteredItems.filter((i) => !i.is_dir).map((i) => i.path);
+		return sortedAndFilteredItems
+			.filter((i) => !i.is_dir && isVideoFile(i.name))
+			.map((i) => i.path);
 	}
 
 	function handleItemClick(item: FileInfo, event: MouseEvent) {
@@ -300,7 +302,8 @@
 				browse(item.path);
 			}
 		} else if (!folderOnly) {
-			if (event.shiftKey && anchorFilePath !== null) {
+			if (!isVideoFile(item.name)) return;
+			if (multiSelect && event.shiftKey && anchorFilePath !== null) {
 				const filePaths = getFilePathsSorted();
 				const anchorIdx = filePaths.indexOf(anchorFilePath);
 				const clickedIdx = filePaths.indexOf(item.path);
@@ -309,6 +312,7 @@
 					const end = Math.max(anchorIdx, clickedIdx);
 					const rangePaths = filePaths.slice(start, end + 1);
 					externalSelectedFiles = [...new Set([...externalSelectedFiles, ...rangePaths])];
+					onFileSelect?.(externalSelectedFiles);
 				} else {
 					toggleFileSelection(item.path);
 				}

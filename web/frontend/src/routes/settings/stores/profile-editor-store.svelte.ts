@@ -347,7 +347,11 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			if (!loadedList) return;
 			if (urlParam === prevObservedUrlParam) return;
 			prevObservedUrlParam = urlParam;
-			const match = loadedList.find((p) => p.id === urlParam || p.slug === urlParam);
+			const match =
+				loadedList.find((p) => p.id === urlParam || p.slug === urlParam) ??
+				(activeProfile && (activeProfile.id === urlParam || activeProfile.slug === urlParam)
+					? activeProfile
+					: undefined);
 			if (match) {
 				error = null;
 				if (selectedProfileId !== match.id) {
@@ -453,7 +457,18 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			description = updated.description ?? description;
 			sourceDir = updated.source_dir ?? sourceDir.trim();
 			destinationDir = updated.destination_dir ?? destinationDir.trim();
-			updateUrlProfileParam(updated.slug || updated.id);
+			const nextParam = updated.slug || updated.id;
+			queryClient.setQueryData<{ profiles: ProfileResponse[]; total: number }>(
+				['profiles'],
+				(old) => {
+					if (!old) return old;
+					return {
+						...old,
+						profiles: old.profiles.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
+					};
+				},
+			);
+			updateUrlProfileParam(nextParam);
 			void queryClient.invalidateQueries({ queryKey: ['profiles'] });
 			void queryClient.invalidateQueries({ queryKey: ['scrapers'] });
 			void queryClient.invalidateQueries({ queryKey: ['profile-effective', updated.id] });
@@ -498,7 +513,8 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 		try {
 			const yaml = await apiClient.exportProfile(activeProfile.id);
 			const filename = `${activeProfile.slug || activeProfile.name || 'profile'}.yaml`;
-			await saveYamlFile(filename, yaml);
+			const result = await saveYamlFile(filename, yaml);
+			if (!result.saved) return;
 			toastStore.success(m.settings_profile_exported_toast(), 4000);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

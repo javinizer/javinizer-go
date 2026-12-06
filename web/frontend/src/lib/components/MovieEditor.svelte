@@ -228,8 +228,8 @@
 		<div>
 			<label class="flex items-center gap-2 text-sm font-medium mb-1">
 				{m.movie_field_content_id()}
-				{#if sourceText('code')}
-					<span class="text-xs font-normal text-muted-foreground">{sourceText('code')}</span>
+				{#if sourceText('content_id', 'code')}
+					<span class="text-xs font-normal text-muted-foreground">{sourceText('content_id', 'code')}</span>
 				{/if}
 				{#if isModified('code')}
 					<CircleAlert class="h-3 w-3 text-orange-600 dark:text-orange-400" />

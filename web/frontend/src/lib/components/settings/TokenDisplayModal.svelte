@@ -38,11 +38,13 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
+		if (tokenResponse && e.key === 'Escape') {
 			onClose();
 		}
 	}
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if tokenResponse}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -52,7 +54,6 @@
 		in:fade|local={{ duration: 150 }}
 		out:fade|local={{ duration: 120 }}
 		onclick={onClose}
-		onkeydown={handleKeydown}
 		role="presentation"
 	>
 		<div
@@ -60,7 +61,6 @@
 			in:scale|local={{ start: 0.97, duration: 190, easing: cubicOut }}
 			out:scale|local={{ start: 1, opacity: 0.75, duration: 140, easing: cubicOut }}
 			onclick={(e) => e.stopPropagation()}
-			onkeydown={(e) => e.stopPropagation()}
 			role="dialog"
 			aria-modal="true"
 			aria-label={m.settings_token_modal_aria()}

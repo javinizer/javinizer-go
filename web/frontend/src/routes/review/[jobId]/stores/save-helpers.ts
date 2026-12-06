@@ -48,14 +48,14 @@ export function rebaseOverlayOntoMovie(baseline: Movie, overlay: Movie, fresh: M
 		const value = overRec[key];
 		if (key === 'cast_version') continue;
 		if (key === 'actresses' && baseRec.cast_version !== fresh.cast_version) continue;
-		if (!Object.prototype.hasOwnProperty.call(baseRec, key)) continue;
+		const hadBaseline = Object.prototype.hasOwnProperty.call(baseRec, key);
 		if (value === undefined) {
-			if (baseRec[key] !== undefined) {
+			if (hadBaseline && baseRec[key] !== undefined) {
 				(rebased as unknown as Record<string, unknown>)[key] = undefined;
 			}
 			continue;
 		}
-		if (!jsonEq(baseRec[key], value)) {
+		if (!hadBaseline || !jsonEq(baseRec[key], value)) {
 			(rebased as unknown as Record<string, unknown>)[key] = value;
 		}
 	}

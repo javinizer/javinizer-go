@@ -390,4 +390,49 @@ describe('openPosterCropModal — persisted movie ID wins over unsaved edit over
 			'crop source URL must NOT use the unsaved currentMovie.id (EDITED-001-full.jpg)',
 		).not.toContain('/EDITED-001');
 	});
+
+	it('resetForJob releases prepared crop assets and discards late in-flight preparations (P2-87)', async () => {
+		let resolvePrepare!: (v: {
+			displayURL: string;
+			identity: { revision: number; fingerprint: string };
+		}) => void;
+		const releaseCropAsset = vi.fn();
+		const movie: Movie = { id: 'ABC-123', title: 'Test', poster_url: 'https://dmm/p.jpg' };
+		const result: FileResult = {
+			result_id: 'res-1',
+			file_path: '/tmp/ABC-123.mp4',
+			movie_id: 'ABC-123',
+			status: 'completed',
+			started_at: '',
+			is_multi_part: false,
+			part_number: 0,
+			part_suffix: '',
+			movie,
+		};
+		const controller = createReviewPosterCropStore({
+			getBrowser: () => true,
+			getJobId: () => 'job-a',
+			getCurrentMovie: () => movie,
+			getCurrentResult: () => result,
+			prepareCropAsset: () =>
+				new Promise((resolve) => {
+					resolvePrepare = resolve;
+				}),
+			releaseCropAsset,
+			applyPosterFromUrlAsync: vi.fn(async () => {}),
+			mutatePosterCropAsync: vi.fn(async () => {}),
+		});
+
+		controller.openPosterCropModal();
+		controller.resetForJob();
+		resolvePrepare({
+			displayURL: 'blob:stale-job-a',
+			identity: { revision: 1, fingerprint: 'fp-a' },
+		});
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(releaseCropAsset).toHaveBeenCalledWith('blob:stale-job-a');
+		expect(controller.cropSourceURL).toBe('');
+	});
 });

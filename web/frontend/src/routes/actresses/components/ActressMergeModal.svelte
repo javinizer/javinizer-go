@@ -82,8 +82,12 @@
 			</div>
 
 			<div class="p-4 space-y-4 overflow-auto max-h-[70vh]">
-				{#if selectedIds.length < 2}
+				{#if selectedIds.length < 2 && mergeSummary.success === 0 && mergeSummary.failed === 0 && mergeSummary.messages.length === 0}
 					<p class="text-sm text-muted-foreground">{m.actresses_merge_select_at_least_two()}</p>
+				{:else if selectedIds.length < 2}
+					<div class="rounded-md border border-input bg-green-500/10 px-3 py-2 text-sm">
+						{m.actresses_queue_complete()}
+					</div>
 				{:else}
 					<div class="space-y-2">
 						<label class="text-sm font-medium" for="merge-primary">{m.actresses_primary_to_keep()}</label>

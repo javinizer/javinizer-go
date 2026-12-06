@@ -61,12 +61,19 @@ export function createJobOperationsQuery(jobId: string) {
 	}));
 }
 
-export function createGenreReplacementsQuery(opts?: { limit?: number }) {
-	return createQuery(() => ({
-		queryKey: ['genre-replacements'],
-		queryFn: () => apiClient.listGenreReplacements({ limit: opts?.limit ?? 500 }),
-		staleTime: 30_000,
-	}));
+export function createGenreReplacementsQuery(
+	opts?: { limit?: number; offset?: number } | (() => { limit?: number; offset?: number }),
+) {
+	return createQuery(() => {
+		const resolved = typeof opts === 'function' ? opts() : opts;
+		const limit = resolved?.limit ?? 500;
+		const offset = resolved?.offset ?? 0;
+		return {
+			queryKey: ['genre-replacements', limit, offset],
+			queryFn: () => apiClient.listGenreReplacements(offset > 0 ? { limit, offset } : { limit }),
+			staleTime: 30_000,
+		};
+	});
 }
 
 export function createIgnoredGenresQuery() {
@@ -85,12 +92,19 @@ export function createFavoriteGenresQuery() {
 	}));
 }
 
-export function createWordReplacementsQuery(opts?: { limit?: number }) {
-	return createQuery(() => ({
-		queryKey: ['word-replacements'],
-		queryFn: () => apiClient.listWordReplacements({ limit: opts?.limit ?? 200 }),
-		staleTime: 30_000,
-	}));
+export function createWordReplacementsQuery(
+	opts?: { limit?: number; offset?: number } | (() => { limit?: number; offset?: number }),
+) {
+	return createQuery(() => {
+		const resolved = typeof opts === 'function' ? opts() : opts;
+		const limit = resolved?.limit ?? 200;
+		const offset = resolved?.offset ?? 0;
+		return {
+			queryKey: ['word-replacements', limit, offset],
+			queryFn: () => apiClient.listWordReplacements(offset > 0 ? { limit, offset } : { limit }),
+			staleTime: 30_000,
+		};
+	});
 }
 
 export function createApiTokensQuery() {

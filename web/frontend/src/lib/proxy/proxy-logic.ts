@@ -99,6 +99,8 @@ const RESERVED_SCRAPER_CONFIG_KEYS = new Set([
 	'priority',
 	'proxy',
 	'flaresolverr',
+	'browser',
+	'scrape_actress',
 	'user_agent',
 	'referer',
 	'timeout_seconds',
@@ -138,7 +140,7 @@ export function ensureProxyProfilesInitialized(
 	const profiles = config.scrapers.proxy.profiles;
 	if (Object.keys(profiles).length === 0) {
 		profiles.main = {
-			url: config.scrapers.proxy.default_profile ?? '',
+			url: '',
 			username: '',
 			password: '',
 		};

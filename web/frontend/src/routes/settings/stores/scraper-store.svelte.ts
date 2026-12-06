@@ -151,14 +151,12 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 				}
 			});
 
-			Object.keys(sc)
-				.filter((name: string) => name !== 'priority' && name !== 'proxy')
-				.forEach((name: string) => {
-					if (!seen.has(name)) {
-						mergedOrder.push(name);
-						seen.add(name);
-					}
-				});
+			getScraperConfigNames().forEach((name: string) => {
+				if (!seen.has(name)) {
+					mergedOrder.push(name);
+					seen.add(name);
+				}
+			});
 
 			scrapers = mergedOrder.map((name: string) => ({
 				name,
@@ -430,7 +428,27 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 		}
 
 		scrapers[index].enabled = willBeEnabled;
-		syncScrapersToggleState();
+		if (!willBeEnabled) {
+			updateEnabledFromScrapers();
+		} else if (!deps.getProfileId?.()) {
+			const config = deps.getConfig();
+			if (config) {
+				if (!config.scrapers) config.scrapers = {};
+				const currentPriority = Array.isArray(config.scrapers.priority)
+					? config.scrapers.priority
+					: [];
+				if (!currentPriority.includes(scraper.name)) {
+					const prioritySet = new Set(currentPriority);
+					prioritySet.add(scraper.name);
+					config.scrapers.priority = scrapers
+						.map((s) => s.name)
+						.filter((name) => prioritySet.has(name));
+				}
+			}
+			updateEnabledFromScrapers();
+		} else {
+			updateEnabledFromScrapers();
+		}
 	}
 
 	function selectAllScrapers() {
@@ -465,7 +483,7 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 			}
 		}
 		scrapers = scrapers.map((scraper) => ({ ...scraper, enabled: false }));
-		syncScrapersToggleState();
+		updateEnabledFromScrapers();
 	}
 
 	function getScraperUsage(scraperName: string): { count: number; fields: string[] } {
@@ -479,7 +497,7 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 			{ key: 'description', label: 'Description' },
 			{ key: 'release_date', label: 'Release Date' },
 			{ key: 'runtime', label: 'Runtime' },
-			{ key: 'code', label: 'Content ID' },
+			{ key: 'content_id', label: 'Content ID' },
 			{ key: 'actress', label: 'Actresses' },
 			{ key: 'genre', label: 'Genres' },
 			{ key: 'director', label: 'Director' },

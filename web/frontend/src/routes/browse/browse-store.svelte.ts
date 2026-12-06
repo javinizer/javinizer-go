@@ -371,8 +371,10 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	let pendingJobId: string | null = $state(null);
 	let launchedFiles: string[] | null = $state(null);
 	let completionPoll: ReturnType<typeof setInterval> | null = null;
+	let completionPollToken = 0;
 
 	function stopCompletionPoll() {
+		completionPollToken += 1;
 		if (completionPoll) {
 			clearInterval(completionPoll);
 			completionPoll = null;
@@ -389,9 +391,12 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 
 	async function pollJobCompletion(jobId: string) {
 		stopCompletionPoll();
+		const token = completionPollToken;
 		const tick = async () => {
+			if (token !== completionPollToken || pendingJobId !== jobId) return;
 			try {
 				const job = await apiClient.getBatchJob(jobId);
+				if (token !== completionPollToken || pendingJobId !== jobId) return;
 				const status = job.status?.toLowerCase();
 				if (status && JOB_SUCCESS_STATUSES.has(status)) {
 					stopCompletionPoll();
@@ -407,7 +412,17 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 					stopCompletionPoll();
 					clearPendingJob();
 				}
-			} catch {}
+			} catch (err) {
+				if (token !== completionPollToken || pendingJobId !== jobId) return;
+				const status =
+					typeof err === 'object' && err !== null && 'status' in err
+						? (err as { status?: number }).status
+						: undefined;
+				if (status === 404 || status === 410) {
+					stopCompletionPoll();
+					clearPendingJob();
+				}
+			}
 		};
 		void tick();
 		completionPoll = setInterval(() => {

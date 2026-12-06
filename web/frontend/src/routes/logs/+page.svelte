@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { fade, fly, slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -52,6 +52,8 @@
 	let isLiveMode = $state(false);
 	let showFilters = $state(true);
 	let searchFocused = $state(false);
+	let requestSeq = 0;
+	let prevDateRange = '|';
 
 	const releaseVersion = $derived(health?.version ?? 'unknown');
 
@@ -74,6 +76,7 @@
 	}
 
 	function clearAllFilters() {
+		prevDateRange = '|';
 		activeTypeFilter = 'all';
 		activeSeverityFilter = 'all';
 		startDate = '';
@@ -81,7 +84,7 @@
 		searchText = '';
 		chipFilter = null;
 		offset = 0;
-		loadEvents();
+		void loadEvents();
 	}
 
 	async function loadHealth() {
@@ -90,6 +93,7 @@
 
 	async function loadEvents(append = false) {
 		if (append && loadingMore) return;
+		const seq = ++requestSeq;
 		if (!hasLoadedOnce && !append) {
 			loading = true;
 		} else if (!append) {
@@ -105,6 +109,7 @@
 			if (startDate) params.start = toRFC3339(startDate);
 			if (endDate) params.end = toRFC3339(endDate);
 			const response = await apiClient.listEvents(params);
+			if (seq !== requestSeq) return;
 			if (append) {
 				events = [...events, ...response.events];
 			} else {
@@ -117,12 +122,15 @@
 			listRenderVersion += 1;
 			hasLoadedOnce = true;
 		} catch (e) {
+			if (seq !== requestSeq) return;
 			error = e instanceof Error ? e.message : m.logs_load_failed();
 			if (!hasLoadedOnce) { events = []; }
 		} finally {
-			loading = false;
-			isRefreshing = false;
-			loadingMore = false;
+			if (seq === requestSeq) {
+				loading = false;
+				isRefreshing = false;
+				loadingMore = false;
+			}
 		}
 	}
 
@@ -134,14 +142,31 @@
 		await Promise.all([loadEvents(), loadStats(), loadHealth()]);
 	}
 
-	function setTypeFilter(key: string) { activeTypeFilter = key; offset = 0; loadEvents(); }
-	function setSeverityFilter(key: string) { activeSeverityFilter = key; offset = 0; loadEvents(); }
-	function clearDates() { startDate = ''; endDate = ''; offset = 0; loadEvents(); }
+	function setTypeFilter(key: string) { activeTypeFilter = key; offset = 0; void loadEvents(); }
+	function setSeverityFilter(key: string) { activeSeverityFilter = key; offset = 0; void loadEvents(); }
+	function clearDates() { prevDateRange = '|'; startDate = ''; endDate = ''; offset = 0; void loadEvents(); }
 
 	$effect(() => {
-		const _start = startDate;
-		const _end = endDate;
-		if (hasLoadedOnce) { offset = 0; loadEvents(); }
+		const range = `${startDate}|${endDate}`;
+		if (range === prevDateRange) return;
+		prevDateRange = range;
+		untrack(() => {
+			if (hasLoadedOnce) {
+				offset = 0;
+				void loadEvents();
+			}
+		});
+	});
+
+	$effect(() => {
+		if (!isLiveMode) return;
+		const timer = setInterval(() => {
+			if (!loading && !isRefreshing && !loadingMore) {
+				void loadEvents(false);
+				void loadStats();
+			}
+		}, 5000);
+		return () => clearInterval(timer);
 	});
 
 	function setChipFilter(field: string, value: string) { chipFilter = { field, value }; }
@@ -217,10 +242,12 @@
 	}
 
 	function handleScroll() {
-		if (!containerEl) return;
-		const { scrollTop, scrollHeight, clientHeight } = containerEl;
+		const doc = document.documentElement;
+		const scrollTop = window.scrollY || doc.scrollTop;
+		const scrollHeight = doc.scrollHeight;
+		const clientHeight = window.innerHeight || doc.clientHeight;
 		if (scrollHeight - scrollTop - clientHeight < 300 && hasMore && !loadingMore && !loading) {
-			loadEvents(true);
+			void loadEvents(true);
 		}
 	}
 
@@ -405,11 +432,11 @@
 				<div class="space-y-2" in:fade={{ duration: 150 }}>
 					{#each displayEvents as event, index (`${event.id}-${listRenderVersion}`)}
 						{@const ctx = parseContext(event.context)}
-						{@const sevConfig = severityConfig[event.severity.toLowerCase()]}
+						{@const sevConfig = severityConfig[event.severity?.toLowerCase() ?? ''] ?? severityConfig.info}
 						{@const SevIcon = sevConfig.icon}
 						{@const isExpanded = expandedEvents.has(event.id)}
-						{@const isError = event.severity.toLowerCase() === 'error'}
-						{@const isOrganize = event.event_type.toLowerCase() === 'organize'}
+						{@const isError = (event.severity ?? '').toLowerCase() === 'error'}
+						{@const isOrganize = (event.event_type ?? '').toLowerCase() === 'organize'}
 						{@const isRevert = event.source === 'revert'}
 
 						<div in:fly={{ y: 8, duration: 180, delay: Math.min(index * 15, 80), easing: cubicOut }}>

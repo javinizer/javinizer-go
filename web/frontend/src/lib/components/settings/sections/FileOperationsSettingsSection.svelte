@@ -5,6 +5,7 @@
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import { FolderOutput, FolderOpen, FileText, FileEdit } from 'lucide-svelte';
+	import { commaListEqual, formatCommaList, parseCommaList } from '$lib/utils/comma-list';
 	import type { Snippet } from 'svelte';
 	import type { OperationMode, SettingsConfig } from '$lib/api/types';
 
@@ -15,6 +16,20 @@
 	}
 
 	let { config, badgeText, headerActions }: Props = $props();
+
+	const DEFAULT_SUBTITLE_EXTENSIONS = ['.srt', '.ass', '.ssa', '.sub', '.vtt'];
+	let lastConfigRef: SettingsConfig | null = null;
+	let subtitleExtensionsDraft = $state('');
+
+	$effect(() => {
+		const cfg = config;
+		const configChanged = cfg !== lastConfigRef;
+		const external = cfg.output?.subtitle_extensions ?? DEFAULT_SUBTITLE_EXTENSIONS;
+		if (configChanged || !commaListEqual(parseCommaList(subtitleExtensionsDraft), external)) {
+			subtitleExtensionsDraft = formatCommaList(external);
+		}
+		lastConfigRef = cfg;
+	});
 
 	let effectiveMode: OperationMode = $derived(
 		(config?.output?.operation_mode || 'organize') as OperationMode
@@ -106,13 +121,16 @@
 		<FormTextInput
 			label={m.settings_file_ops_subtitle_ext_label()}
 			description={m.settings_file_ops_subtitle_ext_desc()}
-			value={config.output.subtitle_extensions?.join(', ') ?? '.srt, .ass, .ssa, .sub, .vtt'}
+			value={subtitleExtensionsDraft}
 			placeholder=".srt, .ass, .ssa, .sub, .vtt"
 			onchange={(val) => {
-				config.output.subtitle_extensions = val
-					.split(',')
-					.map((s) => s.trim())
-					.filter((s) => s.length > 0);
+				subtitleExtensionsDraft = val;
+				config.output.subtitle_extensions = parseCommaList(val);
+			}}
+			onblur={(val) => {
+				const parsed = parseCommaList(val);
+				config.output.subtitle_extensions = parsed;
+				subtitleExtensionsDraft = formatCommaList(parsed);
 			}}
 		/>
 	</SettingsSubsection>

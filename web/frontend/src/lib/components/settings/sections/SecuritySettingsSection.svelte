@@ -38,7 +38,6 @@
 		};
 	}
 
-	let hydratedConfig = $state<SettingsConfig | null>(null);
 	let lastConfigRef: SettingsConfig | null = null;
 	let draft = $state<SecurityDraft>({
 		allowed_directories: [],
@@ -46,9 +45,6 @@
 		allow_unc: false,
 		allowed_unc_servers: [],
 	});
-	// baseline tracks the last saved/loaded security state so `dirty` stays
-	// accurate even while the sync effect (below) mirrors draft edits into the
-	// shared config object. Populated by the rehydrate $effect on mount.
 	let baseline = $state<SecurityDraft>({
 		allowed_directories: [],
 		denied_directories: [],
@@ -57,7 +53,7 @@
 	});
 
 	$effect(() => {
-		const cfg = hydratedConfig ?? config;
+		const cfg = config;
 		if (cfg !== lastConfigRef) {
 			lastConfigRef = cfg;
 			const snap = snapshot(cfg);
@@ -66,12 +62,8 @@
 		}
 	});
 
-	// Mirror draft edits into the parent config object so the top-level
-	// "Save Changes" button (which PUTs the whole config) persists security
-	// edits too. Without this, only the narrow "Save Security" endpoint would
-	// see the draft, and a whole-config save would clobber the directories the
-	// user just added with the stale value still held in settings.config.
 	$effect(() => {
+		if (config !== lastConfigRef) return;
 		const sec = config?.api?.security;
 		if (!sec) return;
 		sec.allowed_directories = [...draft.allowed_directories];
@@ -115,6 +107,7 @@
 			return apiClient.updateSecurityConfig(req);
 		},
 		onSuccess: (data) => {
+			const configAtSave = config;
 			const saved: SecurityDraft = {
 				allowed_directories: [...(data.security.allowed_directories ?? [])],
 				denied_directories: [...(data.security.denied_directories ?? [])],
@@ -134,7 +127,10 @@
 					queryKey: ['config'],
 					queryFn: () => apiClient.getConfig(),
 				});
-				hydratedConfig = fresh as unknown as SettingsConfig;
+				if (config !== configAtSave) return;
+				const freshSnap = snapshot(fresh as unknown as SettingsConfig);
+				draft = freshSnap;
+				baseline = snapshot(fresh as unknown as SettingsConfig);
 			});
 		},
 		onError: (err: Error) => {

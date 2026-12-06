@@ -7,6 +7,7 @@
 		value: string;
 		placeholder?: string;
 		onchange: (value: string) => void;
+		onblur?: (value: string) => void;
 		disabled?: boolean;
 		pattern?: string;
 		id?: string;
@@ -18,6 +19,7 @@
 		value = $bindable(''),
 		placeholder,
 		onchange,
+		onblur,
 		disabled = false,
 		pattern,
 		id = `text-${generateUUID()}`
@@ -26,6 +28,11 @@
 	function handleInput(event: Event) {
 		const target = event.target as HTMLInputElement;
 		onchange(target.value);
+	}
+
+	function handleBlur(event: Event) {
+		const target = event.target as HTMLInputElement;
+		onblur?.(target.value);
 	}
 </script>
 
@@ -44,6 +51,7 @@
 			{id}
 			bind:value
 			oninput={handleInput}
+			onblur={handleBlur}
 			{placeholder}
 			{disabled}
 			{pattern}

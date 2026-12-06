@@ -25,10 +25,18 @@ describe('unsaved proxy profile tests', () => {
 			message: 'ok',
 			verification_token: 'verified',
 		});
+		const onConfigSaved = vi.fn();
 		const store = createProxyStore({
 			getConfig: () => config,
 			setError: vi.fn(),
+			onConfigSaved,
 		});
+		store.updateProxyConfigBaseline();
+		store.setProxyProfileField(name, 'url', 'http://127.0.0.1:7999');
+		expect(store.checkProxyConfigDirty()).toBe(true);
+		expect(store.canSaveProfile(name)).toBe(false);
+		expect(store.canSafelySave()).toBe(false);
+
 		await store.runNamedProxyProfileTest(name);
 		expect(apiClient.testProxy).toHaveBeenLastCalledWith({
 			mode: 'direct',
@@ -39,40 +47,24 @@ describe('unsaved proxy profile tests', () => {
 				profiles,
 			},
 		});
-		expect(store.canSaveProfile(name)).toBe(name === 'main');
+		expect(store.canSaveProfile(name)).toBe(true);
+		expect(store.canSafelySave()).toBe(true);
+		expect(store.verificationTokens['global']).toBe('verified');
+
 		await store.saveProxyProfile(name);
-		if (name === 'main') {
-			expect(apiClient.updateConfig).toHaveBeenLastCalledWith({
-				...config,
-				proxy_verification_tokens: { global: 'verified' },
-			});
-		} else {
-			expect(apiClient.updateConfig).not.toHaveBeenCalled();
-		}
-		expect(store.verificationTokens['global']).toBe(name === 'main' ? 'verified' : undefined);
-		if (name === 'main') {
-			const globalResult = store.globalProxyTestResult;
-			vi.mocked(apiClient.testProxy).mockResolvedValueOnce({
-				success: true,
-				mode: 'direct',
-				target_url: 'http://example.com',
-				status_code: 200,
-				duration_ms: 1,
-				message: 'ok',
-				verification_token: 'partial-profile-token',
-			});
-			await store.runNamedProxyProfileTest('backup');
-			expect(store.canSaveProfile('backup')).toBe(true);
-			expect(store.verificationTokens['global']).toBe('verified');
-			expect(store.globalProxyTestResult).toEqual(globalResult);
-			await store.saveProxyProfile('backup');
-			expect(apiClient.updateConfig).toHaveBeenLastCalledWith({
-				...config,
-				proxy_verification_tokens: { global: 'verified' },
-			});
-			store.setProxyProfileField('main', 'password', 'changed');
-			expect(store.canSaveProfile('backup')).toBe(false);
-		}
+		expect(apiClient.updateConfig).toHaveBeenLastCalledWith({
+			...config,
+			proxy_verification_tokens: { global: 'verified' },
+		});
+		expect(store.verificationTokens['global']).toBeUndefined();
+		expect(store.profileTestResults).toEqual({});
+		expect(store.checkProxyConfigDirty()).toBe(false);
+		expect(onConfigSaved).toHaveBeenCalledTimes(1);
+
+		await store.runNamedProxyProfileTest('backup');
+		expect(store.canSaveProfile('backup')).toBe(true);
+		store.setProxyProfileField('main', 'password', 'changed');
+		expect(store.canSaveProfile('backup')).toBe(false);
 	});
 
 	it('tracks proxy baseline dirtiness, save guard, and verification token payload', async () => {

@@ -5,6 +5,7 @@
 	import FormTemplateInput from '$lib/components/settings/FormTemplateInput.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
+	import { commaListEqual, formatCommaList, parseCommaList } from '$lib/utils/comma-list';
 	import type { Snippet } from 'svelte';
 	import type { SettingsConfig } from '$lib/api/types';
 
@@ -16,6 +17,30 @@
 
 	let { config, badgeText, headerActions }: Props = $props();
 	const nfoEnabled = $derived(config?.metadata?.nfo?.enabled ?? true);
+
+	let lastConfigRef: SettingsConfig | null = null;
+	let tagDraft = $state('');
+	let creditsDraft = $state('');
+
+	$effect(() => {
+		const cfg = config;
+		const configChanged = cfg !== lastConfigRef;
+		const rawTag = cfg.metadata?.nfo?.tag;
+		const externalTag =
+			rawTag === undefined
+				? ['<SET>']
+				: Array.isArray(rawTag)
+					? rawTag
+					: parseCommaList(rawTag);
+		const externalCredits = cfg.metadata?.nfo?.credits;
+		if (configChanged || !commaListEqual(parseCommaList(tagDraft), externalTag)) {
+			tagDraft = formatCommaList(externalTag);
+		}
+		if (configChanged || !commaListEqual(parseCommaList(creditsDraft), externalCredits)) {
+			creditsDraft = formatCommaList(externalCredits);
+		}
+		lastConfigRef = cfg;
+	});
 
 	const NFO_TITLE_TEMPLATE_TAGS = [
 		'<ID>',
@@ -243,16 +268,20 @@
 			<FormTemplateInput
 				label={m.settings_nfo_tag_template_label()}
 				description={m.settings_nfo_tag_template_desc()}
-				value={(Array.isArray(config.metadata.nfo?.tag) ? config.metadata.nfo.tag.join(', ') : config.metadata.nfo?.tag) ?? '<SET>'}
+				value={tagDraft}
 				placeholder="<SET>"
 				showTagList={true}
 				clickableTags={false}
 				onchange={(val) => {
+					tagDraft = val;
 					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.tag = val
-						.split(',')
-						.map((s) => s.trim())
-						.filter((s) => s.length > 0);
+					config.metadata.nfo.tag = parseCommaList(val);
+				}}
+				onblur={(val) => {
+					const parsed = parseCommaList(val);
+					if (!config.metadata.nfo) config.metadata.nfo = {};
+					config.metadata.nfo.tag = parsed;
+					tagDraft = formatCommaList(parsed);
 				}}
 			/>
 
@@ -270,14 +299,18 @@
 			<FormTextInput
 				label={m.settings_nfo_credits_label()}
 				description={m.settings_nfo_credits_desc()}
-				value={config.metadata.nfo?.credits?.join(', ') ?? ''}
+				value={creditsDraft}
 				placeholder={m.settings_nfo_credits_placeholder()}
 				onchange={(val) => {
+					creditsDraft = val;
 					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.credits = val
-						.split(',')
-						.map((s) => s.trim())
-						.filter((s) => s.length > 0);
+					config.metadata.nfo.credits = parseCommaList(val);
+				}}
+				onblur={(val) => {
+					const parsed = parseCommaList(val);
+					if (!config.metadata.nfo) config.metadata.nfo = {};
+					config.metadata.nfo.credits = parsed;
+					creditsDraft = formatCommaList(parsed);
 				}}
 			/>
 		</fieldset>

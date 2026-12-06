@@ -26,6 +26,8 @@
 		Type,
 		Download,
 		Upload,
+		ChevronLeft,
+		ChevronRight,
 	} from 'lucide-svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
@@ -33,14 +35,28 @@
 
 	const queryClient = useQueryClient();
 
-	const replacementsQuery = createWordReplacementsQuery();
+	const pageSize = 200;
+	let currentPage = $state(1);
+
+	const replacementsQuery = createWordReplacementsQuery(() => ({
+		limit: pageSize,
+		offset: (currentPage - 1) * pageSize,
+	}));
 	let replacements = $derived<WordReplacement[]>(
 		replacementsQuery.data?.replacements ?? [],
 	);
+	let totalReplacements = $derived(replacementsQuery.data?.total ?? replacements.length);
+	let totalPages = $derived(Math.max(1, Math.ceil(totalReplacements / pageSize)));
 	let loading = $derived(replacementsQuery.isPending);
 	let error = $derived<string | null>(
 		replacementsQuery.error?.message ?? null,
 	);
+
+	$effect(() => {
+		if (replacementsQuery.data && currentPage > totalPages) {
+			currentPage = totalPages;
+		}
+	});
 
 	let adding = $state(false);
 	let newOriginal = $state('');
@@ -80,8 +96,7 @@
 				replacement: replacement.trim(),
 				match_mode,
 			}),
-		onSuccess: (_data, { original, replacement, match_mode }) => {
-			// Clear only the submitted draft; inputs stay editable during the request.
+		onSuccess: (data, { original, replacement, match_mode }) => {
 			if (
 				newOriginal === original &&
 				newReplacement === replacement &&
@@ -91,10 +106,23 @@
 				newReplacement = '';
 				newMatchMode = 'literal';
 			}
-			toastStore.success(
-				m.words_added({ original: original.trim(), replacement: replacement.trim() }),
-				3000,
-			);
+			const trimmedOriginal = original.trim();
+			const trimmedReplacement = replacement.trim();
+			const unchangedExisting =
+				data &&
+				((data.replacement !== undefined && data.replacement !== trimmedReplacement) ||
+					(data.match_mode !== undefined && data.match_mode !== match_mode));
+			if (unchangedExisting) {
+				toastStore.warning(
+					`"${data.original || trimmedOriginal}" already exists with replacement "${data.replacement ?? ''}". Edit the existing rule to change it.`,
+					5000,
+				);
+			} else {
+				toastStore.success(
+					m.words_added({ original: trimmedOriginal, replacement: trimmedReplacement }),
+					3000,
+				);
+			}
 			void queryClient.invalidateQueries({ queryKey: ['word-replacements'] });
 		},
 		onError: (err: Error) => {
@@ -264,9 +292,9 @@
 			importMutation.mutate({ replacements, includeDefaults });
 		} catch (err) {
 			toastStore.error(m.words_invalid_json({ error: err instanceof Error ? err.message : String(err) }), 4000);
+		} finally {
+			target.value = '';
 		}
-
-		target.value = '';
 	}
 </script>
 
@@ -542,15 +570,43 @@
 						</div>
 					</div>
 
-					{#if searchQuery.trim()}
-						<p class="text-xs text-muted-foreground pt-1">
-							{m.words_showing_of({ shown: filteredAndSorted.length, total: replacements.length })}
-						</p>
-					{:else}
-						<p class="text-xs text-muted-foreground pt-1">
-							{m.words_replacements_configured({ count: replacements.length })}
-						</p>
-					{/if}
+					<div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+						{#if searchQuery.trim()}
+							<p class="text-xs text-muted-foreground">
+								{m.words_showing_of({ shown: filteredAndSorted.length, total: totalReplacements })}
+							</p>
+						{:else}
+							<p class="text-xs text-muted-foreground">
+								{m.words_replacements_configured({ count: totalReplacements })}
+							</p>
+						{/if}
+
+						{#if totalPages > 1}
+							<div class="flex items-center gap-2">
+								<span class="text-xs text-muted-foreground">
+									{m.actresses_page_of({ current: currentPage, total: totalPages })}
+								</span>
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={() => (currentPage = Math.max(1, currentPage - 1))}
+									disabled={currentPage <= 1}
+									aria-label="Previous page"
+								>
+									<ChevronLeft class="h-4 w-4" />
+								</Button>
+								<Button
+									variant="outline"
+									size="sm"
+									onclick={() => (currentPage = Math.min(totalPages, currentPage + 1))}
+									disabled={currentPage >= totalPages}
+									aria-label="Next page"
+								>
+									<ChevronRight class="h-4 w-4" />
+								</Button>
+							</div>
+						{/if}
+					</div>
 				{/if}
 			</div>
 

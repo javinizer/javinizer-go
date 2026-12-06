@@ -38,9 +38,9 @@ function createWebSocketStore() {
 	let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	let shouldReconnect = false;
 	let lastErrorToastTime = 0;
-	// Cached direct WS URL for the desktop app. The port is fixed for the
-	// app's lifetime, so fetch once and reuse across reconnects.
 	let desktopWSUrl: string | null = null;
+	let connectingDesktop = false;
+	let connectGeneration = 0;
 
 	async function resolveDesktopWSUrl(): Promise<string | null> {
 		if (desktopWSUrl) return desktopWSUrl;
@@ -67,20 +67,27 @@ function createWebSocketStore() {
 	}
 
 	function openSocket(wsUrl: string) {
+		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+			return;
+		}
 		try {
-			ws = new WebSocket(wsUrl);
+			const socket = new WebSocket(wsUrl);
+			ws = socket;
 
-			ws.onopen = () => {
+			socket.onopen = () => {
+				if (ws !== socket) return;
 				update((state) => ({ ...state, connected: true, error: undefined }));
 			};
 
-			ws.onclose = () => {
+			socket.onclose = () => {
+				if (ws !== socket) return;
 				update((state) => ({ ...state, connected: false }));
 				ws = null;
 				scheduleReconnect();
 			};
 
-			ws.onerror = () => {
+			socket.onerror = () => {
+				if (ws !== socket) return;
 				const now = Date.now();
 				if (now - lastErrorToastTime > 10000) {
 					toastStore.error('WebSocket connection error');
@@ -89,13 +96,13 @@ function createWebSocketStore() {
 				update((state) => ({ ...state, error: 'WebSocket connection error' }));
 			};
 
-			ws.onmessage = (event) => {
+			socket.onmessage = (event) => {
+				if (ws !== socket) return;
 				try {
 					const message: ProgressMessage = JSON.parse(event.data);
 					update((state) => {
 						const newMessagesByFile = { ...state.messagesByFile };
 						if (message.file_path && message.job_id) {
-							// Deduplicate by keeping only the latest message per file per job
 							if (!newMessagesByFile[message.job_id]) {
 								newMessagesByFile[message.job_id] = {};
 							}
@@ -133,21 +140,20 @@ function createWebSocketStore() {
 			reconnectTimeout = null;
 		}
 
-		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+		if (
+			connectingDesktop ||
+			(ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))
+		) {
 			return;
 		}
 
 		if (isDesktopApp()) {
-			// The Wails AssetServer returns 501 for WS upgrades, so connect
-			// directly to the embedded API server's WS endpoint. The URL (with
-			// the random localhost port) is served by the desktop reverse proxy
-			// at /desktop/runtime.
+			connectingDesktop = true;
+			const generation = ++connectGeneration;
 			resolveDesktopWSUrl()
 				.then((base) => {
-					// Re-check after the async gap: disconnect() may have run while
-					// the fetch was in flight (e.g. component unmount), in which
-					// case opening a socket now would leak a connection nothing
-					// can close. Also guards against overlapping connect() calls.
+					if (generation !== connectGeneration) return;
+					connectingDesktop = false;
 					if (!shouldReconnect) return;
 					if (!base) {
 						update((state) => ({ ...state, error: 'WebSocket URL unavailable' }));
@@ -157,6 +163,8 @@ function createWebSocketStore() {
 					openSocket(BaseClient.appendSessionParam(base));
 				})
 				.catch(() => {
+					if (generation !== connectGeneration) return;
+					connectingDesktop = false;
 					if (shouldReconnect) scheduleReconnect();
 				});
 			return;
@@ -167,6 +175,8 @@ function createWebSocketStore() {
 
 	function disconnect() {
 		shouldReconnect = false;
+		connectingDesktop = false;
+		connectGeneration += 1;
 
 		if (reconnectTimeout) {
 			clearTimeout(reconnectTimeout);

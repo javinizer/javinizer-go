@@ -128,9 +128,22 @@ describe('rebaseOverlayOntoMovie (codex P1)', () => {
 
 	describe('authoritative cast generation rebase', () => {
 		it('keeps fresh cast generation while preserving safe metadata edits', () => {
-			const baseline = makeMovie({ cast_version: 'cast-v1', actresses: [{ id: 1 }], updated_at: 'old-time' });
-			const overlay = makeMovie({ cast_version: 'stale-cast', actresses: [{ id: 9 }], maker: 'User Maker' });
-			const fresh = makeMovie({ cast_version: 'cast-v2', actresses: [{ id: 2 }], updated_at: 'new-time', title: 'Canonical Title' });
+			const baseline = makeMovie({
+				cast_version: 'cast-v1',
+				actresses: [{ id: 1 }],
+				updated_at: 'old-time',
+			});
+			const overlay = makeMovie({
+				cast_version: 'stale-cast',
+				actresses: [{ id: 9 }],
+				maker: 'User Maker',
+			});
+			const fresh = makeMovie({
+				cast_version: 'cast-v2',
+				actresses: [{ id: 2 }],
+				updated_at: 'new-time',
+				title: 'Canonical Title',
+			});
 			const out = rebaseOverlayOntoMovie(baseline, overlay, fresh);
 			expect(out.cast_version).toBe('cast-v2');
 			expect(out.actresses).toEqual([{ id: 2 }]);
@@ -138,5 +151,20 @@ describe('rebaseOverlayOntoMovie (codex P1)', () => {
 			expect(out.updated_at).toBe('new-time');
 			expect(out.title).toBe('Canonical Title');
 		});
+	});
+
+	it('preserves user edits on omitempty keys absent from baseline', () => {
+		const baseline = makeMovie();
+		const overlay = makeMovie({
+			poster_crop_bounds: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
+			poster_crop_source_full: true,
+			trailer_url: 'https://cdn.example/trailer.mp4',
+		});
+		const fresh = makeMovie({ title: 'Server Title' });
+		const out = rebaseOverlayOntoMovie(baseline, overlay, fresh);
+		expect(out.title).toBe('Server Title');
+		expect(out.poster_crop_bounds).toEqual({ x: 0.1, y: 0.2, width: 0.5, height: 0.6 });
+		expect(out.poster_crop_source_full).toBe(true);
+		expect(out.trailer_url).toBe('https://cdn.example/trailer.mp4');
 	});
 });

@@ -9,6 +9,7 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { acceptsResultSnapshot } from './reconcile-job-snapshot';
+import { siblingResultFilePaths } from './poster-crop-sync';
 
 export type ScalarStrategy =
 	| ''
@@ -42,6 +43,7 @@ export interface ReviewRescrapeStoreDeps {
 		arrayStrategy: string | undefined;
 	}) => Promise<BulkRescrapeResponse>;
 	onBulkRescrapeComplete?: (result: BulkRescrapeResponse, targetJobId: string) => void;
+	onRescrapeComplete?: (targetJobId: string, affectedFilePaths: string[]) => void;
 	toastSuccess: (message: string, duration?: number) => void;
 	toastError: (message: string, duration?: number) => void;
 	api: {
@@ -153,13 +155,19 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		const targetJobId = deps.getJobId();
 		const targetGeneration = deps.getRouteGeneration?.() ?? 0;
 		bulkRescrapeMovieIds = [];
-		rescrapeTargetResult = null;
+		const matchedResult =
+			Object.values(deps.getJob()?.results ?? {}).find((r) => r.result_id === resultId) ?? null;
+		rescrapeTargetResult = matchedResult;
 		if (!(await ensureScrapersLoaded(targetJobId, targetGeneration, 'Failed to load scrapers'))) {
 			return;
 		}
+		const refreshedMatch =
+			Object.values(deps.getJob()?.results ?? {}).find((r) => r.result_id === resultId) ??
+			matchedResult;
 		prepareModal({
+			movieId: refreshedMatch?.movie_id ?? '',
 			resultId,
-			targetResult: null,
+			targetResult: refreshedMatch,
 			bulkMovieIds: [],
 			manualSearch: false,
 			resetStrategies: false,
@@ -274,7 +282,11 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 			return;
 		}
 
-		const currentResult = rescrapeTargetResult ?? deps.getCurrentResult();
+		const resultId = rescrapeResultId;
+		const matchedById = resultId
+			? Object.values(deps.getJob()?.results ?? {}).find((r) => r.result_id === resultId)
+			: undefined;
+		const currentResult = matchedById ?? rescrapeTargetResult ?? deps.getCurrentResult();
 		if (!currentResult) {
 			deps.toastError('No current movie to update');
 			return;
@@ -291,13 +303,13 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 			}
 		}
 
-		const resultId = rescrapeResultId;
+		const effectiveResultId = resultId || currentResult.result_id;
 		const operationJobId = deps.getJobId();
 		const operationGeneration = deps.getRouteGeneration?.() ?? 0;
-		setRescrapingState(resultId, true);
+		setRescrapingState(effectiveResultId, true);
 
 		try {
-			const response = await deps.api.rescrapeBatchMovie(operationJobId, resultId, {
+			const response = await deps.api.rescrapeBatchMovie(operationJobId, effectiveResultId, {
 				force: true,
 				...(mode?.showOfflineEvidence ? { show_offline_evidence: true } : {}),
 				selected_scrapers: selectedScrapers,
@@ -328,28 +340,71 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 				return;
 
 			const updatedMovie = response.movie;
-			if (deps.getJob() && currentResult.file_path) {
-				const filePath = currentResult.file_path;
-				const currentJob = deps.getJob()!;
-				const newResults = { ...currentJob.results };
-				newResults[filePath] = {
-					...newResults[filePath],
+			const affectedPathsSet = new Set<string>(
+				siblingResultFilePaths(liveJob.results, currentResult.result_id),
+			);
+			if (currentResult.file_path) {
+				affectedPathsSet.add(currentResult.file_path);
+			}
+			const resultToPath = new Map<string, string>(
+				Object.entries(liveJob.results).map(([fp, r]) => [r.result_id, fp]),
+			);
+			if (response.revisions) {
+				for (const rid of Object.keys(response.revisions)) {
+					const fp = resultToPath.get(rid);
+					if (fp) affectedPathsSet.add(fp);
+				}
+			}
+			const affectedPaths = Array.from(affectedPathsSet);
+
+			const newResults = { ...liveJob.results };
+			for (const fp of affectedPaths) {
+				const prev = newResults[fp];
+				if (!prev) continue;
+				const nextResult: FileResult = {
+					...prev,
 					status: 'completed',
 					movie: updatedMovie,
+					movie_id: updatedMovie?.id || prev.movie_id,
+					error: undefined,
+					error_code: undefined,
+					recovery_warning: undefined,
 					offline_evidence: response.offline_evidence,
-					field_sources: response.field_sources ?? newResults[filePath]?.field_sources,
-					actress_sources: response.actress_sources ?? newResults[filePath]?.actress_sources,
+					field_sources: response.field_sources ?? prev.field_sources,
+					actress_sources: response.actress_sources ?? prev.actress_sources,
 					translation_warning: response.translation_warning,
 					translation_warning_code: response.translation_warning_code,
-					...(response.revision !== undefined ? { revision: response.revision } : {}),
 				};
-				deps.setJob({ ...currentJob, results: newResults }, operationJobId, operationGeneration);
+				newResults[fp] = nextResult;
 			}
 
-			const editedMovies = deps.getEditedMovies();
-			if (editedMovies.has(currentResult.file_path)) {
-				editedMovies.delete(currentResult.file_path);
+			if (response.revisions && Object.keys(response.revisions).length > 0) {
+				for (const [rid, revision] of Object.entries(response.revisions)) {
+					const fp = resultToPath.get(rid);
+					if (fp && newResults[fp]) {
+						newResults[fp] = { ...newResults[fp], revision };
+					}
+				}
+			} else if (
+				response.revision !== undefined &&
+				currentResult.file_path &&
+				newResults[currentResult.file_path]
+			) {
+				newResults[currentResult.file_path] = {
+					...newResults[currentResult.file_path],
+					revision: response.revision,
+				};
 			}
+
+			deps.setJob({ ...liveJob, results: newResults }, operationJobId, operationGeneration);
+
+			const editedMovies = deps.getEditedMovies();
+			for (const fp of affectedPaths) {
+				if (editedMovies.has(fp)) {
+					editedMovies.delete(fp);
+				}
+			}
+			deps.onRescrapeComplete?.(operationJobId, affectedPaths);
 
 			deps.toastSuccess(
 				effectiveManualSearchMode
@@ -370,7 +425,7 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 				!deps.isCurrentOperation ||
 				deps.isCurrentOperation(operationJobId, operationGeneration)
 			) {
-				setRescrapingState(resultId, false);
+				setRescrapingState(effectiveResultId, false);
 			}
 		}
 	}

@@ -96,9 +96,9 @@
 			importMutation.mutate({ actresses });
 		} catch (err) {
 			toastStore.error(m.actresses_invalid_json({ error: err instanceof Error ? err.message : String(err) }), 4000);
+		} finally {
+			target.value = '';
 		}
-
-		target.value = '';
 	}
 </script>
 

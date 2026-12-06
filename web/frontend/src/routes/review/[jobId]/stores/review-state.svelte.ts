@@ -914,7 +914,9 @@ export function createReviewState(
 		if (selectedMovieIds.size === 0) return;
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
-		const count = selectedMovieIds.size;
+		const targetGroups = filteredMovieGroups.filter((g) => selectedMovieIds.has(g.movieId));
+		if (targetGroups.length === 0) return;
+		const count = targetGroups.length;
 		const confirmed = await confirmDialog(
 			m.review_exclude_movies_title(),
 			m.review_exclude_movies_confirm({ count }),
@@ -922,12 +924,15 @@ export function createReviewState(
 		);
 		if (!confirmed) return;
 		if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
+		const resultIds = filteredMovieGroups
+			.filter((g) => selectedMovieIds.has(g.movieId))
+			.map((g) => g.primaryResult.result_id)
+			.filter(Boolean);
+		if (resultIds.length === 0) return;
 		mutations.bulkExcludeMutation.mutate({
 			jobId: targetJobId,
 			generation: targetGeneration,
-			resultIds: filteredMovieGroups
-				.filter((g) => selectedMovieIds.has(g.movieId))
-				.flatMap((g) => g.results.map((r) => r.result_id)),
+			resultIds,
 		});
 	}
 
@@ -1369,6 +1374,15 @@ export function createReviewState(
 				acceptJobSnapshot(JSON.parse(JSON.stringify(result.job)));
 			}
 			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
+		},
+		onRescrapeComplete: (targetJobId, affectedFilePaths) => {
+			if (jobId === targetJobId) {
+				for (const fp of affectedFilePaths) {
+					posterPreviewOverrides.delete(fp);
+				}
+			}
+			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
+			void queryClient.invalidateQueries({ queryKey: ['batch-job-slim', targetJobId] });
 		},
 		toastSuccess: (message, duration) => toastStore.success(message, duration),
 		toastError: (message, duration) => toastStore.error(message, duration),

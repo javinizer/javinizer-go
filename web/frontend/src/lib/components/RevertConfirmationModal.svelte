@@ -39,6 +39,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') handleCancel(); }} />
+
 {#if open}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
@@ -47,7 +49,6 @@
 		in:fade|local={{ duration: 150 }}
 		out:fade|local={{ duration: 120 }}
 		onclick={handleCancel}
-		onkeydown={(e) => { if (e.key === 'Escape') handleCancel(); }}
 		role="presentation"
 	>
 		<div
@@ -55,7 +56,6 @@
 			in:scale|local={{ start: 0.97, duration: 190, easing: cubicOut }}
 			out:scale|local={{ start: 1, opacity: 0.75, duration: 140, easing: cubicOut }}
 			onclick={(e) => e.stopPropagation()}
-			onkeydown={(e) => e.stopPropagation()}
 			role="dialog"
 			aria-modal="true"
 			aria-labelledby="revert-modal-title"

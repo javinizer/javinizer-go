@@ -56,6 +56,7 @@ interface ProxyStoreDeps {
 	getConfig: () => Config | null;
 	setError: (error: string | null) => void;
 	getConfigVersion?: () => number;
+	onConfigSaved?: () => void;
 }
 
 const TEST_VALIDITY_MS = 5 * 60 * 1000;
@@ -321,6 +322,9 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		config.scrapers.proxy.profiles = { ...config.scrapers.proxy.profiles };
 		try {
 			await apiClient.updateConfig({ ...config, proxy_verification_tokens: verificationTokens });
+			clearTestResults();
+			updateProxyConfigBaseline();
+			deps.onConfigSaved?.();
 			toastStore.success(m.settings_proxy_profile_saved({ name: profileName }), 4000);
 		} catch (e) {
 			const errMsg = e instanceof Error ? e.message : m.settings_proxy_profile_save_failed();
@@ -346,8 +350,8 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		testingProfile[profileName] = true;
 		try {
 			const defaultProfileName = config?.scrapers?.proxy?.default_profile ?? '';
-			const shouldAlsoValidateGlobalProxy =
-				(config?.scrapers?.proxy?.enabled ?? false) && profileName === defaultProfileName;
+			const globalProxyEnabled = config?.scrapers?.proxy?.enabled ?? false;
+			const shouldUpdateGlobalProxy = globalProxyEnabled && profileName === defaultProfileName;
 
 			const result = await apiClient.testProxy({
 				mode: 'direct',
@@ -366,7 +370,7 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 				configSnapshot: JSON.stringify(profile),
 			};
 
-			if (shouldAlsoValidateGlobalProxy) {
+			if (globalProxyEnabled && (result.success || shouldUpdateGlobalProxy)) {
 				globalProxyTestResult = {
 					success: result.success,
 					timestamp: Date.now(),

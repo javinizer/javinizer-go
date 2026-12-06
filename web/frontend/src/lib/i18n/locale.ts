@@ -40,7 +40,7 @@ export const SUPPORTED_LOCALES: SupportedLocale[] = [
 	{ tag: 'en', selfName: 'English', dir: 'ltr' },
 	{ tag: 'ja', selfName: '日本語', dir: 'ltr' },
 	{ tag: 'zh-Hans', selfName: '简体中文', dir: 'ltr' },
-	{ tag: 'zh-Hant', selfName: '繁體中文', dir: 'ltr' }
+	{ tag: 'zh-Hant', selfName: '繁體中文', dir: 'ltr' },
 ];
 
 function canonicalizeTag(tag: string): string {
@@ -56,7 +56,7 @@ function canonicalizeTag(tag: string): string {
 }
 
 function isSupported(tag: string): boolean {
-	return locales.includes(tag as typeof locales[number]);
+	return locales.includes(tag as (typeof locales)[number]);
 }
 
 // resolveLocaleTag canonicalizes/resolve a BCP 47 tag against the compiled
@@ -148,7 +148,7 @@ export async function applyLocale(tag: string): Promise<void> {
 	if (!browser) return;
 	const resolved = isSupported(tag) ? tag : baseLocale;
 	if (getLocale() !== resolved) {
-		await setLocale(resolved as typeof locales[number]);
+		await setLocale(resolved as (typeof locales)[number]);
 	}
 	document.documentElement.lang = resolved;
 	document.documentElement.dir = localeDir(resolved);
@@ -191,17 +191,15 @@ export async function reconcileWithConfig(ui?: UIConfig | null): Promise<string>
 		// rendered page in the stale language. setLocale captures its snapshot
 		// while the stale pin is still present (so it differs from browserLocale),
 		// pins the browser locale, and reloads.
-		await setLocale(browserLocale as typeof locales[number]);
+		await setLocale(browserLocale as (typeof locales)[number]);
 		return browserLocale;
 	}
 
 	const resolved = resolveLocaleTag(configured);
 	if (resolved) {
-		// Mirror the explicit config into the choice key so bootstrap honors it
-		// before the protected config loads on the next startup.
 		localStorage.setItem(LOCALE_CHOICE_KEY, resolved);
-		localStorage.setItem(LOCALE_STORAGE_KEY, resolved);
 		await applyLocale(resolved);
+		localStorage.setItem(LOCALE_STORAGE_KEY, resolved);
 		return resolved;
 	}
 
@@ -228,7 +226,7 @@ export async function selectLocale(tag: string): Promise<void> {
 	const resolved = tag === 'auto' ? resolveBrowserLocale() : isSupported(tag) ? tag : baseLocale;
 	localStorage.setItem(LOCALE_CHOICE_KEY, tag);
 	if (getLocale() !== resolved) {
-		await setLocale(resolved as typeof locales[number]);
+		await setLocale(resolved as (typeof locales)[number]);
 		return;
 	}
 	if (tag !== 'auto' && isSupported(tag)) {
@@ -263,5 +261,5 @@ export async function applySavedLocale(language?: string | null): Promise<void> 
 		if (!isAuto) localStorage.setItem(LOCALE_STORAGE_KEY, resolved);
 		return;
 	}
-	await setLocale(resolved as typeof locales[number]);
+	await setLocale(resolved as (typeof locales)[number]);
 }

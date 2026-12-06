@@ -45,6 +45,7 @@
 		getConfig: () => settings.config,
 		setError: (e) => { settings.error = e; },
 		getConfigVersion: () => settings.configVersion,
+		onConfigSaved: () => settings.invalidateConfig(),
 	});
 
 	const scraper = createScraperStore({
