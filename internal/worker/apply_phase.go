@@ -1278,7 +1278,7 @@ func applyFile(
 	// is not guaranteed to run for every item. Release it at the item boundary
 	// as a final safety net; the downloader's reservation path remains the
 	// fast-path release for normal poster completion.
-	ownerLogicalKey := strings.ToLower(strings.TrimSpace(movie.ID))
+	ownerLogicalKey := strings.ToLower(strings.TrimSpace(prepared.cmd.DedupLogicalKey))
 	defer downloader.ReleaseDownloadOwnerClaim(inputs.Dedup, ownerLogicalKey, filePath)
 
 	// codex P2 (PR #241) recover-path close-out: a primed duplicate owner
