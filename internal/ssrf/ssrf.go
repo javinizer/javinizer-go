@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,8 +15,12 @@ import (
 	"time"
 )
 
-// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
-const ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+const (
+	// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
+	ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+	schemeHTTP           = "http"
+	schemeHTTPS          = "https"
+)
 
 // ProxyTrustedCIDRsFromEnv parses ProxyTrustedCIDRsEnv into allowed IP networks and any invalid entries.
 func ProxyTrustedCIDRsFromEnv() ([]*net.IPNet, []string) {
@@ -162,7 +167,7 @@ func checkURL(ctx context.Context, rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+	if parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS {
 		return fmt.Errorf("SSRF blocked: non-http(s) scheme %q", parsed.Scheme)
 	}
 	host := parsed.Hostname()
@@ -192,13 +197,94 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 	return NewSSRFSafeClientWithTransport(transport, timeout)
 }
 
-// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection.
+// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection
+// and pins target IP addresses when forwarding through HTTP(S) proxies.
 func NewSSRFSafeClientWithTransport(transport *http.Transport, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport:     transport,
+		Transport:     NewPinnedProxyRoundTripper(transport, nil),
 		Timeout:       timeout,
 		CheckRedirect: checkRedirect,
 	}
+}
+
+type idleClosingBody struct {
+	io.ReadCloser
+	closeIdle func()
+}
+
+func (b *idleClosingBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.closeIdle()
+	return err
+}
+
+type pinnedProxyRoundTripper struct {
+	transport          *http.Transport
+	allowedTargetCIDRs []*net.IPNet
+	roundTrip          func(*http.Transport, *http.Request) (*http.Response, error)
+}
+
+// NewPinnedProxyRoundTripper wraps transport so HTTP(S) proxy requests validate
+// and pin destination IP addresses instead of delegating DNS resolution to the proxy.
+func NewPinnedProxyRoundTripper(transport *http.Transport, allowedTargetCIDRs []*net.IPNet) http.RoundTripper {
+	if transport == nil || transport.Proxy == nil {
+		return transport
+	}
+	return &pinnedProxyRoundTripper{
+		transport:          transport,
+		allowedTargetCIDRs: copyCIDRs(allowedTargetCIDRs),
+		roundTrip: func(tr *http.Transport, req *http.Request) (*http.Response, error) {
+			return tr.RoundTrip(req)
+		},
+	}
+}
+
+func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := p.transport.Proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL == nil {
+		return p.roundTrip(p.transport, req)
+	}
+	if req.URL.Scheme != schemeHTTP && req.URL.Scheme != schemeHTTPS {
+		return nil, fmt.Errorf("SSRF blocked: non-http(s) scheme %q", req.URL.Scheme)
+	}
+	host := req.URL.Hostname()
+	if host == "" {
+		return nil, fmt.Errorf("SSRF blocked: empty hostname")
+	}
+	ips, err := resolveAllowedIPs(req.Context(), host, p.allowedTargetCIDRs)
+	if err != nil {
+		return nil, err
+	}
+	port := req.URL.Port()
+	if port == "" {
+		if req.URL.Scheme == schemeHTTPS {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	cloned := req.Clone(req.Context())
+	if cloned.Host == "" {
+		cloned.Host = req.URL.Host
+	}
+	cloned.URL.Host = net.JoinHostPort(ips[0].String(), port)
+	if cloned.URL.Scheme == schemeHTTPS && net.ParseIP(host) == nil {
+		tr := p.transport.Clone()
+		if tr.TLSClientConfig.ServerName == "" {
+			tr.TLSClientConfig.ServerName = host
+		}
+		resp, err := p.roundTrip(tr, cloned)
+		if err != nil {
+			tr.CloseIdleConnections()
+			return nil, err
+		}
+		resp.Body = &idleClosingBody{ReadCloser: resp.Body, closeIdle: tr.CloseIdleConnections}
+		return resp, nil
+	}
+	return p.roundTrip(p.transport, cloned)
 }
 
 // PinnedDialer dials resolved, SSRF-validated IP addresses and implements proxy.Dialer and proxy.ContextDialer.

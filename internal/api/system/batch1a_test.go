@@ -1,12 +1,15 @@
 package system
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -127,7 +130,14 @@ func TestDirectProxy_SOCKS5ProxyHostSSRFBlocked(t *testing.T) {
 	}))
 
 	t.Setenv(proxyTrustedCIDRsEnv, "")
-	res := TestDirectProxy(context.Background(), "http://example.com/ip", &models.ProxyProfile{
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	}))
+
+	res := TestDirectProxy(context.Background(), "http://localhost/ip", &models.ProxyProfile{
 		URL: "socks5://" + ln.Addr().String(),
 	}, "")
 	require.False(t, res.Success)
@@ -235,13 +245,86 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 	gin.SetMode(gin.TestMode)
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 
-	var gotProxyAuth string
-	localProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotProxyAuth = r.Header.Get("Proxy-Authorization")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer localProxy.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = ln.Close() }()
+
+	var mu sync.Mutex
+	var gotUser, gotPass string
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				hdr := make([]byte, 2)
+				if _, err := io.ReadFull(c, hdr); err != nil {
+					return
+				}
+				methods := make([]byte, hdr[1])
+				if _, err := io.ReadFull(c, methods); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{0x05, 0x02}); err != nil {
+					return
+				}
+				authHdr := make([]byte, 2)
+				if _, err := io.ReadFull(c, authHdr); err != nil {
+					return
+				}
+				u := make([]byte, authHdr[1])
+				if _, err := io.ReadFull(c, u); err != nil {
+					return
+				}
+				pLen := make([]byte, 1)
+				if _, err := io.ReadFull(c, pLen); err != nil {
+					return
+				}
+				p := make([]byte, pLen[0])
+				if _, err := io.ReadFull(c, p); err != nil {
+					return
+				}
+				mu.Lock()
+				gotUser, gotPass = string(u), string(p)
+				mu.Unlock()
+				if _, err := c.Write([]byte{0x01, 0x00}); err != nil {
+					return
+				}
+				reqHdr := make([]byte, 4)
+				if _, err := io.ReadFull(c, reqHdr); err != nil {
+					return
+				}
+				switch reqHdr[3] {
+				case 0x01:
+					if _, err := io.CopyN(io.Discard, c, 4); err != nil {
+						return
+					}
+				case 0x03:
+					l := make([]byte, 1)
+					if _, err := io.ReadFull(c, l); err != nil {
+						return
+					}
+					if _, err := io.CopyN(io.Discard, c, int64(l[0])); err != nil {
+						return
+					}
+				default:
+					return
+				}
+				if _, err := io.CopyN(io.Discard, c, 2); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0}); err != nil {
+					return
+				}
+				if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+			}(conn)
+		}
+	}()
 
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		if ip := net.ParseIP(host); ip != nil {
@@ -250,7 +333,7 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 		return []net.IP{net.ParseIP("93.184.216.34")}, nil
 	}))
 
-	proxyURLWithCreds := "http://alice:secret@" + localProxy.Listener.Addr().String()
+	proxyURLWithCreds := "socks5://alice:secret@" + ln.Addr().String()
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Scrapers.Proxy = models.ProxyConfig{
 		Enabled:        true,
@@ -284,6 +367,9 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 	var resp contracts.ProxyTestResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.True(t, resp.Success, resp.Message)
-	assert.NotEmpty(t, gotProxyAuth)
+	mu.Lock()
+	assert.Equal(t, "alice", gotUser)
+	assert.Equal(t, "secret", gotPass)
+	mu.Unlock()
 	assert.NotEmpty(t, resp.VerificationToken)
 }

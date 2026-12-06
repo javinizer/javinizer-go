@@ -92,9 +92,12 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 		}
 		proxiedClient := NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second)
 		require.NotNil(t, proxiedClient)
-		proxiedTr, ok := proxiedClient.Transport.(*http.Transport)
-		require.True(t, ok)
-		require.NotNil(t, proxiedTr.Proxy)
+		require.NotNil(t, proxiedClient.Transport)
+		_, isRawTransport := proxiedClient.Transport.(*http.Transport)
+		assert.False(t, isRawTransport, "HTTP proxy media client must wrap transport with destination-pinning round-tripper")
+		_, err := proxiedClient.Get("http://127.0.0.1/blocked")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "SSRF blocked")
 
 		badProxy := models.ProxyConfig{
 			Enabled:        true,
