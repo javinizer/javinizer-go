@@ -2,7 +2,9 @@ package database
 
 import (
 	"errors"
+	"fmt"
 
+	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
 )
 
@@ -31,12 +33,31 @@ func IsNotFound(err error) bool {
 	return false
 }
 
-// WrapDuplicateKey returns ErrDuplicateKey if err is a GORM duplicate-key error,
-// otherwise returns err unchanged. Use this at the repository boundary so that
-// callers outside the database package never depend on gorm error types.
-func WrapDuplicateKey(err error) error {
-	if err != nil && errors.Is(err, gorm.ErrDuplicatedKey) {
-		return ErrDuplicateKey
+// IsDuplicateKey reports whether err indicates a unique/primary-key constraint violation.
+func IsDuplicateKey(err error) bool {
+	if err == nil {
+		return false
 	}
-	return err
+	if errors.Is(err, ErrDuplicateKey) || errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrConstraint {
+		return sqliteErr.ExtendedCode == 0 ||
+			sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique ||
+			sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey
+	}
+	return false
+}
+
+// WrapDuplicateKey wraps duplicate-key errors with ErrDuplicateKey while
+// preserving original context, otherwise returns err unchanged.
+func WrapDuplicateKey(err error) error {
+	if !IsDuplicateKey(err) {
+		return err
+	}
+	if errors.Is(err, ErrDuplicateKey) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrDuplicateKey, err)
 }

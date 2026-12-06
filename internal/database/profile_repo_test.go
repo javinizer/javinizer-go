@@ -62,7 +62,10 @@ func TestProfileRepository_CRUDAndLookup(t *testing.T) {
 		Slug: "anime-4k",
 		Name: "Other",
 	}
-	require.Error(t, repo.Create(ctx, dupSlug))
+	err := repo.Create(ctx, dupSlug)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrDuplicateKey)
+	assert.True(t, IsDuplicateKey(err))
 
 	gotByID, err := repo.FindByID(ctx, "prof-1")
 	require.NoError(t, err)
@@ -175,6 +178,8 @@ func TestProfileRepository_UpdateVersionAtomicityAndErrors(t *testing.T) {
 	err = repo.Update(ctx, &dupUpdate)
 	require.Error(t, err)
 	assert.False(t, IsNotFound(err))
+	assert.ErrorIs(t, err, ErrDuplicateKey)
+	assert.True(t, IsDuplicateKey(err))
 
 	const workers = 6
 	var wg sync.WaitGroup

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -41,6 +42,38 @@ func TestIsNotFound(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.expected, IsNotFound(tc.err))
+		})
+	}
+}
+
+func TestIsDuplicateKeyAndWrapDuplicateKey(t *testing.T) {
+	testCases := []struct {
+		name     string
+		err      error
+		expected bool
+	}{
+		{"nil error", nil, false},
+		{"ErrDuplicateKey sentinel", ErrDuplicateKey, true},
+		{"wrapped ErrDuplicateKey", fmt.Errorf("context: %w", ErrDuplicateKey), true},
+		{"gorm ErrDuplicatedKey", gorm.ErrDuplicatedKey, true},
+		{"wrapped gorm ErrDuplicatedKey", fmt.Errorf("context: %w", gorm.ErrDuplicatedKey), true},
+		{"sqlite constraint generic", sqlite3.Error{Code: sqlite3.ErrConstraint}, true},
+		{"sqlite constraint unique", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintUnique}, true},
+		{"sqlite constraint primary key", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintPrimaryKey}, true},
+		{"sqlite non-unique constraint", sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintCheck}, false},
+		{"sqlite non-constraint error", sqlite3.Error{Code: sqlite3.ErrBusy}, false},
+		{"unrelated error", errors.New("connection refused"), false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, IsDuplicateKey(tc.err))
+			wrapped := WrapDuplicateKey(tc.err)
+			if tc.expected {
+				assert.ErrorIs(t, wrapped, ErrDuplicateKey)
+			} else {
+				assert.Equal(t, tc.err, wrapped)
+			}
 		})
 	}
 }

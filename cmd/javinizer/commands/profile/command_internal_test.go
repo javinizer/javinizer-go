@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -75,8 +77,8 @@ func TestPersistNewProfile_RepoErrors(t *testing.T) {
 		wantMsg   string
 	}{
 		{name: "ErrDuplicateKey", createErr: database.ErrDuplicateKey, wantMsg: "already exists"},
-		{name: "unique constraint message", createErr: errors.New("UNIQUE constraint failed: profiles.slug"), wantMsg: "already exists"},
-		{name: "duplicate message", createErr: errors.New("duplicate entry"), wantMsg: "already exists"},
+		{name: "gorm ErrDuplicatedKey", createErr: gorm.ErrDuplicatedKey, wantMsg: "already exists"},
+		{name: "sqlite unique constraint", createErr: sqlite3.Error{Code: sqlite3.ErrConstraint, ExtendedCode: sqlite3.ErrConstraintUnique}, wantMsg: "already exists"},
 		{name: "generic create error", createErr: errors.New("disk full"), wantMsg: "failed to save profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
