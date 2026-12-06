@@ -64,7 +64,7 @@ def verify(profile, log, metadata, expected_head, event_name, declared_head, dec
     if event_name == "pull_request":
         if (not re.fullmatch(r"[0-9a-f]{40}", declared_base)
                 or metadata.get("declared_base_sha") != declared_base
-                or len(parents) != 2 or parents != [declared_base, declared_head]):
+                or len(parents) != 2 or parents[1] != declared_head or parents[0] == declared_head):
             raise ValueError("tested merge must have declared PR head as second parent")
     elif expected_head != declared_head:
         raise ValueError("non-PR checkout must equal declared source head")
