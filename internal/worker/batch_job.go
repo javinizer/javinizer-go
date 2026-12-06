@@ -136,7 +136,7 @@ type BatchJob struct {
 
 	// Sub-orchestrators (delegated from jobController methods)
 	rescrapePhase RescrapePhase  `json:"-"` // Rescrape phase sub-orchestrator
-	scrapePhase   ScrapePhase    `json:"-"` // Scrape phase sub-orchestrator
+	scrapePhase   *ScrapePhase   `json:"-"` // Scrape phase sub-orchestrator
 	applyPhase    ApplyPhase     `json:"-"` // Apply phase sub-orchestrator
 	posterEditor  *PosterEditor  `json:"-"` // Poster mutation delegation (extracted from BatchJob)
 	controller    *jobController `json:"-"` // Phase-launch orchestration (DEEP-1: owns StartScrape/StartApply/Rescrape)
@@ -395,19 +395,7 @@ func (job *BatchJob) GetProfileID() string {
 // use the Results() and Lifecycle() accessors.
 
 // Results returns the job's result Store for access to result state.
-// Per N-6: callers that need write access should obtain a ResultUpdater through
-// the adapter layer (EditableJob, BatchJobInterface) rather than reaching through
-// Results(). Tests that need direct write access can use ResultsWriter().
 func (job *BatchJob) Results() resultstore.Store {
-	return job.results
-}
-
-// ResultsWriter returns the job's result Store for direct write access.
-// Per N-6: this is package-internal — external callers should use narrow
-// interfaces (ResultUpdater, ResultReadFacade) or the adapter layer
-// (EditableJob, BatchJobInterface) instead of reaching through ResultsWriter().
-// Exported for test access only; production code should prefer ResultUpdater.
-func (job *BatchJob) ResultsWriter() resultstore.Store {
 	return job.results
 }
 
@@ -499,30 +487,3 @@ func (job *BatchJob) TemplateEngine() template.EngineInterface {
 // Wait is owned by jobController. Per DEEP-1: phase lifecycle observation
 // is a controller concern. See jobController.Wait.
 // Callers should use job.Controller().Wait() or the PhaseController interface.
-
-// excludeFile is an unexported helper for test code that needs the old
-// ExcludeFile behavior (mark excluded + auto-cancel when all excluded).
-// Per DEEP-1: the public ExcludeFile method was removed from BatchJob —
-// it crosses the results/lifecycle boundary and belongs on the JobEditor
-// adapter. Test code within the worker package can use this helper.
-//
-//nolint:unused // used by 12+ test cases in this package
-func excludeFile(job *BatchJob, filePath string) {
-	job.results.MarkExcluded(filePath)
-
-	job.lifecycle.mu.RLock()
-	status := job.lifecycle.Status
-	job.lifecycle.mu.RUnlock()
-
-	if job.results.IsAllExcluded() {
-		// Only cancel a job that is still in flight (Pending/Running). A job that
-		// already reached a terminal success state (Completed/Organized) must not
-		// be clobbered by Cancel when its last file is excluded — that was the
-		// real bug the isJobTransitioned predicate was previously (mis)used to
-		// guard. Check terminal-success explicitly here so the gone-check
-		// predicate above can keep its intended Running-is-transitioned shape.
-		if status == models.JobStatusPending || status == models.JobStatusRunning {
-			job.lifecycle.Cancel()
-		}
-	}
-}

@@ -15,32 +15,24 @@ func minimalStateProvenance() *ProvenanceData {
 }
 
 func TestProvenanceHelpersInitializeAndOwnMinimalState(t *testing.T) {
-	// Private read/write helpers explicitly tolerate an absent provenance map.
-	// Public New/NewFromSnapshot initialize it; this is not a claim that the
-	// exported ResultTracker's zero value is a usable public store.
-	state := &resultTrackerState{}
-	reader := &resultReadStore{resultTrackerState: state}
-	writer := &resultUpdater{resultTrackerState: state}
-	require.Nil(t, reader.GetProvenance("file"))
+	rt := &ResultTracker{}
+	require.Nil(t, rt.GetProvenance("file"))
 	input := minimalStateProvenance()
 	want := input.Clone()
-	writer.SetProvenance("file", input)
+	rt.SetProvenance("file", input)
 	input.FieldSources["title"] = "caller mutation"
 	input.OfflineEvidence.Observations[0].Aliases[0] = "caller alias"
 	*input.OfflineEvidence.Observations[0].ObservedAt = input.OfflineEvidence.AdmittedAt.AddDate(1, 0, 0)
-	got := reader.GetProvenance("file")
+	got := rt.GetProvenance("file")
 	require.Equal(t, want, got)
 	got.FieldSources["title"] = "reader mutation"
 	got.OfflineEvidence.Observations[0].Aliases[0] = "reader alias"
-	require.Equal(t, want, reader.GetProvenance("file"))
-	require.Nil(t, reader.GetProvenance("missing"))
+	require.Equal(t, want, rt.GetProvenance("file"))
+	require.Nil(t, rt.GetProvenance("missing"))
 }
 
 func TestEvidenceCommitInitializesProvenanceWithoutBreakingOwnership(t *testing.T) {
-	// Construct consistent empty state through the existing package test helper.
-	// Results and indexes start empty together; no indexed row is removed and no
-	// initialized production field is corrupted to manufacture this boundary.
-	store := newPopulatedTracker(&resultTrackerState{TotalFiles: 1, Files: []string{"file"}})
+	store := newPopulatedTracker(&ResultTracker{TotalFiles: 1, Files: []string{"file"}})
 	require.Nil(t, store.Provenance)
 	candidate := &MovieResult{ResultID: "stable", Movie: &models.Movie{ID: "TEST-001", Title: "fresh"}, Status: models.JobStatusCompleted}
 	input := minimalStateProvenance()

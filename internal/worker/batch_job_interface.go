@@ -356,15 +356,8 @@ type BatchJobInterface interface {
 // This is a package-internal helper for tests and the factory that need to
 // construct a StandaloneJob from a concrete *BatchJob.
 func newStandaloneJobFromBatchJob(job *BatchJob) StandaloneJob {
-	a := buildAdapters(job)
+	controlledJob := job.getAdapters().controlled
 	batchCfg := job.controller.resolveBatchCfg()
-
-	controlledJob := &controlledJobAdapter{
-		JobReader:       a.reader,
-		MovieLookup:     a.movieLookup,
-		PhaseController: a.phaseController,
-		JobCanceller:    a.canceller,
-	}
 	runner := NewJobRunner(controlledJob, batchCfg)
 
 	return &standaloneJobAdapter{
@@ -406,9 +399,8 @@ type jobReaderImpl struct {
 	profileIDFn func() string
 	lifecycle   *JobLifecycle
 	results     resultstore.Store
-	snapshotFn  func() *BatchJobStatus           // closure from BatchJob
-	subscribeFn func() JobEventSubscriber        // closure from BatchJob
-	resultsFn   func() []resultstore.MovieResult // closure from ResultTracker.GetResults
+	snapshotFn  func() *BatchJobStatus
+	subscribeFn func() JobEventSubscriber
 }
 
 func (jr *jobReaderImpl) GetID() string { return jr.id }
@@ -424,7 +416,7 @@ func (jr *jobReaderImpl) GetStatus() *BatchJobStatus     { return jr.snapshotFn(
 func (jr *jobReaderImpl) GetMovieResult(filePath string) (*resultstore.MovieResult, error) {
 	return jr.results.GetMovieResult(filePath)
 }
-func (jr *jobReaderImpl) GetResults() []resultstore.MovieResult { return jr.resultsFn() }
+func (jr *jobReaderImpl) GetResults() []resultstore.MovieResult { return jr.results.GetResults() }
 func (jr *jobReaderImpl) Subscribe() JobEventSubscriber         { return jr.subscribeFn() }
 
 // jobEditorImpl satisfies JobEditor by composing a resultstore.Store,
@@ -546,47 +538,6 @@ func (je *jobEditorImpl) WithMovieEditLock(movieID string, fn func(m *LockedMovi
 	return je.editor().WithMovieEditLock(movieID, fn)
 }
 
-// phaseControllerImpl satisfies PhaseController using closures from BatchJob.
-// replaces *BatchJob embedding in controlledJobAdapter,
-// eliminating the direct dependency on *BatchJob for the control path.
-type phaseControllerImpl struct {
-	startScrape      func(ctx context.Context, files []string, cfg ScrapePhaseConfig) error
-	startApply       func(ctx context.Context, cfg ApplyPhaseConfig) error
-	wait             func() error
-	rescrape         func(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
-	setWorkflow      func(wf workflow.WorkflowInterface)
-	setBatchCfg      func(cfg BatchJobConfig)
-	setJobStatus     func(status models.JobStatus)
-	setOperationMode func(mode operationmode.OperationMode) error
-	setProfileID     func(profileID string) error
-	setPersistError  func(msg string)
-}
-
-func (pc *phaseControllerImpl) StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error {
-	return pc.startScrape(ctx, files, cfg)
-}
-func (pc *phaseControllerImpl) StartApply(ctx context.Context, cfg ApplyPhaseConfig) error {
-	return pc.startApply(ctx, cfg)
-}
-func (pc *phaseControllerImpl) Wait() error { return pc.wait() }
-func (pc *phaseControllerImpl) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
-	return pc.rescrape(ctx, cmd)
-}
-func (pc *phaseControllerImpl) SetWorkflow(wf workflow.WorkflowInterface) { pc.setWorkflow(wf) }
-func (pc *phaseControllerImpl) SetBatchCfg(cfg BatchJobConfig)            { pc.setBatchCfg(cfg) }
-func (pc *phaseControllerImpl) SetJobStatus(status models.JobStatus)      { pc.setJobStatus(status) }
-func (pc *phaseControllerImpl) SetOperationModeOverride(mode operationmode.OperationMode) error {
-	return pc.setOperationMode(mode)
-}
-func (pc *phaseControllerImpl) SetProfileID(profileID string) error {
-	return pc.setProfileID(profileID)
-}
-func (pc *phaseControllerImpl) SetPersistError(msg string) { pc.setPersistError(msg) }
-
-// controlledJobAdapter satisfies ControlledJob by composing jobReaderImpl,
-// resultstore.MovieLookup, phaseControllerImpl, and JobLifecycle.
-// fully decomposed — no *BatchJob embedding.
-// Per DEEP-1: PhaseController now includes SetWorkflow/SetBatchCfg/SetJobStatus/etc.
 type controlledJobAdapter struct {
 	JobReader
 	resultstore.MovieLookup
@@ -657,6 +608,7 @@ func (s *standaloneJobAdapter) Run(ctx context.Context) error {
 var (
 	_ JobReader         = (*jobReaderImpl)(nil)
 	_ JobEditor         = (*jobEditorImpl)(nil)
+	_ PhaseController   = (*jobController)(nil)
 	_ ControlledJob     = (*controlledJobAdapter)(nil)
 	_ BatchJobInterface = (*batchJobAdapter)(nil)
 	_ StandaloneJob     = (*standaloneJobAdapter)(nil)

@@ -52,7 +52,7 @@ func TestMovieEditUnavailableFactoryKeepsDurableTitleFallbackAndRecovers(t *test
 	job := deps.JobStore.CreateJobBatch([]string{file})
 	job.Controller().SetJobStatus(models.JobStatusCompleted)
 	const rid = "owned-fallback-result"
-	job.ResultsWriter().UpdateFileResult(file, &resultstore.MovieResult{ResultID: rid, Revision: 1, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: authority.ID}, Movie: authority, PersistedMovie: true})
+	job.Results().UpdateFileResult(file, &resultstore.MovieResult{ResultID: rid, Revision: 1, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: authority.ID}, Movie: authority, PersistedMovie: true})
 	router := gin.New()
 	batch.RegisterRoutes(router.Group("/api/v1"), rt)
 	endpoint := "/api/v1/batch/" + job.GetID() + "/results/" + rid

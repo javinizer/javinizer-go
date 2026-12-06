@@ -28,11 +28,25 @@ func TestBatchJob_Results(t *testing.T) {
 	assert.Same(t, job.results, accessor)
 }
 
-func TestBatchJob_ResultsWriter(t *testing.T) {
-	job := newBatchJob([]string{"file1.mp4"})
-	writer := job.ResultsWriter()
-	require.NotNil(t, writer)
-	assert.Same(t, job.results, writer)
+func TestJobStore_CreateJob_MarkPersistedMovie(t *testing.T) {
+	store := NewInMemoryJobStore()
+	created := store.CreateJob([]string{"/path/IPX-001.mp4"})
+	store.mu.RLock()
+	job, ok := store.jobs[models.JobID(created.GetID())]
+	store.mu.RUnlock()
+	require.True(t, ok)
+
+	job.Results().UpdateFileResult("/path/IPX-001.mp4", &resultstore.MovieResult{
+		ResultID: "res-1",
+		Status:   models.JobStatusCompleted,
+	})
+	marker, ok := created.(interface{ MarkPersistedMovie(string, string, uint64) })
+	require.True(t, ok)
+	marker.MarkPersistedMovie("/path/IPX-001.mp4", "res-1", 1)
+
+	got, err := created.GetMovieResult("/path/IPX-001.mp4")
+	require.NoError(t, err)
+	assert.True(t, got.PersistedMovie)
 }
 
 func TestBatchJob_Lifecycle(t *testing.T) {

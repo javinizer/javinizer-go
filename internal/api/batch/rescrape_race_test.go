@@ -337,7 +337,7 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 	})
 
 	// Manually set revision to 5 (UpdateFileResult always resets to 1 or +1)
-	require.NoError(t, job.ResultsWriter().SetFileResultRevision("/tmp/IPX-200-A.mp4", 5))
+	require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-200-A.mp4", 5))
 
 	router := gin.New()
 	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
@@ -408,7 +408,7 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// Simulate concurrent modification by incrementing the revision
-	require.NoError(t, job.ResultsWriter().SetFileResultRevision("/tmp/IPX-300.mp4", 2))
+	require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-300.mp4", 2))
 
 	// Wait for the rescrape to complete
 	wg.Wait()

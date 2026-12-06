@@ -204,7 +204,7 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 
 	// Create job and populate fileMatchInfo (simulating what lifecycle.go does)
 	job := deps.JobStore.CreateJobBatch(allFiles)
-	job.ResultsWriter().SetFileMatchInfoMap(fileMatchInfo)
+	job.Results().SetFileMatchInfoMap(fileMatchInfo)
 
 	// Register a mock scraper that returns test data
 	mockResult := &models.ScraperResult{
@@ -245,7 +245,7 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 				EndedAt:       &now,
 			})
 			if result.FieldSources != nil {
-				job.ResultsWriter().SetProvenance(filePath, &resultstore.ProvenanceData{
+				job.Results().SetProvenance(filePath, &resultstore.ProvenanceData{
 					FieldSources: result.FieldSources,
 				})
 			}
@@ -253,7 +253,7 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 	}
 
 	// Verify multipart metadata was applied
-	for path, res := range job.ResultsWriter().CloneResults() {
+	for path, res := range job.Results().CloneResults() {
 		t.Logf("After metadata apply - %s: IsMultiPart=%v, PartNumber=%d",
 			path, res.FileMatchInfo.IsMultiPart, res.FileMatchInfo.PartNumber)
 		assert.True(t, res.FileMatchInfo.IsMultiPart, "%s should have IsMultiPart=true", path)

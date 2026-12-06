@@ -23,15 +23,11 @@ import (
 )
 
 // ScrapePhase runs the batch scrape step across a set of files.
-type ScrapePhase interface {
-	Run(ctx context.Context, inputs scrapePhaseInputs, files []string, cfg ScrapePhaseConfig)
-}
+type ScrapePhase struct{}
 
-type scrapePhase struct{}
-
-// NewScrapePhase returns the default ScrapePhase implementation.
-func NewScrapePhase() ScrapePhase {
-	return &scrapePhase{}
+// NewScrapePhase returns the default ScrapePhase runner.
+func NewScrapePhase() *ScrapePhase {
+	return &ScrapePhase{}
 }
 
 // scrapeFileOutcome captures the result of scraping a single file.
@@ -55,7 +51,7 @@ type scrapeFileOutcome struct {
 
 // Run executes the scrape phase: setup errgroup → iterate files → dispatch
 // scrapeFile → collect outcomes → track results → mark lifecycle.
-func (p *scrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files []string, cfg ScrapePhaseConfig) {
+func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files []string, cfg ScrapePhaseConfig) {
 	defer func() {
 		if r := recover(); r != nil {
 			panicErr := panicutil.FormatRecover(r)
