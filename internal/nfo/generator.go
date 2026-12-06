@@ -167,7 +167,7 @@ func (g *Generator) WriteNFO(nfo *Movie, path string) error {
 	}
 	output := unescapeQuotesInText(buf.String())
 
-	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.%d.%d.tmp", filepath.Base(path), os.Getpid(), nfoTempSeq.Add(1)))
+	tmpPath := filepath.Join(dir, fmt.Sprintf(".javinizer-nfo.%d.%d.tmp", os.Getpid(), nfoTempSeq.Add(1)))
 	file, err := g.fs.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, config.FilePerm)
 	if err != nil {
 		return fmt.Errorf("failed to create NFO file: %w", err)

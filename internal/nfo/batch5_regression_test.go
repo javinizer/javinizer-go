@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -181,4 +183,18 @@ func TestRenderConfiguredText_ValidatesBeforeExecute(t *testing.T) {
 	nfoDoc, err := gen.movieToNFO(context.Background(), movie, "", "-pt1", 1, true, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "", nfoDoc.Tagline)
+}
+
+func TestWriteNFO_BoundedTempFilenameForLongBasename(t *testing.T) {
+	dir := t.TempDir()
+	longBase := strings.Repeat("a", 246) + ".nfo"
+	require.Equal(t, 250, len(longBase))
+	target := filepath.Join(dir, longBase)
+
+	gen := NewGenerator(afero.NewOsFs(), &Config{FirstNameOrder: true})
+	require.NoError(t, gen.WriteNFO(&Movie{ID: "LONG-001", Title: "Long"}, target))
+
+	data, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "<id>LONG-001</id>")
 }
