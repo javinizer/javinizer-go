@@ -9,78 +9,32 @@ import (
 	"github.com/javinizer/javinizer-go/internal/panicutil"
 )
 
-// processingController owns the processing lifecycle: starting a batch,
-// tracking progress via taskTracker, and waiting for completion in a
-// background goroutine. Extracted from Model to isolate the
-// startProcessing/finishProcessing pair and the sortSvc.Wait() goroutine
-// from the Bubble Tea shell.
 type processingController struct {
 	taskTracker *taskTracker
 	sortSvc     SortService
-	logState    *logState
-	browser     *browser
-	taskList    *taskList
-	console     *console
-
-	// Narrow deps — set during construction, not *Model back-reference
-	deps processingControllerDeps
+	deps        processingControllerDeps
 }
 
-// processingControllerDeps holds the narrow interface the processingController
-// needs from the parent Model, replacing a full *Model back-reference.
 type processingControllerDeps struct {
-	// addLog records a user-visible log message.
-	addLog func(level, message string)
-	// addConsoleOutput appends a line to the console panel.
-	addConsoleOutput func(output string)
-	// browserState returns the current browser state for file/selection access.
+	addLog       func(level, message string)
 	browserState func() browserState
-	// startTime records when processing started (owned by Model for elapsed-time display).
 	setStartTime func(time.Time)
-	// loc translates a message id (with optional template data) for the current
-	// TUI locale. It is nil-safe so the controller cannot panic if the
-	// localizer failed to construct at startup.
-	loc func(id string, template ...map[string]any) string
-	// plural translates a count-aware message id via CLDR plural rules. It is
-	// nil-safe so the controller cannot panic if the localizer is unavailable.
-	plural func(id string, count interface{}, template ...map[string]any) string
+	loc          func(id string, template ...map[string]any) string
+	plural       func(id string, count interface{}, template ...map[string]any) string
 }
 
-// newProcessingController creates a controller wired to the given deps.
 func newProcessingController(deps processingControllerDeps) processingController {
 	return processingController{
 		deps: deps,
 	}
 }
 
-// setTaskTracker wires the shared taskTracker pointer.
 func (pc *processingController) setTaskTracker(tt *taskTracker) {
 	pc.taskTracker = tt
 }
 
-// setLogState wires the shared logState pointer.
-func (pc *processingController) setLogState(ls *logState) {
-	pc.logState = ls
-}
-
-// setSortService wires the sort service for processing.
 func (pc *processingController) setSortService(svc SortService) {
 	pc.sortSvc = svc
-}
-
-// setBrowser wires the browser component for UI updates.
-func (pc *processingController) setBrowser(b *browser) {
-	pc.browser = b
-}
-
-// setTaskList wires the taskList component for UI updates.
-func (pc *processingController) setTaskList(tl *taskList) {
-	pc.taskList = tl
-}
-
-// setConsole wires the console component for UI updates.
-func (pc *processingController) setConsole(c *console) {
-	pc.console = c
 }
 
 // StartProcessing begins processing selected files.

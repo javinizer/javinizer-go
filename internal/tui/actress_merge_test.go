@@ -21,9 +21,9 @@ func TestTUI_BrowserKeyOpenActressMergeModal(t *testing.T) {
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
 	got := updated.(*Model)
 
-	assert.True(t, got.actressMergeCtl.modal.showing)
-	assert.Equal(t, actressMergeStepInput, got.actressMergeCtl.modal.step)
-	assert.Equal(t, 0, got.actressMergeCtl.modal.focus)
+	assert.True(t, got.actressMerge.showing)
+	assert.Equal(t, actressMergeStepInput, got.actressMerge.step)
+	assert.Equal(t, 0, got.actressMerge.focus)
 }
 
 func TestTUI_BrowserKeyOpenActressMergeModalWithoutRepo(t *testing.T) {
@@ -32,7 +32,7 @@ func TestTUI_BrowserKeyOpenActressMergeModalWithoutRepo(t *testing.T) {
 	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'M'}})
 	got := updated.(*Model)
 
-	assert.False(t, got.actressMergeCtl.modal.showing)
+	assert.False(t, got.actressMerge.showing)
 }
 
 func newActressRepoForTUIMergeTest(t *testing.T) *database.ActressRepository {
@@ -77,41 +77,40 @@ func TestTUI_ActressMergeConflictSelectionAndApply(t *testing.T) {
 
 	model := New(TUIModelConfig{})
 	model.SetActressRepo(repo)
-	model.actressMergeCtl.Open()
-	model.actressMergeCtl.modal.targetInput.SetValue(strconv.FormatUint(uint64(target.ID), 10))
-	model.actressMergeCtl.modal.sourceInput.SetValue(strconv.FormatUint(uint64(source.ID), 10))
+	model.actressMerge.open()
+	model.actressMerge.targetInput.SetValue(strconv.FormatUint(uint64(target.ID), 10))
+	model.actressMerge.sourceInput.SetValue(strconv.FormatUint(uint64(source.ID), 10))
 
-	require.NoError(t, model.actressMergeCtl.LoadPreview())
-	require.Equal(t, actressMergeStepConflict, model.actressMergeCtl.modal.step)
-	require.NotNil(t, model.actressMergeCtl.modal.preview)
-	require.NotEmpty(t, model.actressMergeCtl.modal.preview.Conflicts)
+	updated, _ := model.Update(model.actressMerge.loadPreviewCmd()())
+	model = updated.(*Model)
+	require.Empty(t, model.actressMerge.err)
+	require.Equal(t, actressMergeStepConflict, model.actressMerge.step)
+	require.NotNil(t, model.actressMerge.preview)
+	require.NotEmpty(t, model.actressMerge.preview.Conflicts)
 
-	// Select a deterministic conflict field and choose "source".
 	firstNameConflictIdx := -1
-	for i, conflict := range model.actressMergeCtl.modal.preview.Conflicts {
+	for i, conflict := range model.actressMerge.preview.Conflicts {
 		if conflict.Field == "first_name" {
 			firstNameConflictIdx = i
 			break
 		}
 	}
 	require.NotEqual(t, -1, firstNameConflictIdx)
-	model.actressMergeCtl.modal.conflictCursor = firstNameConflictIdx
+	model.actressMerge.conflictCursor = firstNameConflictIdx
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 	model = updated.(*Model)
-	assert.Equal(t, "source", model.actressMergeCtl.modal.resolutions["first_name"])
+	assert.Equal(t, "source", model.actressMerge.resolutions["first_name"])
 
 	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	model = updated.(*Model)
-	// Merge is now async (tea.Cmd): execute the returned cmd and feed the
-	// result message back through Update so the modal applies it.
 	if cmd != nil {
 		mergeMsg := cmd()
 		updated, _ = model.Update(mergeMsg)
 		model = updated.(*Model)
 	}
-	assert.Equal(t, actressMergeStepResult, model.actressMergeCtl.modal.step)
-	require.NotNil(t, model.actressMergeCtl.modal.result)
+	assert.Equal(t, actressMergeStepResult, model.actressMerge.step)
+	require.NotNil(t, model.actressMerge.result)
 
 	merged, err := repo.FindByID(context.TODO(), target.ID)
 	require.NoError(t, err)

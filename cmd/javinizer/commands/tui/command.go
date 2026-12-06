@@ -137,29 +137,18 @@ func run(cmd *cobra.Command, args []string) error {
 	ctx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
-	// Create TUI model with narrow config
-	model := tui.New(tui.TUIModelConfig{
-		DownloadExtrafanart: cfg.Output.Download.DownloadExtrafanart,
-		Language:            cfg.UI.Language,
-		MaxWorkers:          cfg.Performance.MaxWorkers,
-	})
-	model.SetConfigPath(configFile)
-
 	bs, err := commandutil.Bootstrap(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to bootstrap: %w", err)
 	}
 	defer func() { _ = bs.Close() }()
 
-	// Scan for files before starting TUI — route through the seam
-	// (ValidateMultipartInDirectory is called inside the seam)
 	logging.Info("Scanning for video files...")
 
 	scanResult, err := bs.Workflow.ScanAndMatch(ctx, workflow.ScanAndMatchCmd{
 		Directory: sourcePath,
 		Recursive: recursive,
 	})
-
 	if err != nil {
 		logging.Errorf("Scan failed: %v", err)
 		return fmt.Errorf("failed to scan directory: %w", err)
@@ -167,31 +156,9 @@ func run(cmd *cobra.Command, args []string) error {
 
 	logging.Infof("Found %d video files", len(scanResult.Files))
 
-	// Build match map and file refs from seam result
-	// Convert workflow.ScanAndMatchResult → tui.ScanResult for the TUI
-	tuiScanResult := &tui.ScanResult{
-		Files:   scanResult.Files,
-		Skipped: scanResult.Skipped,
-	}
-	matchMap, fileRefs := tui.BuildMatchMapFromScanResult(tuiScanResult)
-
-	// Build tree structure
-	fileItems := tui.BuildFileTree(sourcePath, fileRefs, matchMap)
-
-	// Set files, match results, source path in model
-	model.SetFiles(fileItems)
-	model.SetMatchResults(matchMap)
-	model.SetSourcePath(sourcePath)
-
-	// Set scan service (wraps workflow.WorkflowInterface) for rescan operations
-	model.SetScanService(tui.NewWorkflowScanService(bs.Workflow, recursive), recursive)
-
-	// Initialize repositories
 	actressRepo := database.NewActressRepository(bs.DB)
 	movieRepo := database.NewMovieRepository(bs.DB)
-	model.SetActressRepo(actressRepo)
 
-	// --- Construct SortService (the TUI→worker seam) ---
 	bgRunner := tui.NewSimpleRunner(ctx)
 
 	processorCfg := tui.TUIProcessorConfig{
@@ -220,10 +187,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	sortSvc.SetConfig(processorCfg)
 
-	// Apply initial options from config + CLI flags
 	opts := sortSvc.LoadOptions()
-	opts.NFOEnabled = processorCfg.NFOEnabled
-	opts.DownloadExtrafanartOverride = processorCfg.DownloadExtrafanart
 	opts.LinkMode = linkModeRaw
 	opts.UpdateMode = updateMode
 	opts.ScalarStrategy = scalarStrategy
@@ -233,39 +197,29 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	sortSvc.SetOptions(opts)
 
-	// Set the resolved move mode on the model BEFORE the sort service so
-	// settings propagate correctly (issue #36).
-	model.SetMoveFiles(effectiveMove)
-	// Record link mode so the runtime move-files toggle can guard against the
-	// move+link combo rejected at startup (ValidateMoveLinkMode) (issue #36).
-	model.SetLinkMode(linkMode)
-	// Set processor in model (syncs moveFiles, dryRun, updateMode to the processor)
-	// Set event subscriber on model — reads SortEvents from the sort service
-	model.SetEventSubscriber(tui.NewChannelSortEventSubscriber(sortEventCh))
-
-	// Set sort service in model
-	model.SetSortService(sortSvc)
-
-	// Set destination path AFTER sort service is set
-	model.SetDestPath(destPath)
-
-	// Set dry-run mode AFTER sort service is set so it propagates correctly
-	model.SetDryRun(dryRun)
-	model.SetUpdateMode(updateMode)
-
-	// Log initial state
-	matchedCount := 0
-	for _, mr := range matchMap {
-		if mr.MovieID != "" {
-			matchedCount++
-		}
-	}
-	model.AddLog("info", fmt.Sprintf("Scanned %d files", len(scanResult.Files)))
-	model.AddLog("info", fmt.Sprintf("Matched %d JAV IDs", matchedCount))
-
-	if scanResult.Skipped > 0 {
-		model.AddLog("warn", fmt.Sprintf("Skipped %d files", scanResult.Skipped))
-	}
+	model := tui.New(tui.TUIModelConfig{
+		DownloadExtrafanart: cfg.Output.Download.DownloadExtrafanart,
+		Language:            cfg.UI.Language,
+		MaxWorkers:          cfg.Performance.MaxWorkers,
+	})
+	model.Configure(tui.RuntimeOptions{
+		ConfigPath: configFile,
+		SourcePath: sourcePath,
+		DestPath:   destPath,
+		InitialScan: &tui.ScanResult{
+			Files:   scanResult.Files,
+			Skipped: scanResult.Skipped,
+		},
+		ScanService:     tui.NewWorkflowScanService(bs.Workflow),
+		Recursive:       recursive,
+		ActressRepo:     actressRepo,
+		SortService:     sortSvc,
+		EventSubscriber: tui.NewChannelSortEventSubscriber(sortEventCh),
+		MoveFiles:       effectiveMove,
+		LinkMode:        linkMode,
+		DryRun:          dryRun,
+		UpdateMode:      updateMode,
+	})
 
 	// Start TUI
 	p := tea.NewProgram(

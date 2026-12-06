@@ -14,12 +14,7 @@ type browserController struct {
 	deps browserControllerDeps
 }
 
-// browserControllerDeps holds the narrow interface the browserController
-// needs from the parent Model, replacing a full *Model back-reference.
 type browserControllerDeps struct {
-	// addLog records a user-visible log message.
-	addLog func(level, message string)
-	// setSortSvcDestPath pushes the destination path to the sort service.
 	setSortSvcDestPath func(path string)
 }
 

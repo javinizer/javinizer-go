@@ -237,32 +237,6 @@ func (am *actressMergeModal) handleMergeResult(m actressMergeResultMsg) (tea.Mod
 	return am, nil
 }
 
-func (am *actressMergeModal) loadPreview() error {
-	repo := am.deps.ActressRepo()
-	if repo == nil {
-		return fmt.Errorf("actress repository not initialized")
-	}
-	targetID, err := parseActressMergeID(am.targetInput.Value())
-	if err != nil {
-		return fmt.Errorf("target ID: %w", err)
-	}
-	sourceID, err := parseActressMergeID(am.sourceInput.Value())
-	if err != nil {
-		return fmt.Errorf("source ID: %w", err)
-	}
-	preview, err := database.PreviewActressMerge(context.Background(), repo, targetID, sourceID, database.ActressMergeOptions{Policy: am.policy})
-	if err != nil {
-		return err
-	}
-	am.preview = preview
-	am.result = nil
-	am.err = ""
-	am.conflictCursor = 0
-	am.resolutions = make(map[string]string)
-	am.step = actressMergeStepConflict
-	return nil
-}
-
 func (am *actressMergeModal) currentConflict() *database.ActressMergeConflict {
 	if am.preview == nil || len(am.previewFields()) == 0 {
 		return nil

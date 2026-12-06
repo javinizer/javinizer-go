@@ -13,10 +13,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
-// newFolderPickerDeps constructs the folder picker deps.
-// Accepts only the narrow deps interface instead of *Model.
-func newFolderPickerDeps(deps folderPickerDeps) folderPickerDeps {
-	return deps
+func newFolderPickerModal(deps folderPickerDeps) folderPickerModal {
+	return folderPickerModal{deps: deps}
 }
 
 // Init is a no-op; folder picker modals do not issue commands on init.
