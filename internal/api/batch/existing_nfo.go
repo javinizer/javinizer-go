@@ -46,7 +46,12 @@ func getExistingNFO(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		cfg := deps.CoreDeps.GetConfig()
+		snap, snapErr := snapshotForJob(c.Request.Context(), rt, job)
+		if snapErr != nil {
+			core.RespondInternalError(c, snapErr)
+			return
+		}
+		cfg := snap.Config()
 		nameCfg := nfo.NFONameConfigFromAppConfig(cfg)
 		nameCfg.IsMultiPart = result.FileMatchInfo.IsMultiPart
 		nameCfg.PartSuffix = result.FileMatchInfo.PartSuffix

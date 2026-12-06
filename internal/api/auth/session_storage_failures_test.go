@@ -59,7 +59,7 @@ func TestSetupSessionCleanupFailureIsReturned(t *testing.T) {
 	require.NotNil(t, m.credentials, "credentials were persisted before session cleanup failed")
 }
 func TestVerifyCredentialsWithoutInitialization(t *testing.T) {
-	require.False(t, (&AuthManager{}).verifyCredentialsLocked("admin", "test password"))
+	require.False(t, verifyCredentials(nil, "admin", "test password"))
 }
 
 func TestAuthManagerLongSessionTTLRemainsPersistentMinimum(t *testing.T) {

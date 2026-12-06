@@ -565,8 +565,9 @@ type controlledJobAdapter struct {
 // Per DEEP-1: PhaseController now includes mutation methods (SetWorkflow,
 // SetBatchCfg, SetJobStatus, etc.) that were previously on BatchJob.
 type batchJobAdapter struct {
-	results  resultstore.Store
-	countsFn func() JobProgressCounts
+	results   resultstore.Store
+	countsFn  func() JobProgressCounts
+	tempDirFn func() string
 	JobReader
 	resultstore.MovieLookup
 	PhaseController
@@ -577,6 +578,11 @@ type batchJobAdapter struct {
 // GetProgressCounts returns lightweight job progress counters without cloning results.
 func (a *batchJobAdapter) GetProgressCounts() JobProgressCounts {
 	return a.countsFn()
+}
+
+// GetTempDir returns the job's temporary directory path.
+func (a *batchJobAdapter) GetTempDir() string {
+	return a.tempDirFn()
 }
 
 // MarkPersistedMovie records a successful repository read on the unchanged live result.

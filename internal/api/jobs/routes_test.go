@@ -24,6 +24,6 @@ func TestRegisterRoutes(t *testing.T) {
 	deps := NewJobDeps(repos.JobRepo, repos.BatchFileOpRepo, nil, nil, nil, false)
 
 	assert.NotPanics(t, func() {
-		RegisterRoutes(protected, deps)
+		RegisterRoutes(protected, protected, deps)
 	})
 }

@@ -5,19 +5,21 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/middleware"
 )
 
-// RegisterRoutes registers the jobs API routes on the given protected
-// router group, guarding :id routes with ValidateJobID.
-func RegisterRoutes(protected *gin.RouterGroup, deps JobDeps) {
+// RegisterRoutes registers the jobs API routes on the given router groups,
+// guarding :id routes with ValidateJobID.
+func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, deps JobDeps) {
 	protected.GET("/jobs", listJobs(deps))
 
-	// All routes with :id param are protected by ValidateJobID middleware
-	// to prevent path traversal when jobID is used in filesystem operations.
-	jobs := protected.Group("/jobs", middleware.ValidateJobID())
+	readJobs := protected.Group("/jobs", middleware.ValidateJobID())
 	{
-		jobs.GET("/:id", getJob(deps))
-		jobs.GET("/:id/operations", listOperations(deps))
-		jobs.GET("/:id/revert-check", revertCheck(deps))
-		jobs.POST("/:id/revert", revertBatch(deps))
-		jobs.POST("/:id/operations/:movieId/revert", revertOperation(deps))
+		readJobs.GET("/:id", getJob(deps))
+		readJobs.GET("/:id/operations", listOperations(deps))
+		readJobs.GET("/:id/revert-check", revertCheck(deps))
+	}
+
+	writeJobs := writeProtected.Group("/jobs", middleware.ValidateJobID())
+	{
+		writeJobs.POST("/:id/revert", revertBatch(deps))
+		writeJobs.POST("/:id/operations/:movieId/revert", revertOperation(deps))
 	}
 }

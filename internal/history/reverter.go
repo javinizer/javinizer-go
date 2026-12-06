@@ -1483,10 +1483,23 @@ func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID 
 		if matchedCount > 0 && revertedMatching == matchedCount {
 			return nil, ErrBatchAlreadyReverted
 		}
-		return nil, fmt.Errorf("no processable operations found for movie %s in batch %s", movieID, batchJobID)
+		return nil, &movieOperationsNotFoundError{movieID: movieID, batchJobID: batchJobID}
 	}
 
 	return r.revertSelectedOperations(ctx, matching), nil
+}
+
+type movieOperationsNotFoundError struct {
+	movieID    string
+	batchJobID string
+}
+
+func (e *movieOperationsNotFoundError) Error() string {
+	return fmt.Sprintf("no processable operations found for movie %s in batch %s", e.movieID, e.batchJobID)
+}
+
+func (e *movieOperationsNotFoundError) Unwrap() error {
+	return ErrNoOperationsFound
 }
 
 // revertSelectedOperations runs the shared revert pipeline for a nonempty

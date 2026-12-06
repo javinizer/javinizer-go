@@ -2,6 +2,7 @@ package system
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 )
+
+const maxSecurityConfigBodySize = 1 << 20
 
 var filepathAbs = filepath.Abs
 
@@ -52,8 +55,14 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 	svc := NewConfigUpdateService(rt, deps.ConfigFile)
 
 	return func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSecurityConfigBodySize)
 		body, err := io.ReadAll(c.Request.Body)
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				c.JSON(http.StatusRequestEntityTooLarge, contracts.ErrorResponse{Error: "Security configuration request is too large", Code: configInvalidCode})
+				return
+			}
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid security configuration format", Code: configInvalidCode})
 			return
 		}
@@ -97,7 +106,7 @@ func updateSecurityConfig(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 		}
 
-		rt.GetRuntime().WithConfigUpdateLock(func() {
+		rt.EnsureRuntime().WithConfigUpdateLock(func() {
 			err := svc.UpdateFromDiskSnapshot(func(newCfg *config.Config) {
 				newCfg.API.Security.AllowedDirectories = req.AllowedDirectories
 				newCfg.API.Security.DeniedDirectories = req.DeniedDirectories

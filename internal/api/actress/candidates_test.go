@@ -26,7 +26,7 @@ func newCollisionTestEnv(t *testing.T) (database.Repositories, *gin.RouterGroup)
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	group := r.Group("/")
-	RegisterRoutes(group, deps)
+	RegisterRoutes(group, group, deps)
 	return repos, group
 }
 
@@ -46,7 +46,7 @@ func TestListCandidatesExcludesVerified(t *testing.T) {
 
 	r2 := gin.New()
 	group2 := r2.Group("/")
-	RegisterRoutes(group2, depsWithDB)
+	RegisterRoutes(group2, group2, depsWithDB)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/actresses/candidates", nil)
 	r2.ServeHTTP(w, req)
@@ -77,7 +77,7 @@ func TestPromoteCandidateEndpoint(t *testing.T) {
 	deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 	r := gin.New()
 	group := r.Group("/")
-	RegisterRoutes(group, deps)
+	RegisterRoutes(group, group, deps)
 
 	body, _ := json.Marshal(map[string]string{"first_name": "Promoted", "last_name": "Candidate"})
 	w := httptest.NewRecorder()
@@ -116,7 +116,7 @@ func TestResolveCollisionKeepIdentity(t *testing.T) {
 	deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 	r := gin.New()
 	group := r.Group("/")
-	RegisterRoutes(group, deps)
+	RegisterRoutes(group, group, deps)
 
 	body, _ := json.Marshal(map[string]string{"resolution": "keep_identity"})
 	w := httptest.NewRecorder()
@@ -165,7 +165,8 @@ func TestCollisionEndpointsExposeAndEnforceAllowedResolutions(t *testing.T) {
 
 	deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 	router := gin.New()
-	RegisterRoutes(router.Group("/"), deps)
+	root := router.Group("/")
+	RegisterRoutes(root, root, deps)
 
 	list := httptest.NewRecorder()
 	router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=allowed-actions", nil))
@@ -203,7 +204,8 @@ func TestListCollisionsResolutionPolicyFailures(t *testing.T) {
 		deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 		deps.DB = nil
 		router := gin.New()
-		RegisterRoutes(router.Group("/"), deps)
+		root := router.Group("/")
+		RegisterRoutes(root, root, deps)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=missing-db", nil))
 		require.Equal(t, http.StatusInternalServerError, response.Code)
@@ -220,7 +222,8 @@ func TestListCollisionsResolutionPolicyFailures(t *testing.T) {
 		require.NoError(t, db.Create(&orphan).Error)
 		deps := NewActressDeps(repos.ContentRepos, repos.TranslationRepos)
 		router := gin.New()
-		RegisterRoutes(router.Group("/"), deps)
+		root := router.Group("/")
+		RegisterRoutes(root, root, deps)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=orphan-policy", nil))
 		require.Equal(t, http.StatusInternalServerError, response.Code)
@@ -247,7 +250,8 @@ func TestResolveCollisionAdoptAliasOwnershipConflictReturns409(t *testing.T) {
 	require.NoError(t, db.Create(&collision).Error)
 
 	router := gin.New()
-	RegisterRoutes(router.Group("/"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+	root := router.Group("/")
+	RegisterRoutes(root, root, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	body, err := json.Marshal(map[string]string{"resolution": models.CollisionResolutionAdoptAlias})
 	require.NoError(t, err)
 	response := httptest.NewRecorder()

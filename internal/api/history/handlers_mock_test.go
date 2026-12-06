@@ -948,13 +948,9 @@ func TestDeleteHistory_OverflowID(t *testing.T) {
 // deleteHistoryBulk: movie_id takes precedence over older_than_days
 // ---------------------------------------------------------------------------
 
-func TestDeleteHistoryBulk_MovieIDTakesPrecedenceOverOlderThanDays(t *testing.T) {
+func TestDeleteHistoryBulk_RejectsBothMovieIDAndOlderThanDays(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
-
-	// When both params are provided, movie_id path is taken first
-	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
-	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(nil)
 
 	router := gin.New()
 	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
@@ -963,9 +959,9 @@ func TestDeleteHistoryBulk_MovieIDTakesPrecedenceOverOlderThanDays(t *testing.T)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 
-	var resp DeleteHistoryBulkResponse
+	var resp contracts.ErrorResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, int64(1), resp.Deleted)
+	assert.Equal(t, "Cannot specify both older_than_days and movie_id", resp.Error)
 }

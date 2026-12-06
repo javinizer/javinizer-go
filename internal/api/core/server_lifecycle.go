@@ -86,13 +86,30 @@ func (r *APIRuntime) Shutdown() {
 // keep runtime_manager.go within the API file-size budget. See
 // (*RuntimeState).TrackBackgroundTask.
 func (r *APIRuntime) TrackBackgroundTask() (done func()) {
-	return r.GetRuntime().TrackBackgroundTask()
+	return r.EnsureRuntime().TrackBackgroundTask()
 }
 
 // WaitBackgroundTasks delegates to the runtime state. See
 // (*RuntimeState).WaitBackgroundTasks.
 func (r *APIRuntime) WaitBackgroundTasks(timeout time.Duration) bool {
-	return r.GetRuntime().WaitBackgroundTasks(timeout)
+	state := r.GetRuntime()
+	if state == nil {
+		return true
+	}
+	return state.WaitBackgroundTasks(timeout)
+}
+
+// TrackServerDaemon registers a server-lifetime background loop that runs until
+// ServerCtx is cancelled and must be joined by Shutdown without blocking
+// WaitBackgroundTasks before Shutdown.
+func (r *APIRuntime) TrackServerDaemon() (done func()) {
+	r.serverTasksMu.Lock()
+	defer r.serverTasksMu.Unlock()
+	if r.ServerCtx().Err() != nil {
+		return nil
+	}
+	r.serverTasksWg.Add(1)
+	return r.serverTasksWg.Done
 }
 
 // TrackServerTask registers work that Shutdown must cancel and join before

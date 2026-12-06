@@ -20,6 +20,15 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
+func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot) string {
+	if getter, ok := job.(interface{ GetTempDir() string }); ok {
+		if tempDir := getter.GetTempDir(); tempDir != "" {
+			return tempDir
+		}
+	}
+	return snap.APIConfig().TempDir
+}
+
 // updateBatchMoviePosterCrop godoc
 // @Summary Update manual poster crop in batch job
 // @Description Re-crop a temp poster for the review page using fixed-size crop coordinates
@@ -112,7 +121,7 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			// resolves its source by the handed name, so stage BOTH source legs
 			// first; canonical <posterID>.jpg is never rewritten pre-commit.
 			fs := rt.Deps().GetFs()
-			tmpDir := snap.APIConfig().TempDir
+			tmpDir := resolveJobTempDir(job, snap)
 			dir := filepath.Join(tmpDir, "posters", jobID)
 
 			// P4: when a client supplies either camera token, require the complete
@@ -153,7 +162,7 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 					return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("poster crop staging %s: %v", leg[1], werr)}
 				}
 			}
-			cropResult, err := snap.PosterManager().CropWithBounds(c.Request.Context(), jobID, stageID, req.X, req.Y, req.Width, req.Height, maxPosterHeight)
+			cropResult, err := snap.PosterManagerForTempDir(tmpDir).CropWithBounds(c.Request.Context(), jobID, stageID, req.X, req.Y, req.Width, req.Height, maxPosterHeight)
 			if err != nil {
 				cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
 				cropErr = err
@@ -319,6 +328,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 		batchCfg := snap.APIConfig().BatchConfig()
+		tmpDir := resolveJobTempDir(job, snap)
 
 		// Stage → promote → commit (codex r18 / D6-lite): the network download
 		// lands on a unique staged ID OUTSIDE the family key, so a slow remote
@@ -334,7 +344,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		var echoFam map[string]uint64
 		var posterRevision *uint64
 		var posterFingerprint string
-		posterResult, err := snap.PosterManager().DownloadFromURL(c.Request.Context(), jobID, stageID, req.URL, batchCfg.ScraperUserAgent, batchCfg.ScraperReferer)
+		posterResult, err := snap.PosterManagerForTempDir(tmpDir).DownloadFromURL(c.Request.Context(), jobID, stageID, req.URL, batchCfg.ScraperUserAgent, batchCfg.ScraperReferer)
 		if err != nil {
 			dlErr = err
 		} else if posterResult != nil && posterResult.SourceFingerprint != "" {
@@ -345,7 +355,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		var opErr error
 		if dlErr == nil {
 			opErr = job.WithMovieEditLock(movieID, func(m *worker.LockedMovieOps) error {
-				backup := backupPosterPair(rt.Deps().GetFs(), snap.APIConfig().TempDir, jobID, posterID)
+				backup := backupPosterPair(rt.Deps().GetFs(), tmpDir, jobID, posterID)
 				// codex r38: family revalidation before promotion — a rekeyed
 				// multipart family must not promote into the stale sibling.
 				if live, _, found := job.GetFileResultByResultID(resultID); found && live != nil && live.FileMatchInfo.MovieID != "" &&
@@ -368,7 +378,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 				// outstanding (an incomplete restore left .bak + witness for the
 				// startup reconciler) — overwriting it would re-snapshot the
 				// partially-restored pair as the "old" state.
-				pwPath, werr := writePromoteWitnessGuarded(rt.Deps().GetFs(), snap.APIConfig().TempDir, jobID, posterID, req.URL, resultID, scalarRev, backup)
+				pwPath, werr := writePromoteWitnessGuarded(rt.Deps().GetFs(), tmpDir, jobID, posterID, req.URL, resultID, scalarRev, backup)
 				if werr != nil {
 					backup.restore()
 					if errors.Is(werr, errPromoteWitnessPending) {
@@ -376,7 +386,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 					}
 					return fmt.Errorf("poster promote witness: %w", werr)
 				}
-				finalize, pErr := promoteStagedPosterPair(rt.Deps().GetFs(), snap.APIConfig().TempDir, jobID, stageID, posterID)
+				finalize, pErr := promoteStagedPosterPair(rt.Deps().GetFs(), tmpDir, jobID, stageID, posterID)
 				if pErr != nil {
 					// codex r48-followup P2: sweep the witness ONLY when the byte
 					// restore is complete — a partial restore keeps .bak + witness
@@ -408,7 +418,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 				echoFam = familyRevisions(job, resultID)
 				return nil
 			})
-			cleanupStagedPosterPair(rt.Deps().GetFs(), snap.APIConfig().TempDir, jobID, stageID)
+			cleanupStagedPosterPair(rt.Deps().GetFs(), tmpDir, jobID, stageID)
 		}
 		if dlErr != nil {
 			if strings.Contains(dlErr.Error(), "SSRF") || strings.Contains(dlErr.Error(), "invalid URL") {

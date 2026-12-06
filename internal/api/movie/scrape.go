@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 
@@ -231,7 +232,11 @@ func getMovie(deps MovieDeps) gin.HandlerFunc {
 
 		movie, err := deps.FindByID(c.Request.Context(), id)
 		if err != nil {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "Movie not found"})
+			if database.IsNotFound(err) {
+				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "Movie not found"})
+				return
+			}
+			core.RespondInternalError(c, err)
 			return
 		}
 

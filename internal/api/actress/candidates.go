@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -64,8 +65,7 @@ func ListCandidates(deps ActressDeps) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "dismissed must be a boolean"})
 			return
 		}
-		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-		offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+		limit, offset := core.ParsePagination(c, 50, 500)
 		var list func(context.Context, int, int) ([]models.Actress, error)
 		var countCandidates func(context.Context) (int64, error)
 		if dismissed {
@@ -218,7 +218,7 @@ func ResolveCollision(deps ActressDeps) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil {
+		if err != nil || id == 0 {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid collision id"})
 			return
 		}
@@ -316,7 +316,7 @@ func UpdateCreditOverride(deps ActressDeps) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil {
+		if err != nil || id == 0 {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid credit id"})
 			return
 		}
@@ -362,7 +362,7 @@ func SuppressCredit(deps ActressDeps) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil {
+		if err != nil || id == 0 {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid credit id"})
 			return
 		}

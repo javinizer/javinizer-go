@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/api/token"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -872,7 +873,7 @@ func TestRequireTokenOrSession_AuthNotInitializedWithBearer(t *testing.T) {
 	deps.Auth = manager
 
 	testRouter := gin.Default()
-	testRouter.GET("/api/v1/test", RequireTokenOrSession(authDepsFromCore(deps)), func(c *gin.Context) {
+	testRouter.GET("/api/v1/test", RequireTokenOrSession(testkit.GetTestRuntime(deps)), func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
@@ -899,7 +900,7 @@ func TestRequireTokenOrSession_AuthNotInitializedNoBearer(t *testing.T) {
 	deps.Auth = manager
 
 	testRouter := gin.Default()
-	testRouter.GET("/api/v1/test", RequireTokenOrSession(authDepsFromCore(deps)), func(c *gin.Context) {
+	testRouter.GET("/api/v1/test", RequireTokenOrSession(testkit.GetTestRuntime(deps)), func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 
@@ -1124,7 +1125,7 @@ func TestRequireTokenOrSession_ContextValuesSetOnTokenAuth(t *testing.T) {
 
 	var capturedAuthMethod, capturedTokenID, capturedUsername string
 	testRouter := gin.New()
-	testRouter.GET("/api/v1/test", RequireTokenOrSession(authDepsFromCore(deps)), func(c *gin.Context) {
+	testRouter.GET("/api/v1/test", RequireTokenOrSession(testkit.GetTestRuntime(deps)), func(c *gin.Context) {
 		if v, exists := c.Get("auth_method"); exists {
 			capturedAuthMethod = v.(string)
 		}
@@ -1160,7 +1161,7 @@ func TestRequireTokenOrSession_ContextValuesSetOnSessionAuth(t *testing.T) {
 
 	var capturedAuthMethod, capturedUsername string
 	testRouter := gin.New()
-	testRouter.GET("/api/v1/test", RequireTokenOrSession(authDepsFromCore(deps)), func(c *gin.Context) {
+	testRouter.GET("/api/v1/test", RequireTokenOrSession(testkit.GetTestRuntime(deps)), func(c *gin.Context) {
 		if v, exists := c.Get("auth_method"); exists {
 			capturedAuthMethod = v.(string)
 		}

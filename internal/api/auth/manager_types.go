@@ -129,6 +129,7 @@ type AuthManager struct {
 	loginBlockedUntil      time.Time
 	disableRateLimit       bool
 	argon2Params           argon2Params
+	verifyCredentialsFn    func(*storedCredentials, string, string) bool
 }
 
 // SetApiTokenRepo configures the API token repository used for token validation.

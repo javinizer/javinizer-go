@@ -129,7 +129,7 @@ func (h *javLibraryNameOverrides) get(c *gin.Context) {
 	if !validNameOverrideSourceID(c) {
 		return
 	}
-	h.updates.rt.GetRuntime().WithConfigUpdateLock(func() {
+	h.updates.rt.EnsureRuntime().WithConfigUpdateLock(func() {
 		cfg, err := h.diskConfig(c.Param("sourceID"), false)
 		if err != nil {
 			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")
@@ -254,7 +254,7 @@ func (h *javLibraryNameOverrides) put(c *gin.Context) {
 	rule.FirstName = normalize(rule.FirstName)
 	rule.LastName = normalize(rule.LastName)
 
-	h.updates.rt.GetRuntime().WithConfigUpdateLock(func() {
+	h.updates.rt.EnsureRuntime().WithConfigUpdateLock(func() {
 		cfg, err := h.diskConfig(c.Param("sourceID"), true)
 		if err != nil {
 			nameOverrideError(c, http.StatusInternalServerError, "NAME_OVERRIDE_CONFIG_UNAVAILABLE", "Could not verify saved name corrections. Check configuration before retrying")

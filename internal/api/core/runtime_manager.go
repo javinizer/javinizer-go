@@ -89,10 +89,9 @@ func (lv *lazyValue) Invalidate() {
 // through APIRuntime methods.
 //
 // Lock ordering: reloadMu → CoreDeps.mu (and reloadMu → lazyValue.mu,
-// reloadMu → RuntimeState.mu). apiMu protects only the Runtime pointer and
-// is never acquired while holding reloadMu, so the two lock domains do not
-// interact. Never hold CoreDeps.mu while acquiring reloadMu, or deadlock
-// may result.
+// reloadMu → apiMu, reloadMu → RuntimeState.mu). apiMu is a leaf lock that
+// protects only the Runtime pointer and never acquires another lock. Never
+// hold CoreDeps.mu while acquiring reloadMu, or deadlock may result.
 type APIRuntime struct {
 	deps *APIDeps
 

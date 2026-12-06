@@ -128,7 +128,7 @@ func TestExportActressesStopsAfterWriterFailure(t *testing.T) {
 		failAt, listCalls int
 		prefix            string
 	}{
-		{"opening bracket", 1, 0, ""},
+		{"opening bracket", 1, 1, ""},
 		{"first encoded record", 2, 1, "["},
 		{"separator", 3, 1, "[" + string(first) + "\n"},
 		{"closing bracket", 5, 2, "[" + string(first) + "\n," + string(second) + "\n"},
@@ -164,10 +164,14 @@ func TestExportActressesStopsOnRepositoryFailure(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodGet, "/actresses/export", nil)
 			exportActresses(crudFailureDeps(repo))(c)
 			require.Equal(t, failAt, repo.listCalls)
-			require.False(t, json.Valid(rec.Body.Bytes()), "interrupted stream cannot be reported as complete")
-			require.True(t, strings.HasPrefix(rec.Body.String(), "["))
 			if afterRecord {
+				require.False(t, json.Valid(rec.Body.Bytes()), "interrupted stream cannot be reported as complete")
+				require.True(t, strings.HasPrefix(rec.Body.String(), "["))
 				require.Contains(t, rec.Body.String(), "First")
+			} else {
+				require.Equal(t, http.StatusInternalServerError, rec.Code)
+				require.True(t, json.Valid(rec.Body.Bytes()), "initial failure must return valid JSON error")
+				require.False(t, strings.HasPrefix(rec.Body.String(), "["))
 			}
 		})
 	}

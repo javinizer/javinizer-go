@@ -554,6 +554,7 @@ func buildAdapters(job *BatchJob) *jobAdapters {
 		batch: &batchJobAdapter{
 			results:         job.results,
 			countsFn:        job.GetProgressCounts,
+			tempDirFn:       job.GetTempDir,
 			JobReader:       jr,
 			MovieLookup:     job.results,
 			PhaseController: job.controller,

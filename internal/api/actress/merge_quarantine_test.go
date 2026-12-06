@@ -20,7 +20,7 @@ func postRegisteredMerge(t *testing.T, repo database.ActressRepositoryInterface,
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	group := router.Group("/api/v1")
-	RegisterRoutes(group, ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}})
+	RegisterRoutes(group, group, ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}})
 	payload, err := json.Marshal(map[string]any{"target_id": targetID, "source_id": sourceID, "resolutions": resolutions})
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(payload))

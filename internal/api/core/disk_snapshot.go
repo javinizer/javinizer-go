@@ -22,10 +22,10 @@ func (r *APIRuntime) SetInitialConfigs(runtimeCfg, diskCfg *config.Config) {
 }
 
 func (r *APIRuntime) activeRegistryLocked() *scraperutil.ScraperRegistry {
-	if r.deps == nil || r.deps.CoreDeps == nil || r.deps.CoreDeps.ScraperRegistry == nil {
+	if r.deps == nil || r.deps.CoreDeps == nil {
 		return nil
 	}
-	return r.deps.CoreDeps.GetRegistry()
+	return r.deps.CoreDeps.GetRegistryOptional()
 }
 
 // PublishPersistedConfig atomically finalizes and publishes runtimeCfg,

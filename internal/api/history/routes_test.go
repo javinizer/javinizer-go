@@ -23,6 +23,6 @@ func TestRegisterRoutes(t *testing.T) {
 	repos := db.Repositories()
 
 	assert.NotPanics(t, func() {
-		RegisterRoutes(protected, repos.HistoryRepo)
+		RegisterRoutes(protected, protected, repos.HistoryRepo)
 	})
 }

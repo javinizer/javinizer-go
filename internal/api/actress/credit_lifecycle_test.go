@@ -61,7 +61,8 @@ func TestCreditEndpointLifecycle(t *testing.T) {
 	collision := models.CreditCollision{MovieContentID: movie.ContentID, CreditID: credit.ID, Field: models.CreditFieldCreditedName, ReportedValue: "Reported", Status: models.CollisionStatusOpen}
 	require.NoError(t, db.Create(&collision).Error)
 	r := gin.New()
-	RegisterRoutes(r.Group("/"), deps)
+	root := r.Group("/")
+	RegisterRoutes(root, root, deps)
 	request := func(method, path, body string, status int) string {
 		t.Helper()
 		w := httptest.NewRecorder()

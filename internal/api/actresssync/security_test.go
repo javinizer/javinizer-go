@@ -219,7 +219,9 @@ func TestRegisterRoutesNilRuntimeAndMissingServiceFailClosed(t *testing.T) {
 		t.Run(map[bool]string{true: "nil runtime", false: "nil service"}[nilRuntime], func(t *testing.T) {
 			router := gin.New()
 			deps := &core.APIDeps{Auth: authStub{}}
-			group := router.Group("/api/v1", auth.RequireTokenOrSession(deps))
+			authRT := core.NewAPIRuntime(deps)
+			t.Cleanup(authRT.Shutdown)
+			group := router.Group("/api/v1", auth.RequireTokenOrSession(authRT))
 			var rt *core.APIRuntime
 			if !nilRuntime {
 				rt = core.NewAPIRuntime(deps)

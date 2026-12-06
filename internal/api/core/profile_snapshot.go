@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -65,11 +66,27 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 	return rs.GetPosterManager(buildFromSnap)
 }
 
+// PosterManagerForTempDir returns a poster manager targeting tempDir, reusing
+// the cached snapshot poster manager when tempDir matches the snapshot config.
+func (s *RuntimeSnapshot) PosterManagerForTempDir(tempDir string) poster.PosterManagerInterface {
+	if tempDir == "" || filepath.Clean(tempDir) == filepath.Clean(s.apiCfg.TempDir) {
+		return s.PosterManager()
+	}
+	if s.cfg == nil {
+		return s.PosterManager()
+	}
+	return newPosterManagerFromConfigWithTempDir(s.rt.deps.GetFs(), s.cfg, tempDir)
+}
+
 func newPosterManagerFromConfig(fs afero.Fs, cfg *config.Config) poster.PosterManagerInterface {
+	return newPosterManagerFromConfigWithTempDir(fs, cfg, cfg.System.TempDir)
+}
+
+func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, tempDir string) poster.PosterManagerInterface {
 	httpClient := NewMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, 0)
 	idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
 	setPosterHeaderTimeout(httpClient, idleTimeout)
-	return poster.NewPosterManager(fs, cfg.System.TempDir, httpClient, idleTimeout)
+	return poster.NewPosterManager(fs, tempDir, httpClient, idleTimeout)
 }
 
 func workerBatchConfigFromAPIConfig(apiCfg APIConfig) worker.BatchJobConfig {

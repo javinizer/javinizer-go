@@ -326,7 +326,8 @@ func TestRevertOperation_AlreadyReverted(t *testing.T) {
 	}
 
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), newTestJobDeps(deps))
+	v1 := router.Group("/api/v1")
+	RegisterRoutes(v1, v1, newTestJobDeps(deps))
 
 	// First revert succeeds
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/ABC-001/revert", nil)
@@ -442,15 +443,11 @@ func TestRevertOperation_NoOperationsForMovie(t *testing.T) {
 	router := gin.New()
 	router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
 
-	// Revert a movie that doesn't exist in the batch — returns 500 (internal error from RevertScrape)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/NONEXISTENT-999/revert", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	// The handler maps ErrNoOperationsFound to 404, but for individual movies
-	// the error may surface differently; accept either 404 or 500
-	assert.True(t, w.Code == http.StatusNotFound || w.Code == http.StatusInternalServerError,
-		"Expected 404 or 500 for non-existent movie operations, got %d", w.Code)
+	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestRevertBatch_PartialFailure(t *testing.T) {

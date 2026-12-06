@@ -70,6 +70,10 @@ func deleteHistoryBulk(repo database.HistoryRepositoryInterface) gin.HandlerFunc
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Must specify either older_than_days or movie_id"})
 			return
 		}
+		if olderThanDaysStr != "" && movieID != "" {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Cannot specify both older_than_days and movie_id"})
+			return
+		}
 
 		var deleted int64
 

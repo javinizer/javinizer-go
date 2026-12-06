@@ -113,7 +113,8 @@ func TestPromoteCandidateNormalizesResolvedCanonicalFields(t *testing.T) {
 
 			router := gin.New()
 			repos := db.Repositories()
-			RegisterRoutes(router.Group("/api/v1"), NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
+			v1 := router.Group("/api/v1")
+			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(test.candidate.ID)+"/promote", bytes.NewBufferString(test.body))
 			request.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()

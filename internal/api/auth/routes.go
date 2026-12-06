@@ -16,8 +16,7 @@ const (
 )
 
 // RequireTokenOrSession returns a gin handler that accepts either a valid API token or an authenticated session.
-func RequireTokenOrSession(deps *core.APIDeps) gin.HandlerFunc {
-	rt := core.NewAPIRuntime(deps)
+func RequireTokenOrSession(rt *core.APIRuntime) gin.HandlerFunc {
 	return requireTokenOrSession(rt)
 }
 

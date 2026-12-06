@@ -18,7 +18,7 @@ func TestRegisterRoutes(t *testing.T) {
 
 	// Should not panic
 	assert.NotPanics(t, func() {
-		RegisterRoutes(protected, testkit.GetTestRuntime(deps))
+		RegisterRoutes(protected, protected, testkit.GetTestRuntime(deps))
 	})
 }
 

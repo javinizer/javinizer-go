@@ -122,7 +122,7 @@ func registerDocumentationRoutes(router *gin.Engine) {
 func registerCoreRoutes(router *gin.Engine, rt *core.APIRuntime) {
 	system.RegisterCoreRoutes(router, rt)
 	rt.EnsureRuntime()
-	realtime.RegisterRoutes(router, rt, auth.RequireTokenOrSession(rt.Deps()))
+	realtime.RegisterRoutes(router, rt, auth.RequireTokenOrSession(rt))
 }
 
 func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
@@ -132,7 +132,7 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	auth.RegisterPublicRoutes(v1, rt)
 
 	protected := v1.Group("")
-	protected.Use(auth.RequireTokenOrSession(deps))
+	protected.Use(auth.RequireTokenOrSession(rt))
 	protected.Use(middleware.InstallEnvironmentInjector(deps.CoreDeps))
 
 	var rateLimiter *middleware.IPRateLimiter
@@ -164,15 +164,15 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	tokenSvc := token.NewTokenService(deps.Repos.ApiTokenRepo)
 
 	movie.RegisterRoutes(writeProtected, movieDeps)
-	actress.RegisterRoutes(protected, actressDeps)
+	actress.RegisterRoutes(protected, writeProtected, actressDeps)
 	genre.RegisterRoutes(writeProtected, genreDeps, genreInvalidateCaches)
-	system.RegisterRoutes(protected, rt)
+	system.RegisterRoutes(protected, writeProtected, rt)
 	apiversion.RegisterRoutes(protected, deps)
-	desktop.RegisterRoutes(protected, deps)
+	desktop.RegisterRoutes(protected, writeProtected, deps)
 	file.RegisterRoutes(writeProtected, rt)
 	batch.RegisterRoutes(writeProtected, rt)
-	history.RegisterRoutes(protected, deps.Repos.HistoryRepo)
-	jobs.RegisterRoutes(protected, jobsDeps)
+	history.RegisterRoutes(protected, writeProtected, deps.Repos.HistoryRepo)
+	jobs.RegisterRoutes(protected, writeProtected, jobsDeps)
 	events.RegisterRoutes(protected, deps.Repos.EventRepo)
 	temp.RegisterRoutes(protected, rt)
 	token.RegisterRoutes(protected, writeProtected, tokenSvc)
