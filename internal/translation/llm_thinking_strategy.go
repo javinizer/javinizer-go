@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+
+	"github.com/javinizer/javinizer-go/internal/config"
 )
 
 // openAICompatibleThinkingStrategy represents a strategy for enabling/disabling
@@ -19,8 +21,8 @@ const (
 
 // buildOpenAICompatibleThinkingStrategies returns the ordered list of thinking
 // strategies to try for the given backend type and configuration.
-func buildOpenAICompatibleThinkingStrategies(baseURL, model string, cfg openAICompatibleConfig) []openAICompatibleThinkingStrategy {
-	switch cfg.BackendType {
+func buildOpenAICompatibleThinkingStrategies(baseURL, model string, cfg config.OpenAICompatibleTranslationConfig) []openAICompatibleThinkingStrategy {
+	switch cfg.NormalizedBackendType() {
 	case "vllm":
 		return []openAICompatibleThinkingStrategy{
 			openAICompatibleThinkingStrategyChatTemplateKwargs,

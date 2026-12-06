@@ -2880,7 +2880,7 @@ translated
 			OpenAICompatible: openAICompatibleConfig{
 				BaseURL:        server.URL,
 				Model:          "test-model",
-				EnableThinking: thinkingEnabled,
+				EnableThinking: &thinkingEnabled,
 				BackendType:    "vllm",
 			},
 		}
@@ -2930,7 +2930,7 @@ translated
 			OpenAICompatible: openAICompatibleConfig{
 				BaseURL:        server.URL,
 				Model:          "test-model",
-				EnableThinking: thinkingEnabled,
+				EnableThinking: &thinkingEnabled,
 				BackendType:    "ollama",
 			},
 		}
@@ -2978,7 +2978,7 @@ translated
 			OpenAICompatible: openAICompatibleConfig{
 				BaseURL:        server.URL,
 				Model:          "test-model.gguf",
-				EnableThinking: thinkingEnabled,
+				EnableThinking: &thinkingEnabled,
 				BackendType:    "llama.cpp",
 			},
 		}
@@ -3038,7 +3038,7 @@ translated
 			OpenAICompatible: openAICompatibleConfig{
 				BaseURL:        server.URL,
 				Model:          "test-model",
-				EnableThinking: thinkingEnabled,
+				EnableThinking: &thinkingEnabled,
 			},
 		}
 		s := New(cfg,

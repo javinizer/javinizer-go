@@ -59,30 +59,14 @@ func TestConfigFromAppMapsAllFields(t *testing.T) {
 	}
 
 	got := ConfigFromApp(src)
-	want := Config{
-		Enabled:                 true,
-		Provider:                "openai-compatible",
-		SourceLanguage:          "ja",
-		TargetLanguage:          "en",
-		TimeoutSeconds:          30,
-		ApplyToPrimary:          true,
-		OverwriteExistingTarget: true,
-		Fields:                  fieldsConfig{Title: true, OriginalTitle: true, Description: true, Director: true, Maker: true, Label: true, Series: true, Genres: true, Actresses: true},
-		OpenAI:                  openAIConfig{BaseURL: "https://api.openai.com/v1", APIKey: "openai-key", Model: "gpt-4o-mini"},
-		DeepL:                   deepLConfig{Mode: models.DeepLModePro, BaseURL: "https://api.deepl.com", APIKey: "deepl-key"},
-		Google:                  googleConfig{Mode: models.GoogleModePaid, BaseURL: "https://translate.googleapis.com", APIKey: "google-key"},
-		OpenAICompatible: openAICompatibleConfig{
-			BaseURL:        "http://localhost:11434/v1",
-			APIKey:         "compat-key",
-			Model:          "llama3.1",
-			EnableThinking: true,
-			BackendType:    "llama.cpp",
-		},
-		Anthropic: anthropicConfig{BaseURL: "https://api.anthropic.com", APIKey: "anthropic-key", Model: "claude-sonnet-4-20250514"},
+	if !reflect.DeepEqual(got, src) {
+		t.Fatalf("ConfigFromApp() mismatch\n got: %#v\nwant: %#v", got, src)
 	}
-
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ConfigFromApp() mismatch\n got: %#v\nwant: %#v", got, want)
+	if !got.OpenAICompatible.EffectiveEnableThinking() {
+		t.Fatalf("EffectiveEnableThinking() = false, want true")
+	}
+	if backend := got.OpenAICompatible.NormalizedBackendType(); backend != "llama.cpp" {
+		t.Fatalf("NormalizedBackendType() = %q, want %q", backend, "llama.cpp")
 	}
 }
 
@@ -101,9 +85,9 @@ func TestConfigFromAppOpenAICompatibleEnableThinkingResolution(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ConfigFromApp(config.TranslationConfig{
 				OpenAICompatible: config.OpenAICompatibleTranslationConfig{EnableThinking: tt.in},
-			}).OpenAICompatible.EnableThinking
+			}).OpenAICompatible.EffectiveEnableThinking()
 			if got != tt.want {
-				t.Fatalf("EnableThinking = %v, want %v", got, tt.want)
+				t.Fatalf("EffectiveEnableThinking = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -127,9 +111,9 @@ func TestConfigFromAppOpenAICompatibleBackendTypeNormalization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ConfigFromApp(config.TranslationConfig{
 				OpenAICompatible: config.OpenAICompatibleTranslationConfig{BackendType: tt.in},
-			}).OpenAICompatible.BackendType
+			}).OpenAICompatible.NormalizedBackendType()
 			if got != tt.want {
-				t.Fatalf("BackendType = %q, want %q", got, tt.want)
+				t.Fatalf("NormalizedBackendType = %q, want %q", got, tt.want)
 			}
 		})
 	}

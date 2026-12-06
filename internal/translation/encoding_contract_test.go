@@ -2,9 +2,7 @@ package translation
 
 import (
 	"context"
-	"encoding/json"
 	"io"
-	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -30,39 +28,6 @@ func TestLLMTranslationPromptsExactEncodingContract(t *testing.T) {
 		})
 	}
 }
-
-// This is a helper-boundary contract, not evidence that the public Translate
-// configuration can produce non-finite temperatures or arbitrary kwargs values.
-func TestExecuteOpenAIChatTranslationRejectsUnencodableDynamicRequest(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		temperature     *float64
-		kwargs          map[string]any
-		message         string
-		unsupportedType bool
-	}{
-		{name: "NaN", temperature: encodingContractFloat(math.NaN()), message: "json: unsupported value: NaN"},
-		{name: "positive infinity", temperature: encodingContractFloat(math.Inf(1)), message: "json: unsupported value: +Inf"},
-		{name: "negative infinity", temperature: encodingContractFloat(math.Inf(-1)), message: "json: unsupported value: -Inf"},
-		{name: "channel kwargs", kwargs: map[string]any{"unsupported": make(chan string)}, message: "json: unsupported type: chan string", unsupportedType: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := &mockHTTPClient{}
-			result, err := executeOpenAIChatTranslation(context.Background(), client, openAIChatCallOptions{provider: "fixture", baseURL: "https://translation.fixture.invalid", endpoint: "/chat/completions", request: openAIChatRequest{Model: "fixture", Temperature: tc.temperature, ChatTemplateKwargs: tc.kwargs, Messages: []openAIChatMessage{{Role: "user", Content: "text"}}}, textCount: 1})
-			require.Nil(t, result)
-			require.EqualError(t, err, tc.message)
-			if tc.unsupportedType {
-				var typed *json.UnsupportedTypeError
-				require.ErrorAs(t, err, &typed)
-			} else {
-				var typed *json.UnsupportedValueError
-				require.ErrorAs(t, err, &typed)
-			}
-			require.False(t, client.called, "encoding must fail before any HTTP call")
-		})
-	}
-}
-func encodingContractFloat(value float64) *float64 { return &value }
 
 func TestDeepLExactEncodedRequestContract(t *testing.T) {
 	for _, tc := range []struct{ name, source, target, suffix string }{

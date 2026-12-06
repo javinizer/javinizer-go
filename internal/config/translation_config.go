@@ -443,6 +443,15 @@ type settingsHashInput struct {
 	GoogleMode                     string                  `json:"google_mode,omitempty"`
 }
 
+// EffectiveGoogleMode resolves the configured Google mode, defaulting empty to free.
+func (tc TranslationConfig) EffectiveGoogleMode() models.GoogleMode {
+	mode := models.GoogleMode(strings.ToLower(strings.TrimSpace(string(tc.Google.Mode))))
+	if mode == "" {
+		mode = models.GoogleModeFree
+	}
+	return mode
+}
+
 // EffectiveEnableThinking returns the enable_thinking flag, treating a nil value as false.
 func (oc OpenAICompatibleTranslationConfig) EffectiveEnableThinking() bool {
 	if oc.EnableThinking == nil {

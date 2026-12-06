@@ -79,7 +79,7 @@ func TestLLMHTTPCharacterization(t *testing.T) {
 			{name: "rate limited", status: 429, kind: TranslationErrorHTTPStatus},
 			{name: "server failure", status: 500, kind: TranslationErrorHTTPStatus},
 			{name: "transport failure", failure: "transport", kind: TranslationErrorProvider, suffix: "request failed"},
-			{name: "body failure before status", status: 400, failure: "body", kind: TranslationErrorProvider, suffix: "response body read failed"},
+			{name: "body failure before status", status: 400, failure: "body", kind: TranslationErrorProvider, suffix: "response read failed"},
 			{name: "invalid JSON", status: 200, failure: "json", kind: TranslationErrorParse},
 			{name: "invalid translation", status: 200, failure: "parse", kind: TranslationErrorParse},
 			{name: "bounded response", status: 200, failure: "limit"},
@@ -175,11 +175,10 @@ func TestLLMHTTPCharacterization(t *testing.T) {
 				require.NoError(t, readErr)
 				logText := string(logs)
 				assert.Contains(t, logText, "POST chat completion")
-				assert.Equal(t, name == "openai-compatible", strings.Contains(logText, "(legacy)"))
-				assert.Equal(t, name == "openai-compatible", strings.Contains(logText, "sending request..."))
 				assert.Equal(t, tc.failure == "transport", strings.Contains(logText, "request failed after"))
-				assert.Equal(t, name == "openai-compatible" && tc.failure != "transport", strings.Contains(logText, "response received in"))
-				assert.Equal(t, tc.failure != "transport" && tc.failure != "body" && tc.status >= 200 && tc.status < 300, strings.Contains(logText, "response received (body length="))
+				assert.Equal(t, tc.failure == "body", strings.Contains(logText, "response read failed after"))
+				assert.Equal(t, tc.failure != "transport" && tc.failure != "body" && tc.status >= 200 && tc.status < 300, strings.Contains(logText, "response received in"))
+				assert.Equal(t, tc.failure != "transport" && tc.failure != "body", strings.Contains(logText, "(body length="))
 			})
 		}
 	}
@@ -262,27 +261,6 @@ func TestLLMHTTPCompatibleFallbackCharacterization(t *testing.T) {
 			require.Equal(t, tc.strategies, strategies)
 			for _, body := range bodies {
 				require.Equal(t, 1, body.closed)
-			}
-		})
-	}
-}
-
-func TestLLMHTTPLegacyWithoutTimingCharacterization(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(fmt.Sprint(failed), func(t *testing.T) {
-			logPath := initHygieneLogger(t)
-			client := &mockHTTPClient{doFunc: func(*http.Request) (*http.Response, error) {
-				if failed {
-					return nil, errors.New("SECRET_TRANSPORT")
-				}
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(llmCharacterizationResponse("openai", "<<<JZ_0>>>\ntranslated")))}, nil
-			}}
-			_, err := executeOpenAIChatTranslation(context.Background(), client, openAIChatCallOptions{provider: "legacy", baseURL: "https://provider.invalid", endpoint: "/chat/completions", textCount: 1})
-			assert.Equal(t, failed, err != nil)
-			logs, readErr := os.ReadFile(logPath)
-			require.NoError(t, readErr)
-			for _, message := range []string{"sending request", "request failed after", "response received in", "SECRET_TRANSPORT"} {
-				assert.NotContains(t, string(logs), message)
 			}
 		})
 	}
