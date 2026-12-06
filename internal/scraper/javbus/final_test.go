@@ -275,25 +275,6 @@ func TestNormalizeLanguageFinal(t *testing.T) {
 	}
 }
 
-func TestIdsMatchFinal(t *testing.T) {
-	tests := []struct {
-		candidate string
-		target    string
-		want      bool
-	}{
-		{"ABC-123", "abc123", true},
-		{"abc123", "abc123", true},
-		{"", "abc123", false},
-		{"XYZ-999", "abc123", false},
-	}
-	for _, tt := range tests {
-		got := idsMatch(tt.candidate, tt.target)
-		if got != tt.want {
-			t.Errorf("idsMatch(%q, %q) = %v, want %v", tt.candidate, tt.target, got, tt.want)
-		}
-	}
-}
-
 func TestExtractInfoValueFinal_ColonFormat(t *testing.T) {
 	htmlStr := `<html><body>
 <div id="info">

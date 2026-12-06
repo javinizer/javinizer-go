@@ -22,12 +22,17 @@ import (
 const defaultBaseURL = "https://www.tokyo-hot.com"
 
 var (
-	runtimeRegex      = regexp.MustCompile(`(\d{1,3})`)
-	timeRuntimeRegex  = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})`)
-	dateRegex         = regexp.MustCompile(`(\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`)
-	tokyoHotURLIDRe   = regexp.MustCompile(`(?i)^https?://(?:www\.)?tokyo-hot\.com/product/([A-Za-z]{1,4})[-_]?(\d{2,5})(?:[A-Za-z])?(?:/?\?.*)?$`)
-	tokyoHotShortIDRe = regexp.MustCompile(`(?i)^([A-Za-z]{1,2})[-_]?(\d{2,5})$`)
+	productDetailHrefRe = regexp.MustCompile(`^(?:https?://[^/]+)?/product/([^/?#]+)/?(?:[?#].*)?$`)
+	productNumberRe     = regexp.MustCompile(`(?i)(?:作品番号|Product ID)\s*[:：]\s*([A-Za-z0-9_-]+)`)
+	runtimeRegex        = regexp.MustCompile(`(\d{1,3})`)
+	timeRuntimeRegex    = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})`)
+	dateRegex           = regexp.MustCompile(`(\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`)
+	tokyoHotURLIDRe     = regexp.MustCompile(`(?i)^https?://(?:www\.)?tokyo-hot\.com/product/([A-Za-z]{1,4})[-_]?(\d{2,5})(?:[A-Za-z])?(?:/?\?.*)?$`)
+	tokyoHotShortIDRe   = regexp.MustCompile(`(?i)^([A-Za-z]{1,2})[-_]?(\d{2,5})$`)
 )
+
+// productIDLabels name the product ID field of a detail page.
+var productIDLabels = []string{"Product ID", "品番", "商品番号"}
 
 // scraper implements the TokyoHot scraper.
 type scraper struct {
@@ -191,43 +196,29 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to parse TokyoHot search page: %w", err)
 	}
 
-	targetID := scraperutil.NormalizeID(id)
-	var found string
-	doc.Find("a[href*='/product/']").EachWithBreak(func(_ int, a *goquery.Selection) bool {
+	// Only product detail links count: the page also links /product/?...
+	// filters, including a "clear search" chip whose text is the query.
+	// A card names its title by its link (/product/n1234/) and by its
+	// product number ("作品番号: n1234"); its free text is not used, since
+	// titles carry tokens like "part12".
+	picker := scraperutil.NewMovieIDPicker(id)
+	doc.Find("a[href*='/product/']").Each(func(_ int, a *goquery.Selection) {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
-		if href == "" || strings.Contains(href, "?q=") {
-			return true
+		m := productDetailHrefRe.FindStringSubmatch(href)
+		if m == nil {
+			return
 		}
-		card := a.Closest("a")
-		text := scraperutil.CleanString(card.Text() + " " + a.Text())
-		cand := extractID(text)
-		if cand == "" {
-			cand = extractID(href)
+		number := ""
+		if n := productNumberRe.FindStringSubmatch(a.Text()); n != nil {
+			number = n[1]
 		}
-		if cand != "" && scraperutil.NormalizeID(cand) == targetID {
-			found = scraperutil.ResolveURL(s.baseURL, href)
-			return false
-		}
-		return true
+		picker.Offer(scraperutil.ResolveURL(s.baseURL, href), m[1], number)
 	})
 
-	if found == "" {
-		candidates := make([]string, 0, 1)
-		doc.Find("a[href*='/product/']").Each(func(_ int, a *goquery.Selection) {
-			href := strings.TrimSpace(a.AttrOr("href", ""))
-			if href == "" || strings.Contains(href, "?q=") {
-				return
-			}
-			if strings.Contains(href, "/product/") && !strings.Contains(href, "type=genre") {
-				candidates = append(candidates, scraperutil.ResolveURL(s.baseURL, href))
-			}
-		})
-		if len(candidates) == 1 {
-			found = candidates[0]
-		}
-	}
-
-	if found == "" {
+	// A lone result that does not carry the requested ID is another title
+	// (BKS-016 used to resolve to an unrelated product), so it is not taken.
+	found, ok := picker.Pick()
+	if !ok {
 		return "", models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("movie %s not found on TokyoHot", id))
 	}
 
@@ -258,7 +249,20 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("failed to parse TokyoHot detail page: %w", err)
 	}
 
-	return parseDetailPage(doc, detailURL, id, s.language), nil
+	result := parseDetailPage(doc, detailURL, id, s.language)
+	if pageID := detailPageID(doc, result); !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(pageID, id) {
+		return nil, models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("TokyoHot page is %s, not %s", pageID, id))
+	}
+	return result, nil
+}
+
+// detailPageID is the ID a detail page states: the labeled ID in full
+// (extractID cuts IPX-535HD to IPX-535H), else the parsed one.
+func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
+	if fields := strings.Fields(extractInfoDD(doc, productIDLabels)); len(fields) > 0 {
+		return fields[0]
+	}
+	return result.ID
 }
 
 // ParseHTML parses a TokyoHot detail page from a goquery.Document.
@@ -281,7 +285,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 	result.Title = title
 	result.OriginalTitle = title
 
-	if id := extractInfoDD(doc, []string{"Product ID", "品番", "商品番号"}); id != "" {
+	if id := extractInfoDD(doc, productIDLabels); id != "" {
 		result.ID = strings.ToUpper(extractID(id))
 	}
 	if result.ID == "" {
@@ -453,11 +457,15 @@ func extractGenres(doc *goquery.Document) []string {
 }
 
 func extractCoverURL(doc *goquery.Document, base string) string {
+	// The full-size jacket is linked, not shown (an <img> list_image on the
+	// page is a recommended product's thumbnail, so it is never used); the
+	// player poster is this title's own 820x462 frame.
 	patterns := []string{
+		"a[href*='/jacket/']",
 		"img[src*='jacket']",
-		"img[src*='list_image']",
 		"video[poster]",
 		"dl8-video[poster]",
+		"[data-sample-player][data-poster]",
 		"meta[property='og:image']",
 	}
 
@@ -467,10 +475,14 @@ func extractCoverURL(doc *goquery.Document, base string) string {
 			continue
 		}
 		attr := "src"
-		if strings.Contains(sel, "poster") {
+		switch {
+		case strings.HasPrefix(sel, "a["):
+			attr = "href"
+		case strings.Contains(sel, "data-poster"):
+			attr = "data-poster"
+		case strings.Contains(sel, "poster"):
 			attr = "poster"
-		}
-		if strings.HasPrefix(sel, "meta") {
+		case strings.HasPrefix(sel, "meta"):
 			attr = "content"
 		}
 		raw := scraperutil.CleanString(node.AttrOr(attr, ""))

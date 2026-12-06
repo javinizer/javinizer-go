@@ -221,7 +221,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("failed to parse JavBus detail page: %w", err)
 	}
 
-	return s.parseDetailPage(doc, detailURL, id)
+	result, err := s.parseDetailPage(doc, detailURL, id)
+	if err == nil && !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(result.ID, id) {
+		return nil, models.NewScraperNotFoundError("JavBus", fmt.Sprintf("JavBus page is %s, not %s", result.ID, id))
+	}
+	return result, err
 }
 
 // ParseHTML parses a JavBus detail page from a goquery.Document.
@@ -341,43 +345,24 @@ func (s *scraper) findDetailURL(html, base, id string) string {
 		return ""
 	}
 
-	targetID := scraperutil.NormalizeID(id)
-	var found string
-
-	doc.Find("a.movie-box[href]").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
-		href, ok := sel.Attr("href")
-		if !ok || href == "" {
-			return true
-		}
-
-		candidateID := scraperutil.CleanString(sel.Find("date").First().Text())
-		title := scraperutil.CleanString(sel.AttrOr("title", ""))
-
-		if idsMatch(candidateID, targetID) || idsMatch(title, targetID) || idsMatch(href, targetID) {
-			found = scraperutil.ResolveURL(base, href)
-			return false
-		}
-		return true
-	})
-
-	if found != "" {
-		return found
-	}
-
-	// Fallback: if exactly one detail link is present, use it.
-	candidates := make([]string, 0, 1)
+	// Search results are fuzzy (BF-342 lists ABF-342 first; LUXU-593 lists
+	// LUXU-1593), so a card is taken only when its ID names the same title.
+	picker := scraperutil.NewMovieIDPicker(id)
 	doc.Find("a.movie-box[href]").Each(func(_ int, sel *goquery.Selection) {
 		href, ok := sel.Attr("href")
 		if !ok || href == "" {
 			return
 		}
-		candidates = append(candidates, scraperutil.ResolveURL(base, href))
-	})
-	if len(candidates) == 1 {
-		return candidates[0]
-	}
 
-	return ""
+		candidateID := scraperutil.CleanString(sel.Find("date").First().Text())
+		pathID := ""
+		if u, err := url.Parse(href); err == nil {
+			pathID = path.Base(strings.TrimRight(u.Path, "/"))
+		}
+		picker.Offer(scraperutil.ResolveURL(base, href), candidateID, pathID)
+	})
+	found, _ := picker.Pick()
+	return found
 }
 
 func extractInfoValue(doc *goquery.Document, labels []string) string {
@@ -654,14 +639,6 @@ func (s *scraper) applyLanguageToURL(rawURL string) string {
 
 	u.Path = "/" + strings.Join(parts, "/")
 	return u.String()
-}
-
-func idsMatch(candidate, targetNormalized string) bool {
-	if targetNormalized == "" {
-		return false
-	}
-	c := scraperutil.NormalizeID(candidate)
-	return c != "" && (c == targetNormalized || strings.Contains(c, targetNormalized) || strings.Contains(targetNormalized, c))
 }
 
 func isLikelyImageURL(raw string) bool {

@@ -99,14 +99,6 @@ func TestNormalizeLanguage_Uncovered(t *testing.T) {
 	}
 }
 
-func TestIdsMatch_Uncovered(t *testing.T) {
-	assert.True(t, idsMatch("ABC-123", "abc123"))
-	assert.True(t, idsMatch("ABC-123", "abc"))
-	assert.True(t, idsMatch("ABC", "abc123"))
-	assert.False(t, idsMatch("", "abc123"))
-	assert.False(t, idsMatch("XYZ-789", "abc123"))
-}
-
 func TestIsLikelyImageURL_Uncovered(t *testing.T) {
 	tests := []struct {
 		name     string
