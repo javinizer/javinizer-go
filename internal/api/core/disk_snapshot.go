@@ -3,6 +3,7 @@ package core
 import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // SetInitialConfigs publishes the runtime config and disk-origin snapshot as a
@@ -20,11 +21,23 @@ func (r *APIRuntime) SetInitialConfigs(runtimeCfg, diskCfg *config.Config) {
 	}
 }
 
-// PublishPersistedConfig atomically publishes runtimeCfg, invalidates cached
-// factories, and records diskCfg as the latest pre-env disk snapshot.
+func (r *APIRuntime) activeRegistryLocked() *scraperutil.ScraperRegistry {
+	if r.deps == nil || r.deps.CoreDeps == nil || r.deps.CoreDeps.ScraperRegistry == nil {
+		return nil
+	}
+	return r.deps.CoreDeps.GetRegistry()
+}
+
+// PublishPersistedConfig atomically finalizes and publishes runtimeCfg,
+// invalidates cached factories, and records diskCfg as the latest pre-env disk
+// snapshot.
 func (r *APIRuntime) PublishPersistedConfig(runtimeCfg, diskCfg *config.Config) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
+	if reg := r.activeRegistryLocked(); reg != nil {
+		_ = runtimeCfg.Scrapers.Finalize(reg)
+	}
+	runtimeCfg.RecomputeWarnings()
 	r.deps.CoreDeps.SetConfig(runtimeCfg)
 	r.invalidateFactoriesLocked(runtimeCfg)
 	r.diskConfigSnapshot = diskCfg.Clone()
@@ -35,8 +48,10 @@ func (r *APIRuntime) PublishPersistedConfig(runtimeCfg, diskCfg *config.Config) 
 func (r *APIRuntime) SparseSaveContext() (config.SparseSaveContext, error) {
 	var names []string
 	var defaults map[string]models.ScraperSettings
-	if r.deps != nil && r.deps.CoreDeps != nil && r.deps.CoreDeps.ScraperRegistry != nil {
-		reg := r.deps.CoreDeps.GetRegistry()
+	r.reloadMu.RLock()
+	reg := r.activeRegistryLocked()
+	r.reloadMu.RUnlock()
+	if reg != nil {
 		names = reg.Names()
 		defaults = reg.GetAllDefaults()
 	}

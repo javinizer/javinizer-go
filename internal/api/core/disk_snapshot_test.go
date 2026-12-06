@@ -58,12 +58,20 @@ func TestPublishPersistedConfigAndSparseSaveContext(t *testing.T) {
 	})
 	diskCfg := config.DefaultConfig(nil, nil)
 	diskCfg.Logging.Level = "info"
+	r18Override := &models.ScraperSettings{RateLimit: 500}
+	r18Override.SetEnabledPresence(false)
+	diskCfg.Scrapers.Overrides = map[string]*models.ScraperSettings{
+		"r18dev": r18Override,
+	}
 	runtimeCfg := diskCfg.Clone()
 	runtimeCfg.Logging.Level = "debug"
 
 	rt.PublishPersistedConfig(runtimeCfg, diskCfg)
 
-	assert.Equal(t, "debug", rt.Deps().CoreDeps.GetConfig().Logging.Level)
+	published := rt.Deps().CoreDeps.GetConfig()
+	assert.Equal(t, "debug", published.Logging.Level)
+	assert.True(t, published.Scrapers.ResolvedSettings("r18dev").Enabled)
+	assert.Equal(t, 500, published.Scrapers.ResolvedSettings("r18dev").RateLimit)
 	assert.Equal(t, "info", rt.DiskConfigSnapshot().Logging.Level)
 
 	sparseCtx, err := rt.SparseSaveContext()
@@ -73,4 +81,19 @@ func TestPublishPersistedConfigAndSparseSaveContext(t *testing.T) {
 	reg.Register(scraperutil.ScraperRegistration{Name: "proxy"})
 	_, err = rt.SparseSaveContext()
 	require.Error(t, err)
+}
+
+func TestPublishPersistedConfig_WithoutRegistry(t *testing.T) {
+	rt := NewAPIRuntime(&APIDeps{
+		CoreDeps: &commandutil.CoreDeps{},
+	})
+	diskCfg := config.DefaultConfig(nil, nil)
+	runtimeCfg := diskCfg.Clone()
+
+	rt.PublishPersistedConfig(runtimeCfg, diskCfg)
+	assert.NotNil(t, rt.Deps().CoreDeps.GetConfig())
+
+	sparseCtx, err := rt.SparseSaveContext()
+	require.NoError(t, err)
+	assert.Empty(t, sparseCtx.KnownScraperNames)
 }
