@@ -746,3 +746,62 @@ func TestBuildLogrusLogger_ResilientMultiWriterShortWriteAndAllFail(t *testing.T
 		t.Fatalf("expected (0, %v) when all writers fail, got (%d, %v)", errFirst, n, err)
 	}
 }
+
+func TestOutputWriter_FollowsLoggerReload(t *testing.T) {
+	tmpDir := t.TempDir()
+	log1 := filepath.Join(tmpDir, "first.log")
+	log2 := filepath.Join(tmpDir, "second.log")
+
+	if err := InitLogger(&Config{Level: "info", Format: "text", Output: log1}); err != nil {
+		t.Fatalf("InitLogger log1: %v", err)
+	}
+	defer CloseLogger()
+
+	w := OutputWriter()
+	if _, err := w.Write([]byte("line-one\n")); err != nil {
+		t.Fatalf("OutputWriter write 1: %v", err)
+	}
+
+	if err := InitLogger(&Config{Level: "info", Format: "json", Output: log2}); err != nil {
+		t.Fatalf("InitLogger log2: %v", err)
+	}
+	if _, err := w.Write([]byte("line-two\n\n")); err != nil {
+		t.Fatalf("OutputWriter write 2: %v", err)
+	}
+	if _, err := ErrorOutputWriter().Write([]byte("panic-line\n")); err != nil {
+		t.Fatalf("ErrorOutputWriter write: %v", err)
+	}
+
+	b1, err := os.ReadFile(log1)
+	if err != nil {
+		t.Fatalf("read log1: %v", err)
+	}
+	b2, err := os.ReadFile(log2)
+	if err != nil {
+		t.Fatalf("read log2: %v", err)
+	}
+	if !strings.Contains(string(b1), "line-one") {
+		t.Fatalf("expected log1 to contain line-one, got %q", string(b1))
+	}
+	if !strings.Contains(string(b2), `"msg":"line-two"`) || !strings.Contains(string(b2), `"level":"error"`) || !strings.Contains(string(b2), `"msg":"panic-line"`) {
+		t.Fatalf("expected JSON-formatted entries in log2, got %q", string(b2))
+	}
+
+	log3 := filepath.Join(tmpDir, "third.log")
+	if err := InitLogger(&Config{Level: "error", Format: "json", Output: log3}); err != nil {
+		t.Fatalf("InitLogger log3: %v", err)
+	}
+	if _, err := w.Write([]byte("filtered-info\n")); err != nil {
+		t.Fatalf("OutputWriter write 3: %v", err)
+	}
+	if _, err := ErrorOutputWriter().Write([]byte("proxy-error\n")); err != nil {
+		t.Fatalf("ErrorOutputWriter write 3: %v", err)
+	}
+	b3, err := os.ReadFile(log3)
+	if err != nil {
+		t.Fatalf("read log3: %v", err)
+	}
+	if strings.Contains(string(b3), "filtered-info") || !strings.Contains(string(b3), `"msg":"proxy-error"`) {
+		t.Fatalf("expected error-only JSON entry in log3, got %q", string(b3))
+	}
+}
