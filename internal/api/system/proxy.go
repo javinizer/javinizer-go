@@ -100,7 +100,7 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 			}
 			proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
 
-			result = TestFlareSolverr(targetURL, req.FlareSolverr, proxyProfile)
+			result = TestFlareSolverrCtx(c.Request.Context(), targetURL, req.FlareSolverr, proxyProfile)
 		}
 
 		// Issue verification token for successful tests
@@ -232,6 +232,11 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 // It creates a FlareSolverr client, resolves the URL, and returns a ProxyTestResult
 // with the outcome. This function is side-effect-free and testable in isolation.
 func TestFlareSolverr(targetURL string, flareCfg models.FlareSolverrConfig, proxyProfile *models.ProxyProfile) ProxyTestResult {
+	return TestFlareSolverrCtx(context.Background(), targetURL, flareCfg, proxyProfile)
+}
+
+// TestFlareSolverrCtx tests FlareSolverr connectivity to a target URL using ctx.
+func TestFlareSolverrCtx(ctx context.Context, targetURL string, flareCfg models.FlareSolverrConfig, proxyProfile *models.ProxyProfile) ProxyTestResult {
 	start := time.Now()
 	result := ProxyTestResult{
 		ProxyURL:        httpclient.SanitizeProxyURL(proxyProfile.URL),
@@ -250,7 +255,13 @@ func TestFlareSolverr(targetURL string, flareCfg models.FlareSolverrConfig, prox
 		return result
 	}
 
-	html, cookies, err := restyResult.FlareSolverr.ResolveURL(targetURL)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	ssrf.WrapTransportWithAllowedCIDRs(transport, proxyTrustedCIDRs(), 45*time.Second)
+	defer transport.CloseIdleConnections()
+	restyResult.FlareSolverr.SetTransport(transport)
+
+	html, cookies, err := restyResult.FlareSolverr.ResolveURLCtx(ctx, targetURL)
 	result.DurationMS = time.Since(start).Milliseconds()
 	if err != nil {
 		result.Message = fmt.Sprintf("flaresolverr request failed: %v", err)

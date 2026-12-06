@@ -107,7 +107,7 @@ func TestMiss_FlareSolverr_ResolveURLRequest_Non200Status(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = fs.resolveURLRequest("https://example.com", "")
+	_, _, err = fs.resolveURLRequest(context.Background(), "https://example.com", "")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "status 500")
 }
@@ -128,7 +128,7 @@ func TestMiss_FlareSolverr_ResolveURLRequest_StatusNotOk(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, _, err = fs.resolveURLRequest("https://example.com", "")
+	_, _, err = fs.resolveURLRequest(context.Background(), "https://example.com", "")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "something went wrong")
 }

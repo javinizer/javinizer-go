@@ -217,6 +217,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			if result.persistFailed && len(result.body) > 0 {
 				c.Header("Cache-Control", "private, max-age=300")
 				c.Header("X-Content-Type-Options", "nosniff")
+				c.Header("Content-Security-Policy", imageProxyCSP)
 				c.Data(http.StatusOK, result.contentType, result.body)
 				return
 			}
@@ -274,7 +275,10 @@ func serveStaleFile(c *gin.Context, f afero.File, contentType string) bool {
 	return true
 }
 
+const imageProxyCSP = "default-src 'none'; sandbox"
+
 func writeImageBody(c *gin.Context, body []byte) {
+	c.Header("Content-Security-Policy", imageProxyCSP)
 	assetidentity.SetHeaders(c.Writer, assetidentity.FromBytes(body))
 	if c.Request.Method == http.MethodHead {
 		c.Status(http.StatusOK)
@@ -324,25 +328,35 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 		return
 	}
 
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = defaultContentType
+	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
+	if mediaType != "" && mediaType != octetStream && !isCacheableMediaType(mediaType) {
+		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned unsupported content type"})
+		return
 	}
 
-	c.Header("Content-Type", contentType)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxImageProxyResponseSize+1))
+	if len(body) > maxImageProxyResponseSize {
+		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source response too large"})
+		return
+	}
+	if len(body) == 0 {
+		if readErr != nil {
+			c.AbortWithStatus(http.StatusBadGateway)
+			return
+		}
+		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned empty body"})
+		return
+	}
+	sniffed := sniffImageType(body)
+	if !isCacheableMediaType(sniffed) {
+		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned non-image content"})
+		return
+	}
+
+	c.Header("Content-Type", contentTypeForExt(extForContentType(sniffed)))
 	c.Header("Cache-Control", "private, max-age=300")
 	c.Header("X-Content-Type-Options", "nosniff")
-
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxImageProxyResponseSize))
-	if len(body) > 0 {
-		// Preserve the historical partial-body behavior when the upstream
-		// Content-Length is wrong: io.Copy used to leave bytes in the recorder
-		// before reporting unexpected EOF.
-		writeImageBody(c, body)
-	}
-	if readErr != nil && len(body) == 0 {
-		c.AbortWithStatus(http.StatusBadGateway)
-	}
+	writeImageBody(c, body)
 }
 
 // resolveTempImageReferer selects a compatible Referer for preview image proxy requests.

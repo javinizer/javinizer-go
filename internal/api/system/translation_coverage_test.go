@@ -22,6 +22,7 @@ import (
 // --- fetchOpenAICompatibleModels: success path ---
 
 func TestTransCov_FetchOpenAIModels_Success(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
@@ -58,6 +59,7 @@ func TestTransCov_FetchOpenAIModels_ContextCancelled(t *testing.T) {
 // --- fetchOpenAICompatibleModels: non-200 status ---
 
 func TestTransCov_FetchOpenAIModels_Non200Status(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":"invalid api key"}`))
@@ -72,6 +74,7 @@ func TestTransCov_FetchOpenAIModels_Non200Status(t *testing.T) {
 // --- fetchAnthropicModels: success path ---
 
 func TestTransCov_FetchAnthropicModels_Success(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "test-anthropic-key", r.Header.Get("x-api-key"))
 		assert.Equal(t, "2023-06-01", r.Header.Get("anthropic-version"))
@@ -108,6 +111,7 @@ func TestTransCov_FetchAnthropicModels_ContextCancelled(t *testing.T) {
 // --- fetchAnthropicModels: non-200 status ---
 
 func TestTransCov_FetchAnthropicModels_Non200Status(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
@@ -121,6 +125,7 @@ func TestTransCov_FetchAnthropicModels_Non200Status(t *testing.T) {
 // --- fetchAnthropicModels: invalid payload ---
 
 func TestTransCov_FetchAnthropicModels_InvalidPayload(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`not json`))
@@ -135,6 +140,7 @@ func TestTransCov_FetchAnthropicModels_InvalidPayload(t *testing.T) {
 // --- fetchAnthropicModels: empty models ---
 
 func TestTransCov_FetchAnthropicModels_EmptyModels(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"data":[]}`))
@@ -149,6 +155,7 @@ func TestTransCov_FetchAnthropicModels_EmptyModels(t *testing.T) {
 // --- fetchDeepLUsage: success path ---
 
 func TestTransCov_FetchDeepLUsage_Success(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "DeepL-Auth-Key test-deepl-key", r.Header.Get("Authorization"))
 		assert.Equal(t, "/v2/usage", r.URL.Path)
@@ -167,6 +174,7 @@ func TestTransCov_FetchDeepLUsage_Success(t *testing.T) {
 // --- fetchDeepLUsage: non-200 status ---
 
 func TestTransCov_FetchDeepLUsage_Non200Status(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"Forbidden"}`))
@@ -199,6 +207,7 @@ func TestTransCov_FetchDeepLUsage_ContextCancelled(t *testing.T) {
 // --- fetchDeepLUsage: invalid response body ---
 
 func TestTransCov_FetchDeepLUsage_InvalidBody(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`not json`))
@@ -213,6 +222,7 @@ func TestTransCov_FetchDeepLUsage_InvalidBody(t *testing.T) {
 // --- getTranslationModels: openai-compatible provider (no API key required) ---
 
 func TestTransCov_GetTranslationModels_OpenAICompatible(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"id":"local-model-1"}]}`))
@@ -241,6 +251,7 @@ func TestTransCov_GetTranslationModels_OpenAICompatible(t *testing.T) {
 // --- getTranslationModels: anthropic provider with valid response ---
 
 func TestTransCov_GetTranslationModels_AnthropicSuccess(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"id":"claude-3-opus"}]}`))
@@ -354,6 +365,7 @@ func TestTransCov_GetDeepLUsage_FreeDefaultURL(t *testing.T) {
 // --- fetchOpenAICompatibleModels: whitespace trimming in model IDs ---
 
 func TestTransCov_FetchOpenAIModels_WhitespaceTrimming(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"id":"  model-a  "},{"id":"model-b"}]}`))
@@ -369,6 +381,7 @@ func TestTransCov_FetchOpenAIModels_WhitespaceTrimming(t *testing.T) {
 // --- fetchOpenAICompatibleModels: empty model IDs are skipped ---
 
 func TestTransCov_FetchOpenAIModels_EmptyIDSkipped(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"id":""},{"id":"   "},{"id":"valid-model"}]}`))
@@ -383,6 +396,7 @@ func TestTransCov_FetchOpenAIModels_EmptyIDSkipped(t *testing.T) {
 // --- fetchDeepLUsage: with optional fields ---
 
 func TestTransCov_FetchDeepLUsage_WithOptionalFields(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{

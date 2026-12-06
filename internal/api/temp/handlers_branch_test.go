@@ -262,6 +262,7 @@ func TestBranch_Uncached_EmptyContentTypeUsesDefault(t *testing.T) {
 	t.Cleanup(cleanup)
 	srv := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(jpegBytes("abc"))
 	}))
 	t.Cleanup(srv.Close)
 

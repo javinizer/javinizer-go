@@ -2,21 +2,22 @@ package system
 
 import (
 	"context"
-
 	"encoding/json"
 	"fmt"
-	"github.com/javinizer/javinizer-go/internal/api/core"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/models"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
 const maxTranslationAPIResponseSize = 10 * 1024 * 1024 // 10MB
@@ -63,7 +64,7 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 
 		switch provider {
 		case "openai", "openai-compatible":
-			if !isValidHTTPURL(baseURL) {
+			if !isValidBaseHTTPURL(baseURL) {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
 				return
 			}
@@ -78,7 +79,7 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 			}
 			c.JSON(http.StatusOK, contracts.TranslationModelsResponse{Models: models})
 		case "anthropic":
-			if !isValidHTTPURL(baseURL) {
+			if !isValidBaseHTTPURL(baseURL) {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
 				return
 			}
@@ -109,7 +110,7 @@ func fetchOpenAICompatibleModels(ctx context.Context, baseURL, apiKey string) ([
 	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := newTranslationHTTPClient(20 * time.Second)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
@@ -167,7 +168,7 @@ func fetchAnthropicModels(ctx context.Context, baseURL, apiKey string) ([]string
 	httpReq.Header.Set("anthropic-version", "2023-06-01")
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := newTranslationHTTPClient(20 * time.Second)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
@@ -250,10 +251,7 @@ func getDeepLUsage(deps *core.APIDeps) gin.HandlerFunc {
 			} else {
 				baseURL = "https://api-free.deepl.com"
 			}
-		} else if !isValidHTTPURL(baseURL) {
-			// Validate user-supplied base_url before forwarding it upstream to
-			// prevent SSRF and avoid masking bad input as a 502. Mirrors the
-			// validation used by getTranslationModels.
+		} else if !isValidBaseHTTPURL(baseURL) {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
 			return
 		}
@@ -284,7 +282,7 @@ func fetchDeepLUsage(ctx context.Context, baseURL, apiKey string) (*DeepLUsageRe
 	httpReq.Header.Set("Authorization", "DeepL-Auth-Key "+strings.TrimSpace(apiKey))
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newTranslationHTTPClient(15 * time.Second)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, err
@@ -298,7 +296,7 @@ func fetchDeepLUsage(ctx context.Context, baseURL, apiKey string) (*DeepLUsageRe
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("deepl returned status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("deepl returned status %d", resp.StatusCode)
 	}
 
 	var decoded DeepLUsageResponse
@@ -307,4 +305,40 @@ func fetchDeepLUsage(ctx context.Context, baseURL, apiKey string) (*DeepLUsageRe
 	}
 
 	return &decoded, nil
+}
+
+func isValidBaseHTTPURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return false
+	}
+	return parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == ""
+}
+
+func newTranslationHTTPClient(timeout time.Duration) *http.Client {
+	var rt http.RoundTripper
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport := base.Clone()
+		transport.Proxy = nil
+		ssrf.WrapTransportWithAllowedCIDRs(transport, proxyTrustedCIDRs(), timeout)
+		rt = transport
+	} else {
+		rt = http.DefaultTransport
+	}
+	return &http.Client{
+		Transport: rt,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return fmt.Errorf("SSRF blocked: non-http(s) redirect scheme %q", req.URL.Scheme)
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("SSRF blocked: too many redirects (>10)")
+			}
+			return nil
+		},
+	}
 }

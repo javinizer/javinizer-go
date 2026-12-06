@@ -371,11 +371,12 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		},
 		Destination: opts.DestPath,
 	}
+	applyOpts.DryRun = opts.DryRun
 	applyOpts.GenerateNFO = opts.NFOEnabled
 	applyOpts.Download = opts.DownloadEnabled
 
 	applyOpts.DownloadExtrafanart = &opts.DownloadExtrafanartOverride
-	if opts.UpdateMode {
+	if opts.UpdateMode || !opts.OrganizeEnabled {
 		applyOpts.OrganizeOptions.Skip = true
 	}
 

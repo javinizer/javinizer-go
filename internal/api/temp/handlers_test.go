@@ -397,7 +397,7 @@ func TestServeTempImage(t *testing.T) {
 				assert.NotEmpty(t, r.Header.Get("User-Agent"))
 				w.Header().Set("Content-Type", "image/jpeg")
 				w.WriteHeader(tt.upstreamStatus)
-				_, _ = w.Write([]byte("fake-image"))
+				_, _ = w.Write(jpegBytes("fake-image"))
 			}))
 			defer upstream.Close()
 
@@ -421,7 +421,7 @@ func TestServeTempImage(t *testing.T) {
 			assert.Equal(t, tt.expectedStatus, w.Code)
 			if tt.expectedStatus == http.StatusOK {
 				assert.Equal(t, "image/jpeg", w.Header().Get("Content-Type"))
-				assert.Equal(t, "fake-image", w.Body.String())
+				assert.Equal(t, jpegStr("fake-image"), w.Body.String())
 			}
 		})
 	}

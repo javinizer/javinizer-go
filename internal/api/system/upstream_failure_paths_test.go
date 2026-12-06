@@ -15,6 +15,7 @@ import (
 )
 
 func TestTranslationFetchRejectsTruncatedBodies(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	for _, kind := range []string{"openai", "anthropic", "deepl"} {
 		t.Run(kind, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,7 @@ func TestTranslationFetchRejectsMalformedEndpoint(t *testing.T) {
 	require.Nil(t, usage)
 }
 func TestAnthropicModelsIgnoreBlankAndDuplicateIDs(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[{"id":" "},{"id":"model-b"},{"id":"model-a"},{"id":"model-a"},{"id":""}]}`)
 	}))
@@ -60,6 +62,7 @@ func TestAnthropicModelsIgnoreBlankAndDuplicateIDs(t *testing.T) {
 	require.Equal(t, []string{"model-a", "model-b"}, result)
 }
 func TestAnthropicDiscoveryReturnsBadGatewayForUpstreamFailure(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
