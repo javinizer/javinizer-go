@@ -39,3 +39,9 @@ func (m *mockScraperWithResults) Close() error                                  
 func (m *mockScraperWithResults) Config() *models.ScraperSettings {
 	return &models.ScraperSettings{Enabled: m.enabled}
 }
+
+func validateNFOPath(requestedPath string, allowedDirs []string) (string, error) {
+	return validateNFOPathWithSecurity(requestedPath, &core.SecurityNarrowConfig{
+		AllowedDirectories: allowedDirs,
+	})
+}

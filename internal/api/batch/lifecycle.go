@@ -6,13 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/spf13/afero"
+
+	"github.com/javinizer/javinizer-go/internal/api/apperrors"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -20,7 +22,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/spf13/afero"
 )
 
 // batchScrape godoc
@@ -65,10 +66,9 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		apiCfg := snap.APIConfig()
 		secCfg := apiCfg.SecurityConfig()
+		validator := core.NewPathValidatorWithUNC(deps.GetFs(), secCfg.AllowedDirectories, secCfg.DeniedDirectories, secCfg.AllowUNC, secCfg.AllowedUNCServers)
 		for _, filePath := range req.Files {
-			dir := filepath.Dir(filePath)
-			if !isDirAllowed(deps.GetFs(), dir, secCfg) {
-				// Security: Don't leak directory paths in error messages
+			if _, err := validator.ValidateFile(filePath); err != nil && !apperrors.IsPathError(err, apperrors.ErrPathNotExist) {
 				c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Access denied to requested directory"})
 				return
 			}

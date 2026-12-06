@@ -14,7 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/spf13/afero"
@@ -67,7 +66,7 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 }
 
 func newPosterManagerFromConfig(fs afero.Fs, cfg *config.Config) poster.PosterManagerInterface {
-	httpClient := ssrf.NewSSRFSafeClient(0)
+	httpClient := NewMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, 0)
 	idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
 	setPosterHeaderTimeout(httpClient, idleTimeout)
 	return poster.NewPosterManager(fs, cfg.System.TempDir, httpClient, idleTimeout)

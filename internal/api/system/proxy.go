@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -37,13 +36,13 @@ type ProxyTestResult struct {
 
 const (
 	defaultProxyTestURL  = "https://httpbin.org/ip"
-	proxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+	proxyTrustedCIDRsEnv = ssrf.ProxyTrustedCIDRsEnv
 )
 
 var hashProxyConfig = core.HashProxyConfig
 
 func proxyTrustedCIDRs() []*net.IPNet {
-	cidrs, invalid := ssrf.ParseCIDRs(os.Getenv(proxyTrustedCIDRsEnv))
+	cidrs, invalid := ssrf.ProxyTrustedCIDRsFromEnv()
 	for _, entry := range invalid {
 		logging.Warnf("Ignoring invalid CIDR/IP in %s: %s", proxyTrustedCIDRsEnv, entry)
 	}
@@ -184,18 +183,13 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 		ProxyURL: httpclient.SanitizeProxyURL(proxyProfile.URL),
 	}
 
-	transport, err := httpclient.NewTransport(proxyProfile)
+	transport, err := httpclient.NewSSRFSafeTransport(proxyProfile, proxyTrustedCIDRs(), 30*time.Second)
 	if err != nil {
 		result.DurationMS = time.Since(start).Milliseconds()
 		result.Message = fmt.Sprintf("failed to create proxy transport: %v", err)
 		return result
 	}
 	defer transport.CloseIdleConnections()
-	if transport.Proxy != nil {
-		ssrf.WrapTransportWithAllowedCIDRs(transport, proxyTrustedCIDRs(), 30*time.Second)
-	} else {
-		ssrf.WrapTransportWithSSRFCheck(transport, 30*time.Second)
-	}
 
 	client := resty.New()
 	client.SetTimeout(30 * time.Second)
