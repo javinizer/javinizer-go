@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/spf13/afero"
 
@@ -111,12 +112,16 @@ func defaultArtifactSweepSecretPath() (string, error) {
 	return filepath.Join(base, "Javinizer", artifactStageSecretName), nil
 }
 
+var defaultArtifactSweepKeyMu sync.Mutex
+
 // defaultArtifactSweepSecretKey loads the local sealing key, creating it on
 // first use. Creation is O_EXCL with a read-back on collision, so concurrent
 // Javinizer processes converging on first use share ONE key (the loser's
 // draw is discarded). The key never rides the caller's afero filesystem: it
 // must live on storage the staged tree's other writers cannot reach.
 func defaultArtifactSweepSecretKey() ([]byte, error) {
+	defaultArtifactSweepKeyMu.Lock()
+	defer defaultArtifactSweepKeyMu.Unlock()
 	path, err := artifactSweepSecretPath()
 	if err != nil {
 		return nil, err
