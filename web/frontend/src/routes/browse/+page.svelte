@@ -32,6 +32,20 @@
 	import type { BatchApplyPlan, MediaPolicy, MergePreset, NFOOutputPolicy, OperationMode, ScalarMergeStrategy, ArrayMergeStrategy, VideoOperation } from '$lib/api/types';
 	import { applyPlanSummary, applyPreset as applyPlanPreset, arrayStrategyLabel, defaultApplyPlan, initialApplyPlan, migrateLegacyPlan, normalizeApplyPlan, projectLegacyPlan, scalarStrategyLabel, setMergeStrategies, validateApplyPlan } from '$lib/apply-plan';
 	import { BrowseBootstrapCookie, encodeBrowseBootstrap, type BrowseBootstrap } from '$lib/browse-bootstrap';
+	import {
+		STORAGE_KEY_INPUT,
+		STORAGE_KEY_OUTPUT,
+		STORAGE_KEY_RECURSIVE,
+		STORAGE_KEY_SCRAPE_STATE,
+		isBrowseInPlaceImplied,
+		readInitialSelectedProfileId,
+		readStoredPath,
+		resolveEffectiveBrowseMode,
+		resolveSettingsOperationMode,
+		sameSelection,
+		saveStoredPath,
+		saveStoredProfile,
+	} from './browse-helpers';
 
 	let { data = {} }: { data?: { browseBootstrap?: BrowseBootstrap | null; initialPath?: string; initialBrowse?: BrowseResponse | null } } = $props();
 	const browseBootstrap = untrack(() => {
@@ -73,46 +87,8 @@
 	let currentBrowserPath = $state('');
 	let browserReset = $state(0);
 	let activeInitialBrowse = $derived(!returnPath && browserReset === 0 ? serverInitialBrowse : null);
-	const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
-	const STORAGE_KEY_PROFILE = 'javinizer_selected_profile';
 
-	function readStoredProfile(): string {
-		try {
-			return (localStorage.getItem(STORAGE_KEY_PROFILE) ?? '').trim();
-		} catch {
-			return '';
-		}
-	}
-
-	function saveStoredProfile(id: string) {
-		try {
-			if (id) {
-				localStorage.setItem(STORAGE_KEY_PROFILE, id);
-			} else {
-				localStorage.removeItem(STORAGE_KEY_PROFILE);
-			}
-		} catch {}
-	}
-
-	function readInitialSelectedProfileId(): string {
-		if (typeof sessionStorage !== 'undefined') {
-			try {
-				const raw = sessionStorage.getItem(STORAGE_KEY_SCRAPE_STATE);
-				if (raw) {
-					const saved = JSON.parse(raw) as Partial<BrowseScrapeState>;
-					if (typeof saved.selectedProfileId === 'string') {
-						return saved.selectedProfileId.trim();
-					}
-				}
-			} catch {}
-		}
-		if (typeof browseBootstrap?.selectedProfileId === 'string' && browseBootstrap.selectedProfileId.trim()) {
-			return browseBootstrap.selectedProfileId.trim();
-		}
-		return readStoredProfile();
-	}
-
-	let selectedProfileId = $state(readInitialSelectedProfileId());
+	let selectedProfileId = $state(readInitialSelectedProfileId(browseBootstrap));
 	let profileSelectEl: HTMLSelectElement | undefined = $state();
 	let profileChangeSeq = 0;
 
@@ -382,12 +358,6 @@
 		}
 	}
 
-	function sameSelection(a: string[], b: string[]): boolean {
-		if (a.length !== b.length) return false;
-		const setB = new Set(b);
-		return a.every((f) => setB.has(f));
-	}
-
 	function clearPendingJob() {
 		pendingJobId = null;
 		launchedFiles = null;
@@ -517,41 +487,21 @@
 	];
 
 	function getSettingsOperationMode(): OperationMode {
-		if (config) {
-			const mode = config.output?.operation_mode;
-			if (mode && typeof mode === 'string') {
-				return mode as OperationMode;
-			}
-		}
-		return 'organize';
+		return resolveSettingsOperationMode(config);
 	}
 
-	let isInPlaceImplied: boolean = $derived.by(() => {
-		if (destinationPath.trim() === '' || destinationPath.trim() !== initialPath.trim()) return false;
-		const output = config?.output;
-		if (output?.folder_format) return false;
-		if (output?.subfolder_format && output.subfolder_format.length > 0) return false;
-		return true;
-	});
-
-	let effectiveOperationMode: OperationMode = $derived(
-		isInPlaceImplied && (operationModeOverride === 'organize' || operationModeOverride === 'in-place')
-			? 'in-place-norenamefolder'
-			: (operationModeOverrideTouched ? operationModeOverride : getSettingsOperationMode())
+	let isInPlaceImplied: boolean = $derived(
+		isBrowseInPlaceImplied(destinationPath, initialPath, config),
 	);
 
-	// localStorage keys
-	const STORAGE_KEY_INPUT = 'javinizer_input_path';
-	const STORAGE_KEY_OUTPUT = 'javinizer_output_path';
-	const STORAGE_KEY_RECURSIVE = 'javinizer_filebrowser_recursive';
-
-	function readStoredPath(key: string): string | null {
-		try { return localStorage.getItem(key); } catch { return null; }
-	}
-
-	function saveStoredPath(key: string, path: string) {
-		try { localStorage.setItem(key, path); } catch {}
-	}
+	let effectiveOperationMode: OperationMode = $derived(
+		resolveEffectiveBrowseMode({
+			isInPlaceImplied,
+			operationModeOverride,
+			operationModeOverrideTouched,
+			config,
+		}),
+	);
 
 	// Load recursive scan from sessionStorage
 	try {
