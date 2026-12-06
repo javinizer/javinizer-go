@@ -32,6 +32,7 @@ func (r *GenreReplacementRepository) Create(ctx context.Context, replacement *mo
 
 // Upsert inserts replacement or updates the existing entry matched by its original genre.
 func (r *GenreReplacementRepository) Upsert(ctx context.Context, replacement *models.GenreReplacement) error {
+	replacement.UpdatedAt = r.GetDB().NowFunc()
 	if err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "original"}},

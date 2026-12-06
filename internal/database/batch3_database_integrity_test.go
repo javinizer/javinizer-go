@@ -494,6 +494,38 @@ func TestBatch3_P2_48_AtomicUpsertsAndLockRetry(t *testing.T) {
 		assert.Equal(t, 2, hits["word_replacements"])
 		assert.NotZero(t, w.ID)
 	})
+
+	t.Run("upserting loaded replacement refreshes UpdatedAt", func(t *testing.T) {
+		db := newDatabaseTestDB(t)
+		ctx := context.Background()
+		past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+
+		genreRepo := NewGenreReplacementRepository(db)
+		g := &models.GenreReplacement{Original: "OldGenre", Replacement: "V1", UpdatedAt: past}
+		require.NoError(t, genreRepo.Create(ctx, g))
+		require.NoError(t, db.Model(&models.GenreReplacement{}).Where("id = ?", g.ID).Update("updated_at", past).Error)
+		loadedG, err := genreRepo.FindByOriginal(ctx, "OldGenre")
+		require.NoError(t, err)
+		loadedG.Replacement = "V2"
+		require.NoError(t, genreRepo.Upsert(ctx, loadedG))
+		assert.True(t, loadedG.UpdatedAt.After(past))
+		reloadedG, err := genreRepo.FindByOriginal(ctx, "OldGenre")
+		require.NoError(t, err)
+		assert.True(t, reloadedG.UpdatedAt.After(past))
+
+		wordRepo := NewWordReplacementRepository(db)
+		w := &models.WordReplacement{Original: "OldWord", Replacement: "V1", MatchMode: models.MatchModeLiteral, UpdatedAt: past}
+		require.NoError(t, wordRepo.Create(ctx, w))
+		require.NoError(t, db.Model(&models.WordReplacement{}).Where("id = ?", w.ID).Update("updated_at", past).Error)
+		loadedW, err := wordRepo.FindByOriginal(ctx, "OldWord")
+		require.NoError(t, err)
+		loadedW.Replacement = "V2"
+		require.NoError(t, wordRepo.Upsert(ctx, loadedW))
+		assert.True(t, loadedW.UpdatedAt.After(past))
+		reloadedW, err := wordRepo.FindByOriginal(ctx, "OldWord")
+		require.NoError(t, err)
+		assert.True(t, reloadedW.UpdatedAt.After(past))
+	})
 }
 
 func TestBatch3_P2_49_DeleteOrganizedOlderThanNoHookDoesNotWedgePruning(t *testing.T) {

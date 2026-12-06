@@ -55,6 +55,7 @@ func (r *WordReplacementRepository) Upsert(ctx context.Context, replacement *mod
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
 	}
+	replacement.UpdatedAt = r.GetDB().NowFunc()
 	if err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "original"}},
