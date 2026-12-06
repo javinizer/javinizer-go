@@ -133,7 +133,7 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 		jobID := c.Param("id")
 
 		// Guard: revert must be explicitly enabled in config
-		if !deps.AllowRevert {
+		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
@@ -212,7 +212,7 @@ func revertOperation(deps JobDeps) gin.HandlerFunc {
 		movieID := c.Param("movieId")
 
 		// Guard: revert must be explicitly enabled in config
-		if !deps.AllowRevert {
+		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}

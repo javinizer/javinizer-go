@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -21,11 +20,7 @@ func NewCommand() *cobra.Command {
 		Long:  `Scans files, scrapes metadata, and updates NFO files and media without moving video files`,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
-				configFile = envConfig
-			}
-			return Run(cmd, args, configFile)
+			return Run(cmd, args, commandutil.ResolveConfigPath(cmd))
 		},
 	}
 	updateCmd.Flags().BoolP("dry-run", "n", false, "Preview operations without making changes")

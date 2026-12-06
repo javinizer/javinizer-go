@@ -119,14 +119,7 @@ func newImportCommand() *cobra.Command {
 }
 
 func resolveConfigPath(cmd *cobra.Command) string {
-	var configFile string
-	if cmd != nil {
-		configFile, _ = cmd.Flags().GetString("config")
-	}
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && (cmd == nil || !cmd.Flags().Changed("config")) {
-		return envConfig
-	}
-	return configFile
+	return commandutil.ResolveConfigPath(cmd)
 }
 
 func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {

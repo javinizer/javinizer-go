@@ -23,7 +23,9 @@ type MovieDeps struct {
 	HistoryRepo          database.HistoryRepositoryInterface
 	WorkflowFn           WorkflowFunc
 	PosterGen            poster.PosterGenerator
+	PosterGenFn          func() poster.PosterGenerator
 	AllowedDirs          []string
+	AllowedDirsFn        func() []string
 	RequestTimeoutFn     func() time.Duration
 	BeginOfflineEvidence func(context.Context, bool) (context.Context, func(), error)
 }
@@ -55,9 +57,19 @@ func WithAllowedDirs(dirs []string) MovieDepsOption {
 	return func(d *MovieDeps) { d.AllowedDirs = dirs }
 }
 
+// WithAllowedDirsFn sets a live getter for allowed directories so config reloads take effect immediately.
+func WithAllowedDirsFn(fn func() []string) MovieDepsOption {
+	return func(d *MovieDeps) { d.AllowedDirsFn = fn }
+}
+
 // WithPosterGen sets the poster generator for temp poster creation during scrape/rescrape.
 func WithPosterGen(pg poster.PosterGenerator) MovieDepsOption {
 	return func(d *MovieDeps) { d.PosterGen = pg }
+}
+
+// WithPosterGenFn sets a live getter for the poster generator so config reloads take effect immediately.
+func WithPosterGenFn(fn func() poster.PosterGenerator) MovieDepsOption {
+	return func(d *MovieDeps) { d.PosterGenFn = fn }
 }
 
 // WithRequestTimeoutFn sets a getter that returns the live request timeout,
@@ -74,9 +86,18 @@ func (d MovieDeps) getWorkflow() workflow.WorkflowInterface {
 	return d.WorkflowFn()
 }
 
-// getAllowedDirs returns the configured allowed directories.
 func (d MovieDeps) getAllowedDirs() []string {
+	if d.AllowedDirsFn != nil {
+		return d.AllowedDirsFn()
+	}
 	return d.AllowedDirs
+}
+
+func (d MovieDeps) getPosterGen() poster.PosterGenerator {
+	if d.PosterGenFn != nil {
+		return d.PosterGenFn()
+	}
+	return d.PosterGen
 }
 
 // FindByID returns a movie by ID.

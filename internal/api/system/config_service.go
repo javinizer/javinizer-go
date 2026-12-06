@@ -38,24 +38,6 @@ func NewConfigUpdateService(rt *core.APIRuntime, configFile string) *ConfigUpdat
 	return svc
 }
 
-// scraperNames returns the names of scrapers registered in the active registry,
-// so sparse persistence can recognise (and delete) registered scraper blocks.
-// Returns nil when no registry is wired (e.g. minimal test deps), in which case
-// scraper blocks are treated as unknown and preserved.
-func (s *ConfigUpdateService) scraperNames() []string {
-	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
-		return nil
-	}
-	return s.deps.CoreDeps.GetRegistry().Names()
-}
-
-func (s *ConfigUpdateService) scraperDefaults() map[string]models.ScraperSettings {
-	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
-		return nil
-	}
-	return s.deps.CoreDeps.GetRegistry().GetAllDefaults()
-}
-
 func (s *ConfigUpdateService) scraperResolver() models.ScraperConfigResolverInterface {
 	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
 		return nil
@@ -107,7 +89,7 @@ func (s *ConfigUpdateService) ValidateAndApply(oldCfg *config.Config, newCfg *co
 		return &validationError{message: "Invalid configuration: " + err.Error()}
 	}
 
-	ctx, err := config.BuildSparseSaveContextWithScrapers(s.scraperNames(), s.scraperDefaults())
+	ctx, err := s.rt.SparseSaveContext()
 	if err != nil {
 		return &validationError{message: err.Error()}
 	}

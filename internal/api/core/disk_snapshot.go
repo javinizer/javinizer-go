@@ -2,12 +2,11 @@ package core
 
 import (
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // SetInitialConfigs publishes the runtime config and disk-origin snapshot as a
-// single atomic unit under reloadMu. The runtime config is the env-overridden
-// cfg handlers serve; the disk snapshot is the pre-env cfg persisted to disk,
-// used by the config-update service for redacted-secret preservation.
+// single atomic unit under reloadMu.
 func (r *APIRuntime) SetInitialConfigs(runtimeCfg, diskCfg *config.Config) {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
@@ -21,8 +20,31 @@ func (r *APIRuntime) SetInitialConfigs(runtimeCfg, diskCfg *config.Config) {
 	}
 }
 
+// PublishPersistedConfig atomically publishes runtimeCfg, invalidates cached
+// factories, and records diskCfg as the latest pre-env disk snapshot.
+func (r *APIRuntime) PublishPersistedConfig(runtimeCfg, diskCfg *config.Config) {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.deps.CoreDeps.SetConfig(runtimeCfg)
+	r.invalidateFactoriesLocked(runtimeCfg)
+	r.diskConfigSnapshot = diskCfg.Clone()
+}
+
+// SparseSaveContext builds a sparse YAML save context populated with the active
+// registry's known scraper names and default settings.
+func (r *APIRuntime) SparseSaveContext() (config.SparseSaveContext, error) {
+	var names []string
+	var defaults map[string]models.ScraperSettings
+	if r.deps != nil && r.deps.CoreDeps != nil && r.deps.CoreDeps.ScraperRegistry != nil {
+		reg := r.deps.CoreDeps.GetRegistry()
+		names = reg.Names()
+		defaults = reg.GetAllDefaults()
+	}
+	return config.BuildSparseSaveContextWithScrapers(names, defaults)
+}
+
 // DiskConfigSnapshot returns the cached pre-env disk config, or nil if no
-// snapshot has been published yet (callers should fall back to config.Load).
+// snapshot has been published yet.
 func (r *APIRuntime) DiskConfigSnapshot() *config.Config {
 	r.reloadMu.RLock()
 	cfg := r.diskConfigSnapshot

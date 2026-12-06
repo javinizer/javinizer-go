@@ -213,13 +213,24 @@ func (s *RuntimeGenreConfigStore) persist(mutate func(*config.Config)) error {
 	rs.ConfigUpdateMu.Lock()
 	defer rs.ConfigUpdateMu.Unlock()
 
-	cfg := s.current().Clone()
-	mutate(cfg)
+	base := s.rt.DiskConfigSnapshot()
+	if base == nil {
+		base = s.current()
+	}
+	persistedCfg := base.Clone()
+	mutate(persistedCfg)
 
-	if err := config.Save(cfg, s.configFile); err != nil {
+	sparseCtx, err := s.rt.SparseSaveContext()
+	if err != nil {
+		return fmt.Errorf("failed to prepare genre config save: %w", err)
+	}
+	if err := config.NewConfigStorage(nil, nil).SaveSparse(persistedCfg, s.configFile, sparseCtx); err != nil {
 		return fmt.Errorf("failed to save genre config: %w", err)
 	}
-	s.rt.SetConfig(cfg)
+
+	runtimeCfg := persistedCfg.Clone()
+	config.ApplyEnvironmentOverrides(runtimeCfg)
+	s.rt.PublishPersistedConfig(runtimeCfg, persistedCfg)
 	return nil
 }
 
