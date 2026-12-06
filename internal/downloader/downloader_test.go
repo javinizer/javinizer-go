@@ -640,7 +640,7 @@ func TestDownloader_DownloadAll_IncludesFailedResults(t *testing.T) {
 	}
 
 	assert.True(t, foundCover, "expected cover result to be present even when download fails")
-	assert.Equal(t, int32(1), requests.Load(), "only the selected cover should be requested")
+	assert.Equal(t, int32(3), requests.Load(), "only the selected cover should be requested (with transient 500 retries)")
 }
 
 func TestResolveDownloadReferer(t *testing.T) {
@@ -820,12 +820,9 @@ func TestDownloader_DownloadExtrafanart_EmptyScreenshots(t *testing.T) {
 }
 
 func TestDownloader_DownloadExtrafanart_PartialFailure(t *testing.T) {
-	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		if callCount == 2 {
-			// Fail the second request
-			w.WriteHeader(http.StatusInternalServerError)
+		if r.URL.Path == "/screenshot2.jpg" {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")

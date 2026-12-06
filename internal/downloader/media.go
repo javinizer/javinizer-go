@@ -54,7 +54,7 @@ func (d *Downloader) downloadCover(ctx context.Context, movie *models.Movie, des
 	tmplCtx := d.buildTemplateContext(movie, multipart)
 	destPath := d.pathResolver.ResolveFanartPath(movie, nil, true, tmplCtx, destDir)
 
-	return d.download(ctx, movie.Poster.CoverURL, destPath, MediaTypeCover, overwriteExisting, dedup, resolveDownloadLedger(options))
+	return d.downloadWithRetry(ctx, movie.Poster.CoverURL, destPath, MediaTypeCover, overwriteExisting, dedup, resolveDownloadLedger(options))
 }
 
 func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, options ...any) (finalResult *DownloadResult, finalErr error) {
@@ -103,7 +103,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		if !overwriteExisting {
 			releaseDownloadOwnerClaim(dedup, owner.logicalKey, owner.ownerKey)
 		}
-		return d.download(ctx, posterURL, destPath, MediaTypePoster, overwriteExisting, dedup, ledger, owner)
+		return d.downloadWithRetry(ctx, posterURL, destPath, MediaTypePoster, overwriteExisting, dedup, ledger, owner)
 	}
 
 	result := &DownloadResult{
@@ -205,7 +205,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 
 	// The crop source keeps its original bytes: manual crop bounds are bound
 	// to its fingerprint, and the cropped poster is re-encoded anyway.
-	fullResult, err := d.download(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
+	fullResult, err := d.downloadWithRetry(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
 	fullResult.LocalPath = ""
 	if err != nil || !fullResult.Downloaded {
 		fullResult.Downloaded = false
@@ -631,7 +631,7 @@ func (d *Downloader) downloadExtrafanart(ctx context.Context, movie *models.Movi
 		}
 
 		destPath := filepath.Join(extrafanartDir, screenshot.filename)
-		result, err := d.download(ctx, screenshot.url, destPath, MediaTypeExtrafanart, overwriteExisting, dedup, resolveDownloadLedger(options))
+		result, err := d.downloadWithRetry(ctx, screenshot.url, destPath, MediaTypeExtrafanart, overwriteExisting, dedup, resolveDownloadLedger(options))
 		if err != nil {
 			result.Error = err
 		}
@@ -650,30 +650,7 @@ func (d *Downloader) downloadTrailer(ctx context.Context, movie *models.Movie, d
 	tmplCtx := d.buildTemplateContext(movie, multipart)
 	destPath := d.pathResolver.ResolveTrailerPath(movie, true, tmplCtx, destDir)
 
-	op := &retryableOperation{
-		initialDelay: 100 * time.Millisecond,
-		maxDelay:     10 * time.Second,
-	}
-
-	var lastResult *DownloadResult
-	retryErr := op.ExecuteWithRetry(ctx, func() error {
-		res, err := d.download(ctx, movie.TrailerURL, destPath, MediaTypeTrailer, overwriteExisting, dedup, resolveDownloadLedger(options))
-		if err == nil {
-			lastResult = res
-		}
-		return err
-	}, 2, redactURL(movie.TrailerURL))
-
-	if retryErr != nil {
-		return &DownloadResult{
-			URL:       movie.TrailerURL,
-			LocalPath: destPath,
-			Type:      MediaTypeTrailer,
-			Error:     retryErr,
-		}, retryErr
-	}
-
-	return lastResult, nil
+	return d.downloadWithRetry(ctx, movie.TrailerURL, destPath, MediaTypeTrailer, overwriteExisting, dedup, resolveDownloadLedger(options))
 }
 
 func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Movie, destDir string, options ...any) ([]DownloadResult, error) {
@@ -741,7 +718,7 @@ func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Mo
 			filename = fmt.Sprintf("%s.jpg", template.SanitizeFilename(image.name))
 		}
 		destPath := filepath.Join(actressDir, filename)
-		result, err := d.download(ctx, image.actress.ThumbURL, destPath, MediaTypeActress, overwriteExisting, dedup, resolveDownloadLedger(options))
+		result, err := d.downloadWithRetry(ctx, image.actress.ThumbURL, destPath, MediaTypeActress, overwriteExisting, dedup, resolveDownloadLedger(options))
 		if err != nil {
 			result.Error = err
 		}

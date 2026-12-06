@@ -156,6 +156,32 @@ func resolveLogWriters(cfg *Config) ([]io.Writer, []io.Closer, error) {
 	return writers, closers, nil
 }
 
+type resilientMultiWriter struct {
+	writers []io.Writer
+}
+
+func (w *resilientMultiWriter) Write(p []byte) (int, error) {
+	wroteAny := false
+	var firstErr error
+	for _, writer := range w.writers {
+		n, err := writer.Write(p)
+		if err == nil && n != len(p) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		wroteAny = true
+	}
+	if wroteAny || firstErr == nil {
+		return len(p), nil
+	}
+	return 0, firstErr
+}
+
 // buildLogrusLogger constructs a logrus.Logger from config, setting level, format,
 // and output writers. This isolates logger construction from the Init orchestrator.
 func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error) {
@@ -187,7 +213,7 @@ func buildLogrusLogger(cfg *Config, writers []io.Writer) (*logrus.Logger, error)
 	if len(writers) == 1 {
 		logger.SetOutput(writers[0])
 	} else {
-		logger.SetOutput(io.MultiWriter(writers...))
+		logger.SetOutput(&resilientMultiWriter{writers: writers})
 	}
 
 	return logger, nil
