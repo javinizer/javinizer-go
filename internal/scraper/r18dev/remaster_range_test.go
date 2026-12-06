@@ -1,6 +1,7 @@
 package r18dev
 
 import (
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,6 +25,6 @@ func TestRemaster_WideNumericRange(t *testing.T) {
 		require.Equal(t, tc.marker, marker, tc.id)
 		assert.Equal(t, tc.series, series, tc.id)
 	}
-	assert.Equal(t, "abc1h", foldDisplay("ABC-1-HD"))
-	assert.Equal(t, "abc123456h", foldDisplay("ABC-123456-HD"))
+	assert.Equal(t, "abc1h", remasterid.FoldCompactDisplay("ABC-1-HD"))
+	assert.Equal(t, "abc123456h", remasterid.FoldCompactDisplay("ABC-123456-HD"))
 }

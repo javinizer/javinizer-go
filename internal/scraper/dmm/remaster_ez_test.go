@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,8 +38,8 @@ func TestRentalRemasterClassification(t *testing.T) {
 	marker, _, _, isCID = classifyRemasterQuery("n_600abc00123air")
 	assert.Equal(t, "ai", marker)
 	assert.True(t, isCID)
-	assert.Equal(t, "h_003abc00123hd", stripRentalSuffixMarkerAware("h_003abc00123hdr"))
-	assert.Equal(t, "n_600abc00123ai", stripRentalSuffixMarkerAware("n_600abc00123air"))
+	assert.Equal(t, "h_003abc00123hd", remasterid.StripRentalSuffix("h_003abc00123hdr"))
+	assert.Equal(t, "n_600abc00123ai", remasterid.StripRentalSuffix("n_600abc00123air"))
 }
 
 func TestDisplayIdentityTupleCatalogSuffix(t *testing.T) {

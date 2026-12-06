@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,16 +13,16 @@ import (
 )
 
 func TestRemaster_RentalSuffixNormalized(t *testing.T) {
-	assert.Equal(t, "dv00899ai", stripRentalSuffixMarkerAware("dv00899air"))
-	assert.Equal(t, "1rct00156h", stripRentalSuffixMarkerAware("1rct00156hr"))
-	assert.Equal(t, "118abp00420", stripRentalSuffixMarkerAware("118abp00420r"))
-	assert.Equal(t, "ipx00535", stripRentalSuffixMarkerAware("ipx00535r"))
-	assert.Equal(t, "ipx00535", stripRentalSuffixMarkerAware("ipx00535"))
-	assert.Equal(t, "dv00899ar", stripRentalSuffixMarkerAware("dv00899ar"), "unrecognized tail is preserved")
-	assert.Equal(t, "dv-818ai", stripRentalSuffixMarkerAware("DV-818AI"), "display ids without rental suffix are untouched")
-	assert.Equal(t, "h_003abc00123hd", stripRentalSuffixMarkerAware("h_003abc00123hdr"))
-	assert.Equal(t, "n_600abc00123ai", stripRentalSuffixMarkerAware("n_600abc00123air"))
-	assert.Equal(t, "h_003abc00123", stripRentalSuffixMarkerAware("h_003abc00123r"))
+	assert.Equal(t, "dv00899ai", remasterid.StripRentalSuffix("dv00899air"))
+	assert.Equal(t, "1rct00156h", remasterid.StripRentalSuffix("1rct00156hr"))
+	assert.Equal(t, "118abp00420", remasterid.StripRentalSuffix("118abp00420r"))
+	assert.Equal(t, "ipx00535", remasterid.StripRentalSuffix("ipx00535r"))
+	assert.Equal(t, "ipx00535", remasterid.StripRentalSuffix("ipx00535"))
+	assert.Equal(t, "dv00899ar", remasterid.StripRentalSuffix("dv00899ar"), "unrecognized tail is preserved")
+	assert.Equal(t, "dv-818ai", remasterid.StripRentalSuffix("DV-818AI"), "display ids without rental suffix are untouched")
+	assert.Equal(t, "h_003abc00123hd", remasterid.StripRentalSuffix("h_003abc00123hdr"))
+	assert.Equal(t, "n_600abc00123ai", remasterid.StripRentalSuffix("n_600abc00123air"))
+	assert.Equal(t, "h_003abc00123", remasterid.StripRentalSuffix("h_003abc00123r"))
 
 	m, series := classifyRemaster("h_003abc00123hdr")
 	assert.Equal(t, "h", m)
@@ -82,12 +83,12 @@ func TestRemaster_ClassifyAndFold(t *testing.T) {
 	m, _ = classifyRemaster("1ipx00535zh")
 	assert.Equal(t, "h", m)
 
-	assert.Equal(t, "rct156h", foldDisplay("RCT-156-HD"))
-	assert.Equal(t, "dv818ai", foldDisplay("DV-818AI"))
-	assert.Equal(t, "ipx535zh", foldDisplay("IPX-535Z-HD"))
-	assert.Equal(t, "ipx535zh", foldDisplay("IPX-535ZH"))
-	assert.NotEqual(t, foldDisplay("IPX-535-HD"), foldDisplay("IPX-535Z-HD"))
-	assert.Equal(t, "IPX-535ZH", canonicalRemasterDisplayID("IPX-535Z-HD"))
+	assert.Equal(t, "rct156h", remasterid.FoldCompactDisplay("RCT-156-HD"))
+	assert.Equal(t, "dv818ai", remasterid.FoldCompactDisplay("DV-818AI"))
+	assert.Equal(t, "ipx535zh", remasterid.FoldCompactDisplay("IPX-535Z-HD"))
+	assert.Equal(t, "ipx535zh", remasterid.FoldCompactDisplay("IPX-535ZH"))
+	assert.NotEqual(t, remasterid.FoldCompactDisplay("IPX-535-HD"), remasterid.FoldCompactDisplay("IPX-535Z-HD"))
+	assert.Equal(t, "IPX-535ZH", remasterid.CanonicalDisplayID("IPX-535Z-HD"))
 	assert.True(t, cidCarriesMarker("1ipx00535zh", "h"))
 	assert.True(t, cidMatchesMarker("1ipx00535zh", "h", "ipx"))
 	assert.False(t, cidMatchesMarker("1ipx00535h", "h", "ipxzz"))

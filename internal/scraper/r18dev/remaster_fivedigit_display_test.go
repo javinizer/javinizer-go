@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,9 +34,9 @@ func TestSearchCompactFiveDigitDisplayResolvesPrefixedCID(t *testing.T) {
 // t28 tail stay raw; non-padded five-digit display spellings do not.
 func TestIsRawRemasterContentIDQueryFiveDigitPaddingBoundary(t *testing.T) {
 	for _, id := range []string{"abc01234h", "lulu00441ai", "t28123h", "t2800123hd"} {
-		assert.True(t, isRawRemasterContentIDQuery(id), id)
+		assert.True(t, remasterid.IsRawCIDShape(id), id)
 	}
 	for _, id := range []string{"abc12345h", "abc12345", "ABC12345H"} {
-		assert.False(t, isRawRemasterContentIDQuery(id), id)
+		assert.False(t, remasterid.IsRawCIDShape(id), id)
 	}
 }

@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,17 +15,17 @@ import (
 )
 
 func TestIsRawRemasterContentIDQuery(t *testing.T) {
-	assert.True(t, isRawRemasterContentIDQuery("1rct00156h"))
-	assert.True(t, isRawRemasterContentIDQuery("lulu00441ai"))
-	assert.False(t, isRawRemasterContentIDQuery("RCT-156H"))
-	assert.False(t, isRawRemasterContentIDQuery("RCT 156 HD"))
-	assert.False(t, isRawRemasterContentIDQuery("oreco183h"))
+	assert.True(t, remasterid.IsRawCIDShape("1rct00156h"))
+	assert.True(t, remasterid.IsRawCIDShape("lulu00441ai"))
+	assert.False(t, remasterid.IsRawCIDShape("RCT-156H"))
+	assert.False(t, remasterid.IsRawCIDShape("RCT 156 HD"))
+	assert.False(t, remasterid.IsRawCIDShape("oreco183h"))
 }
 
 func TestCanonicalRemasterDisplayIDR18(t *testing.T) {
-	assert.Equal(t, "DV-818AI", canonicalRemasterDisplayID("DV-818AI"))
-	assert.Equal(t, "RCT-156H", canonicalRemasterDisplayID("RCT-156-HD"))
-	assert.Equal(t, "PLAIN", canonicalRemasterDisplayID("plain"))
+	assert.Equal(t, "DV-818AI", remasterid.CanonicalDisplayID("DV-818AI"))
+	assert.Equal(t, "RCT-156H", remasterid.CanonicalDisplayID("RCT-156-HD"))
+	assert.Equal(t, "PLAIN", remasterid.CanonicalDisplayID("plain"))
 }
 
 func TestRemasterHelpers(t *testing.T) {

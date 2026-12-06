@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 )
 
 func maxPriority(candidates []urlCandidate) int {
@@ -516,12 +517,12 @@ func fillMarkerIDFromURL(res *models.ScraperResult, url string) {
 	if res == nil || res.ID != "" {
 		return
 	}
-	cid := stripRentalSuffixMarkerAware(extractContentIDFromURL(url))
+	cid := remasterid.StripRentalSuffix(extractContentIDFromURL(url))
 	if cid == "" {
 		return
 	}
 	if marker, _, _, _ := classifyRemasterQuery(cid); marker == "h" {
-		if _, ambiguous := unprovenT28CIDNumber(cid); ambiguous {
+		if _, ambiguous := remasterid.UnprovenT28CIDNumber(cid); ambiguous {
 			return
 		}
 		res.ID = canonicalRemasterDisplayID(cid)

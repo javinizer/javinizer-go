@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,30 +21,30 @@ import (
 // label, and separator-bearing and catalog-prefixed forms keep their series.
 func TestR18ParseRemasterTailFourDigitTSeries(t *testing.T) {
 	for _, q := range []string{"T281234H", "t281234h", "T281234HD"} {
-		series, number, ez, marker, ok := r18ParseRemasterTail(q)
+		tail, ok := remasterid.ParseTail(q)
 		require.True(t, ok, q)
-		assert.Equal(t, "t", series, q)
-		assert.Equal(t, "281234", number, q)
-		assert.Equal(t, "", ez, q)
-		assert.Equal(t, "h", foldMarkerSpelling(marker), q)
+		assert.Equal(t, "t", tail.Series, q)
+		assert.Equal(t, "281234", tail.Number, q)
+		assert.Equal(t, "", tail.Suffix, q)
+		assert.Equal(t, "h", tail.FoldedMarker(), q)
 	}
-	assert.Equal(t, "T-281234H", canonicalRemasterDisplayID("T281234H"))
+	assert.Equal(t, "T-281234H", remasterid.CanonicalDisplayID("T281234H"))
 	assert.Equal(t, []string{"t-281234-hd"}, remasterDisplaySpellings("T281234H"))
-	assert.False(t, isRawRemasterContentIDQuery("t281234h"), "the four-digit tail is a display spelling, not a raw cid shape")
+	assert.False(t, remasterid.IsRawCIDShape("t281234h"), "the four-digit tail is a display spelling, not a raw cid shape")
 
 	// The pinned boundary rules stay put.
-	series, number, _, _, ok := r18ParseRemasterTail("t28123h")
+	tail, ok := remasterid.ParseTail("t28123h")
 	require.True(t, ok)
-	assert.Equal(t, "t", series)
-	assert.Equal(t, "28123", number)
-	series, number, _, _, ok = r18ParseRemasterTail("t2800123h")
+	assert.Equal(t, "t", tail.Series)
+	assert.Equal(t, "28123", tail.Number)
+	tail, ok = remasterid.ParseTail("t2800123h")
 	require.True(t, ok)
-	assert.Equal(t, "t28", series, "the zero-padded five-digit tail stays the T28 label's padded cid")
-	assert.Equal(t, "00123", number)
-	series, _, _, _, _ = r18ParseRemasterTail("T28-1234-HD")
-	assert.Equal(t, "t28", series, "the separator pins the T28 boundary")
-	series, _, _, _, _ = r18ParseRemasterTail("9t281234h")
-	assert.Equal(t, "t28", series, "the catalog-prefixed cid stays T28")
+	assert.Equal(t, "t28", tail.Series, "the zero-padded five-digit tail stays the T28 label's padded cid")
+	assert.Equal(t, "00123", tail.Number)
+	tail, _ = remasterid.ParseTail("T28-1234-HD")
+	assert.Equal(t, "t28", tail.Series, "the separator pins the T28 boundary")
+	tail, _ = remasterid.ParseTail("9t281234h")
+	assert.Equal(t, "t28", tail.Series, "the catalog-prefixed cid stays T28")
 }
 
 // The cid-side arms of the same rule: the T-series cid t281234h satisfies a
@@ -64,9 +65,9 @@ func TestT28FourDigitCIDMarkerMatches(t *testing.T) {
 	assert.True(t, cidMatchesMarker("t2800123h", "h", "t28"))
 	assert.True(t, cidMatchesMarker("9t28123h", "h", "t28"))
 
-	assert.True(t, displayIDsMatchByIdentity("T-281234-HD", "T281234H"), "the T-series HD spelling matches the compact query")
-	assert.False(t, displayIDsMatchByIdentity("T28-1234-HD", "T281234H"), "a T28-1234H display must not satisfy the T281234H query")
-	assert.False(t, displayIDsMatchByIdentity("T-281234-HD", "T28-1234-HD"), "the two releases never cross-match")
+	assert.True(t, remasterid.DisplayIDsMatch("T-281234-HD", "T281234H"), "the T-series HD spelling matches the compact query")
+	assert.False(t, remasterid.DisplayIDsMatch("T28-1234-HD", "T281234H"), "a T28-1234H display must not satisfy the T281234H query")
+	assert.False(t, remasterid.DisplayIDsMatch("T-281234-HD", "T28-1234-HD"), "the two releases never cross-match")
 }
 
 // A manual T281234H query resolves to the T-series release through the

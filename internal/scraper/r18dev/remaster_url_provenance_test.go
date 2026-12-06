@@ -3,6 +3,7 @@ package r18dev
 import (
 	"context"
 	"fmt"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -64,7 +65,7 @@ func TestScrapeURLCompactRemasterCIDProvenance(t *testing.T) {
 
 func TestExplicitRemasterIdentityGuardKeepsSearchHeuristic(t *testing.T) {
 	const id = "dv100000ai"
-	require.False(t, isRawRemasterContentIDQuery(id), "standalone search text keeps its display interpretation")
+	require.False(t, remasterid.IsRawCIDShape(id), "standalone search text keeps its display interpretation")
 	raw := &models.ScraperResult{ContentID: id, ID: "DV-818-AI"}
 	result, err := guardRemasterResultWithIdentity(id, raw, true)
 	require.NoError(t, err)

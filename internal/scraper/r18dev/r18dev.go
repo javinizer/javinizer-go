@@ -19,6 +19,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -195,16 +196,15 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	// Search's width heuristic cannot discard that evidence; in particular,
 	// rct100000hd must not accept rct100000h or a neighboring catalog row.
 	// Separator-pinned display URLs retain their existing display semantics.
-	id = stripRentalSuffixMarkerAware(id)
+	id = remasterid.StripRentalSuffix(id)
 	marker, _ := classifyRemaster(id)
-	rawContentIDURL := marker != "" &&
-		(r18CIDAnchoredRegex.MatchString(id) || r18PrefixedCIDRegex.MatchString(id))
-	if rawContentIDURL && !rawRemasterCIDEqual(data.ContentID, id) {
+	rawContentIDURL := marker != "" && remasterid.IsCompactOrChannelCID(id)
+	if rawContentIDURL && !remasterid.RawCIDEqual(data.ContentID, id) {
 		return nil, models.NewScraperNotFoundError("R18.dev", "response content ID does not match the requested URL")
 	}
 	res, err := s.parseResponse(ctx, &data, urlStr)
 	if err == nil {
-		res, err = guardRemasterResultWithIdentity(id, res, rawContentIDURL || isRawRemasterContentIDQuery(id))
+		res, err = guardRemasterResultWithIdentity(id, res, rawContentIDURL || remasterid.IsRawCIDShape(id))
 	}
 	return res, err
 }
@@ -398,7 +398,7 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 						continue
 					}
 					returnedDVDID := normalizeDVDID(lookupData.DVDID)
-					if foldedMarker != "" && lookupData.DVDID != "" && displayIDsMatchByIdentity(lookupData.DVDID, id) {
+					if foldedMarker != "" && lookupData.DVDID != "" && remasterid.DisplayIDsMatch(lookupData.DVDID, id) {
 						// Marker-carrying display identity match (H/HD-folded) — trust it.
 						contentID := lookupData.ContentID
 						logging.Debugf("R18: ✓ Resolved marker query %s (display %s) to content-id: %s", id, lookupData.DVDID, contentID)
@@ -408,7 +408,7 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 						// Exact normalized dvd_id match — trust it immediately, unless
 						// normalization collapsed a pinned T/T28 boundary: a marker query
 						// only trusts a row whose display identity agrees.
-						if foldedMarker != "" && lookupData.DVDID != "" && !displayIDsMatchByIdentity(lookupData.DVDID, id) {
+						if foldedMarker != "" && lookupData.DVDID != "" && !remasterid.DisplayIDsMatch(lookupData.DVDID, id) {
 							// claims a conflicting display identity; do not trust it
 							continue
 						}
@@ -482,7 +482,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	// DMM rental content ids (e.g. dv00899air, 1rct00156hr) never exist on
 	// r18.dev: normalize to the base identity before the dump lookup,
 	// classification, candidate generation and raw-identity comparisons.
-	id = stripRentalSuffixPreserveCase(id)
+	id = remasterid.StripRentalSuffixPreserveCase(id)
 
 	// Dump fast path: on a dvd_id hit the dump returns a complete
 	// ScraperResult with no r18.dev API call at all; on a norm miss it may
@@ -492,7 +492,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	result, dumpCandidates := s.searchFromDump(ctx, id)
 	if result != nil {
 		// Supply proven raw ownership without bypassing marker sanitization.
-		rawIdentity := result.ContentID == id || isRawRemasterContentIDQuery(id)
+		rawIdentity := result.ContentID == id || remasterid.IsRawCIDShape(id)
 		if guarded, err := guardRemasterResultWithIdentity(id, result, rawIdentity); err == nil {
 			return guarded, nil
 		}
@@ -585,7 +585,7 @@ func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string
 		return nil, fmt.Errorf("failed to parse R18.dev response (preview: %s): %w", bodyPreview, err)
 	}
 
-	if marker, series := classifyRemaster(queryID); marker != "" && !isRawRemasterContentIDQuery(queryID) && !markerVariationAccept(resp.Body(), queryID, marker, series) {
+	if marker, series := classifyRemaster(queryID); marker != "" && !remasterid.IsRawCIDShape(queryID) && !markerVariationAccept(resp.Body(), queryID, marker, series) {
 		return nil, models.NewScraperNotFoundError("R18.dev", "response conflicts with the requested remaster identity")
 	}
 
@@ -646,22 +646,16 @@ func resolveIDs(data *r18Response) string {
 	if data.ContentID == "" {
 		return ""
 	}
-	series, number, ez, marker, ok := r18ParseRemasterTail(data.ContentID)
+	tail, ok := remasterid.ParseTail(data.ContentID)
 	if !ok {
 		return contentIDToID(data.ContentID)
 	}
-	if _, unresolved := unprovenT28CIDNumber(data.ContentID); marker == "ai" || unresolved {
+	if _, unresolved := remasterid.UnprovenT28CIDNumber(data.ContentID); tail.Marker == "ai" || unresolved {
 		return ""
 	}
-	return remasterCIDDisplayID(series, number, ez)
+	return remasterCIDDisplayID(tail.Series, tail.Number, tail.Suffix)
 }
 
-// remasterCIDDisplayID renders the parsed identity of an H/HD remaster
-// content id as its canonical display ID, normalizing number padding the way
-// contentIDToID does (1rct00156h -> RCT-156H, 7zzqq00042h -> ZZQQ-042H). The
-// parse is T/T28-aware, so a catalog-prefixed t28 cid keeps its real series
-// (9t2800123h -> T28-123H) where contentIDToID's plain regex split would
-// misread it as series t and fabricate a conflicting display identity.
 func remasterCIDDisplayID(series, number, ez string) string {
 	if num, err := strconv.Atoi(number); err == nil {
 		number = fmt.Sprintf("%03d", num)
@@ -669,11 +663,9 @@ func remasterCIDDisplayID(series, number, ez string) string {
 	return strings.ToUpper(series) + "-" + number + strings.ToUpper(ez) + "H"
 }
 
-// cidCarriesRemasterMarker reports whether the content id itself ends in a
-// remaster marker (h/hd/ai, with optional e/z).
 func cidCarriesRemasterMarker(cid string) bool {
-	_, _, _, marker, ok := r18ParseRemasterTail(cid)
-	return ok && marker != ""
+	tail, ok := remasterid.ParseTail(cid)
+	return ok && tail.Marker != ""
 }
 
 // resolveLocalizedStrings populates title, description, director, maker, label, and series
