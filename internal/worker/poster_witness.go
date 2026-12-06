@@ -151,6 +151,9 @@ func scanJSONWitnessDir(fs afero.Fs, dir, prefix, label string, match func(name 
 		}
 		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
 		if rerr != nil {
+			if os.IsNotExist(rerr) {
+				continue
+			}
 			return "", fmt.Errorf("%s %s: %w", label, name, rerr)
 		}
 		if res, ok := match(name, data); ok {

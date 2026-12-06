@@ -42,13 +42,7 @@ func NewKeyedLockRegistry() *KeyedLockRegistry {
 }
 
 func foldKeyedLock(s string) string {
-	// Acquisition deliberately remains folded even on case-sensitive volumes:
-	// extra contention is harmless. normalizeDestPath still applies platform
-	// separator semantics, so POSIX backslashes remain distinct filename chars.
-	// Whitespace is equally a filename character here: spellings that differ
-	// only in surrounding whitespace fold to DISTINCT keys, never one shared
-	// lock.
-	return strings.ToUpper(strings.ToLower(normalizeDestPath(s)))
+	return norm.NFC.String(strings.ToUpper(strings.ToLower(normalizeDestPath(s))))
 }
 
 // PathBackslashesAreSeparators is the path-separator seam used by destination

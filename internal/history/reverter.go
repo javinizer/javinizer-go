@@ -401,6 +401,7 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 	// GeneratedFiles cleanup — gating here orphaned every journaled copied
 	// subtitle/NFO/download behind an anchor_missing skip. Those rows run
 	// cleanup independently of the primary anchor below.
+	primaryMissingRestored := false
 	if !primaryUndoComplete && !primaryResident && (op.OperationType == models.OperationTypeMove || isUpdate) {
 		if primaryReplacement {
 			if _, statErr := r.fs.Stat(op.NewPath); os.IsNotExist(statErr) {
@@ -413,15 +414,13 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 				for path := range primaryRestored {
 					restored[path] = true
 				}
-				if err := r.batchFileOpRepo.UpdateRevertStatus(ctx, op.ID, models.RevertStatusReverted); err != nil {
-					return nil, fmt.Errorf("prior destination restored but failed to persist revert status for op %d: %w", op.ID, err)
-				}
-				op.RevertStatus = models.RevertStatusReverted
-				return &RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeReverted, Error: "installed primary was missing; prior destination restored, source could not be reconstructed"}, nil
+				primaryMissingRestored = true
 			}
 		}
-		if result, err := r.checkAnchor(ctx, op); result != nil || err != nil {
-			return result, err
+		if !primaryMissingRestored {
+			if result, err := r.checkAnchor(ctx, op); result != nil || err != nil {
+				return result, err
+			}
 		}
 	}
 
@@ -436,12 +435,12 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 			op.NFOPath = remapResidentDirectoryPath(ledger.DirectoryMove, op.NFOPath)
 			remapResidentDirectoryLedger(&ledger)
 		}
-		if !primaryUndoComplete && !primaryResident {
+		if !primaryUndoComplete && !primaryResident && !primaryMissingRestored {
 			if result, err := r.fsReverter.revertPrimaryFile(ctx, op); result != nil || err != nil {
 				return result, err
 			}
 		}
-		if primaryReplacement {
+		if primaryReplacement && !primaryMissingRestored {
 			primaryRestored, restoreErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
 				return filepath.Clean(destination) == filepath.Clean(op.NewPath)
 			})
@@ -454,14 +453,18 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		}
 		destRoot := filepath.Dir(filepath.Dir(op.NewPath))
 		if primaryResident {
-			// This is only a stop boundary for parents of journaled artifacts.
-			// The resident primary and its containing directory are never owned.
 			destRoot = filepath.Dir(op.OriginalPath)
 			if ledger.DirectoryMove != nil {
 				destRoot = ledger.DirectoryMove.Original
 			}
 		}
-		r.fsReverter.cleanupGeneratedFiles(op, destRoot)
+		cleanupOp := op
+		if primaryMissingRestored && op.InPlaceRenamed {
+			copied := *op
+			copied.InPlaceRenamed = false
+			cleanupOp = &copied
+		}
+		r.fsReverter.cleanupGeneratedFiles(cleanupOp, destRoot)
 		if !primaryResident && !op.InPlaceRenamed {
 			r.fsReverter.cleanupEmptyDir(filepath.Dir(op.NewPath), destRoot)
 		}
@@ -506,7 +509,12 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		NewPath:      op.NewPath,
 		Outcome:      models.RevertOutcomeReverted,
 	}
-	if nfoWarning != "" {
+	if primaryMissingRestored {
+		result.Error = "installed primary was missing; prior destination restored, source could not be reconstructed"
+		if nfoWarning != "" {
+			result.Error = result.Error + "; " + nfoWarning
+		}
+	} else if nfoWarning != "" {
 		result.Error = nfoWarning
 	}
 	switch {
@@ -640,11 +648,27 @@ func computeRevertPrimaryPaths(op *models.BatchFileOperation) revertPrimaryPaths
 // revertPrimaryFileFS is the standalone filesystem implementation of revertPrimaryFile.
 // cleanupDirFn routes empty-directory cleanup through the caller's seam (typically
 // aferoFSReverter.cleanupEmptyDir) instead of calling cleanupEmptyDirFS directly.
+func isCaseOnlySelfAlias(fs afero.Fs, src, dst string, dstInfo os.FileInfo) bool {
+	if dstInfo == nil {
+		return false
+	}
+	cleanSrc := filepath.Clean(src)
+	cleanDst := filepath.Clean(dst)
+	if cleanSrc == cleanDst || !strings.EqualFold(cleanSrc, cleanDst) {
+		return false
+	}
+	srcInfo, err := lstatRestoreSource(fs, src)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(srcInfo, dstInfo)
+}
+
 func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, cleanupDirFn func(dirPath, stopAt string)) (*RevertFileResult, error) {
 	paths := computeRevertPrimaryPaths(op)
 
 	if op.InPlaceRenamed && op.OriginalDirPath != "" {
-		if _, err := fs.Stat(paths.OriginalDirPath); err == nil {
+		if dstInfo, err := lstatRestoreSource(fs, paths.OriginalDirPath); err == nil && !isCaseOnlySelfAlias(fs, paths.CurrentDir, paths.OriginalDirPath, dstInfo) {
 			return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("directory %s already exists (destination conflict)", paths.OriginalDirPath)), nil
 		}
 
@@ -657,10 +681,21 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 		}
 
 		if paths.SourcePath != op.OriginalPath {
+			rollbackDir := func() {
+				if rbErr := fs.Rename(paths.OriginalDirPath, paths.CurrentDir); rbErr != nil {
+					logging.Warnf("failed to roll back directory rename %s -> %s: %v", paths.OriginalDirPath, paths.CurrentDir, rbErr)
+				}
+			}
+			if dstInfo, err := lstatRestoreSource(fs, op.OriginalPath); err == nil && !isCaseOnlySelfAlias(fs, paths.SourcePath, op.OriginalPath, dstInfo) {
+				rollbackDir()
+				return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("file %s already exists (destination conflict)", op.OriginalPath)), nil
+			}
 			if err := fs.MkdirAll(paths.TargetDir, config.DirPerm); err != nil {
+				rollbackDir()
 				return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonUnexpectedPathState, fmt.Sprintf("failed to create directory for file rename: %v", err)), nil
 			}
 			if err := fs.Rename(paths.SourcePath, op.OriginalPath); err != nil {
+				rollbackDir()
 				reason := models.RevertReasonUnexpectedPathState
 				if os.IsPermission(err) {
 					reason = models.RevertReasonAccessDenied
@@ -669,7 +704,7 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 			}
 		}
 	} else {
-		if _, err := fs.Stat(op.OriginalPath); err == nil {
+		if dstInfo, err := lstatRestoreSource(fs, op.OriginalPath); err == nil && !isCaseOnlySelfAlias(fs, paths.SourcePath, op.OriginalPath, dstInfo) {
 			return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("file %s already exists (destination conflict)", op.OriginalPath)), nil
 		}
 

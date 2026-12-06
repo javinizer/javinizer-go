@@ -75,8 +75,6 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-ctx.Done():
 			h.closeDone()
 
-			// Context cancelled, clean up all clients
-			// Snapshot clients first to minimize lock duration
 			h.mu.Lock()
 			clients := make([]*Client, 0, len(h.clients))
 			for client := range h.clients {
@@ -85,7 +83,16 @@ func (h *Hub) Run(ctx context.Context) {
 			h.clients = make(map[*Client]bool)
 			h.mu.Unlock()
 
-			// Clean up clients without holding lock
+		drainRegister:
+			for {
+				select {
+				case client := <-h.register:
+					clients = append(clients, client)
+				default:
+					break drainRegister
+				}
+			}
+
 			for _, client := range clients {
 				client.closeSendChan()
 			}
@@ -95,8 +102,9 @@ func (h *Hub) Run(ctx context.Context) {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
+			total := len(h.clients)
 			h.mu.Unlock()
-			logging.Infof("WebSocket client connected. Total clients: %d", len(h.clients))
+			logging.Infof("WebSocket client connected. Total clients: %d", total)
 
 		case client := <-h.unregister:
 			h.mu.Lock()
@@ -104,8 +112,9 @@ func (h *Hub) Run(ctx context.Context) {
 				delete(h.clients, client)
 				client.closeSendChan()
 			}
+			total := len(h.clients)
 			h.mu.Unlock()
-			logging.Infof("WebSocket client disconnected. Total clients: %d", len(h.clients))
+			logging.Infof("WebSocket client disconnected. Total clients: %d", total)
 
 		case message := <-h.broadcast:
 			// Phase 1: Collect clients under read lock (prevents deadlock during channel sends)
@@ -146,22 +155,41 @@ func (h *Hub) closeDone() {
 	})
 }
 
-// Register registers a new client
-func (h *Hub) Register(client *Client) {
+// Register registers a new client and reports whether the hub accepted it.
+func (h *Hub) Register(client *Client) bool {
+	if h == nil || client == nil {
+		return false
+	}
+	select {
+	case <-h.done:
+		client.closeSendChan()
+		return false
+	default:
+	}
+	select {
+	case <-h.done:
+		client.closeSendChan()
+		return false
+	case h.register <- client:
+	}
+	select {
+	case <-h.done:
+		client.closeSendChan()
+		return false
+	default:
+	}
+	return true
+}
+
+// Unregister unregisters a client from the hub.
+func (h *Hub) Unregister(client *Client) {
 	if h == nil || client == nil {
 		return
 	}
 	select {
 	case <-h.done:
 		return
-	case h.register <- client:
-	}
-}
-
-// Unregister unregisters a client
-func (h *Hub) Unregister(client *Client) {
-	if h == nil || client == nil {
-		return
+	default:
 	}
 	select {
 	case <-h.done:

@@ -146,15 +146,13 @@ func TestArtifactSweepSecretLoader_ConcurrentCreateWonKey(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "race", artifactStageSecretName)
 
-	oldPath, oldCreate := artifactSweepSecretPath, artifactSweepCreateKey
-	t.Cleanup(func() { artifactSweepSecretPath, artifactSweepCreateKey = oldPath, oldCreate })
+	oldPath, oldPublish := artifactSweepSecretPath, artifactSweepPublishKey
+	t.Cleanup(func() { artifactSweepSecretPath, artifactSweepPublishKey = oldPath, oldPublish })
 	artifactSweepSecretPath = func() (string, error) { return target, nil }
-	artifactSweepCreateKey = func(path string) (artifactSweepKeyFile, error) {
-		// A concurrent Javinizer process wins the create and writes its key
-		// first; our create reports ErrExist and we re-read the winner's key.
-		winner := []byte("0123456789abcdef0123456789abcdef") // 32 bytes per artifactStageSecretBytes
-		_ = os.WriteFile(path, winner, 0o600)
-		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrExist}
+	artifactSweepPublishKey = func(src, dst string) error {
+		winner := []byte("0123456789abcdef0123456789abcdef")
+		_ = os.WriteFile(dst, winner, 0o600)
+		return oldPublish(src, dst)
 	}
 	got, err := defaultArtifactSweepSecretKey()
 	require.NoError(t, err)
