@@ -58,7 +58,6 @@ func TestPreview_ForceRenameGate_FollowsProjectedFlag(t *testing.T) {
 				},
 				nfo.NFONameConfig{},
 				template.NewEngine(),
-				&mockNFOFieldMergerForPreview{},
 				nil,
 			).(*previewOrchImpl)
 

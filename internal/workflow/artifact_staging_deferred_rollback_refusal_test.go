@@ -51,9 +51,9 @@ func buildDeferredArmEnv(t *testing.T, slug string, wrapFs func(afero.Fs) afero.
 		org = wrapOrg(base, org)
 	}
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
-	orch := newApplyOrchestrator(base, org, nil, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	orch := newApplyOrchestrator(base, org, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
 	return &deferredArmEnv{fs: base, db: db, orch: orch, movie: movie, match: match, dest: filepath.Join(root, "library"), source: source}
 }
 

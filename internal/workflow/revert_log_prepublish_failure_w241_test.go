@@ -28,7 +28,7 @@ func newW241PrePublishRig(t *testing.T) (repo *database.BatchFileOperationReposi
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	repo = database.NewBatchFileOperationRepository(db)
 	fs = afero.NewMemMapFs()
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", fs, nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", fs, nil, nil)
 
 	require.NoError(t, fs.MkdirAll("/in", 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/in/A.mkv", []byte("a-bytes"), 0o644))
@@ -46,7 +46,7 @@ func newW241PrePublishRig(t *testing.T) (repo *database.BatchFileOperationReposi
 		{SourcePath: "/in/B.mkv", TargetPath: w241Target, WillMove: true},
 	})
 	orchFor = func() *applyOrchImpl {
-		return &applyOrchImpl{fs: fs, organizer: org, revertLog: rl, nfo: &applyStubNFO{}}
+		return &applyOrchImpl{fs: fs, organizer: org, revertLog: rl, nfoGen: &stubNFOGen{}}
 	}
 	cmdFor = func(movieID, src, name string) ApplyCmd {
 		return ApplyCmd{
@@ -105,7 +105,7 @@ func TestApply_PrePublicationOwner_RevertCannotDragWinnerBytes(t *testing.T) {
 	assert.Equal(t, models.RevertStatusNoOp, rowF.RevertStatus)
 	assert.Empty(t, rowF.NewPath, "pre-publication failure journals NO NewPath")
 	assert.False(t, rowF.InPlaceRenamed)
-	assert.Empty(t, rowF.NFOPath, "no NFO finger on the failed row names a shared path either")
+	assert.Equal(t, filepath.FromSlash("/in/ABC-100.nfo"), rowF.NFOPath, "NFOPath retains only the source snapshot address, never a shared destination")
 	ledgerF, err := models.ParseGeneratedFiles(rowF.GeneratedFiles)
 	require.NoError(t, err)
 	assert.Empty(t, ledgerF.Delete, "no subtitle/download/extras finger names the shared destination")

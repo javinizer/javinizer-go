@@ -28,16 +28,6 @@ func (s *callbackPreviewStrategy) Execute(*organizer.OrganizePlan) (*organizer.O
 	return nil, errors.New("preview must not execute an operation")
 }
 
-type countingPreviewNFO struct {
-	mockNFOFieldMergerForPreview
-	filenameCalls int
-}
-
-func (n *countingPreviewNFO) ResolveNFOFilename(movie *models.Movie, cfg nfo.NFONameConfig) string {
-	n.filenameCalls++
-	return n.mockNFOFieldMergerForPreview.ResolveNFOFilename(movie, cfg)
-}
-
 func TestPreviewCancellationStopsPlanningAndMediaPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -58,7 +48,6 @@ func TestPreviewCancellationStopsPlanningAndMediaPaths(t *testing.T) {
 				cancel() // Synchronous boundary: no sleeps or scheduling assumptions.
 				return &organizer.OrganizePlan{SourcePath: match.Path, TargetPath: "/output/TEST-001.mp4", TargetDir: "/output", TargetFile: "TEST-001.mp4"}, nil
 			}}
-			merger := &countingPreviewNFO{mockNFOFieldMergerForPreview: mockNFOFieldMergerForPreview{nfoFilename: "movie.nfo"}}
 			fs := afero.NewMemMapFs()
 			require.NoError(t, afero.WriteFile(fs, "/synthetic/first.mp4", []byte("synthetic fixture"), 0o600))
 			orch := newPreviewOrchestrator(fs, nil, PreviewConfig{
@@ -69,14 +58,14 @@ func TestPreviewCancellationStopsPlanningAndMediaPaths(t *testing.T) {
 					}
 					return strategy
 				},
-			}, nfo.NFONameConfig{}, nil, merger, nil)
+			}, nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}, nil, nil)
 			files := []models.FileMatchInfo{{Path: "/synthetic/first.mp4"}, {Path: "/synthetic/second.mp4"}}
 			got, err := orch.Execute(ctx, PreviewCmd{Movie: &models.Movie{ID: "TEST-001"}, FileResults: files[:tc.files], OperationMode: operationmode.OperationModeMetadataArtwork})
 			require.NoError(t, err)
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
 			require.Equal(t, tc.wantPlanningCalls, calls)
 			require.Equal(t, &PreviewResult{OperationMode: operationmode.OperationModeMetadataArtwork}, got, "cancelled plans must not leak partial video or artwork targets")
-			require.Zero(t, merger.filenameCalls, "cancellation blocks downstream NFO planning")
+			require.Empty(t, got.NFOPath, "cancellation blocks downstream NFO planning")
 			require.Zero(t, strategy.executions, "preview never performs filesystem operations")
 			contents, readErr := afero.ReadFile(fs, "/synthetic/first.mp4")
 			require.NoError(t, readErr)
@@ -101,15 +90,13 @@ func TestPreviewTransientPlanningFailureRetriesExactlyOneEncodedTarget(t *testin
 		}
 		return &organizer.OrganizePlan{SourcePath: match.Path, TargetDir: dest + "/FALLBACK-001", TargetPath: dest + "/FALLBACK-001/FALLBACK-001.mp4", TargetFile: "FALLBACK-001.mp4", FolderName: "FALLBACK-001", BaseFileName: "FALLBACK-001"}, nil
 	}}
-	merger := &countingPreviewNFO{mockNFOFieldMergerForPreview: mockNFOFieldMergerForPreview{nfoFilename: "movie.nfo"}}
-	orch := newPreviewOrchestrator(afero.NewMemMapFs(), nil, PreviewConfig{NFOEnabled: true, ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, merger, nil)
+	orch := newPreviewOrchestrator(afero.NewMemMapFs(), nil, PreviewConfig{NFOEnabled: true, ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}, nil, nil)
 	got, err := orch.Execute(t.Context(), PreviewCmd{Movie: &models.Movie{ID: "FALLBACK-001"}, FileResults: []models.FileMatchInfo{{Path: source, Name: "original.mp4", Extension: ".mp4"}}, Destination: destination, OperationMode: operationmode.OperationModeOrganize, SkipDownload: true})
 	require.NoError(t, err)
 	require.Equal(t, 2, calls, "one initial attempt and one fallback; no extra plan or synthetic target")
 	require.Equal(t, []string{target}, got.VideoFiles)
 	require.Equal(t, target, got.FullPath)
 	require.Equal(t, `\\target-server\library\FALLBACK-001\movie.nfo`, got.NFOPath)
-	require.Equal(t, 1, merger.filenameCalls)
 	require.Zero(t, strategy.executions)
 }
 
@@ -133,20 +120,18 @@ func TestPreviewSyntheticPlanReachesMediaResolution(t *testing.T) {
 				}
 				return &organizer.OrganizePlan{TargetDir: dest, TargetPath: dest + "/SYNTH-001.mp4", TargetFile: "SYNTH-001.mp4", BaseFileName: "SYNTH-001"}, nil
 			}}
-			merger := &countingPreviewNFO{mockNFOFieldMergerForPreview: mockNFOFieldMergerForPreview{nfoFilename: "movie.nfo"}}
-			orch := newPreviewOrchestrator(afero.NewMemMapFs(), nil, PreviewConfig{NFOEnabled: true, ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, merger, nil)
+			orch := newPreviewOrchestrator(afero.NewMemMapFs(), nil, PreviewConfig{NFOEnabled: true, ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}, nil, nil)
 			got, err := orch.Execute(t.Context(), PreviewCmd{Movie: &models.Movie{ID: "SYNTH-001"}, Destination: "/output", OperationMode: operationmode.OperationModeOrganize, SkipDownload: true})
 			require.NoError(t, err)
 			require.Equal(t, 1, calls)
 			require.Zero(t, strategy.executions)
 			if fail {
 				require.Equal(t, &PreviewResult{OperationMode: operationmode.OperationModeOrganize}, got)
-				require.Zero(t, merger.filenameCalls)
+				require.Empty(t, got.NFOPath)
 			} else {
 				require.Equal(t, []string{"/output/SYNTH-001.mp4"}, got.VideoFiles)
 				require.Equal(t, "/output/SYNTH-001.mp4", got.FullPath)
 				require.Equal(t, filepath.Join("/output", "movie.nfo"), got.NFOPath)
-				require.Equal(t, 1, merger.filenameCalls)
 			}
 		})
 	}

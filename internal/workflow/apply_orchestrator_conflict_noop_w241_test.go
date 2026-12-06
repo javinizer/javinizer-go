@@ -57,7 +57,7 @@ func TestApply_UnauthorizedDuplicateConflict_FinalizesNoOpRow(t *testing.T) {
 		"codex batch-2 F2: conflict-rejection rows get the dup-skip r13 terminal treatment")
 	assert.Empty(t, rowL.NewPath)
 	assert.False(t, rowL.InPlaceRenamed)
-	assert.Empty(t, rowL.NFOPath)
+	assert.Equal(t, filepath.FromSlash("/in/ABC-200.nfo"), rowL.NFOPath)
 	rowW := w241Row(t, repo, winnerRes.OperationID)
 	assert.Equal(t, models.RevertStatusApplied, rowW.RevertStatus)
 	assert.Equal(t, w241Target, filepath.ToSlash(rowW.NewPath))

@@ -28,7 +28,7 @@ func newW241Harness(t *testing.T) (*database.DB, *database.BatchFileOperationRep
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	repo := database.NewBatchFileOperationRepository(db)
 	fs := afero.NewMemMapFs()
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", fs, nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", fs, nil, nil)
 	return db, repo, fs, rl
 }
 

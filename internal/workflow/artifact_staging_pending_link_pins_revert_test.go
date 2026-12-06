@@ -29,7 +29,7 @@ func TestPendingSoftLinkPrimaryIntentCrashReplayRemovesInstalledLink(t *testing.
 	fs, root, source, subtitle, _, unrelated, match := pr260FencedFiles(t, "pending-softlink-crash")
 	dest := filepath.Join(root, "library")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-softlink-crash", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-softlink-crash", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{LinkMode: organizer.LinkModeSoft}})
 	require.NoError(t, err)
 
@@ -110,7 +110,7 @@ func TestPendingSoftLinkPrimaryIntentCrashReplayRetainsForeignOccupants(t *testi
 			fs, root, source, _, _, _, match := pr260FencedFiles(t, "pending-softlink-foreign")
 			dest := filepath.Join(root, "library")
 			repo := database.NewBatchFileOperationRepository(db)
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-softlink-foreign", fs, nil, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-softlink-foreign", fs, nil, nil)
 			opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{LinkMode: organizer.LinkModeSoft}})
 			require.NoError(t, err)
 
@@ -142,7 +142,7 @@ func TestPendingHardLinkPrimaryIntentCrashReplayRemovesLinkedName(t *testing.T) 
 	fs, root, source, subtitle, _, unrelated, match := pr260FencedFiles(t, "pending-hardlink-crash")
 	dest := filepath.Join(root, "library")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-hardlink-crash", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-hardlink-crash", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{LinkMode: organizer.LinkModeHard}})
 	require.NoError(t, err)
 
@@ -197,7 +197,7 @@ func TestPendingCopyPrimaryIntentCrashReplaySealBoundary(t *testing.T) {
 			fs, root, source, _, _, _, match := pr260FencedFiles(t, "pending-copy-crash")
 			dest := filepath.Join(root, "library")
 			repo := database.NewBatchFileOperationRepository(db)
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-copy-crash", fs, nil, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-copy-crash", fs, nil, nil)
 			opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest})
 			require.NoError(t, err)
 
@@ -241,7 +241,7 @@ func TestPendingCopyPrimaryIntentCrashReplaySealBoundary(t *testing.T) {
 		fs, root, source, _, _, _, match := pr260FencedFiles(t, "pending-copy-foreign")
 		dest := filepath.Join(root, "library")
 		repo := database.NewBatchFileOperationRepository(db)
-		log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-copy-foreign", fs, nil, nil, nil)
+		log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-copy-foreign", fs, nil, nil)
 		opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest})
 		require.NoError(t, err)
 

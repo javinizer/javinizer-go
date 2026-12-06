@@ -349,34 +349,20 @@ func TestMovieToNFO_TaglineResolutionReusesStreamAnalysis(t *testing.T) {
 	_ = nfo
 }
 
-func TestMovieToNFO_StreamDetailsEnabledSeedsMediaCache(t *testing.T) {
-	stub := &stubMediaAnalyzer{Details: &streamDetails{Video: []videoStream{{Codec: "h264", Width: 1920, Height: 1080}}}}
-	gen := newGeneratorWithAnalyzer(afero.NewMemMapFs(), &Config{Tagline: "<RESOLUTION>", IncludeStreamDetails: true, FirstNameOrder: true}, stub)
-	nfo, err := g_movieToNFO(gen, taglineTestMovie(), "/fake/path.mp4", "", 0, false, nil)
-	assert.NoError(t, err)
-	_ = nfo
-}
-
-func g_movieToNFO(g *Generator, movie *models.Movie, videoFilePath, partSuffix string, partNumber int, isMultiPart bool, tags []string) (*Movie, error) {
-	return g.movieToNFO(context.Background(), movie, videoFilePath, partSuffix, partNumber, isMultiPart, tags)
-}
-
-func TestMovieToNFO_SeedsSharedMediaInfoWhenStreamDetailsEnabled(t *testing.T) {
-	stub := &stubMediaAnalyzer{Details: &streamDetails{Video: []videoStream{{Codec: "h264", Width: 1920, Height: 1080}}}}
-	gen := newGeneratorWithAnalyzer(afero.NewMemMapFs(), &Config{Tagline: "<RESOLUTION>", IncludeStreamDetails: true, FirstNameOrder: true}, stub)
+func TestMovieToNFO_StreamDetailsEnabledAnalyzesOnceAndSeedsMediaCache(t *testing.T) {
+	calls := 0
+	gen := NewGenerator(afero.NewMemMapFs(), &Config{Tagline: "<RESOLUTION>", IncludeStreamDetails: true, FirstNameOrder: true})
 	gen.mediaInfoAnalyze = func(_ context.Context, _ string) (*mediainfo.VideoInfo, error) {
-		return &mediainfo.VideoInfo{Width: 1920, Height: 1080}, nil
+		calls++
+		return &mediainfo.VideoInfo{VideoCodec: "h264", Width: 1920, Height: 1080}, nil
 	}
 	nfo, err := gen.movieToNFO(context.Background(), taglineTestMovie(), "/fake/path.mp4", "", 0, false, nil)
 	assert.NoError(t, err)
+	assert.Equal(t, 1, calls, "mediainfo.Analyze must run at most once per video")
 	assert.Equal(t, "1080p", nfo.Tagline)
-}
-
-func TestSeedSharedMediaInfo_NilFileInfoNoOp(t *testing.T) {
-	g := NewGenerator(afero.NewMemMapFs(), &Config{FirstNameOrder: true})
-	tmplCtx := g.movieTemplateContext(context.Background(), taglineTestMovie(), "/fake.mp4", "", 0, false)
-	g.seedSharedMediaInfo(context.Background(), nil, "/fake.mp4", tmplCtx)
-	assert.True(t, true)
+	if assert.NotNil(t, nfo.FileInfo) && assert.NotNil(t, nfo.FileInfo.StreamDetails) {
+		assert.Len(t, nfo.FileInfo.StreamDetails.Video, 1)
+	}
 }
 
 func TestMovieToNFO_TaglineMalformedTagWithDigitDropped(t *testing.T) {

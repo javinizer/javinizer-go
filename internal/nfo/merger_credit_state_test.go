@@ -161,10 +161,11 @@ func TestExistingNFOMergePreservesCreditNameSelection(t *testing.T) {
 			require.NoError(t, afero.WriteFile(fs, "/incoming/CREDIT-001.nfo", []byte(`<movie><title>Existing</title><id>CREDIT-001</id></movie>`), 0644))
 			a := models.Actress{ID: 1, FirstName: "Canonical", LastName: "Person", Verified: true}
 			movie := &models.Movie{ID: "CREDIT-001", ContentID: "credit001", Title: "Synthetic", Actresses: []models.Actress{a}, Credits: []models.MovieCredit{{ID: 1, ActressID: 1, Actress: &a, CreditedName: "Reported Alias", OverrideName: tc.override, UserOverride: tc.override != "", DisplayForceCanonical: tc.force}}}
-			cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true, UseCreditedName: tc.credited, Tagline: "<ACTORS>"}
-			merged := NewNFOImplementor(fs, cfg, template.NewEngine()).MergeWithExistingNFO(movie, MergeWithExistingOptions{Match: models.FileMatchInfo{Path: "/incoming/CREDIT-001.mp4"}, ScalarStrategy: PreferScraper})
+			cfg := &Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true, UseCreditedName: tc.credited, Tagline: "<ACTORS>", TemplateEngine: template.NewEngine()}
+			gen := NewGenerator(fs, cfg)
+			merged := gen.MergeWithExistingNFO(movie, MergeWithExistingOptions{Match: models.FileMatchInfo{Path: "/incoming/CREDIT-001.mp4"}, ScalarStrategy: PreferScraper})
 			require.True(t, merged.Merged)
-			require.NoError(t, NewGenerator(fs, cfg).GenerateAtPath(context.Background(), merged.Movie, "/after.nfo", "", nil))
+			require.NoError(t, gen.GenerateAtPath(context.Background(), merged.Movie, "/after.nfo", "", nil))
 			data, err := afero.ReadFile(fs, "/after.nfo")
 			require.NoError(t, err)
 			var rendered Movie
@@ -187,7 +188,7 @@ func TestExistingNFOMergeKeepsSuppressedCreditHidden(t *testing.T) {
 	before, err := generator.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 	require.NoError(t, err)
 	require.Empty(t, before.Actors)
-	merged := NewNFOImplementor(fs, cfg, template.NewEngine()).MergeWithExistingNFO(movie, MergeWithExistingOptions{Match: models.FileMatchInfo{Path: "/incoming/AUDIT-002.mp4"}, ScalarStrategy: PreferScraper})
+	merged := generator.MergeWithExistingNFO(movie, MergeWithExistingOptions{Match: models.FileMatchInfo{Path: "/incoming/AUDIT-002.mp4"}, ScalarStrategy: PreferScraper})
 	require.True(t, merged.Merged)
 	require.NoError(t, generator.GenerateAtPath(context.Background(), merged.Movie, "/after.nfo", "", nil))
 	data, err := afero.ReadFile(fs, "/after.nfo")

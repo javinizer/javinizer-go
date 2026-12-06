@@ -31,7 +31,7 @@ func TestIndependentResidentCaseOnlyDirectoryNestedCleanup(t *testing.T) {
 	mt, e := matcher.NewMatcher(&matcher.Config{})
 	require.NoError(t, e)
 	org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, engine, mt)
-	orch := newApplyOrchestrator(fs, org, residentNestedArtifactDownloader{fs}, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "case-nested", fs, nil, nil, nil), nil, nil)
+	orch := newApplyOrchestrator(fs, org, residentNestedArtifactDownloader{fs}, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "case-nested", fs, nil, nil), nil, nil)
 	cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: root, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, Download: true, PublicationFence: independentArtifactFence{&movie}}
 	result, e := orch.Execute(t.Context(), cmd)
 	require.NoError(t, e)

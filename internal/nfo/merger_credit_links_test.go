@@ -159,10 +159,10 @@ func TestGeneratedLinkRequiresMembershipInDurableSourceNotJustProjectionID(t *te
 	require.Empty(t, rows[0].PresentationLinks)
 }
 
-func TestNFOCastPreflightCachesReadOnlyResult(t *testing.T) {
+func TestNFOMergeForceOverwriteReturnsSourceUnchanged(t *testing.T) {
 	movie := challengeLinkedSource()
-	service := NewNFOImplementor(afero.NewMemMapFs(), &Config{}, nil)
-	result := service.(CastMergePreflighter).PreflightCreditMerge(movie, MergeWithExistingOptions{ForceOverwrite: true})
+	service := NewGenerator(afero.NewMemMapFs(), &Config{})
+	result := service.MergeWithExistingNFO(movie, MergeWithExistingOptions{ForceOverwrite: true})
 	require.NoError(t, result.Err)
 	require.Same(t, movie, result.Movie)
 	require.False(t, result.Merged)

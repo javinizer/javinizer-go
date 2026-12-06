@@ -29,30 +29,16 @@ type MergeWithExistingResult struct {
 	FoundNFOPath string
 }
 
-// CastMergePreflighter is the optional read-only preflight seam for unfenced
-// Apply. Its cached result lets cast validation precede a legacy file move.
-type CastMergePreflighter interface {
-	PreflightCreditMerge(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult
-}
-
-func (n nfoImplementor) PreflightCreditMerge(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult {
-	return n.MergeWithExistingNFO(movie, opts)
-}
-
-func (n nfoImplementor) MergeWithExistingNFO(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult {
+// MergeWithExistingNFO merges scraped movie metadata with an existing NFO on disk.
+func (g *Generator) MergeWithExistingNFO(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult {
 	result := MergeWithExistingResult{Movie: movie}
-	if opts.ForceOverwrite {
+	if opts.ForceOverwrite || g == nil || g.fs == nil {
 		return result
 	}
 
-	// use struct-held infrastructure dependencies.
-	// Fall back to safe defaults for zero-value implementor (nil fs/nfoConfig/templateEngine).
-	fs := n.fs
-	if fs == nil {
-		return result
-	}
-	nfoConfig := n.nfoConfig
-	templateEngine := n.templateEngine
+	fs := g.fs
+	nfoConfig := g.config
+	templateEngine := g.templateEngine
 
 	isMultiPart := opts.Match.IsMultiPart
 	partSuffix := ""

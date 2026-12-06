@@ -49,11 +49,7 @@ func TestMergeWithExistingNFO_PreferNFO_CodePrefixedTitleDoesNotPolluteTitle(t *
 </movie>`
 	require.NoError(t, afero.WriteFile(fs, "/source/MKMP-094.nfo", []byte(nfoContent), 0644))
 
-	nfoImpl := nfoImplementor{
-		fs:             fs,
-		nfoConfig:      &Config{FilenameTemplate: "<ID>.nfo"},
-		templateEngine: template.NewEngine(),
-	}
+	nfoImpl := NewGenerator(fs, &Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: template.NewEngine()})
 
 	scraped := &models.Movie{ID: "MKMP-094", Title: "Ayaka Tomoda"}
 	result := nfoImpl.MergeWithExistingNFO(scraped, MergeWithExistingOptions{
@@ -163,11 +159,7 @@ func TestMergeWithExistingNFO_EmptyScrapedTitlePreservesNFOFallback(t *testing.T
 </movie>`
 	require.NoError(t, afero.WriteFile(fs, "/source/MKMP-094.nfo", []byte(nfoContent), 0644))
 
-	nfoImpl := nfoImplementor{
-		fs:             fs,
-		nfoConfig:      &Config{FilenameTemplate: "<ID>.nfo"},
-		templateEngine: template.NewEngine(),
-	}
+	nfoImpl := NewGenerator(fs, &Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: template.NewEngine()})
 
 	scraped := &models.Movie{ID: "MKMP-094", Title: ""}
 	result := nfoImpl.MergeWithExistingNFO(scraped, MergeWithExistingOptions{
@@ -185,9 +177,9 @@ func TestMergeWithExistingNFO_NilNFOConfig_MultipartPartNumberThreaded(t *testin
 	require.NoError(t, fs.MkdirAll("/source", 0755))
 	nfoContent := "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<movie>\n  <id>ABC-001</id>\n</movie>"
 	require.NoError(t, afero.WriteFile(fs, "/source/ABC-001.nfo", []byte(nfoContent), 0644))
-	nfoImpl := nfoImplementor{
+	nfoImpl := &Generator{
 		fs:             fs,
-		nfoConfig:      nil,
+		config:         nil,
 		templateEngine: template.NewEngine(),
 	}
 	scraped := &models.Movie{ID: "ABC-001", Title: "Test"}

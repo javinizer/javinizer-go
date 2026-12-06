@@ -28,7 +28,7 @@ func newP3RecorderHarness(t *testing.T, dsn string) (*database.DB, *database.Bat
 	require.NoError(t, err)
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	repo := database.NewBatchFileOperationRepository(db)
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-p3", afero.NewMemMapFs(), nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-p3", afero.NewMemMapFs(), nil, nil)
 	return db, repo, rl
 }
 
@@ -304,7 +304,7 @@ func TestRevertLog_SeedRoot_FailureSurfaces(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("outage")}
-	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil, nil).(*dbRevertLog)
+	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil).(*dbRevertLog)
 
 	ctx := context.Background()
 	opID := beginP3Op(t, rl, "SED-001")
@@ -392,7 +392,7 @@ func TestStepDownload_SeedFailureBlocksOverwriteOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("outage")}
-	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil, nil)
+	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	capture := &capturingDownloader{outcome: &downloader.DownloadOutcome{}}
 	o := &applyOrchImpl{downloader: capture, revertLog: broken}
 	state := &applyPipelineState{movie: &models.Movie{ID: "GATE-1"}, finalDir: "/out/leaf"}
@@ -488,7 +488,7 @@ func TestRevertLog_RepoFailureLegs(t *testing.T) {
 	require.NoError(t, rl.RecordReplacement(ctx, opID, dest, dest+".b"))
 
 	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("find wedged")}
-	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil, nil)
+	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	opIDStr := opID
 
 	// update-failure legs on all three mutators against a VALID row.
@@ -499,7 +499,7 @@ func TestRevertLog_RepoFailureLegs(t *testing.T) {
 
 	// nextDestSequence on a repo whose destination scan fails.
 	flaky2 := &failDestScanRepo{BatchFileOperationRepositoryInterface: database.BatchFileOperationRepositoryInterface(repo), err: errors.New("scan wedged")}
-	broken2 := NewDBRevertLog(flaky2, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil, nil)
+	broken2 := NewDBRevertLog(flaky2, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	require.Error(t, broken2.RecordReplacement(ctx, opIDStr, dest, dest+".d"))
 }
 
@@ -541,7 +541,7 @@ func TestRevertLog_MergeFallbacks(t *testing.T) {
 // All no-op log method legs directly.
 func TestNoOpRevertLog_AllMethodsNoPanic(t *testing.T) {
 	ctx := context.Background()
-	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", afero.NewMemMapFs(), nil, nil, nil)
+	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", afero.NewMemMapFs(), nil, nil)
 
 	op, err := l.Begin(ctx, ApplyCmd{})
 	require.NoError(t, err)
@@ -572,7 +572,7 @@ func TestComplete_FindByIDFailureLegs(t *testing.T) {
 	opID := beginP3Op(t, rl, "CPL-001")
 
 	flaky := &failFindBFORepo{repo: repo, err: errors.New("read wedged")}
-	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil, nil)
+	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	require.Error(t, broken.Complete(ctx, opID, &ApplyResult{}))
 	require.Error(t, broken.CompleteFailed(ctx, opID, nil))
 

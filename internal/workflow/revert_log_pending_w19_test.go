@@ -109,7 +109,7 @@ func TestRevertLog_MarkReplacementRestorePendingW19_ErrorLegs(t *testing.T) {
 
 	// Repository outage on the transaction surfaces.
 	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("w19 outage")}
-	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", nil, nil, nil, nil)
+	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", nil, nil, nil)
 	row.GeneratedFiles = models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{
 		Destination: dest, Backup: backup, DestSeq: 1,
 	}}})
@@ -124,6 +124,6 @@ func TestRevertLog_MarkReplacementRestorePendingW19_ErrorLegs(t *testing.T) {
 // The no-op log accepts the mark silently (no durable store — the same
 // no-op contract as its sibling mutators).
 func TestNoOpRevertLog_MarkReplacementRestorePendingW19(t *testing.T) {
-	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", nil, nil, nil, nil)
+	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", nil, nil, nil)
 	require.NoError(t, l.MarkReplacementRestorePending(context.Background(), "1", "/d", "/b"))
 }

@@ -67,7 +67,7 @@ func TestResolveNFOPath(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			nfoPath, legacyPaths := resolveNFOPath(tc.baseDir, tc.movie, tc.cfg, tc.videoFilePath, nil)
+			nfoPath, legacyPaths := ResolveNFOPath(tc.baseDir, tc.movie, tc.cfg, tc.videoFilePath, nil)
 			if filepath.ToSlash(nfoPath) != tc.wantNFOPath {
 				t.Errorf("resolveNFOPath nfoPath = %q, want %q", filepath.ToSlash(nfoPath), tc.wantNFOPath)
 			}

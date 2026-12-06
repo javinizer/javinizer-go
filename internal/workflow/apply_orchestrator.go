@@ -39,7 +39,6 @@ type applyOrchImpl struct {
 	organizer        organizer.OrganizerInterface
 	downloader       downloader.DownloaderInterface
 	nfoGen           nfo.GeneratorInterface
-	nfo              nfo.NFOFileMerger
 	applyCfg         ApplyConfig
 	templateEngine   template.EngineInterface
 	revertLog        RevertLog
@@ -55,7 +54,6 @@ func newApplyOrchestrator(
 	org organizer.OrganizerInterface,
 	dl downloader.DownloaderInterface,
 	nfoGen nfo.GeneratorInterface,
-	nfoIface nfo.NFOFileMerger,
 	applyCfg ApplyConfig,
 	templateEngine template.EngineInterface,
 	revertLog RevertLog,
@@ -67,7 +65,6 @@ func newApplyOrchestrator(
 		organizer:      org,
 		downloader:     dl,
 		nfoGen:         nfoGen,
-		nfo:            nfoIface,
 		applyCfg:       applyCfg,
 		templateEngine: templateEngine,
 		revertLog:      revertLog,
@@ -165,8 +162,8 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 	// existing cast before that mutation and reuse the read-only merge result.
 	// Fenced Apply merges in its private stage before publishing any files.
 	var preflightMerge *nfo.MergeWithExistingResult
-	if preflight, ok := o.nfo.(nfo.CastMergePreflighter); artifactFencer(cmd) == nil && ok {
-		result := preflight.PreflightCreditMerge(cmd.Movie, o.existingNFOMergeOptions(cmd.Match, cmd))
+	if artifactFencer(cmd) == nil && o.nfoGen != nil {
+		result := o.nfoGen.MergeWithExistingNFO(cmd.Movie, o.existingNFOMergeOptions(cmd.Match, cmd))
 		if result.Err != nil {
 			return &ApplyResult{Movie: cmd.Movie, FoundNFOPath: result.FoundNFOPath, FailedStep: "merge", PrePublication: true}, result.Err
 		}
@@ -592,7 +589,7 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 // stepMerge merges scraped data with any existing NFO on disk.
 func (o *applyOrchImpl) stepMerge(cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	state.scrapedMediaURLs = snapshotScrapedMedia(cmd.Movie)
-	if o.nfo == nil {
+	if o.nfoGen == nil {
 		steps.Merged = true
 		return nil
 	}
@@ -632,7 +629,7 @@ func (o *applyOrchImpl) stepMerge(cmd ApplyCmd, state *applyPipelineState, steps
 }
 
 func (o *applyOrchImpl) mergeExistingNFO(movie *models.Movie, match models.FileMatchInfo, cmd ApplyCmd) nfo.MergeWithExistingResult {
-	return o.nfo.MergeWithExistingNFO(movie, o.existingNFOMergeOptions(match, cmd))
+	return o.nfoGen.MergeWithExistingNFO(movie, o.existingNFOMergeOptions(match, cmd))
 }
 
 func (o *applyOrchImpl) existingNFOMergeOptions(match models.FileMatchInfo, cmd ApplyCmd) nfo.MergeWithExistingOptions {

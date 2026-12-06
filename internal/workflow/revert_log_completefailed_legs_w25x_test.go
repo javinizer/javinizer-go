@@ -25,7 +25,7 @@ func TestW25X_CompleteFailedJunkOpIDReturnsNil(t *testing.T) {
 
 func TestW25X_CompleteFailedEmptySourceDirFallsBackToOldDirectoryPath(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, nil, "job-w25x", nil, nil, nil, nil)
+	log := NewDBRevertLog(repo, nil, "job-w25x", nil, nil, nil)
 
 	var txPersisted string
 	var saved models.BatchFileOperation

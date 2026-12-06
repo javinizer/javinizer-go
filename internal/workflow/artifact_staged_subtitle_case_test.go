@@ -82,7 +82,7 @@ func TestStagedSubtitleCaseSpelling(t *testing.T) {
 						env.movie.ID = "ABC-123"
 						env.match = models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: env.movie.ID}
 						env.fs, env.orch.fs = fs, fs
-						env.orch.revertLog = NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil, nil)
+						env.orch.revertLog = NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil)
 						m, err := matcher.NewMatcher(&matcher.Config{})
 						require.NoError(t, err)
 						mode := operationmode.OperationModeInPlace

@@ -26,17 +26,6 @@ import (
 // Spies for the duplicate-ownership gate (codex P1, PR #241)
 // ---------------------------------------------------------------------------
 
-// dupGateCountingMerger counts pre-organize NFO merge invocations.
-type dupGateCountingMerger struct {
-	applyStubNFO
-	calls atomic.Int32
-}
-
-func (m *dupGateCountingMerger) MergeWithExistingNFO(movie *models.Movie, opts nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
-	m.calls.Add(1)
-	return m.applyStubNFO.MergeWithExistingNFO(movie, opts)
-}
-
 // dupGateCountingDownloader counts media-download invocations.
 type dupGateCountingDownloader struct {
 	stubDownloader
@@ -48,15 +37,21 @@ func (d *dupGateCountingDownloader) Download(ctx context.Context, cmd downloader
 	return d.stubDownloader.Download(ctx, cmd)
 }
 
-// dupGateCountingNFOGen counts NFO write invocations.
+// dupGateCountingNFOGen counts NFO write and merge invocations.
 type dupGateCountingNFOGen struct {
 	stubNFOGen
-	calls atomic.Int32
+	calls      atomic.Int32
+	mergeCalls atomic.Int32
 }
 
 func (g *dupGateCountingNFOGen) ResolveAndGenerate(ctx context.Context, movie *models.Movie, destDir string, nameCfg nfo.NFONameConfig, videoPath string, tags []string) (string, error) {
 	g.calls.Add(1)
 	return g.stubNFOGen.ResolveAndGenerate(ctx, movie, destDir, nameCfg, videoPath, tags)
+}
+
+func (g *dupGateCountingNFOGen) MergeWithExistingNFO(movie *models.Movie, opts nfo.MergeWithExistingOptions) nfo.MergeWithExistingResult {
+	g.mergeCalls.Add(1)
+	return g.stubNFOGen.MergeWithExistingNFO(movie, opts)
 }
 
 // dupGateCapturingRevertLog records the ApplyResults handed to the journal so
@@ -106,7 +101,6 @@ func dupGateSkippedResult() *organizer.OrganizeResult {
 // destination owner produces ancillary outputs; the loser's completion carries
 // a strict journal no-op while the duplicate warning still surfaces.
 func TestApplyOrchImpl_Execute_DuplicateSkipped_ShortCircuitsAllOutputs(t *testing.T) {
-	merger := &dupGateCountingMerger{}
 	dl := &dupGateCountingDownloader{stubDownloader: stubDownloader{
 		outcome: &downloader.DownloadOutcome{CreatedPaths: []string{"/dest/shared/poster.jpg"}},
 	}}
@@ -117,7 +111,6 @@ func TestApplyOrchImpl_Execute_DuplicateSkipped_ShortCircuitsAllOutputs(t *testi
 		organizer:  &stubOrganizer{result: dupGateSkippedResult()},
 		downloader: dl,
 		nfoGen:     gen,
-		nfo:        merger,
 		revertLog:  rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -131,7 +124,6 @@ func TestApplyOrchImpl_Execute_DuplicateSkipped_ShortCircuitsAllOutputs(t *testi
 	require.NoError(t, err, "a skipped duplicate is a successful skip, not a failure")
 	require.NotNil(t, result)
 
-	assert.Zero(t, merger.calls.Load(), "pre-organize merge must not run for a skipped duplicate (it reads the winner's NFO)")
 	assert.Zero(t, dl.calls.Load(), "download must not run — it would write into the winner's folder")
 	assert.Zero(t, gen.calls.Load(), "NFO generation must not run — it would truncate the winner's NFO")
 
@@ -162,7 +154,6 @@ func TestApplyOrchImpl_Execute_DuplicateSkipped_ShortCircuitsAllOutputs(t *testi
 // fails the apply at the organize step, runs no downstream outputs, and routes
 // the failure through CompleteFailed.
 func TestApplyOrchImpl_Execute_UnauthorizedDuplicateConflict_Unchanged(t *testing.T) {
-	merger := &dupGateCountingMerger{}
 	dl := &dupGateCountingDownloader{}
 	gen := &dupGateCountingNFOGen{}
 	rl := &dupGateCapturingRevertLog{}
@@ -171,7 +162,6 @@ func TestApplyOrchImpl_Execute_UnauthorizedDuplicateConflict_Unchanged(t *testin
 		organizer:  &stubOrganizer{err: errors.New("conflicts detected: /dest/shared/shared.mkv")},
 		downloader: dl,
 		nfoGen:     gen,
-		nfo:        merger,
 		revertLog:  rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -186,7 +176,7 @@ func TestApplyOrchImpl_Execute_UnauthorizedDuplicateConflict_Unchanged(t *testin
 	assert.Contains(t, err.Error(), "organization failed")
 	require.NotNil(t, result)
 	assert.Equal(t, "organize", result.FailedStep)
-	assert.Zero(t, merger.calls.Load())
+	assert.False(t, result.Steps.Merged)
 	assert.Zero(t, dl.calls.Load())
 	assert.Zero(t, gen.calls.Load())
 	assert.Empty(t, rl.completed)
@@ -197,7 +187,6 @@ func TestApplyOrchImpl_Execute_UnauthorizedDuplicateConflict_Unchanged(t *testin
 // DuplicateSkipped ONLY: an ordinary moved result threads the winner's own
 // folder into download/NFO exactly as before.
 func TestApplyOrchImpl_Execute_NonDuplicateFlow_Unchanged(t *testing.T) {
-	merger := &dupGateCountingMerger{}
 	dl := &dupGateCountingDownloader{stubDownloader: stubDownloader{
 		outcome: &downloader.DownloadOutcome{CreatedPaths: []string{"/dest/ABC-100/poster.jpg"}},
 	}}
@@ -213,7 +202,6 @@ func TestApplyOrchImpl_Execute_NonDuplicateFlow_Unchanged(t *testing.T) {
 		}},
 		downloader: dl,
 		nfoGen:     gen,
-		nfo:        merger,
 		revertLog:  rl,
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -226,7 +214,7 @@ func TestApplyOrchImpl_Execute_NonDuplicateFlow_Unchanged(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	assert.Equal(t, int32(1), merger.calls.Load())
+	assert.Equal(t, int32(1), gen.mergeCalls.Load())
 	assert.Equal(t, int32(1), dl.calls.Load())
 	assert.Equal(t, int32(1), gen.calls.Load())
 	assert.True(t, result.Steps.Organized)
@@ -359,7 +347,7 @@ func TestApply_ForceUpdateDuplicateOnlyOwnerProduces_EndToEnd(t *testing.T) {
 	repo := database.NewBatchFileOperationRepository(db)
 
 	cfs := newCountingWritesFs(afero.NewMemMapFs())
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", cfs, nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241", cfs, nil, nil)
 	require.NoError(t, cfs.MkdirAll("/in", 0o755))
 	require.NoError(t, afero.WriteFile(cfs, "/in/A.mkv", []byte("a-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(cfs, "/in/B.mkv", []byte("b-bytes"), 0o644))
@@ -519,7 +507,7 @@ func (l completeErrWithOpIDLog) Complete(context.Context, OperationID, *ApplyRes
 func TestApplyOrchImpl_Execute_CompleteFailureIsWarnedThrough(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:        afero.NewMemMapFs(),
-		nfo:       &applyStubNFO{},
+		nfoGen:    &stubNFOGen{},
 		revertLog: completeErrWithOpIDLog{err: errors.New("journal write refused")},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -540,7 +528,6 @@ func TestApply_OrganizeSkipped_GateNeverTrips(t *testing.T) {
 	impl := &applyOrchImpl{
 		fs:     afero.NewMemMapFs(),
 		nfoGen: gen,
-		nfo:    &applyStubNFO{},
 	}
 	result, err := impl.Execute(context.Background(), ApplyCmd{
 		Movie:       &models.Movie{ID: "ABC-100", Title: "Solo"},

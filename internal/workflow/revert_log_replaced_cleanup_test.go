@@ -75,7 +75,7 @@ func TestReplacementCleanupCompletionTransactionRetry(t *testing.T) {
 			row := &models.BatchFileOperation{BatchJobID: "replacement-retry", MovieID: "ABC-123", OriginalPath: filepath.Join(root, "video.mp4"), OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: prior}
 			require.NoError(t, repo.Create(ctx, row))
 			broken := &replacementCleanupFailRepo{BatchFileOperationRepositoryInterface: repo, failure: failure}
-			log := NewDBRevertLog(broken, nil, "replacement-retry", afero.NewOsFs(), nil, nil, nil).(*dbRevertLog)
+			log := NewDBRevertLog(broken, nil, "replacement-retry", afero.NewOsFs(), nil, nil).(*dbRevertLog)
 			outcome := models.MarshalLedgerJSON(models.GeneratedFilesJSON{Delete: []string{dest, fresh}})
 			_, err := log.mergeJournalInTx(ctx, row.ID, "1", "test", outcome, "")
 			require.ErrorIs(t, err, failure)

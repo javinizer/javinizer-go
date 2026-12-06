@@ -57,7 +57,7 @@ func TestDeferredResidentSubtitleNoOpRepeatAndRevert(t *testing.T) {
 					}
 					engine := template.NewEngine()
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: policy != "disabled", SubtitleExtensions: exts, OperationMode: operationmode.OperationModeOrganize}, engine, nil)
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-subtitle", fs, nil, nil, nil), nil, nil)
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-subtitle", fs, nil, nil), nil, nil)
 					cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: false, LinkMode: mode.link}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: postPublishFence{movie: &movie}}
 					check := func() {
 						t.Helper()

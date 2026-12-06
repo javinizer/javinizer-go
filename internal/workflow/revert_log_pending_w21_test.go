@@ -108,6 +108,6 @@ func TestRevertLog_MarkReplacementRestorePendingKindW21_ErrorLegs(t *testing.T) 
 // The no-op log accepts the kind-carrying mark silently (same no-op contract
 // as its sibling mutators).
 func TestNoOpRevertLog_MarkReplacementRestorePendingKindW21(t *testing.T) {
-	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", nil, nil, nil, nil)
+	l := NewRevertLogFromConfig(nil, NewRevertLogConfig(true, nil), "j", nil, nil, nil)
 	require.NoError(t, l.MarkReplacementRestorePendingKind(context.Background(), "1", "/d", "/b", models.RestorePendingKindClean))
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/organizer"
+	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 )
@@ -67,12 +68,11 @@ func (f *applyColumnSnapshotFS) Open(path string) (afero.File, error) {
 }
 
 type applyColumnSnapshotResolver struct {
-	nfo.NFOFieldMerger
 	path  string
 	calls atomic.Int32
 }
 
-func (r *applyColumnSnapshotResolver) ResolveNFOPath(string, *models.Movie, nfo.NFONameConfig, string) (string, []string) {
+func (r *applyColumnSnapshotResolver) resolve(string, *models.Movie, nfo.NFONameConfig, string, template.EngineInterface) (string, []string) {
 	r.calls.Add(1)
 	return r.path, nil
 }
@@ -105,7 +105,8 @@ func newApplyColumnFixture(t *testing.T) *applyColumnFixture {
 	require.NoError(t, f.repo.Create(t.Context(), f.row))
 	f.id = strconv.FormatUint(uint64(f.row.ID), 10)
 	f.barrier = &applyColumnBarrierRepo{BatchFileOperationRepositoryInterface: f.repo, result: make(chan error, 1)}
-	f.log = NewDBRevertLog(f.barrier, nil, f.row.BatchJobID, fs, nil, f.resolver, nil)
+	f.log = NewDBRevertLog(f.barrier, nil, f.row.BatchJobID, fs, nil, nil)
+	f.log.(*dbRevertLog).resolveNFOPath = f.resolver.resolve
 	movie := &models.Movie{ID: f.row.MovieID}
 	f.cmd = ApplyCmd{Movie: movie, Match: models.FileMatchInfo{Path: source}}
 	f.result = &ApplyResult{PublicationFinalized: true, Movie: movie, NFOPath: filepath.Join(root, "completed.nfo"), OrganizeResult: &organizer.OrganizeResult{OriginalPath: source, NewPath: filepath.Join(root, "completed-primary.mp4"), FolderPath: root, OldDirectoryPath: filepath.Dir(source), Moved: true}}

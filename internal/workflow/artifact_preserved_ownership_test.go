@@ -126,7 +126,7 @@ func TestPreservedArtifactOwnershipApplyUndo(t *testing.T) {
 					transport.before = cancel
 				}
 				dl := downloader.NewDownloader(&http.Client{Transport: transport}, fs, &downloader.Config{DownloadPoster: true, DownloadCover: true, DownloadExtrafanart: true, DownloadTrailer: true, DownloadActress: true, MediaFormatConfig: media}, engine)
-				orch := newApplyOrchestrator(fs, org, dl, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "preserved-artifacts", fs, nil, nil, nil), nil, nil)
+				orch := newApplyOrchestrator(fs, org, dl, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "preserved-artifacts", fs, nil, nil), nil, nil)
 				cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: video, Name: filepath.Base(video), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{Skip: metadataOnly}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: preservedArtifactFence{movie: &movie}, Download: true, OverwriteExistingMedia: scenario == "replace"}
 				if metadataOnly {
 					cmd.DestPath = dir

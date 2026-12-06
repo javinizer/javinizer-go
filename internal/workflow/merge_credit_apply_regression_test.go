@@ -56,8 +56,8 @@ func TestExistingNFOMergePublishesSelectedCreditAlias(t *testing.T) {
 			require.NoError(t, afero.WriteFile(fs, "/incoming/AUDIT-001.nfo", existingNFO, 0644))
 			cfg := &nfo.Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true}
 			engine := template.NewEngine()
-			log := NewDBRevertLog(database.NewBatchFileOperationRepository(db), NewRevertLogConfig(true, nil), "audit-merge", fs, engine, nil, nil)
-			orch := newApplyOrchestrator(fs, nil, nil, nfo.NewGenerator(fs, cfg), nfo.NewNFOImplementor(fs, cfg, engine), ApplyConfig{DisplayTitle: "<ID> <ACTORS>", NFONameCfg: cfg.ToNFONameConfig(false, "", 0)}, engine, log, nil, nil)
+			log := NewDBRevertLog(database.NewBatchFileOperationRepository(db), NewRevertLogConfig(true, nil), "audit-merge", fs, engine, nil)
+			orch := newApplyOrchestrator(fs, nil, nil, nfo.NewGenerator(fs, cfg), ApplyConfig{DisplayTitle: "<ID> <ACTORS>", NFONameCfg: cfg.ToNFONameConfig(false, "", 0)}, engine, log, nil, nil)
 			fencer := pr260FencedCounter(t, db)
 			result, err := orch.Execute(t.Context(), ApplyCmd{Movie: snapshot, PublicationFence: fencer, Match: models.FileMatchInfo{Path: "/incoming/AUDIT-001.mp4", Name: "AUDIT-001.mp4", Extension: ".mp4", MovieID: movie.ID}, DestPath: "/incoming", Organize: OrganizeOptions{Skip: true}, Merge: MergeOptions{ForceOverwrite: tc.force, ScalarStrategy: nfo.PreferScraper}, GenerateNFO: true, OperationMode: operationmode.OperationModeInPlace})
 			if tc.wantErr != nil {

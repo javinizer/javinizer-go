@@ -47,12 +47,12 @@ func TestStationaryPrimaryMoveUndo(t *testing.T) {
 						mt, err := matcher.NewMatcher(&matcher.Config{})
 						require.NoError(t, err)
 						org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, mt)
-						orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil, nil), nil, nil)
+						orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil), nil, nil)
 						cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: mode, PublicationFence: postPublishFence{movie: &movie}}
 						var terminalResults []*ApplyResult
 						for attempt := 0; attempt < 2; attempt++ {
 							if terminal == "checkpoint only" {
-								orch.revertLog = &residentCheckpointOnlyLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil, nil)}
+								orch.revertLog = &residentCheckpointOnlyLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil)}
 							}
 							result, err := orch.Execute(context.Background(), cmd)
 							require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestStationaryPrimaryMoveUndo(t *testing.T) {
 							// Retry the original successful terminal writes that the fixture
 							// withheld. Do not infer ownership from the mutated endpoints or
 							// clear the hold directly; Complete commits it with its journal.
-							log := NewDBRevertLog(recoveredRepo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil, nil)
+							log := NewDBRevertLog(recoveredRepo, NewRevertLogConfig(true, nil), "stationary", fs, nil, nil)
 							for _, captured := range terminalResults {
 								require.NoError(t, log.Complete(context.Background(), captured.OperationID, captured))
 								require.False(t, p3Ledger(t, recoveredRepo, captured.OperationID).PublicationPending)

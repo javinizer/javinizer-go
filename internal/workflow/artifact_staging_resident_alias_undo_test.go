@@ -42,7 +42,7 @@ func TestResidentPrimaryHardlinkUndoMissingOriginal(t *testing.T) {
 					movie := models.Movie{ID: "ABC-123", ContentID: "reviewer"}
 					engine := template.NewEngine()
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, nil)
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "reviewer", fs, nil, nil, nil), nil, nil)
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "reviewer", fs, nil, nil), nil, nil)
 					cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: move}, OperationMode: mode, PublicationFence: postPublishFence{movie: &movie}}
 					if phase == "checkpoint only" {
 						orch.revertLog = &residentCheckpointOnlyLog{RevertLog: orch.revertLog}

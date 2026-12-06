@@ -78,7 +78,7 @@ func TestGeneratedNFOFilenameMatchesResolutionAndDiscoveryWithCredits(t *testing
 	_, err = fs.Stat(generatedPath)
 	require.NoError(t, err)
 
-	resolvedPath, _ := NewNFOImplementor(fs, cfg, template.NewEngine()).ResolveNFOPath("/library", movie, nameCfg, "")
+	resolvedPath, _ := ResolveNFOPath("/library", movie, nameCfg, "", template.NewEngine())
 	require.Equal(t, generatedPath, filepath.ToSlash(resolvedPath))
 
 	require.NoError(t, generator.Generate(context.Background(), movie, "/direct", "", "", nil))

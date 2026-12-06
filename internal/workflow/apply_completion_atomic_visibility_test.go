@@ -106,7 +106,7 @@ func newAtomicCompletionFixture(t *testing.T, kind string) *atomicCompletionFixt
 }
 
 func (f *atomicCompletionFixture) complete(ctx context.Context, repo database.BatchFileOperationRepositoryInterface) error {
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil)
 	if f.kind == "Failure" || f.kind == "NoOpFailure" || f.kind == "CompleteFailedNil" {
 		return log.CompleteFailed(ctx, f.id, f.result)
 	}

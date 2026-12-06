@@ -37,7 +37,7 @@ func (w248FenceRejectRepo) Create(context.Context, *models.BatchFileOperation) e
 // on the stubbed seam: a fence-rejected pre-record aborts Begin before any
 // operation identity exists.
 func TestDBRevertLog_Begin_FenceRejectionYieldsNoOperationID(t *testing.T) {
-	rl := NewDBRevertLog(w248FenceRejectRepo{}, NewRevertLogConfig(true, nil), "job-w248", afero.NewMemMapFs(), nil, nil, nil)
+	rl := NewDBRevertLog(w248FenceRejectRepo{}, NewRevertLogConfig(true, nil), "job-w248", afero.NewMemMapFs(), nil, nil)
 	opID, err := rl.Begin(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "W248-001", Title: "Fence"},
 		Match:    models.FileMatchInfo{Path: "/src/W248-001.mp4", MovieID: "W248-001"},

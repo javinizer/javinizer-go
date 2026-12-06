@@ -37,7 +37,7 @@ func TestStagedReplacementBatchRestoresPriorBytesOnHistoryRevert(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			require.NoError(t, db.RunMigrationsOnStartup(ctx))
 			repo := database.NewBatchFileOperationRepository(db)
-			rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "staged-replace", tc.fs, nil, nil, nil)
+			rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "staged-replace", tc.fs, nil, nil)
 			opID := beginP3Op(t, rl, "TXN-001")
 
 			batch, err := downloader.NewReplacementBatch(tc.fs, opID, rl)
@@ -92,7 +92,7 @@ func TestStagedFinalVideoReplacementApplyRevertModes(t *testing.T) {
 			require.NoError(t, fs.MkdirAll(filepath.Dir(plan.TargetPath), 0o755))
 			require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
 			repo := database.NewBatchFileOperationRepository(db)
-			orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-"+tc.name, fs, nil, nil, nil)
+			orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-"+tc.name, fs, nil, nil)
 			cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), tc.mode, false, tc.move, tc.link, false, false)
 
 			result, err := orch.Execute(t.Context(), cmd)
@@ -163,7 +163,7 @@ func TestStagedReplacementRevertRefusesForeignInstalledSubstitution(t *testing.T
 	require.NoError(t, fs.MkdirAll(filepath.Dir(plan.TargetPath), 0o755))
 	require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-foreign", fs, nil, nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-foreign", fs, nil, nil)
 	cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
 	result, err := orch.Execute(t.Context(), cmd)
 	require.NoError(t, err)
@@ -209,7 +209,7 @@ func TestStagedFinalVideoLateOccupantFailsClosed(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
 	orch.organizer = &stagedLateOccupantOrganizer{OrganizerInterface: realOrganizer, artifactPlanExecutor: executor, fs: fs}
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-late-occupant", fs, nil, nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-late-occupant", fs, nil, nil)
 	cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
 
 	result, err := orch.Execute(t.Context(), cmd)

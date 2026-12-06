@@ -104,8 +104,8 @@ func independentInPlaceResidentDirectoryUndo(t *testing.T, nativeCase bool) {
 						mt, err := matcher.NewMatcher(&matcher.Config{})
 						require.NoError(t, err)
 						org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, mt)
-						log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "independent-inplace", fs, nil, nil, nil)
-						orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, log, nil, nil)
+						log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "independent-inplace", fs, nil, nil)
+						orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, log, nil, nil)
 						cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: mode, PublicationFence: inplaceReviewFence{&movie}}
 						result, err := orch.Execute(context.Background(), cmd)
 						require.NoError(t, err)

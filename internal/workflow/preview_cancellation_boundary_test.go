@@ -234,7 +234,7 @@ func TestPreviewCancellationStopsCollisionPlanning(t *testing.T) {
 							cancel()
 						}
 						return strategy
-					}}, nfo.NFONameConfig{}, nil, nil, nil)}
+					}}, nfo.NFONameConfig{}, nil, nil)}
 					var previewCtx context.Context = ctx
 					if phase == "before-collision-loop" {
 						previewCtx = &previewCollisionLoopCancellation{Context: ctx, cancel: cancel}
@@ -346,7 +346,7 @@ func TestPreviewCancellationDuringFinalContainerInspection(t *testing.T) {
 				}
 				return nil
 			}
-			wf := &Workflow{preview: newPreviewOrchestrator(fs, nil, PreviewConfig{ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, nil, nil)}
+			wf := &Workflow{preview: newPreviewOrchestrator(fs, nil, PreviewConfig{ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, nil)}
 			result, err := wf.Preview(ctx, PreviewCmd{Movie: &models.Movie{ID: "TEST-001"}, FileResults: []models.FileMatchInfo{{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: "TEST-001"}}, Destination: destination, OperationMode: mode, SkipNFO: true, SkipDownload: true})
 			require.NoError(t, err)
 			if cancelInspection {

@@ -116,7 +116,6 @@ func TestApplyOrchestrator_AllModes_Smoke(t *testing.T) {
 				org,
 				nil, // downloader: stepDownload no-ops when nil
 				nil, // nfoGen: stepNFO no-ops when nil
-				&applyStubNFO{},
 				ApplyConfig{},
 				nil, // templateEngine: stepDisplayTitle falls back to Title
 				noOpRevertLog{},

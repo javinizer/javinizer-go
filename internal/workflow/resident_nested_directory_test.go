@@ -70,7 +70,7 @@ func TestResidentNestedArtifactDirectoryUndo(t *testing.T) {
 				mt, err := matcher.NewMatcher(&matcher.Config{})
 				require.NoError(t, err)
 				org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: mode}, engine, mt)
-				orch := newApplyOrchestrator(fs, org, residentNestedArtifactDownloader{fs}, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "nested-resident", fs, nil, nil, nil), nil, nil)
+				orch := newApplyOrchestrator(fs, org, residentNestedArtifactDownloader{fs}, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "nested-resident", fs, nil, nil), nil, nil)
 				cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: root, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: mode, Download: true, PublicationFence: independentArtifactFence{&movie}}
 				result, err := orch.Execute(t.Context(), cmd)
 				require.NoError(t, err)

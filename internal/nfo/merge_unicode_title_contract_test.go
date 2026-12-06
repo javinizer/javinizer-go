@@ -23,11 +23,7 @@ func TestMergeWithExistingNFOEmptyScrapedTitlePreservesUnicodeFallback(t *testin
   <id>MKMP-094</id>
 </movie>`
 	require.NoError(t, afero.WriteFile(fs, path, []byte(content), 0o644))
-	impl := nfoImplementor{
-		fs:             fs,
-		nfoConfig:      &Config{FilenameTemplate: "<ID>.nfo"},
-		templateEngine: template.NewEngine(),
-	}
+	impl := NewGenerator(fs, &Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: template.NewEngine()})
 	result := impl.MergeWithExistingNFO(&models.Movie{ID: "MKMP-094"}, MergeWithExistingOptions{
 		Match:          models.FileMatchInfo{Path: "/source/MKMP-094.mp4", MovieID: "MKMP-094"},
 		ScalarStrategy: PreferNFO,

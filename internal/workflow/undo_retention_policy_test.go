@@ -57,8 +57,8 @@ func newUndoPolicyFixture(t *testing.T, enabled bool) *undoPolicyFixture {
 	org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>"}, engine, mt)
 	ncfg := &nfo.Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: engine}
 	cfg := NewRevertLogConfig(enabled, nil)
-	log := NewDBRevertLog(repo, cfg, "policy-job", fs, nil, nil, nil).(*dbRevertLog)
-	orch := newApplyOrchestrator(fs, org, nil, nfo.NewGenerator(fs, ncfg), nfo.NewNFOImplementor(fs, ncfg, engine), ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"}}, engine, log, nil, nil)
+	log := NewDBRevertLog(repo, cfg, "policy-job", fs, nil, nil).(*dbRevertLog)
+	orch := newApplyOrchestrator(fs, org, nil, nfo.NewGenerator(fs, ncfg), ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "<ID>.nfo"}}, engine, log, nil, nil)
 	cmd := ApplyCmd{Movie: movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: dir, Organize: OrganizeOptions{Skip: true}, OperationMode: operationmode.OperationModeMetadataArtwork, GenerateNFO: true, Merge: MergeOptions{ScalarStrategy: nfo.PreferScraper}, OverwriteExistingMedia: true, PublicationFence: replacedArtifactFence{movie}}
 	return &undoPolicyFixture{fs, db, repo, orch, log, cfg, cmd, source, dest, dsn, before}
 }
