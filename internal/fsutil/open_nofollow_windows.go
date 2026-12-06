@@ -20,7 +20,7 @@ func OpenReadOnlyNoFollow(fs afero.Fs, path string) (afero.File, error) {
 		return fs.OpenFile(path, os.O_RDONLY, 0)
 	}
 
-	namep, err := windows.UTF16PtrFromString(openNoFollowLongPath(path))
+	namep, err := windows.UTF16PtrFromString(WindowsLongPath(path))
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,8 @@ func OpenReadOnlyNoFollow(fs afero.Fs, path string) (afero.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-func openNoFollowLongPath(path string) string {
+// WindowsLongPath converts paths at or beyond MAX_PATH into extended-length \\?\ form for Win32 APIs.
+func WindowsLongPath(path string) string {
 	if strings.HasPrefix(path, `\\?\`) {
 		return path
 	}

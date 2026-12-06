@@ -62,17 +62,17 @@ func TestOpenReadOnlyNoFollowWindows_NonOsFsFallsBackToPlainOpen(t *testing.T) {
 	require.Equal(t, "mem", string(got))
 }
 
-func TestOpenNoFollowLongPath(t *testing.T) {
+func TestWindowsLongPath(t *testing.T) {
 	prefixed := `\\?\C:\already\poster.jpg.dlbak`
-	require.Equal(t, prefixed, openNoFollowLongPath(prefixed))
+	require.Equal(t, prefixed, WindowsLongPath(prefixed))
 
 	shortPath := `C:\media\poster.jpg.dlbak`
-	require.Equal(t, shortPath, openNoFollowLongPath(shortPath))
+	require.Equal(t, shortPath, WindowsLongPath(shortPath))
 
 	longPath := `C:\` + strings.Repeat(`verylongdirectoryname\`, 30) + `poster.jpg.dlbak`
 	require.Greater(t, len(longPath), 260)
-	require.Equal(t, `\\?\`+longPath, openNoFollowLongPath(longPath))
+	require.Equal(t, `\\?\`+longPath, WindowsLongPath(longPath))
 
 	longUNC := `\\server\share\` + strings.Repeat(`verylongdirectoryname\`, 30) + `poster.jpg.dlbak`
-	require.Equal(t, `\\?\UNC\server\share\`+longUNC[len(`\\server\share\`):], openNoFollowLongPath(longUNC))
+	require.Equal(t, `\\?\UNC\server\share\`+longUNC[len(`\\server\share\`):], WindowsLongPath(longUNC))
 }
