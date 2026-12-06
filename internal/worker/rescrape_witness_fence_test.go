@@ -585,7 +585,7 @@ func TestInFlightProbesFoldCaseSentinels(t *testing.T) {
 	dir := "/tmp/posters/JCV-W"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".inflight-abc-1.a1.b2"), []byte("{}"), 0o644))
-	hit, err := rescrapeInFlightBackupPresent(fs, dir, "ABC-1")
+	hit, err := HasParkedRescrapeConflict(fs, dir, "ABC-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "variant-case sentinel fences the canonical probe")
 }
@@ -594,7 +594,7 @@ func TestInFlightProbesFoldCase(t *testing.T) {
 	dir := "/tmp/posters/JCF"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "abc-1.jpg.rsbak.a1.b2"), []byte("parked"), 0o644))
-	hit, err := rescrapeInFlightBackupPresent(fs, dir, "ABC-1")
+	hit, err := HasParkedRescrapeConflict(fs, dir, "ABC-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "folded probe catches the variant-case marker")
 }
@@ -646,7 +646,7 @@ func TestParkCanonicalPosterPairMarkerWriteFailure(t *testing.T) {
 	// the legs still parked fine
 	_, ferr := fs.Stat("/tmp/posters/JMW/PI-W-full.jpg.rsbak.a1.b2") // unknown nonce — just confirm SOME rsbak matches
 	_ = ferr
-	hit, herr := rescrapeInFlightBackupPresent(fs, "/tmp/posters/JMW", "PI-W")
+	hit, herr := HasParkedRescrapeConflict(fs, "/tmp/posters/JMW", "PI-W")
 	require.NoError(t, herr)
 	assert.True(t, hit, "rsbak marker landed")
 }
@@ -670,7 +670,7 @@ func TestRescrapeInFlightSentinelLifecycle(t *testing.T) {
 	// park with zero pre-existing legs still writes the sentinel
 	b := parkCanonicalPosterPair(fs, "/tmp/posters/JIF", "PI-4", 0)
 	require.NotEmpty(t, b.markerPath, "marker written even when no parkable legs")
-	hit, err := rescrapeInFlightBackupPresent(fs, "/tmp/posters/JIF", "PI-4")
+	hit, err := HasParkedRescrapeConflict(fs, "/tmp/posters/JIF", "PI-4")
 	require.NoError(t, err)
 	assert.True(t, hit, "sentinel marks in-flight even with empty park")
 	_, statErr := fs.Stat(b.markerPath)
@@ -744,11 +744,11 @@ func TestInflightMarkerAnchoringRejectsMisnames(t *testing.T) {
 	assert.False(t, markerAnchored(".inflight-PI-7.jpg"))
 	assert.False(t, markerAnchored(".inflight-PI-7.nothex"))
 	assert.True(t, markerAnchored(".inflight-PI-7.a14.f9"))
-	hit, err := rescrapeInFlightBackupPresent(fs, "/tmp/posters/JAM", "PI-7")
+	hit, err := HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-7")
 	require.NoError(t, err)
 	assert.False(t, hit, "mis-shaped sentinel-likes must not fence")
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/JAM/.inflight-PI-8.a14.f9", nil, 0o644))
-	hit2, _ := rescrapeInFlightBackupPresent(fs, "/tmp/posters/JAM", "PI-8")
+	hit2, _ := HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-8")
 	assert.True(t, hit2, "well-shaped sentinel fences")
 }
 
@@ -792,7 +792,7 @@ func TestWithRescrapeStatusConflictVerifySkipDisposesParked(t *testing.T) {
 	assert.Equal(t, "winner-committed", string(got), "winner bytes stand")
 	_, statErr := fs.Stat(parked.cropBak)
 	assert.Error(t, statErr, "verify-skipped parked copy disposed — fences unlock")
-	hit, _ := rescrapeInFlightBackupPresent(fs, dir, "CV-2")
+	hit, _ := HasParkedRescrapeConflict(fs, dir, "CV-2")
 	assert.False(t, hit, "no in-flight marker left behind")
 }
 
@@ -1205,23 +1205,23 @@ func TestPromoteWitnessPending_FoldMatters(t *testing.T) {
 	// payload with variant spelling:
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-1.json"),
 		[]byte(`{"poster_id":"abx-1","url":"https://x","result_id":"res-1"}`), 0o644))
-	hit, err := promoteWitnessPendingCore(fs, dir, "ABX-1")
+	hit, err := HasPendingPromoteWitness(fs, dir, "ABX-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "case-variant pending witness fences")
 
 	// legacy contentless payload under a variant NAME fences via folded name:
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-2.json"), []byte("{}"), 0o644))
-	hit2, err := promoteWitnessPendingCore(fs, dir, "ABX-2")
+	hit2, err := HasPendingPromoteWitness(fs, dir, "ABX-2")
 	require.NoError(t, err)
 	assert.True(t, hit2)
 
 	// unrelated spelling: no fence:
-	hit3, err := promoteWitnessPendingCore(fs, dir, "ZZZ-9")
+	hit3, err := HasPendingPromoteWitness(fs, dir, "ZZZ-9")
 	require.NoError(t, err)
 	assert.False(t, hit3)
 
 	// missing dir ⇒ no fence:
-	hit4, err := promoteWitnessPendingCore(fs, "/tmp/posters/NOPE", "ABX-1")
+	hit4, err := HasPendingPromoteWitness(fs, "/tmp/posters/NOPE", "ABX-1")
 	require.NoError(t, err)
 	assert.False(t, hit4)
 }

@@ -254,13 +254,18 @@ type stubControlledJob struct {
 	status         *worker.BatchJobStatus // optional; nil by default preserves prior behavior
 }
 
-func (s *stubControlledJob) GetID() string                                           { return "stub-job" }
-func (s *stubControlledJob) GetProfileID() string                                    { return "" }
-func (s *stubControlledJob) GetJobStatus() models.JobStatus                          { return models.JobStatusCompleted }
-func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus                       { return s.status }
-func (s *stubControlledJob) GetMovieResult(string) (*resultstore.MovieResult, error) { return nil, nil }
-func (s *stubControlledJob) Subscribe() worker.JobEventSubscriber                    { return nil }
-func (s *stubControlledJob) GetCurrentPhase() string                                 { return "" }
+func (s *stubControlledJob) GetID() string                     { return "stub-job" }
+func (s *stubControlledJob) GetProfileID() string              { return "" }
+func (s *stubControlledJob) GetJobStatus() models.JobStatus    { return models.JobStatusCompleted }
+func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus { return s.status }
+func (s *stubControlledJob) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
+	if s.status != nil {
+		return s.status.Results[fp], nil
+	}
+	return nil, nil
+}
+func (s *stubControlledJob) Subscribe() worker.JobEventSubscriber { return nil }
+func (s *stubControlledJob) GetCurrentPhase() string              { return "" }
 func (s *stubControlledJob) UpdateMovieFamily(context.Context, string, string, *models.Movie, worker.FamilySaveOptions) error {
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,10 +23,10 @@ func TestPromoteWitnessTraversalSafeName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, ".promote-..%2Fevil.json"), p, "traversal is escaped in place")
 	// codex r50 P2: injective encoding — A.B and A_B must never share a name.
-	assert.NotEqual(t, promoteWitnessName("A.B"), promoteWitnessName("A_B"))
+	assert.NotEqual(t, worker.PromoteWitnessName("A.B"), worker.PromoteWitnessName("A_B"))
 	got, err := afero.ReadFile(fs, p)
 	require.NoError(t, err)
-	var w promoteWitness
+	var w worker.PromoteWitness
 	require.NoError(t, json.Unmarshal(got, &w))
 	assert.Equal(t, "../evil", w.PosterID, "real identity preserved in content")
 	removePromoteWitness(fs, p)

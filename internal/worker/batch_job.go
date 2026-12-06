@@ -355,6 +355,32 @@ func (job *BatchJob) GetStatus() *BatchJobStatus {
 	}
 }
 
+// GetProgressCounts returns lightweight job counters without cloning results.
+func (job *BatchJob) GetProgressCounts() JobProgressCounts {
+	job.mu.RLock()
+	hasRetryFailures := len(job.applyRetryFailures) > 0
+	job.mu.RUnlock()
+	if hasRetryFailures {
+		status := job.GetStatus()
+		return JobProgressCounts{
+			TotalFiles:      status.TotalFiles,
+			Completed:       status.Completed,
+			Failed:          status.Failed,
+			ApplyGeneration: status.ApplyGeneration,
+		}
+	}
+	job.lifecycle.mu.RLock()
+	applyGen := job.lifecycle.applyGeneration
+	job.lifecycle.mu.RUnlock()
+	progressSnap := job.results.ProgressSnapshot()
+	return JobProgressCounts{
+		TotalFiles:      progressSnap.TotalFiles,
+		Completed:       progressSnap.Completed,
+		Failed:          progressSnap.Failed,
+		ApplyGeneration: applyGen,
+	}
+}
+
 // GetTempDir returns the job's temporary directory path.
 func (job *BatchJob) GetTempDir() string {
 	job.mu.RLock()

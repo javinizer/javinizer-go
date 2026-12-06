@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 // first crop witness.
 func TestWriteCropWitnessGuardedWritesWhenDirMissing(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	p, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-N", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	p, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-N", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.NoError(t, err)
 	assert.Contains(t, filepath.ToSlash(p), ".crop-PI-1.crop-1.json")
 }
@@ -31,9 +32,9 @@ func TestWriteCropWitnessGuardedSkipsUnrelatedEntries(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "note.txt"), []byte("x"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-OTHER-2.json"), []byte("{}"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OTHER-3.json"), []byte("{}"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-U", cropWitness{PosterID: "OTHER-1", ResultID: "r1", StageID: "OTHER-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-U", worker.CropWitness{PosterID: "OTHER-1", ResultID: "r1", StageID: "OTHER-1.crop-1"})
 	require.NoError(t, err, "seeding an other-poster crop witness")
-	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-U", cropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
+	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-U", worker.CropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
 	require.NoError(t, err, "unrelated entries must not fence")
 	_, statErr := fs.Stat(filepath.Join(dir, ".crop-OTHER-1.crop-1.json"))
 	assert.NoError(t, statErr, "foreign witness untouched")
@@ -45,12 +46,12 @@ func TestWriteCropWitnessGuardedFencesSamePoster(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := "/tmp/posters/JOB-F"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	first, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-F", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	first, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-F", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.NoError(t, err)
-	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-F", cropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
+	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-F", worker.CropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 	removeCropWitness(fs, first)
-	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-F", cropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
+	_, err = writeCropWitnessGuarded(fs, "/tmp", "JOB-F", worker.CropWitness{PosterID: "PI-1", ResultID: "r2", StageID: "PI-1.crop-2"})
 	require.NoError(t, err, "sweeping the witness readmits the crop")
 }
 
@@ -61,7 +62,7 @@ func TestWriteCropWitnessGuardedSkipsCorruptWitness(t *testing.T) {
 	dir := "/tmp/posters/JOB-C"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-PI-1.crop-x.json"), []byte("{nope"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-C", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-9"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-C", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-9"})
 	require.NoError(t, err)
 }
 
@@ -73,7 +74,7 @@ func TestWriteCropWitnessGuardedScanReadFileFails(t *testing.T) {
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, ".crop-PI-1.crop-x.json"), []byte("{}"), 0o644))
 	fs := &brokenFS{Fs: mem, failOpen: func(n string) bool { return strings.HasSuffix(n, ".json") }}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-R", cropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-R", worker.CropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness scan")
 }
@@ -84,13 +85,13 @@ func TestWriteCropWitnessGuardedReadDirFails(t *testing.T) {
 	dir := "/tmp/posters/JOB-D"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
 	fs := &brokenFS{Fs: mem, failOpen: func(n string) bool { return filepath.ToSlash(n) == "/tmp/posters/JOB-D" }}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-D", cropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-D", worker.CropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness scan")
 }
 
 func TestWriteCropWitnessGuardedNilFs(t *testing.T) {
-	_, err := writeCropWitnessGuarded(nil, "/nonexistent-tmp", "JOB-Z", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(nil, "/nonexistent-tmp", "JOB-Z", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	assert.Error(t, err, "osfs with a missing dir fails at the write stage")
 }
 
@@ -154,7 +155,7 @@ func TestWriteCropWitnessGuardedFencesPromoteWitness(t *testing.T) {
 	dir := "/tmp/posters/JOB-PM"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), []byte("{}"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-PM", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-PM", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 }
 
@@ -165,7 +166,7 @@ func TestWriteCropWitnessGuardedFencesRekeyWitness(t *testing.T) {
 	dir := "/tmp/posters/JOB-RK"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-PI-1.json"), []byte("{\"old_id\":\"PI-1\"}"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-RK", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-RK", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 }
 
@@ -174,7 +175,7 @@ func TestWriteCropWitnessGuardedFencesRekeyWitness(t *testing.T) {
 func TestRekeyScanDirReadError(t *testing.T) {
 	fs := &brokenFS{Fs: afero.NewMemMapFs(), failOpen: func(n string) bool { return filepath.ToSlash(n) == "/tmp/posters/JG-KD" }}
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JG-KD", 0o755))
-	_, err := rekeyWitnessIDsFor(fs, "/tmp/posters/JG-KD", "PI-1")
+	_, err := worker.HasPendingRekeyWitness(fs, "/tmp/posters/JG-KD", "PI-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rekey witness scan")
 }
@@ -183,7 +184,7 @@ func TestWriteCropWitnessGuardedPromoteStatErrorFailsClosed(t *testing.T) {
 	// codex cloud P1 reseat: the promote-pending probe is a content scan —
 	// wedge the directory enumeration itself; still fail-closed.
 	fs := &brokenFS{Fs: afero.NewMemMapFs(), failOpen: func(n string) bool { return filepath.ToSlash(n) == "/tmp/posters/JOB-PS" }}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-PS", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-PS", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness scan")
 }
@@ -193,7 +194,7 @@ func TestWriteCropWitnessGuardedRekeyStatErrorFailsClosed(t *testing.T) {
 	require.NoError(t, mem.MkdirAll("/tmp/posters/JOB-RS", 0o755))
 	require.NoError(t, afero.WriteFile(mem, "/tmp/posters/JOB-RS/.rekey-PI-1.json", []byte("{\"old_id\":\"PI-1\"}"), 0o644))
 	fs := &brokenFS{Fs: mem, failOpen: func(n string) bool { return strings.HasSuffix(n, ".rekey-PI-1.json") }}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-RS", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JOB-RS", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rekey witness scan")
 }
@@ -292,7 +293,7 @@ func TestCropGuardedSecondScanDirError(t *testing.T) {
 		count++
 		return count > 4 // promote #1, rekey #2, evict #3, parked #4 ok; crop scan (#5) wedges
 	}}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-D2", cropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-D2", worker.CropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness scan")
 }
@@ -309,7 +310,7 @@ func TestWriteCropGuardedParkedScanErrorFailsClosed(t *testing.T) {
 		count++
 		return count > 3 // promote #1, rekey #2, evict #3 ok; parked scan (#4) wedges
 	}}
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-CP", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-CP", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rescrape backup scan")
 }
@@ -365,7 +366,7 @@ func TestWriteCropWitnessGuardedFencesInflightSentinel(t *testing.T) {
 	dir := "/tmp/posters/JIF-B"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".inflight-PI-1.abc123.df"), []byte("{}"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JIF-B", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JIF-B", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 	assert.Contains(t, err.Error(), "in-flight rescrape")
 }
@@ -387,16 +388,16 @@ func TestWriteCropWitnessGuardedFencesParkedBackup(t *testing.T) {
 	dir := "/tmp/posters/JG-PK"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.rsbak.a1.b2"), []byte("litter"), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-PK", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JG-PK", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 	assert.Contains(t, err.Error(), "in-flight rescrape")
 	require.NoError(t, fs.Remove(filepath.Join(dir, "PI-1.jpg.rsbak.a1.b2")))
-	_, err = writeCropWitnessGuarded(fs, "/tmp", "JG-PK", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err = writeCropWitnessGuarded(fs, "/tmp", "JG-PK", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.NoError(t, err, "park cleared ⇒ crop admits")
 
 	// scan wedge fails closed
 	fs2 := &brokenFS{Fs: fs, failOpen: func(n string) bool { return filepath.ToSlash(n) == filepath.ToSlash(dir) }}
-	_, err = writeCropWitnessGuarded(fs2, "/tmp", "JG-PK", cropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+	_, err = writeCropWitnessGuarded(fs2, "/tmp", "JG-PK", worker.CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 	require.Error(t, err)
 }
 

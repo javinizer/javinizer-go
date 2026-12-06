@@ -74,6 +74,19 @@ type batchJobBase struct {
 	IsDeleted             bool                            `json:"is_deleted"`
 }
 
+// JobProgressCounts holds lightweight job progress counters without cloning results.
+type JobProgressCounts struct {
+	TotalFiles      int
+	Completed       int
+	Failed          int
+	ApplyGeneration uint64
+}
+
+// JobProgressCounter provides O(1) access to job progress counters.
+type JobProgressCounter interface {
+	GetProgressCounts() JobProgressCounts
+}
+
 // BatchJobStatus is a read-only snapshot of BatchJob state for API consumers.
 // Unlike *BatchJob, this type has no mutation methods and no internal pointers
 // back to the live job. API handlers should read from this snapshot, not from
@@ -552,12 +565,18 @@ type controlledJobAdapter struct {
 // Per DEEP-1: PhaseController now includes mutation methods (SetWorkflow,
 // SetBatchCfg, SetJobStatus, etc.) that were previously on BatchJob.
 type batchJobAdapter struct {
-	results resultstore.Store
+	results  resultstore.Store
+	countsFn func() JobProgressCounts
 	JobReader
 	resultstore.MovieLookup
 	PhaseController
 	JobCanceller
 	JobEditor
+}
+
+// GetProgressCounts returns lightweight job progress counters without cloning results.
+func (a *batchJobAdapter) GetProgressCounts() JobProgressCounts {
+	return a.countsFn()
 }
 
 // MarkPersistedMovie records a successful repository read on the unchanged live result.
