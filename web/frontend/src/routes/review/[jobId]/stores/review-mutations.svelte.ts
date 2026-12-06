@@ -797,20 +797,19 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 					...currentJob,
 					results: { ...currentJob.results },
 				};
-				const familyPaths = new Set<string>(siblingResultFilePaths(currentJob.results, resultId));
+				let targetFilePath: string | null = null;
 				for (const [filePath, result] of Object.entries(updatedJob.results)) {
 					const r = result as FileResult;
-					if (r.result_id === resultId || familyPaths.has(filePath)) {
-						familyPaths.add(filePath);
+					if (r.result_id === resultId) {
+						targetFilePath = filePath;
 						updatedJob.results[filePath] = {
 							...r,
 							movie: data.movie,
 							field_sources: data.field_sources ?? r.field_sources,
 							actress_sources: data.actress_sources ?? r.actress_sources,
-							...(r.result_id === resultId && data.revision !== undefined
-								? { revision: data.revision }
-								: {}),
+							...(data.revision !== undefined ? { revision: data.revision } : {}),
 						};
+						break;
 					}
 				}
 				if (data.revisions && Object.keys(data.revisions).length > 0) {
@@ -830,22 +829,22 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				deps.skipJobSync();
 				deps.setJob(updatedJob, mutationJobId, generation);
 
-				const editedMovies = deps.getEditedMovies();
-				const previewOverrides = deps.getPosterPreviewOverrides();
-				const isPosterOverride =
-					field === 'poster_url' || field === 'should_crop_poster' || field === 'cover_url';
-				for (const filePath of familyPaths) {
-					const movie = editedMovies.get(filePath);
+				if (targetFilePath) {
+					const editedMovies = deps.getEditedMovies();
+					const previewOverrides = deps.getPosterPreviewOverrides();
+					const isPosterOverride =
+						field === 'poster_url' || field === 'should_crop_poster' || field === 'cover_url';
+					const movie = editedMovies.get(targetFilePath);
 					if (movie && data.movie) {
 						const merged: Movie = { ...movie };
 						overlayFieldOverride(merged, field, data.movie);
-						editedMovies.set(filePath, merged);
+						editedMovies.set(targetFilePath, merged);
 					}
 					if (
 						isPosterOverride &&
 						(field !== 'cover_url' || !(movie?.poster_url ?? data.movie.poster_url))
 					) {
-						previewOverrides.delete(filePath);
+						previewOverrides.delete(targetFilePath);
 					}
 				}
 			}
