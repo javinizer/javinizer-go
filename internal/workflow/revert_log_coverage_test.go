@@ -153,7 +153,7 @@ func newTestDBRevertLog(t *testing.T) (RevertLog, *database.DB) {
 
 	repo := database.NewBatchFileOperationRepository(db)
 	fs := afero.NewMemMapFs()
-	return NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "test-job", fs, template.NewEngine(), nil, nil), db
+	return NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "test-job", fs, template.NewEngine(), nil), db
 }
 
 func TestDBRevertLog_Begin_NilMovie(t *testing.T) {
@@ -450,7 +450,7 @@ func TestDBRevertLog_CaptureSnapshot_MultipartFile(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/source/ABC-001-cd1.nfo", []byte("<movie><title>Multipart</title></movie>"), 0644))
 
 	repo := database.NewBatchFileOperationRepository(db)
-	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-multipart", fs, template.NewEngine(), nil, nil)
+	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-multipart", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "ABC-001", Title: "Test Movie"}
 	match := models.FileMatchInfo{Path: "/source/ABC-001-cd1.mp4", MovieID: "ABC-001", IsMultiPart: true, PartSuffix: "-cd1", PartNumber: 1}
@@ -482,7 +482,7 @@ func TestDBRevertLog_CaptureSnapshot_NilConfig(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	repo := database.NewBatchFileOperationRepository(db)
 	// Nil config — should use default NFONameConfig
-	rl := NewDBRevertLog(repo, nil, "job-nil-cfg", fs, template.NewEngine(), nil, nil)
+	rl := NewDBRevertLog(repo, nil, "job-nil-cfg", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "NILCFG-001", Title: "Test"}
 	match := models.FileMatchInfo{Path: "/src/NILCFG-001.mp4", MovieID: "NILCFG-001"}
@@ -520,7 +520,7 @@ func TestDBRevertLog_CaptureSnapshot_NFONotFound(t *testing.T) {
 
 	fs := afero.NewMemMapFs()
 	repo := database.NewBatchFileOperationRepository(db)
-	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-no-nfo", fs, template.NewEngine(), nil, nil)
+	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-no-nfo", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "NONFO-001", Title: "Test"}
 	match := models.FileMatchInfo{Path: "/src/NONFO-001.mp4", MovieID: "NONFO-001"}
@@ -560,7 +560,7 @@ func TestDBRevertLog_CaptureSnapshot_UpdatesOriginalDirPath(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/source/DIRTEST-001.nfo", []byte("<movie/>"), 0644))
 
 	repo := database.NewBatchFileOperationRepository(db)
-	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-dirpath", fs, template.NewEngine(), nil, nil)
+	rl := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfoCfg}, "job-dirpath", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "DIRTEST-001", Title: "Test"}
 	match := models.FileMatchInfo{Path: "/source/DIRTEST-001.mp4", MovieID: "DIRTEST-001"}
@@ -585,7 +585,7 @@ func TestDBRevertLog_CaptureSnapshot_UpdatesOriginalDirPath(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNewRevertLogFromConfig_NilConfig(t *testing.T) {
-	rl := NewRevertLogFromConfig(nil, nil, "job", nil, nil, nil, nil)
+	rl := NewRevertLogFromConfig(nil, nil, "job", nil, nil, nil)
 	assert.IsType(t, noOpRevertLog{}, rl, "nil config should return noOpRevertLog")
 }
 
@@ -593,7 +593,7 @@ func TestNewRevertLogFromConfig_AllowRevertFalse(t *testing.T) {
 	// AllowRevert=false no longer gates recording — operations are always recorded
 	// so the operations list works regardless of the revert toggle. Only the
 	// nil-repo/nil-cfg defensive paths return noOpRevertLog.
-	rl := NewRevertLogFromConfig(mocks.NewMockBatchFileOperationRepositoryInterface(t), &RevertLogConfig{AllowRevert: false}, "job", nil, nil, nil, nil)
+	rl := NewRevertLogFromConfig(mocks.NewMockBatchFileOperationRepositoryInterface(t), &RevertLogConfig{AllowRevert: false}, "job", nil, nil, nil)
 	assert.IsType(t, &dbRevertLog{}, rl, "AllowRevert=false should return dbRevertLog (recording is independent of the revert toggle)")
 }
 
@@ -611,7 +611,7 @@ func TestNewRevertLogFromConfig_AllowRevertTrue(t *testing.T) {
 	require.NoError(t, err)
 
 	repo := database.NewBatchFileOperationRepository(db)
-	rl := NewRevertLogFromConfig(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfo.ConfigFromAppConfig(appCfg, nfo.NFONameConfigFromAppConfig(appCfg))}, "job", afero.NewMemMapFs(), template.NewEngine(), nil, nil)
+	rl := NewRevertLogFromConfig(repo, &RevertLogConfig{AllowRevert: true, NFOCfg: nfo.ConfigFromAppConfig(appCfg, nfo.NFONameConfigFromAppConfig(appCfg))}, "job", afero.NewMemMapFs(), template.NewEngine(), nil)
 	assert.NotNil(t, rl)
 	// Should NOT be noOpRevertLog
 	_, isNoOp := rl.(noOpRevertLog)
@@ -623,7 +623,7 @@ func TestNewRevertLogFromConfig_AllowRevertTrue(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNewDBRevertLog(t *testing.T) {
-	rl := NewDBRevertLog(nil, nil, "test-job", nil, nil, nil, nil)
+	rl := NewDBRevertLog(nil, nil, "test-job", nil, nil, nil)
 	assert.NotNil(t, rl)
 }
 

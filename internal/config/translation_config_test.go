@@ -252,6 +252,26 @@ func TestOpenAICompatibleTranslationConfig_NormalizedBackendType(t *testing.T) {
 	}
 }
 
+func TestTranslationConfig_EffectiveGoogleMode(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    models.GoogleMode
+		expected models.GoogleMode
+	}{
+		{"empty defaults to free", "", models.GoogleModeFree},
+		{"whitespace defaults to free", "  ", models.GoogleModeFree},
+		{"free normalized", " FREE ", models.GoogleModeFree},
+		{"paid normalized", " PaId ", models.GoogleModePaid},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := TranslationConfig{Google: GoogleTranslationConfig{Mode: tc.input}}
+			assert.Equal(t, tc.expected, cfg.EffectiveGoogleMode())
+		})
+	}
+}
+
 func TestOpenAICompatibleTranslationConfig_EffectiveEnableThinking(t *testing.T) {
 	t.Run("nil returns false", func(t *testing.T) {
 		cfg := OpenAICompatibleTranslationConfig{}

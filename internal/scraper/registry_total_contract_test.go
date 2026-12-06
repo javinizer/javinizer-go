@@ -1,6 +1,7 @@
 package scraper
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -21,10 +22,10 @@ func TestPopulateScraperRegistryEmptyOverridesPreservesInstances(t *testing.T) {
 				return nil, nil
 			},
 		})
-		got := PopulateScraperRegistry(reg, ScraperRegistryConfig{Overrides: overrides}, nil, nil)
+		got := PopulateScraperRegistry(reg, ScraperRegistryConfig{Overrides: overrides}, nil, nil, nil)
 		require.Same(t, reg, got)
 		require.Equal(t, []models.Scraper{existing}, got.GetAllInstances())
-		compatible, err := NewDefaultScraperRegistryFrom(reg, ScraperRegistryConfig{Overrides: overrides}, nil, nil)
+		compatible, err := NewDefaultScraperRegistryFrom(reg, ScraperRegistryConfig{Overrides: overrides}, nil, nil, nil)
 		require.NoError(t, err)
 		require.Same(t, got, compatible)
 	}
@@ -63,10 +64,10 @@ func TestRegistryPopulationKeepsHealthyScrapersAfterConstructorFailure(t *testin
 			var got *scraperutil.ScraperRegistry
 			if compatible {
 				var err error
-				got, err = NewDefaultScraperRegistryFrom(reg, cfg, nil, nil)
+				got, err = NewDefaultScraperRegistryFrom(reg, cfg, nil, nil, nil)
 				require.NoError(t, err)
 			} else {
-				got = PopulateScraperRegistry(reg, cfg, nil, nil)
+				got = PopulateScraperRegistry(reg, cfg, nil, nil, nil)
 			}
 			require.Same(t, reg, got)
 			require.Equal(t, map[string]int{"healthy": 1, "unavailable": 1}, calls)
@@ -87,4 +88,27 @@ type populationLifetimeScraper struct {
 func (s *populationLifetimeScraper) Close() error {
 	s.closes++
 	return nil
+}
+
+type registryActressLookup struct{}
+
+func (registryActressLookup) FindByDMMID(context.Context, int) (*models.Actress, error) {
+	return nil, nil
+}
+
+func TestPopulateScraperRegistryPassesActressLookup(t *testing.T) {
+	for _, lookup := range []models.ActressDMMIDLookup{nil, registryActressLookup{}} {
+		reg := scraperutil.NewScraperRegistry()
+		var got scraperutil.ScraperDeps
+		reg.Register(scraperutil.ScraperRegistration{
+			Name: "probe",
+			Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
+				got = deps
+				return &testScraper{name: "probe", enabled: true}, nil
+			},
+		})
+		PopulateScraperRegistry(reg, ScraperRegistryConfig{Overrides: map[string]models.ScraperSettings{"probe": {Enabled: true}}}, nil, nil, lookup)
+		require.Equal(t, lookup, got.ActressLookup)
+		require.NoError(t, reg.Close())
+	}
 }

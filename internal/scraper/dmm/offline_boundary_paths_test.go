@@ -86,5 +86,7 @@ func TestOfflineActressLookupCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
-	require.Empty(t, s.extractRomajiVariantsFromActressPageCtx(ctx, 12345))
+	variants, ok := s.extractRomajiVariantsFromActressPageCtx(ctx, 12345)
+	require.Empty(t, variants)
+	require.False(t, ok, "a cancelled lookup is not a definitive miss")
 }

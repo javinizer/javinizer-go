@@ -39,7 +39,6 @@ func TestApplyOrchestrator_OperationModeOverride_PicksCorrectStrategy(t *testing
 		org,
 		nil,
 		nil,
-		&applyStubNFO{},
 		ApplyConfig{},
 		nil,
 		noOpRevertLog{},

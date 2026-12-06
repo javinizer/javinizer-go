@@ -1,8 +1,8 @@
 package genre
 
 import (
+	"context"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -169,62 +169,29 @@ func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Hand
 }
 
 func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.Query("id")
-		original := strings.TrimSpace(c.Query(originalKey))
-
-		if idStr != "" {
-			id, err := strconv.ParseUint(idStr, 10, 64)
+	return deleteReplacementByIDOrOriginal(replacementDeleteOps{
+		label: "word replacement",
+		findByID: func(ctx context.Context, id uint) (string, error) {
+			r, err := deps.WordReplacementRepo.FindByID(ctx, id)
 			if err != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id must be a number"})
-				return
+				return "", err
 			}
-
-			replacement, err := deps.WordReplacementRepo.FindByID(c.Request.Context(), uint(id))
+			return r.Original, nil
+		},
+		deleteByID: func(ctx context.Context, id uint) error {
+			return deps.WordReplacementRepo.DeleteByID(ctx, id)
+		},
+		findByOriginal: func(ctx context.Context, orig string) (string, error) {
+			r, err := deps.WordReplacementRepo.FindByOriginal(ctx, orig)
 			if err != nil {
-				if database.IsNotFound(err) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "word replacement not found"})
-					return
-				}
-				core.RespondInternalError(c, err)
-				return
+				return "", err
 			}
-
-			if err := deps.WordReplacementRepo.DeleteByID(c.Request.Context(), uint(id)); err != nil {
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			invalidate()
-
-			c.JSON(http.StatusOK, gin.H{messageResponseKey: "word replacement deleted", originalKey: replacement.Original})
-			return
-		}
-
-		if original != "" {
-			existing, err := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), original)
-			if err != nil {
-				if database.IsNotFound(err) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "word replacement not found"})
-					return
-				}
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			if err := deps.WordReplacementRepo.Delete(c.Request.Context(), original); err != nil {
-				core.RespondInternalError(c, err)
-				return
-			}
-
-			invalidate()
-
-			c.JSON(http.StatusOK, gin.H{messageResponseKey: "word replacement deleted", originalKey: existing.Original})
-			return
-		}
-
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id or original query parameter is required"})
-	}
+			return r.Original, nil
+		},
+		deleteByOriginal: func(ctx context.Context, orig string) error {
+			return deps.WordReplacementRepo.Delete(ctx, orig)
+		},
+	}, invalidate)
 }
 
 type wordReplacementImportRequest struct {

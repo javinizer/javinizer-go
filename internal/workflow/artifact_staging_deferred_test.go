@@ -88,14 +88,6 @@ func TestPrepareArtifactInPlaceCopyKeepsStagedVideoCopy(t *testing.T) {
 	assert.True(t, exists, "in-place stages a real video copy")
 }
 
-type noPlanOrganizer struct{}
-
-func (noPlanOrganizer) Organize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
-	return nil, errors.New("unused")
-}
-
-// The deferred organize step requires the planner seam: an organizer without
-// PlanOrganize must fail the organize step instead of silently doing nothing.
 func TestDeferredOrganizeRequiresPlanningSeam(t *testing.T) {
 	base, root, _, _, _, _, match := pr260FencedFiles(t, "defer-noseam")
 	dest := filepath.Join(root, "library")
@@ -107,8 +99,10 @@ func TestDeferredOrganizeRequiresPlanningSeam(t *testing.T) {
 		Organize:         OrganizeOptions{MoveFiles: true},
 		Download:         true,
 	}
-	_, err := (&applyOrchImpl{fs: base, organizer: noPlanOrganizer{}}).Execute(context.Background(), cmd)
-	require.ErrorContains(t, err, "planning seam")
+	orch := &applyOrchImpl{fs: base, organizer: nil}
+	_, err := orch.Execute(context.Background(), cmd)
+	require.ErrorContains(t, err, "artifact publication has no organize result")
+	require.ErrorContains(t, orch.stepOrganize(context.Background(), cmd, &applyPipelineState{movie: cmd.Movie}, &stepCompletion{}), "organize requires an organizer")
 }
 
 // A planning failure in the deferred organize step aborts the pipeline.
@@ -410,7 +404,7 @@ func TestRecordMoveIntentJournalsPendingMoveOnly(t *testing.T) {
 	movie := pr260FencedMovie(t, db, "move-intent", "")
 	fs, root, source, _, _, _, match := pr260FencedFiles(t, "move-intent")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "move-intent", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "move-intent", fs, nil, nil)
 	dest := filepath.Join(root, "library")
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest})
 	require.NoError(t, err)
@@ -714,7 +708,7 @@ func TestReconcileMoveIntentsReplacesPending(t *testing.T) {
 	movie := pr260FencedMovie(t, db, "reconcile-settle", "")
 	fs, root, source, _, _, _, match := pr260FencedFiles(t, "reconcile-settle")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "reconcile-settle", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "reconcile-settle", fs, nil, nil)
 	dest := filepath.Join(root, "library")
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest})
 	require.NoError(t, err)
@@ -1264,7 +1258,7 @@ func TestDeferredMoveGenericSiblingPinPromotesAndReverts(t *testing.T) {
 	dest := filepath.Join(root, "library")
 	orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "sibling-promote-w161", fs, nil, nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "sibling-promote-w161", fs, nil, nil)
 	cmd := pr260FencedCommand(&movie, match, dest, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
 
 	result, err := orch.Execute(t.Context(), cmd)

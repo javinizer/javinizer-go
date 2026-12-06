@@ -17,7 +17,7 @@ import (
 func TestFixedChatRequestWireContract(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		adapter    LLMChatAdapter
+		adapter    llmChatAdapter
 		path, want string
 		headers    map[string]string
 	}{

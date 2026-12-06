@@ -124,103 +124,89 @@ func (s *RuntimeGenreConfigStore) SetFavoriteGenres(ctx context.Context, genres 
 	})
 }
 
-// AddIgnoreGenre atomically appends genre to ignore_genres under ConfigUpdateMu
-// so concurrent POST requests cannot lose updates. It returns the resulting
-// list and changed=true when the genre was newly added; changed=false means the
-// genre was already present (idempotent). The read-modify-write happens inside
-// persist, which clones, mutates, saves, and publishes while holding the lock.
+func (s *RuntimeGenreConfigStore) addListItem(selectList func(*config.Config) *[]string, genre string) ([]string, bool, error) {
+	var result []string
+	var changed bool
+	err := s.persist(func(cfg *config.Config) {
+		target := selectList(cfg)
+		if containsString(*target, genre) {
+			result = cloneStrings(*target)
+			return
+		}
+		result = append(cloneStrings(*target), genre)
+		changed = true
+		*target = result
+	})
+	return result, changed, err
+}
+
+func (s *RuntimeGenreConfigStore) removeListItem(selectList func(*config.Config) *[]string, genre string) ([]string, bool, error) {
+	var result []string
+	var changed bool
+	err := s.persist(func(cfg *config.Config) {
+		target := selectList(cfg)
+		if !containsString(*target, genre) {
+			result = cloneStrings(*target)
+			return
+		}
+		result = removeString(*target, genre)
+		changed = true
+		*target = result
+	})
+	return result, changed, err
+}
+
+func ignoreGenreList(cfg *config.Config) *[]string   { return &cfg.Metadata.IgnoreGenres }
+func favoriteGenreList(cfg *config.Config) *[]string { return &cfg.WebUI.Favorites.Genre }
+
+// AddIgnoreGenre atomically appends genre to ignore_genres.
 func (s *RuntimeGenreConfigStore) AddIgnoreGenre(_ context.Context, genre string) ([]string, bool, error) {
-	var result []string
-	var changed bool
-	err := s.persist(func(cfg *config.Config) {
-		current := cfg.Metadata.IgnoreGenres
-		if containsString(current, genre) {
-			result = cloneStrings(current)
-			return
-		}
-		result = append(cloneStrings(current), genre)
-		changed = true
-		cfg.Metadata.IgnoreGenres = result
-	})
-	return result, changed, err
+	return s.addListItem(ignoreGenreList, genre)
 }
 
-// RemoveIgnoreGenre atomically removes genre from ignore_genres under
-// ConfigUpdateMu. changed=false means the genre was not present.
+// RemoveIgnoreGenre atomically removes genre from ignore_genres.
 func (s *RuntimeGenreConfigStore) RemoveIgnoreGenre(_ context.Context, genre string) ([]string, bool, error) {
-	var result []string
-	var changed bool
-	err := s.persist(func(cfg *config.Config) {
-		current := cfg.Metadata.IgnoreGenres
-		if !containsString(current, genre) {
-			result = cloneStrings(current)
-			return
-		}
-		result = removeString(current, genre)
-		changed = true
-		cfg.Metadata.IgnoreGenres = result
-	})
-	return result, changed, err
+	return s.removeListItem(ignoreGenreList, genre)
 }
 
-// AddFavoriteGenre atomically appends genre to the favorites list under
-// ConfigUpdateMu. changed=false means the genre was already a favorite.
+// AddFavoriteGenre atomically appends genre to the favorites list.
 func (s *RuntimeGenreConfigStore) AddFavoriteGenre(_ context.Context, genre string) ([]string, bool, error) {
-	var result []string
-	var changed bool
-	err := s.persist(func(cfg *config.Config) {
-		current := cfg.WebUI.Favorites.Genre
-		if containsString(current, genre) {
-			result = cloneStrings(current)
-			return
-		}
-		result = append(cloneStrings(current), genre)
-		changed = true
-		cfg.WebUI.Favorites.Genre = result
-	})
-	return result, changed, err
+	return s.addListItem(favoriteGenreList, genre)
 }
 
-// RemoveFavoriteGenre atomically removes genre from the favorites list under
-// ConfigUpdateMu. changed=false means the genre was not a favorite.
+// RemoveFavoriteGenre atomically removes genre from the favorites list.
 func (s *RuntimeGenreConfigStore) RemoveFavoriteGenre(_ context.Context, genre string) ([]string, bool, error) {
-	var result []string
-	var changed bool
-	err := s.persist(func(cfg *config.Config) {
-		current := cfg.WebUI.Favorites.Genre
-		if !containsString(current, genre) {
-			result = cloneStrings(current)
-			return
-		}
-		result = removeString(current, genre)
-		changed = true
-		cfg.WebUI.Favorites.Genre = result
-	})
-	return result, changed, err
+	return s.removeListItem(favoriteGenreList, genre)
 }
 
-// persist clones the live config, applies mutate, writes the YAML file, and
-// publishes the result. The clone-and-mutate-then-publish flow keeps the
-// in-memory config and on-disk config consistent: the published pointer is
-// the same one written to disk, so concurrent GetConfig readers cannot observe
-// a config that diverges from the file. ConfigUpdateMu serializes this against
-// full-config PUT saves.
 func (s *RuntimeGenreConfigStore) persist(mutate func(*config.Config)) error {
 	if err := s.requireRuntime(); err != nil {
 		return err
 	}
-	rs := s.rt.GetRuntime()
-	rs.ConfigUpdateMu.Lock()
-	defer rs.ConfigUpdateMu.Unlock()
+	var persistErr error
+	s.rt.GetRuntime().WithConfigUpdateLock(func() {
+		base := s.rt.DiskConfigSnapshot()
+		if base == nil {
+			base = s.current()
+		}
+		persistedCfg := base.Clone()
+		mutate(persistedCfg)
 
-	cfg := s.current().Clone()
-	mutate(cfg)
+		sparseCtx, err := s.rt.SparseSaveContext()
+		if err != nil {
+			persistErr = fmt.Errorf("failed to prepare genre config save: %w", err)
+			return
+		}
+		if err := config.NewConfigStorage(nil, nil).SaveSparse(persistedCfg, s.configFile, sparseCtx); err != nil {
+			persistErr = fmt.Errorf("failed to save genre config: %w", err)
+			return
+		}
 
-	if err := config.Save(cfg, s.configFile); err != nil {
-		return fmt.Errorf("failed to save genre config: %w", err)
-	}
-	s.rt.SetConfig(cfg)
-	return nil
+		runtimeCfg := persistedCfg.Clone()
+		config.ApplyEnvironmentOverrides(runtimeCfg)
+		s.rt.PublishPersistedConfig(runtimeCfg, persistedCfg)
+	})
+	return persistErr
 }
 
 func cloneStrings(s []string) []string {

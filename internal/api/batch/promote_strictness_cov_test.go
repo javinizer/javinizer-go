@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,7 +84,7 @@ func TestRemovePromoteWitnessNilFs(t *testing.T) {
 func TestWriteCropWitnessNilFs(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JC", 0o755))
-	p, err := writeCropWitness(fs, "/tmp", "JC", cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
+	p, err := writeCropWitness(fs, "/tmp", "JC", worker.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.NoError(t, err)
 	assert.Contains(t, p, ".crop-stage-1.json")
 }
@@ -139,7 +140,7 @@ func TestWriteCropWitnessRenameError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JR", 0o755))
 	noRename := noRenameBatchFs{Fs: fs}
-	_, err := writeCropWitness(noRename, "/tmp", "JR", cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
+	_, err := writeCropWitness(noRename, "/tmp", "JR", worker.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness rename")
 }
@@ -186,19 +187,25 @@ func TestPromoteWitnessConflict_FoldsCase(t *testing.T) {
 	// content-driven: payload carries the variant spelling
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abc-1.json"),
 		[]byte(`{"poster_id":"abc-1","url":"https://x"}`), 0o644))
-	err := promoteWitnessConflict(fs, dir, "ABC-1")
-	require.ErrorIs(t, err, errPromoteWitnessPending)
+	hit, err := worker.HasPendingPromoteWitness(fs, dir, "ABC-1")
+	require.NoError(t, err)
+	assert.True(t, hit)
 
 	// legacy contentless payload: name-derived fallback must also fold
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-def-2.json"), []byte("{}"), 0o644))
-	err = promoteWitnessConflict(fs, dir, "DEF-2")
-	require.ErrorIs(t, err, errPromoteWitnessPending)
+	hit, err = worker.HasPendingPromoteWitness(fs, dir, "DEF-2")
+	require.NoError(t, err)
+	assert.True(t, hit)
 
 	// unrelated witness: no fence
-	require.NoError(t, promoteWitnessConflict(fs, dir, "OTH-9"))
+	hit, err = worker.HasPendingPromoteWitness(fs, dir, "OTH-9")
+	require.NoError(t, err)
+	assert.False(t, hit)
 
 	// missing dir: no witnesses
-	require.NoError(t, promoteWitnessConflict(fs, "/tmp/posters/NOPE", "ABC-1"))
+	hit, err = worker.HasPendingPromoteWitness(fs, "/tmp/posters/NOPE", "ABC-1")
+	require.NoError(t, err)
+	assert.False(t, hit)
 }
 
 type witnessReadWedgeFS struct {
@@ -219,7 +226,7 @@ func TestPromoteWitnessConflictReadErrorFailsClosed(t *testing.T) {
 	dir := "/tmp/posters/JRW"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abc-1.json"), []byte("{}"), 0o644))
-	err := promoteWitnessConflict(witnessReadWedgeFS{Fs: fs, suffix: ".json"}, dir, "ABC-1")
+	_, err := worker.HasPendingPromoteWitness(witnessReadWedgeFS{Fs: fs, suffix: ".json"}, dir, "ABC-1")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, errPromoteWitnessPending, "not a pending verdict — a fault verdict")
 }
@@ -242,7 +249,7 @@ func TestWriteCropWitnessGuarded_PromoteFenceFoldsCase(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abc-4.json"),
 		[]byte(`{"poster_id":"abc-4","url":"https://x"}`), 0o644))
-	_, err := writeCropWitnessGuarded(fs, "/tmp", "JCV3", cropWitness{PosterID: "ABC-4", ResultID: "res-1", StageID: "stage-x", CroppedURL: "https://y"})
+	_, err := writeCropWitnessGuarded(fs, "/tmp", "JCV3", worker.CropWitness{PosterID: "ABC-4", ResultID: "res-1", StageID: "stage-x", CroppedURL: "https://y"})
 	require.ErrorIs(t, err, errCropWitnessPending)
 }
 
@@ -253,10 +260,10 @@ func TestCropWitnessConflict_FoldsCase(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-1.json"),
 		[]byte(`{"poster_id":"abc-9","stage_id":"stage-1"}`), 0o644))
-	name, err := cropWitnessConflict(fs, dir, "ABC-9")
+	name, err := worker.FindPendingCropWitness(fs, dir, "ABC-9")
 	require.NoError(t, err)
 	assert.Equal(t, ".crop-stage-1.json", name, "case-variant pending witness still fences")
-	name2, err := cropWitnessConflict(fs, dir, "OTH-9")
+	name2, err := worker.FindPendingCropWitness(fs, dir, "OTH-9")
 	require.NoError(t, err)
 	assert.Empty(t, name2)
 }
@@ -317,7 +324,7 @@ func TestWritePromoteWitnessNilFsRealOS(t *testing.T) {
 func TestWriteCropWitnessNilFsRealOS(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "posters", "JNIL"), 0o755))
-	p, err := writeCropWitness(nil, tmpDir, "JNIL", cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
+	p, err := writeCropWitness(nil, tmpDir, "JNIL", worker.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.NoError(t, err)
 	assert.Contains(t, p, ".crop-stage-1.json")
 	os.Remove(p)
@@ -366,7 +373,7 @@ func TestWriteCropWriteFileError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JCE", 0o755))
 	failWrite := &failWriteOpenBatchFS{Fs: fs, failSuffix: ".tmp"}
-	_, err := writeCropWitness(failWrite, "/tmp", "JCE", cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
+	_, err := writeCropWitness(failWrite, "/tmp", "JCE", worker.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness write")
 }

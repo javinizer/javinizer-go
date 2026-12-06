@@ -24,29 +24,14 @@ type eventSubscriber struct {
 	deps eventSubscriberDeps
 }
 
-// eventSubscriberDeps holds the narrow interface the eventSubscriber
-// needs from the parent Model, replacing a full *Model back-reference.
 type eventSubscriberDeps struct {
-	// addLog records a user-visible log message.
-	addLog func(level, message string)
-	// addConsoleOutput appends a line to the console panel.
-	addConsoleOutput func(output string)
-	// settingsMgrApply pushes the current settings snapshot to the sort service.
-	settingsMgrApply func()
-	// setManualSearchSortSvc wires the sort service into the manual search modal.
+	addLog                 func(level, message string)
+	addConsoleOutput       func(output string)
+	settingsMgrApply       func()
 	setManualSearchSortSvc func(svc SortService)
-	// setSettingsMgrDeps wires the settingsManager deps (apply + log).
-	setSettingsMgrDeps func(deps settingsManagerDeps)
-	// pushSettings is the Model method that pushes a settingsSnapshot to the sort service.
-	pushSettings func(s settingsSnapshot)
-	// getElapsed returns the elapsed time since processing started.
-	getElapsed func() time.Duration
-	// setStartTime records when processing started.
-	setStartTime func(time.Time)
-	// loc translates a message id (with optional template data) for the current
-	// TUI locale. It is nil-safe so the subscriber cannot panic if the
-	// localizer failed to construct at startup.
-	loc func(id string, template ...map[string]any) string
+	setSettingsMgrDeps     func(deps settingsManagerDeps)
+	getElapsed             func() time.Duration
+	loc                    func(id string, template ...map[string]any) string
 }
 
 // newEventSubscriber creates a subscriber wired to the given deps.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,8 +67,8 @@ func TestDisplayIdentityTupleSplit(t *testing.T) {
 }
 
 func TestTrimDisplayZeros(t *testing.T) {
-	assert.Equal(t, "156", trimDisplayZeros("0156"))
-	assert.Equal(t, "0", trimDisplayZeros("000"))
-	assert.Equal(t, "0", trimDisplayZeros("0"))
-	assert.Equal(t, "28123", trimDisplayZeros("28123"))
+	assert.Equal(t, "156", remasterid.TrimNumberZeros("0156"))
+	assert.Equal(t, "0", remasterid.TrimNumberZeros("000"))
+	assert.Equal(t, "0", remasterid.TrimNumberZeros("0"))
+	assert.Equal(t, "28123", remasterid.TrimNumberZeros("28123"))
 }

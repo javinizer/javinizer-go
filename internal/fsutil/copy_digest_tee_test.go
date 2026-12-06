@@ -34,7 +34,7 @@ func TestCopyFileNoReplaceDigest_TeeCertifiesDestination(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(src, content, 0o644))
 
-	digest, err := CopyFileNoReplaceDigest(base, src, dst)
+	digest, err := copyFileNoReplaceDigest(base, src, dst)
 	require.NoError(t, err)
 	assert.Equal(t, sha256HexW(content), digest)
 	landed, readErr := os.ReadFile(dst)
@@ -42,14 +42,14 @@ func TestCopyFileNoReplaceDigest_TeeCertifiesDestination(t *testing.T) {
 	assert.Equal(t, sha256HexW(landed), digest, "the returned digest certifies exactly the published bytes")
 
 	t.Run("occupied destination refuses with an empty digest", func(t *testing.T) {
-		again, err := CopyFileNoReplaceDigest(base, src, dst)
+		again, err := copyFileNoReplaceDigest(base, src, dst)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrPublishCollision)
 		assert.Empty(t, again)
 	})
 
 	t.Run("missing source carries no digest", func(t *testing.T) {
-		again, err := CopyFileNoReplaceDigest(base, filepath.Join(root, "absent.mkv"), filepath.Join(root, "x"))
+		again, err := copyFileNoReplaceDigest(base, filepath.Join(root, "absent.mkv"), filepath.Join(root, "x"))
 		require.Error(t, err)
 		assert.Empty(t, again)
 	})
@@ -64,14 +64,14 @@ func TestCopyFileNoReplaceVerifiedDigest_AdmittedBytesCertified(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, content, 0o644))
 	admit := func(string, os.FileInfo) error { return nil }
 
-	digest, err := CopyFileNoReplaceVerifiedDigest(base, src, dst, admit)
+	digest, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, dst, admit, stagingFileMode())
 	require.NoError(t, err)
 	assert.Equal(t, sha256HexW(content), digest)
 	assert.Equal(t, content, func() []byte { b, _ := os.ReadFile(dst); return b }())
 
 	t.Run("a refusing proof publishes nothing and no digest", func(t *testing.T) {
 		sentinel := errors.New("not the admitted object")
-		again, err := CopyFileNoReplaceVerifiedDigest(base, src, filepath.Join(root, "out2", "dst.mkv"), func(string, os.FileInfo) error { return sentinel })
+		again, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, filepath.Join(root, "out2", "dst.mkv"), func(string, os.FileInfo) error { return sentinel }, stagingFileMode())
 		require.ErrorIs(t, err, ErrTakeAsideForeign)
 		assert.Empty(t, again)
 		_, statErr := os.Stat(filepath.Join(root, "out2", "dst.mkv"))
@@ -79,14 +79,14 @@ func TestCopyFileNoReplaceVerifiedDigest_AdmittedBytesCertified(t *testing.T) {
 	})
 
 	t.Run("occupied destination refuses with an empty digest", func(t *testing.T) {
-		again, err := CopyFileNoReplaceVerifiedDigest(base, src, dst, admit)
+		again, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, ErrPublishCollision)
 		assert.Empty(t, again)
 	})
 
 	t.Run("nil proof degrades to the by-name digest twin", func(t *testing.T) {
 		dst2 := filepath.Join(root, "out3", "dst.mkv")
-		again, err := CopyFileNoReplaceVerifiedDigest(base, src, dst2, nil)
+		again, _, err := CopyFileNoReplaceVerifiedDigestMode(base, src, dst2, nil, stagingFileMode())
 		require.NoError(t, err)
 		assert.Equal(t, sha256HexW(content), again)
 	})
@@ -99,11 +99,11 @@ func TestCopyFileNoReplaceDigest_ClassifyDoneCarriesNoDigest(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "src.mkv")
 	require.NoError(t, os.WriteFile(src, []byte("self"), 0o644))
-	digest, err := CopyFileNoReplaceDigest(base, src, src)
+	digest, err := copyFileNoReplaceDigest(base, src, src)
 	require.NoError(t, err, "lexical self-copy classifies done without error")
 	assert.Empty(t, digest, "no publish happened — no digest may be attributed")
 	assert.Empty(t, func() string {
-		d, _ := CopyFileNoReplaceVerifiedDigest(base, src, src, func(string, os.FileInfo) error { return nil })
+		d, _, _ := CopyFileNoReplaceVerifiedDigestMode(base, src, src, func(string, os.FileInfo) error { return nil }, stagingFileMode())
 		return d
 	}())
 }
@@ -178,7 +178,7 @@ func TestCopyFileNoReplaceDigest_FaultLegs(t *testing.T) {
 
 	t.Run("destination directory failure carries no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := CopyFileNoReplaceDigest(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst)
+		digest, err := copyFileNoReplaceDigest(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst)
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -189,7 +189,7 @@ func TestCopyFileNoReplaceDigest_FaultLegs(t *testing.T) {
 
 	t.Run("mid-stream source failure publishes nothing and no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := CopyFileNoReplaceDigest(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst)
+		digest, err := copyFileNoReplaceDigest(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst)
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -212,21 +212,21 @@ func TestCopyFileNoReplaceVerifiedDigest_FaultLegs(t *testing.T) {
 
 	t.Run("destination directory failure carries no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := CopyFileNoReplaceVerifiedDigest(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst, admit)
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 	})
 
 	t.Run("missing source opens no stream and no digest", func(t *testing.T) {
 		fs, _, dst := seed(t)
-		digest, err := CopyFileNoReplaceVerifiedDigest(fs, filepath.Join(filepath.Dir(dst), "absent.mkv"), dst, admit)
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, filepath.Join(filepath.Dir(dst), "absent.mkv"), dst, admit, stagingFileMode())
 		require.Error(t, err)
 		assert.Empty(t, digest)
 	})
 
 	t.Run("handle stat failure refuses before a byte flows", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := CopyFileNoReplaceVerifiedDigest(&openVerifiedStatFailFS{Fs: fs, err: sentinel}, src, dst, admit)
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&openVerifiedStatFailFS{Fs: fs, err: sentinel}, src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -235,7 +235,7 @@ func TestCopyFileNoReplaceVerifiedDigest_FaultLegs(t *testing.T) {
 
 	t.Run("mid-stream failure inside the verified lane too", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := CopyFileNoReplaceVerifiedDigest(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst, admit)
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -295,7 +295,8 @@ func TestCopyFileNoReplaceVerified_MidStreamMutationRefusesPublication(t *testin
 		run  func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error)
 	}{
 		{"digest lane", func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error) {
-			return CopyFileNoReplaceVerifiedDigest(fs, src, dst, proof)
+			d, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, src, dst, proof, stagingFileMode())
+			return d, err
 		}},
 		{"copy lane", func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error) {
 			return "", CopyFileNoReplaceVerified(fs, src, dst, proof)
@@ -385,7 +386,8 @@ func TestCopyFileNoReplaceVerified_ReproofStatFaultRefusesPublication(t *testing
 		run  func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error)
 	}{
 		{"digest lane", func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error) {
-			return CopyFileNoReplaceVerifiedDigest(fs, src, dst, proof)
+			d, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, src, dst, proof, stagingFileMode())
+			return d, err
 		}},
 		{"copy lane", func(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error) {
 			return "", CopyFileNoReplaceVerified(fs, src, dst, proof)
@@ -437,7 +439,7 @@ func TestCopyFileNoReplaceVerifiedDigest_SourceOpenRefuseCarriesNoDigest(t *test
 	require.NoError(t, os.WriteFile(src, []byte("payload"), 0o644))
 	sentinel := errors.New("source open wedged")
 
-	digest, err := CopyFileNoReplaceVerifiedDigest(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst, func(string, os.FileInfo) error { return nil })
+	digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst, func(string, os.FileInfo) error { return nil }, stagingFileMode())
 	require.ErrorIs(t, err, sentinel)
 	assert.Empty(t, digest)
 	_, statErr := os.Stat(dst)
@@ -467,7 +469,7 @@ func TestCopyFileNoReplaceDigest_NoClobberProbeRefuseCarriesNoDigest(t *testing.
 	publishNoClobberProbe = func(afero.Fs, string, string) error { return sentinel }
 	t.Cleanup(func() { publishNoClobberProbe = prev })
 
-	digest, err := CopyFileNoReplaceDigest(fs, src, dst)
+	digest, err := copyFileNoReplaceDigest(fs, src, dst)
 	require.ErrorIs(t, err, sentinel, "the preflight verdict surfaces through the digest route")
 	assert.ErrorContains(t, err, "no-clobber preflight")
 	assert.Empty(t, digest)
@@ -490,7 +492,7 @@ func TestCopyFileNoReplaceDigest_SourceOpenRefuseCarriesNoDigest(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("payload whose open is refused"), 0o644))
 	sentinel := errors.New("source open wedged")
 
-	digest, err := CopyFileNoReplaceDigest(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst)
+	digest, err := copyFileNoReplaceDigest(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst)
 	require.ErrorIs(t, err, sentinel)
 	assert.ErrorContains(t, err, "no-replace copy: open source")
 	assert.Empty(t, digest)

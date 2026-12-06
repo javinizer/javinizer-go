@@ -63,7 +63,6 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 			writePumpDone, err = registerClientOnHub(hub, connections.serverConn, connections.clientConn)
 			require.NoError(t, err)
 			snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-			factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 			job := &stubControlledJob{status: &worker.BatchJobStatus{}}
 			job.status.TotalFiles = 5
 			job.status.Completed = 2
@@ -73,9 +72,9 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 				var cfg worker.ApplyPhaseConfig
 				var err error
 				if tc.update {
-					cfg, err = resolveUpdateApplyConfig(snapshot, factory, job, contracts.UpdateRequest{})
+					cfg, err = resolveUpdateApplyConfig(snapshot, job, contracts.UpdateRequest{})
 				} else {
-					cfg, err = resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
+					cfg, err = resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
 				}
 				require.NoError(t, err)
 				return cfg

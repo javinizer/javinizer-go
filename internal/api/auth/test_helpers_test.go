@@ -21,7 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/token"
 	apiversion "github.com/javinizer/javinizer-go/internal/api/version"
 	"github.com/javinizer/javinizer-go/internal/config"
-	historypkg "github.com/javinizer/javinizer-go/internal/history"
 )
 
 func createTestDeps(t *testing.T, cfg *config.Config, configFile string) *core.APIDeps {
@@ -67,7 +66,7 @@ func NewServer(deps *core.APIDeps) *gin.Engine {
 	apiversion.RegisterRoutes(protected, deps)
 	file.RegisterRoutes(protected, testkit.GetTestRuntime(deps))
 	batch.RegisterRoutes(protected, testkit.GetTestRuntime(deps))
-	history.RegisterRoutes(protected, deps.Repos.HistoryRepo, historypkg.NewLogger(deps.Repos.HistoryRepo))
+	history.RegisterRoutes(protected, deps.Repos.HistoryRepo)
 	jobs.RegisterRoutes(protected, jobsDeps)
 	events.RegisterRoutes(protected, deps.Repos.EventRepo)
 	token.RegisterRoutes(protected, protected, tokenSvc)

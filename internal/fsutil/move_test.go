@@ -21,7 +21,7 @@ func TestMoveFileFs_SameDevice(t *testing.T) {
 	}
 
 	dstPath := filepath.Join(tmpDir, "subdir", "destination.txt")
-	if err := MoveFileFs(fs, srcPath, dstPath); err != nil {
+	if _, err := MoveFileFsDestReplaced(fs, srcPath, dstPath); err != nil {
 		t.Fatalf("MoveFileFs failed: %v", err)
 	}
 
@@ -42,7 +42,7 @@ func TestMoveFileFs_SourceNotFound(t *testing.T) {
 	srcPath := filepath.Join(tmpDir, "nonexistent.txt")
 	dstPath := filepath.Join(tmpDir, "destination.txt")
 
-	err := MoveFileFs(fs, srcPath, dstPath)
+	_, err := MoveFileFsDestReplaced(fs, srcPath, dstPath)
 	assert.Error(t, err)
 }
 
@@ -56,7 +56,7 @@ func TestMoveFileFs_EmptyFile(t *testing.T) {
 	}
 
 	dstPath := filepath.Join(tmpDir, "subdir", "destination.txt")
-	if err := MoveFileFs(fs, srcPath, dstPath); err != nil {
+	if _, err := MoveFileFsDestReplaced(fs, srcPath, dstPath); err != nil {
 		t.Fatalf("MoveFileFs failed: %v", err)
 	}
 

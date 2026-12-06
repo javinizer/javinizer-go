@@ -73,32 +73,30 @@ func newListCommand() *cobra.Command {
 	return cmd
 }
 
-// openTokenDependencies applies the same startup configuration and validation
-// for every token command. The caller owns the returned dependencies.
-func openTokenDependencies(configFile string) (*commandutil.CoreDeps, error) {
+func openTokenDB(ctx context.Context, configFile string) (*database.DB, error) {
 	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
 	if err != nil {
 		return nil, err
 	}
 
-	deps, err := commandutil.NewDependencies(cfg)
+	db, err := commandutil.OpenDB(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize dependencies: %w", err)
 	}
-	return deps, nil
+	return db, nil
 }
 
 // RunCreate creates a new API token and returns the result with the full token value.
 func RunCreate(cmd *cobra.Command, args []string, configFile string) (*tokenCreateResult, error) {
 	name, _ := cmd.Flags().GetString("name")
 
-	deps, err := openTokenDependencies(configFile)
+	db, err := openTokenDB(cmd.Context(), configFile)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = deps.Close() }()
+	defer func() { _ = db.Close() }()
 
-	repo := database.NewApiTokenRepository(deps.DB)
+	repo := database.NewApiTokenRepository(db)
 	svc := token.NewTokenService(repo)
 
 	apiToken, fullToken, err := svc.Create(context.Background(), name)
@@ -167,13 +165,13 @@ func runCreate(cmd *cobra.Command, configFile string) error {
 func RunRevoke(cmd *cobra.Command, args []string, configFile string) (*tokenRevokeResult, error) {
 	idOrPrefix := args[0]
 
-	deps, err := openTokenDependencies(configFile)
+	db, err := openTokenDB(cmd.Context(), configFile)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = deps.Close() }()
+	defer func() { _ = db.Close() }()
 
-	repo := database.NewApiTokenRepository(deps.DB)
+	repo := database.NewApiTokenRepository(db)
 	svc := token.NewTokenService(repo)
 
 	resolvedID := idOrPrefix
@@ -244,13 +242,13 @@ func runRevoke(cmd *cobra.Command, configFile string, idOrPrefix string) error {
 
 // RunList returns all active (non-revoked) API tokens as list entries.
 func RunList(cmd *cobra.Command, args []string, configFile string) ([]tokenListEntry, error) {
-	deps, err := openTokenDependencies(configFile)
+	db, err := openTokenDB(cmd.Context(), configFile)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = deps.Close() }()
+	defer func() { _ = db.Close() }()
 
-	repo := database.NewApiTokenRepository(deps.DB)
+	repo := database.NewApiTokenRepository(db)
 	svc := token.NewTokenService(repo)
 
 	tokens, err := svc.List(context.Background())

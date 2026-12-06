@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,41 +50,14 @@ func buildDeferredArmEnv(t *testing.T, slug string, wrapFs func(afero.Fs) afero.
 		org = wrapOrg(base, org)
 	}
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, base, nil, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
-	orch := newApplyOrchestrator(base, org, nil, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	orch := newApplyOrchestrator(base, org, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
 	return &deferredArmEnv{fs: base, db: db, orch: orch, movie: movie, match: match, dest: filepath.Join(root, "library"), source: source}
 }
 
-// deferredOrganizerBase forwards the planning-seam methods the deferred
-// publication asserts on, so the refusal-arm wrappers below can mutate
-// execution outcomes without re-declaring the whole seam.
 type deferredOrganizerBase struct {
 	organizer.OrganizerInterface
-}
-
-func (b deferredOrganizerBase) exec() artifactPlanExecutor {
-	return b.OrganizerInterface.(artifactPlanExecutor)
-}
-
-func (b deferredOrganizerBase) PlanOrganize(ctx context.Context, cmd organizer.OrganizeCmd) (*organizer.OrganizePlan, error) {
-	return b.exec().PlanOrganize(ctx, cmd)
-}
-
-func (b deferredOrganizerBase) PlanSourceExists(plan *organizer.OrganizePlan) bool {
-	return b.exec().PlanSourceExists(plan)
-}
-
-func (b deferredOrganizerBase) ExecuteOrganizePlan(plan *organizer.OrganizePlan, hardlinkFailure bool, link organizer.LinkMode) (*organizer.OrganizeResult, error) {
-	return b.exec().ExecuteOrganizePlan(plan, hardlinkFailure, link)
-}
-
-func (b deferredOrganizerBase) SubtitleSourcePaths(match models.FileMatchInfo) []string {
-	return b.OrganizerInterface.(artifactSubtitleSelector).SubtitleSourcePaths(match)
-}
-
-func (b deferredOrganizerBase) PlanSubtitleMoves(plan *organizer.OrganizePlan) []models.SubtitleMove {
-	return b.exec().PlanSubtitleMoves(plan)
 }
 
 // nilPrimaryIdentityOrganizer simulates an execution outcome whose move lane

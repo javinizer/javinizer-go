@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
@@ -1352,36 +1351,6 @@ func TestFailRevert_DBUpdateFails(t *testing.T) {
 	assert.Equal(t, models.RevertReasonAccessDenied, result.Reason)
 	assert.Equal(t, "test error", result.Error)
 	mockRepo.AssertExpectations(t)
-}
-
-// ============================================================================
-// Logger.Count tests
-// ============================================================================
-
-func TestLogger_Count(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	logger := NewLogger(database.NewHistoryRepository(db))
-	repo := database.NewHistoryRepository(db)
-
-	// Initially zero
-	count, err := logger.Count(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, int64(0), count)
-
-	// Add records
-	for i := 0; i < 3; i++ {
-		require.NoError(t, repo.Create(context.Background(), &models.History{
-			MovieID:   fmt.Sprintf("IPX-%d", i),
-			Operation: models.HistoryOpOrganize,
-			Status:    models.HistoryStatusSuccess,
-		}))
-	}
-
-	count, err = logger.Count(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, int64(3), count)
 }
 
 // ============================================================================

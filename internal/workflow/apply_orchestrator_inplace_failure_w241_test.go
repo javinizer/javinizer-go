@@ -45,7 +45,7 @@ func newW241InPlaceRig(t *testing.T, withPlant bool) (repo *database.BatchFileOp
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	repo = database.NewBatchFileOperationRepository(db)
 	base = afero.NewMemMapFs()
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241-ip", base, nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "job-w241-ip", base, nil, nil)
 
 	require.NoError(t, base.MkdirAll(filepath.FromSlash("/pool/oldA"), 0o755))
 	require.NoError(t, base.MkdirAll(filepath.FromSlash("/pool/oldB"), 0o755))
@@ -68,7 +68,7 @@ func newW241InPlaceRig(t *testing.T, withPlant bool) (repo *database.BatchFileOp
 			RenameFile:    true,
 			OperationMode: operationmode.OperationModeInPlace,
 		}, nil, m)
-		return &applyOrchImpl{fs: base, organizer: org, revertLog: rl, nfo: &applyStubNFO{}}
+		return &applyOrchImpl{fs: base, organizer: org, revertLog: rl, nfoGen: &stubNFOGen{}}
 	}
 	cmdFor = func(movieID, src, name string, force bool) ApplyCmd {
 		return ApplyCmd{

@@ -18,8 +18,6 @@ type ResultSnapshot struct {
 }
 
 // ProgressSnapshot holds the progress counters from ResultTracker.
-// BatchJob consumes its own sub-manager interfaces
-// instead of reaching into internals.
 type ProgressSnapshot struct {
 	TotalFiles int
 	Completed  int
@@ -27,27 +25,11 @@ type ProgressSnapshot struct {
 	Progress   float64
 }
 
-// resultReadStore owns all read methods for result tracking.
-// It holds a pointer to the shared resultTrackerState, providing
-// locality for reads — a change to read logic doesn't require
-// understanding write logic and vice versa.
-//
-// Per DEEP-3: extracted from ResultTracker to split the 38-method
-// monolith into independently understandable halves.
-type resultReadStore struct {
-	*resultTrackerState
-}
-
-// --- ResultMapAccessor read methods ---
-
 // IsGone returns true if the job is deleted or transitioned to a terminal state.
-// The goneChecker callback is read under RLock and invoked after releasing the lock
-// to avoid holding results.mu while the callback may acquire lifecycle.mu
-// (lock ordering: lifecycle.mu -> results.mu must not be reversed).
-func (rr *resultReadStore) IsGone() bool {
-	rr.mu.RLock()
-	fn := rr.goneChecker
-	rr.mu.RUnlock()
+func (rt *ResultTracker) IsGone() bool {
+	rt.mu.RLock()
+	fn := rt.goneChecker
+	rt.mu.RUnlock()
 	if fn != nil {
 		return fn()
 	}
@@ -55,19 +37,18 @@ func (rr *resultReadStore) IsGone() bool {
 }
 
 // GetFileMatchInfo returns match metadata for a file.
-func (rr *resultReadStore) GetFileMatchInfo(filePath string) (models.FileMatchInfo, bool) {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	info, ok := rr.FileMatchInfo[filePath]
+func (rt *ResultTracker) GetFileMatchInfo(filePath string) (models.FileMatchInfo, bool) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	info, ok := rt.FileMatchInfo[filePath]
 	return info, ok
 }
 
 // GetCurrentMovieID returns the movie ID for a file's current result.
-// Returns empty string if no result or no movie.
-func (rr *resultReadStore) GetCurrentMovieID(filePath string) string {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	if r := rr.Results[filePath]; r != nil {
+func (rt *ResultTracker) GetCurrentMovieID(filePath string) string {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	if r := rt.Results[filePath]; r != nil {
 		if r.Movie != nil && r.Movie.ID != "" {
 			return r.Movie.ID
 		}
@@ -77,10 +58,10 @@ func (rr *resultReadStore) GetCurrentMovieID(filePath string) string {
 }
 
 // OtherResultUsesMovieID checks if any result OTHER than excludePath uses the given movieID.
-func (rr *resultReadStore) OtherResultUsesMovieID(excludePath string, movieID string) bool {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePaths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) OtherResultUsesMovieID(excludePath string, movieID string) bool {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	for _, fp := range filePaths {
 		if fp != excludePath {
 			return true
@@ -90,10 +71,10 @@ func (rr *resultReadStore) OtherResultUsesMovieID(excludePath string, movieID st
 }
 
 // GetMovieResult returns a clone of the MovieResult for a file path.
-func (rr *resultReadStore) GetMovieResult(filePath string) (*MovieResult, error) {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	result, ok := rr.Results[filePath]
+func (rt *ResultTracker) GetMovieResult(filePath string) (*MovieResult, error) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	result, ok := rt.Results[filePath]
 	if !ok || result == nil {
 		return nil, fmt.Errorf("file result not found: %s", filePath)
 	}
@@ -101,24 +82,24 @@ func (rr *resultReadStore) GetMovieResult(filePath string) (*MovieResult, error)
 }
 
 // GetProvenance returns provenance metadata for a file path.
-func (rr *resultReadStore) GetProvenance(filePath string) *ProvenanceData {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	if rr.Provenance == nil {
+func (rt *ResultTracker) GetProvenance(filePath string) *ProvenanceData {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	if rt.Provenance == nil {
 		return nil
 	}
-	if p := rr.Provenance[filePath]; p != nil {
+	if p := rt.Provenance[filePath]; p != nil {
 		return p.Clone()
 	}
 	return nil
 }
 
 // GetResults returns a flat slice of all non-nil MovieResult clones.
-func (rr *resultReadStore) GetResults() []MovieResult {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	results := make([]MovieResult, 0, len(rr.Results))
-	for _, v := range rr.Results {
+func (rt *ResultTracker) GetResults() []MovieResult {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	results := make([]MovieResult, 0, len(rt.Results))
+	for _, v := range rt.Results {
 		if v != nil {
 			copied := v.Clone()
 			results = append(results, *copied)
@@ -128,62 +109,52 @@ func (rr *resultReadStore) GetResults() []MovieResult {
 }
 
 // GetFiles returns a clone of the file list.
-func (rr *resultReadStore) GetFiles() []string {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	files := make([]string, len(rr.Files))
-	copy(files, rr.Files)
+func (rt *ResultTracker) GetFiles() []string {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	files := make([]string, len(rt.Files))
+	copy(files, rt.Files)
 	return files
 }
 
 // CloneResults returns a deep clone of the Results map.
-func (rr *resultReadStore) CloneResults() map[string]*MovieResult {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	return stateCloneResultsLocked(rr.resultTrackerState)
+func (rt *ResultTracker) CloneResults() map[string]*MovieResult {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.cloneResultsLocked()
 }
 
 // CloneFileMatchInfo returns a shallow clone of the FileMatchInfo map.
-func (rr *resultReadStore) CloneFileMatchInfo() map[string]models.FileMatchInfo {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	return stateCloneFileMatchInfoLocked(rr.resultTrackerState)
+func (rt *ResultTracker) CloneFileMatchInfo() map[string]models.FileMatchInfo {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.cloneFileMatchInfoLocked()
 }
 
 // IsAllExcluded returns true if all files in the result set are excluded.
-// Per DEEP-5: exported so ResultMapAccessor can include it in its interface surface.
-func (rr *resultReadStore) IsAllExcluded() bool {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	return rr.allFilesExcludedLocked()
+func (rt *ResultTracker) IsAllExcluded() bool {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.allFilesExcludedLocked()
 }
 
-func (rr *resultReadStore) allFilesExcludedLocked() bool {
-	if len(rr.Results) == 0 {
-		return len(rr.Files) > 0 && len(rr.Excluded) >= len(rr.Files)
+func (rt *ResultTracker) allFilesExcludedLocked() bool {
+	if len(rt.Results) == 0 {
+		return len(rt.Files) > 0 && len(rt.Excluded) >= len(rt.Files)
 	}
-	for filePath := range rr.Results {
-		if !rr.Excluded[filePath] {
+	for filePath := range rt.Results {
+		if !rt.Excluded[filePath] {
 			return false
 		}
 	}
 	return true
 }
 
-// --- FileFinder methods ---
-
 // FindFileForMovieID resolves a movie ID to its primary file path and revision.
-// Per RACE-2 fix: holds a single RLock for the entire method so the index
-// and result are read atomically, closing the TOCTOU gap that existed when
-// two separate RLock acquisitions allowed the index to change between reads.
-func (rr *resultReadStore) FindFileForMovieID(movieID string) (*FileLookupResult, error) {
-	// movieID normalization (lowercase) is centralized inside
-	// stateLookupFilePathsForMovieIDLocked via indexKey(), so every public
-	// lookup — FindFileForMovieID, OtherResultUsesMovieID, and the rest —
-	// shares one consistent normalized path. Do not pre-normalize here.
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePaths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) FindFileForMovieID(movieID string) (*FileLookupResult, error) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	if len(filePaths) == 0 {
 		return nil, fmt.Errorf("movie ID %q not found in results", movieID)
 	}
@@ -191,13 +162,11 @@ func (rr *resultReadStore) FindFileForMovieID(movieID string) (*FileLookupResult
 	copy(sorted, filePaths)
 	sort.Strings(sorted)
 	foundFilePath := sorted[0]
-	result, ok := rr.Results[foundFilePath]
+	result, ok := rt.Results[foundFilePath]
 	if !ok || result == nil {
 		return nil, fmt.Errorf("result not found for movie ID %q at path %q", movieID, foundFilePath)
 	}
-	var capturedRevision uint64
 	var oldMovieID string
-	capturedRevision = result.Revision
 	if result.Movie != nil {
 		oldMovieID = result.Movie.ID
 	} else {
@@ -206,27 +175,25 @@ func (rr *resultReadStore) FindFileForMovieID(movieID string) (*FileLookupResult
 	return &FileLookupResult{
 		FilePath:         foundFilePath,
 		OldMovieID:       oldMovieID,
-		CapturedRevision: capturedRevision,
+		CapturedRevision: result.Revision,
 	}, nil
 }
 
 // GetRevision returns the current revision for a file's result.
-func (rr *resultReadStore) GetRevision(filePath string) uint64 {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	if r := rr.Results[filePath]; r != nil {
+func (rt *ResultTracker) GetRevision(filePath string) uint64 {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	if r := rt.Results[filePath]; r != nil {
 		return r.Revision
 	}
 	return 0
 }
 
-// --- MovieLookup methods ---
-
 // FindFilePathsForMovieID returns all file paths associated with a movie ID.
-func (rr *resultReadStore) FindFilePathsForMovieID(movieID string) []string {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	paths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) FindFilePathsForMovieID(movieID string) []string {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	paths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	if len(paths) == 0 {
 		return nil
 	}
@@ -237,17 +204,17 @@ func (rr *resultReadStore) FindFilePathsForMovieID(movieID string) []string {
 
 // FindMovieResultForMovieID returns the MovieResult for the primary file path
 // associated with a movie ID.
-func (rr *resultReadStore) FindMovieResultForMovieID(movieID string) (*MovieResult, error) {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePaths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) FindMovieResultForMovieID(movieID string) (*MovieResult, error) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	if len(filePaths) == 0 {
 		return nil, fmt.Errorf("movie ID %q not found in results", movieID)
 	}
 	sorted := make([]string, len(filePaths))
 	copy(sorted, filePaths)
 	sort.Strings(sorted)
-	if r := rr.Results[sorted[0]]; r != nil {
+	if r := rt.Results[sorted[0]]; r != nil {
 		if r.Movie == nil {
 			return nil, fmt.Errorf("no movie result found for movie ID %q at path %q", movieID, sorted[0])
 		}
@@ -257,13 +224,13 @@ func (rr *resultReadStore) FindMovieResultForMovieID(movieID string) (*MovieResu
 }
 
 // GetMovieResultsForMovieID returns all MovieResults for a given movie ID.
-func (rr *resultReadStore) GetMovieResultsForMovieID(movieID string) []*MovieResult {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePaths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) GetMovieResultsForMovieID(movieID string) []*MovieResult {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	results := make([]*MovieResult, 0, len(filePaths))
 	for _, fp := range filePaths {
-		if r := rr.Results[fp]; r != nil {
+		if r := rt.Results[fp]; r != nil {
 			cloned := r.Clone()
 			results = append(results, cloned)
 		}
@@ -273,13 +240,13 @@ func (rr *resultReadStore) GetMovieResultsForMovieID(movieID string) []*MovieRes
 
 // GetFileMatchInfosForMovieID returns FileMatchInfo for all files associated
 // with a movie ID.
-func (rr *resultReadStore) GetFileMatchInfosForMovieID(movieID string) []models.FileMatchInfo {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePaths := stateLookupFilePathsForMovieIDLocked(rr.resultTrackerState, movieID)
+func (rt *ResultTracker) GetFileMatchInfosForMovieID(movieID string) []models.FileMatchInfo {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
 	var infos []models.FileMatchInfo
 	for _, filePath := range filePaths {
-		result := rr.Results[filePath]
+		result := rt.Results[filePath]
 		if result != nil {
 			infos = append(infos, result.FileMatchInfo)
 		}
@@ -288,78 +255,80 @@ func (rr *resultReadStore) GetFileMatchInfosForMovieID(movieID string) []models.
 }
 
 // GetFileResultByResultID returns the MovieResult and its file path for
-// a given stable ResultID (thread-safe). Returns (result, filePath, found).
-func (rr *resultReadStore) GetFileResultByResultID(resultID string) (*MovieResult, string, bool) {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	filePath, found := stateLookupFilePathForResultIDLocked(rr.resultTrackerState, resultID)
+// a given stable ResultID (thread-safe).
+func (rt *ResultTracker) GetFileResultByResultID(resultID string) (*MovieResult, string, bool) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	filePath, found := rt.lookupFilePathForResultIDLocked(resultID)
 	if !found {
 		return nil, "", false
 	}
-	if r := rr.Results[filePath]; r != nil {
+	if r := rt.Results[filePath]; r != nil {
 		return r.Clone(), filePath, true
 	}
 	return nil, "", false
 }
 
-// --- Snapshot methods ---
-
-// SnapshotForStatus returns a point-in-time snapshot of result data
-// alongside progress counters. The caller must NOT be holding results.mu
-// when calling this method (it acquires the lock internally).
-func (rr *resultReadStore) SnapshotForStatus() (ResultSnapshot, ProgressSnapshot) {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	return rr.snapshotDataLocked(), rr.progressSnapshotLocked()
+// SnapshotForStatus returns a point-in-time snapshot of result data alongside
+// progress counters.
+func (rt *ResultTracker) SnapshotForStatus() (ResultSnapshot, ProgressSnapshot) {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.snapshotDataLocked(), rt.progressSnapshotLocked()
 }
 
-// progressSnapshotLocked returns progress counters.
-// The caller MUST be holding rr.mu when calling this method.
-func (rr *resultReadStore) progressSnapshotLocked() ProgressSnapshot {
+// ProgressSnapshot returns only the progress counters without cloning results.
+func (rt *ResultTracker) ProgressSnapshot() ProgressSnapshot {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.progressSnapshotLocked()
+}
+
+func (rt *ResultTracker) progressSnapshotLocked() ProgressSnapshot {
 	return ProgressSnapshot{
-		TotalFiles: rr.TotalFiles,
-		Completed:  rr.Completed,
-		Failed:     rr.Failed,
-		Progress:   rr.Progress,
+		TotalFiles: rt.TotalFiles,
+		Completed:  rt.Completed,
+		Failed:     rt.Failed,
+		Progress:   rt.Progress,
 	}
 }
 
 // SnapshotData returns a point-in-time clone of all result data.
-func (rr *resultReadStore) SnapshotData() ResultSnapshot {
-	rr.mu.RLock()
-	defer rr.mu.RUnlock()
-	return rr.snapshotDataLocked()
+func (rt *ResultTracker) SnapshotData() ResultSnapshot {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.snapshotDataLocked()
 }
 
-func (rr *resultReadStore) snapshotDataLocked() ResultSnapshot {
+func (rt *ResultTracker) snapshotDataLocked() ResultSnapshot {
 	return ResultSnapshot{
-		Results: stateCloneResultsLocked(rr.resultTrackerState),
+		Results: rt.cloneResultsLocked(),
 		Files: func() []string {
-			clone := make([]string, len(rr.Files))
-			copy(clone, rr.Files)
+			clone := make([]string, len(rt.Files))
+			copy(clone, rt.Files)
 			return clone
 		}(),
 		Excluded: func() map[string]bool {
-			clone := make(map[string]bool, len(rr.Excluded))
-			for k, v := range rr.Excluded {
+			clone := make(map[string]bool, len(rt.Excluded))
+			for k, v := range rt.Excluded {
 				clone[k] = v
 			}
 			return clone
 		}(),
-		FileMatchInfo: stateCloneFileMatchInfoLocked(rr.resultTrackerState),
+		FileMatchInfo: rt.cloneFileMatchInfoLocked(),
 		Provenance: func() map[string]*ProvenanceData {
-			clone := make(map[string]*ProvenanceData, len(rr.Provenance))
-			for k, v := range rr.Provenance {
+			clone := make(map[string]*ProvenanceData, len(rt.Provenance))
+			for k, v := range rt.Provenance {
 				clone[k] = v.Clone()
 			}
 			return clone
 		}(),
 		ResultIDIndex: func() map[string]string {
-			if rr.resultIDIndex == nil {
+			if rt.resultIDIndex == nil {
 				return nil
 			}
-			clone := make(map[string]string, len(rr.resultIDIndex))
-			for k, v := range rr.resultIDIndex {
+			clone := make(map[string]string, len(rt.resultIDIndex))
+			for k, v := range rt.resultIDIndex {
 				clone[k] = v
 			}
 			return clone

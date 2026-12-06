@@ -2516,22 +2516,6 @@ func TestLoadWordReplacementCache_FromDB(t *testing.T) {
 	assert.Equal(t, "hello", agg.wordProcessor.Apply("hello"))
 }
 
-func TestNilReceiverReturnsError(t *testing.T) {
-	t.Run("Config returns error on nil receiver", func(t *testing.T) {
-		var agg *Aggregator
-		cfg, err := agg.Config()
-		assert.Nil(t, cfg)
-		assert.Error(t, err)
-	})
-
-	t.Run("TemplateEngine returns error on nil receiver", func(t *testing.T) {
-		var agg *Aggregator
-		te, err := agg.TemplateEngine()
-		assert.Nil(t, te)
-		assert.Error(t, err)
-	})
-}
-
 // TestNilConfigMetadataReturnsError verifies that calling Aggregate or
 // AggregateWithPriority on an Aggregator whose cfg.Metadata is nil does
 // not panic with a nil-dereference. Instead, the private

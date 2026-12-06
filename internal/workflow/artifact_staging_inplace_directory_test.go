@@ -36,7 +36,7 @@ func TestInPlaceDedicatedDirectoryHistoryRoundTrip(t *testing.T) {
 	orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
 	orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "renamed-folder", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, template.NewEngine(), m)
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "directory-history-job", fs, template.NewEngine(), nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "directory-history-job", fs, template.NewEngine(), nil)
 	match := models.FileMatchInfo{Path: source, Name: filepath.Base(source), MovieID: movie.ID, Extension: ".mkv"}
 	cmd := pr260FencedCommand(&movie, match, input, pr260FencedCounter(t, db), operationmode.OperationModeInPlace, false, true, organizer.LinkModeNone, false, true)
 	result, err := orch.Execute(ctx, cmd)

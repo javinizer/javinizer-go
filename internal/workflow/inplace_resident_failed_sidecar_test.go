@@ -48,7 +48,7 @@ func TestInPlaceResidentSidecarFailureComposition(t *testing.T) {
 					mt, err := matcher.NewMatcher(&matcher.Config{})
 					require.NoError(t, err)
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, mt)
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "failed-sidecar", fs, nil, nil, nil), nil, nil)
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "failed-sidecar", fs, nil, nil), nil, nil)
 					fence := postPublishFence{movie: &movie, err: os.ErrPermission, after: func() {
 						require.FileExists(t, filepath.Join(current, sideTarget))
 						if blocked {

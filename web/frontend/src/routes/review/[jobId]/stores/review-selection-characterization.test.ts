@@ -227,7 +227,7 @@ describe('real review selection characterization', () => {
 		state.toggleSelectionMode();
 		state.toggleMovieSelection('C', false);
 		state.toggleMovieSelection('A', false);
-		state.reviewPageController.excludeCurrentMovie();
+		state.excludeCurrentMovie();
 		await waitFor(() => expect([...state.selectedMovieIds]).toEqual(['C']));
 		state.toggleMovieSelection('D', true);
 		expect([...state.selectedMovieIds]).toEqual(['C', 'D']);

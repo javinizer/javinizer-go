@@ -183,12 +183,7 @@ func CopyFileNoReplace(fs afero.Fs, src, dst string) error {
 	return copyStreamNoReplace(fs, srcFile, dst)
 }
 
-// CopyFileNoReplaceDigest is CopyFileNoReplace with the streamed bytes'
-// sha256 teed off the single publish pass: the destination provably carries
-// the returned digest (the staged file holds exactly the streamed bytes and
-// the bound publish renames it unchanged). No second read of the payload is
-// ever taken — the digest exists because the copy had to stream anyway.
-func CopyFileNoReplaceDigest(fs afero.Fs, src, dst string) (string, error) {
+func copyFileNoReplaceDigest(fs afero.Fs, src, dst string) (string, error) {
 	done, err := classifyNoreplaceDestination(fs, src, dst)
 	if done || err != nil {
 		return "", err

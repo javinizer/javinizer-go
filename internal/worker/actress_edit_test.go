@@ -72,7 +72,7 @@ func TestUpdateMovie_ActressRenamesByID(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Actresses: []models.Actress{curated}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		edited := curated
@@ -103,7 +103,7 @@ func TestUpdateMovie_ActressRenamesByID(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Actresses: []models.Actress{curated}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		edited := curated
@@ -131,7 +131,7 @@ func TestUpdateMovie_ActressRenamesByID(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Actresses: []models.Actress{curated}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		edited := curated
@@ -156,7 +156,7 @@ func TestUpdateMovie_ActressRenamesByID(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001"},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		newActress := models.Actress{FirstName: "Rookie", LastName: "Star", JapaneseName: "新人"}

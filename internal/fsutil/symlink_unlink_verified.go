@@ -32,16 +32,7 @@ func ReadlinkNoFollow(fs afero.Fs, name string) (target string, ok bool, err err
 	return target, true, nil
 }
 
-// SymlinkTargetsEqual compares a live readlink payload against a pinned
-// target. Byte equality is the rule; filepath.Clean equality additionally
-// absorbs the separator normalization platform symlink layers apply to the
-// STORED payload (the Windows symlink syscall path rewrites forward slashes
-// to backslashes, so a byte-pinned "/" spelling reads back "\"). Both forms
-// name the same object — the symlink layer resolves either spelling — so
-// treating them as one target cannot condemn a foreign link; a payload
-// differing in anything substantive (case, components, volume) still
-// mismatches.
-func SymlinkTargetsEqual(a, b string) bool {
+func symlinkTargetsEqual(a, b string) bool {
 	return a == b || filepath.Clean(a) == filepath.Clean(b)
 }
 
@@ -127,7 +118,7 @@ func UnlinkSymlinkVerified(fs afero.Fs, name, expectTarget string) error {
 		return rewind(fmt.Errorf("readlink the bound symlink-unlink terminal %s: %w", terminal, rerr))
 	case !readable:
 		return rewind(fmt.Errorf("bound symlink-unlink terminal %s has no provable link model — retained: %w", terminal, ErrTakeAsideForeign))
-	case !SymlinkTargetsEqual(target, expectTarget):
+	case !symlinkTargetsEqual(target, expectTarget):
 		return rewind(fmt.Errorf("bound symlink-unlink terminal %s targets %q, not the pinned %q — foreign link preserved (never unlinked): %w", terminal, target, expectTarget, ErrTakeAsideForeign))
 	}
 	if rmErr := fs.Remove(terminal); rmErr != nil {

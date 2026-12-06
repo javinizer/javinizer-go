@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+	ensureProxyProfilesInitialized,
+	getProxyProfileNames,
+	getScraperConfigNames,
 	getScraperProxyMode,
 	isProxyConfigDirty,
 	isTestValid,
-	type ScraperProxyOverride,
+	type ProxyConfig,
 } from './proxy-logic';
 
 describe('getScraperProxyMode', () => {
@@ -96,5 +99,49 @@ describe('isTestValid', () => {
 			configSnapshot: JSON.stringify(config),
 		};
 		expect(isTestValid(result, config, TEST_VALIDITY_MS)).toBe(true);
+	});
+});
+
+describe('proxy config helpers', () => {
+	it('returns sorted proxy profile names and handles empty configs', () => {
+		expect(getProxyProfileNames(null)).toEqual([]);
+		expect(
+			getProxyProfileNames({
+				scrapers: {
+					proxy: {
+						profiles: {
+							zeta: { url: 'http://z' },
+							alpha: { url: 'http://a' },
+						},
+					},
+				},
+			}),
+		).toEqual(['alpha', 'zeta']);
+	});
+
+	it('filters reserved keys from scraper config names', () => {
+		expect(getScraperConfigNames(undefined)).toEqual([]);
+		expect(
+			getScraperConfigNames({
+				scrapers: {
+					priority: [],
+					proxy: {},
+					flaresolverr: {},
+					user_agent: 'ua',
+					referer: 'ref',
+					timeout_seconds: 10,
+					request_timeout_seconds: 10,
+					dmm: { enabled: true },
+					r18dev: { enabled: true },
+				},
+			}),
+		).toEqual(['dmm', 'r18dev']);
+	});
+
+	it('initializes missing proxy profiles and default_profile', () => {
+		const cfg: { scrapers?: { proxy?: ProxyConfig } } = {};
+		ensureProxyProfilesInitialized(cfg);
+		expect(cfg.scrapers?.proxy?.default_profile).toBe('main');
+		expect(cfg.scrapers?.proxy?.profiles?.main).toEqual({ url: '', username: '', password: '' });
 	});
 });

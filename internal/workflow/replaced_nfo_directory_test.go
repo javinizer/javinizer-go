@@ -76,8 +76,8 @@ func TestMovedDirectoryReplacementSurvivesCleanup(t *testing.T) {
 					require.NoError(t, e)
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, engine, mt)
 					gen := nfo.NewGenerator(fs, &nfo.Config{FilenameTemplate: "movie.nfo", TemplateEngine: engine})
-					log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "artifact-provenance", fs, nil, nil, nil)
-					orch := newApplyOrchestrator(fs, org, replacedArtifactDownloader{fs}, gen, nil, ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}}, engine, log, nil, nil)
+					log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "artifact-provenance", fs, nil, nil)
+					orch := newApplyOrchestrator(fs, org, replacedArtifactDownloader{fs}, gen, ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}}, engine, log, nil, nil)
 					cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, GenerateNFO: artifact != "poster", Download: artifact != "nfo", OverwriteExistingMedia: true}
 					cmd.PublicationFence = replacedArtifactFence{&movie}
 					result, e := orch.Execute(context.Background(), cmd)

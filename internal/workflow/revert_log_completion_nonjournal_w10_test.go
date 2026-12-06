@@ -251,7 +251,7 @@ func TestW10CompletionFailuresPreserveJournalAndSkipFullSave(t *testing.T) {
 // snapshot write after FindByID must not full-Save the journal column either.
 func TestW10CaptureSnapshotUsesNonJournalWrite(t *testing.T) {
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true}, "job-w10", afero.NewMemMapFs(), nil, nil, nil)
+	log := NewDBRevertLog(repo, &RevertLogConfig{AllowRevert: true}, "job-w10", afero.NewMemMapFs(), nil, nil)
 
 	preRecord := &models.BatchFileOperation{
 		ID:           3,

@@ -11,6 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/worker"
@@ -150,7 +151,7 @@ func TestFullDB_HistoryCRUD(t *testing.T) {
 	err := deps.Repos.HistoryRepo.Create(ctx, history)
 	require.NoError(t, err)
 
-	entries, err := deps.Repos.HistoryRepo.FindByMovieID(ctx, "HISTFULL-001")
+	entries, err := deps.Repos.HistoryRepo.ListFiltered(ctx, database.HistoryFilter{MovieID: "HISTFULL-001"}, 0, 0)
 	require.NoError(t, err)
 	assert.NotEmpty(t, entries)
 }

@@ -3,7 +3,6 @@ package dlgetchu
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/challengedetect"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -38,17 +36,13 @@ var (
 
 // scraper implements the DLgetchu scraper.
 type scraper struct {
-	client        *resty.Client
-	enabled       bool
-	baseURL       string
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
-	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings // stores the full settings for Config() method
+	client      *resty.Client
+	enabled     bool
+	baseURL     string
+	rateLimiter *ratelimit.Limiter
+	settings    models.ScraperSettings
 }
 
-// New creates a new DLgetchu scraper.
-// newScraper creates a new DLgetchu scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
@@ -57,22 +51,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 			map[string]string{"Accept-Language": "ja,en-US;q=0.8,en;q=0.6"},
 		)),
 	)
-	client := result.Client
-
-	base := strings.TrimSpace(settings.BaseURL)
-	if base == "" {
-		base = defaultBaseURL
-	}
-	base = strings.TrimRight(base, "/")
 
 	s := &scraper{
-		client:        client,
-		enabled:       settings.Enabled,
-		baseURL:       base,
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:      *settings,
+		client:      result.Client,
+		enabled:     settings.Enabled,
+		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:    *settings,
 	}
 
 	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
@@ -82,45 +67,25 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	return s
 }
 
-// Name returns scraper identifier.
 func (s *scraper) Name() string { return "dlgetchu" }
 
-// IsEnabled returns whether scraper is enabled.
 func (s *scraper) IsEnabled() bool { return s.enabled }
 
-// Config returns the scraper's configuration
 func (s *scraper) Config() *models.ScraperSettings {
 	cloned := s.settings.Clone()
 	return &cloned
 }
 
-// Close cleans up resources held by the scraper
 func (s *scraper) Close() error {
 	return nil
 }
 
-// ResolveDownloadProxyForHost declares DLgetchu-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "dl.getchu.com" || strings.HasSuffix(host, ".dl.getchu.com") ||
-		host == "getchu.com" || strings.HasSuffix(host, ".getchu.com") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dl.getchu.com", "getchu.com")
 }
 
-// GetURL resolves detail URL for an ID.
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "dl.getchu.com" || strings.HasSuffix(host, ".dl.getchu.com") ||
-		host == "getchu.com" || strings.HasSuffix(host, ".getchu.com")
+	return scraperutil.URLMatchesHost(rawURL, "dl.getchu.com", "getchu.com")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
@@ -158,17 +123,8 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
 	}
-	if status == 404 {
-		return nil, models.NewScraperNotFoundError("DLgetchu", "page not found")
-	}
-	if status == 429 {
-		return nil, models.NewScraperStatusError("DLgetchu", http.StatusTooManyRequests, "rate limited")
-	}
-	if status == 403 || status == 451 {
-		return nil, models.NewScraperStatusError("DLgetchu", status, "access blocked")
-	}
-	if status != 200 {
-		return nil, models.NewScraperStatusError("DLgetchu", status, fmt.Sprintf("DLgetchu returned status code %d", status))
+	if err := scraperutil.CheckHTTPStatus("DLgetchu", status); err != nil {
+		return nil, err
 	}
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
@@ -389,24 +345,7 @@ func normalizeFullWidthDigits(v string) string {
 }
 
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return "", 0, err
-	}
-
-	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
-	if err != nil {
-		return "", 0, err
-	}
-
-	decoded := scraperutil.DecodeHTMLResponse(resp)
-
-	if resp.StatusCode() == 200 && challengedetect.IsCloudflareChallengePage(decoded) {
-		return "", resp.StatusCode(), models.NewScraperChallengeError(
-			"DLgetchu",
-			"DLgetchu returned a Cloudflare challenge page (request blocked; adjust proxy/IP)",
-		)
-	}
-	return decoded, resp.StatusCode(), nil
+	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "DLgetchu", true)
 }
 
 func stripTags(v string) string {

@@ -243,11 +243,14 @@ type OrganizeCmd struct {
 	DuplicateTracker *DuplicateTracker
 }
 
-// OrganizerInterface is the single-method seam for file organization.
-// Per Phase 48: Plan/ValidatePlan/Execute are internal implementation details
-// of the Organize method — callers invoke one method instead of a fixed sequence.
+// OrganizerInterface defines the file organization and planning contract used by workflows.
 type OrganizerInterface interface {
 	Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeResult, error)
+	PlanOrganize(ctx context.Context, cmd OrganizeCmd) (*OrganizePlan, error)
+	PlanSourceExists(plan *OrganizePlan) bool
+	ExecuteOrganizePlan(plan *OrganizePlan, moveFiles bool, linkMode LinkMode) (*OrganizeResult, error)
+	PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove
+	SubtitleSourcePaths(match models.FileMatchInfo) []string
 }
 
 var _ OrganizerInterface = (*Organizer)(nil)

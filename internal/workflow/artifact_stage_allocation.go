@@ -23,12 +23,11 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 		return allocateArtifactStage(o.fs, finalRoot)
 	}
 	if plan == nil {
-		planner, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
+		if o.organizer == nil {
 			return allocateArtifactStage(o.fs, finalRoot)
 		}
 		var err error
-		plan, err = planner.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+		plan, err = o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
 		if err != nil {
 			return "", fmt.Errorf("plan artifact staging destination: %w", err)
 		}
@@ -50,7 +49,7 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 		if err != nil {
 			return "", fmt.Errorf("inspect stationary artifact source: %w", err)
 		}
-		hasSiblings := len(o.organizer.(artifactPlanExecutor).PlanSubtitleMoves(plan)) != 0
+		hasSiblings := o.organizer != nil && len(o.organizer.PlanSubtitleMoves(plan)) != 0
 		for _, entry := range entries {
 			if !entry.IsDir() && isStagedArtifactVideoSibling(filepath.Base(plan.SourcePath), entry.Name()) {
 				// In-place copied multipart videos already at their final names

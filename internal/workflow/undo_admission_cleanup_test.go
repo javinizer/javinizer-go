@@ -79,7 +79,7 @@ func TestUndoAdmissionInPlaceStopsSidecarPublication(t *testing.T) {
 	require.NoError(t, err)
 	org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeInPlace}, template.NewEngine(), mt)
 	var afterUndo string
-	log := &undoBeforeResidentCheckpointLog{RevertLog: NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil, nil), before: func() {
+	log := &undoBeforeResidentCheckpointLog{RevertLog: NewDBRevertLog(env.repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), before: func() {
 		result, e := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
 		require.NoError(t, e)
 		require.Equal(t, 1, result.Succeeded)
@@ -88,7 +88,7 @@ func TestUndoAdmissionInPlaceStopsSidecarPublication(t *testing.T) {
 		require.Len(t, rows, 1)
 		afterUndo = rows[0].GeneratedFiles
 	}}
-	orch := newApplyOrchestrator(env.fs, org, nil, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
+	orch := newApplyOrchestrator(env.fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 	result, err := orch.Execute(t.Context(), ApplyCmd{Movie: &env.movie, Match: env.match, DestPath: env.dest, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, PublicationFence: postPublishFence{movie: &env.movie}})
 	require.ErrorContains(t, err, "admitted to Undo")
 	require.True(t, log.called)

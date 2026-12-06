@@ -124,7 +124,8 @@ func (c *adaptiveDownloaderHTTPClient) selectProxyForRequest(req *http.Request) 
 //  3. If no downloadOverride applies, check scraperProxy:
 //     a. If scraperProxy is enabled with a specific profile → use that profile
 //     b. If scraperProxy is enabled with no profile (Inherit) → use global proxy
-//     c. If scraperProxy is nil or not enabled → use global proxy
+//     c. If scraperProxy is explicitly disabled → direct mode (no proxy)
+//     d. If scraperProxy is nil → use global proxy
 func (c *adaptiveDownloaderHTTPClient) resolveScraperDownloadProxy(downloadOverride, scraperProxy *models.ProxyConfig) *models.ProxyProfile {
 	globalCfg := c.httpCfg.GlobalProxyConfig
 	if globalCfg == nil || !globalCfg.Enabled {

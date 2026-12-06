@@ -8,6 +8,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 )
 
 // ResolveContentID resolves a content ID from a search ID using the DMM search.
@@ -57,7 +58,7 @@ func (s *scraper) resolveContentIDFresh(ctx context.Context, id, normalizedID, f
 	logging.Debugf("DMM: Content-id not cached for %s, attempting to resolve via search", id)
 
 	if isContentID {
-		cid := stripRentalSuffixMarkerAware(strings.ToLower(strings.TrimSpace(id)))
+		cid := remasterid.StripRentalSuffix(id)
 		s.cacheContentID(ctx, normalizedID, cid)
 		return cid, nil
 	}

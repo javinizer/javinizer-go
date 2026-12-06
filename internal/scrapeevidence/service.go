@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -120,16 +119,7 @@ func New(opts Options) (*Service, error) {
 	if opts.Enabled && (strings.IndexByte(opts.ArtifactDirectory, 0) >= 0 || !filepath.IsAbs(opts.ArtifactDirectory) || filepath.Clean(opts.ArtifactDirectory) != opts.ArtifactDirectory) {
 		return nil, fmt.Errorf("evidence artifact directory must be clean and absolute")
 	}
-	return &Service{opts: opts, slots: make(chan struct{}, MaxOperations), now: time.Now, load: loadArtifact}, nil
-}
-
-func loadArtifact(ctx context.Context, directory string) (artifactstore.View, error) {
-	store, err := artifactstore.Open(directory, offline.DefaultLimits().Store)
-	if err != nil {
-		return artifactstore.View{}, err
-	}
-	defer func() { _ = store.Close() }()
-	return store.Load(ctx)
+	return &Service{opts: opts, slots: make(chan struct{}, MaxOperations), now: time.Now, load: offline.LoadView}, nil
 }
 
 type sessionKey struct{}
@@ -342,7 +332,7 @@ func (s *session) resolveOne(ctx context.Context, id string) (Observation, Outco
 		}
 		observed := record.Provenance.ObservedAt
 		observation.ObservedAt = &observed
-		observation.SourceURL = presentationURL(record.Provenance.SourceURL)
+		observation.SourceURL = offline.PresentationURL(record.Provenance.SourceURL)
 		observation.DatasetSHA256 = record.Provenance.DatasetSHA256
 		observation.ParserRevision = record.Provenance.ParserRevision
 		switch age := s.base.AdmittedAt.Sub(observed); {
@@ -359,16 +349,6 @@ func (s *session) resolveOne(ctx context.Context, id string) (Observation, Outco
 		return observation, ProviderFailed
 	}
 	return observation, ""
-}
-
-func presentationURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return ""
-	}
-	u.User, u.RawQuery, u.Fragment, u.RawFragment = nil, "", "", ""
-	u.ForceQuery = false
-	return u.String()
 }
 
 func outcomeRank(outcome Outcome) int {

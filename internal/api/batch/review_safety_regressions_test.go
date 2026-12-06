@@ -17,7 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker"
-	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +42,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 	}
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic("worker fault") }}
 	var progress []float64
-	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, safetyRegressionFactory{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
+	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
 	require.Empty(t, recovery)
 	require.Len(t, results, len(ids), "every accepted movie must receive a terminal outcome, even after worker panic")
 	got := make([]string, 0, len(results))
@@ -59,7 +58,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 func TestReviewRegressionPanicPayloadIsPrivate(t *testing.T) {
 	const detail = "panic at /private/library/movie.nfo with private query"
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic(detail) }}
-	results, _ := bulkRescrapePool(t.Context(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, safetyRegressionFactory{}, nil)
+	results, _ := bulkRescrapePool(t.Context(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, models.RescrapeStatusFailed, results[0].Status)
 	// The HTTP handler serializes these results unchanged in BulkRescrapeResponse.
@@ -77,14 +76,6 @@ type safetyRegressionJob struct {
 
 func (j *safetyRegressionJob) Rescrape(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 	return j.run(ctx, cmd)
-}
-
-type safetyRegressionFactory struct {
-	worker.BatchJobFactoryInterface
-}
-
-func (safetyRegressionFactory) NewRescrapeCmd(movieID, filePath, manual string, scrapers []string, force bool, merge workflow.MergeOptions) worker.RescrapeCmd {
-	return worker.RescrapeCmd{MovieID: movieID, FilePath: filePath, ManualSearchInput: manual, SelectedScrapers: scrapers, Force: force, Merge: merge}
 }
 
 func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
@@ -106,7 +97,7 @@ func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
 		}
 		return &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: cmd.MovieID}, PosterRecovery: handle}, nil
 	}}
-	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, safetyRegressionFactory{}, nil)
+	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, len(ids))
 	gotSuccess := []string{}
 	for _, result := range results {

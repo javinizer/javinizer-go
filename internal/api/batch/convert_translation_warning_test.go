@@ -79,7 +79,7 @@ func TestProcessBulkRescrapeMovie_TranslationWarningCodePopulated(t *testing.T) 
 		TranslationWarningCode: "rate_limited",
 	}, nil)
 
-	out, rec := processBulkRescrapeMovie(context.Background(), "MV-W1", mockJob, &contracts.BatchRescrapeRequest{}, minimalFactory{})
+	out, rec := processBulkRescrapeMovie(context.Background(), "MV-W1", mockJob, &contracts.BatchRescrapeRequest{})
 
 	require.Equal(t, models.RescrapeStatusSuccess, out.Status)
 	assert.Nil(t, rec)

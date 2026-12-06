@@ -60,6 +60,10 @@ func (c *rescanController) Run(path string) RescanResult {
 		return RescanResult{Err: fmt.Errorf("scan failed: %w", err)}
 	}
 
+	return buildScanSummary(path, scanResult)
+}
+
+func buildScanSummary(path string, scanResult *ScanResult) RescanResult {
 	matchMap, fileRefs := BuildMatchMapFromScanResult(scanResult)
 
 	matchedCount := 0
@@ -69,12 +73,10 @@ func (c *rescanController) Run(path string) RescanResult {
 		}
 	}
 
-	fileItems := BuildFileTree(path, fileRefs, matchMap)
-
 	return RescanResult{
 		Files:        matchMap,
 		FileRefs:     fileRefs,
-		FileItems:    fileItems,
+		FileItems:    BuildFileTree(path, fileRefs, matchMap),
 		TotalFiles:   len(scanResult.Files),
 		MatchedCount: matchedCount,
 		Skipped:      scanResult.Skipped,

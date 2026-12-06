@@ -1,28 +1,34 @@
 package resultstore
 
 import (
+	"sync"
+
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // ResultTracker manages the shared mutable state for result tracking.
 // It satisfies the Store interface (and all narrow sub-interfaces) defined in
-// store.go. Callers that only need a narrow surface should accept the relevant
-// sub-interface directly.
-//
-// Per DEEP-3: ResultTracker uses Go embedding to promote all methods from
-// resultUpdater (write methods) and resultReadStore (read methods) without
-// boilerplate delegation. Both halves hold the same *resultTrackerState, so
-// reads and writes operate on the same shared state protected by the shared mutex.
+// store.go.
 type ResultTracker struct {
-	*resultTrackerState
-	*resultUpdater
-	*resultReadStore
+	mu            sync.RWMutex
+	Results       map[string]*MovieResult
+	Provenance    map[string]*ProvenanceData
+	FileMatchInfo map[string]models.FileMatchInfo
+	Completed     int
+	Failed        int
+	TotalFiles    int
+	Progress      float64
+	Files         []string
+	Excluded      map[string]bool
+	movieIDIndex  map[string][]string
+	resultIDIndex map[string]string
+	goneChecker   func() bool
 }
 
 // New creates a fully-wired Store with empty result maps, a movie-ID index, a
 // result-ID index, and zero progress.
 func New(totalFiles int, files []string) Store {
-	s := &resultTrackerState{
+	return &ResultTracker{
 		TotalFiles:    totalFiles,
 		Files:         files,
 		Results:       make(map[string]*MovieResult),
@@ -31,22 +37,10 @@ func New(totalFiles int, files []string) Store {
 		Excluded:      make(map[string]bool),
 		movieIDIndex:  make(map[string][]string),
 	}
-	return newResultTrackerFromState(s)
 }
 
-// newResultTrackerFromState wires a ResultTracker around an existing state.
-func newResultTrackerFromState(s *resultTrackerState) *ResultTracker {
-	return &ResultTracker{
-		resultTrackerState: s,
-		resultUpdater:      &resultUpdater{resultTrackerState: s},
-		resultReadStore:    &resultReadStore{resultTrackerState: s},
-	}
-}
-
-// NewFromSnapshot constructs a Store pre-populated with ALL fields that
-// reconstructBatchJob sets directly (totalFiles, files, results,
-// provenance, fileMatchInfo, excluded, completed, failed, progress). The
-// movie-ID and result-ID indexes are rebuilt from the provided results.
+// NewFromSnapshot constructs a Store pre-populated with all persisted fields
+// and rebuilds the movie-ID and result-ID indexes from the provided results.
 func NewFromSnapshot(
 	totalFiles int,
 	files []string,
@@ -61,8 +55,6 @@ func NewFromSnapshot(
 	if results == nil {
 		results = make(map[string]*MovieResult)
 	}
-	// Restored presentation data belongs to the store, not to the decoder or
-	// caller's envelope. In particular historical evidence must stay immutable.
 	ownedProvenance := make(map[string]*ProvenanceData, len(provenance))
 	for path, prov := range provenance {
 		ownedProvenance[path] = prov.Clone()
@@ -74,7 +66,7 @@ func NewFromSnapshot(
 	if excluded == nil {
 		excluded = make(map[string]bool)
 	}
-	s := &resultTrackerState{
+	rt := &ResultTracker{
 		TotalFiles:    totalFiles,
 		Files:         files,
 		Results:       results,
@@ -86,7 +78,6 @@ func NewFromSnapshot(
 		Progress:      progress,
 		movieIDIndex:  make(map[string][]string),
 	}
-	rt := newResultTrackerFromState(s)
 	rt.rebuildIndexesLocked()
 	return rt
 }
@@ -99,32 +90,26 @@ func (rt *ResultTracker) SetGoneChecker(fn func() bool) {
 }
 
 // ForceCompleteProgress recalculates progress and, if below 100%, sets it to
-// 100%. Replaces the direct mutex/field access in BatchJob.attachLifecycleCallback.
-// Store-only.
+// 100%. Store-only.
 func (rt *ResultTracker) ForceCompleteProgress() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	stateRecalculateProgress(rt.resultTrackerState)
+	rt.recalculateProgressLocked()
 	if rt.Progress < 100 {
 		rt.Progress = 100
 	}
 }
 
-// ReplaceResultRaw directly replaces a file's result WITHOUT recalculating
-// progress counters or incrementing revisions, but DOES perform a FULL rebuild
-// of both movieIDIndex and resultIDIndex. Does NOT clone the input — stores
-// the caller's pointer directly. Store-only. Intended for test setup.
+// ReplaceResultRaw directly replaces a file's result without recalculating
+// progress counters or incrementing revisions, rebuilding both indexes.
 func (rt *ResultTracker) ReplaceResultRaw(filePath string, result *MovieResult) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.Results[filePath] = result
-	stateRebuildMovieIDIndexLocked(rt.resultTrackerState)
+	rt.rebuildIndexesLocked()
 }
 
-// RawResults returns the internal results map without cloning. The caller
-// MUST NOT add or remove keys from the returned map. Returned *MovieResult
-// pointers are mutable; callers may modify fields through them. Used by
-// ClearMissingTempPosters to iterate and mutate poster URLs in place. Store-only.
+// RawResults returns the internal results map without cloning.
 func (rt *ResultTracker) RawResults() map[string]*MovieResult {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
@@ -132,17 +117,11 @@ func (rt *ResultTracker) RawResults() map[string]*MovieResult {
 }
 
 // RebuildIndexes performs a full rebuild of both movieIDIndex and resultIDIndex
-// from the current Results map. Store-only. Intended for test setup.
+// from the current Results map. Store-only.
 func (rt *ResultTracker) RebuildIndexes() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	stateRebuildMovieIDIndexLocked(rt.resultTrackerState)
-}
-
-// rebuildIndexesLocked is the unexported, lock-holding variant used by
-// NewFromSnapshot (which builds state before exposing it).
-func (rt *ResultTracker) rebuildIndexesLocked() {
-	stateRebuildMovieIDIndexLocked(rt.resultTrackerState)
+	rt.rebuildIndexesLocked()
 }
 
 // RecalculateProgress recalculates progress counters from the Results map
@@ -150,12 +129,11 @@ func (rt *ResultTracker) rebuildIndexesLocked() {
 func (rt *ResultTracker) RecalculateProgress() {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	stateRecalculateProgress(rt.resultTrackerState)
+	rt.recalculateProgressLocked()
 }
 
 // LoadResultsRaw bulk-replaces the results map and file match info map without
 // cloning, recalculating progress, or incrementing revisions. Store-only.
-// Intended for test setup — follow with RebuildIndexes().
 func (rt *ResultTracker) LoadResultsRaw(results map[string]*MovieResult, fileMatchInfo map[string]models.FileMatchInfo) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()

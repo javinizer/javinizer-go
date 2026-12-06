@@ -191,7 +191,7 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			if live, _, found := job.GetFileResultByResultID(resultID); found && live != nil {
 				prerev = live.Revision
 			}
-			cwPath, werr := writeCropWitnessGuarded(fs, tmpDir, jobID, cropWitness{
+			cwPath, werr := writeCropWitnessGuarded(fs, tmpDir, jobID, worker.CropWitness{
 				PosterID: posterID, ResultID: resultID, StageID: stageID,
 				CroppedURL: croppedURL, PrevRevision: prerev,
 			})

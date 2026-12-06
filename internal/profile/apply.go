@@ -147,6 +147,18 @@ func applyScraperExtra(name string, target *models.ScraperSettings, extra map[st
 				return fmt.Errorf("scrapers.overrides.%s.extra.scrape_bonus_screens: %w", name, err)
 			}
 			target.ScrapeBonusScreens = v
+		case "fallback_only":
+			v, err := toBool(val)
+			if err != nil {
+				return fmt.Errorf("scrapers.overrides.%s.extra.fallback_only: %w", name, err)
+			}
+			target.FallbackOnly = v
+		case "actress_thumb_from_db":
+			v, err := toBool(val)
+			if err != nil {
+				return fmt.Errorf("scrapers.overrides.%s.extra.actress_thumb_from_db: %w", name, err)
+			}
+			target.ActressThumbFromDB = v
 		case "scrape_actress":
 			if val == nil {
 				target.ScrapeActress = nil

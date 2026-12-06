@@ -29,9 +29,9 @@ func TestCanceledHistoryCommandsPreserveRecords(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"list", runHistoryList, nil, "failed to retrieve history: find recent history: context canceled"},
-		{"stats", runHistoryStats, nil, "failed to retrieve stats: count historys: context canceled"},
-		{"movie", runHistoryMovie, []string{"TEST-001"}, "failed to retrieve history: find history for movie TEST-001: context canceled"},
+		{"list", runHistoryList, nil, "failed to retrieve history: find history: context canceled"},
+		{"stats", runHistoryStats, nil, "failed to retrieve stats: stats history: context canceled"},
+		{"movie", runHistoryMovie, []string{"TEST-001"}, "failed to retrieve history: find history: context canceled"},
 		{"clean", runHistoryClean, nil, "failed to count records: count historys: context canceled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,4 +85,22 @@ func TestHistoryReadCommandsWithoutExplicitContext(t *testing.T) {
 	count, err := database.NewHistoryRepository(db).Count(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, count)
+}
+
+func TestHistoryListCombinedOperationAndStatusFilter(t *testing.T) {
+	path, db := setupMiss2TestDB(t)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)
+
+	repo := database.NewHistoryRepository(db)
+	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "COMB-1", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}))
+	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "COMB-2", Operation: models.HistoryOpScrape, Status: models.HistoryStatusFailed}))
+	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "COMB-3", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusFailed}))
+
+	cmd := NewCommand()
+	cmd.SetArgs([]string{"list", "--operation", "scrape", "--status", "failed", "--limit", "10"})
+	cmd.PersistentFlags().String("config", path, "")
+	require.NoError(t, cmd.Execute())
 }

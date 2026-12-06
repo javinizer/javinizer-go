@@ -77,7 +77,7 @@ func TestInPlaceResidentDirectoryArtifactUndo(t *testing.T) {
 				require.NoError(t, e)
 				org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}, engine, mt)
 				gen := nfo.NewGenerator(fs, &nfo.Config{FilenameTemplate: "movie.nfo", TemplateEngine: engine})
-				orch := newApplyOrchestrator(fs, org, independentArtifactDownloader{fs}, gen, nil, ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "artifact-provenance", fs, nil, nil, nil), nil, nil)
+				orch := newApplyOrchestrator(fs, org, independentArtifactDownloader{fs}, gen, ApplyConfig{NFONameCfg: nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "artifact-provenance", fs, nil, nil), nil, nil)
 				cmd := ApplyCmd{Movie: &movie, Match: models.FileMatchInfo{Path: source, Name: filepath.Base(source), Extension: ".mp4", MovieID: movie.ID}, DestPath: library, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeInPlace, GenerateNFO: artifact != "poster", Download: artifact != "nfo", OverwriteExistingMedia: true}
 				cmd.PublicationFence = independentArtifactFence{&movie}
 				result, e := orch.Execute(context.Background(), cmd)

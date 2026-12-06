@@ -227,7 +227,6 @@ func TestApplyStartResponse_ExpectedGenerationConfig(t *testing.T) {
 	deps := createTestDeps(t, &config.Config{}, "")
 	rt := testkit.GetTestRuntime(deps)
 	snap := rt.Snapshot()
-	factory := snap.BatchJobFactory()
 	job := &stubControlledJob{status: &worker.BatchJobStatus{Status: models.JobStatusCompleted, ApplyGeneration: 9}}
 	for _, data := range []string{`{}`, `{"expected_apply_generation":0}`, `{"expected_apply_generation":27}`} {
 		t.Run(data, func(t *testing.T) {
@@ -236,9 +235,9 @@ func TestApplyStartResponse_ExpectedGenerationConfig(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(data), &organizeRequest))
 			require.NoError(t, json.Unmarshal([]byte(data), &updateRequest))
 			organizeRequest.OperationMode = string(operationmode.OperationModeInPlace)
-			organize, err := resolveOrganizeApplyConfig(snap, factory, job, organizeRequest)
+			organize, err := resolveOrganizeApplyConfig(snap, job, organizeRequest)
 			require.NoError(t, err)
-			update, err := resolveUpdateApplyConfig(snap, factory, job, updateRequest)
+			update, err := resolveUpdateApplyConfig(snap, job, updateRequest)
 			require.NoError(t, err)
 			require.NotNil(t, organize.ExpectedApplyGeneration)
 			assert.Equal(t, uint64(9), organize.OrganizeOptions.VideoCollisionGeneration)

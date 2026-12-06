@@ -16,7 +16,6 @@ func TestApplyOrchImpl_Miss_NilFS(t *testing.T) {
 		nil, // nil filesystem
 		nil, // organizer
 		nil, // downloader
-		nil, // nfoGen
 		nil, // nfo
 		ApplyConfig{},
 		nil, // templateEngine
@@ -40,7 +39,6 @@ func TestApplyOrchImpl_Miss_NilMovie(t *testing.T) {
 		fs,
 		nil, // organizer
 		nil, // downloader
-		nil, // nfoGen
 		nil, // nfo
 		ApplyConfig{},
 		nil, // templateEngine

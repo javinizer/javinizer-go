@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -237,10 +239,13 @@ func TestNormalizeActressThumbURL_Miss2_RelativePath(t *testing.T) {
 
 func TestTryActressThumbURLs_Miss2_WithNames(t *testing.T) {
 	s := newTestDMMScraper(t)
+	var mu sync.Mutex
 	var requested []string
 	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodHead, r.Method)
+		mu.Lock()
 		requested = append(requested, r.URL.String())
+		mu.Unlock()
 		status := http.StatusNotFound
 		if r.URL.String() == "https://pics.dmm.co.jp/mono/actjpgs/yui_hatano.jpg" {
 			status = http.StatusOK
@@ -249,28 +254,29 @@ func TestTryActressThumbURLs_Miss2_WithNames(t *testing.T) {
 	}))
 	result := s.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 0)
 	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/yui_hatano.jpg", result)
-	assert.Equal(t, []string{"https://pics.dmm.co.jp/mono/actjpgs/hatano_yui.jpg", "https://pics.dmm.co.jp/mono/actjpgs/yui_hatano.jpg"}, requested)
+	assert.ElementsMatch(t, []string{"https://pics.dmm.co.jp/mono/actjpgs/hatano_yui.jpg", "https://pics.dmm.co.jp/mono/actjpgs/yui_hatano.jpg"}, requested)
 }
 
 func TestTryActressThumbURLs_Miss2_WithDMMIDNoNames(t *testing.T) {
 	s := newTestDMMScraper(t)
-	pageCalls, imageCalls := 0, 0
+	var pageCalls, imageCalls atomic.Int32
 	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
-		pageCalls++
+		pageCalls.Add(1)
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "https://www.dmm.co.jp/mono/dvd/-/list/=/article=actress/id=12345/", r.URL.String())
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
 	}))
 	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
-		imageCalls++
+		imageCalls.Add(1)
 		assert.Equal(t, http.MethodHead, r.Method)
-		assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/ai_ue.jpg", r.URL.String())
+		// Both guesses exist; the earlier one in guess order must win.
+		assert.Contains(t, []string{"https://pics.dmm.co.jp/mono/actjpgs/ai_ue.jpg", "https://pics.dmm.co.jp/mono/actjpgs/aiue.jpg"}, r.URL.String())
 		return dmmFixtureResponse(r, http.StatusOK, ""), nil
 	}))
 	result := s.tryActressThumbURLs(context.Background(), "", "", 12345)
 	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/ai_ue.jpg", result)
-	assert.Equal(t, 1, pageCalls)
-	assert.Equal(t, 1, imageCalls)
+	assert.EqualValues(t, 1, pageCalls.Load())
+	assert.EqualValues(t, 2, imageCalls.Load())
 }
 
 // --- extractRomajiVariantsFromActressPageCtx: with actual hiragana variants ---
@@ -292,7 +298,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_Miss2_WithVariants(t *testing.T
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	variants := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 9999)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 9999)
 	// The function constructs its own URL to dmm.co.jp. When the test server
 	// is accessed via the dmmTestTransport redirect, the page is fetched and
 	// hiragana is extracted. If the URL construction differs from what the

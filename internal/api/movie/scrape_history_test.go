@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
@@ -86,7 +87,7 @@ func TestScrapeHistoryAuditMatrix(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, w.Code)
 
-			records, err := deps.Repos.HistoryRepo.FindByOperation(context.Background(), models.HistoryOpScrape, 100)
+			records, err := deps.Repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 100, 0)
 			require.NoError(t, err)
 			var testRecords []models.History
 			reqID := tc.requestBody.(contracts.ScrapeRequest).ID

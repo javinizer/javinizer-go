@@ -32,7 +32,7 @@ func TestUpdateMovie_ActressThumbnailEditError(t *testing.T) {
 		}},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 
 	err := ej.UpdateMovie(context.Background(), "file1.mp4",

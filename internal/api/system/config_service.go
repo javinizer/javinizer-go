@@ -38,29 +38,35 @@ func NewConfigUpdateService(rt *core.APIRuntime, configFile string) *ConfigUpdat
 	return svc
 }
 
-// scraperNames returns the names of scrapers registered in the active registry,
-// so sparse persistence can recognise (and delete) registered scraper blocks.
-// Returns nil when no registry is wired (e.g. minimal test deps), in which case
-// scraper blocks are treated as unknown and preserved.
-func (s *ConfigUpdateService) scraperNames() []string {
-	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
-		return nil
-	}
-	return s.deps.CoreDeps.GetRegistry().Names()
-}
-
-func (s *ConfigUpdateService) scraperDefaults() map[string]models.ScraperSettings {
-	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
-		return nil
-	}
-	return s.deps.CoreDeps.GetRegistry().GetAllDefaults()
-}
-
 func (s *ConfigUpdateService) scraperResolver() models.ScraperConfigResolverInterface {
 	if s.deps == nil || s.deps.CoreDeps == nil || s.deps.CoreDeps.ScraperRegistry == nil {
 		return nil
 	}
 	return s.deps.CoreDeps.ScraperRegistry
+}
+
+func (s *ConfigUpdateService) loadDiskSnapshot() (*config.Config, error) {
+	if diskCfg := s.rt.DiskConfigSnapshot(); diskCfg != nil {
+		return diskCfg, nil
+	}
+	loaded, err := config.Load(s.configFile)
+	if err != nil {
+		return nil, &persistError{message: "Failed to load disk config for secret preservation"}
+	}
+	return loaded, nil
+}
+
+// UpdateFromDiskSnapshot clones the pre-env disk config snapshot when present
+// (falling back to the live config otherwise), applies mutate, and runs ValidateAndApply.
+func (s *ConfigUpdateService) UpdateFromDiskSnapshot(mutate func(*config.Config)) error {
+	oldCfg := s.deps.CoreDeps.GetConfig()
+	baseCfg := s.rt.DiskConfigSnapshot()
+	if baseCfg == nil {
+		baseCfg = oldCfg
+	}
+	newCfg := baseCfg.Clone()
+	mutate(newCfg)
+	return s.ValidateAndApply(oldCfg, newCfg, nil)
 }
 
 // ValidateAndApply runs the full config update pipeline:
@@ -74,16 +80,12 @@ func (s *ConfigUpdateService) scraperResolver() models.ScraperConfigResolverInte
 //  8. Reload components (publishes runtimeCfg only on success)
 //  9. Roll back sparsely to diskCfg if reload fails
 //
-// The caller (HTTP handler) is responsible for serialising concurrent access
-// (via Runtime.ConfigUpdateMu) before calling this method.
+// The caller is responsible for serialising concurrent access via
+// RuntimeState.WithConfigUpdateLock before calling this method.
 func (s *ConfigUpdateService) ValidateAndApply(oldCfg *config.Config, newCfg *config.Config, proxyTokens map[string]string) error {
-	diskCfg := s.rt.DiskConfigSnapshot()
-	if diskCfg == nil {
-		loaded, err := config.Load(s.configFile)
-		if err != nil {
-			return &persistError{message: "Failed to load disk config for secret preservation"}
-		}
-		diskCfg = loaded
+	diskCfg, err := s.loadDiskSnapshot()
+	if err != nil {
+		return err
 	}
 	preserveRedactedSecrets(diskCfg, newCfg)
 
@@ -107,7 +109,7 @@ func (s *ConfigUpdateService) ValidateAndApply(oldCfg *config.Config, newCfg *co
 		return &validationError{message: "Invalid configuration: " + err.Error()}
 	}
 
-	ctx, err := config.BuildSparseSaveContextWithScrapers(s.scraperNames(), s.scraperDefaults())
+	ctx, err := s.rt.SparseSaveContext()
 	if err != nil {
 		return &validationError{message: err.Error()}
 	}

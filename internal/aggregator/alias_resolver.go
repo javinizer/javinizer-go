@@ -9,30 +9,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// aliasResolverInterface defines the contract for actress alias resolution.
-// Extracted from Aggregator to isolate alias concerns with their own cache and mutex.
-type aliasResolverInterface interface {
-	// Resolve converts an actress's name using the alias database.
-	// It checks JapaneseName, FirstName LastName, and LastName FirstName
-	// combinations against the alias cache.
-	Resolve(actress *models.Actress)
-
-	// CanonicalName returns the canonical name for the given name components
-	// without mutating them. Used for cross-source deduplication so that two
-	// scrapers crediting the same person under different alias names collapse
-	// into one entry. Unlike Resolve, this is gated only by
-	// ActressDatabase.Enabled (not ConvertAlias): removing duplicates is
-	// always correct, while renaming the display name is opt-in.
-	// Returns "" when resolution is disabled or no alias is found.
-	CanonicalName(japaneseName, firstName, lastName string) string
-
-	// Reload refreshes the actress alias cache from the database.
-	Reload(ctx context.Context)
-}
-
-// aliasResolver owns actress alias resolution logic.
-// Each instance has its own cache, mutex, and repository — no shared
-// mutable state with the parent Aggregator.
 type aliasResolver struct {
 	cfg   *MetadataConfig
 	repo  aliasLookup

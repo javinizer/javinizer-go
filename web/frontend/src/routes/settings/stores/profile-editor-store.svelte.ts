@@ -35,8 +35,6 @@ import type {
 export interface ProfileEditorStoreDeps {
 	getBaseConfig: () => Config | null;
 	getGlobalScrapers?: () => ScraperItem[];
-	getProxyProfileNames: () => string[];
-	refreshLocalProxyProfileChoices: (scrapers: ScraperItem[]) => ScraperItem[];
 	reloadBaseConfig?: () => Promise<void>;
 }
 
@@ -220,8 +218,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 		setConfig: (c) => {
 			editedConfig = c;
 		},
-		getProxyProfileNames: deps.getProxyProfileNames,
-		refreshLocalProxyProfileChoices: deps.refreshLocalProxyProfileChoices,
+		getProxyConfig: deps.getBaseConfig,
 		getProfileId: () => (selectedProfileId !== 'default' ? selectedProfileId : undefined),
 	});
 

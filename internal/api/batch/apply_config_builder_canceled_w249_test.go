@@ -36,10 +36,9 @@ func TestPostApplyCanceled_Organize_NoFailureEvent_WarningsStillEmitted(t *testi
 	emitter := &ctxEnforcingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -93,10 +92,9 @@ func TestPostApplyCanceled_Organize_NoWarnings_NoEvents(t *testing.T) {
 	emitter := &ctxEnforcingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -131,10 +129,9 @@ func TestPostApplyCanceled_Update_NoEvents(t *testing.T) {
 	emitter := &ctxEnforcingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	update, err := resolveUpdateApplyConfig(snapshot, factory, job, contracts.UpdateRequest{})
+	update, err := resolveUpdateApplyConfig(snapshot, job, contracts.UpdateRequest{})
 	require.NoError(t, err)
 	require.NotNil(t, update.PostApplyFunc)
 

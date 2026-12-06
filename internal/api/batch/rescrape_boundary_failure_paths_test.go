@@ -128,7 +128,7 @@ func TestBulkRescrapePropagatesCallerCancellation(t *testing.T) {
 		}
 	}}
 	persist := &boundaryPersister{}
-	orch := NewRescrapeOrchestrator(RescrapeDeps{JobStore: boundaryJobStore{job: job}, WfFactory: &boundaryWorkflowFactory{}, Factory: boundaryRescrapeFactory{}, Persist: persist})
+	orch := NewRescrapeOrchestrator(RescrapeDeps{JobStore: boundaryJobStore{job: job}, WfFactory: &boundaryWorkflowFactory{}, Persist: persist})
 	result, err := orch.BulkRescrape(caller, "job", []string{"TEST-001"}, &contracts.BatchRescrapeRequest{})
 	require.NoError(t, err)
 	select {
@@ -147,7 +147,7 @@ func TestBulkRescrapePoolRecoversWorkerPanic(t *testing.T) {
 		panic("scraper worker panic")
 	}}
 	var progress []float64
-	results, recovery := bulkRescrapePool(context.Background(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, boundaryRescrapeFactory{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
+	results, recovery := bulkRescrapePool(context.Background(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
 	require.Len(t, results, 1)
 	require.Equal(t, "TEST-001", results[0].MovieID)
 	require.Equal(t, models.RescrapeStatusFailed, results[0].Status)

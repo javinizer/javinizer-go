@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -377,10 +378,13 @@ func TestExtractIDFromURLV2(t *testing.T) {
 // TestFilterPlaceholderScreenshotsCtxV2 tests filterPlaceholderScreenshotsCtx
 func TestFilterPlaceholderScreenshotsCtxV2(t *testing.T) {
 	urls := []string{"https://example.com/shot1.jpg", "https://example.com/shot2.jpg"}
+	var mu sync.Mutex // screenshots are checked concurrently
 	var requests []string
 	client := resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodHead, req.Method)
+		mu.Lock()
 		requests = append(requests, req.URL.String())
+		mu.Unlock()
 		return nil, fmt.Errorf("synthetic image service failure")
 	}))
 	scraper := &scraper{
@@ -392,7 +396,7 @@ func TestFilterPlaceholderScreenshotsCtxV2(t *testing.T) {
 	}
 	result := &models.ScraperResult{ScreenshotURL: append([]string(nil), urls...)}
 	scraper.filterPlaceholderScreenshotsCtx(context.Background(), result)
-	assert.Equal(t, urls, requests)
+	assert.ElementsMatch(t, urls, requests)
 	assert.Equal(t, urls, result.ScreenshotURL, "probe failures must preserve screenshots")
 }
 

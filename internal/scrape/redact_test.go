@@ -55,3 +55,20 @@ func TestRedactSourceURL_NonstandardSecrets(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactEmbeddedURLs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"credentials and query scrubbed", "GET https://alice:secret@example.com/path?token=xyz#frag failed", "GET https://redacted:redacted@example.com/path failed"},
+		{"plain message unchanged", "timeout waiting for host", "timeout waiting for host"},
+		{"empty unchanged", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, RedactEmbeddedURLs(c.in))
+		})
+	}
+}

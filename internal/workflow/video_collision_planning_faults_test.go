@@ -38,7 +38,7 @@ func TestVideoCollisionPreflightRefusalGates(t *testing.T) {
 			case "invalid-policy":
 				cmd.Organize.VideoCollisionPolicy = "invalid"
 			case "no-executor":
-				env.orch.organizer = noPlanOrganizer{}
+				env.orch.organizer = nil
 				cmd.Organize.VideoCollisionPolicy = videocollision.Skip
 			case "plan-error":
 				planner.err = os.ErrPermission
@@ -185,7 +185,7 @@ func TestPreviewVideoCollisionFaults(t *testing.T) {
 					return base.Open(path)
 				}
 			}
-			preview := newPreviewOrchestrator(fs, nil, PreviewConfig{ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, nil, nil)
+			preview := newPreviewOrchestrator(fs, nil, PreviewConfig{ResolveStrategy: func(operationmode.OperationMode) organizer.OperationStrategy { return strategy }}, nfo.NFONameConfig{}, nil, nil)
 			result, err := preview.Execute(t.Context(), PreviewCmd{Movie: &models.Movie{ID: "ABC-123"}, FileResults: []models.FileMatchInfo{{Path: source, Name: filepath.Base(source), Extension: ".mp4"}}, Destination: filepath.Dir(target), OperationMode: operationmode.OperationModeOrganize, SkipNFO: true, SkipDownload: true})
 			if fault == "container" {
 				require.NoError(t, err)

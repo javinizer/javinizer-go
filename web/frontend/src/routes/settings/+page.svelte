@@ -36,47 +36,38 @@
 	import ProfileMetadataRulesSection from './components/ProfileMetadataRulesSection.svelte';
 	import { createSettingsStore } from './stores/settings-store.svelte';
 	import { createProxyStore } from './stores/proxy-store.svelte';
-	import { createScraperStore, type ScraperItem } from './stores/scraper-store.svelte';
+	import { createScraperStore } from './stores/scraper-store.svelte';
 	import { createProfileEditorStore } from './stores/profile-editor-store.svelte';
 
-	const settings = createSettingsStore({
-		getProfileTestResults: () => proxy.profileTestResults,
-		getGlobalProxyTestResult: () => proxy.globalProxyTestResult,
-		getGlobalFlareSolverrTestResult: () => proxy.globalFlareSolverrTestResult,
-		getVerificationTokens: () => proxy.verificationTokens,
-		clearTestResults: () => proxy.clearTestResults(),
-		invalidateGlobalProxyTest: () => proxy.invalidateGlobalProxyTest(),
-		invalidateGlobalFlareSolverrTest: () => proxy.invalidateGlobalFlareSolverrTest(),
-		onConfigInitialized: () => {
-			scraper.stripLegacyDownloadProxyFields();
-			scraper.buildScraperList();
-		}
-	});
+	const settings = createSettingsStore();
 
 	const proxy = createProxyStore({
 		getConfig: () => settings.config,
-		setConfig: (c) => { settings.config = c; },
-		getError: () => settings.error,
 		setError: (e) => { settings.error = e; },
-		getScrapers: () => scraper.scrapers,
-		setScrapers: (s: ScraperItem[]) => { scraper.scrapers = s; },
-		getScraperConfigNames: () => scraper.getScraperConfigNames(),
-		ensureProxyProfilesInitialized: () => settings.ensureProxyProfilesInitialized()
+		getConfigVersion: () => settings.configVersion,
 	});
 
 	const scraper = createScraperStore({
 		getConfig: () => settings.config,
 		setConfig: (c) => { settings.config = c; },
-		getProxyProfileNames: () => proxy.getProxyProfileNames(),
-		refreshLocalProxyProfileChoices: (s: ScraperItem[]) => proxy.refreshLocalProxyProfileChoices(s)
+		getConfigVersion: () => settings.configVersion,
 	});
 
 	const profileEditor = createProfileEditorStore({
 		getBaseConfig: () => settings.configQuery.data ?? settings.config,
 		getGlobalScrapers: () => scraper.scrapers,
-		getProxyProfileNames: () => proxy.getProxyProfileNames(),
-		refreshLocalProxyProfileChoices: (s: ScraperItem[]) => proxy.refreshLocalProxyProfileChoices(s)
 	});
+
+	function handleSaveSettings() {
+		settings.handleSave({
+			canSafelySave: proxy.canSafelySave,
+			buildVerificationTokenPayload: proxy.buildVerificationTokenPayload,
+			onSaved: () => {
+				proxy.clearTestResults();
+				proxy.updateProxyConfigBaseline();
+			},
+		});
+	}
 
 	let tokenDisplayResponse = $state<CreateTokenResponse | null>(null);
 	let createModalOpen = $state(false);
@@ -238,7 +229,7 @@
 						if (profileEditor.isCustomProfile) {
 							void profileEditor.handleSaveProfile();
 						} else {
-							settings.handleSave();
+							handleSaveSettings();
 						}
 					}}
 					disabled={profileEditor.isCustomProfile

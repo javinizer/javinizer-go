@@ -145,12 +145,7 @@ func (s *scraper) Close() error {
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "javstash.org" || strings.HasSuffix(host, ".javstash.org")
+	return scraperutil.URLMatchesHost(rawURL, "javstash.org")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {

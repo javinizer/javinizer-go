@@ -175,7 +175,7 @@ func TestDelegatedGetDB_RepoSpecificMethod(t *testing.T) {
 	history := &models.History{MovieID: "TEST-GETDB", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess}
 	require.NoError(t, repo.Create(context.TODO(), history))
 
-	results, err := repo.FindByMovieID(context.TODO(), "TEST-GETDB")
+	results, err := repo.ListFiltered(context.TODO(), HistoryFilter{MovieID: "TEST-GETDB"}, 0, 0)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1,
 		"repo-specific method using GetDB() should work correctly")

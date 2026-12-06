@@ -135,15 +135,12 @@ func (f *testFixture) build() *Workflow {
 	sharedEngine := template.NewEngine()
 
 	translator := scrape.NewTranslatorFromApp(&f.cfg.Metadata.Translation)
-	scraper, _, _ := buildScraper(scrapeCfg, aggCfg, translator, f.registry, f.httpClient, f.fs, f.db.Repositories().ContentRepos, f.db.Repositories().ReplacementRepos)
-
-	// NFOInterface carries its own infrastructure deps.
-	nfoIface := nfo.NewNFOImplementor(f.fs, nfoCfg, sharedEngine)
+	scraper, _, _ := buildScraper(scrapeCfg, aggCfg, translator, f.registry, f.db.Repositories().ContentRepos, f.db.Repositories().ReplacementRepos)
 
 	return &Workflow{
 		scrape:    newScrapeOrchestrator(scraper, f.movieRepo, f.cfg.Metadata.NFO.Format.DisplayTitle, sharedEngine, nfo.NFONameConfig{}, nil),
-		apply:     newApplyOrchestrator(f.fs, f.org, f.dl, f.nfoGen, nfoIface, ApplyConfig{NFONameCfg: nfoCfg.ToNFONameConfig(false, "", 0), DisplayTitle: f.cfg.Metadata.NFO.Format.DisplayTitle}, sharedEngine, noOpRevertLog{}, database.NewMovieTagRepository(f.db), nil),
-		compare:   newCompareOrchestrator(f.fs, nfoIface, scraper, nil),
+		apply:     newApplyOrchestrator(f.fs, f.org, f.dl, f.nfoGen, ApplyConfig{NFONameCfg: nfoCfg.ToNFONameConfig(false, "", 0), DisplayTitle: f.cfg.Metadata.NFO.Format.DisplayTitle}, sharedEngine, noOpRevertLog{}, database.NewMovieTagRepository(f.db), nil),
+		compare:   newCompareOrchestrator(f.fs, scraper, nil),
 		preview:   noOpPreviewOrchestrator{},
 		scanMatch: noOpScanAndMatchOrchestrator{},
 	}
@@ -821,7 +818,7 @@ func TestRevertLog_DBAdapter_BeginPersistsBeforeMutation(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: cfg.Output.Operation.AllowRevert,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "test-job-123", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	}, "test-job-123", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 	match := defaultMatch()
@@ -861,7 +858,7 @@ func TestRevertLog_DBAdapter_CompleteRecordsOutcome(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: cfg.Output.Operation.AllowRevert,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "test-job-456", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	}, "test-job-456", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 	match := defaultMatch()
@@ -907,7 +904,7 @@ func TestRevertLog_DBAdapter_Complete_PersistsPostApplyState(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: cfg.Output.Operation.AllowRevert,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "test-job-postapply", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	}, "test-job-postapply", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-POST-001", Title: "Post Apply Test"}
 	match := defaultMatch()
@@ -968,7 +965,7 @@ func TestRevertLog_DBAdapter_Complete_NilResult(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: cfg.Output.Operation.AllowRevert,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "test-job-nil-result", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	}, "test-job-nil-result", afero.NewOsFs(), template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-NIL-001", Title: "Nil Result Test"}
 	match := defaultMatch()
@@ -1013,7 +1010,7 @@ func TestRevertLog_DBAdapter_Complete_NilResult(t *testing.T) {
 // AllowRevert gates only the revert *action* (enforced by the HTTP handlers), not the
 // BatchFileOperation records that back the operations list.
 func TestNewRevertLogFromConfig_DisabledByDefault(t *testing.T) {
-	rl := NewRevertLogFromConfig(mocks.NewMockBatchFileOperationRepositoryInterface(t), &RevertLogConfig{AllowRevert: false}, "", nil, nil, nil, nil)
+	rl := NewRevertLogFromConfig(mocks.NewMockBatchFileOperationRepositoryInterface(t), &RevertLogConfig{AllowRevert: false}, "", nil, nil, nil)
 	assert.IsType(t, &dbRevertLog{}, rl, "AllowRevert=false should still return dbRevertLog — recording is independent of the revert toggle")
 }
 
@@ -1029,7 +1026,7 @@ func TestNewRevertLogFromConfig_EnabledWhenConfigured(t *testing.T) {
 	rl := NewRevertLogFromConfig(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-789", afero.NewOsFs(), template.NewEngine(), nil, nil)
+	}, "job-789", afero.NewOsFs(), template.NewEngine(), nil)
 	assert.IsType(t, &dbRevertLog{}, rl, "Should return dbRevertLog when AllowRevert is true")
 }
 

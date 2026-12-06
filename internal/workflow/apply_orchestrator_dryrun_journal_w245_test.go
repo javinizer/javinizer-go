@@ -33,7 +33,7 @@ func TestApply_DryRunLeavesRevertLedgerEmpty_W245(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/in/A.mkv", []byte("a-bytes"), 0o644))
 
 	const jobID = "job-dryrun-w245"
-	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), jobID, fs, nil, nil, nil)
+	rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), jobID, fs, nil, nil)
 	org := organizer.NewOrganizer(fs, &organizer.Config{
 		FolderFormat:  "<ID>",
 		FileFormat:    "<ID>",

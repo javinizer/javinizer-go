@@ -2,7 +2,6 @@ package info
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -18,12 +17,7 @@ func NewCommand() *cobra.Command {
 		Use:   "info",
 		Short: "Show configuration and scraper information",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Get config file from persistent flag (set by root command)
-			configFile, _ := cmd.Flags().GetString("config")
-			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
-				configFile = envConfig
-			}
-			return run(cmd, configFile)
+			return run(cmd, commandutil.ResolveConfigPath(cmd))
 		},
 	}
 	infoCmd.Flags().String("profile", "", "Profile name, slug, or ID to inspect")

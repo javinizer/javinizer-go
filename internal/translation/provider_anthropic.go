@@ -55,7 +55,6 @@ func (p *AnthropicProvider) Translate(ctx context.Context, sourceLang, targetLan
 	return executeLLMChatTranslation(ctx, p.httpClient, adapter, "anthropic", baseURL, model, systemPrompt, userPrompt, len(texts))
 }
 
-// anthropicChatAdapter implements LLMChatAdapter for the Anthropic Messages API.
 type anthropicChatAdapter struct {
 	apiKey string
 }

@@ -39,8 +39,6 @@ type DefaultSettings struct {
 
 var (
 	_ models.ScraperConfigResolverInterface = (*ScraperRegistry)(nil)
-	_ ScraperCatalogInterface               = (*ScraperRegistry)(nil)
-	_ ScraperInstancesInterface             = (*ScraperRegistry)(nil)
 	_ ScraperRegistrar                      = (*ScraperRegistry)(nil)
 	_ ScraperListerInterface                = (*ScraperRegistry)(nil)
 )
@@ -48,11 +46,16 @@ var (
 // ScraperDeps holds typed dependencies for scraper construction.
 // Passed to ScraperConstructor instead of separate any-typed parameters.
 type ScraperDeps struct {
-	Settings      models.ScraperSettings
-	GlobalProxy   *models.ProxyConfig
+	Settings    models.ScraperSettings
+	GlobalProxy *models.ProxyConfig
+	// DownloadProxy is the global download proxy, set only when it routes
+	// every download; scrapers that check media URLs use it.
+	DownloadProxy *models.ProxyConfig
 	FlareSolverr  models.FlareSolverrConfig
 	ContentIDRepo models.ContentIDMappingRepositoryInterface
 	R18DevDump    models.R18DevDumpLookup
+	// ActressLookup reads stored actresses; nil when no database is open.
+	ActressLookup models.ActressDMMIDLookup
 
 	TimeoutSeconds int
 	ScrapeActress  bool

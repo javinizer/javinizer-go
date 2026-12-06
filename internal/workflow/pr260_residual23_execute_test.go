@@ -45,7 +45,7 @@ func TestPR260ResidualMergeRejectsEscapedStagedPathWithoutChangingMovie(t *testi
 	original := models.FileMatchInfo{Path: "/incoming/movie.mp4", Name: "movie.mp4"}
 	state := &applyPipelineState{movie: movie, artifact: stage, organizeResult: nil}
 	state.organizeResult = &organizer.OrganizeResult{NewPath: "/elsewhere/movie.mp4"}
-	orch := &applyOrchImpl{nfo: nfo.NewNFOImplementor(fs, &nfo.Config{}, template.NewEngine())}
+	orch := &applyOrchImpl{nfoGen: nfo.NewGenerator(fs, &nfo.Config{TemplateEngine: template.NewEngine()})}
 	steps := &stepCompletion{}
 	err := orch.stepMerge(ApplyCmd{Movie: movie, Match: original}, state, steps)
 	require.ErrorContains(t, err, "escapes staging area")

@@ -1,11 +1,5 @@
-import {
-	BaseClient,
-	AuthClient,
-	SystemClient,
-	getAPIBaseURL,
-	type RequestOptions,
-} from './clients/common';
-import type { DesktopUpgradeRequest, DesktopUpgradeResponse } from './types';
+import { AuthClient, SystemClient, getAPIBaseURL, type RequestOptions } from './clients/common';
+import type { DesktopUpgradeRequest } from './types';
 import { JobClient, FileClient, ScraperClient } from './clients/jobs';
 import { ActressClient } from './clients/actress';
 import { ReplacementClient } from './clients/replacement';
@@ -35,8 +29,6 @@ import { ProfileClient } from './clients/profiles';
  * preserving backward compatibility for existing consumers.
  */
 class APIClient {
-	private inner: BaseClient;
-
 	// Domain sub-clients
 	readonly auth: AuthClient;
 	readonly system: SystemClient;
@@ -55,7 +47,6 @@ class APIClient {
 
 	constructor(baseURL?: string) {
 		const url = baseURL ?? getAPIBaseURL();
-		this.inner = new BaseClient(url);
 
 		// Initialize domain sub-clients
 		this.auth = new AuthClient(url);
@@ -74,9 +65,9 @@ class APIClient {
 		this.profiles = new ProfileClient(url);
 	}
 
-	// Shared request method — delegates to BaseClient
+	// Shared request method — delegates to SystemClient (which extends BaseClient)
 	public async request<T>(endpoint: string, options?: RequestInit): Promise<T> {
-		return this.inner.request<T>(endpoint, options);
+		return this.system.request<T>(endpoint, options);
 	}
 
 	// --- Backward-compatible facade methods ---
@@ -117,12 +108,8 @@ class APIClient {
 		return this.system.checkVersion();
 	}
 
-	// Desktop self-upgrade (desktop builds only; 404 otherwise).
 	async upgradeDesktop(request: DesktopUpgradeRequest) {
-		return this.request<DesktopUpgradeResponse>('/api/v1/desktop/upgrade', {
-			method: 'POST',
-			body: JSON.stringify(request),
-		});
+		return this.system.upgradeDesktop(request);
 	}
 
 	// File operations

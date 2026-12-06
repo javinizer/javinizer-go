@@ -3,7 +3,6 @@ package sort
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,11 +19,7 @@ func NewCommand() *cobra.Command {
 		Long:  `Scans a directory for video files, scrapes metadata, generates NFO files, downloads media, and organizes files`,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
-				configFile = envConfig
-			}
-			return Run(cmd, args, configFile)
+			return Run(cmd, args, commandutil.ResolveConfigPath(cmd))
 		},
 	}
 	sortCmd.Flags().BoolP("dry-run", "n", false, "Preview operations without making changes")

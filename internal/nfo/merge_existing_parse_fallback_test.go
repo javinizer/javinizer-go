@@ -18,7 +18,7 @@ func TestMergeWithExistingNFOKeepsScraperResultWhenSidecarCannotParse(t *testing
 	body := []byte(`<movie><title>Incomplete NFO</movie>`)
 	require.NoError(t, afero.WriteFile(fs, sidecar, body, 0600))
 
-	impl := NewNFOImplementor(fs, &Config{FilenameTemplate: "<ID>.nfo"}, template.NewEngine())
+	impl := NewGenerator(fs, &Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: template.NewEngine()})
 	movie := &models.Movie{ID: "TEST-001", Title: "Scraped title"}
 	result := impl.MergeWithExistingNFO(movie, MergeWithExistingOptions{
 		Match:          models.FileMatchInfo{Path: filepath.Join(dir, "TEST-001.mp4")},

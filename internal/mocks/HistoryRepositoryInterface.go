@@ -109,204 +109,6 @@ func (_c *MockHistoryRepositoryInterface_Count_Call) RunAndReturn(run func(ctx c
 	return _c
 }
 
-// CountByMovieID provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) CountByMovieID(ctx context.Context, movieID string) (int64, error) {
-	ret := _mock.Called(ctx, movieID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CountByMovieID")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (int64, error)); ok {
-		return returnFunc(ctx, movieID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) int64); ok {
-		r0 = returnFunc(ctx, movieID)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = returnFunc(ctx, movieID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_CountByMovieID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountByMovieID'
-type MockHistoryRepositoryInterface_CountByMovieID_Call struct {
-	*mock.Call
-}
-
-// CountByMovieID is a helper method to define mock.On call
-//   - ctx context.Context
-//   - movieID string
-func (_e *MockHistoryRepositoryInterface_Expecter) CountByMovieID(ctx any, movieID any) *MockHistoryRepositoryInterface_CountByMovieID_Call {
-	return &MockHistoryRepositoryInterface_CountByMovieID_Call{Call: _e.mock.On("CountByMovieID", ctx, movieID)}
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByMovieID_Call) Run(run func(ctx context.Context, movieID string)) *MockHistoryRepositoryInterface_CountByMovieID_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByMovieID_Call) Return(n int64, err error) *MockHistoryRepositoryInterface_CountByMovieID_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByMovieID_Call) RunAndReturn(run func(ctx context.Context, movieID string) (int64, error)) *MockHistoryRepositoryInterface_CountByMovieID_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CountByOperation provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) CountByOperation(ctx context.Context, operation models.HistoryOperation) (int64, error) {
-	ret := _mock.Called(ctx, operation)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CountByOperation")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation) (int64, error)); ok {
-		return returnFunc(ctx, operation)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation) int64); ok {
-		r0 = returnFunc(ctx, operation)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryOperation) error); ok {
-		r1 = returnFunc(ctx, operation)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_CountByOperation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountByOperation'
-type MockHistoryRepositoryInterface_CountByOperation_Call struct {
-	*mock.Call
-}
-
-// CountByOperation is a helper method to define mock.On call
-//   - ctx context.Context
-//   - operation models.HistoryOperation
-func (_e *MockHistoryRepositoryInterface_Expecter) CountByOperation(ctx any, operation any) *MockHistoryRepositoryInterface_CountByOperation_Call {
-	return &MockHistoryRepositoryInterface_CountByOperation_Call{Call: _e.mock.On("CountByOperation", ctx, operation)}
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByOperation_Call) Run(run func(ctx context.Context, operation models.HistoryOperation)) *MockHistoryRepositoryInterface_CountByOperation_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryOperation
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryOperation)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByOperation_Call) Return(n int64, err error) *MockHistoryRepositoryInterface_CountByOperation_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByOperation_Call) RunAndReturn(run func(ctx context.Context, operation models.HistoryOperation) (int64, error)) *MockHistoryRepositoryInterface_CountByOperation_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CountByStatus provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) CountByStatus(ctx context.Context, status models.HistoryStatus) (int64, error) {
-	ret := _mock.Called(ctx, status)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CountByStatus")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus) (int64, error)); ok {
-		return returnFunc(ctx, status)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus) int64); ok {
-		r0 = returnFunc(ctx, status)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryStatus) error); ok {
-		r1 = returnFunc(ctx, status)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_CountByStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountByStatus'
-type MockHistoryRepositoryInterface_CountByStatus_Call struct {
-	*mock.Call
-}
-
-// CountByStatus is a helper method to define mock.On call
-//   - ctx context.Context
-//   - status models.HistoryStatus
-func (_e *MockHistoryRepositoryInterface_Expecter) CountByStatus(ctx any, status any) *MockHistoryRepositoryInterface_CountByStatus_Call {
-	return &MockHistoryRepositoryInterface_CountByStatus_Call{Call: _e.mock.On("CountByStatus", ctx, status)}
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByStatus_Call) Run(run func(ctx context.Context, status models.HistoryStatus)) *MockHistoryRepositoryInterface_CountByStatus_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryStatus
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryStatus)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByStatus_Call) Return(n int64, err error) *MockHistoryRepositoryInterface_CountByStatus_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_CountByStatus_Call) RunAndReturn(run func(ctx context.Context, status models.HistoryStatus) (int64, error)) *MockHistoryRepositoryInterface_CountByStatus_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // CountFiltered provides a mock function for the type MockHistoryRepositoryInterface
 func (_mock *MockHistoryRepositoryInterface) CountFiltered(ctx context.Context, filter database.HistoryFilter) (int64, error) {
 	ret := _mock.Called(ctx, filter)
@@ -669,80 +471,6 @@ func (_c *MockHistoryRepositoryInterface_FindByBatchJobID_Call) RunAndReturn(run
 	return _c
 }
 
-// FindByDateRange provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) FindByDateRange(ctx context.Context, start time.Time, end time.Time) ([]models.History, error) {
-	ret := _mock.Called(ctx, start, end)
-
-	if len(ret) == 0 {
-		panic("no return value specified for FindByDateRange")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time, time.Time) ([]models.History, error)); ok {
-		return returnFunc(ctx, start, end)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time, time.Time) []models.History); ok {
-		r0 = returnFunc(ctx, start, end)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, time.Time, time.Time) error); ok {
-		r1 = returnFunc(ctx, start, end)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_FindByDateRange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindByDateRange'
-type MockHistoryRepositoryInterface_FindByDateRange_Call struct {
-	*mock.Call
-}
-
-// FindByDateRange is a helper method to define mock.On call
-//   - ctx context.Context
-//   - start time.Time
-//   - end time.Time
-func (_e *MockHistoryRepositoryInterface_Expecter) FindByDateRange(ctx any, start any, end any) *MockHistoryRepositoryInterface_FindByDateRange_Call {
-	return &MockHistoryRepositoryInterface_FindByDateRange_Call{Call: _e.mock.On("FindByDateRange", ctx, start, end)}
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByDateRange_Call) Run(run func(ctx context.Context, start time.Time, end time.Time)) *MockHistoryRepositoryInterface_FindByDateRange_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 time.Time
-		if args[1] != nil {
-			arg1 = args[1].(time.Time)
-		}
-		var arg2 time.Time
-		if args[2] != nil {
-			arg2 = args[2].(time.Time)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByDateRange_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_FindByDateRange_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByDateRange_Call) RunAndReturn(run func(ctx context.Context, start time.Time, end time.Time) ([]models.History, error)) *MockHistoryRepositoryInterface_FindByDateRange_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // FindByID provides a mock function for the type MockHistoryRepositoryInterface
 func (_mock *MockHistoryRepositoryInterface) FindByID(ctx context.Context, id uint) (*models.History, error) {
 	ret := _mock.Called(ctx, id)
@@ -811,286 +539,64 @@ func (_c *MockHistoryRepositoryInterface_FindByID_Call) RunAndReturn(run func(ct
 	return _c
 }
 
-// FindByMovieID provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) FindByMovieID(ctx context.Context, movieID string) ([]models.History, error) {
-	ret := _mock.Called(ctx, movieID)
+// GetStats provides a mock function for the type MockHistoryRepositoryInterface
+func (_mock *MockHistoryRepositoryInterface) GetStats(ctx context.Context) (*database.HistoryStats, error) {
+	ret := _mock.Called(ctx)
 
 	if len(ret) == 0 {
-		panic("no return value specified for FindByMovieID")
+		panic("no return value specified for GetStats")
 	}
 
-	var r0 []models.History
+	var r0 *database.HistoryStats
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]models.History, error)); ok {
-		return returnFunc(ctx, movieID)
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (*database.HistoryStats, error)); ok {
+		return returnFunc(ctx)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []models.History); ok {
-		r0 = returnFunc(ctx, movieID)
+	if returnFunc, ok := ret.Get(0).(func(context.Context) *database.HistoryStats); ok {
+		r0 = returnFunc(ctx)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
+			r0 = ret.Get(0).(*database.HistoryStats)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = returnFunc(ctx, movieID)
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
 	} else {
 		r1 = ret.Error(1)
 	}
 	return r0, r1
 }
 
-// MockHistoryRepositoryInterface_FindByMovieID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindByMovieID'
-type MockHistoryRepositoryInterface_FindByMovieID_Call struct {
+// MockHistoryRepositoryInterface_GetStats_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetStats'
+type MockHistoryRepositoryInterface_GetStats_Call struct {
 	*mock.Call
 }
 
-// FindByMovieID is a helper method to define mock.On call
+// GetStats is a helper method to define mock.On call
 //   - ctx context.Context
-//   - movieID string
-func (_e *MockHistoryRepositoryInterface_Expecter) FindByMovieID(ctx any, movieID any) *MockHistoryRepositoryInterface_FindByMovieID_Call {
-	return &MockHistoryRepositoryInterface_FindByMovieID_Call{Call: _e.mock.On("FindByMovieID", ctx, movieID)}
+func (_e *MockHistoryRepositoryInterface_Expecter) GetStats(ctx any) *MockHistoryRepositoryInterface_GetStats_Call {
+	return &MockHistoryRepositoryInterface_GetStats_Call{Call: _e.mock.On("GetStats", ctx)}
 }
 
-func (_c *MockHistoryRepositoryInterface_FindByMovieID_Call) Run(run func(ctx context.Context, movieID string)) *MockHistoryRepositoryInterface_FindByMovieID_Call {
+func (_c *MockHistoryRepositoryInterface_GetStats_Call) Run(run func(ctx context.Context)) *MockHistoryRepositoryInterface_GetStats_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
 		run(
 			arg0,
-			arg1,
 		)
 	})
 	return _c
 }
 
-func (_c *MockHistoryRepositoryInterface_FindByMovieID_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_FindByMovieID_Call {
-	_c.Call.Return(historys, err)
+func (_c *MockHistoryRepositoryInterface_GetStats_Call) Return(historyStats *database.HistoryStats, err error) *MockHistoryRepositoryInterface_GetStats_Call {
+	_c.Call.Return(historyStats, err)
 	return _c
 }
 
-func (_c *MockHistoryRepositoryInterface_FindByMovieID_Call) RunAndReturn(run func(ctx context.Context, movieID string) ([]models.History, error)) *MockHistoryRepositoryInterface_FindByMovieID_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// FindByOperation provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) FindByOperation(ctx context.Context, operation models.HistoryOperation, limit int) ([]models.History, error) {
-	ret := _mock.Called(ctx, operation, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for FindByOperation")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, operation, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation, int) []models.History); ok {
-		r0 = returnFunc(ctx, operation, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryOperation, int) error); ok {
-		r1 = returnFunc(ctx, operation, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_FindByOperation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindByOperation'
-type MockHistoryRepositoryInterface_FindByOperation_Call struct {
-	*mock.Call
-}
-
-// FindByOperation is a helper method to define mock.On call
-//   - ctx context.Context
-//   - operation models.HistoryOperation
-//   - limit int
-func (_e *MockHistoryRepositoryInterface_Expecter) FindByOperation(ctx any, operation any, limit any) *MockHistoryRepositoryInterface_FindByOperation_Call {
-	return &MockHistoryRepositoryInterface_FindByOperation_Call{Call: _e.mock.On("FindByOperation", ctx, operation, limit)}
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByOperation_Call) Run(run func(ctx context.Context, operation models.HistoryOperation, limit int)) *MockHistoryRepositoryInterface_FindByOperation_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryOperation
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryOperation)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByOperation_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_FindByOperation_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByOperation_Call) RunAndReturn(run func(ctx context.Context, operation models.HistoryOperation, limit int) ([]models.History, error)) *MockHistoryRepositoryInterface_FindByOperation_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// FindByStatus provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) FindByStatus(ctx context.Context, status models.HistoryStatus, limit int) ([]models.History, error) {
-	ret := _mock.Called(ctx, status, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for FindByStatus")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, status, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus, int) []models.History); ok {
-		r0 = returnFunc(ctx, status, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryStatus, int) error); ok {
-		r1 = returnFunc(ctx, status, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_FindByStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindByStatus'
-type MockHistoryRepositoryInterface_FindByStatus_Call struct {
-	*mock.Call
-}
-
-// FindByStatus is a helper method to define mock.On call
-//   - ctx context.Context
-//   - status models.HistoryStatus
-//   - limit int
-func (_e *MockHistoryRepositoryInterface_Expecter) FindByStatus(ctx any, status any, limit any) *MockHistoryRepositoryInterface_FindByStatus_Call {
-	return &MockHistoryRepositoryInterface_FindByStatus_Call{Call: _e.mock.On("FindByStatus", ctx, status, limit)}
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByStatus_Call) Run(run func(ctx context.Context, status models.HistoryStatus, limit int)) *MockHistoryRepositoryInterface_FindByStatus_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryStatus
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryStatus)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByStatus_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_FindByStatus_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindByStatus_Call) RunAndReturn(run func(ctx context.Context, status models.HistoryStatus, limit int) ([]models.History, error)) *MockHistoryRepositoryInterface_FindByStatus_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// FindRecent provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) FindRecent(ctx context.Context, limit int) ([]models.History, error) {
-	ret := _mock.Called(ctx, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for FindRecent")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int) []models.History); ok {
-		r0 = returnFunc(ctx, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, int) error); ok {
-		r1 = returnFunc(ctx, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_FindRecent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindRecent'
-type MockHistoryRepositoryInterface_FindRecent_Call struct {
-	*mock.Call
-}
-
-// FindRecent is a helper method to define mock.On call
-//   - ctx context.Context
-//   - limit int
-func (_e *MockHistoryRepositoryInterface_Expecter) FindRecent(ctx any, limit any) *MockHistoryRepositoryInterface_FindRecent_Call {
-	return &MockHistoryRepositoryInterface_FindRecent_Call{Call: _e.mock.On("FindRecent", ctx, limit)}
-}
-
-func (_c *MockHistoryRepositoryInterface_FindRecent_Call) Run(run func(ctx context.Context, limit int)) *MockHistoryRepositoryInterface_FindRecent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindRecent_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_FindRecent_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_FindRecent_Call) RunAndReturn(run func(ctx context.Context, limit int) ([]models.History, error)) *MockHistoryRepositoryInterface_FindRecent_Call {
+func (_c *MockHistoryRepositoryInterface_GetStats_Call) RunAndReturn(run func(ctx context.Context) (*database.HistoryStats, error)) *MockHistoryRepositoryInterface_GetStats_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1165,246 +671,6 @@ func (_c *MockHistoryRepositoryInterface_List_Call) Return(historys []models.His
 }
 
 func (_c *MockHistoryRepositoryInterface_List_Call) RunAndReturn(run func(ctx context.Context, limit int, offset int) ([]models.History, error)) *MockHistoryRepositoryInterface_List_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByMovieID provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) ListByMovieID(ctx context.Context, movieID string, limit int, offset int) ([]models.History, error) {
-	ret := _mock.Called(ctx, movieID, limit, offset)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByMovieID")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, movieID, limit, offset)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int, int) []models.History); ok {
-		r0 = returnFunc(ctx, movieID, limit, offset)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int, int) error); ok {
-		r1 = returnFunc(ctx, movieID, limit, offset)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_ListByMovieID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByMovieID'
-type MockHistoryRepositoryInterface_ListByMovieID_Call struct {
-	*mock.Call
-}
-
-// ListByMovieID is a helper method to define mock.On call
-//   - ctx context.Context
-//   - movieID string
-//   - limit int
-//   - offset int
-func (_e *MockHistoryRepositoryInterface_Expecter) ListByMovieID(ctx any, movieID any, limit any, offset any) *MockHistoryRepositoryInterface_ListByMovieID_Call {
-	return &MockHistoryRepositoryInterface_ListByMovieID_Call{Call: _e.mock.On("ListByMovieID", ctx, movieID, limit, offset)}
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByMovieID_Call) Run(run func(ctx context.Context, movieID string, limit int, offset int)) *MockHistoryRepositoryInterface_ListByMovieID_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 int
-		if args[3] != nil {
-			arg3 = args[3].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByMovieID_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_ListByMovieID_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByMovieID_Call) RunAndReturn(run func(ctx context.Context, movieID string, limit int, offset int) ([]models.History, error)) *MockHistoryRepositoryInterface_ListByMovieID_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByOperation provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) ListByOperation(ctx context.Context, operation models.HistoryOperation, limit int, offset int) ([]models.History, error) {
-	ret := _mock.Called(ctx, operation, limit, offset)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByOperation")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation, int, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, operation, limit, offset)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryOperation, int, int) []models.History); ok {
-		r0 = returnFunc(ctx, operation, limit, offset)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryOperation, int, int) error); ok {
-		r1 = returnFunc(ctx, operation, limit, offset)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_ListByOperation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByOperation'
-type MockHistoryRepositoryInterface_ListByOperation_Call struct {
-	*mock.Call
-}
-
-// ListByOperation is a helper method to define mock.On call
-//   - ctx context.Context
-//   - operation models.HistoryOperation
-//   - limit int
-//   - offset int
-func (_e *MockHistoryRepositoryInterface_Expecter) ListByOperation(ctx any, operation any, limit any, offset any) *MockHistoryRepositoryInterface_ListByOperation_Call {
-	return &MockHistoryRepositoryInterface_ListByOperation_Call{Call: _e.mock.On("ListByOperation", ctx, operation, limit, offset)}
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByOperation_Call) Run(run func(ctx context.Context, operation models.HistoryOperation, limit int, offset int)) *MockHistoryRepositoryInterface_ListByOperation_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryOperation
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryOperation)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 int
-		if args[3] != nil {
-			arg3 = args[3].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByOperation_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_ListByOperation_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByOperation_Call) RunAndReturn(run func(ctx context.Context, operation models.HistoryOperation, limit int, offset int) ([]models.History, error)) *MockHistoryRepositoryInterface_ListByOperation_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByStatus provides a mock function for the type MockHistoryRepositoryInterface
-func (_mock *MockHistoryRepositoryInterface) ListByStatus(ctx context.Context, status models.HistoryStatus, limit int, offset int) ([]models.History, error) {
-	ret := _mock.Called(ctx, status, limit, offset)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByStatus")
-	}
-
-	var r0 []models.History
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus, int, int) ([]models.History, error)); ok {
-		return returnFunc(ctx, status, limit, offset)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, models.HistoryStatus, int, int) []models.History); ok {
-		r0 = returnFunc(ctx, status, limit, offset)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]models.History)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, models.HistoryStatus, int, int) error); ok {
-		r1 = returnFunc(ctx, status, limit, offset)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockHistoryRepositoryInterface_ListByStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByStatus'
-type MockHistoryRepositoryInterface_ListByStatus_Call struct {
-	*mock.Call
-}
-
-// ListByStatus is a helper method to define mock.On call
-//   - ctx context.Context
-//   - status models.HistoryStatus
-//   - limit int
-//   - offset int
-func (_e *MockHistoryRepositoryInterface_Expecter) ListByStatus(ctx any, status any, limit any, offset any) *MockHistoryRepositoryInterface_ListByStatus_Call {
-	return &MockHistoryRepositoryInterface_ListByStatus_Call{Call: _e.mock.On("ListByStatus", ctx, status, limit, offset)}
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByStatus_Call) Run(run func(ctx context.Context, status models.HistoryStatus, limit int, offset int)) *MockHistoryRepositoryInterface_ListByStatus_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 models.HistoryStatus
-		if args[1] != nil {
-			arg1 = args[1].(models.HistoryStatus)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 int
-		if args[3] != nil {
-			arg3 = args[3].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByStatus_Call) Return(historys []models.History, err error) *MockHistoryRepositoryInterface_ListByStatus_Call {
-	_c.Call.Return(historys, err)
-	return _c
-}
-
-func (_c *MockHistoryRepositoryInterface_ListByStatus_Call) RunAndReturn(run func(ctx context.Context, status models.HistoryStatus, limit int, offset int) ([]models.History, error)) *MockHistoryRepositoryInterface_ListByStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }

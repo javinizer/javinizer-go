@@ -7,9 +7,7 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
 )
@@ -77,39 +75,27 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 		return runHistoryListBatch(cmd, batchID, configFile)
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
+	repo := database.NewHistoryRepository(db)
 
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
-
-	// Get flags
 	limit, _ := cmd.Flags().GetInt("limit")
 	operation, _ := cmd.Flags().GetString("operation")
 	status, _ := cmd.Flags().GetString("status")
 
-	var records []models.History
-
-	// Apply filters. Derive ctx from the command so cancellation propagates.
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	if operation != "" {
-		records, err = logger.GetByOperation(ctx, models.HistoryOperation(operation), limit)
-	} else if status != "" {
-		records, err = logger.GetByStatus(ctx, models.HistoryStatus(status), limit)
-	} else {
-		records, err = logger.GetRecent(ctx, limit)
-	}
+	records, err := repo.ListFiltered(ctx, database.HistoryFilter{
+		Operation: models.HistoryOperation(operation),
+		Status:    models.HistoryStatus(status),
+	}, limit, 0)
 
 	if err != nil {
 		return fmt.Errorf("failed to retrieve history: %w", err)
@@ -175,20 +161,15 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
+	repo := database.NewHistoryRepository(db)
 
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
-
-	stats, err := logger.GetStats(ctx)
+	stats, err := repo.GetStats(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve stats: %w", err)
 	}
@@ -217,20 +198,15 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 	}
 	movieID := args[0]
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
+	repo := database.NewHistoryRepository(db)
 
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
-
-	records, err := logger.GetByMovieID(ctx, movieID)
+	records, err := repo.ListFiltered(ctx, database.HistoryFilter{MovieID: movieID}, 0, 0)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve history: %w", err)
 	}
@@ -286,34 +262,27 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	logger := history.NewLogger(database.NewHistoryRepository(deps.DB))
+	repo := database.NewHistoryRepository(db)
 
 	days, _ := cmd.Flags().GetInt("days")
 
-	// Get count before deletion
-	countBefore, err := logger.Count(ctx)
+	countBefore, err := repo.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to count records: %w", err)
 	}
 
-	// Perform cleanup
-	if err := logger.CleanupOldRecords(ctx, time.Duration(days)*24*time.Hour); err != nil {
+	cutoffDate := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	if err := repo.DeleteOlderThan(ctx, cutoffDate); err != nil {
 		return fmt.Errorf("failed to clean up history: %w", err)
 	}
 
-	// Get count after deletion
-	countAfter, err := logger.Count(ctx)
+	countAfter, err := repo.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to count records: %w", err)
 	}
@@ -336,19 +305,14 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	jobRepo := database.NewJobRepository(deps.DB)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(deps.DB)
+	jobRepo := database.NewJobRepository(db)
+	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
 	// Load job
 	job, err := jobRepo.FindByID(ctx, batchID)

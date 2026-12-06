@@ -12,6 +12,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -79,7 +80,7 @@ func (s *scraper) parseHTMLWithOptions(ctx context.Context, doc *goquery.Documen
 func (s *scraper) extractIdentifiers(result *models.ScraperResult, doc *goquery.Document, sourceURL string, verbatim bool) {
 	if cid := extractContentIDFromURL(sourceURL); cid != "" {
 		if verbatim {
-			cid = stripRentalSuffixMarkerAware(cid)
+			cid = remasterid.StripRentalSuffix(cid)
 			cid = strings.ToLower(strings.ReplaceAll(cid, "-", ""))
 			result.ContentID = cid
 			result.ID = normalizeID(cid)
@@ -89,7 +90,7 @@ func (s *scraper) extractIdentifiers(result *models.ScraperResult, doc *goquery.
 					// to DV-818AI), so the CID-derived spelling would sort the title
 					// under the wrong release; only the page 品番 may publish the identity.
 					result.ID = ""
-				} else if series == t28Series {
+				} else if series == remasterid.T28Series {
 					result.ID = t28CidDisplayID(cid)
 				} else if strings.HasSuffix(result.ID, "HD") {
 					result.ID = result.ID[:len(result.ID)-2] + "H"
@@ -255,7 +256,8 @@ func (s *scraper) extractMediaFields(ctx context.Context, result *models.Scraper
 
 	// PosterURL
 	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.client.GetClient())
+		// The poster probe fetches artwork, so it follows download_proxy.
+		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.imageClient(s.mediaClient).GetClient())
 		result.ShouldCropPoster = shouldCrop
 		if shouldCrop {
 			result.PosterURL = result.CoverURL

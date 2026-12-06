@@ -22,7 +22,7 @@ func TestFinalizeDeleteIntentCopyDigestSealsInterimPin(t *testing.T) {
 	movie := pr260FencedMovie(t, db, "seal-pin", "")
 	fs, root, _, _, _, _, match := pr260FencedFiles(t, "seal-pin")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-pin", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-pin", fs, nil, nil)
 	dest := filepath.Join(root, "library")
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest})
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestFinalizeDeleteIntentCopyDigestSealsInterimPin(t *testing.T) {
 func TestFinalizeDeleteIntentCopyDigestFaultLegs(t *testing.T) {
 	db, _ := pr260ArtifactDB(t)
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-pin-fault", afero.NewMemMapFs(), nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-pin-fault", afero.NewMemMapFs(), nil, nil)
 
 	t.Run("unparsable operation id refuses", func(t *testing.T) {
 		err := log.FinalizeDeleteIntentCopyDigest(context.Background(), "not-a-number", "/x", "aa")
@@ -103,7 +103,7 @@ func TestFinalizeDeleteIntentCopyDigestMalformedJournal(t *testing.T) {
 	movie := pr260FencedMovie(t, db, "seal-malformed", "")
 	fs, _, _, _, _, _, match := pr260FencedFiles(t, "seal-malformed")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-malformed", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "seal-malformed", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: t.TempDir()})
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&models.BatchFileOperation{}).Where("id = ?", mustParseOpID(t, opID)).Update("generated_files", "{not json").Error)

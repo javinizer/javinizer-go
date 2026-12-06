@@ -39,7 +39,6 @@ type applyOrchImpl struct {
 	organizer        organizer.OrganizerInterface
 	downloader       downloader.DownloaderInterface
 	nfoGen           nfo.GeneratorInterface
-	nfo              nfo.NFOFileMerger
 	applyCfg         ApplyConfig
 	templateEngine   template.EngineInterface
 	revertLog        RevertLog
@@ -55,7 +54,6 @@ func newApplyOrchestrator(
 	org organizer.OrganizerInterface,
 	dl downloader.DownloaderInterface,
 	nfoGen nfo.GeneratorInterface,
-	nfoIface nfo.NFOFileMerger,
 	applyCfg ApplyConfig,
 	templateEngine template.EngineInterface,
 	revertLog RevertLog,
@@ -67,7 +65,6 @@ func newApplyOrchestrator(
 		organizer:      org,
 		downloader:     dl,
 		nfoGen:         nfoGen,
-		nfo:            nfoIface,
 		applyCfg:       applyCfg,
 		templateEngine: templateEngine,
 		revertLog:      revertLog,
@@ -165,8 +162,8 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 	// existing cast before that mutation and reuse the read-only merge result.
 	// Fenced Apply merges in its private stage before publishing any files.
 	var preflightMerge *nfo.MergeWithExistingResult
-	if preflight, ok := o.nfo.(nfo.CastMergePreflighter); artifactFencer(cmd) == nil && ok {
-		result := preflight.PreflightCreditMerge(cmd.Movie, o.existingNFOMergeOptions(cmd.Match, cmd))
+	if artifactFencer(cmd) == nil && o.nfoGen != nil {
+		result := o.nfoGen.MergeWithExistingNFO(cmd.Movie, o.existingNFOMergeOptions(cmd.Match, cmd))
 		if result.Err != nil {
 			return &ApplyResult{Movie: cmd.Movie, FoundNFOPath: result.FoundNFOPath, FailedStep: "merge", PrePublication: true}, result.Err
 		}
@@ -447,17 +444,10 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 // Organize failure releasing its parked claim covers the residual
 // priming→worker vanish window.
 func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error) {
-	if cmd.Organize.Skip {
+	if cmd.Organize.Skip || o.organizer == nil {
 		return organizer.DuplicatePriming{}, nil
 	}
-	planner, ok := o.organizer.(interface {
-		PlanOrganize(context.Context, organizer.OrganizeCmd) (*organizer.OrganizePlan, error)
-		PlanSourceExists(*organizer.OrganizePlan) bool
-	})
-	if !ok {
-		return organizer.DuplicatePriming{}, nil
-	}
-	plan, err := planner.PlanOrganize(ctx, organizer.OrganizeCmd{
+	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{
 		Match:           cmd.Match,
 		Movie:           cmd.Movie,
 		DestDir:         cmd.DestPath,
@@ -471,7 +461,7 @@ func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) 
 	if err != nil {
 		return organizer.DuplicatePriming{}, err
 	}
-	if plan.TargetPath != "" && !planner.PlanSourceExists(plan) {
+	if plan.TargetPath != "" && !o.organizer.PlanSourceExists(plan) {
 		return organizer.DuplicatePriming{}, nil
 	}
 	if decision, ok := cmd.Organize.VideoCollisionDecisions[filepath.Clean(plan.SourcePath)]; ok && decision.Policy == "skip" && filepath.Clean(decision.Source) == filepath.Clean(plan.SourcePath) && filepath.Clean(decision.Destination) == filepath.Clean(plan.TargetPath) {
@@ -486,6 +476,9 @@ func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) 
 
 // stepOrganize executes the organize step: move/link files to destination.
 func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
+	if o.organizer == nil {
+		return fmt.Errorf("organize requires an organizer")
+	}
 	organizeCmd := organizer.OrganizeCmd{
 		Match:            cmd.Match,
 		Movie:            state.movie,
@@ -503,10 +496,6 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 	// and the NFO still target the staged folder structure without the
 	// multi-GB payload ever being copied into the staging tree.
 	if state.artifact != nil && state.artifact.videoStagingDeferred() {
-		planner, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
-			return fmt.Errorf("video-deferred organize requires the organizer planning seam")
-		}
 		organizeToDestination := cmd.OperationMode == "" || cmd.OperationMode == operationmode.OperationModeOrganize
 		if state.artifact.inPlace || organizeToDestination {
 			// Apply path budgets to the real destination. A temporary stage
@@ -515,7 +504,7 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 			organizeCmd.Match.Path = state.artifact.sourcePath
 			organizeCmd.DestDir = state.artifact.finalRoot
 		}
-		plan, planErr := planner.PlanOrganize(ctx, organizeCmd)
+		plan, planErr := o.organizer.PlanOrganize(ctx, organizeCmd)
 		if planErr != nil {
 			return planErr
 		}
@@ -549,18 +538,11 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 		return nil
 	}
 	if state.artifact != nil && state.artifact.inPlace {
-		// Copy-only in-place work must stay inside the private stage. Planning
-		// against the real source preserves dedicated-folder selection and
-		// conflict checks, but the first execute may only rename staged files.
-		planner, ok := o.organizer.(artifactPlanExecutor)
-		if !ok {
-			return fmt.Errorf("in-place staged organize requires the organizer planning seam")
-		}
 		finalCmd := organizeCmd
 		finalCmd.Match = state.artifact.original.Match
 		finalCmd.Match.Path = state.artifact.sourcePath
 		finalCmd.DestDir = state.artifact.original.DestPath
-		plan, err := planner.PlanOrganize(ctx, finalCmd)
+		plan, err := o.organizer.PlanOrganize(ctx, finalCmd)
 		if err != nil {
 			return err
 		}
@@ -592,7 +574,7 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 // stepMerge merges scraped data with any existing NFO on disk.
 func (o *applyOrchImpl) stepMerge(cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	state.scrapedMediaURLs = snapshotScrapedMedia(cmd.Movie)
-	if o.nfo == nil {
+	if o.nfoGen == nil {
 		steps.Merged = true
 		return nil
 	}
@@ -632,7 +614,7 @@ func (o *applyOrchImpl) stepMerge(cmd ApplyCmd, state *applyPipelineState, steps
 }
 
 func (o *applyOrchImpl) mergeExistingNFO(movie *models.Movie, match models.FileMatchInfo, cmd ApplyCmd) nfo.MergeWithExistingResult {
-	return o.nfo.MergeWithExistingNFO(movie, o.existingNFOMergeOptions(match, cmd))
+	return o.nfoGen.MergeWithExistingNFO(movie, o.existingNFOMergeOptions(match, cmd))
 }
 
 func (o *applyOrchImpl) existingNFOMergeOptions(match models.FileMatchInfo, cmd ApplyCmd) nfo.MergeWithExistingOptions {

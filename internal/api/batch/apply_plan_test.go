@@ -119,10 +119,8 @@ func TestEffectiveMergeOverridePrecedence(t *testing.T) {
 }
 
 func TestResolveUpdateApplyConfig_LegacyJobUsesNestedReviewOverrides(t *testing.T) {
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	cfg, err := resolveUpdateApplyConfig(
 		core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}),
-		factory,
 		&stubControlledJob{},
 		contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{
 			SkipNFO: boolPtr(true), SkipDownload: boolPtr(true),
@@ -145,9 +143,8 @@ func TestResolveUpdateApplyConfig_UsesPersistedPlan(t *testing.T) {
 	plan.MediaPolicy = applyplan.MediaPolicyReplace
 	plan.NFOOutput = applyplan.NFOOutputSkip
 	job := &stubControlledJob{status: statusWithPlan(t, plan)}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	cfg, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}), factory, job, contracts.UpdateRequest{})
+	cfg, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}), job, contracts.UpdateRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, "prefer-scraper", string(cfg.MergeOptions.ScalarStrategy))
 	assert.False(t, cfg.MergeOptions.ArrayStrategy)
@@ -157,15 +154,14 @@ func TestResolveUpdateApplyConfig_UsesPersistedPlan(t *testing.T) {
 }
 
 func TestResolveApplyConfig_RejectsEndpointConflict(t *testing.T) {
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	snapshot := core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{})
 
 	updateJob := &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationRenameFile, ""))}
-	_, err := resolveUpdateApplyConfig(snapshot, factory, updateJob, contracts.UpdateRequest{})
+	_, err := resolveUpdateApplyConfig(snapshot, updateJob, contracts.UpdateRequest{})
 	assert.ErrorIs(t, err, ErrApplyEndpointConflict)
 
 	organizeJob := &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))}
-	_, err = resolveOrganizeApplyConfig(snapshot, factory, organizeJob, contracts.OrganizeRequest{})
+	_, err = resolveOrganizeApplyConfig(snapshot, organizeJob, contracts.OrganizeRequest{})
 	assert.ErrorIs(t, err, ErrApplyEndpointConflict)
 }
 func TestEffectiveEndpointOperationContradiction(t *testing.T) {
@@ -254,50 +250,47 @@ func TestEffectiveFromOverridesAdditionalBranches(t *testing.T) {
 }
 
 func TestResolveApplyConfigPlanAwareErrors(t *testing.T) {
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	snapshot := core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{})
 
 	var organizeConflict contracts.OrganizeRequest
 	require.NoError(t, json.Unmarshal([]byte(`{"destination":"/top","overrides":{"destination":"/nested"}}`), &organizeConflict))
-	_, err := resolveOrganizeApplyConfig(snapshot, factory, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationOrganize, "/dest"))}, organizeConflict)
+	_, err := resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationOrganize, "/dest"))}, organizeConflict)
 	assert.Error(t, err)
 
-	_, err = resolveOrganizeApplyConfig(snapshot, factory, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.OrganizeRequest{OperationMode: "organize"})
+	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.OrganizeRequest{OperationMode: "organize"})
 	assert.ErrorContains(t, err, "destination is required")
 
-	_, err = resolveOrganizeApplyConfig(snapshot, factory, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationOrganize, Destination: "/dest"})}, contracts.OrganizeRequest{})
+	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationOrganize, Destination: "/dest"})}, contracts.OrganizeRequest{})
 	assert.Error(t, err)
 
-	_, err = resolveOrganizeApplyConfig(snapshot, factory, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationRenameFile, ""))}, contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)}})
+	_, err = resolveOrganizeApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationRenameFile, ""))}, contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true)}})
 	assert.Error(t, err)
 
 	var updateConflict contracts.UpdateRequest
 	require.NoError(t, json.Unmarshal([]byte(`{"preset":"aggressive","overrides":{"preset":"gap-fill"}}`), &updateConflict))
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: &worker.BatchJobStatus{}}, updateConflict)
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, updateConflict)
 	assert.Error(t, err)
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))}, updateConflict)
-	assert.Error(t, err)
-
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationLeaveInPlace})}, contracts.UpdateRequest{})
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))}, updateConflict)
 	assert.Error(t, err)
 
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ScalarStrategy: stringPtr("bad")}})
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: statusWithPlan(t, &applyplan.Plan{Version: 2, VideoOperation: applyplan.VideoOperationLeaveInPlace})}, contracts.UpdateRequest{})
 	assert.Error(t, err)
 
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}})
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ScalarStrategy: stringPtr("bad")}})
 	assert.Error(t, err)
 
-	_, err = resolveUpdateApplyConfig(snapshot, factory, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{ForceOverwrite: boolPtr(true), PreserveNFO: boolPtr(true)}})
+	assert.Error(t, err)
+
+	_, err = resolveUpdateApplyConfig(snapshot, &stubControlledJob{status: &worker.BatchJobStatus{}}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
 	assert.Error(t, err)
 }
 
 func TestResolveUpdateApplyConfig_PropagatesRetryFilePaths(t *testing.T) {
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	paths := []string{"C:/source/failed-one.mp4", "C:/source/failed-two.mp4"}
 
 	cfg, err := resolveUpdateApplyConfig(
 		core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}),
-		factory,
 		&stubControlledJob{},
 		contracts.UpdateRequest{RetryFilePaths: paths},
 	)

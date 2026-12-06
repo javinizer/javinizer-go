@@ -65,7 +65,7 @@ func TestHexLowerHexTailBatchGuards(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, hexLowerHexTail(tc.in), "hexLowerHexTail(%q)", tc.in)
+			require.Equal(t, tc.want, worker.HexLowerHexTail(tc.in), "HexLowerHexTail(%q)", tc.in)
 		})
 	}
 }

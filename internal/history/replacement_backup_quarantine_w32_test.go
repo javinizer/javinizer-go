@@ -257,9 +257,9 @@ func TestBackupQuarantineHoldW32_Lifecycle(t *testing.T) {
 	t.Run("restore then restore again moves the bytes back exactly once", func(t *testing.T) {
 		hold, err := quarantineReplacementBackupForRemoval(base, backup, "w32 unit", nil, nil)
 		require.NoError(t, err)
-		require.True(t, hold.moved)
-		hold.restore()
-		hold.restore()
+		require.True(t, hold.Moved())
+		hold.Restore()
+		hold.Restore()
 		require.Equal(t, "old", string(mustRead2(t, base, backup)))
 		require.Empty(t, w26DirQuarNames(t, base, "/w32h"))
 	})
@@ -268,18 +268,18 @@ func TestBackupQuarantineHoldW32_Lifecycle(t *testing.T) {
 		w26WriteBackup(t, base, backup, "old")
 		hold, err := quarantineReplacementBackupForRemoval(base, backup, "w32 unit", nil, nil)
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
+		require.NoError(t, hold.RemoveVerified())
 		exists, _ := afero.Exists(base, backup)
 		require.False(t, exists)
-		hold.restore()
-		require.False(t, hold.moved)
+		hold.Restore()
+		require.False(t, hold.Moved())
 	})
 
 	t.Run("absent-at-gate hold is an inert success", func(t *testing.T) {
 		hold, err := quarantineReplacementBackupForRemoval(base, "/w32h/never-existed", "w32 unit", nil, nil)
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
-		hold.restore()
+		require.NoError(t, hold.RemoveVerified())
+		hold.Restore()
 	})
 }
 
@@ -306,7 +306,7 @@ func quarantineAndRemoveVerifiedReplacementBackup(fs afero.Fs, backup, phase str
 	if err != nil {
 		return err
 	}
-	return hold.removeVerified()
+	return hold.RemoveVerified()
 }
 
 // w32ScriptRestoredDestSeam answers the wave-31 destination recheck from a

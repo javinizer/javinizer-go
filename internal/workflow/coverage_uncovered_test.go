@@ -296,7 +296,7 @@ func TestDBRevertLog_CaptureSnapshot_Success(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfoCfg,
-	}, "job-snapshot-test", fs, template.NewEngine(), nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-snapshot-test", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 	match := models.FileMatchInfo{Path: "/source/TEST-001.mp4", MovieID: "TEST-001"}
@@ -338,7 +338,7 @@ func TestDBRevertLog_CaptureSnapshot_EmptyOpID(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-empty-op", fs, template.NewEngine(), nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-empty-op", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 	// Empty opID should return early without error
@@ -358,7 +358,7 @@ func TestDBRevertLog_CaptureSnapshot_NilMovie(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-nil-movie", fs, template.NewEngine(), nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-nil-movie", fs, template.NewEngine(), nil)
 
 	// Nil movie should return early without error
 	rl.CaptureSnapshot(context.Background(), "1", ApplyCmd{
@@ -377,7 +377,7 @@ func TestDBRevertLog_CaptureSnapshot_InvalidOpID(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-invalid-op", fs, template.NewEngine(), nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-invalid-op", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 
@@ -398,7 +398,7 @@ func TestDBRevertLog_CaptureSnapshot_RecordNotFound(t *testing.T) {
 	rl := NewDBRevertLog(repo, &RevertLogConfig{
 		AllowRevert: true,
 		NFOCfg:      nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)),
-	}, "job-not-found", fs, template.NewEngine(), nfo.NewNFOImplementor(fs, nfo.ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg)), template.NewEngine()), nil)
+	}, "job-not-found", fs, template.NewEngine(), nil)
 
 	movie := &models.Movie{ID: "TEST-001", Title: "Test Movie"}
 
@@ -901,7 +901,6 @@ func TestCompareOrchestrator_NFONotFound(t *testing.T) {
 	// No NFO file on the memfs — nfo.ParseNFO will return os.ErrNotExist
 	orch := newCompareOrchestrator(
 		afero.NewMemMapFs(),
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: nfoData},
 		},
@@ -921,7 +920,7 @@ func TestCompareOrchestrator_NFONotFound(t *testing.T) {
 }
 
 func TestCompareOrchestrator_EmptyMovieID(t *testing.T) {
-	orch := newCompareOrchestrator(nil, nil, nil, nil)
+	orch := newCompareOrchestrator(nil, nil, nil)
 	_, err := orch.Execute(context.Background(), CompareCmd{
 		MovieID: "",
 		NFOPath: "/test.nfo",
@@ -931,7 +930,7 @@ func TestCompareOrchestrator_EmptyMovieID(t *testing.T) {
 }
 
 func TestCompareOrchestrator_EmptyNFOPath(t *testing.T) {
-	orch := newCompareOrchestrator(nil, nil, nil, nil)
+	orch := newCompareOrchestrator(nil, nil, nil)
 	_, err := orch.Execute(context.Background(), CompareCmd{
 		MovieID: "TEST-001",
 		NFOPath: "",
@@ -946,7 +945,6 @@ func TestCompareOrchestrator_NilScraper(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		nil, // nil scraper
 		nil,
 	)
@@ -966,7 +964,6 @@ func TestCompareOrchestrator_ScrapeError(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			err: errors.New("scrape failed"),
 		},
@@ -988,7 +985,6 @@ func TestCompareOrchestrator_ScrapeNilResult(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: nil,
 		},
@@ -1010,7 +1006,6 @@ func TestCompareOrchestrator_ScrapeNilMovie(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: nil},
 		},
@@ -1037,7 +1032,6 @@ func TestCompareOrchestrator_MergeError(t *testing.T) {
 
 	orch := newCompareOrchestrator(
 		fs,
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "TEST-001", Title: "Scraped Title"}},
 		},
@@ -1058,7 +1052,6 @@ func TestCompareOrchestrator_NilContext(t *testing.T) {
 	// No NFO file on memfs — nfo.ParseNFO will return file-not-found
 	orch := newCompareOrchestrator(
 		afero.NewMemMapFs(),
-		&mockNFOFieldMerger{},
 		&mockScraperInterface{
 			result: &scrape.ScrapeResult{Movie: &models.Movie{ID: "TEST-001"}},
 		},
@@ -1170,9 +1163,7 @@ func TestWorkflowFactoryConfig_NilScraper(t *testing.T) {
 			ContentRepos: database.ContentRepos{
 				MovieRepo: database.NewMovieRepository(db),
 			},
-			HistoryRepos: database.HistoryRepos{
-				BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
-			},
+			BatchFileOpRepo: database.NewBatchFileOperationRepository(db),
 		},
 	}
 	// Per DEEP-8: NewWorkflowFactory no longer requires Scraper — it creates noOp sub-orchestrators.
@@ -1423,7 +1414,7 @@ func TestApplyOrchImpl_Execute_OrganizeError_WithRevertLog(t *testing.T) {
 		fs:        fs,
 		organizer: &failingOrganizer{},
 		revertLog: noOpRevertLog{},
-		nfo:       &mockNFOFieldMerger{},
+		nfoGen:    &stubNFOGen{},
 	}
 
 	result, err := impl.Execute(context.Background(), ApplyCmd{
@@ -1439,7 +1430,9 @@ func TestApplyOrchImpl_Execute_OrganizeError_WithRevertLog(t *testing.T) {
 }
 
 // failingOrganizer always returns an error
-type failingOrganizer struct{}
+type failingOrganizer struct {
+	noopPlanOrganizer
+}
 
 func (f *failingOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) (*organizer.OrganizeResult, error) {
 	return nil, errors.New("organization failed")
@@ -1455,13 +1448,11 @@ func (f *failingOrganizer) Organize(_ context.Context, _ organizer.OrganizeCmd) 
 func TestCompareOrchImpl_Construction(t *testing.T) {
 	orch := &compareOrchImpl{
 		fs:      afero.NewMemMapFs(),
-		merger:  &mockNFOFieldMerger{},
 		scraper: &mockScraperInterface{},
 	}
 
 	assert.NotNil(t, orch)
 	assert.Equal(t, orch.fs, orch.fs)
-	assert.Equal(t, orch.merger, orch.merger)
 	assert.Equal(t, orch.scraper, orch.scraper)
 }
 

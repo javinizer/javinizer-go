@@ -7,7 +7,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -36,12 +35,12 @@ func newCatalogCommand(search bool) *cobra.Command {
 				return fmt.Errorf("search name must not be empty")
 			}
 		}
-		deps, err := creditDependencies(cmd)
+		db, err := openActressDB(cmd)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = deps.Close() }()
-		return runActressCatalog(cmd, database.NewActressRepository(deps.DB), search, query, limit, offset)
+		defer func() { _ = db.Close() }()
+		return runActressCatalog(cmd, database.NewActressRepository(db), search, query, limit, offset)
 	}
 	return cmd
 }
@@ -51,7 +50,13 @@ func runActressCatalog(cmd *cobra.Command, repo *database.ActressRepository, sea
 	var actresses []models.Actress
 	var err error
 	if search {
-		actresses, err = repo.SearchPaged(cmd.Context(), query, limit, offset)
+		actresses, err = repo.ListCatalog(cmd.Context(), database.ActressCatalogQuery{
+			Query:     query,
+			Limit:     limit,
+			Offset:    offset,
+			SortBy:    "japanese_name",
+			SortOrder: "asc",
+		})
 	} else {
 		actresses, err = repo.List(cmd.Context(), limit, offset)
 	}
@@ -85,12 +90,12 @@ func newCreditCommand() *cobra.Command {
 			if actressID == 0 || movieID == "" {
 				return fmt.Errorf("movie ID must not be empty and --actress-id must be greater than zero")
 			}
-			deps, err := creditDependencies(cmd)
+			db, err := openActressDB(cmd)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = deps.Close() }()
-			credit, err := database.NewMovieCreditRepository(deps.DB).AddUserCredit(cmd.Context(), movieID, actressID)
+			defer func() { _ = db.Close() }()
+			credit, err := database.NewMovieCreditRepository(db).AddUserCredit(cmd.Context(), movieID, actressID)
 			if err != nil {
 				return err
 			}
@@ -104,15 +109,7 @@ func newCreditCommand() *cobra.Command {
 	return cmd
 }
 
-func creditDependencies(cmd *cobra.Command) (*commandutil.CoreDeps, error) {
-	configFile, _ := cmd.Flags().GetString("config")
-	cfg, err := config.LoadOrCreate(configFile)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
-	}
-	deps, err := commandutil.NewDependenciesWithOptions(cfg, &commandutil.DependenciesOptions{Ctx: cmd.Context()})
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	return deps, nil
+func openActressDB(cmd *cobra.Command) (*database.DB, error) {
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), commandutil.ResolveConfigPath(cmd))
+	return db, err
 }

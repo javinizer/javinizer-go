@@ -212,6 +212,6 @@ func TestMergeTranslationOverlapUsesNormalizedLanguageAndTargetProvenance(t *tes
 }
 
 func TestNormalizeLanguageHelperMatchesEstablishedPolicy(t *testing.T) {
-	require.Equal(t, "zh-hant-tw", normalizeActressTranslationLanguage(" ZH-Hant-TW "))
-	require.Equal(t, "", normalizeActressTranslationLanguage("  "))
+	require.Equal(t, "zh-hant-tw", normalizeTranslationLanguage(" ZH-Hant-TW "))
+	require.Equal(t, "", normalizeTranslationLanguage("  "))
 }

@@ -33,7 +33,7 @@ func TestUpdateMovieStaleThumbnailCannotRevertNewerIdentity(t *testing.T) {
 			{ID: identity.ID, FirstName: "Yui", LastName: "Hatano", ThumbURL: "https://cache-old.test/thumb.jpg"},
 		}},
 	})
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 
 	require.NoError(t, ej.UpdateMovie(context.Background(), "file1.mp4", &models.Movie{ID: movie.ID, Title: "Title v2", Actresses: []models.Actress{

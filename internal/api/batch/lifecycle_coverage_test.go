@@ -184,9 +184,8 @@ func TestCleanupJobTempPosters_NonexistentDir(t *testing.T) {
 func TestProcessBulkRescrapeMovie_Error(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeErr: fmt.Errorf("scrape error")}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{}, factory)
+	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "Rescrape failed")
@@ -196,7 +195,7 @@ func TestProcessBulkRescrapeMovie_Error(t *testing.T) {
 // DTO and NO recovery handle.
 func TestProcessBulkRescrapeMovie_BadMergePreset(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
-	out, rec := processBulkRescrapeMovie(context.Background(), "MV-BM", mockJob, &contracts.BatchRescrapeRequest{Preset: "bogus"}, minimalFactory{})
+	out, rec := processBulkRescrapeMovie(context.Background(), "MV-BM", mockJob, &contracts.BatchRescrapeRequest{Preset: "bogus"})
 	require.Equal(t, models.RescrapeStatusFailed, out.Status)
 	assert.Contains(t, out.Error, "invalid merge options")
 	assert.Nil(t, rec)
@@ -205,9 +204,8 @@ func TestProcessBulkRescrapeMovie_BadMergePreset(t *testing.T) {
 func TestProcessBulkRescrapeMovie_GoneStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusGone}}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{}, factory)
+	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "deleted during rescrape")
@@ -216,9 +214,8 @@ func TestProcessBulkRescrapeMovie_GoneStatus(t *testing.T) {
 func TestProcessBulkRescrapeMovie_ConflictStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusConflict}}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{}, factory)
+	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "Concurrent rescrape conflict")
@@ -227,9 +224,8 @@ func TestProcessBulkRescrapeMovie_ConflictStatus(t *testing.T) {
 func TestProcessBulkRescrapeMovie_FailedStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusFailed, Error: "no scraper results"}}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{}, factory)
+	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Equal(t, "no scraper results", result.Error)
@@ -239,9 +235,8 @@ func TestProcessBulkRescrapeMovie_SuccessStatus(t *testing.T) {
 	ctx := context.Background()
 	movie := &models.Movie{ID: "ABC-123", Title: "Test Movie"}
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: movie}}
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
-	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{}, factory)
+	result, _ := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusSuccess, result.Status)
 	assert.Equal(t, "ABC-123", result.Movie.ID)
@@ -254,13 +249,18 @@ type stubControlledJob struct {
 	status         *worker.BatchJobStatus // optional; nil by default preserves prior behavior
 }
 
-func (s *stubControlledJob) GetID() string                                           { return "stub-job" }
-func (s *stubControlledJob) GetProfileID() string                                    { return "" }
-func (s *stubControlledJob) GetJobStatus() models.JobStatus                          { return models.JobStatusCompleted }
-func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus                       { return s.status }
-func (s *stubControlledJob) GetMovieResult(string) (*resultstore.MovieResult, error) { return nil, nil }
-func (s *stubControlledJob) Subscribe() worker.JobEventSubscriber                    { return nil }
-func (s *stubControlledJob) GetCurrentPhase() string                                 { return "" }
+func (s *stubControlledJob) GetID() string                     { return "stub-job" }
+func (s *stubControlledJob) GetProfileID() string              { return "" }
+func (s *stubControlledJob) GetJobStatus() models.JobStatus    { return models.JobStatusCompleted }
+func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus { return s.status }
+func (s *stubControlledJob) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
+	if s.status != nil {
+		return s.status.Results[fp], nil
+	}
+	return nil, nil
+}
+func (s *stubControlledJob) Subscribe() worker.JobEventSubscriber { return nil }
+func (s *stubControlledJob) GetCurrentPhase() string              { return "" }
 func (s *stubControlledJob) UpdateMovieFamily(context.Context, string, string, *models.Movie, worker.FamilySaveOptions) error {
 	return nil
 }

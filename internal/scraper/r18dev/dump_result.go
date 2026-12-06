@@ -11,6 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -337,7 +338,7 @@ func (s *scraper) searchFromDump(ctx context.Context, id string) (*models.Scrape
 				// canonical expansion spells the unpadded query form
 				// (1rct00156h vs 1rct156h); padding-equivalent rows name
 				// the same product, so marker queries compare by identity.
-				if !r18devdump.ContentIDsEqualFold(c.ContentID, all[i]) && (!markerQuery || !rawRemasterCIDEqual(c.ContentID, all[i])) {
+				if !r18devdump.ContentIDsEqualFold(c.ContentID, all[i]) && (!markerQuery || !remasterid.RawCIDEqual(c.ContentID, all[i])) {
 					trusted = false
 					break
 				}
@@ -350,7 +351,7 @@ func (s *scraper) searchFromDump(ctx context.Context, id string) (*models.Scrape
 		logging.Debugf("R18: dump candidates for %s -> %s (+%d more)", id, candidates[0].ContentID, len(candidates)-1)
 		return nil, candidates
 	}
-	if marker, _ := classifyRemaster(id); marker != "" && movie.ContentID != strings.TrimSpace(id) && !isRawRemasterContentIDQuery(id) && movie.DVDID != "" && !displayIDsMatchByIdentity(movie.DVDID, id) {
+	if marker, _ := classifyRemaster(id); marker != "" && movie.ContentID != strings.TrimSpace(id) && !remasterid.IsRawCIDShape(id) && movie.DVDID != "" && !remasterid.DisplayIDsMatch(movie.DVDID, id) {
 		return nil, nil
 	}
 	logging.Debugf("R18: dump lookup resolved %s -> full metadata (zero HTTP)", id)

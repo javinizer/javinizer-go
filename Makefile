@@ -416,8 +416,8 @@ test-e2e-review-load:
 # every /api endpoint they touch (including /api/v1/auth/status). Spec
 # layout lives under web/frontend/tests/frontend/ — see
 # playwright.frontend.config.ts header for the 4-suite distinction map.
-test-e2e-frontend:
-	cd web/frontend && npx playwright test --config=playwright.frontend.config.ts
+test-e2e-frontend: web-build
+	cd web/frontend && E2E_SKIP_BUILD=1 npx playwright test --config=playwright.frontend.config.ts
 
 # Static-flavor E2E suite — the SHIPPED deployment flavor: production
 # adapter-static build staged into web/dist (scripts/with_embedded_web.sh),

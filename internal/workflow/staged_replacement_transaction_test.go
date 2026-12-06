@@ -37,7 +37,7 @@ func TestStagedReplacementBatchRestoresPriorBytesOnHistoryRevert(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			require.NoError(t, db.RunMigrationsOnStartup(ctx))
 			repo := database.NewBatchFileOperationRepository(db)
-			rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "staged-replace", tc.fs, nil, nil, nil)
+			rl := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "staged-replace", tc.fs, nil, nil)
 			opID := beginP3Op(t, rl, "TXN-001")
 
 			batch, err := downloader.NewReplacementBatch(tc.fs, opID, rl)
@@ -87,12 +87,12 @@ func TestStagedFinalVideoReplacementApplyRevertModes(t *testing.T) {
 				destRoot = filepath.Dir(source)
 			}
 			orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
-			plan, err := orch.organizer.(artifactPlanExecutor).PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, MoveFiles: tc.move, LinkMode: tc.link, OperationMode: tc.mode})
+			plan, err := orch.organizer.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, MoveFiles: tc.move, LinkMode: tc.link, OperationMode: tc.mode})
 			require.NoError(t, err)
 			require.NoError(t, fs.MkdirAll(filepath.Dir(plan.TargetPath), 0o755))
 			require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
 			repo := database.NewBatchFileOperationRepository(db)
-			orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-"+tc.name, fs, nil, nil, nil)
+			orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-"+tc.name, fs, nil, nil)
 			cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), tc.mode, false, tc.move, tc.link, false, false)
 
 			result, err := orch.Execute(t.Context(), cmd)
@@ -158,12 +158,12 @@ func TestStagedReplacementRevertRefusesForeignInstalledSubstitution(t *testing.T
 	fs, root, _, _, _, _, match := pr260FencedFiles(t, "replace-foreign")
 	destRoot := filepath.Join(root, "library")
 	orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
-	plan, err := orch.organizer.(artifactPlanExecutor).PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
+	plan, err := orch.organizer.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
 	require.NoError(t, err)
 	require.NoError(t, fs.MkdirAll(filepath.Dir(plan.TargetPath), 0o755))
 	require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-foreign", fs, nil, nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-foreign", fs, nil, nil)
 	cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
 	result, err := orch.Execute(t.Context(), cmd)
 	require.NoError(t, err)
@@ -180,7 +180,6 @@ func TestStagedReplacementRevertRefusesForeignInstalledSubstitution(t *testing.T
 
 type stagedLateOccupantOrganizer struct {
 	organizer.OrganizerInterface
-	artifactPlanExecutor
 	fs      afero.Fs
 	planted bool
 }
@@ -192,7 +191,7 @@ func (o *stagedLateOccupantOrganizer) ExecuteOrganizePlan(plan *organizer.Organi
 			return nil, err
 		}
 	}
-	return o.artifactPlanExecutor.ExecuteOrganizePlan(plan, moveFiles, linkMode)
+	return o.OrganizerInterface.ExecuteOrganizePlan(plan, moveFiles, linkMode)
 }
 
 func TestStagedFinalVideoLateOccupantFailsClosed(t *testing.T) {
@@ -202,14 +201,13 @@ func TestStagedFinalVideoLateOccupantFailsClosed(t *testing.T) {
 	destRoot := filepath.Join(root, "library")
 	orch := pr260RealApply(fs, &movie, organizer.MediaFormatConfig{}, nil, false)
 	realOrganizer := orch.organizer
-	executor := realOrganizer.(artifactPlanExecutor)
-	plan, err := executor.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, MoveFiles: true, OperationMode: operationmode.OperationModeOrganize})
+	plan, err := realOrganizer.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: destRoot, ForceUpdate: true, MoveFiles: true, OperationMode: operationmode.OperationModeOrganize})
 	require.NoError(t, err)
 	require.NoError(t, fs.MkdirAll(filepath.Dir(plan.TargetPath), 0o755))
 	require.NoError(t, afero.WriteFile(fs, plan.TargetPath, []byte("prior final video"), 0o640))
-	orch.organizer = &stagedLateOccupantOrganizer{OrganizerInterface: realOrganizer, artifactPlanExecutor: executor, fs: fs}
+	orch.organizer = &stagedLateOccupantOrganizer{OrganizerInterface: realOrganizer, fs: fs}
 	repo := database.NewBatchFileOperationRepository(db)
-	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-late-occupant", fs, nil, nil, nil)
+	orch.revertLog = NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "replace-late-occupant", fs, nil, nil)
 	cmd := pr260FencedCommand(&movie, match, destRoot, pr260FencedCounter(t, db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
 
 	result, err := orch.Execute(t.Context(), cmd)

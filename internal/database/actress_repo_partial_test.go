@@ -117,65 +117,55 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_Neither_Partial(t *testing
 	assert.Contains(t, err.Error(), "invalid lookup")
 }
 
-// --- ListSorted: error in sort (line 268) ---
-
-func TestActressRepository_ListSorted_InvalidSort_Partial(t *testing.T) {
+func TestActressRepository_ListCatalog_InvalidSort_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	_, err := repo.ListSorted(context.TODO(), 10, 0, "invalid_field", "asc")
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "invalid_field", SortOrder: "asc"})
 	require.Error(t, err)
 }
 
-// --- SearchPaged: success (line 275) ---
-
-func TestActressRepository_SearchPaged_Success_Partial(t *testing.T) {
+func TestActressRepository_ListCatalog_SearchSuccess_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	actress := &models.Actress{JapaneseName: "検索テスト", FirstName: "Search"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
 
-	results, err := repo.SearchPaged(context.TODO(), "検索", 10, 0)
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "検索", Limit: 10})
 	require.NoError(t, err)
 	assert.True(t, len(results) > 0)
 }
 
-// --- CountSearch: success (line 299) ---
-
-func TestActressRepository_CountSearch_Success_Partial(t *testing.T) {
+func TestActressRepository_CountCatalog_Success_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	actress := &models.Actress{JapaneseName: "カウントテスト"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
 
-	count, err := repo.CountSearch(context.TODO(), "カウント")
+	count, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "カウント"})
 	require.NoError(t, err)
 	assert.True(t, count > 0)
 }
 
-// --- SearchPagedSorted: success (line 314) ---
-
-func TestActressRepository_SearchPagedSorted_Success_Partial(t *testing.T) {
+func TestActressRepository_ListCatalog_SortedSearch_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	actress := &models.Actress{JapaneseName: "ソート検索テスト"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
 
-	results, err := repo.SearchPagedSorted(context.TODO(), "ソート検索", 10, 0, "japanese_name", "asc")
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "ソート検索", Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.True(t, len(results) > 0)
 }
 
-// --- SearchPagedSorted: invalid sort (line 314) ---
-
-func TestActressRepository_SearchPagedSorted_InvalidSort_Partial(t *testing.T) {
+func TestActressRepository_ListCatalog_SortedSearchInvalidSort_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	_, err := repo.SearchPagedSorted(context.TODO(), "test", 10, 0, "bad_field", "asc")
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "test", Limit: 10, SortBy: "bad_field", SortOrder: "asc"})
 	require.Error(t, err)
 }
 

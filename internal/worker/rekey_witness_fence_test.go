@@ -219,14 +219,14 @@ func (f *openFailAfterNFS) Open(p string) (afero.File, error) {
 
 func TestRekeyWitnessIDsEdges(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	hit, err := rekeyWitnessIDsFor(fs, "/no/such/dir", "X-1")
+	hit, err := HasPendingRekeyWitness(fs, "/no/such/dir", "X-1")
 	assert.False(t, hit)
 	assert.NoError(t, err, "absent dir is not an error")
 
 	dir := "/tmp/posters/JE"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-x.json"), []byte("{corrupt"), 0o644))
-	hit, err = rekeyWitnessIDsFor(fs, dir, "X-1")
+	hit, err = HasPendingRekeyWitness(fs, dir, "X-1")
 	assert.False(t, hit)
 	assert.NoError(t, err, "corrupt payload skips to reconciler ownership")
 }

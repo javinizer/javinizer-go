@@ -2,6 +2,7 @@ package r18dev
 
 import (
 	"context"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,12 +44,12 @@ func TestSearchUnpaddedRawMarkerCIDResolves(t *testing.T) {
 
 // The raw identity gate stays literal for genuinely different products.
 func TestRawRemasterCIDEqualRejectsForeignCIDs(t *testing.T) {
-	assert.True(t, rawRemasterCIDEqual("1rct00156h", "1rct156h"))
-	assert.True(t, rawRemasterCIDEqual("1rct156h", "1rct00156h"))
-	assert.False(t, rawRemasterCIDEqual("1rct00999h", "1rct156h"), "numbers stay distinct")
-	assert.False(t, rawRemasterCIDEqual("2rct00156h", "1rct156h"), "catalog prefixes stay distinct")
-	assert.False(t, rawRemasterCIDEqual("1rct00156hd", "1rct156h"), "marker spellings stay distinct")
-	assert.True(t, rawRemasterCIDEqual("h_003abc00123hd", "h_003abc123hd"))
+	assert.True(t, remasterid.RawCIDEqual("1rct00156h", "1rct156h"))
+	assert.True(t, remasterid.RawCIDEqual("1rct156h", "1rct00156h"))
+	assert.False(t, remasterid.RawCIDEqual("1rct00999h", "1rct156h"), "numbers stay distinct")
+	assert.False(t, remasterid.RawCIDEqual("2rct00156h", "1rct156h"), "catalog prefixes stay distinct")
+	assert.False(t, remasterid.RawCIDEqual("1rct00156hd", "1rct156h"), "marker spellings stay distinct")
+	assert.True(t, remasterid.RawCIDEqual("h_003abc00123hd", "h_003abc123hd"))
 }
 
 // Dump parity: a dump holding only the padded server row stays trusted for

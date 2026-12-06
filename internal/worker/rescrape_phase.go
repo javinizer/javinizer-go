@@ -438,7 +438,7 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(scope *rescrapeGenScope) (
 				// audit F-R18-1: in-flight generation marker — a sibling op's
 				// uncommitted bytes sit at this ID's canonical names; row-only
 				// orphan probing structurally cannot see them. Skip it.
-				if inFlight, perr := rescrapeInFlightBackupPresent(lc.inputs.Fs, pdir, id); perr != nil {
+				if inFlight, perr := HasParkedRescrapeConflict(lc.inputs.Fs, pdir, id); perr != nil {
 					logging.Warnf("orphan sweep marker probe for %s failed (%v) — kept (undecidable)", id, perr)
 					continue
 				} else if inFlight {

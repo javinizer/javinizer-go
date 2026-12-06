@@ -14,7 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// openAIChatRequest represents a chat completion request for OpenAI-compatible APIs.
 type openAIChatRequest struct {
 	Model              string              `json:"model"`
 	Temperature        *float64            `json:"temperature,omitempty"`
@@ -24,13 +23,11 @@ type openAIChatRequest struct {
 	EnableThinking     *bool               `json:"enable_thinking,omitempty"`
 }
 
-// openAIChatMessage represents a single message in a chat request.
 type openAIChatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
-// openAIChatResponse represents a chat completion response from OpenAI-compatible APIs.
 type openAIChatResponse struct {
 	Choices []struct {
 		Message struct {
@@ -39,34 +36,14 @@ type openAIChatResponse struct {
 	} `json:"choices"`
 }
 
-// openAIChatCallOptions configures an OpenAI-compatible chat translation call.
-type openAIChatCallOptions struct {
-	provider  string
-	baseURL   string
-	endpoint  string
-	model     string
-	headers   map[string]string
-	request   openAIChatRequest
-	textCount int
-	logTiming bool
-}
-
-// LLMChatAdapter abstracts the provider-specific request/response format for LLM
-// chat-based translation. OpenAI and Anthropic implement this interface so that
-// the shared executeLLMChatTranslation pipeline can be reused across providers.
-type LLMChatAdapter interface {
-	// BuildRequest constructs the provider-specific HTTP request for chat translation.
+type llmChatAdapter interface {
 	BuildRequest(ctx context.Context, baseURL, model string, systemPrompt, userPrompt string, textCount int) (*http.Request, error)
-	// DecodeResponse parses the provider-specific HTTP response body into a translationResult.
 	DecodeResponse(providerName string, respBody []byte, textCount int) (*translationResult, error)
 }
 
-// buildLLMTranslationPrompts creates the system and user prompts for LLM-based
-// batch translation.
 func buildLLMTranslationPrompts(sourceLang, targetLang string, texts []string) (string, string) {
 	systemPrompt := fmt.Sprintf("You are a translation engine. Translate each input item to the requested target language. Preserve order and return ONLY the indexed output markers in ascending order. Do not use JSON. Do not add commentary. Do not omit any index. Keep each translation on a single logical line; if needed, replace internal newlines with spaces. Source language: %s. Target language: %s.", sourceLang, targetLang)
 
-	// A []string has no unsupported JSON values or custom marshalers.
 	payloadBytes, _ := json.Marshal(texts)
 
 	var userPrompt strings.Builder
@@ -81,12 +58,10 @@ func buildLLMTranslationPrompts(sourceLang, targetLang string, texts []string) (
 	return systemPrompt, strings.TrimSpace(userPrompt.String())
 }
 
-// translationCompactOutputMarker returns the compact output marker for the given index.
 func translationCompactOutputMarker(i int) string {
 	return fmt.Sprintf("<<<JZ_%d>>>", i)
 }
 
-// buildLLMTranslationResult parses the LLM response content into a translation result.
 func buildLLMTranslationResult(content string, textCount int) (*translationResult, error) {
 	parsed, err := parseLLMTranslationPayload(content, textCount)
 	if err != nil {
@@ -98,8 +73,6 @@ func buildLLMTranslationResult(content string, textCount int) (*translationResul
 	return &translationResult{Texts: parsed, RawLLM: content}, nil
 }
 
-// decodeOpenAIChatTranslation decodes an OpenAI chat completion response into
-// a translation result.
 func decodeOpenAIChatTranslation(provider string, respBody []byte, textCount int) (*translationResult, error) {
 	var decoded openAIChatResponse
 	if err := json.Unmarshal(respBody, &decoded); err != nil {
@@ -112,11 +85,7 @@ func decodeOpenAIChatTranslation(provider string, respBody []byte, textCount int
 	return buildLLMTranslationResult(extractContentString(decoded.Choices[0].Message.Content), textCount)
 }
 
-// executeLLMChatTranslation is the shared pipeline for LLM chat-based translation.
-// It builds the request via the adapter, executes the HTTP call, and decodes the
-// response via the adapter. This eliminates the duplicated prompt→execute→decode→parse
-// logic across OpenAI and Anthropic providers.
-func executeLLMChatTranslation(ctx context.Context, httpClient httpclient.HTTPClient, adapter LLMChatAdapter, providerName, baseURL, model string, systemPrompt, userPrompt string, textCount int) (*translationResult, error) {
+func executeLLMChatTranslation(ctx context.Context, httpClient httpclient.HTTPClient, adapter llmChatAdapter, providerName, baseURL, model string, systemPrompt, userPrompt string, textCount int) (*translationResult, error) {
 	req, err := adapter.BuildRequest(ctx, baseURL, model, systemPrompt, userPrompt, textCount)
 	if err != nil {
 		return nil, err
@@ -124,78 +93,35 @@ func executeLLMChatTranslation(ctx context.Context, httpClient httpclient.HTTPCl
 
 	logging.Debugf("Translation (%s): POST chat completion model=%s texts=%d", providerName, model, textCount)
 
-	respBody, err := executeLLMChatRequest(httpClient, req, providerName, time.Now(), false)
+	respBody, err := executeTranslationRequest(httpClient, req, providerName)
 	if err != nil {
 		return nil, err
 	}
 	return adapter.DecodeResponse(providerName, respBody, textCount)
 }
 
-// executeOpenAIChatTranslation performs an OpenAI-compatible chat translation call
-// using the legacy direct-request path (used by OpenAICompatibleProvider for
-// thinking-strategy fallback).
-func executeOpenAIChatTranslation(ctx context.Context, httpClient httpclient.HTTPClient, opts openAIChatCallOptions) (*translationResult, error) {
-	body, err := json.Marshal(opts.request)
-	if err != nil {
-		return nil, err
-	}
-
-	url := opts.baseURL + opts.endpoint
-	logging.Debugf("Translation (%s): POST chat completion (legacy) model=%s texts=%d", opts.provider, opts.model, opts.textCount)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range opts.headers {
-		req.Header.Set(key, value)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	start := time.Time{}
-	if opts.logTiming {
-		logging.Debugf("Translation (%s): sending request...", opts.provider)
-		start = time.Now()
-	}
-
-	respBody, err := executeLLMChatRequest(httpClient, req, opts.provider, start, opts.logTiming)
-	if err != nil {
-		return nil, err
-	}
-	return decodeOpenAIChatTranslation(opts.provider, respBody, opts.textCount)
-}
-
-// executeLLMChatRequest executes an already-built request and returns a bounded,
-// successful response body. A zero start disables failure timing; response timing
-// is independently enabled only by the legacy caller, preserving its log format.
-func executeLLMChatRequest(httpClient httpclient.HTTPClient, req *http.Request, provider string, start time.Time, logResponseTiming bool) ([]byte, error) {
+func executeTranslationRequest(httpClient httpclient.HTTPClient, req *http.Request, provider string) ([]byte, error) {
+	start := time.Now()
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		if !start.IsZero() {
-			logging.Debugf("Translation (%s): request failed after %v", provider, time.Since(start))
-		}
+		logging.Debugf("Translation (%s): request failed after %v", provider, time.Since(start))
 		return nil, &translationError{
 			Kind:    TranslationErrorProvider,
 			Message: fmt.Sprintf("%s translation request failed", provider),
 		}
 	}
-	if logResponseTiming {
-		logging.Debugf("Translation (%s): response received in %v (status %d)", provider, time.Since(start), resp.StatusCode)
-	}
 	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationResponseSize))
 	if err != nil {
-		// Typed provider error (message only, raw cause dropped): truncated or
-		// failed response bodies classify as unavailable, not unknown.
+		logging.Debugf("Translation (%s): response read failed after %v", provider, time.Since(start))
 		return nil, &translationError{
 			Kind:    TranslationErrorProvider,
-			Message: fmt.Sprintf("%s translation response body read failed", provider),
+			Message: fmt.Sprintf("%s translation response read failed", provider),
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// Status-only message: do not embed the provider response body, which can
-		// contain diagnostics or echo the source text.
+		logging.Debugf("Translation (%s): HTTP %d after %v (body length=%d)", provider, resp.StatusCode, time.Since(start), len(respBody))
 		return nil, &translationError{
 			Kind:       TranslationErrorHTTPStatus,
 			StatusCode: resp.StatusCode,
@@ -203,14 +129,15 @@ func executeLLMChatRequest(httpClient httpclient.HTTPClient, req *http.Request, 
 		}
 	}
 
-	logging.Debugf("Translation (%s): response received (body length=%d)", provider, len(respBody))
+	logging.Debugf("Translation (%s): response received in %v (body length=%d)", provider, time.Since(start), len(respBody))
 	return respBody, nil
 }
 
-// openAIChatAdapter implements LLMChatAdapter for OpenAI-compatible chat APIs.
 type openAIChatAdapter struct {
-	headers         map[string]string
-	omitTemperature bool
+	headers          map[string]string
+	omitTemperature  bool
+	thinkingStrategy openAICompatibleThinkingStrategy
+	thinkingEnabled  bool
 }
 
 func (a *openAIChatAdapter) BuildRequest(ctx context.Context, baseURL, model string, systemPrompt, userPrompt string, textCount int) (*http.Request, error) {
@@ -225,10 +152,12 @@ func (a *openAIChatAdapter) BuildRequest(ctx context.Context, baseURL, model str
 	if a.omitTemperature {
 		request.Temperature = nil
 	}
+	if a.thinkingStrategy != "" {
+		request = applyOpenAICompatibleThinkingStrategy(request, a.thinkingStrategy, a.thinkingEnabled)
+	}
 	body, _ := json.Marshal(request)
 
-	url := baseURL + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -243,8 +172,6 @@ func (a *openAIChatAdapter) DecodeResponse(providerName string, respBody []byte,
 	return decodeOpenAIChatTranslation(providerName, respBody, textCount)
 }
 
-// extractContentString extracts a string value from a JSON RawMessage,
-// falling back to the raw bytes if it's not a valid JSON string.
 func extractContentString(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""

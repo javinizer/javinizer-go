@@ -33,11 +33,11 @@ func primaryUndoPublishNoReplace(fs afero.Fs, source, dest string) error {
 	if _, ok := fs.(*afero.OsFs); !ok {
 		return fsutil.PublishNoReplace(fs, source, dest)
 	}
-	src, err := windows.UTF16PtrFromString(restoreSourceLongPath(source))
+	src, err := windows.UTF16PtrFromString(fsutil.WindowsLongPath(source))
 	if err != nil {
 		return err
 	}
-	dst, err := windows.UTF16PtrFromString(restoreSourceLongPath(dest))
+	dst, err := windows.UTF16PtrFromString(fsutil.WindowsLongPath(dest))
 	if err != nil {
 		return err
 	}

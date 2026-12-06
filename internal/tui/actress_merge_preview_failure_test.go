@@ -10,7 +10,7 @@ import (
 
 func TestAuditFailedPolicyPreviewBlocksApply(t *testing.T) {
 	model := New(TUIModelConfig{})
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	am.step = actressMergeStepConflict
 	am.preview = &database.ActressMergePreview{Fields: []database.ActressMergeField{{Field: "dmm_id", TargetValue: uint(0), SourceValue: uint(123), DefaultResolution: "source", ResultValue: uint(123)}}}
 	_, cmd := am.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
@@ -22,7 +22,7 @@ func TestAuditFailedPolicyPreviewBlocksApply(t *testing.T) {
 func TestAuditDismissedPreviewDoesNotLeaveReopenedDialogBusy(t *testing.T) {
 	model := New(TUIModelConfig{})
 	model.SetActressRepo(&database.ActressRepository{})
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	am.open()
 	am.loadPreviewCmd()
 	oldToken := am.mergeReqToken

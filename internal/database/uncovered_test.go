@@ -228,11 +228,11 @@ func TestActressRepository_ListSorted_Uncovered(t *testing.T) {
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30010, JapaneseName: "佐藤"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30011, JapaneseName: "山田"}))
 
-	result, err := repo.ListSorted(context.TODO(), 10, 0, "japanese_name", "asc")
+	result, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result), 2)
 
-	_, err = repo.ListSorted(context.TODO(), 10, 0, "invalid_field", "asc")
+	_, err = repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "invalid_field", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 
@@ -242,11 +242,11 @@ func TestActressRepository_SearchPagedSorted_Uncovered(t *testing.T) {
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30020, JapaneseName: "検索順序", FirstName: "Search"}))
 
-	result, err := repo.SearchPagedSorted(context.TODO(), "検索", 10, 0, "japanese_name", "asc")
+	result, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "検索", Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result), 1)
 
-	_, err = repo.SearchPagedSorted(context.TODO(), "検索", 10, 0, "bad", "asc")
+	_, err = repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "検索", Limit: 10, SortBy: "bad", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 
@@ -256,7 +256,7 @@ func TestActressRepository_CountSearch_Uncovered(t *testing.T) {
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30030, JapaneseName: "計数テスト"}))
 
-	count, err := repo.CountSearch(context.TODO(), "計数")
+	count, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "計数"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, count, int64(1))
 }
@@ -645,12 +645,11 @@ func TestHistoryRepository_FindByOperation_Uncovered(t *testing.T) {
 		MovieID: "HIST-OP-003", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, OriginalPath: "/src3", NewPath: "/dst3",
 	}))
 
-	result, err := repo.FindByOperation(context.TODO(), models.HistoryOpOrganize, 10)
+	result, err := repo.ListFiltered(context.TODO(), HistoryFilter{Operation: models.HistoryOpOrganize}, 10, 0)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result), 2)
 
-	// With zero limit, no limit is applied
-	resultAll, err := repo.FindByOperation(context.TODO(), models.HistoryOpOrganize, 0)
+	resultAll, err := repo.ListFiltered(context.TODO(), HistoryFilter{Operation: models.HistoryOpOrganize}, 0, 0)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(resultAll), 2)
 }
@@ -666,62 +665,9 @@ func TestHistoryRepository_FindByStatus_Uncovered(t *testing.T) {
 		MovieID: "HIST-ST-002", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusFailed, OriginalPath: "/src2", NewPath: "/dst2",
 	}))
 
-	result, err := repo.FindByStatus(context.TODO(), models.HistoryStatusSuccess, 10)
+	result, err := repo.ListFiltered(context.TODO(), HistoryFilter{Status: models.HistoryStatusSuccess}, 10, 0)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result), 1)
-}
-
-func TestHistoryRepository_FindRecent_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.TODO(), &models.History{
-		MovieID: "HIST-REC-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, OriginalPath: "/src", NewPath: "/dst",
-	}))
-
-	result, err := repo.FindRecent(context.TODO(), 10)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(result), 1)
-}
-
-func TestHistoryRepository_FindByDateRange_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.TODO(), &models.History{
-		MovieID: "HIST-DR-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, OriginalPath: "/src", NewPath: "/dst",
-	}))
-
-	now := time.Now()
-	result, err := repo.FindByDateRange(context.TODO(), now.Add(-24*time.Hour), now.Add(24*time.Hour))
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(result), 1)
-}
-
-func TestHistoryRepository_CountByStatus_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.TODO(), &models.History{
-		MovieID: "HIST-CS-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, OriginalPath: "/src", NewPath: "/dst",
-	}))
-
-	count, err := repo.CountByStatus(context.TODO(), models.HistoryStatusSuccess)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, count, int64(1))
-}
-
-func TestHistoryRepository_CountByOperation_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.TODO(), &models.History{
-		MovieID: "HIST-CO-001", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess, OriginalPath: "/src", NewPath: "/dst",
-	}))
-
-	count, err := repo.CountByOperation(context.TODO(), models.HistoryOpOrganize)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, count, int64(1))
 }
 
 func TestHistoryRepository_DeleteByMovieID_Uncovered(t *testing.T) {
@@ -733,7 +679,7 @@ func TestHistoryRepository_DeleteByMovieID_Uncovered(t *testing.T) {
 	}))
 
 	require.NoError(t, repo.DeleteByMovieID(context.TODO(), "HIST-DM-001"))
-	result, err := repo.FindByMovieID(context.TODO(), "HIST-DM-001")
+	result, err := repo.ListFiltered(context.TODO(), HistoryFilter{MovieID: "HIST-DM-001"}, 0, 0)
 	require.NoError(t, err)
 	assert.Empty(t, result)
 }

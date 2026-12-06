@@ -33,7 +33,7 @@ func setupOverrideJob(t *testing.T) (*core.APIDeps, *worker.BatchJob, string) {
 		Movie:         &models.Movie{ID: "IPX-535", ContentID: "IPX-535", Title: "Aggregated", Maker: "AggregatedMaker"},
 		StartedAt:     time.Now(),
 	})
-	job.ResultsWriter().SetProvenance(filePath, &resultstore.ProvenanceData{
+	job.Results().SetProvenance(filePath, &resultstore.ProvenanceData{
 		FieldSources: map[string]string{"maker": "r18dev"},
 		ScraperResults: []*models.ScraperResult{
 			{Source: "r18dev", Maker: "R18Maker", Title: "R18Title"},

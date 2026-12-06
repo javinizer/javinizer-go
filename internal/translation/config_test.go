@@ -84,7 +84,7 @@ func TestConfigBridgeShape(t *testing.T) {
 				{"BaseURL", typeFor[string]()},
 				{"APIKey", typeFor[string]()},
 				{"Model", typeFor[string]()},
-				{"EnableThinking", typeFor[bool]()},
+				{"EnableThinking", reflect.TypeFor[*bool]()},
 				{"BackendType", typeFor[string]()},
 			},
 		},
@@ -148,7 +148,7 @@ func TestConfigBridgeConstruction(t *testing.T) {
 			BaseURL:        "http://localhost:11434/v1",
 			APIKey:         "local-key",
 			Model:          "llama3.1",
-			EnableThinking: true,
+			EnableThinking: boolPtr(true),
 			BackendType:    "llama.cpp",
 		},
 		Anthropic: anthropicConfig{
@@ -158,7 +158,7 @@ func TestConfigBridgeConstruction(t *testing.T) {
 		},
 	}
 
-	if !got.Enabled || got.Provider != "openai-compatible" || !got.OpenAICompatible.EnableThinking {
+	if !got.Enabled || got.Provider != "openai-compatible" || !got.OpenAICompatible.EffectiveEnableThinking() {
 		t.Fatalf("unexpected bridge construction: %+v", got)
 	}
 	if got.Fields.Actresses != true || got.OpenAI.Model != "gpt-4o-mini" || got.Anthropic.Model != "claude-sonnet-4-20250514" {

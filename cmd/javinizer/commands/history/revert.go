@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -77,33 +76,6 @@ func runPreRevertReplacementSweep(ctx context.Context, repo database.BatchFileOp
 	cancel()
 }
 
-// persistRevertedStatus makes the CLI status transition resilient to concurrent
-// envelope commits advancing the row generation between the initial job load
-// and the revert completion.
-func persistRevertedStatus(ctx context.Context, repo database.JobRepositoryInterface, job *models.Job) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := repo.Update(ctx, job); err == nil {
-			return nil
-		} else if !errors.Is(err, database.ErrStaleEnvelopeGeneration) {
-			return err
-		}
-
-		latest, err := repo.FindByID(ctx, job.ID)
-		if err != nil {
-			return err
-		}
-		if latest == nil {
-			return database.ErrNotFound
-		}
-		latest.Status = job.Status
-		latest.RevertedAt = job.RevertedAt
-		*job = *latest
-	}
-}
-
 // NewRevertCommand creates the revert subcommand for history.
 func NewRevertCommand() *cobra.Command {
 	revertCmd := &cobra.Command{
@@ -135,21 +107,15 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		}
 	}
 
-	// Initialize dependencies
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
-
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
+	defer func() { _ = db.Close() }()
 
 	// Create repositories
-	jobRepo := database.NewJobRepository(deps.DB)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(deps.DB)
+	jobRepo := database.NewJobRepository(db)
+	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -171,8 +137,7 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 	// interrupted CLI apply before revert — but BOUNDED: scoped to the target
 	// batch's roots and time-capped, so a hung network root can never block
 	// the revert forever (a deadline logs and the revert proceeds).
-	deps2 := deps.DB.Repositories()
-	runPreRevertReplacementSweep(ctx, deps2.BatchFileOpRepo, batchID)
+	runPreRevertReplacementSweep(ctx, batchFileOpRepo, batchID)
 
 	// Create Reverter
 	reverter := historypkg.NewReverter(afero.NewOsFs(), batchFileOpRepo)
@@ -200,22 +165,12 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 			allOutcomes = append(allOutcomes, result.Outcomes...)
 		}
 
-		// After all individual scrapes, check if ALL operations for the batch are now reverted
-		appliedCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusApplied)
+		hasPending, err := historypkg.HasPendingRevertOperations(ctx, batchFileOpRepo, batchID)
 		if err != nil {
 			fmt.Printf("⚠️  Failed to verify revert completion: %v\n", err)
-		} else {
-			failedCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusFailed)
-			if err != nil {
-				fmt.Printf("⚠️  Failed to verify revert completion: %v\n", err)
-			} else if appliedCount == 0 && failedCount == 0 {
-				// All operations reverted — update job status
-				now := time.Now()
-				job.Status = models.JobStatusReverted
-				job.RevertedAt = &now
-				if err := persistRevertedStatus(ctx, jobRepo, job); err != nil {
-					fmt.Printf("⚠️  Failed to update job status: %v\n", err)
-				}
+		} else if !hasPending {
+			if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
+				fmt.Printf("⚠️  Failed to update job status: %v\n", err)
 			}
 		}
 	} else {
@@ -238,13 +193,8 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		totalFailed = result.Failed
 		allOutcomes = result.Outcomes
 
-		// Only mark job as reverted when no operations are skipped or failed
-		// (skipped ops remain "applied" and can be retried later)
 		if totalFailed == 0 && totalSkipped == 0 {
-			now := time.Now()
-			job.Status = models.JobStatusReverted
-			job.RevertedAt = &now
-			if err := persistRevertedStatus(ctx, jobRepo, job); err != nil {
+			if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
 				fmt.Printf("⚠️  Failed to update job status: %v\n", err)
 			}
 		}

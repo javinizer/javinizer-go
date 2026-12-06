@@ -23,7 +23,8 @@ func TestMovieEntityIDFinal_FallbackToID(t *testing.T) {
 }
 
 func TestTranslationEntityIDFinal(t *testing.T) {
-	id := translationEntityID("abc123", "en")
+	repo := newMovieTranslationRepository(nil)
+	id := repo.base.entityID("abc123", "en")
 	if !strings.Contains(id, "abc123/en") {
 		t.Errorf("expected abc123/en in result, got %s", id)
 	}

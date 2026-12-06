@@ -48,7 +48,7 @@ func TestResidentPrimaryFailedSidecarRollbackRemainsRevertable(t *testing.T) {
 					movie := models.Movie{ID: "ABC-123", ContentID: "resident-rollback"}
 					engine := template.NewEngine()
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, engine, nil)
-					orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-rollback", fs, nil, nil, nil), nil, nil)
+					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, engine, NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "resident-rollback", fs, nil, nil), nil, nil)
 					fence := postPublishFence{movie: &movie, err: os.ErrPermission, after: func() {
 						_, err := fs.Stat(sideSource)
 						require.True(t, os.IsNotExist(err), "sidecar was consumed before fence failure")

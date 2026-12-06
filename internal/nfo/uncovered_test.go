@@ -211,7 +211,7 @@ func TestGenerator_WriteNFO_Uncovered(t *testing.T) {
 }
 
 func TestMergeWithExistingNFO_ForceOverwrite_Uncovered(t *testing.T) {
-	nfoImpl := nfoImplementor{}
+	nfoImpl := &Generator{}
 
 	movie := &models.Movie{ID: "FORCE-001", Title: "Force Test"}
 	opts := MergeWithExistingOptions{ForceOverwrite: true}
@@ -222,7 +222,7 @@ func TestMergeWithExistingNFO_ForceOverwrite_Uncovered(t *testing.T) {
 }
 
 func TestMergeWithExistingNFO_NilFS_Uncovered(t *testing.T) {
-	nfoImpl := nfoImplementor{} // fs is nil
+	nfoImpl := &Generator{} // fs is nil
 
 	movie := &models.Movie{ID: "NILFS-001", Title: "Nil FS Test"}
 	opts := MergeWithExistingOptions{
@@ -236,11 +236,7 @@ func TestMergeWithExistingNFO_NilFS_Uncovered(t *testing.T) {
 
 func TestMergeWithExistingNFO_PreserveNFO_Uncovered(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	nfoImpl := nfoImplementor{
-		fs:             fs,
-		nfoConfig:      &Config{FirstNameOrder: true},
-		templateEngine: template.NewEngine(),
-	}
+	nfoImpl := NewGenerator(fs, &Config{FirstNameOrder: true, TemplateEngine: template.NewEngine()})
 
 	// Create an existing NFO file
 	nfoContent := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<movie>\n  <id>EXISTING-001</id>\n  <title>Existing Title</title>\n</movie>"
@@ -262,11 +258,11 @@ func TestMergeWithExistingNFO_PreserveNFO_Uncovered(t *testing.T) {
 	assert.Equal(t, "", result.Movie.DisplayTitle, "a manual NFO <title> is not remapped to DisplayTitle")
 }
 
-func TestDefaultMediaAnalyzer_Analyze_Uncovered(t *testing.T) {
-	analyzer := defaultMediaAnalyzer{}
-	// Analyzing a non-existent file should return an error
-	_, err := analyzer.Analyze(context.Background(), "/nonexistent/video.mp4")
-	assert.Error(t, err)
+func TestAnalyzeVideo_NonExistent_Uncovered(t *testing.T) {
+	gen := NewGenerator(nil, &Config{IncludeStreamDetails: true})
+	info, fi := gen.analyzeVideo(context.Background(), "/nonexistent/video.mp4")
+	assert.Nil(t, info)
+	assert.Nil(t, fi)
 }
 
 func TestResolveNFOFilename_NilEngine_Uncovered(t *testing.T) {

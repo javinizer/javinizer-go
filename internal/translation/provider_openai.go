@@ -101,31 +101,17 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 		headers["Authorization"] = "Bearer " + apiKey
 	}
 
-	baseRequest := openAIChatRequest{
-		Model:       model,
-		Temperature: new(float64),
-		Messages: []openAIChatMessage{
-			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: userPrompt},
-		},
-	}
-
-	thinkingEnabled := p.cfg.OpenAICompatible.EnableThinking
+	thinkingEnabled := p.cfg.OpenAICompatible.EffectiveEnableThinking()
 	strategies := buildOpenAICompatibleThinkingStrategies(baseURL, model, p.cfg.OpenAICompatible)
 
 	var lastErr error
 	for _, strategy := range strategies {
-		request := applyOpenAICompatibleThinkingStrategy(baseRequest, strategy, thinkingEnabled)
-		result, err := executeOpenAIChatTranslation(ctx, p.httpClient, openAIChatCallOptions{
-			provider:  "openai-compatible",
-			baseURL:   baseURL,
-			endpoint:  "/chat/completions",
-			model:     model,
-			headers:   headers,
-			request:   request,
-			textCount: len(texts),
-			logTiming: true,
-		})
+		adapter := &openAIChatAdapter{
+			headers:          headers,
+			thinkingStrategy: strategy,
+			thinkingEnabled:  thinkingEnabled,
+		}
+		result, err := executeLLMChatTranslation(ctx, p.httpClient, adapter, "openai-compatible", baseURL, model, systemPrompt, userPrompt, len(texts))
 		if err == nil {
 			return result, nil
 		}

@@ -29,8 +29,10 @@ func TestConfigUpdateService_ScraperDefaults_ReturnsRegisteredDefaults(t *testin
 		Defaults: models.ScraperSettings{Enabled: false, RateLimit: 1000},
 	})
 
-	svc := NewConfigUpdateService(testkit.GetTestRuntime(deps), tempConfigFile)
-	defaults := svc.scraperDefaults()
+	rt := testkit.GetTestRuntime(deps)
+	sparseCtx, err := rt.SparseSaveContext()
+	require.NoError(t, err)
+	defaults := sparseCtx.ScraperDefaults
 
 	assert.Contains(t, defaults, "r18dev")
 	assert.Equal(t, "en", defaults["r18dev"].Language)

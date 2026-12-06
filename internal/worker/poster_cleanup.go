@@ -109,17 +109,7 @@ func writeCommitToken(fs afero.Fs, commitPath, id string, genSHA map[string]stri
 	if sha, ok := genSHA[id+jpgExtension]; ok {
 		meta.CropSHA = sha
 	}
-	// static lap — Marshal of this struct cannot fail; no error arm needed.
-	payload, _ := json.Marshal(meta)
-	tmp := commitPath + ".tmp"
-	if wErr := afero.WriteFile(fs, tmp, payload, 0o644); wErr != nil {
-		return fmt.Errorf("commit token write %s: %w", commitPath, wErr)
-	}
-	if rErr := fs.Rename(tmp, commitPath); rErr != nil {
-		_ = fs.Remove(tmp)
-		return fmt.Errorf("commit token rename %s: %w", commitPath, rErr)
-	}
-	return nil
+	return WriteWitnessAtomic(fs, commitPath, "commit token", meta)
 }
 
 // had=true so later cleanup never treats the leg as op-created.

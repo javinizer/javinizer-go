@@ -163,6 +163,7 @@ type Store interface {
 	GetFiles() []string
 	CloneResults() map[string]*MovieResult
 	SnapshotForStatus() (ResultSnapshot, ProgressSnapshot)
+	ProgressSnapshot() ProgressSnapshot
 	SetFileMatchInfo(path string, info models.FileMatchInfo)
 	SetFileMatchInfoMap(info map[string]models.FileMatchInfo)
 	SetFileResultRevision(filePath string, revision uint64) error

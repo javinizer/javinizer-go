@@ -108,16 +108,9 @@ func subtitleStagingOrganizer(fs afero.Fs) *organizer.Organizer {
 	return organizer.NewOrganizer(fs, &organizer.Config{MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, nil, nil)
 }
 
-// Hide the selection capability to verify an unrelated organizer implementation
-// cannot accidentally opt in to subtitle publication through the fallback.
-type organizerWithoutSubtitleSelection struct {
-	organizer.OrganizerInterface
-}
-
 func TestArtifactStagingWithoutSubtitleSelectorAdmitsOnlyMultipart(t *testing.T) {
 	fs, root, _, subtitle, multipart, _, match := pr260FencedFiles(t, "subtitle-no-selection")
-	org := organizerWithoutSubtitleSelection{subtitleStagingOrganizer(fs)}
-	orch := &applyOrchImpl{fs: fs, organizer: org}
+	orch := &applyOrchImpl{fs: fs}
 	cmd := ApplyCmd{Movie: &models.Movie{ContentID: "subtitle-no-selection"}, Match: match, DestPath: filepath.Join(root, "library"), Organize: OrganizeOptions{MoveFiles: true}, PublicationFence: pr260FailureArtifactFencer{}}
 	stage, _, err := orch.prepareArtifact(context.Background(), cmd)
 	require.NoError(t, err)

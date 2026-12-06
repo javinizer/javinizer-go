@@ -75,3 +75,20 @@ func TestScraperRegistryConfigFromApp_ProgrammaticExplicitTruePreserved(t *testi
 	assert.True(t, got.Enabled, "programmatic explicit true must remain true against false default")
 	assert.Equal(t, 250, got.RateLimit)
 }
+
+// The global download proxy reaches scrapers only when it routes every
+// download, as the downloader decides.
+func TestScraperRegistryConfigFromApp_DownloadProxy(t *testing.T) {
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: "http://proxy.invalid:8080"}}}
+
+	assert.Nil(t, ScraperRegistryConfigFromApp(cfg, nil, nil).DownloadProxy, "disabled")
+
+	cfg.Output.Download.DownloadProxy = models.ProxyConfig{Enabled: true}
+	got := ScraperRegistryConfigFromApp(cfg, nil, nil).DownloadProxy
+	require.NotNil(t, got)
+	assert.True(t, got.Enabled)
+
+	cfg.Scrapers.Proxy.Profiles = nil
+	assert.Nil(t, ScraperRegistryConfigFromApp(cfg, nil, nil).DownloadProxy, "resolves to no proxy")
+}

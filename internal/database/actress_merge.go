@@ -267,11 +267,11 @@ func reconcileMergedActressTranslationsTx(tx *gorm.DB, targetID, sourceID uint, 
 	}
 	targetLanguages := make(map[string]struct{}, len(targetTranslations))
 	for i := range targetTranslations {
-		normalized := normalizeActressTranslationLanguage(targetTranslations[i].Language)
+		normalized := normalizeTranslationLanguage(targetTranslations[i].Language)
 		targetLanguages[normalized] = struct{}{}
 		if targetTranslations[i].Language != normalized {
 			if err := tx.Model(&targetTranslations[i]).Update("language", normalized).Error; err != nil {
-				return wrapDBErr("update", actressTranslationEntityID(targetID, normalized), err)
+				return wrapDBErr("update", fmt.Sprintf("actress translation %d/%s", targetID, normalized), err)
 			}
 		}
 	}
@@ -280,7 +280,7 @@ func reconcileMergedActressTranslationsTx(tx *gorm.DB, targetID, sourceID uint, 
 		return wrapDBErr("find", fmt.Sprintf("translation languages for actress %d", sourceID), err)
 	}
 	for i := range sourceTranslations {
-		normalized := normalizeActressTranslationLanguage(sourceTranslations[i].Language)
+		normalized := normalizeTranslationLanguage(sourceTranslations[i].Language)
 		if _, overlaps := targetLanguages[normalized]; overlaps {
 			if err := tx.Delete(&sourceTranslations[i]).Error; err != nil {
 				return wrapDBErr("delete", fmt.Sprintf("overlapping translations for actress %d", sourceID), err)
@@ -289,7 +289,7 @@ func reconcileMergedActressTranslationsTx(tx *gorm.DB, targetID, sourceID uint, 
 		}
 		if sourceTranslations[i].Language != normalized {
 			if err := tx.Model(&sourceTranslations[i]).Update("language", normalized).Error; err != nil {
-				return wrapDBErr("update", actressTranslationEntityID(sourceID, normalized), err)
+				return wrapDBErr("update", fmt.Sprintf("actress translation %d/%s", sourceID, normalized), err)
 			}
 		}
 	}

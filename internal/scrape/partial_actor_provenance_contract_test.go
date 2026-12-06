@@ -25,7 +25,7 @@ func TestScrapePartialAdapterActorDoesNotFabricateProvenance(t *testing.T) {
 	adapter := &partialIdentityAggregator{movie: &models.Movie{ID: "ABC-001", ContentID: "raw001", Title: "Aggregate title", Actresses: []models.Actress{partial, neighbor}}}
 	source := &mockScraper{name: sourceName, enabled: true, result: raw}
 	f.registry.RegisterInstance(source)
-	engine := New(f.registry, adapter, nil, f.movieRepo, nil, &Config{ScrapersPriority: []string{sourceName}}, nil, nil)
+	engine := New(f.registry, adapter, nil, f.movieRepo, &Config{ScrapersPriority: []string{sourceName}}, nil)
 	cmd := ScrapeCmd{MovieID: "ABC-001", ForceRefresh: true}
 
 	for _, repaired := range []bool{false, true} {

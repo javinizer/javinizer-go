@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -20,12 +21,15 @@ type dmmSearchSuccessRoundTripper struct {
 		status int
 		body   string
 	}
+	mu        sync.Mutex // media checks run concurrently
 	requested []string
 }
 
 func (rt *dmmSearchSuccessRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	url := req.URL.String()
+	rt.mu.Lock()
 	rt.requested = append(rt.requested, url)
+	rt.mu.Unlock()
 
 	resp, ok := rt.responses[url]
 	if !ok {
@@ -127,6 +131,7 @@ func TestGetURLAndSearch_SuccessWithCachedContentID(t *testing.T) {
 	}
 	scraper.client.SetTransport(transport)
 	scraper.thumbnailClient = resty.New().SetTransport(transport)
+	scraper.mediaClient = resty.New().SetTransport(transport)
 
 	foundURL, err := scraper.GetURL(context.Background(), "IPX-535")
 	require.NoError(t, err)

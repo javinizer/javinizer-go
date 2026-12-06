@@ -20,7 +20,7 @@ func TestGetBatchMovieSourcesPreservesCastNameInterpretation(t *testing.T) {
 		Actresses:          []models.ActressInfo{{FirstName: "Yorimoto", LastName: "Shiori"}},
 		CastNameProvenance: []models.CastNameProvenance{{Source: "javlibrary", SourceID: "aa6sc", DisplayName: "Yorimoto Shiori", State: models.CastNameUnknownOrder}},
 	}
-	job.ResultsWriter().SetProvenance("/path/to/IPX-535.mp4", &resultstore.ProvenanceData{ScraperResults: []*models.ScraperResult{raw}})
+	job.Results().SetProvenance("/path/to/IPX-535.mp4", &resultstore.ProvenanceData{ScraperResults: []*models.ScraperResult{raw}})
 	router := gin.New()
 	router.GET("/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
 	w := httptest.NewRecorder()

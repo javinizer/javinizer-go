@@ -25,14 +25,12 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/aggregator"
 	"github.com/javinizer/javinizer-go/internal/database"
-	httpclientiface "github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/progress"
 	"github.com/javinizer/javinizer-go/internal/scrapeevidence"
 	"github.com/javinizer/javinizer-go/internal/translation"
-	"github.com/spf13/afero"
 )
 
 // ScrapeStatus represents the status of a scrape operation.
@@ -143,10 +141,8 @@ type Scraper struct {
 	aggregator  aggregator.AggregatorInterface
 	actressRepo database.ActressRepositoryInterface
 	movieRepo   database.MovieRepositoryInterface
-	httpClient  httpclientiface.HTTPClient
 	cfg         *Config
 	translator  Translator
-	fs          afero.Fs
 	breaker     *scraperCircuitBreaker
 }
 
@@ -213,28 +209,18 @@ func NewQueryOnly(registry ScraperInstanceResolver) *Scraper {
 	}
 }
 
-// New constructs a Scraper engine from its registry, aggregator, repositories, HTTP client, config, translator, and filesystem dependencies.
+// New constructs a Scraper engine from its registry, aggregator, repositories, config, and translator dependencies.
 func New(
 	registry ScraperInstanceResolver,
 	aggregator aggregator.AggregatorInterface,
 	actressRepo database.ActressRepositoryInterface,
 	movieRepo database.MovieRepositoryInterface,
-	httpClient httpclientiface.HTTPClient,
 	cfg *Config,
 	translator Translator,
-	fs afero.Fs,
 ) *Scraper {
-	if fs == nil {
-		fs = afero.NewOsFs()
-	}
 	if translator == nil {
 		translator = noOpTranslator{}
 	}
-	// Default a nil config to a zero-value Config. Several downstream paths
-	// (resolveScrapeInput, postProcessScraped) dereference cfg unconditionally,
-	// so a nil here would panic on RawInput resolution / translation gating.
-	// A zero-value Config is safe (all fields are zeroable) and matches the
-	// "nothing configured" behavior.
 	if cfg == nil {
 		cfg = &Config{}
 	}
@@ -243,10 +229,8 @@ func New(
 		aggregator:  aggregator,
 		actressRepo: actressRepo,
 		movieRepo:   movieRepo,
-		httpClient:  httpClient,
 		cfg:         cfg,
 		translator:  translator,
-		fs:          fs,
 		breaker:     newScraperCircuitBreaker(circuitBreakerThreshold),
 	}
 }
@@ -408,7 +392,7 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 	resolvedID := s.resolveContentID(ctx, cmd.MovieID, scraperNames)
 	scrapers := s.registry.GetInstancesByPriorityForInput(scraperNames, resolvedID)
 
-	results, failures := s.queryAll(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
+	results, failures := s.queryWithFallback(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
 	if len(results) == 0 {
 		kind := classifyFailures(failures)
 		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil

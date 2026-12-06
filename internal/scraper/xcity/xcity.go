@@ -70,16 +70,11 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	base := strings.TrimRight(strings.TrimSpace(settings.BaseURL), "/")
-	if base == "" {
-		base = defaultBaseURL
-	}
-
 	return &scraper{
 		client:      result.Client,
 		imageClient: httpclient.NewImageClient(settings, globalProxy),
 		enabled:     settings.Enabled,
-		baseURL:     base,
+		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		imageURL:    defaultImageURL,
 		packageURL:  defaultPackageURL,
 		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
@@ -107,11 +102,7 @@ func (s *scraper) ImageOnly() bool { return true }
 
 // ResolveDownloadProxyForHost declares XCITY-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "xcity.jp" || strings.HasSuffix(host, ".xcity.jp") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "xcity.jp")
 }
 
 // GetURL returns the detail page URL for an ID.

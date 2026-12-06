@@ -66,7 +66,9 @@ func TestOfflineNestingLimitDMMResolverAndActress(t *testing.T) {
 	cid, err := s.ResolveContentIDCtx(context.Background(), "SSIS-200")
 	require.Empty(t, cid)
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
-	require.Empty(t, s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345))
+	variants, ok := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
+	require.Empty(t, variants)
+	require.False(t, ok, "an unparseable page is not a definitive miss")
 	_, err = repo.FindBySearchID(context.Background(), "SSIS-200")
 	require.True(t, database.IsNotFound(err), "rejected search page must not create a mapping")
 }

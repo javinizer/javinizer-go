@@ -240,6 +240,30 @@ func TestAcquireConfigFileLock_DoesNotRetryInitialAccessDenied(t *testing.T) {
 	assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "an unproven permission failure must not be retried")
 }
 
+func TestAcquireConfigFileLock_RetriesInitialAccessDeniedWhenLockExists(t *testing.T) {
+	withRetryEnabled(t)
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	unlock, err := acquireConfigFileLock(path)
+	require.NoError(t, err)
+
+	var calls int32
+	previousOpen := osOpenFileFunc
+	osOpenFileFunc = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+		}
+		unlock()
+		return previousOpen(name, flag, perm)
+	}
+	t.Cleanup(func() { osOpenFileFunc = previousOpen })
+
+	unlock2, err := acquireConfigFileLock(path)
+	require.NoError(t, err)
+	unlock2()
+	assert.Equal(t, int32(2), atomic.LoadInt32(&calls))
+}
+
 func TestAcquireConfigFileLock_ReturnsPersistentAccessDenied(t *testing.T) {
 	withRetryEnabled(t)
 
@@ -260,5 +284,5 @@ func TestAcquireConfigFileLock_ReturnsPersistentAccessDenied(t *testing.T) {
 
 	_, err = acquireConfigFileLock(path)
 	require.ErrorIs(t, err, os.ErrPermission)
-	assert.Equal(t, int32(1+lockRetryAttempts), atomic.LoadInt32(&calls), "persistent access denial must be returned after bounded retries")
+	assert.Equal(t, int32(1+lockOpenRetryAttempts), atomic.LoadInt32(&calls), "persistent access denial must be returned after bounded retries")
 }

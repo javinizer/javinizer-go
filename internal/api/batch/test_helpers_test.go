@@ -91,7 +91,7 @@ func testStartScrape(ctx context.Context, job *worker.BatchJob, cfg *config.Conf
 		ScraperPriority: cfg.Scrapers.Priority,
 		NFOEnabled:      cfg.Metadata.NFO.Feature.Enabled,
 	})
-	if err := job.Controller().StartScrape(ctx, job.ResultsWriter().GetFiles(), scrapeOpts); err != nil {
+	if err := job.Controller().StartScrape(ctx, job.Results().GetFiles(), scrapeOpts); err != nil {
 		return err
 	}
 	return job.Controller().Wait()
@@ -219,7 +219,7 @@ func setJobResult(job *worker.BatchJob, filePath string, result *resultstore.Mov
 	if result.ResultID == "" {
 		result.ResultID = result.FileMatchInfo.MovieID
 	}
-	job.ResultsWriter().UpdateFileResult(filePath, result)
+	job.Results().UpdateFileResult(filePath, result)
 }
 
 // setJobStatus sets the job status for test setup.
@@ -266,9 +266,9 @@ func createJobWithWF(deps *core.APIDeps, cfg *config.Config, files []string, pla
 // Per DEEP-1: BatchJob no longer has ExcludeFile — this helper provides
 // equivalent behavior by calling ResultTracker and JobLifecycle directly.
 func excludeFile(job *worker.BatchJob, filePath string) {
-	job.ResultsWriter().MarkExcluded(filePath)
+	job.Results().MarkExcluded(filePath)
 
-	if job.ResultsWriter().IsAllExcluded() {
+	if job.Results().IsAllExcluded() {
 		job.Lifecycle().Cancel()
 	}
 }

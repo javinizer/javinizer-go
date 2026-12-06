@@ -37,145 +37,49 @@ func (r *HistoryRepository) FindByID(ctx context.Context, id uint) (*models.Hist
 	return r.BaseRepository.FindByID(ctx, id)
 }
 
-// FindByMovieID returns all history records for the given movie ID, newest first.
-func (r *HistoryRepository) FindByMovieID(ctx context.Context, movieID string) ([]models.History, error) {
-	var history []models.History
-	err := r.GetDB().WithContext(ctx).Where("movie_id = ?", movieID).Order("created_at DESC").Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history for movie %s", movieID), err)
-	}
-	return history, nil
+// HistoryStats holds aggregated history counts by status and operation.
+type HistoryStats struct {
+	Total    int64 `gorm:"column:total"`
+	Success  int64 `gorm:"column:success"`
+	Failed   int64 `gorm:"column:failed"`
+	Reverted int64 `gorm:"column:reverted"`
+	Scrape   int64 `gorm:"column:scrape"`
+	Organize int64 `gorm:"column:organize"`
+	Download int64 `gorm:"column:download"`
+	NFO      int64 `gorm:"column:nfo"`
 }
 
-// ListByMovieID returns a paginated slice of history records for the given movie
-// ID, ordered by most recent first. When limit is zero no pagination is applied,
-// matching the semantics of BaseRepository.List.
-func (r *HistoryRepository) ListByMovieID(ctx context.Context, movieID string, limit, offset int) ([]models.History, error) {
-	var history []models.History
-	query := r.GetDB().WithContext(ctx).Where("movie_id = ?", movieID).Order("created_at DESC")
-	if limit > 0 {
-		query = query.Limit(limit).Offset(offset)
-	}
-	err := query.Find(&history).Error
+// GetStats returns aggregated history counts by status and operation in a single query.
+func (r *HistoryRepository) GetStats(ctx context.Context) (*HistoryStats, error) {
+	var stats HistoryStats
+	err := r.GetDB().WithContext(ctx).Model(&models.History{}).
+		Select(
+			`COUNT(*) AS total,
+			COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS success,
+			COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS failed,
+			COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS reverted,
+			COALESCE(SUM(CASE WHEN operation = ? THEN 1 ELSE 0 END), 0) AS scrape,
+			COALESCE(SUM(CASE WHEN operation = ? THEN 1 ELSE 0 END), 0) AS organize,
+			COALESCE(SUM(CASE WHEN operation = ? THEN 1 ELSE 0 END), 0) AS download,
+			COALESCE(SUM(CASE WHEN operation = ? THEN 1 ELSE 0 END), 0) AS nfo`,
+			models.HistoryStatusSuccess,
+			models.HistoryStatusFailed,
+			models.HistoryStatusReverted,
+			models.HistoryOpScrape,
+			models.HistoryOpOrganize,
+			models.HistoryOpDownload,
+			models.HistoryOpNFO,
+		).
+		Scan(&stats).Error
 	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history for movie %s", movieID), err)
+		return nil, wrapDBErr("stats", "history", err)
 	}
-	return history, nil
-}
-
-// CountByMovieID returns the total number of history records for the given movie ID.
-func (r *HistoryRepository) CountByMovieID(ctx context.Context, movieID string) (int64, error) {
-	var count int64
-	err := r.GetDB().WithContext(ctx).Model(&models.History{}).Where("movie_id = ?", movieID).Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", fmt.Sprintf("history for movie %s", movieID), err)
-	}
-	return count, nil
-}
-
-// FindByOperation returns history records for the given operation, newest first, capped at limit when limit is positive.
-func (r *HistoryRepository) FindByOperation(ctx context.Context, operation models.HistoryOperation, limit int) ([]models.History, error) {
-	var history []models.History
-	query := r.GetDB().WithContext(ctx).Where("operation = ?", operation).Order("created_at DESC")
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-	err := query.Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history by operation %s", operation), err)
-	}
-	return history, nil
-}
-
-// ListByOperation returns a paginated slice of history records for the given
-// operation, ordered by most recent first. When limit is zero no pagination is
-// applied, matching the semantics of BaseRepository.List.
-func (r *HistoryRepository) ListByOperation(ctx context.Context, operation models.HistoryOperation, limit, offset int) ([]models.History, error) {
-	var history []models.History
-	query := r.GetDB().WithContext(ctx).Where("operation = ?", operation).Order("created_at DESC")
-	if limit > 0 {
-		query = query.Limit(limit).Offset(offset)
-	}
-	err := query.Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history by operation %s", operation), err)
-	}
-	return history, nil
-}
-
-// FindByStatus returns history records with the given status, newest first, capped at limit when limit is positive.
-func (r *HistoryRepository) FindByStatus(ctx context.Context, status models.HistoryStatus, limit int) ([]models.History, error) {
-	var history []models.History
-	query := r.GetDB().WithContext(ctx).Where("status = ?", status).Order("created_at DESC")
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-	err := query.Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history by status %s", status), err)
-	}
-	return history, nil
-}
-
-// ListByStatus returns a paginated slice of history records for the given status,
-// ordered by most recent first. When limit is zero no pagination is applied,
-// matching the semantics of BaseRepository.List.
-func (r *HistoryRepository) ListByStatus(ctx context.Context, status models.HistoryStatus, limit, offset int) ([]models.History, error) {
-	var history []models.History
-	query := r.GetDB().WithContext(ctx).Where("status = ?", status).Order("created_at DESC")
-	if limit > 0 {
-		query = query.Limit(limit).Offset(offset)
-	}
-	err := query.Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("history by status %s", status), err)
-	}
-	return history, nil
-}
-
-// FindRecent returns the most recent history records up to limit.
-func (r *HistoryRepository) FindRecent(ctx context.Context, limit int) ([]models.History, error) {
-	var history []models.History
-	err := r.GetDB().WithContext(ctx).Order("created_at DESC").Limit(limit).Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "recent history", err)
-	}
-	return history, nil
-}
-
-// FindByDateRange returns history records created within the [start, end] range, newest first.
-func (r *HistoryRepository) FindByDateRange(ctx context.Context, start, end time.Time) ([]models.History, error) {
-	var history []models.History
-	err := r.GetDB().WithContext(ctx).Where("datetime(created_at) BETWEEN datetime(?) AND datetime(?)", start.Format(sqliteTimeFormat), end.Format(sqliteTimeFormat)).Order("created_at DESC").Find(&history).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "history by date range", err)
-	}
-	return history, nil
+	return &stats, nil
 }
 
 // Count returns the total number of history records.
 func (r *HistoryRepository) Count(ctx context.Context) (int64, error) {
 	return r.BaseRepository.Count(ctx)
-}
-
-// CountByStatus returns the number of history records with the given status.
-func (r *HistoryRepository) CountByStatus(ctx context.Context, status models.HistoryStatus) (int64, error) {
-	var count int64
-	err := r.GetDB().WithContext(ctx).Model(&models.History{}).Where("status = ?", status).Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", fmt.Sprintf("history by status %s", status), err)
-	}
-	return count, nil
-}
-
-// CountByOperation returns the number of history records with the given operation.
-func (r *HistoryRepository) CountByOperation(ctx context.Context, operation models.HistoryOperation) (int64, error) {
-	var count int64
-	err := r.GetDB().WithContext(ctx).Model(&models.History{}).Where("operation = ?", operation).Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", fmt.Sprintf("history by operation %s", operation), err)
-	}
-	return count, nil
 }
 
 // Delete removes the history record with the given primary key.

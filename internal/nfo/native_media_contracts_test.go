@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/mediainfo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -80,8 +81,9 @@ func TestDefaultAnalyzerMapsNativeAVIStreams(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "metadata.avi")
 			require.NoError(t, os.WriteFile(path, nativeAVIFixture(tc.video, tc.audio, tc.frames), 0600))
-			details, err := (defaultMediaAnalyzer{}).Analyze(context.Background(), path)
+			info, err := mediainfo.Analyze(context.Background(), path)
 			require.NoError(t, err)
+			details := videoInfoToStreamDetails(info)
 			if !tc.video && !tc.audio {
 				require.Nil(t, details)
 				return
@@ -111,8 +113,9 @@ func TestDefaultAnalyzerMapsNativeAVIStreams(t *testing.T) {
 func TestDefaultAnalyzerMapsPlayableAVI(t *testing.T) {
 	// Checked-in synthetic black video and silent PCM audio, with actual movi
 	// chunks and an index. No media executable is needed when running this test.
-	details, err := (defaultMediaAnalyzer{}).Analyze(t.Context(), filepath.Join("testdata", "native-black-silence.avi"))
+	info, err := mediainfo.Analyze(t.Context(), filepath.Join("testdata", "native-black-silence.avi"))
 	require.NoError(t, err)
+	details := videoInfoToStreamDetails(info)
 	require.NotNil(t, details)
 	require.Len(t, details.Video, 1)
 	require.Equal(t, "mjpeg", details.Video[0].Codec)

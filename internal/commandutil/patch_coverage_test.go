@@ -19,7 +19,7 @@ func TestNewQueryOnlyDependencies_FinalizeError(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	orig := finalizeScrapersConfig
 	t.Cleanup(func() { finalizeScrapersConfig = orig })
-	finalizeScrapersConfig = func(c *config.ScrapersConfig, reg *scraperutil.ScraperRegistry) error {
+	finalizeScrapersConfig = func(c *config.ScrapersConfig, resolver models.ScraperConfigResolverInterface) error {
 		return errors.New("finalize boom")
 	}
 	tmpDir := t.TempDir()
@@ -49,7 +49,7 @@ func TestNewQueryOnlyDependencies_RegistryInitError(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	orig := newScraperRegistryFrom
 	t.Cleanup(func() { newScraperRegistryFrom = orig })
-	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, cfg scraper.ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) (*scraperutil.ScraperRegistry, error) {
+	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, cfg scraper.ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) (*scraperutil.ScraperRegistry, error) {
 		return nil, errors.New("registry boom")
 	}
 	tmpDir := t.TempDir()
@@ -65,7 +65,7 @@ func TestNewQueryOnlyDependencies_RegistryInitError_ClosesDump(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	orig := newScraperRegistryFrom
 	t.Cleanup(func() { newScraperRegistryFrom = orig })
-	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, cfg scraper.ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup) (*scraperutil.ScraperRegistry, error) {
+	newScraperRegistryFrom = func(reg *scraperutil.ScraperRegistry, cfg scraper.ScraperRegistryConfig, contentIDRepo models.ContentIDMappingRepositoryInterface, r18DevDump models.R18DevDumpLookup, actressLookup models.ActressDMMIDLookup) (*scraperutil.ScraperRegistry, error) {
 		return nil, errors.New("registry boom")
 	}
 	dumpPath := seedDumpDB(t)

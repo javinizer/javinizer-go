@@ -3,6 +3,9 @@
 package offline
 
 import (
+	"context"
+	"net/url"
+
 	"github.com/javinizer/javinizer-go/internal/actresscache"
 	"github.com/javinizer/javinizer-go/internal/actresscache/artifactstore"
 	"github.com/javinizer/javinizer-go/internal/actresscache/sources/r18dump"
@@ -37,4 +40,28 @@ func DefaultLimits() Limits {
 			MaxRows: sourceRows, Output: artifact,
 		},
 	}
+}
+
+// LoadView opens the artifact store at directory with DefaultLimits().Store,
+// loads the current validated snapshot view, and closes the store handle.
+func LoadView(ctx context.Context, directory string) (artifactstore.View, error) {
+	store, err := artifactstore.Open(directory, DefaultLimits().Store)
+	if err != nil {
+		return artifactstore.View{}, err
+	}
+	defer func() { _ = store.Close() }()
+	return store.Load(ctx)
+}
+
+// PresentationURL sanitizes a raw provenance URL for safe display, allowing
+// only http/https URLs with a hostname and stripping credentials, query, and
+// fragment components.
+func PresentationURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment, u.RawFragment = nil, "", "", ""
+	u.ForceQuery = false
+	return u.String()
 }

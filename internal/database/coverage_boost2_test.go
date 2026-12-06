@@ -1009,43 +1009,27 @@ func TestCovBoost2_ActressList(t *testing.T) {
 // HistoryRepository — error branches
 // =====================================================================
 
-func TestCovBoost2_HistoryFindByMovieID_ErrorBranch(t *testing.T) {
+func TestCovBoost2_HistoryListFiltered_ErrorBranch(t *testing.T) {
 	db := covDB2(t)
 	repo := NewHistoryRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.FindByMovieID(context.TODO(), "MOV-001")
+	_, err := repo.ListFiltered(context.TODO(), HistoryFilter{MovieID: "MOV-001"}, 10, 0)
 	assert.Error(t, err)
 }
 
-func TestCovBoost2_HistoryFindRecent_ErrorBranch(t *testing.T) {
+func TestCovBoost2_HistoryCountFiltered_ErrorBranch(t *testing.T) {
 	db := covDB2(t)
 	repo := NewHistoryRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.FindRecent(context.TODO(), 10)
+	_, err := repo.CountFiltered(context.TODO(), HistoryFilter{Status: models.HistoryStatusSuccess})
 	assert.Error(t, err)
 }
 
-func TestCovBoost2_HistoryFindByDateRange_ErrorBranch(t *testing.T) {
+func TestCovBoost2_HistoryGetStats_ErrorBranch(t *testing.T) {
 	db := covDB2(t)
 	repo := NewHistoryRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.FindByDateRange(context.TODO(), time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
-	assert.Error(t, err)
-}
-
-func TestCovBoost2_HistoryCountByStatus_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewHistoryRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.CountByStatus(context.TODO(), models.HistoryStatusSuccess)
-	assert.Error(t, err)
-}
-
-func TestCovBoost2_HistoryCountByOperation_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewHistoryRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.CountByOperation(context.TODO(), models.HistoryOpOrganize)
+	_, err := repo.GetStats(context.TODO())
 	assert.Error(t, err)
 }
 
@@ -1054,22 +1038,6 @@ func TestCovBoost2_HistoryFindByBatchJobID_ErrorBranch(t *testing.T) {
 	repo := NewHistoryRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
 	_, err := repo.FindByBatchJobID(context.TODO(), "batch-1")
-	assert.Error(t, err)
-}
-
-func TestCovBoost2_HistoryFindByOperation_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewHistoryRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.FindByOperation(context.TODO(), models.HistoryOpOrganize, 10)
-	assert.Error(t, err)
-}
-
-func TestCovBoost2_HistoryFindByStatus_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewHistoryRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE history").Error)
-	_, err := repo.FindByStatus(context.TODO(), models.HistoryStatusSuccess, 10)
 	assert.Error(t, err)
 }
 

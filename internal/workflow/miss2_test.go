@@ -78,10 +78,6 @@ func TestExecutePreview_MultipleFileResults(t *testing.T) {
 				ScreenshotFolder: "extrafanart",
 			},
 		}, template.NewEngine()),
-		nfoIface: &mockNFOFieldMergerForPreview{
-			nfoFilename: "ABC-123.nfo",
-			nfoPath:     "/output/ABC-123/ABC-123.nfo",
-		},
 	}
 
 	result, err := orch.Execute(context.Background(), PreviewCmd{
@@ -126,7 +122,6 @@ func TestExecutePreview_EmptyPathFileResult(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	// File result with empty path should be skipped
@@ -171,7 +166,6 @@ func TestExecutePreview_CancelledDuringProcessing(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -222,7 +216,6 @@ func TestExecutePreview_SyntheticFileFallback(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	// Empty file results — should trigger synthetic fallback
@@ -261,7 +254,6 @@ func TestExecutePreview_SyntheticFilePlanFails(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	// All strategies fail — should return minimal result
@@ -301,7 +293,6 @@ func TestExecutePreview_NilPlanAfterProcessing(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	// All strategy calls fail, so primaryPlan stays nil
@@ -347,7 +338,6 @@ func TestExecutePreview_SourcePathFieldForInPlace(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	result, err := orch.Execute(context.Background(), PreviewCmd{
@@ -448,8 +438,7 @@ func TestNewPreviewOrchestrator_NilTemplateEngine(t *testing.T) {
 		&mockMatcherForPreview{},
 		PreviewConfig{},
 		nfo.NFONameConfig{},
-		nil, // nil templateEngine — should be replaced with new one
-		&mockNFOFieldMergerForPreview{},
+		nil,
 		nil,
 	)
 	assert.NotNil(t, orch)
@@ -501,9 +490,8 @@ func TestBuildScraper_NilMovieRepo(t *testing.T) {
 	scrapeCfg := scrape.ConfigFromAppConfig(cfg)
 	aggCfg := aggregator.ConfigFromAppConfig(cfg)
 	registry := scraperutil.NewScraperRegistry()
-	fs := afero.NewMemMapFs()
 
-	_, _, err = buildScraper(scrapeCfg, aggCfg, nil, registry, nil, fs,
+	_, _, err = buildScraper(scrapeCfg, aggCfg, nil, registry,
 		database.ContentRepos{MovieRepo: nil},
 		database.ReplacementRepos{},
 	)
@@ -642,7 +630,6 @@ func TestResolveMediaPaths_SkipNFO(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	plan := &organizer.OrganizePlan{
@@ -691,7 +678,6 @@ func TestResolveMediaPaths_SkipDownload(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	plan := &organizer.OrganizePlan{
@@ -727,7 +713,6 @@ func TestResolveMediaPaths_OrganizeModeNoSourcePath(t *testing.T) {
 		nfoNameCfg:     nfo.NFONameConfig{},
 		templateEngine: template.NewEngine(),
 		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-		nfoIface:       &mockNFOFieldMergerForPreview{},
 	}
 
 	plan := &organizer.OrganizePlan{
@@ -784,7 +769,6 @@ func TestResolveMediaPaths_ExtrafanartEnabled(t *testing.T) {
 				ScreenshotFolder: "extrafanart",
 			},
 		}, template.NewEngine()),
-		nfoIface: &mockNFOFieldMergerForPreview{},
 	}
 
 	plan := &organizer.OrganizePlan{

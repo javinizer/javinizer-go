@@ -144,7 +144,7 @@ func TestChallengeExistingNFOMergeDoesNotSwallowCastBlocks(t *testing.T) {
 		require.NoError(t, fs.MkdirAll("/incoming", 0755))
 		body := []byte(`<movie><title>Synthetic</title><id>CHECK-001</id>` + actorXML + `</movie>`)
 		require.NoError(t, afero.WriteFile(fs, "/incoming/CHECK-001.nfo", body, 0644))
-		impl := NewNFOImplementor(fs, &Config{FilenameTemplate: "<ID>.nfo"}, template.NewEngine())
+		impl := NewGenerator(fs, &Config{FilenameTemplate: "<ID>.nfo", TemplateEngine: template.NewEngine()})
 		opts := MergeWithExistingOptions{Match: models.FileMatchInfo{Path: "/incoming/CHECK-001.mp4"}, ScalarStrategy: PreferNFO, ArrayStrategy: true}
 		result := impl.MergeWithExistingNFO(challengeLinkedSource(), opts)
 		var blocked *CastAmbiguityError

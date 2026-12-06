@@ -95,7 +95,7 @@ func TestPendingHardLinkPrimaryIntentCrashReplayEpochMtimeRemovesLinkedName(t *t
 	fs, root, source, subtitle, _, unrelated, match := pr260FencedFiles(t, "pending-hardlink-epoch")
 	dest := filepath.Join(root, "library")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-hardlink-epoch", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "pending-hardlink-epoch", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{LinkMode: organizer.LinkModeHard}})
 	require.NoError(t, err)
 

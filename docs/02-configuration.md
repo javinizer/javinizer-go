@@ -161,6 +161,15 @@ For dual-release titles whose www.dmm.co.jp search only lists the DVD, the `dmm`
 
 **proxy**: Global HTTP/SOCKS5 proxy used by all scrapers by default. Define reusable connection profiles under `profiles`, pick the global default with `default_profile`, and enable with `enabled: true`. A direct top-level `url`/`username`/`password` is **not** supported — the config loader rejects those legacy fields. Each scraper can override via `scrapers.<name>.proxy` with `profile: <name>` to reference a profile from `scrapers.proxy.profiles`. FlareSolverr is configured separately at `scrapers.flaresolverr` (global) or `scrapers.<name>.flaresolverr` (per-scraper) — it is **not** nested under `proxy`.
 
+**fallback_only** (per scraper, default `false`): query the scraper only when every other scraper returned nothing for the title. Scrapers are normally all queried at once; fallback-only scrapers run in a second round, so they cost nothing for titles the others already find, at the price of a later answer for titles only they have. Useful for MGStage, which guesses several numeric prefixes (200, 259, 300, ...) for each ID it cannot find:
+
+```yaml
+scrapers:
+  mgstage:
+    enabled: true
+    fallback_only: true
+```
+
 ### R18.dev Scraper
 
 R18.dev provides a fast JSON API for JAV metadata.
@@ -194,6 +203,10 @@ scrapers:
 ```
 
 **scrape_actress**: Whether to scrape actress information from DMM. When unset, inherits the global `scrapers.scrape_actress` (default `true`). DMM actress scraping is slower due to HTML parsing.
+
+When a DMM page has no actress thumbnail, DMM guesses `pics.dmm.co.jp/mono/actjpgs/<romaji>.jpg` names from the actress's reading. The guesses are probed concurrently and routed like downloads (`scrapers.dmm.download_proxy`, else `proxy`), and the result, including "no thumbnail", is remembered per actress until restart.
+
+**actress_thumb_from_db** (default `false`): before guessing, reuse the thumbnail already stored for the actress (by DMM ID) in the local database. An empty stored thumbnail is still probed, because it may only mean no source had one when the actress was saved. Has no effect in `scrape --output json`, which runs without a database.
 
 **Pros**:
 - Official source

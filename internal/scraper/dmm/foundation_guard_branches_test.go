@@ -6,16 +6,17 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/require"
 )
 
 // These pins keep the guard-only extraction independently covered before
 // the marker query resolver is introduced in the dependent slice.
 func TestFoundationIdentityGuardBranches(t *testing.T) {
-	number, ok := remasterTailNumber("h_003rct00156h")
+	tail, ok := remasterid.ParseTail("h_003rct00156h")
 	require.True(t, ok)
-	require.Equal(t, "00156", number)
-	_, _, ok = separatorSeriesTail("???-156H")
+	require.Equal(t, "00156", tail.Number)
+	_, _, ok = remasterid.SplitSeparatorSeriesTail("???-156H")
 	require.False(t, ok)
 }
 

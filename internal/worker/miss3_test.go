@@ -7,7 +7,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -28,11 +27,25 @@ func TestBatchJob_Results(t *testing.T) {
 	assert.Same(t, job.results, accessor)
 }
 
-func TestBatchJob_ResultsWriter(t *testing.T) {
-	job := newBatchJob([]string{"file1.mp4"})
-	writer := job.ResultsWriter()
-	require.NotNil(t, writer)
-	assert.Same(t, job.results, writer)
+func TestJobStore_CreateJob_MarkPersistedMovie(t *testing.T) {
+	store := NewInMemoryJobStore()
+	created := store.CreateJob([]string{"/path/IPX-001.mp4"})
+	store.mu.RLock()
+	job, ok := store.jobs[models.JobID(created.GetID())]
+	store.mu.RUnlock()
+	require.True(t, ok)
+
+	job.Results().UpdateFileResult("/path/IPX-001.mp4", &resultstore.MovieResult{
+		ResultID: "res-1",
+		Status:   models.JobStatusCompleted,
+	})
+	marker, ok := created.(interface{ MarkPersistedMovie(string, string, uint64) })
+	require.True(t, ok)
+	marker.MarkPersistedMovie("/path/IPX-001.mp4", "res-1", 1)
+
+	got, err := created.GetMovieResult("/path/IPX-001.mp4")
+	require.NoError(t, err)
+	assert.True(t, got.PersistedMovie)
 }
 
 func TestBatchJob_Lifecycle(t *testing.T) {
@@ -128,44 +141,6 @@ func TestBatchJobFactory_CreateStandaloneJob(t *testing.T) {
 	assert.NotEmpty(t, sj.GetID())
 }
 
-func TestBatchJobFactory_NewScrapeConfig(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	cfg := factory.NewScrapeConfig([]string{"r18dev", "dmm"}, true, false)
-	assert.Equal(t, []string{"r18dev", "dmm"}, cfg.SelectedScrapers)
-	assert.True(t, cfg.Strict)
-	assert.False(t, cfg.Force)
-}
-
-func TestBatchJobFactory_NewApplyConfig(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	cfg := factory.NewApplyConfig(
-		workflow.OrganizeOptions{MoveFiles: true},
-		workflow.MergeOptions{},
-		"/output",
-	)
-	assert.Equal(t, "/output", cfg.Destination)
-	assert.True(t, cfg.OrganizeOptions.MoveFiles)
-}
-
-func TestBatchJobFactory_NewRescrapeCmd(t *testing.T) {
-	factory := NewBatchJobFactory(nil, nil, nil, nil, BatchJobConfig{}, nil)
-
-	mergeOpts := workflow.MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: true}
-	cmd := factory.NewRescrapeCmd("ABC-001", "/path/file.mp4", "search input", []string{"r18dev"}, true, mergeOpts)
-	assert.Equal(t, "ABC-001", cmd.MovieID)
-	assert.Equal(t, "/path/file.mp4", cmd.FilePath)
-	assert.Equal(t, "search input", cmd.ManualSearchInput)
-	assert.Equal(t, []string{"r18dev"}, cmd.SelectedScrapers)
-	assert.True(t, cmd.Force)
-	assert.Equal(t, mergeOpts.ScalarStrategy, cmd.Merge.ScalarStrategy)
-	assert.True(t, cmd.Merge.ArrayStrategy)
-	// MergeEnabled is the caller's responsibility (set after building); the
-	// factory does not infer it from a zero/non-zero MergeOptions.
-	assert.False(t, cmd.MergeEnabled)
-}
-
 func TestBatchJobFactory_BuildJobConfig_DefaultWF(t *testing.T) {
 	wf := &miss3StubWF{}
 	m := &miss3StubMatcher{}
@@ -221,7 +196,7 @@ func TestStandaloneJob_UpdateMovie(t *testing.T) {
 		Movie:         &models.Movie{ID: "OLD-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdateMovie(context.Background(), "file1.mp4", &models.Movie{ID: "NEW-001", Title: "Updated"})
 	require.NoError(t, err)
@@ -239,7 +214,7 @@ func TestStandaloneJob_ExcludeFile(t *testing.T) {
 		Movie:         &models.Movie{ID: "EXC-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	ej.ExcludeFile("file1.mp4")
 
@@ -255,7 +230,7 @@ func TestStandaloneJob_ExcludeFile_TriggersCancel(t *testing.T) {
 		Movie:         &models.Movie{ID: "EXC-002"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	ej.ExcludeFile("file1.mp4")
 
@@ -278,7 +253,7 @@ func TestStandaloneJob_UpdatePosterCrop(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "UPC-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdatePosterCrop("UPC-001", "https://example.com/cropped.jpg", nil, false)
 	require.NoError(t, err)
@@ -302,7 +277,7 @@ func TestStandaloneJob_UpdatePosterFromURL(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "file1.mp4", MovieID: "UPU-001"},
 	})
 
-	ej, ok := jq.GetJobForEdit(job.ID.String())
+	ej, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 	err := ej.UpdatePosterFromURL(context.TODO(), "UPU-001", "https://example.com/new.jpg", "https://example.com/new-cropped.jpg")
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraper"
@@ -55,8 +56,7 @@ func (r *APIRuntime) ReplaceReloadable(cfg *config.Config, registry *scraperutil
 // to construct aggregator or matcher directly — the workflow factory creates them
 // from config on each request.
 func (r *APIRuntime) ReloadConfig(cfg *config.Config) error {
-	reg := scraperutil.NewScraperRegistry()
-	scraper.RegisterAll(reg)
+	reg := commandutil.NewRegisteredScraperRegistry(nil)
 	if err := r.prepareReload(cfg, reg); err != nil {
 		return err
 	}
@@ -76,8 +76,7 @@ func (r *APIRuntime) ReloadConfig(cfg *config.Config) error {
 
 // ReloadConfigLocked reloads config while the caller holds reloadMu.
 func (r *APIRuntime) ReloadConfigLocked(cfg *config.Config) error {
-	reg := scraperutil.NewScraperRegistry()
-	scraper.RegisterAll(reg)
+	reg := commandutil.NewRegisteredScraperRegistry(nil)
 	if err := r.prepareReload(cfg, reg); err != nil {
 		return err
 	}
@@ -92,16 +91,7 @@ func (r *APIRuntime) prepareReload(cfg *config.Config, resolver models.ScraperCo
 		return fmt.Errorf("ReloadConfig: CoreDeps is not initialized")
 	}
 
-	// Must finalize before reading Overrides — populates defaults for
-	// unconfigured scrapers and builds the validateFns dispatch.
-	if err := cfg.Scrapers.Finalize(resolver); err != nil {
-		return fmt.Errorf("failed to finalize scraper config: %w", err)
-	}
-	cfg.RecomputeWarnings()
-	if err := config.ValidateScraperOverrides(cfg); err != nil {
-		return fmt.Errorf("invalid scraper configuration: %w", err)
-	}
-	return nil
+	return commandutil.FinalizeAndValidateScrapers(cfg, resolver)
 }
 
 func (r *APIRuntime) reloadConfigLocked(cfg *config.Config, reg *scraperutil.ScraperRegistry) error {
@@ -112,7 +102,7 @@ func (r *APIRuntime) reloadConfigLocked(cfg *config.Config, reg *scraperutil.Scr
 		// fallback, but the failure is logged so it is diagnosable.
 		logging.Warnf("%v", dumpErr)
 	}
-	newRegistry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), r.deps.Repos.ContentIDMappingRepo, r18DumpLookup)
+	newRegistry := scraper.PopulateScraperRegistry(reg, scraper.ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults()), r.deps.Repos.ContentIDMappingRepo, r18DumpLookup, database.NewActressDMMIDLookup(r.deps.Repos.ActressRepo))
 	// Keep old registries and their dump handles alive for in-flight workflows.
 	// Shutdown releases them once server tasks and requests have drained.
 	r.deps.CoreDeps.RetireR18DevDump(r18DumpLookup, r18DumpCloser)

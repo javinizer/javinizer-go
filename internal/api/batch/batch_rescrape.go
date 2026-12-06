@@ -2,7 +2,6 @@ package batch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -27,7 +26,6 @@ func bulkRescrapePool(
 	job worker.BatchJobInterface,
 	movieIDs []string,
 	req *contracts.BatchRescrapeRequest,
-	factory worker.BatchJobFactoryInterface,
 	progressFn func(movieID string, result *contracts.BulkRescrapeMovieResult, progress float64),
 ) ([]contracts.BulkRescrapeMovieResult, []*worker.RescrapeRecoveryHandle) {
 	type rescrapeMovieResult struct {
@@ -67,7 +65,7 @@ func bulkRescrapePool(
 							}
 						}
 					}()
-					return processBulkRescrapeMovie(ctx, movieID, job, req, factory)
+					return processBulkRescrapeMovie(ctx, movieID, job, req)
 				}()
 				if rec != nil {
 					// codex cloud P1: carry the recovery handle through the pool —
@@ -146,25 +144,8 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		// Atomic resolve→gate→lease (codex P1-A): tombstone-aware 410, the
-		// lifecycle gate AND the shared lease happen under one admission, so a
-		// concurrent phase start can never slip a Running transition past the
-		// check (phase starts fail busy while this lease is held — D3/D16).
-		ctrlJob, lease, admitErr := deps.GetJobStore().AcquireRescrapeAccess(jobID)
-		if admitErr != nil {
-			switch {
-			case errors.Is(admitErr, worker.ErrJobGone):
-				writeErrorResponse(c, http.StatusGone, true, "Job has been deleted")
-			case errors.Is(admitErr, worker.ErrJobNotFound):
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage})
-			default:
-				status := models.JobStatusPending
-				var busy *worker.EditPhaseBusyError
-				if errors.As(admitErr, &busy) {
-					status = busy.Status
-				}
-				writeErrorResponse(c, http.StatusConflict, false, fmt.Sprintf("Cannot rescrape %s job", status))
-			}
+		ctrlJob, lease, ok := acquireRescrapeJob(c, deps.GetJobStore(), jobID, false)
+		if !ok {
 			return
 		}
 		defer lease()
@@ -185,15 +166,13 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 			core.RespondInternalError(c, snapErr)
 			return
 		}
-		factory := rtSnap.BatchJobFactory()
-		if factory == nil {
+		if rtSnap.BatchJobFactory() == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
 			return
 		}
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  deps.GetJobStore(),
 			WfFactory: &apiWorkflowFactory{snap: rtSnap},
-			Factory:   factory,
 			Persist:   deps.GetJobStore(),
 			Broadcast: &runtimeStateBroadcaster{rs: rt.GetRuntime()},
 			ServerCtx: rt.ServerCtx(),
@@ -217,7 +196,7 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest, factory worker.BatchJobFactoryInterface) (*contracts.BulkRescrapeMovieResult, *worker.RescrapeRecoveryHandle) {
+func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) (*contracts.BulkRescrapeMovieResult, *worker.RescrapeRecoveryHandle) {
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
 		return &contracts.BulkRescrapeMovieResult{
@@ -226,15 +205,14 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 			Error:   fmt.Sprintf("invalid merge options: %v", mergeErr),
 		}, nil
 	}
-	cmd := factory.NewRescrapeCmd(
-		movieID,
-		"", // filePath resolved by job
-		req.ManualSearchInput,
-		req.SelectedScrapers,
-		req.Force,
-		mergeOpts,
-	)
-	cmd.MergeEnabled = mergeEnabled
+	cmd := worker.RescrapeCmd{
+		MovieID:           movieID,
+		ManualSearchInput: req.ManualSearchInput,
+		SelectedScrapers:  req.SelectedScrapers,
+		Force:             req.Force,
+		Merge:             mergeOpts,
+		MergeEnabled:      mergeEnabled,
+	}
 	result, err := job.Rescrape(ctx, cmd)
 	if err != nil {
 		return &contracts.BulkRescrapeMovieResult{

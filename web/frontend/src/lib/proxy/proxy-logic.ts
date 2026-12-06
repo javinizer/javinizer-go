@@ -94,3 +94,59 @@ export function isTestValid(
 
 	return true;
 }
+
+const RESERVED_SCRAPER_CONFIG_KEYS = new Set([
+	'priority',
+	'proxy',
+	'flaresolverr',
+	'user_agent',
+	'referer',
+	'timeout_seconds',
+	'request_timeout_seconds',
+]);
+
+export function getProxyProfileNames(
+	config: { scrapers?: { proxy?: ProxyConfig } } | null | undefined,
+): string[] {
+	const profiles = config?.scrapers?.proxy?.profiles;
+	if (!profiles) return [];
+	return Object.keys(profiles).sort();
+}
+
+export function getScraperConfigNames(
+	config: { scrapers?: Record<string, unknown> } | null | undefined,
+): string[] {
+	const scrapers = config?.scrapers;
+	if (!scrapers) return [];
+	return Object.keys(scrapers).filter((name) => !RESERVED_SCRAPER_CONFIG_KEYS.has(name));
+}
+
+export function ensureProxyProfilesInitialized(
+	config: { scrapers?: { proxy?: ProxyConfig } } | null | undefined,
+): void {
+	if (!config) return;
+	if (!config.scrapers) config.scrapers = {};
+	if (!config.scrapers.proxy) config.scrapers.proxy = { enabled: false };
+	if (
+		!config.scrapers.proxy.profiles ||
+		typeof config.scrapers.proxy.profiles !== 'object' ||
+		Array.isArray(config.scrapers.proxy.profiles)
+	) {
+		config.scrapers.proxy.profiles = {};
+	}
+
+	const profiles = config.scrapers.proxy.profiles;
+	if (Object.keys(profiles).length === 0) {
+		profiles.main = {
+			url: config.scrapers.proxy.default_profile ?? '',
+			username: '',
+			password: '',
+		};
+	}
+
+	const defaultProfile = config.scrapers.proxy.default_profile;
+	if (!defaultProfile || !profiles[defaultProfile]) {
+		const names = Object.keys(profiles).sort();
+		config.scrapers.proxy.default_profile = names.includes('main') ? 'main' : (names[0] ?? '');
+	}
+}

@@ -34,16 +34,16 @@ func TestActressCatalogExcludesCandidates(t *testing.T) {
 	count, err := repo.Count(t.Context())
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
-	count, err = repo.CountSearch(t.Context(), "Candidate")
+	count, err = repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: "Candidate"})
 	require.NoError(t, err)
 	require.Zero(t, count)
 
 	lists := []func() ([]models.Actress, error){
 		func() ([]models.Actress, error) { return repo.ListAll(t.Context()) },
 		func() ([]models.Actress, error) { return repo.List(t.Context(), 10, 0) },
-		func() ([]models.Actress, error) { return repo.ListSorted(t.Context(), 10, 0, "name", "asc") },
-		func() ([]models.Actress, error) { return repo.SearchPaged(t.Context(), "", 10, 0) },
-		func() ([]models.Actress, error) { return repo.SearchPagedSorted(t.Context(), "", 10, 0, "name", "asc") },
+		func() ([]models.Actress, error) {
+			return repo.ListCatalog(t.Context(), ActressCatalogQuery{Limit: 10, SortBy: "name", SortOrder: "asc"})
+		},
 		func() ([]models.Actress, error) { return repo.Search(t.Context(), "") },
 		func() ([]models.Actress, error) { return repo.Search(t.Context(), "Catalog") },
 	}
@@ -53,10 +53,7 @@ func TestActressCatalogExcludesCandidates(t *testing.T) {
 		require.Len(t, items, 1)
 		require.Equal(t, verified.ID, items[0].ID)
 	}
-	items, err := repo.SearchPaged(t.Context(), "Hidden", 10, 0)
-	require.NoError(t, err)
-	require.Empty(t, items)
-	items, err = repo.SearchPagedSorted(t.Context(), "Hidden", 10, 0, "name", "asc")
+	items, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: "Hidden", Limit: 10, SortBy: "name", SortOrder: "asc"})
 	require.NoError(t, err)
 	require.Empty(t, items)
 }

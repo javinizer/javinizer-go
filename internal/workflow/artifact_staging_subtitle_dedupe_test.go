@@ -213,7 +213,7 @@ func TestDuplicateSubtitleMoveIntentCrashReplayRestoresWinnerOnly(t *testing.T) 
 	fs, root, source, subFirst, subSecond, multipart, unrelated, match := dupSubFiles(t, "dup-sub-crash")
 	dest := filepath.Join(root, "library")
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "dup-sub-crash", fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "dup-sub-crash", fs, nil, nil)
 	opID, err := log.Begin(context.Background(), ApplyCmd{Movie: &movie, Match: match, DestPath: dest, Organize: OrganizeOptions{MoveFiles: true}})
 	require.NoError(t, err)
 
@@ -288,9 +288,9 @@ func TestDeferredCopyDuplicateSubtitleEndpointsGraduateOnce(t *testing.T) {
 	engine := template.NewEngine()
 	org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, engine, nil)
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
-	orch := newApplyOrchestrator(fs, org, nil, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
 
 	probePlan, err := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: dest, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
 	require.NoError(t, err)
@@ -462,9 +462,9 @@ func TestDeferredCopyDuplicateWinnerRefusalBlocksSecond(t *testing.T) {
 		_ = afero.WriteFile(fs, subFirst, []byte("replacement subtitle"), 0o644)
 	}}
 	repo := database.NewBatchFileOperationRepository(db)
-	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil, nil)
+	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), slug, fs, nil, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "<ACTRESS>.nfo", FirstNameOrder: true}
-	orch := newApplyOrchestrator(fs, fault, nil, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
+	orch := newApplyOrchestrator(fs, fault, nil, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, log, nil, nil)
 
 	probePlan, err := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: match, Movie: &movie, DestDir: dest, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
 	require.NoError(t, err)

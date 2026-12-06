@@ -10,7 +10,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
-	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
 func TestApplyPlanAPIMatrix(t *testing.T) {
@@ -89,8 +88,7 @@ func TestApplyPlanAPIMatrix(t *testing.T) {
 	})
 
 	t.Run("legacy update media contradiction", func(t *testing.T) {
-		factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
-		_, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}), factory, &stubControlledJob{}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
+		_, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(core.NewAPIRuntime(nil), core.APIConfig{}), &stubControlledJob{}, contracts.UpdateRequest{Overrides: &contracts.ReviewApplyOverrides{SkipDownload: boolPtr(true), OverwriteExistingMedia: boolPtr(true)}})
 		assert.ErrorContains(t, err, "cannot both be true")
 	})
 

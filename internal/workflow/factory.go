@@ -68,7 +68,6 @@ type workflowFactoryConfig struct {
 	ScannerCfg   scanner.Config
 	Organizer    organizer.OrganizerInterface
 	NFOGenerator nfo.GeneratorInterface
-	NFOIface     nfo.NFOInterface // Composite passed to sub-orchestrators that narrow it: compare→NFOFieldMerger, preview→NFOFieldMerger, apply→NFOFileMerger, revertLog→NFOFieldMerger
 	Downloader   downloader.DownloaderInterface
 	HTTPClient   httpclient.HTTPClient
 	PosterGen    poster.PosterGenerator
@@ -190,20 +189,7 @@ func buildScanner(fs afero.Fs, snCfg *scanner.Config) scanner.ScannerInterface {
 // Per D-8: accepts ContentRepos + ReplacementRepos instead of the full Repositories
 // bag, making the dependency surface explicit — callers see exactly which domains
 // the scraper needs.
-func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translator scrape.Translator, registry ScraperResolver, httpClient httpclient.HTTPClient, fs afero.Fs, content database.ContentRepos, replacement database.ReplacementRepos) (scrape.ScraperInterface, aggregator.AggregatorInterface, error) {
-	// MovieRepo is strictly required — it is accessed unconditionally during
-	// scraping and persistence. The other repos (ActressRepo, ActressAliasRepo,
-	// GenreReplacementRepo, WordReplacementRepo) are passed to the aggregator
-	// and scraper constructors, which tolerate nil values:
-	//   - scrape.New tolerates nil actressRepo (scrape.go:227, nil-checked
-	//     before enrichActressesFromDB) and nil movieRepo (cache.go:18,
-	//     nil-checked in tryCache before FindByID).
-	//   - The aggregator's GenreProcessor / WordProcessor / AliasResolver handle
-	//     nil replacement repos by no-oping the respective processing steps.
-	// This allows partial wiring in setups that only exercise input validation
-	// without a full DB (e.g. security tests that construct a workflow with nil
-	// repos to test request validation paths). Adding hard nil checks here would
-	// reject those valid partial-wiring scenarios.
+func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translator scrape.Translator, registry ScraperResolver, content database.ContentRepos, replacement database.ReplacementRepos) (scrape.ScraperInterface, aggregator.AggregatorInterface, error) {
 	if content.MovieRepo == nil {
 		return nil, nil, fmt.Errorf("buildScraper: movieRepo must not be nil")
 	}
@@ -212,7 +198,7 @@ func buildScraper(scrapeCfg *scrape.Config, aggCfg *aggregator.Config, translato
 		aggregator.NewWordProcessor(aggCfg.Metadata, replacement.WordReplacementRepo),
 		aggregator.NewAliasResolver(aggCfg.Metadata, content.ActressAliasRepo),
 	)
-	return scrape.New(registry, agg, content.ActressRepo, content.MovieRepo, httpClient, scrapeCfg, translator, fs), agg, nil
+	return scrape.New(registry, agg, content.ActressRepo, content.MovieRepo, scrapeCfg, translator), agg, nil
 }
 
 // buildMatcher constructs a matcher from its narrow config.
@@ -258,11 +244,10 @@ func newStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.Matche
 	}
 }
 
-// buildNFO constructs the NFO generator and implementor from their narrow config.
-func buildNFO(fs afero.Fs, nfoCfg *nfo.Config, engine *template.Engine) (nfo.GeneratorInterface, nfo.NFOInterface) {
+func buildNFO(fs afero.Fs, nfoCfg *nfo.Config, engine *template.Engine) nfo.GeneratorInterface {
 	nfoConfig := *nfoCfg
 	nfoConfig.TemplateEngine = engine
-	return nfo.NewGenerator(fs, &nfoConfig), nfo.NewNFOImplementor(fs, &nfoConfig, engine)
+	return nfo.NewGenerator(fs, &nfoConfig)
 }
 
 // buildDownloader constructs the media downloader and its HTTP client.
@@ -354,11 +339,11 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 	}
 	fileScanner := buildScanner(fs, dcs.snCfg)
 	fileOrganizer := buildOrganizer(fs, dcs.orgCfg, sharedEngine, fileMatcher)
-	nfoGenerator, nfoIface := buildNFO(fs, dcs.nfoCfg, sharedEngine)
+	nfoGenerator := buildNFO(fs, dcs.nfoCfg, sharedEngine)
 	mediaDownloader, httpClient := buildDownloader(downloadHTTPCfg, fs, dcs.downloadCfg, sharedEngine)
 	posterGen := buildPosterGenerator(fs, dcs.scrapeCfg, httpClient, time.Duration(dcs.downloadCfg.DownloadTimeout)*time.Second)
 
-	scraperObj, agg, scraperErr := buildScraper(dcs.scrapeCfg, dcs.aggCfg, dcs.translation, registry, httpClient, fs, repos.ContentRepos, repos.ReplacementRepos)
+	scraperObj, agg, scraperErr := buildScraper(dcs.scrapeCfg, dcs.aggCfg, dcs.translation, registry, repos.ContentRepos, repos.ReplacementRepos)
 	previewCfg, applyCfg := buildOrchestratorConfigs(cfg, dcs, fs, fileMatcher, sharedEngine)
 
 	baseFC := workflowFactoryConfig{
@@ -374,7 +359,6 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 		ScannerCfg:   *dcs.snCfg,
 		Organizer:    fileOrganizer,
 		NFOGenerator: nfoGenerator,
-		NFOIface:     nfoIface,
 		Downloader:   mediaDownloader,
 		HTTPClient:   httpClient,
 		PosterGen:    posterGen,
@@ -495,18 +479,13 @@ func buildWorkflowFactory(fc workflowFactoryConfig) *WorkflowFactory {
 	}
 
 	var cachedCompare compareOrchestrator
-	if fc.Scraper != nil && fc.NFOIface != nil {
-		cachedCompare = newCompareOrchestrator(fc.Fs, fc.NFOIface, fc.Scraper, fc.Logger)
+	if fc.Scraper != nil {
+		cachedCompare = newCompareOrchestrator(fc.Fs, fc.Scraper, fc.Logger)
 	} else {
 		cachedCompare = noOpCompareOrchestrator{}
 	}
 
-	var cachedPreview previewOrchestrator
-	if fc.NFOIface != nil {
-		cachedPreview = newPreviewOrchestrator(fc.Fs, fc.Matcher, fc.PreviewCfg, fc.ApplyCfg.NFONameCfg, fc.TemplateEngine, fc.NFOIface, fc.Logger)
-	} else {
-		cachedPreview = noOpPreviewOrchestrator{}
-	}
+	cachedPreview := newPreviewOrchestrator(fc.Fs, fc.Matcher, fc.PreviewCfg, fc.ApplyCfg.NFONameCfg, fc.TemplateEngine, fc.Logger)
 
 	cachedScanMatch := newScanAndMatchOrchestrator(fc.Scanner, fc.ScannerCfg, fc.Fs, fc.Matcher, fc.MaxFilesPerScan, fc.Logger)
 
@@ -547,12 +526,9 @@ func (f *WorkflowFactory) NewWorkflow(jobID string) (WorkflowInterface, error) {
 		AllowRevert: f.fc.AllowRevert,
 		NFOCfg:      f.fc.NFOCfg,
 	}
-	revertLog := NewRevertLogFromConfig(f.fc.BatchFileOpRepo, &revertLogCfg, jobID, f.fc.Fs, f.fc.TemplateEngine, f.fc.NFOIface, f.fc.Logger)
+	revertLog := NewRevertLogFromConfig(f.fc.BatchFileOpRepo, &revertLogCfg, jobID, f.fc.Fs, f.fc.TemplateEngine, f.fc.Logger)
 
-	// Construct a fresh apply orchestrator per workflow with the revert log
-	// already wired in. the apply orchestrator is not cached
-	// because RevertLog depends on JobID — each workflow gets its own instance.
-	apply := newApplyOrchestrator(f.fc.Fs, f.fc.Organizer, f.fc.Downloader, f.fc.NFOGenerator, f.fc.NFOIface, f.fc.ApplyCfg, f.fc.TemplateEngine, revertLog, f.fc.MovieTagRepo, f.fc.Logger)
+	apply := newApplyOrchestrator(f.fc.Fs, f.fc.Organizer, f.fc.Downloader, f.fc.NFOGenerator, f.fc.ApplyCfg, f.fc.TemplateEngine, revertLog, f.fc.MovieTagRepo, f.fc.Logger)
 
 	wf := &Workflow{
 		scrape:    f.cachedScrape,

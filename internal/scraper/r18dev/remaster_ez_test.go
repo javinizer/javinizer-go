@@ -1,6 +1,7 @@
 package r18dev
 
 import (
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -40,7 +41,7 @@ func TestCidRemasterSuffixShapes(t *testing.T) {
 }
 
 func TestWideUnderscoreRawCID(t *testing.T) {
-	assert.True(t, isRawRemasterContentIDQuery("h_003abc123456hd"))
+	assert.True(t, remasterid.IsRawCIDShape("h_003abc123456hd"))
 	marker, series := classifyRemaster("h_003abc123456hd")
 	assert.Equal(t, "h", marker)
 	assert.Equal(t, "abc", series)
@@ -51,8 +52,8 @@ func TestWideUnderscoreRawCID(t *testing.T) {
 }
 
 func TestWideRawContentIDIdentity(t *testing.T) {
-	assert.True(t, isRawRemasterContentIDQuery("1abc123456h"), "wide numeric-prefixed cid is a raw query")
-	assert.True(t, isRawRemasterContentIDQuery("1abc12h"))
+	assert.True(t, remasterid.IsRawCIDShape("1abc123456h"), "wide numeric-prefixed cid is a raw query")
+	assert.True(t, remasterid.IsRawCIDShape("1abc12h"))
 	if !markerVariationAccept([]byte(`{"content_id": "1abc123456h", "dvd_id": "ABC-123456-HD"}`), "1abc123456h", "h", "abc") {
 		t.Fatal("exact raw content id with wide number must be accepted")
 	}

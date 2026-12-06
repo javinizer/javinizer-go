@@ -8,7 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 )
 
@@ -92,8 +91,7 @@ func TestScrapeDefaultsAndAggregationValidationRemainQueryOnly(t *testing.T) {
 			registry.RegisterInstance(adapter)
 			agg := aggregator.New(&aggregator.Config{Metadata: &aggregator.MetadataConfig{RequiredFields: []string{"ID", "Title"}}, ScrapersPriority: []string{"fixture"}}, nil, nil, nil)
 			repository := &queryWriteSpy{}
-			fs := afero.NewMemMapFs()
-			engine := New(registry, agg, nil, repository, nil, nil, nil, fs)
+			engine := New(registry, agg, nil, repository, nil, nil)
 
 			// Explicit selection bypasses cache reads but still resolves RawInput,
 			// queries the adapter, and runs the real aggregation/postprocess path.
@@ -116,9 +114,6 @@ func TestScrapeDefaultsAndAggregationValidationRemainQueryOnly(t *testing.T) {
 			require.NotNil(t, adapter.contexts[0], "nil public context must become a usable context")
 			require.NoError(t, adapter.contexts[0].Err())
 			require.Empty(t, repository.writes)
-			entries, readErr := afero.ReadDir(fs, ".")
-			require.NoError(t, readErr)
-			require.Empty(t, entries, "query must not generate poster or metadata files")
 		})
 	}
 }

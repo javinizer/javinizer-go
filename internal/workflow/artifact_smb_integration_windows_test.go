@@ -155,7 +155,7 @@ func smbRegressionFixtureFor(t *testing.T, unc, local, sourceKind string, move b
 	org := organizer.NewOrganizer(fsys, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: mode}, engine, nil)
 	nameCfg := nfo.NFONameConfig{FilenameTemplate: "movie.nfo"}
 	gen := nfo.NewGenerator(fsys, &nfo.Config{FilenameTemplate: nameCfg.FilenameTemplate, TemplateEngine: engine})
-	f.orch = newApplyOrchestrator(fsys, org, nil, gen, nil, ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
+	f.orch = newApplyOrchestrator(fsys, org, nil, gen, ApplyConfig{NFONameCfg: nameCfg}, engine, noOpRevertLog{}, nil, nil)
 	f.movie = models.Movie{ID: "ABC-123", ContentID: "synthetic-smb", Title: "Synthetic SMB regression", RenderGeneration: 1}
 	f.cmd = ApplyCmd{Match: models.FileMatchInfo{Path: f.source, Name: filepath.Base(f.source), Extension: ".mkv", MovieID: f.movie.ID}, DestPath: dest, Organize: OrganizeOptions{MoveFiles: move, LinkMode: link}, GenerateNFO: true, OperationMode: mode}
 	return f

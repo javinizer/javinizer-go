@@ -232,9 +232,7 @@ func effectiveScrapeScrapers(cmd *cobra.Command, prof *profile.Profile) []string
 }
 
 func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*config.Config, *profile.Profile, workflow.WorkflowInterface, func(), error) {
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && !cmd.Flags().Changed("config") && (configFile == "" || configFile == "configs/config.yaml") {
-		configFile = envConfig
-	}
+	configFile = commandutil.ResolveConfigFile(cmd, configFile)
 	profileKey, _ := cmd.Flags().GetString("profile")
 	applyFlags := func(cfg *config.Config) {
 		ApplyFlagOverrides(cmd, cfg)

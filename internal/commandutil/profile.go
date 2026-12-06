@@ -46,6 +46,37 @@ func OpenProfileDB(ctx context.Context, cfg *config.Config) (*database.DB, error
 	return db, nil
 }
 
+// OpenDB opens the configured database, runs startup migrations, and seeds
+// default word replacements and actress aliases.
+func OpenDB(ctx context.Context, cfg *config.Config) (*database.DB, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	db, err := OpenProfileDB(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	database.SeedDefaultWordReplacements(ctx, database.NewWordReplacementRepository(db))
+	database.SeedDefaultActressAliases(ctx, database.NewActressAliasRepository(db))
+	return db, nil
+}
+
+// OpenCLIDB loads configFile, applies environment overrides, and opens the
+// configured database without initializing scrapers.
+func OpenCLIDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
+	cfg, err := config.LoadOrCreate(configFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	config.ApplyEnvironmentOverrides(cfg)
+
+	db, err := OpenDB(ctx, cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to initialize dependencies: %w", err)
+	}
+	return cfg, db, nil
+}
+
 // LoadProfileFromRepo loads and decodes a profile by ID, slug, or name.
 func LoadProfileFromRepo(ctx context.Context, repo database.ProfileRepositoryInterface, key string) (*profile.Profile, error) {
 	if repo == nil {

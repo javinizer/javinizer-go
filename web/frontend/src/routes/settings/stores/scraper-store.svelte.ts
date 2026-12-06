@@ -1,8 +1,11 @@
 import * as m from '$lib/paraglide/messages';
+import { untrack } from 'svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
 import {
+	getProxyProfileNames as getProxyProfileNamesFromConfig,
+	getScraperConfigNames as getScraperConfigNamesFromConfig,
 	getScraperProxyMode as getScraperProxyModePure,
 	type ScraperProxyMode,
 } from '$lib/proxy/proxy-logic';
@@ -57,13 +60,25 @@ export interface ScraperStore {
 interface ScraperStoreDeps {
 	getConfig: () => Config | null;
 	setConfig: (config: Config | null) => void;
-	getProxyProfileNames: () => string[];
-	refreshLocalProxyProfileChoices: (scrapers: ScraperItem[]) => ScraperItem[];
+	getProxyConfig?: () => Config | null;
+	getConfigVersion?: () => number;
 	getProfileId?: () => string | undefined;
 }
 
 export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 	let scrapers = $state<ScraperItem[]>([]);
+
+	if (deps.getConfigVersion) {
+		const getConfigVersion = deps.getConfigVersion;
+		$effect(() => {
+			if (getConfigVersion() > 0) {
+				untrack(() => {
+					stripLegacyDownloadProxyFields();
+					void buildScraperList();
+				});
+			}
+		});
+	}
 
 	async function buildScraperList() {
 		const config = deps.getConfig();
@@ -124,7 +139,6 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 					options: scraperOptionsMap[name] || [],
 				};
 			});
-			scrapers = deps.refreshLocalProxyProfileChoices(scrapers);
 		} catch (e) {
 			toastStore.error(m.settings_scraper_fetch_failed());
 			const mergedOrder: string[] = [];
@@ -153,7 +167,6 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 				expanded: false,
 				options: [],
 			}));
-			scrapers = deps.refreshLocalProxyProfileChoices(scrapers);
 		}
 	}
 
@@ -172,19 +185,7 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 	}
 
 	function getScraperConfigNames(): string[] {
-		const config = deps.getConfig();
-		if (!config?.scrapers) return [];
-		return Object.keys(config.scrapers).filter(
-			(name: string) =>
-				![
-					'priority',
-					'proxy',
-					'user_agent',
-					'referer',
-					'timeout_seconds',
-					'request_timeout_seconds',
-				].includes(name),
-		);
+		return getScraperConfigNamesFromConfig(deps.getConfig());
 	}
 
 	function stripLegacyDownloadProxyFields(): void {
@@ -228,7 +229,8 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 				proxyCfg.enabled = true;
 				if (!(proxyCfg.profile ?? '').trim()) {
 					const defaultProfile = config.scrapers.proxy?.default_profile ?? '';
-					const firstProfile = deps.getProxyProfileNames()[0] ?? '';
+					const proxySource = deps.getProxyConfig ? deps.getProxyConfig() : config;
+					const firstProfile = getProxyProfileNamesFromConfig(proxySource)[0] ?? '';
 					proxyCfg.profile = defaultProfile || firstProfile;
 				}
 				break;

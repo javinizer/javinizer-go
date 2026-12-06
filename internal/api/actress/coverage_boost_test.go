@@ -82,23 +82,28 @@ func (r *failingActressRepo) Count(_ context.Context) (int64, error) {
 	return 0, nil
 }
 
-func (r *failingActressRepo) CountSearch(_ context.Context, _ string) (int64, error) {
-	if r.countSearchErr != nil {
-		return 0, r.countSearchErr
+func (r *failingActressRepo) CountCatalog(_ context.Context, q database.ActressCatalogQuery) (int64, error) {
+	if q.Query != "" {
+		if r.countSearchErr != nil {
+			return 0, r.countSearchErr
+		}
+		return 0, nil
+	}
+	if r.countErr != nil {
+		return 0, r.countErr
 	}
 	return 0, nil
 }
 
-func (r *failingActressRepo) ListSorted(_ context.Context, _, _ int, _, _ string) ([]models.Actress, error) {
+func (r *failingActressRepo) ListCatalog(_ context.Context, q database.ActressCatalogQuery) ([]models.Actress, error) {
+	if q.Query != "" {
+		if r.searchPagedSortedErr != nil {
+			return nil, r.searchPagedSortedErr
+		}
+		return nil, nil
+	}
 	if r.listSortedErr != nil {
 		return nil, r.listSortedErr
-	}
-	return nil, nil
-}
-
-func (r *failingActressRepo) SearchPagedSorted(_ context.Context, _ string, _, _ int, _, _ string) ([]models.Actress, error) {
-	if r.searchPagedSortedErr != nil {
-		return nil, r.searchPagedSortedErr
 	}
 	return nil, nil
 }

@@ -26,12 +26,6 @@ type JobStoreInterface interface {
 	// Returns a read-only BatchJobStatus and true if found, nil and false otherwise.
 	GetJob(id string) (*BatchJobStatus, bool)
 
-	// GetJobForEdit retrieves an EditableJob for movie editing operations.
-	// returns the narrow composite (15 methods) for movie_edit,
-	// exclude, and similar handlers. The compiler enforces that callers cannot
-	// access phase control or rescrape methods through this interface.
-	GetJobForEdit(id string) (EditableJob, bool)
-
 	// GetJobForControl retrieves a ControlledJob for phase execution operations.
 	// returns the narrow composite (15 methods) for rescrape,
 	// organize, scrape, cancel, and revert handlers.

@@ -59,11 +59,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case actressPreviewResultMsg, actressMergeResultMsg:
-		// Route async actress-merge results to the modal when it is open.
-		if m.actressMergeCtl.Showing() {
-			updated, cmd := m.actressMergeCtl.Update(msg)
+		if m.actressMerge.showing {
+			updated, cmd := m.actressMerge.Update(msg)
 			if am, ok := updated.(*actressMergeModal); ok {
-				m.actressMergeCtl.modal = *am
+				m.actressMerge = *am
 			}
 			return m, cmd
 		}
@@ -81,16 +80,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
-	// If actress merge modal is open, delegate to its controller
-	if m.actressMergeCtl.Showing() {
-		updated, cmd := m.actressMergeCtl.Update(msg)
+	if m.actressMerge.showing {
+		updated, cmd := m.actressMerge.Update(msg)
 		if am, ok := updated.(*actressMergeModal); ok {
-			m.actressMergeCtl.modal = *am
+			m.actressMerge = *am
 		}
 		return m, cmd
 	}
 
-	// If manual search modal is open, delegate to its Update method
 	if m.manualSearch.showing {
 		updated, cmd := m.manualSearch.Update(msg)
 		if ms, ok := updated.(*manualSearchModal); ok {
@@ -99,11 +96,10 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	// If folder picker is open, delegate to its controller
-	if m.folderPickCtl.Showing() {
-		updated, cmd := m.folderPickCtl.Update(msg)
+	if m.folderPicker.showing {
+		updated, cmd := m.folderPicker.Update(msg)
 		if fp, ok := updated.(*folderPickerModal); ok {
-			m.folderPickCtl.modal = *fp
+			m.folderPicker = *fp
 		}
 		return m, cmd
 	}
@@ -257,25 +253,22 @@ func (m *Model) handleManualSearchOpen() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleActressMergeOpen opens the actress merge modal.
 func (m *Model) handleActressMergeOpen() (tea.Model, tea.Cmd) {
-	m.actressMergeCtl.Open()
+	m.actressMerge.open()
 	return m, nil
 }
 
-// handleSourceFolderPicker opens the folder picker for the source directory.
 func (m *Model) handleSourceFolderPicker() (tea.Model, tea.Cmd) {
-	m.folderPickCtl.Open(m.browserState.sourcePath, "source")
+	m.folderPicker.open(m.browserState.sourcePath, "source")
 	return m, nil
 }
 
-// handleDestFolderPicker opens the folder picker for the output destination.
 func (m *Model) handleDestFolderPicker() (tea.Model, tea.Cmd) {
 	destPath := m.browserState.destPath
 	if destPath == "" {
 		destPath = m.browserState.sourcePath
 	}
-	m.folderPickCtl.Open(destPath, "dest")
+	m.folderPicker.open(destPath, "dest")
 	return m, nil
 }
 

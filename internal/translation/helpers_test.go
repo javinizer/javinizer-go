@@ -6,8 +6,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
+
+type fieldsConfig = config.TranslationFieldsConfig
+type openAIConfig = config.OpenAITranslationConfig
+type deepLConfig = config.DeepLTranslationConfig
+type googleConfig = config.GoogleTranslationConfig
+type openAICompatibleConfig = config.OpenAICompatibleTranslationConfig
+type anthropicConfig = config.AnthropicTranslationConfig
 
 // =============================================================================
 // normalizeProvider tests

@@ -19,7 +19,7 @@ type RuntimeState struct {
 	wsHubCancel    context.CancelFunc
 	wsHubShutdown  chan struct{}
 	wsUpgrader     websocket.Upgrader
-	ConfigUpdateMu sync.Mutex // serializes config updates (was package-level ConfigUpdateMutex)
+	configUpdateMu sync.Mutex
 
 	// posterManager is lazily initialized on first access and invalidated
 	// on config reload. Protected by mu.
@@ -204,6 +204,13 @@ func (r *RuntimeState) InvalidatePosterManager() {
 	r.mu.Lock()
 	r.posterManager = nil
 	r.mu.Unlock()
+}
+
+// WithConfigUpdateLock runs fn while holding the runtime's config-update lock.
+func (r *RuntimeState) WithConfigUpdateLock(fn func()) {
+	r.configUpdateMu.Lock()
+	defer r.configUpdateMu.Unlock()
+	fn()
 }
 
 // noopOriginCheck allows all origins, used by tests.

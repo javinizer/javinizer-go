@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
@@ -43,33 +42,6 @@ func buildRevertResponse(jobID string, jobStatus models.JobStatus, result *histo
 	}
 
 	return resp
-}
-
-// persistRevertedStatus makes the status transition resilient to concurrent
-// envelope commits advancing the row generation between the initial job load
-// and the revert completion.
-func persistRevertedStatus(ctx context.Context, repo database.JobRepositoryInterface, job *models.Job) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := repo.Update(ctx, job); err == nil {
-			return nil
-		} else if !errors.Is(err, database.ErrStaleEnvelopeGeneration) {
-			return err
-		}
-
-		latest, err := repo.FindByID(ctx, job.ID)
-		if err != nil {
-			return err
-		}
-		if latest == nil {
-			return database.ErrNotFound
-		}
-		latest.Status = job.Status
-		latest.RevertedAt = job.RevertedAt
-		*job = *latest
-	}
 }
 
 // syncLiveEnvelopeGeneration updates a concrete live JobStore when a
@@ -133,7 +105,7 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 		jobID := c.Param("id")
 
 		// Guard: revert must be explicitly enabled in config
-		if !deps.AllowRevert {
+		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
@@ -170,10 +142,7 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 
 		jobStatus := models.JobStatusOrganized
 		if result.Failed == 0 && result.Skipped == 0 {
-			now := time.Now()
-			job.Status = models.JobStatusReverted
-			job.RevertedAt = &now
-			if err := persistRevertedStatus(c.Request.Context(), deps.JobRepo, job); err != nil {
+			if err := history.MarkJobReverted(c.Request.Context(), deps.JobRepo, job); err != nil {
 				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to persist reverted status"})
 				return
 			}
@@ -212,7 +181,7 @@ func revertOperation(deps JobDeps) gin.HandlerFunc {
 		movieID := c.Param("movieId")
 
 		// Guard: revert must be explicitly enabled in config
-		if !deps.AllowRevert {
+		if !deps.allowRevert() {
 			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
 			return
 		}
@@ -244,25 +213,15 @@ func revertOperation(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		// After individual revert, check if ALL operations for the batch are now reverted
-		// Only update job status to "reverted" when ALL operations are done
-		pendingCount, err := deps.BatchFileOpRepo.CountByBatchJobIDAndRevertStatus(c.Request.Context(), jobID, models.RevertStatusApplied)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to verify revert completion"})
-			return
-		}
-		failedCount, err := deps.BatchFileOpRepo.CountByBatchJobIDAndRevertStatus(c.Request.Context(), jobID, models.RevertStatusFailed)
+		hasPending, err := history.HasPendingRevertOperations(c.Request.Context(), deps.BatchFileOpRepo, jobID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to verify revert completion"})
 			return
 		}
 
 		jobStatus := models.JobStatusOrganized
-		if pendingCount == 0 && failedCount == 0 {
-			now := time.Now()
-			job.Status = models.JobStatusReverted
-			job.RevertedAt = &now
-			if err := persistRevertedStatus(c.Request.Context(), deps.JobRepo, job); err != nil {
+		if !hasPending {
+			if err := history.MarkJobReverted(c.Request.Context(), deps.JobRepo, job); err != nil {
 				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to persist reverted status"})
 				return
 			}

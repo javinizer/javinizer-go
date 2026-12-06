@@ -142,10 +142,9 @@ func TestResolveOrganizeApplyConfig_WiresOnFileOrganizeStart(t *testing.T) {
 	// that drops the assignment would silently revert organize to non-verbose
 	// (only the aggregate "Organized N of M") with no other test failing.
 	rt := core.NewAPIRuntime(nil) // nil deps: in-place resolution never dereferences deps
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	applyOpts, err := resolveOrganizeApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), factory, job, contracts.OrganizeRequest{
+	applyOpts, err := resolveOrganizeApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), job, contracts.OrganizeRequest{
 		Destination:   "", // in-place needs no destination
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
@@ -162,14 +161,24 @@ func TestResolveOrganizeApplyConfig_WiresOnFileOrganizeStart(t *testing.T) {
 func TestResolveUpdateApplyConfig_WiresOnFileOrganizeStart(t *testing.T) {
 	// Part B wiring guard for the update branch.
 	rt := core.NewAPIRuntime(nil) // nil deps: update resolution never dereferences deps
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	applyOpts, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), factory, job, contracts.UpdateRequest{})
+	applyOpts, err := resolveUpdateApplyConfig(core.NewSnapshotForTesting(rt, core.APIConfig{}), job, contracts.UpdateRequest{})
 	require.NoError(t, err)
 	require.NotNil(t, applyOpts.OnFileOrganizeStart, "OnFileOrganizeStart must be wired on the update path too")
 
 	assert.NotPanics(t, func() {
 		applyOpts.OnFileOrganizeStart("/src/movie-2.mp4")
 	})
+}
+
+func TestStampJobCounts_UsesProgressCounterFastPath(t *testing.T) {
+	store := worker.NewJobStore(nil, nil, nil, "", nil, nil)
+	job := store.CreateJob([]string{"/a.mp4", "/b.mp4", "/c.mp4"})
+
+	msg := stampJobCounts(&websocket.ProgressMessage{JobID: job.GetID()}, job)
+	require.NotNil(t, msg)
+	assert.Equal(t, 3, msg.TotalFiles)
+	assert.Equal(t, 0, msg.Completed)
+	assert.Equal(t, 0, msg.Failed)
 }

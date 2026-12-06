@@ -30,7 +30,7 @@ func TestRevertCompletionWithoutDatabaseIDDoesNotAccessJournal(t *testing.T) {
 			fs := afero.NewMemMapFs()
 			const backup = "/synthetic/poster.backup"
 			require.NoError(t, afero.WriteFile(fs, backup, []byte("retained backup"), 0o600))
-			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "absence-job", fs, nil, nil, nil)
+			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "absence-job", fs, nil, nil)
 			require.NoError(t, log.Complete(t.Context(), id, &ApplyResult{PublicationFinalized: true}))
 			require.NoError(t, log.CompleteFailed(t.Context(), id, &ApplyResult{}))
 			require.Zero(t, repo.reads)

@@ -3,22 +3,18 @@ package profile
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/profile"
 )
 
@@ -119,14 +115,7 @@ func newImportCommand() *cobra.Command {
 }
 
 func resolveConfigPath(cmd *cobra.Command) string {
-	var configFile string
-	if cmd != nil {
-		configFile, _ = cmd.Flags().GetString("config")
-	}
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" && (cmd == nil || !cmd.Flags().Changed("config")) {
-		return envConfig
-	}
-	return configFile
+	return commandutil.ResolveConfigPath(cmd)
 }
 
 func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
@@ -142,50 +131,17 @@ func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config
 	return cfg, db, nil
 }
 
-func isUniqueConstraintErr(err error) bool {
-	if errors.Is(err, database.ErrDuplicateKey) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate")
-}
-
-func validateAndEncodeProfile(baseCfg *config.Config, p *profile.Profile) (*models.Profile, error) {
-	if err := profile.Validate(p); err != nil {
-		return nil, err
-	}
-	merged, err := profile.ApplyProfile(baseCfg, p)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := config.PrepareForPersistence(merged); err != nil {
-		return nil, fmt.Errorf("invalid merged config for profile %q: %w", p.Slug, err)
-	}
-	return profile.EncodeModel(p)
-}
-
 func persistNewProfile(ctx context.Context, baseCfg *config.Config, repo database.ProfileRepositoryInterface, p *profile.Profile) error {
-	model, err := validateAndEncodeProfile(baseCfg, p)
-	if err != nil {
-		return err
-	}
-	dup, dupErr := repo.FindBySlug(ctx, p.Slug)
-	if dupErr != nil && !database.IsNotFound(dupErr) {
-		return fmt.Errorf("failed to check existing profile slug: %w", dupErr)
-	}
-	if dup != nil {
-		return fmt.Errorf("profile slug %q already exists", p.Slug)
-	}
-	if err := repo.Create(ctx, model); err != nil {
-		if isUniqueConstraintErr(err) {
-			return fmt.Errorf("profile slug %q already exists", p.Slug)
+	return profile.Create(ctx, repo, p, func(p *profile.Profile) error {
+		merged, err := profile.ApplyProfile(baseCfg, p)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("failed to save profile: %w", err)
-	}
-	if decoded, decErr := profile.DecodeModel(model); decErr == nil {
-		*p = *decoded
-	}
-	return nil
+		if _, err := config.PrepareForPersistence(merged); err != nil {
+			return fmt.Errorf("invalid merged config for profile %q: %w", p.Slug, err)
+		}
+		return nil
+	})
 }
 
 func displayOrDash(v string) string {
@@ -323,10 +279,7 @@ func runCreate(cmd *cobra.Command, rawName, configFile string) error {
 	defer func() { _ = db.Close() }()
 
 	repo := database.NewProfileRepository(db)
-	p := &profile.Profile{
-		ID:      uuid.New().String(),
-		Version: 1,
-	}
+	p := &profile.Profile{}
 
 	cloneFrom, _ := cmd.Flags().GetString("clone-from")
 	if strings.TrimSpace(cloneFrom) != "" {
@@ -334,22 +287,12 @@ func runCreate(cmd *cobra.Command, rawName, configFile string) error {
 		if err != nil {
 			return fmt.Errorf("source profile lookup failed: %w", err)
 		}
-		p.Description = src.Description
-		p.SourceDir = src.SourceDir
-		p.DestinationDir = src.DestinationDir
-		p.DefaultApplyPlan = applyplan.Clone(src.DefaultApplyPlan)
-		if len(src.SelectedScrapers) > 0 {
-			p.SelectedScrapers = append([]string(nil), src.SelectedScrapers...)
-		}
-		p.Overrides = src.Overrides
+		p.CopyDefaultsFrom(src)
 	}
 
-	p.Name = strings.TrimSpace(rawName)
-	slugFlag, _ := cmd.Flags().GetString("slug")
-	p.Slug = strings.TrimSpace(slugFlag)
-	if p.Slug == "" && p.Name != "" {
-		p.Slug = profile.NormalizeSlug(p.Name)
-	}
+	p.Name = rawName
+	p.Slug, _ = cmd.Flags().GetString("slug")
+	profile.PrepareNew(p)
 	if cmd.Flags().Changed("description") {
 		p.Description, _ = cmd.Flags().GetString("description")
 	}
@@ -432,13 +375,7 @@ func runImport(cmd *cobra.Command, inputPath, configFile string) error {
 	if err != nil {
 		return err
 	}
-	p.Name = strings.TrimSpace(p.Name)
-	p.Slug = strings.TrimSpace(p.Slug)
-	if p.Slug == "" && p.Name != "" {
-		p.Slug = profile.NormalizeSlug(p.Name)
-	}
-	p.ID = uuid.New().String()
-	p.Version = 1
+	profile.PrepareNew(p)
 
 	ctx := cmd.Context()
 	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)

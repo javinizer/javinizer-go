@@ -1037,7 +1037,7 @@ func TestGetAvailableScrapers_OptionsValidation(t *testing.T) {
 
 	require.Len(t, response.Scrapers, 1)
 	scraper := response.Scrapers[0]
-	require.Len(t, scraper.Options, 9)
+	require.Len(t, scraper.Options, 10)
 
 	// Test scrape_actress option
 	var scrapeActressOpt *contracts.ScraperOption

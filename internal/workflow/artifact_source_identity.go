@@ -212,7 +212,7 @@ func (s *artifactStage) admittedSubtitleSources() []string {
 // PRRT_kwDORn9KaM6nnjvh); the continue below now serves only un-bound lanes
 // (staged-source plans enumerate staging-owned paths), which keep the existing
 // plan semantics.
-func (s *artifactStage) revalidateDirectSources(executor artifactPlanExecutor, plan *organizer.OrganizePlan) error {
+func (s *artifactStage) revalidateDirectSources(executor organizer.OrganizerInterface, plan *organizer.OrganizePlan) error {
 	if filepath.Clean(plan.SourcePath) == filepath.Clean(s.sourcePath) {
 		if err := s.revalidateAdmittedSource(s.sourcePath, s.sourceIdentity); err != nil {
 			return err

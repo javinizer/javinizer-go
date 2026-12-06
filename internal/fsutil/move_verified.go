@@ -309,31 +309,10 @@ func streamVerifiedSourceInstall(fs afero.Fs, srcFile afero.File, src, dst strin
 	return copyStreamNoReplaceInstallReproof(fs, srcFile, dst, reproofStreamedSource(srcFile, srcInfo, src, "verified copy", "source handle"))
 }
 
-// CopyFileNoReplaceVerifiedDigest is CopyFileNoReplaceVerified with the
-// published bytes' sha256 teed off the single verified stream (seal evidence
-// for the deferred publication's interim copy pin): the digest certifies the
-// EXACT admitted-object bytes that reached the destination — the proof is
-// re-run against the open handle before a byte flows, and the pinned object's
-// handle-derived identity is re-proven between the stream's completion and
-// the publish (a mid-stream in-place rewrite refuses: the staged copy is
-// discarded and no digest is attributed), and the tee
-// counts only what that handle yields, so neither a swap nor a rewrite can
-// make the returned digest describe bytes other than the published ones. A
-// nil proof degrades to the by-name CopyFileNoReplaceDigest, mirroring the
-// verified composite's nil contract.
-func CopyFileNoReplaceVerifiedDigest(fs afero.Fs, src, dst string, proof VerifiedSourceProof) (string, error) {
-	digest, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, src, dst, proof, stagingFileMode())
-	return digest, err
-}
-
-// CopyFileNoReplaceVerifiedDigestMode is CopyFileNoReplaceVerifiedDigest with an
-// explicit destination staging mode (codex P2, PRRT_kwDORn9KaM6pw_EY) — the
-// digest lane's twin of CopyFileNoReplaceVerifiedMode, same contract: the mode
-// is the ADMITTED source's bits applied verbatim, and a nil proof keeps the
-// by-name leg with the default staging mode.
+// CopyFileNoReplaceVerifiedDigestMode copies src to dst with no-replace verification, staging mode, and streamed SHA-256 digest.
 func CopyFileNoReplaceVerifiedDigestMode(fs afero.Fs, src, dst string, proof VerifiedSourceProof, mode os.FileMode) (string, *BoundInstallIdentity, error) {
 	if proof == nil {
-		digest, err := CopyFileNoReplaceDigest(fs, src, dst)
+		digest, err := copyFileNoReplaceDigest(fs, src, dst)
 		return digest, nil, err
 	}
 	done, err := classifyNoreplaceDestination(fs, src, dst)

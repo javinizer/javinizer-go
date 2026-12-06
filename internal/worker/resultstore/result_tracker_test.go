@@ -8,27 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newPopulatedTracker returns a concrete *ResultTracker (so tests can read
-// internal state fields) backed by the provided snapshot. This mirrors the
-// former worker-package newResultTrackerFromState helper.
-func newPopulatedTracker(s *resultTrackerState) *ResultTracker {
-	if s.Results == nil {
-		s.Results = make(map[string]*MovieResult)
+func newPopulatedTracker(rt *ResultTracker) *ResultTracker {
+	if rt.Results == nil {
+		rt.Results = make(map[string]*MovieResult)
 	}
-	if s.FileMatchInfo == nil {
-		s.FileMatchInfo = make(map[string]models.FileMatchInfo)
+	if rt.FileMatchInfo == nil {
+		rt.FileMatchInfo = make(map[string]models.FileMatchInfo)
 	}
-	if s.Excluded == nil {
-		s.Excluded = make(map[string]bool)
+	if rt.Excluded == nil {
+		rt.Excluded = make(map[string]bool)
 	}
-	if s.movieIDIndex == nil {
-		s.movieIDIndex = make(map[string][]string)
+	if rt.movieIDIndex == nil {
+		rt.movieIDIndex = make(map[string][]string)
 	}
-	return newResultTrackerFromState(s)
+	return rt
 }
 
 func TestResultTracker_GetResults_SkipsNil(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		Results: map[string]*MovieResult{
 			"file1.mp4": {Status: models.JobStatusCompleted},
 			"file2.mp4": nil,
@@ -39,7 +36,7 @@ func TestResultTracker_GetResults_SkipsNil(t *testing.T) {
 }
 
 func TestResultTracker_SetFileMatchInfoMap(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		FileMatchInfo: map[string]models.FileMatchInfo{
 			"file1.mp4": {MovieID: "OLD-001"},
 		},
@@ -56,7 +53,7 @@ func TestResultTracker_SetFileMatchInfoMap(t *testing.T) {
 
 func TestResultTracker_RecalculateProgress(t *testing.T) {
 	t.Run("counts completed and failed from results", func(t *testing.T) {
-		rt := newPopulatedTracker(&resultTrackerState{
+		rt := newPopulatedTracker(&ResultTracker{
 			TotalFiles: 3,
 			Results: map[string]*MovieResult{
 				"f1": {Status: models.JobStatusCompleted},
@@ -71,14 +68,14 @@ func TestResultTracker_RecalculateProgress(t *testing.T) {
 	})
 
 	t.Run("sets 100% when TotalFiles is 0", func(t *testing.T) {
-		rt := newPopulatedTracker(&resultTrackerState{TotalFiles: 0})
+		rt := newPopulatedTracker(&ResultTracker{TotalFiles: 0})
 		rt.RecalculateProgress()
 		assert.Equal(t, 100.0, rt.Progress)
 	})
 }
 
 func TestResultTracker_RecalculateProgress_SkipsExcluded(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		TotalFiles: 5,
 		Excluded:   map[string]bool{"f2": true, "f5": true},
 		Results: map[string]*MovieResult{
@@ -96,7 +93,7 @@ func TestResultTracker_RecalculateProgress_SkipsExcluded(t *testing.T) {
 }
 
 func TestResultTracker_CloneResults(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		Results: map[string]*MovieResult{
 			"f1": {Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{MovieID: "ABC-001"}},
 		},
@@ -123,7 +120,7 @@ func TestResultReadStore_CloneResults(t *testing.T) {
 }
 
 func TestResultReadStore_CloneResults_NilEntries(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		Results: map[string]*MovieResult{
 			"f1": {Status: models.JobStatusCompleted},
 			"f2": nil,
@@ -163,29 +160,29 @@ func TestResultUpdater_SetFileMatchInfo(t *testing.T) {
 }
 
 func TestStateUpdateProgressFromCounters_ZeroTotal(t *testing.T) {
-	s := &resultTrackerState{TotalFiles: 0, Completed: 0, Failed: 0}
-	stateUpdateProgressFromCounters(s)
-	assert.Equal(t, 100.0, s.Progress)
+	rt := &ResultTracker{TotalFiles: 0, Completed: 0, Failed: 0}
+	rt.updateProgressFromCountersLocked()
+	assert.Equal(t, 100.0, rt.Progress)
 }
 
 func TestStateUpdateProgressFromCounters_NonZeroTotal(t *testing.T) {
-	s := &resultTrackerState{TotalFiles: 10, Completed: 3, Failed: 2}
-	stateUpdateProgressFromCounters(s)
-	assert.InDelta(t, 50.0, s.Progress, 0.1)
+	rt := &ResultTracker{TotalFiles: 10, Completed: 3, Failed: 2}
+	rt.updateProgressFromCountersLocked()
+	assert.InDelta(t, 50.0, rt.Progress, 0.1)
 }
 
 func TestStateLookupFilePathForResultIDLocked_NilIndex(t *testing.T) {
-	s := &resultTrackerState{resultIDIndex: nil}
-	fp, ok := stateLookupFilePathForResultIDLocked(s, "some-id")
+	rt := &ResultTracker{resultIDIndex: nil}
+	fp, ok := rt.lookupFilePathForResultIDLocked("some-id")
 	assert.False(t, ok)
 	assert.Empty(t, fp)
 }
 
 func TestStateLookupFilePathForResultIDLocked_Found(t *testing.T) {
-	s := &resultTrackerState{
+	rt := &ResultTracker{
 		resultIDIndex: map[string]string{"result-1": "file1.mp4"},
 	}
-	fp, ok := stateLookupFilePathForResultIDLocked(s, "result-1")
+	fp, ok := rt.lookupFilePathForResultIDLocked("result-1")
 	assert.True(t, ok)
 	assert.Equal(t, "file1.mp4", fp)
 }
@@ -233,7 +230,7 @@ func TestResultReadStore_GetFileResultByResultID_NotFound(t *testing.T) {
 }
 
 func TestResultTracker_CloneProvenance(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		Provenance: map[string]*ProvenanceData{
 			"f1": {FieldSources: map[string]string{"title": "src1"}},
 		},
@@ -245,7 +242,7 @@ func TestResultTracker_CloneProvenance(t *testing.T) {
 }
 
 func TestResultTracker_CloneFileMatchInfo(t *testing.T) {
-	rt := newPopulatedTracker(&resultTrackerState{
+	rt := newPopulatedTracker(&ResultTracker{
 		FileMatchInfo: map[string]models.FileMatchInfo{
 			"f1": {MovieID: "ABC-001"},
 		},
@@ -293,4 +290,15 @@ func TestMovieIDsForResult_CaseInsensitiveDedup(t *testing.T) {
 		ids := movieIDsForResult(nil)
 		assert.Nil(t, ids)
 	})
+}
+
+func TestResultTracker_ProgressSnapshot(t *testing.T) {
+	rt := New(2, []string{"/a.mp4", "/b.mp4"})
+	rt.UpdateFileResult("/a.mp4", &MovieResult{Status: models.JobStatusCompleted})
+	rt.UpdateFileResult("/b.mp4", &MovieResult{Status: models.JobStatusFailed})
+
+	snap := rt.ProgressSnapshot()
+	assert.Equal(t, 2, snap.TotalFiles)
+	assert.Equal(t, 1, snap.Completed)
+	assert.Equal(t, 1, snap.Failed)
 }

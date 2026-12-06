@@ -14,6 +14,7 @@ import (
 )
 
 type castGateOrganizer struct {
+	noopPlanOrganizer
 	calls int
 	fs    afero.Fs
 }
@@ -44,8 +45,8 @@ func TestNFOCastAmbiguityStopsApplyBeforePublicationOrUnfencedMove(t *testing.T)
 			cfg := &nfo.Config{FilenameTemplate: "<ID>.nfo", FirstNameOrder: true}
 			engine := template.NewEngine()
 			org := &castGateOrganizer{fs: fs}
-			log := NewDBRevertLog(database.NewBatchFileOperationRepository(db), NewRevertLogConfig(true, nil), "ambiguity", fs, engine, nil, nil)
-			orch := newApplyOrchestrator(fs, org, nil, nfo.NewGenerator(fs, cfg), nfo.NewNFOImplementor(fs, cfg, engine), ApplyConfig{}, engine, log, nil, nil)
+			log := NewDBRevertLog(database.NewBatchFileOperationRepository(db), NewRevertLogConfig(true, nil), "ambiguity", fs, engine, nil)
+			orch := newApplyOrchestrator(fs, org, nil, nfo.NewGenerator(fs, cfg), ApplyConfig{}, engine, log, nil, nil)
 			cmd := ApplyCmd{Movie: snapshot, PersistedMovie: true, Match: models.FileMatchInfo{Path: "/incoming/CAST-001.mp4", Name: "CAST-001.mp4", MovieID: movie.ID}, DestPath: "/incoming", Organize: OrganizeOptions{Skip: fenced, MoveFiles: true}, Merge: MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: true}, GenerateNFO: true, OperationMode: operationmode.OperationModeInPlace}
 			if fenced {
 				cmd.PublicationFence = db.Repositories().MovieRepo.(database.ApplyPublicationFencer)
@@ -89,7 +90,7 @@ func TestUnfencedStaleLinkWithoutSourceCreditsCannotMoveFirst(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/incoming/CAST-001.nfo", original, 0644))
 	cfg := &nfo.Config{FilenameTemplate: "<ID>.nfo"}
 	org := &castGateOrganizer{fs: fs}
-	orch := newApplyOrchestrator(fs, org, nil, nil, nfo.NewNFOImplementor(fs, cfg, nil), ApplyConfig{}, nil, nil, nil, nil)
+	orch := newApplyOrchestrator(fs, org, nil, nfo.NewGenerator(fs, cfg), ApplyConfig{}, nil, nil, nil, nil)
 	result, err := orch.Execute(t.Context(), ApplyCmd{Movie: &models.Movie{ID: "CAST-001", ContentID: "cast001", Title: "Title"}, Match: models.FileMatchInfo{Path: "/incoming/CAST-001.mp4", Name: "CAST-001.mp4"}, DestPath: "/output", Organize: OrganizeOptions{MoveFiles: true}, Merge: MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: true}})
 	var blocked *nfo.CastAmbiguityError
 	require.ErrorAs(t, err, &blocked)
@@ -107,10 +108,10 @@ func TestDuplicatePreflightBlocksOnlyAmbiguousFileAndKeepsNoopControl(t *testing
 	require.NoError(t, afero.WriteFile(fs, "/in/CAST-001.nfo", nfoBody, 0644))
 	require.NoError(t, afero.WriteFile(fs, "/in/CAST-001.mp4", []byte("video"), 0644))
 	cfg := &nfo.Config{FilenameTemplate: "<ID>.nfo"}
-	gen := &dupGateCountingNFOGen{}
+	gen := &dupGateCountingNFOGen{stubNFOGen: stubNFOGen{merger: nfo.NewGenerator(fs, cfg)}}
 	dl := &dupGateCountingDownloader{}
 	ledger := &dupGateCapturingRevertLog{}
-	orch := newApplyOrchestrator(fs, &stubOrganizer{result: dupGateSkippedResult()}, dl, gen, nfo.NewNFOImplementor(fs, cfg, nil), ApplyConfig{}, nil, ledger, nil, nil)
+	orch := newApplyOrchestrator(fs, &stubOrganizer{result: dupGateSkippedResult()}, dl, gen, ApplyConfig{}, nil, ledger, nil, nil)
 	movie := &models.Movie{ID: "CAST-001", ContentID: "cast001", Title: "Title", Credits: []models.MovieCredit{{Origin: "user", CreditedName: "Current"}}}
 	cmd := ApplyCmd{Movie: movie, Match: models.FileMatchInfo{Path: "/in/CAST-001.mp4", Name: "CAST-001.mp4"}, DestPath: "/dest", Organize: OrganizeOptions{ForceUpdate: true}, Merge: MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: true}, GenerateNFO: true, Download: true}
 	blocked, err := orch.Execute(t.Context(), cmd)

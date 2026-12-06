@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -163,19 +165,27 @@ func TestNormalizeActressThumbURL_LeadingWhitespace(t *testing.T) {
 // --- tryActressThumbURLs: httptest server-based test ---
 
 func TestTryActressThumbURLs_FoundViaHTTP(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
+	bothIn := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		if calls.Add(1) == 2 {
+			close(bothIn)
+		}
+		select {
+		case <-bothIn:
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
 		assert.Equal(t, http.MethodHead, r.Method)
-		assert.Equal(t, "/mono/actjpgs/hatano_yui.jpg", r.URL.Path)
+		assert.Contains(t, []string{"/mono/actjpgs/hatano_yui.jpg", "/mono/actjpgs/yui_hatano.jpg"}, r.URL.Path)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 	s := newTestDMMScraper(t)
 	s.thumbnailClient.SetTransport(&dmmTestTransport{server: server})
 	result := s.tryActressThumbURLs(context.Background(), "Yui", "Hatano", 0)
-	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/hatano_yui.jpg", result)
-	assert.Equal(t, 1, calls)
+	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/hatano_yui.jpg", result, "the first candidate in guess order wins")
+	assert.EqualValues(t, 2, calls.Load(), "candidates are probed concurrently")
 }
 
 func TestTryActressThumbURLs_NoCandidatesWhenNoNames(t *testing.T) {
@@ -209,7 +219,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_Success(t *testing.T) {
 	// Override the URL construction by setting up the test server to handle the request
 	// Note: the function constructs its own URL, so the test server won't be hit directly
 	// unless we use a transport redirect. This tests the code path logic.
-	variants := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
 	// The function will try to hit dmm.co.jp which our test server intercepts
 	// It may return variants if the page contains hiragana
 	// The key is testing that the function runs without panicking
@@ -221,7 +231,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_HTTPErrors(t *testing.T) {
 	// With a cancelled context, the function should return nil
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	variants := s.extractRomajiVariantsFromActressPageCtx(ctx, 12345)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(ctx, 12345)
 	assert.Nil(t, variants)
 }
 
@@ -241,7 +251,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_Non200Response(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	variants := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
 	assert.Nil(t, variants)
 }
 
@@ -262,7 +272,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_NoHiraganaInTitle(t *testing.T)
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	variants := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
 	assert.Nil(t, variants)
 }
 
@@ -287,7 +297,7 @@ func TestExtractRomajiVariantsFromActressPageCtx_WithHiragana(t *testing.T) {
 	// The function constructs its own URL to dmm.co.jp, so the test server
 	// receives the request via the transport redirect. The result depends on
 	// whether the page is successfully parsed.
-	variants := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
+	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 12345)
 	// If the test server responded with the hiragana title, we should get variants.
 	// The key test is that it doesn't panic.
 	_ = variants

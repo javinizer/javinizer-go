@@ -20,31 +20,23 @@ import (
 
 const defaultNFOFileName = "metadata"
 
-// Generator creates NFO files from movie metadata
+// Generator creates and merges NFO files for movie metadata.
 type Generator struct {
 	fs               afero.Fs
 	templateEngine   template.EngineInterface
 	config           *Config
-	mediaAnalyzer    mediaAnalyzer
 	encodeFunc       func(io.Writer, *Movie) error
 	mediaInfoAnalyze func(ctx context.Context, path string) (*mediainfo.VideoInfo, error)
 }
 
 // NewGenerator returns an NFO generator that writes to fs using the given config.
 func NewGenerator(fs afero.Fs, cfg *Config) *Generator {
-	return newGeneratorWithAnalyzer(fs, cfg, nil)
-}
-
-// newGeneratorWithAnalyzer creates a new NFO generator with an optional media analyzer override.
-func newGeneratorWithAnalyzer(fs afero.Fs, cfg *Config, ma mediaAnalyzer) *Generator {
 	if cfg == nil {
 		cfg = defaultConfig()
 	}
 
-	// Copy config to prevent caller mutation
 	cfgCopy := *cfg
 
-	// Ensure defaults
 	if cfgCopy.UnknownActressText == "" {
 		cfgCopy.UnknownActressText = "Unknown"
 	}
@@ -55,27 +47,20 @@ func newGeneratorWithAnalyzer(fs afero.Fs, cfg *Config, ma mediaAnalyzer) *Gener
 		cfgCopy.FilenameTemplate = "<ID>.nfo"
 	}
 
-	// Use injected template engine with nil-guard fallback
 	engine := cfgCopy.TemplateEngine
 	if engine == nil {
 		engine = template.NewEngine()
-	}
-
-	if ma == nil {
-		ma = defaultMediaAnalyzer{}
 	}
 
 	return &Generator{
 		fs:               fs,
 		templateEngine:   engine,
 		config:           &cfgCopy,
-		mediaAnalyzer:    ma,
 		encodeFunc:       writeNFOXML,
 		mediaInfoAnalyze: mediainfo.Analyze,
 	}
 }
 
-// defaultConfig returns default NFO generation settings
 func defaultConfig() *Config {
 	return &Config{
 		FirstNameOrder:       true,
@@ -89,143 +74,26 @@ func defaultConfig() *Config {
 	}
 }
 
-// NFOFieldMerger is the focused interface for NFO filename and path resolution.
-// Compare orchestrator and revert log use this to resolve NFO paths through
-// the seam instead of reaching into the nfo package directly.
-// Per the nfoImplementor refactoring: ParseNFO and MergeMovieMetadataWithOptions
-// are now package-level pure functions — no longer on any interface.
-type NFOFieldMerger interface {
-	ResolveNFOFilename(movie *models.Movie, cfg NFONameConfig) string
-
-	// ResolveNFOPath builds the expected NFO file path and a list of legacy
-	// paths to check for backward compatibility. this method
-	// exists on NFOFieldMerger so that revert callers resolve NFO paths
-	// through the seam instead of reaching into the nfo package directly.
-	ResolveNFOPath(baseDir string, movie *models.Movie, cfg NFONameConfig, videoFilePath string) (nfoPath string, legacyPaths []string)
-}
-
-// NFOFileMerger is the focused interface for filesystem-aware NFO merge.
-// Apply orchestrator uses this to merge with an existing NFO file on disk.
-type NFOFileMerger interface {
-	MergeWithExistingNFO(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult
-}
-
-// NFOInterface combines NFO filename/path resolution and filesystem-aware
-// merge into a single seam. Per the nfoImplementor refactoring: ParseNFO and
-// MergeMovieMetadataWithOptions are now package-level pure functions — callers
-// invoke them directly instead of through an interface.
-// New callers should depend on the narrowest sub-interface they need
-// (NFOFieldMerger or NFOFileMerger).
-type NFOInterface interface {
-	NFOFieldMerger
-	NFOFileMerger
-}
-
-// nfoImplementor is an unexported struct that satisfies NFOInterface.
-// Per the nfoImplementor refactoring: ParseNFO and MergeMovieMetadataWithOptions
-// are now package-level pure functions — callers invoke them directly.
-// nfoImplementor carries infrastructure dependencies (fs, nfoConfig,
-// templateEngine) so MergeWithExistingNFO callers pass domain data only.
-type nfoImplementor struct {
-	fs             afero.Fs
-	nfoConfig      *Config
-	templateEngine template.EngineInterface
-}
-
-var _ NFOInterface = (*nfoImplementor)(nil)
-
-// ResolveNFOFilename resolves the NFO filename for a movie using the implementor's
-// template engine. this method exists on NFOFieldMerger so that
-// preview and revert callers resolve NFO paths through the seam instead of
-// reaching into the nfo package directly.
-func (n nfoImplementor) ResolveNFOFilename(movie *models.Movie, cfg NFONameConfig) string {
-	return ResolveNFOFilename(n.templateEngine, movie, cfg)
-}
-
-// ResolveNFOPath builds the expected NFO file path and legacy paths using the
-// implementor's template engine. this method exists on
-// NFOFieldMerger so that revert callers resolve NFO paths through the seam
-// instead of reaching into the nfo package directly.
-func (n nfoImplementor) ResolveNFOPath(baseDir string, movie *models.Movie, cfg NFONameConfig, videoFilePath string) (string, []string) {
-	return resolveNFOPath(baseDir, movie, cfg, videoFilePath, n.templateEngine)
-}
-
-// NewNFOImplementor creates the canonical NFOInterface implementation with
-// infrastructure dependencies. fs, nfoConfig, and templateEngine
-// are owned by the implementor, not threaded through per-call.
-func NewNFOImplementor(fs afero.Fs, nfoConfig *Config, templateEngine template.EngineInterface) NFOInterface {
-	return nfoImplementor{fs: fs, nfoConfig: nfoConfig, templateEngine: templateEngine}
-}
-
-// GeneratorInterface describes the operations for generating NFO files from movie metadata.
+// GeneratorInterface describes NFO generation and existing-NFO merge operations.
 type GeneratorInterface interface {
 	Generate(ctx context.Context, movie *models.Movie, outputPath string, partSuffix string, videoFilePath string, tags []string) error
 	GenerateAtPath(ctx context.Context, movie *models.Movie, nfoPath string, videoFilePath string, tags []string) error
-
-	// ResolveAndGenerate resolves the NFO filename from the template, validates the
-	// template, builds the full path, and generates the NFO file in the destination
-	// directory. Returns the NFO path on success, or ("", nil) if NFO generation was
-	// skipped (e.g. broken template). Returns ("", error) on generation failure.
-	// Per architecture deepening: this encapsulates the full NFO write path so that
-	// callers (the apply orchestrator) don't need to reach into NFO internals for
-	// template validation, filename resolution, and path construction.
 	ResolveAndGenerate(ctx context.Context, movie *models.Movie, destDir string, nameCfg NFONameConfig, videoFilePath string, tags []string) (nfoPath string, err error)
+	MergeWithExistingNFO(movie *models.Movie, opts MergeWithExistingOptions) MergeWithExistingResult
 }
 
 var _ GeneratorInterface = (*Generator)(nil)
 
-// Generate creates an NFO file from a Movie model
-// partSuffix: optional suffix for multi-part files (e.g., "-pt1", "-A")
-// videoFilePath: optional path to video file for extracting stream details (empty string to skip)
-// tags: pre-resolved tags from caller (e.g., tag database) — replaces internal DB call
+// Generate creates an NFO file from a Movie model.
 func (g *Generator) Generate(ctx context.Context, movie *models.Movie, outputPath string, partSuffix string, videoFilePath string, tags []string) error {
-	// Compute the NFO filename using the same logic as ResolveNFOFilename,
-	// but fail on template errors (Generate is the write path — broken templates
-	// should be reported, not silently fallen back).
+	nameCfg := g.config.ToNFONameConfig(false, partSuffix, 0)
 	tmplCtx := newNFOFilenameContext(movie, g.config.ToNFONameConfig(false, "", 0))
 	filename, err := g.templateEngine.Execute(g.config.FilenameTemplate, tmplCtx)
 	if err != nil {
 		return fmt.Errorf("failed to generate NFO filename: %w", err)
 	}
 
-	// Sanitize filename
-	filename = template.SanitizeFilename(filename)
-	if filename == "" {
-		filename = template.SanitizeFilename(movie.ID)
-		if filename == "" {
-			filename = defaultNFOFileName
-		}
-	}
-
-	// Remove .nfo extension if present (we'll add it back at the end)
-	if strings.HasSuffix(strings.ToLower(filename), ".nfo") {
-		filename = filename[:len(filename)-4]
-	} else if strings.EqualFold(filename, "nfo") {
-		filename = ""
-	}
-
-	// After stripping .nfo, filename may be empty (e.g., template produced only ".nfo")
-	if filename == "" {
-		filename = template.SanitizeFilename(movie.ID)
-		if filename == "" {
-			filename = defaultNFOFileName
-		}
-	}
-
-	// Append part suffix before extension (if provided and per_file is enabled)
-	if partSuffix != "" && g.config.PerFile {
-		filename = filename + partSuffix
-	}
-
-	// Ensure .nfo extension
-	filename += ".nfo"
-
-	fullPath := filepath.Join(outputPath, filename)
-	// Generate is the legacy write path and does not thread multipart metadata
-	// into the NFO content context (partSuffix is applied to the filename above).
-	// Use ResolveAndGenerate for multipart-aware taglines/tags (<PARTSUFFIX>,
-	// <PART>, <IF:MULTIPART>); Generate's content path mirrors pre-multipart
-	// behavior to avoid half-populated multipart state.
+	fullPath := filepath.Join(outputPath, finalizeNFOFilename(filename, movie.ID, nameCfg))
 	nfo, err := g.movieToNFO(ctx, movie, videoFilePath, "", 0, false, tags)
 	if err != nil {
 		return err
@@ -233,17 +101,11 @@ func (g *Generator) Generate(ctx context.Context, movie *models.Movie, outputPat
 	return g.WriteNFO(nfo, fullPath)
 }
 
-// GenerateAtPath creates an NFO file at the specified path without computing
-// the filename. Callers that have already resolved the NFO path (e.g., via
-// ResolveNFOFilename) should use this method to avoid dual path computation
-// and ensure the revert log and generator agree on the target path.
+// GenerateAtPath creates an NFO file at the specified path without computing the filename.
 func (g *Generator) GenerateAtPath(ctx context.Context, movie *models.Movie, nfoPath string, videoFilePath string, tags []string) error {
 	return g.generateAtPath(ctx, movie, nfoPath, videoFilePath, "", 0, false, tags)
 }
 
-// generateAtPath is the shared write path that threads multipart metadata into
-// the NFO content template context so configured taglines/tags using <PARTSUFFIX>
-// or <IF:MULTIPART> resolve correctly in per-file mode.
 func (g *Generator) generateAtPath(ctx context.Context, movie *models.Movie, nfoPath string, videoFilePath, partSuffix string, partNumber int, isMultiPart bool, tags []string) error {
 	nfo, err := g.movieToNFO(ctx, movie, videoFilePath, partSuffix, partNumber, isMultiPart, tags)
 	if err != nil {
@@ -252,14 +114,8 @@ func (g *Generator) generateAtPath(ctx context.Context, movie *models.Movie, nfo
 	return g.WriteNFO(nfo, nfoPath)
 }
 
-// ResolveAndGenerate encapsulates the full NFO write path: template validation,
-// filename resolution, path construction, and generation. Per architecture deepening:
-// callers don't need to reach into NFO internals for template validation, filename
-// resolution, or path construction. Returns the NFO path on success, or ("", nil)
-// if NFO generation was skipped (e.g. broken template).
+// ResolveAndGenerate validates the template, resolves the NFO path, and writes the NFO file.
 func (g *Generator) ResolveAndGenerate(ctx context.Context, movie *models.Movie, destDir string, nameCfg NFONameConfig, videoFilePath string, tags []string) (string, error) {
-	// Validate the template before resolving the filename — broken templates
-	// must skip NFO generation rather than silently falling back to movie.ID.nfo.
 	tmplCtx := newNFOFilenameContext(movie, nameCfg)
 	if _, tmplErr := g.templateEngine.Execute(nameCfg.FilenameTemplate, tmplCtx); tmplErr != nil {
 		return "", nil //nolint:nilerr // intentional: broken templates skip NFO generation, not an error
@@ -280,9 +136,6 @@ func (g *Generator) ResolveAndGenerate(ctx context.Context, movie *models.Movie,
 	return nfoPath, nil
 }
 
-// movieToNFO converts a Movie model to NFO format.
-// videoFilePath: optional path to video file for extracting stream details (empty string to skip)
-// tags: pre-resolved tags from caller (e.g., tag database) — replaces internal DB call
 func (g *Generator) movieToNFO(ctx context.Context, movie *models.Movie, videoFilePath, partSuffix string, partNumber int, isMultiPart bool, tags []string) (*Movie, error) {
 	input, err := g.transformMovieForNFO(ctx, movie, videoFilePath, partSuffix, partNumber, isMultiPart, tags)
 	if err != nil {
@@ -293,25 +146,11 @@ func (g *Generator) movieToNFO(ctx context.Context, movie *models.Movie, videoFi
 
 // WriteNFO encodes the NFO struct to the given path, creating parent directories as needed.
 func (g *Generator) WriteNFO(nfo *Movie, path string) error {
-	// Ensure output directory exists
 	dir := filepath.Dir(path)
 	if err := g.fs.MkdirAll(dir, config.DirPerm); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// Encode to an in-memory buffer first so we can post-process the XML.
-	// Go's encoding/xml escapes " and ' to numeric character references
-	// (&#34; and &#39;) in both element text and attribute values. This is
-	// valid XML, but NFO consumers like Jellyfin/Emby display them literally
-	// in element text instead of decoding them.
-	//
-	// Only <, >, and & need escaping in XML element text — " and ' are valid
-	// unescaped there (they're only required inside attribute values). We
-	// therefore reverse the " / ' escaping, but ONLY in element text content.
-	// Unescaping inside tags would corrupt attribute values (e.g.
-	// name="Bob&#34;s" would become name="Bob"s" — broken XML). The
-	// unescapeQuotesInText helper walks the buffer with a tag-aware state
-	// machine so attribute values are left untouched.
 	var buf bytes.Buffer
 	if err := g.encodeFunc(&buf, nfo); err != nil {
 		return err
@@ -331,10 +170,6 @@ func (g *Generator) WriteNFO(nfo *Movie, path string) error {
 	return nil
 }
 
-// writeNFOXML encodes an NFO Movie to the given writer as indented XML with a
-// leading header and trailing newline. It is separated from WriteNFO so the
-// encoding error paths can be exercised directly in tests with a failing
-// writer.
 func writeNFOXML(w io.Writer, nfo *Movie) error {
 	if _, err := w.Write([]byte(xml.Header)); err != nil {
 		return fmt.Errorf("failed to write XML header: %w", err)
@@ -350,14 +185,6 @@ func writeNFOXML(w io.Writer, nfo *Movie) error {
 	return nil
 }
 
-// unescapeQuotesInText reverses Go's encoding/xml escaping of " and ' to
-// numeric character references (&#34; and &#39;) but ONLY in element text
-// content — never inside tags or attribute values, where those characters
-// must remain escaped to keep the XML well-formed. It walks the buffer with a
-// tag-aware state machine: text between '>' and '<' is unescaped, while
-// everything inside '<...>' (including attribute values) is left untouched.
-// Quote tracking inside tags ensures a '>' appearing within a quoted
-// attribute value does not prematurely end the tag.
 func unescapeQuotesInText(s string) string {
 	const (
 		stText = iota
@@ -414,22 +241,57 @@ func unescapeQuotesInText(s string) string {
 	return b.String()
 }
 
-// extractStreamDetails extracts video/audio stream information from a video file
-func (g *Generator) extractStreamDetails(ctx context.Context, videoFilePath string) *streamDetails {
+func (g *Generator) analyzeVideo(ctx context.Context, videoFilePath string) (*mediainfo.VideoInfo, *fileInfo) {
+	if !g.config.IncludeStreamDetails || videoFilePath == "" {
+		return nil, nil
+	}
 	select {
 	case <-ctx.Done():
-		return nil
+		return nil, nil
 	default:
 	}
 
-	details, err := g.mediaAnalyzer.Analyze(ctx, videoFilePath)
+	info, err := g.mediaInfoAnalyze(ctx, videoFilePath)
 	if err != nil {
-		// Surface extraction failures so they are distinguishable from "no stream
-		// details configured". Skip logging for context cancellation, which is
-		// expected during shutdown.
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logging.Warnf("failed to extract stream details for %q: %v", filepath.Base(videoFilePath), err)
 		}
+		return nil, nil
+	}
+	details := videoInfoToStreamDetails(info)
+	if details == nil {
+		return info, nil
+	}
+	return info, &fileInfo{StreamDetails: details}
+}
+
+func videoInfoToStreamDetails(info *mediainfo.VideoInfo) *streamDetails {
+	if info == nil {
+		return nil
+	}
+	details := &streamDetails{}
+
+	if info.Width > 0 && info.Height > 0 {
+		vs := videoStream{
+			Codec:  info.VideoCodec,
+			Aspect: info.AspectRatio,
+			Width:  info.Width,
+			Height: info.Height,
+		}
+		if info.Duration > 0 {
+			vs.DurationInSeconds = int(info.Duration)
+		}
+		details.Video = []videoStream{vs}
+	}
+
+	if info.AudioCodec != "" {
+		details.Audio = []audioStream{{
+			Codec:    info.AudioCodec,
+			Channels: info.AudioChannels,
+		}}
+	}
+
+	if len(details.Video) == 0 && len(details.Audio) == 0 {
 		return nil
 	}
 	return details
@@ -439,12 +301,37 @@ func newNFOFilenameContext(movie *models.Movie, cfg NFONameConfig) *template.Con
 	return cfg.TemplateRenderOptions().NewContext(movie)
 }
 
-// ResolveNFOFilename computes the NFO filename for a movie using the same logic
-// as Generate, without writing the file. On template execution error, falls back
-// to movie.ID.nfo (unlike Generate, which returns the error). This ensures that
-// history/revert code always gets a usable path even if the template is broken.
-// The engine parameter allows injection of a shared template engine with language
-// config; if nil, a default engine is created.
+func fallbackNFOStem(movieID string) string {
+	sanitized := template.SanitizeFilename(movieID)
+	if sanitized == "" {
+		return defaultNFOFileName
+	}
+	return sanitized
+}
+
+func finalizeNFOFilename(raw string, movieID string, cfg NFONameConfig) string {
+	filename := template.SanitizeFilename(raw)
+	if filename == "" {
+		filename = fallbackNFOStem(movieID)
+	}
+
+	if strings.HasSuffix(strings.ToLower(filename), ".nfo") {
+		filename = filename[:len(filename)-4]
+	} else if strings.EqualFold(filename, "nfo") {
+		filename = ""
+	}
+
+	if filename == "" {
+		filename = fallbackNFOStem(movieID)
+	}
+
+	if cfg.PartSuffix != "" && cfg.PerFile {
+		filename += cfg.PartSuffix
+	}
+	return filename + ".nfo"
+}
+
+// ResolveNFOFilename computes the NFO filename for a movie without writing the file.
 func ResolveNFOFilename(engine template.EngineInterface, movie *models.Movie, cfg NFONameConfig) string {
 	if engine == nil {
 		engine = template.NewEngine()
@@ -452,39 +339,7 @@ func ResolveNFOFilename(engine template.EngineInterface, movie *models.Movie, cf
 	tmplCtx := newNFOFilenameContext(movie, cfg)
 	filename, err := engine.Execute(cfg.FilenameTemplate, tmplCtx)
 	if err != nil {
-		sanitized := template.SanitizeFilename(movie.ID)
-		if sanitized == "" {
-			sanitized = defaultNFOFileName
-		}
-		return sanitized + ".nfo"
+		return fallbackNFOStem(movie.ID) + ".nfo"
 	}
-
-	// Sanitize FIRST (matching Generate's order), then strip .nfo
-	filename = template.SanitizeFilename(filename)
-	if filename == "" {
-		filename = template.SanitizeFilename(movie.ID)
-		if filename == "" {
-			filename = defaultNFOFileName
-		}
-	}
-
-	// Remove .nfo extension if present (we'll add it back at the end)
-	if strings.HasSuffix(strings.ToLower(filename), ".nfo") {
-		filename = filename[:len(filename)-4]
-	} else if strings.EqualFold(filename, "nfo") {
-		filename = ""
-	}
-
-	// After stripping .nfo, filename may be empty (e.g., template produced only ".nfo")
-	if filename == "" {
-		filename = template.SanitizeFilename(movie.ID)
-		if filename == "" {
-			filename = defaultNFOFileName
-		}
-	}
-
-	if cfg.PartSuffix != "" && cfg.PerFile {
-		filename += cfg.PartSuffix
-	}
-	return filename + ".nfo"
+	return finalizeNFOFilename(filename, movie.ID, cfg)
 }
