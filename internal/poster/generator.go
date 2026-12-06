@@ -3,10 +3,18 @@ package poster
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
+
+func posterLogSource(rawURL string) string {
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return "unknown-host"
+}
 
 // PosterGenerator generates a poster for a movie during a scrape job.
 type PosterGenerator interface {
@@ -82,7 +90,7 @@ func (g *ScrapePosterGenerator) GeneratePoster(ctx context.Context, jobID string
 	result, err := g.manager.DownloadFromURL(ctx, jobID, movie.ID, posterURL, g.userAgent, g.referer)
 	if err != nil {
 		sanitizedErr := sanitizedErrorFrom(err)
-		logging.Warnf("[scrape] Failed to create temp poster: %s (continuing anyway)", stripSensitivePaths(err))
+		logging.Warnf("[scrape] Failed to create temp poster for %s (%s): %s (continuing anyway)", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))
 		return sanitizedErr
 	}
 
@@ -132,7 +140,7 @@ func (g *ScrapePosterGenerator) StagePoster(ctx context.Context, jobID string, m
 		UserAgent: g.userAgent, Referer: g.referer,
 	})
 	if err != nil {
-		logging.Warnf("[scrape] Failed to stage temp poster: %s (continuing anyway)", stripSensitivePaths(err))
+		logging.Warnf("[scrape] Failed to stage temp poster for %s (%s): %s (continuing anyway)", movie.ID, posterLogSource(posterURL), stripSensitivePaths(err))
 		return nil, sanitizedErrorFrom(err)
 	}
 	return staged, nil
@@ -148,7 +156,7 @@ func (g *ScrapePosterGenerator) CommitStagedPoster(movie *models.Movie, staged *
 	res, err := g.manager.PromoteStagedPoster(staged)
 	if err != nil {
 		sanitizedErr := sanitizedErrorFrom(err)
-		logging.Warnf("[scrape] Failed to promote temp poster: %s (continuing anyway)", stripSensitivePaths(err))
+		logging.Warnf("[scrape] Failed to promote temp poster for %s: %s (continuing anyway)", movie.ID, stripSensitivePaths(err))
 		return sanitizedErr
 	}
 	movie.Poster.CroppedPosterURL = res.CroppedURL

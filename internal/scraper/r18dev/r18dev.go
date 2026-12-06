@@ -285,12 +285,8 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 					waitTime = backoffTime
 				}
 
-				logging.Warnf("R18: Rate limited (429), retrying in %v (attempt %d/%d)", waitTime, attempt+1, s.maxRetries)
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(waitTime):
-				}
+				logging.Warnf("R18: Rate limited (%d), retrying in %v (attempt %d/%d)", resp.StatusCode(), waitTime, attempt+1, s.maxRetries)
+				s.rateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
 				continue
 			}
 
