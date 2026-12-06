@@ -588,6 +588,7 @@ func TestTestProxy(t *testing.T) {
 }
 
 func TestGetTranslationModels(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	t.Run("success openai-compatible models", func(t *testing.T) {
 		upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, "/models", r.URL.Path)
@@ -755,6 +756,7 @@ func TestGetTranslationModels(t *testing.T) {
 }
 
 func TestGetDeepLUsage(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	t.Run("success free mode", func(t *testing.T) {
 		upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, "/v2/usage", r.URL.Path)

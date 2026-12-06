@@ -529,19 +529,9 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 	// claims before any goroutine starts; the first file path owns each folded
 	// movie key, while failed owners still release the claim for retry.
 	sort.Slice(items, func(i, j int) bool { return items[i].filePath < items[j].filePath })
-	owners := make(map[string]string, len(items))
-	for _, item := range items {
-		key := strings.ToLower(strings.TrimSpace(item.movie.ID))
-		if key != "" {
-			if _, exists := owners[key]; !exists {
-				owners[key] = item.filePath
-			}
-		}
-	}
 	total := len(items)
 	var processed int64
 	inputs.Dedup = &sync.Map{}
-	downloader.PrimeDownloadOwners(inputs.Dedup, owners)
 	// One intra-batch duplicate preflight registry per apply run (#224 phase
 	// E): every file's plan registers its proven-equal canonical destination
 	// key so same-batch target collisions surface as plan conflicts — or, when
@@ -583,6 +573,20 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 		}
 		items = ordered
 	}
+	owners := make(map[string]string, len(items))
+	for _, item := range items {
+		prep := prepared[item.filePath]
+		if !prep.execute || prep.hookOutcome != nil {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(prep.cmd.DedupLogicalKey))
+		if key != "" {
+			if _, exists := owners[key]; !exists {
+				owners[key] = item.filePath
+			}
+		}
+	}
+	downloader.PrimeDownloadOwners(inputs.Dedup, owners)
 	artifactOwners := make(map[string][]string)
 	for _, item := range items {
 		artifactOwners[artifactMovieKey(item)] = append(artifactOwners[artifactMovieKey(item)], item.filePath)

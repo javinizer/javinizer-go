@@ -222,6 +222,7 @@ func TestProxyProfileChoices(t *testing.T) {
 }
 
 func TestFetchOpenAICompatibleModels_ErrorPaths(t *testing.T) {
+	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 	t.Run("invalid base url", func(t *testing.T) {
 		_, err := fetchOpenAICompatibleModels(context.Background(), "http://[::1", "key")
 		require.Error(t, err)

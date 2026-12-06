@@ -225,7 +225,7 @@ func TestServeTempImage_SuccessWithNoContentType(t *testing.T) {
 
 	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("fake-image"))
+		_, _ = w.Write(jpegBytes("fake-image"))
 	}))
 	defer upstream.Close()
 
@@ -262,7 +262,7 @@ func TestServeTempImage_CustomUserAgent(t *testing.T) {
 		receivedUA = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("img"))
+		_, _ = w.Write(jpegBytes("img"))
 	}))
 	defer upstream.Close()
 

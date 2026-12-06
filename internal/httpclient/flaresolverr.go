@@ -106,56 +106,69 @@ func newFlareSolverr(cfg *models.FlareSolverrConfig) (*FlareSolverr, error) {
 	}, nil
 }
 
+// SetTransport replaces the underlying HTTP transport used to talk to FlareSolverr.
+func (fs *FlareSolverr) SetTransport(rt http.RoundTripper) {
+	fs.persistentSessionMu.Lock()
+	defer fs.persistentSessionMu.Unlock()
+	if fs.client != nil {
+		fs.client.SetTransport(rt)
+	}
+}
+
 // ResolveURL resolves a URL through FlareSolverr, returning HTML content and cookies.
 // The mutex is held for the entire operation to ensure session reuse is safe from
 // concurrent reset calls.
 func (fs *FlareSolverr) ResolveURL(targetURL string) (string, []http.Cookie, error) {
+	return fs.ResolveURLCtx(context.Background(), targetURL)
+}
+
+// ResolveURLCtx resolves a URL through FlareSolverr using ctx for cancellation.
+func (fs *FlareSolverr) ResolveURLCtx(ctx context.Context, targetURL string) (string, []http.Cookie, error) {
 	fs.persistentSessionMu.Lock()
 	defer fs.persistentSessionMu.Unlock()
 
 	if fs.closed {
 		return "", nil, errFlareSolverrClosed
 	}
-
-	sessionID, err := fs.getOrCreatePersistentSessionLocked()
-	if err != nil {
-		logging.Warnf("FlareSolverr: failed to create persistent session, using one-off request: %v", err)
-		return fs.resolveURLRequest(targetURL, "")
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
 	}
 
-	html, cookies, err := fs.resolveURLWithSessionLocked(targetURL, sessionID)
-	if err == nil {
-		return html, cookies, nil
+	for attempt := 0; attempt < 2; attempt++ {
+		sessionID, err := fs.getOrCreatePersistentSessionLocked(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", nil, ctx.Err()
+			}
+			logging.Warnf("FlareSolverr: failed to create persistent session, using one-off request: %v", err)
+			return fs.resolveURLRequest(ctx, targetURL, "")
+		}
+
+		html, cookies, err := fs.resolveURLWithSessionLocked(ctx, targetURL, sessionID)
+		if err == nil {
+			return html, cookies, nil
+		}
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
+		if attempt == 0 {
+			logging.Warnf("FlareSolverr: persistent session %s failed, recreating: %v", sessionID, err)
+			fs.resetPersistentSessionLocked(sessionID)
+		} else {
+			logging.Warnf("FlareSolverr: recreated session %s failed, using one-off request: %v", sessionID, err)
+		}
 	}
-
-	// Session can become invalid if FlareSolverr restarts or rotates storage.
-	// Reset local session, recreate once, then retry.
-	logging.Warnf("FlareSolverr: persistent session %s failed, recreating: %v", sessionID, err)
-	fs.resetPersistentSessionLocked(sessionID)
-
-	retrySessionID, retryErr := fs.getOrCreatePersistentSessionLocked()
-	if retryErr != nil {
-		logging.Warnf("FlareSolverr: failed to recreate persistent session, using one-off request: %v", retryErr)
-		return fs.resolveURLRequest(targetURL, "")
-	}
-
-	html, cookies, err = fs.resolveURLWithSessionLocked(targetURL, retrySessionID)
-	if err == nil {
-		return html, cookies, nil
-	}
-
-	logging.Warnf("FlareSolverr: recreated session %s failed, using one-off request: %v", retrySessionID, err)
-	return fs.resolveURLRequest(targetURL, "")
+	return fs.resolveURLRequest(ctx, targetURL, "")
 }
 
 // getOrCreatePersistentSessionLocked gets or creates a persistent session.
 // Caller must hold persistentSessionMu.
-func (fs *FlareSolverr) getOrCreatePersistentSessionLocked() (string, error) {
+func (fs *FlareSolverr) getOrCreatePersistentSessionLocked(ctx context.Context) (string, error) {
 	if fs.persistentSessionID != "" {
 		return fs.persistentSessionID, nil
 	}
 
-	sessionID, err := fs.createSessionLocked()
+	sessionID, err := fs.createSessionLocked(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -185,7 +198,7 @@ func (fs *FlareSolverr) resetPersistentSessionLocked(sessionID string) {
 	fs.sessions.Delete(sessionID)
 }
 
-func (fs *FlareSolverr) resolveURLRequest(targetURL, sessionID string) (string, []http.Cookie, error) {
+func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessionID string) (string, []http.Cookie, error) {
 	req := flareSolverrRequest{
 		Cmd:        "request.get",
 		URL:        targetURL,
@@ -203,6 +216,7 @@ func (fs *FlareSolverr) resolveURLRequest(targetURL, sessionID string) (string, 
 
 	var resp flareSolverrResponse
 	result, err := fs.client.R().
+		SetContext(ctx).
 		SetBody(req).
 		SetResult(&resp).
 		Post(fs.baseURL)
@@ -241,10 +255,10 @@ func (fs *FlareSolverr) CreateSession() (string, error) {
 	if fs.closed {
 		return "", errFlareSolverrClosed
 	}
-	return fs.createSessionLocked()
+	return fs.createSessionLocked(context.Background())
 }
 
-func (fs *FlareSolverr) createSessionLocked() (string, error) {
+func (fs *FlareSolverr) createSessionLocked(ctx context.Context) (string, error) {
 	req := flareSolverrRequest{
 		Cmd: "sessions.create",
 	}
@@ -254,6 +268,7 @@ func (fs *FlareSolverr) createSessionLocked() (string, error) {
 
 	var resp flareSolverrResponse
 	result, err := fs.client.R().
+		SetContext(ctx).
 		SetBody(req).
 		SetResult(&resp).
 		Post(fs.baseURL)
@@ -340,11 +355,11 @@ func (fs *FlareSolverr) ResolveURLWithSession(targetURL, sessionID string) (stri
 	if fs.closed {
 		return "", nil, errFlareSolverrClosed
 	}
-	return fs.resolveURLWithSessionLocked(targetURL, sessionID)
+	return fs.resolveURLWithSessionLocked(context.Background(), targetURL, sessionID)
 }
 
-func (fs *FlareSolverr) resolveURLWithSessionLocked(targetURL, sessionID string) (string, []http.Cookie, error) {
-	html, cookies, err := fs.resolveURLRequest(targetURL, sessionID)
+func (fs *FlareSolverr) resolveURLWithSessionLocked(ctx context.Context, targetURL, sessionID string) (string, []http.Cookie, error) {
+	html, cookies, err := fs.resolveURLRequest(ctx, targetURL, sessionID)
 	if err != nil {
 		return "", nil, fmt.Errorf("FlareSolverr request with session failed: %w", err)
 	}

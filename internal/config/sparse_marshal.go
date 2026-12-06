@@ -125,6 +125,10 @@ func diffMappings(actual, defaults, out *yaml.Node, path string) {
 			continue
 		}
 		if valNode.Kind == yaml.MappingNode && defVal.Kind == yaml.MappingNode {
+			if isSourceAuthoritativeFreeFormMap(childPath) {
+				appendKV(out, keyNode, valNode)
+				continue
+			}
 			if len(valNode.Content) == 0 {
 				continue
 			}
