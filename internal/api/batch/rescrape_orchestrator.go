@@ -20,7 +20,6 @@ import (
 type RescrapeOrchestrator struct {
 	jobStore  worker.JobStoreInterface
 	wfFactory WorkflowFactory
-	factory   worker.BatchJobFactoryInterface
 	persist   JobPersistencer
 	broadcast ProgressBroadcaster
 	serverCtx context.Context
@@ -30,7 +29,6 @@ type RescrapeOrchestrator struct {
 type RescrapeDeps struct {
 	JobStore  worker.JobStoreInterface
 	WfFactory WorkflowFactory
-	Factory   worker.BatchJobFactoryInterface
 	Persist   JobPersistencer
 	Broadcast ProgressBroadcaster
 	ServerCtx context.Context
@@ -41,7 +39,6 @@ func NewRescrapeOrchestrator(deps RescrapeDeps) *RescrapeOrchestrator {
 	return &RescrapeOrchestrator{
 		jobStore:  deps.JobStore,
 		wfFactory: deps.WfFactory,
-		factory:   deps.Factory,
 		persist:   deps.Persist,
 		broadcast: deps.Broadcast,
 		serverCtx: deps.ServerCtx,
@@ -104,15 +101,15 @@ func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, fil
 	if mergeErr != nil {
 		return nil, fmt.Errorf("invalid merge options: %w", mergeErr)
 	}
-	cmd := o.factory.NewRescrapeCmd(
-		movieID,
-		filePath,
-		req.ManualSearchInput,
-		req.SelectedScrapers,
-		req.Force,
-		mergeOpts,
-	)
-	cmd.MergeEnabled = mergeEnabled
+	cmd := worker.RescrapeCmd{
+		MovieID:           movieID,
+		FilePath:          filePath,
+		ManualSearchInput: req.ManualSearchInput,
+		SelectedScrapers:  req.SelectedScrapers,
+		Force:             req.Force,
+		Merge:             mergeOpts,
+		MergeEnabled:      mergeEnabled,
+	}
 	result, err := job.Rescrape(ctx, cmd)
 	if err != nil {
 		return nil, err
@@ -191,7 +188,7 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 		}
 	}
 
-	results, recoveryHandles := bulkRescrapePool(workCtx, job, movieIDs, req, o.factory, progressFn)
+	results, recoveryHandles := bulkRescrapePool(workCtx, job, movieIDs, req, progressFn)
 
 	if err := o.persist.PersistJobByID(jobID); err != nil {
 		// codex cloud P1: same propagation for bulk — false-success hides an

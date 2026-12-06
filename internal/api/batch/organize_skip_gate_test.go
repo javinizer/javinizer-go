@@ -6,7 +6,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
-	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +24,6 @@ import (
 // being correct. This test fails on that gate.
 func TestResolveOrganizeApplyConfig_OrganizeSkipGate(t *testing.T) {
 	rt := core.NewAPIRuntime(nil) // nil deps: in-place resolution never dereferences deps
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
 	tests := []struct {
@@ -60,7 +58,6 @@ func TestResolveOrganizeApplyConfig_OrganizeSkipGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			applyOpts, err := resolveOrganizeApplyConfig(
 				core.NewSnapshotForTesting(rt, core.APIConfig{}),
-				factory,
 				job,
 				contracts.OrganizeRequest{
 					Destination:   "",

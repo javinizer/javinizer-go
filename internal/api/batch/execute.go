@@ -127,12 +127,11 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
-		factory := snap.BatchJobFactory()
-		if factory == nil {
+		if snap.BatchJobFactory() == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
 			return
 		}
-		applyOpts, resolveErr := resolveOrganizeApplyConfig(snap, factory, job, req)
+		applyOpts, resolveErr := resolveOrganizeApplyConfig(snap, job, req)
 		if resolveErr != nil {
 			if errors.Is(resolveErr, ErrApplyEndpointConflict) {
 				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: resolveErr.Error()})
@@ -227,12 +226,11 @@ func updateBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 			core.RespondInternalError(c, snapErr)
 			return
 		}
-		factory := snap.BatchJobFactory()
-		if factory == nil {
+		if snap.BatchJobFactory() == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
 			return
 		}
-		applyOpts, err := resolveUpdateApplyConfig(snap, factory, job, req)
+		applyOpts, err := resolveUpdateApplyConfig(snap, job, req)
 		if err != nil {
 			statusCode := http.StatusBadRequest
 			if errors.Is(err, ErrApplyEndpointConflict) {

@@ -75,10 +75,9 @@ func TestPostApplyDetachedAuditCtx_Organize(t *testing.T) {
 	emitter := &ctxEnforcingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -154,10 +153,9 @@ func TestPostApplyAuditEmitFailure_WarnLoggedNotFatal(t *testing.T) {
 	emitter := &erringEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -215,10 +213,9 @@ func TestPostApplyAuditCtx_SharedDeadlineAcrossWarnings(t *testing.T) {
 	emitter := &deadlineCapturingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -254,10 +251,9 @@ func TestPostApplyDetachedAuditCtx_Update(t *testing.T) {
 	emitter := &ctxEnforcingEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	update, err := resolveUpdateApplyConfig(snapshot, factory, job, contracts.UpdateRequest{})
+	update, err := resolveUpdateApplyConfig(snapshot, job, contracts.UpdateRequest{})
 	require.NoError(t, err)
 	require.NotNil(t, update.PostApplyFunc)
 

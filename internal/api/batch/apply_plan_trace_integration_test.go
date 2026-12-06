@@ -109,15 +109,14 @@ func TestApplyPlanTrace_RequestPersistenceAndEffectiveConfig(t *testing.T) {
 			assert.Equal(t, tc.wantMode, persisted.OperationModeOverride)
 
 			job := &stubControlledJob{status: statusWithPlan(t, persisted.ApplyPlan)}
-			factory := rt.Snapshot().BatchJobFactory()
 			if tc.operation == applyplan.VideoOperationLeaveInPlace {
-				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), factory, job, contracts.UpdateRequest{})
+				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), job, contracts.UpdateRequest{})
 				require.NoError(t, applyErr)
 				assert.True(t, applyCfg.OrganizeOptions.Skip)
 				assert.Empty(t, applyCfg.Destination)
 				return
 			}
-			applyCfg, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), factory, job, contracts.OrganizeRequest{})
+			applyCfg, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), job, contracts.OrganizeRequest{})
 			require.NoError(t, applyErr)
 			assert.Equal(t, tc.wantApplySkip, applyCfg.OrganizeOptions.Skip)
 			assert.Equal(t, tc.wantForceName, applyCfg.OrganizeOptions.ForceRenameFile)

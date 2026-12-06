@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
@@ -17,7 +17,7 @@ func recordHistory(ctx context.Context, repo database.HistoryRepositoryInterface
 	if repo == nil {
 		return
 	}
-	h.ErrorMessage = redactEmbeddedURLs(h.ErrorMessage)
+	h.ErrorMessage = scrape.RedactEmbeddedURLs(h.ErrorMessage)
 	if err := repo.Create(ctx, &h); err != nil {
 		logging.Warnf("[history] create failed for %s %s: %v", h.Operation, h.MovieID, err)
 	}
@@ -149,7 +149,7 @@ func auditOrganizeFailure(inputs applyPhaseInputs, movie *models.Movie, filePath
 		errMsg = applyErr.Error()
 	}
 	// Redact any URLs that may contain credentials in the error message
-	errMsg = redactEmbeddedURLs(errMsg)
+	errMsg = scrape.RedactEmbeddedURLs(errMsg)
 	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
 		MovieID:      movie.ID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
@@ -180,16 +180,6 @@ func auditOrganizePanic(inputs applyPhaseInputs, o applyFileOutcome) {
 		ErrorMessage: o.PanicMsg,
 		DryRun:       o.DryRun,
 	})
-}
-
-// auditRescrapeSuccess writes a success scrape history row for a completed rescrape.
-var workerEmbeddedURLRe = regexp.MustCompile(`(?i)https?://[^\s/]+@`)
-var workerQueryURLRe = regexp.MustCompile(`(?i)(https?://[^\s?#]+)[?#][^\s]+`)
-
-func redactEmbeddedURLs(s string) string {
-	s = workerEmbeddedURLRe.ReplaceAllString(s, "https://redacted:redacted@")
-	s = workerQueryURLRe.ReplaceAllString(s, "$1")
-	return s
 }
 
 func auditRescrapeSuccess(inputs rescrapePhaseInputs, movieID, filePath string) {

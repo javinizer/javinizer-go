@@ -29,10 +29,9 @@ func TestPostApplyDuplicateWarningAudit_MultiWarningDeterministic(t *testing.T) 
 	emitter := &applyConfigEventEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)
@@ -88,10 +87,9 @@ func TestPostApplyDuplicateWarningAudit_EmptyAndNilResultDeterministic(t *testin
 	emitter := &applyConfigEventEmitter{}
 	rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
 	snapshot := core.NewSnapshotForTesting(rt, core.APIConfig{})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 	job := &stubControlledJob{}
 
-	organize, err := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{
+	organize, err := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{
 		OperationMode: string(operationmode.OperationModeInPlace),
 	})
 	require.NoError(t, err)

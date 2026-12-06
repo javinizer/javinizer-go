@@ -1,6 +1,7 @@
 package genre
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -28,6 +29,121 @@ type genreAddRequest struct {
 	Genre string `json:"genre"`
 }
 
+type genreListSpec struct {
+	get         func(GenreConfigStore, context.Context) ([]string, error)
+	set         func(GenreConfigStore, context.Context, []string) error
+	add         func(GenreConfigStore, context.Context, string) ([]string, bool, error)
+	remove      func(GenreConfigStore, context.Context, string) ([]string, bool, error)
+	notFoundMsg string
+	response    func([]string) any
+}
+
+var ignoredGenreListSpec = genreListSpec{
+	get:         GenreConfigStore.GetIgnoreGenres,
+	set:         GenreConfigStore.SetIgnoreGenres,
+	add:         GenreConfigStore.AddIgnoreGenre,
+	remove:      GenreConfigStore.RemoveIgnoreGenre,
+	notFoundMsg: "genre is not in the ignore list",
+	response:    func(genres []string) any { return ignoredGenresResponse{IgnoredGenres: genres, Count: len(genres)} },
+}
+
+var favoriteGenreListSpec = genreListSpec{
+	get:         GenreConfigStore.GetFavoriteGenres,
+	set:         GenreConfigStore.SetFavoriteGenres,
+	add:         GenreConfigStore.AddFavoriteGenre,
+	remove:      GenreConfigStore.RemoveFavoriteGenre,
+	notFoundMsg: "genre is not in the favorites list",
+	response:    func(genres []string) any { return favoriteGenresResponse{Favorites: genres, Count: len(genres)} },
+}
+
+func listGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if deps.ConfigStore == nil {
+			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+			return
+		}
+		genres, err := spec.get(deps.ConfigStore, c.Request.Context())
+		if err != nil {
+			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, spec.response(genres))
+	}
+}
+
+func replaceGenreList(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if deps.ConfigStore == nil {
+			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+			return
+		}
+		var req genreListUpdateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		genres := normalizeGenreList(req.Genres)
+		if err := spec.set(deps.ConfigStore, c.Request.Context(), genres); err != nil {
+			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, spec.response(genres))
+	}
+}
+
+func addGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if deps.ConfigStore == nil {
+			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+			return
+		}
+		var req genreAddRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		genre := strings.TrimSpace(req.Genre)
+		if genre == "" {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre is required"})
+			return
+		}
+		result, changed, err := spec.add(deps.ConfigStore, c.Request.Context(), genre)
+		if err != nil {
+			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		status := http.StatusCreated
+		if !changed {
+			status = http.StatusOK
+		}
+		c.JSON(status, spec.response(result))
+	}
+}
+
+func deleteGenreListItem(deps GenreDeps, spec genreListSpec) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if deps.ConfigStore == nil {
+			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
+			return
+		}
+		genre := strings.TrimSpace(c.Query("genre"))
+		if genre == "" {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre query parameter is required"})
+			return
+		}
+		result, changed, err := spec.remove(deps.ConfigStore, c.Request.Context(), genre)
+		if err != nil {
+			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		if !changed {
+			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: spec.notFoundMsg})
+			return
+		}
+		c.JSON(http.StatusOK, spec.response(result))
+	}
+}
+
 // listIgnoredGenres godoc
 // @Summary List ignored genres
 // @Description Get the configured ignore_genres list (genres excluded from scraping/processing)
@@ -38,18 +154,7 @@ type genreAddRequest struct {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/ignored [get]
 func listIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		genres, err := deps.ConfigStore.GetIgnoreGenres(c.Request.Context())
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, ignoredGenresResponse{IgnoredGenres: genres, Count: len(genres)})
-	}
+	return listGenreList(deps, ignoredGenreListSpec)
 }
 
 // replaceIgnoredGenres godoc
@@ -65,23 +170,7 @@ func listIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/ignored [put]
 func replaceIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		var req genreListUpdateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		genres := normalizeGenreList(req.Genres)
-		if err := deps.ConfigStore.SetIgnoreGenres(c.Request.Context(), genres); err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, ignoredGenresResponse{IgnoredGenres: genres, Count: len(genres)})
-	}
+	return replaceGenreList(deps, ignoredGenreListSpec)
 }
 
 // addIgnoredGenre godoc
@@ -98,32 +187,7 @@ func replaceIgnoredGenres(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/ignored [post]
 func addIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		var req genreAddRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		genre := strings.TrimSpace(req.Genre)
-		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre is required"})
-			return
-		}
-		result, changed, err := deps.ConfigStore.AddIgnoreGenre(c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		status := http.StatusCreated
-		if !changed {
-			status = http.StatusOK
-		}
-		c.JSON(status, ignoredGenresResponse{IgnoredGenres: result, Count: len(result)})
-	}
+	return addGenreListItem(deps, ignoredGenreListSpec)
 }
 
 // deleteIgnoredGenre godoc
@@ -139,27 +203,7 @@ func addIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/ignored [delete]
 func deleteIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		genre := strings.TrimSpace(c.Query("genre"))
-		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre query parameter is required"})
-			return
-		}
-		result, changed, err := deps.ConfigStore.RemoveIgnoreGenre(c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		if !changed {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "genre is not in the ignore list"})
-			return
-		}
-		c.JSON(http.StatusOK, ignoredGenresResponse{IgnoredGenres: result, Count: len(result)})
-	}
+	return deleteGenreListItem(deps, ignoredGenreListSpec)
 }
 
 // listFavoriteGenres godoc
@@ -172,18 +216,7 @@ func deleteIgnoredGenre(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/favorites [get]
 func listFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		genres, err := deps.ConfigStore.GetFavoriteGenres(c.Request.Context())
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, favoriteGenresResponse{Favorites: genres, Count: len(genres)})
-	}
+	return listGenreList(deps, favoriteGenreListSpec)
 }
 
 // replaceFavoriteGenres godoc
@@ -199,23 +232,7 @@ func listFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/favorites [put]
 func replaceFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		var req genreListUpdateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		genres := normalizeGenreList(req.Genres)
-		if err := deps.ConfigStore.SetFavoriteGenres(c.Request.Context(), genres); err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, favoriteGenresResponse{Favorites: genres, Count: len(genres)})
-	}
+	return replaceGenreList(deps, favoriteGenreListSpec)
 }
 
 // addFavoriteGenre godoc
@@ -232,32 +249,7 @@ func replaceFavoriteGenres(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/favorites [post]
 func addFavoriteGenre(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		var req genreAddRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		genre := strings.TrimSpace(req.Genre)
-		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre is required"})
-			return
-		}
-		result, changed, err := deps.ConfigStore.AddFavoriteGenre(c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		status := http.StatusCreated
-		if !changed {
-			status = http.StatusOK
-		}
-		c.JSON(status, favoriteGenresResponse{Favorites: result, Count: len(result)})
-	}
+	return addGenreListItem(deps, favoriteGenreListSpec)
 }
 
 // deleteFavoriteGenre godoc
@@ -273,27 +265,7 @@ func addFavoriteGenre(deps GenreDeps) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/favorites [delete]
 func deleteFavoriteGenre(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if deps.ConfigStore == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: genreStoreUnavailableMessage})
-			return
-		}
-		genre := strings.TrimSpace(c.Query("genre"))
-		if genre == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "genre query parameter is required"})
-			return
-		}
-		result, changed, err := deps.ConfigStore.RemoveFavoriteGenre(c.Request.Context(), genre)
-		if err != nil {
-			c.JSON(storeErrorStatus(err), contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		if !changed {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "genre is not in the favorites list"})
-			return
-		}
-		c.JSON(http.StatusOK, favoriteGenresResponse{Favorites: result, Count: len(result)})
-	}
+	return deleteGenreListItem(deps, favoriteGenreListSpec)
 }
 
 func normalizeGenreList(in []string) []string {
@@ -329,10 +301,6 @@ func removeString(s []string, v string) []string {
 	return out
 }
 
-// storeErrorStatus maps a ConfigStore error to the appropriate HTTP status.
-// A not-configured store (noop store writes, or a RuntimeGenreConfigStore
-// whose runtime is not initialized) is a 503, consistent with the explicit
-// nil-store guard and the swagger annotations; all other errors are 500.
 func storeErrorStatus(err error) int {
 	if errors.Is(err, ErrGenreConfigStoreNotConfigured) {
 		return http.StatusServiceUnavailable

@@ -366,7 +366,11 @@ func startScrapeUseCase(
 		return nil, err
 	}
 
-	scrapeOpts := factory.NewScrapeConfig(input.SelectedScrapers, input.Strict, input.Force)
+	scrapeOpts := worker.ScrapePhaseConfig{
+		SelectedScrapers: input.SelectedScrapers,
+		Strict:           input.Strict,
+		Force:            input.Force,
+	}
 	// Propagate the discovered file match metadata into the scrape phase so it
 	// is available during scraping (mirrors BatchJobOptions.FileMatchInfo above);
 	// otherwise metadata collected earlier in the usecase never reaches the

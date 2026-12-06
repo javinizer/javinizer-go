@@ -2,8 +2,22 @@ package scrape
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+var (
+	embeddedURLCredsRe = regexp.MustCompile(`(?i)https?://[^\s/]+@`)
+	embeddedURLQueryRe = regexp.MustCompile(`(?i)(https?://[^\s?#]+)[?#][^\s]+`)
+)
+
+// RedactEmbeddedURLs scrubs embedded credentials and query/fragment strings
+// from any HTTP(S) URLs appearing inside free-form text such as error messages.
+func RedactEmbeddedURLs(s string) string {
+	s = embeddedURLCredsRe.ReplaceAllString(s, "https://redacted:redacted@")
+	s = embeddedURLQueryRe.ReplaceAllString(s, "$1")
+	return s
+}
 
 // RedactURLQuery strips the query (and fragment) from a URL-shaped raw input
 // before it reaches logs, failure JobEvents, or persisted provenance (security

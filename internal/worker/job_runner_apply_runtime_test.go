@@ -62,7 +62,7 @@ func TestStandaloneJob_SetApplyPhaseRuntimeSwapsWorkflowAndBatchCfg(t *testing.T
 		Destination: "/dest",
 	})
 	job.SetRunOptions(
-		factory.NewScrapeConfig(nil, false, false),
+		ScrapePhaseConfig{},
 		ApplyPhaseConfig{
 			Destination: "/dest",
 			GenerateNFO: true,

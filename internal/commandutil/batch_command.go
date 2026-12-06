@@ -529,7 +529,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		return fmt.Errorf("failed to create batch job runtime: %w", err)
 	}
 	job := rt.job
-	factory := rt.factory
 
 	if organizeProfile != nil {
 		ApplyE2EScraperConfigIfEnabled(applyAppCfg)
@@ -576,7 +575,10 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 			ArrayStrategy:  opts.Resolved.ArrayStrategy,
 		},
 	}
-	scrapeCfg := factory.NewScrapeConfig(opts.ScraperPriority, false, opts.ForceRefresh)
+	scrapeCfg := worker.ScrapePhaseConfig{
+		SelectedScrapers: opts.ScraperPriority,
+		Force:            opts.ForceRefresh,
+	}
 	// Carry the scan/match metadata into the job: StartScrape seeds the
 	// result store from ScrapePhaseConfig.FileMatchInfo, and buildApplyCmd
 	// reads PartSuffix/PartNumber/IsMultiPart back out of the per-file result

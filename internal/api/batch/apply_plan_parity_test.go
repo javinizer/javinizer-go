@@ -21,7 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
@@ -29,7 +28,6 @@ func TestPreviewApplyParity_AllOperations(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 	snapshot := core.NewSnapshotForTesting(testkit.GetTestRuntime(deps), core.APIConfig{AllowedDirectories: []string{"/source"}})
-	factory := worker.NewBatchJobFactory(nil, nil, nil, nil, worker.BatchJobConfig{}, nil)
 
 	tests := []struct {
 		name          string
@@ -54,7 +52,7 @@ func TestPreviewApplyParity_AllOperations(t *testing.T) {
 
 			job := &stubControlledJob{status: statusWithPlan(t, base)}
 			if tc.operation == applyplan.VideoOperationLeaveInPlace {
-				applyCfg, applyErr := resolveUpdateApplyConfig(snapshot, factory, job, contracts.UpdateRequest{Overrides: tc.overrides})
+				applyCfg, applyErr := resolveUpdateApplyConfig(snapshot, job, contracts.UpdateRequest{Overrides: tc.overrides})
 				require.NoError(t, applyErr)
 				assert.Equal(t, tc.wantSkipApply, applyCfg.OrganizeOptions.Skip)
 				assert.Equal(t, !projection.SkipNFO, applyCfg.GenerateNFO)
@@ -63,7 +61,7 @@ func TestPreviewApplyParity_AllOperations(t *testing.T) {
 				return
 			}
 
-			applyCfg, applyErr := resolveOrganizeApplyConfig(snapshot, factory, job, contracts.OrganizeRequest{Overrides: tc.overrides})
+			applyCfg, applyErr := resolveOrganizeApplyConfig(snapshot, job, contracts.OrganizeRequest{Overrides: tc.overrides})
 			require.NoError(t, applyErr)
 			assert.Equal(t, tc.wantSkipApply, applyCfg.OrganizeOptions.Skip)
 			assert.Equal(t, projection.OperationMode, applyCfg.OperationModeOverride)
@@ -109,7 +107,6 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(rt))
 	router.POST("/batch/:id/update", updateBatchJob(rt))
 	router.POST("/batch/:id/organize", organizeJob(rt))
-	factory := rt.Snapshot().BatchJobFactory()
 
 	tests := []struct {
 		name        string
@@ -161,14 +158,14 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 			if tc.operation == applyplan.VideoOperationLeaveInPlace {
 				assert.Contains(t, preview.VideoFiles, source)
 				request := parityUpdateRequest(tc.overrides)
-				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), factory, controlled, request)
+				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), controlled, request)
 				require.NoError(t, applyErr)
 				assert.Equal(t, want.MergeOverride == applyplan.MergeOverridePreserveNFO, applyCfg.MergeOptions.PreserveNFO)
 				applyPath = "/batch/" + job.GetID() + "/update"
 				applyRequest = request
 			} else {
 				request := parityOrganizeRequest(tc.destination, tc.overrides)
-				_, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), factory, controlled, request)
+				_, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), controlled, request)
 				require.NoError(t, applyErr)
 				applyPath = "/batch/" + job.GetID() + "/organize"
 				applyRequest = request
@@ -225,7 +222,7 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 		router.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		updateRequest := parityUpdateRequest(overrides)
-		_, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), factory, invalidControlled, updateRequest)
+		_, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), invalidControlled, updateRequest)
 		assert.Error(t, applyErr)
 		applyPayload, err := json.Marshal(updateRequest)
 		require.NoError(t, err)
