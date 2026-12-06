@@ -296,21 +296,16 @@ func TestHandleSettingsKeys_ToggleMoveFiles_RefusedWithLinkMode(t *testing.T) {
 	m.viewMgr.switchTo(viewSettings)
 	m.settingsMgr.cursor = 3 // "Move Files" row
 
-	proc, procErr := NewProcessingCoordinator(nil, nil, nil, nil, TUIProcessorConfig{}, "", false)
-	if procErr != nil {
-		proc = nil // factory is nil — processor assertion is skipped below
-	}
-	m.SetProcessor(proc)
+	svc := &processingCoordinator{}
+	svc.opts.Store(ProcessorOptions{})
+	m.SetSortService(svc)
 	require.False(t, m.settingsMgr.snapshot.MoveFiles)
 
-	// Attempt to toggle move on — must be refused due to link mode.
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
 	m2 := updated.(*Model)
 
 	assert.False(t, m2.settingsMgr.snapshot.MoveFiles, "move mode must NOT enable while link mode is active")
-	if proc != nil {
-		assert.False(t, proc.opts.Load().(ProcessorOptions).MoveFiles, "processor must remain in copy mode")
-	}
+	assert.False(t, svc.LoadOptions().MoveFiles, "processor must remain in copy mode")
 
 	reloaded, err := config.Load(configPath)
 	require.NoError(t, err)

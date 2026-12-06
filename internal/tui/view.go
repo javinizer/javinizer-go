@@ -25,11 +25,11 @@ func (m *Model) View() string {
 	if m.manualSearch.showing {
 		return m.manualSearch.ViewLocalized(m.localizer)
 	}
-	if m.actressMergeCtl.Showing() {
-		return m.actressMergeCtl.modal.ViewLocalized(m.localizer)
+	if m.actressMerge.showing {
+		return m.actressMerge.ViewLocalized(m.localizer)
 	}
-	if m.folderPickCtl.Showing() {
-		return m.folderPickCtl.modal.ViewLocalized(m.localizer)
+	if m.folderPicker.showing {
+		return m.folderPicker.ViewLocalized(m.localizer)
 	}
 
 	// Render current view
@@ -269,8 +269,8 @@ func (m *Model) renderLogsView() string {
 		return "tui: logs view is unavailable (component not initialized)"
 	}
 	m.logViewer.SetLocalizer(m.localizer)
-	// Push current log state to the renderer before rendering
-	m.logViewer.SetLogs(m.logState.logs, m.logState.logScroll, m.logState.autoScroll)
+	logs, logScroll, autoScroll := m.logState.snapshot()
+	m.logViewer.SetLogs(logs, logScroll, autoScroll)
 	return m.logViewer.View()
 }
 

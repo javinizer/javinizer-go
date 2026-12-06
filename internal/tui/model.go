@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -265,49 +266,57 @@ func (tt *taskTracker) finishProcessing() {
 	tt.completionTime = time.Now()
 }
 
-// logState holds all log-related state: the log entries, max capacity,
-// scroll position, and auto-scroll flag.
-// Extracted from Model to reduce field count and group related concerns.
 type logState struct {
+	mu         sync.Mutex
 	logs       []logEntry
 	maxLogs    int
 	autoScroll bool
 	logScroll  int
 }
 
-// newLogState creates a logState with sensible defaults.
-func newLogState() logState {
-	return logState{
+func newLogState() *logState {
+	return &logState{
 		logs:       make([]logEntry, 0),
 		maxLogs:    1000,
 		autoScroll: true,
 	}
 }
 
-// add appends a log entry, trims to maxLogs, and adjusts scroll.
 func (ls *logState) add(entry logEntry) {
-	ls.logs = append(ls.logs, entry)
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 
-	// Trim if exceeds max
+	ls.logs = append(ls.logs, entry)
 	if len(ls.logs) > ls.maxLogs {
 		ls.logs = ls.logs[len(ls.logs)-ls.maxLogs:]
 	}
-
-	// Auto-scroll: keep scroll pinned to bottom
 	if ls.autoScroll {
 		ls.logScroll = len(ls.logs) - 1
 	}
 }
 
-// scrollUp decrements the log scroll position (clamped to 0).
+func (ls *logState) snapshot() ([]logEntry, int, bool) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
+	cp := make([]logEntry, len(ls.logs))
+	copy(cp, ls.logs)
+	return cp, ls.logScroll, ls.autoScroll
+}
+
 func (ls *logState) scrollUp() {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
 	if ls.logScroll > 0 {
 		ls.logScroll--
 	}
 }
 
-// scrollDown increments the log scroll position (clamped to max).
 func (ls *logState) scrollDown() {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
 	maxScroll := len(ls.logs) - 10
 	if maxScroll < 0 {
 		maxScroll = 0
@@ -317,13 +326,17 @@ func (ls *logState) scrollDown() {
 	}
 }
 
-// scrollToTop sets scroll to the first log entry.
 func (ls *logState) scrollToTop() {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
 	ls.logScroll = 0
 }
 
-// scrollToBottom sets scroll to the last log entry.
 func (ls *logState) scrollToBottom() {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
 	maxScroll := len(ls.logs) - 10
 	if maxScroll < 0 {
 		maxScroll = 0
@@ -331,8 +344,10 @@ func (ls *logState) scrollToBottom() {
 	ls.logScroll = maxScroll
 }
 
-// toggleAutoScroll toggles the auto-scroll flag.
 func (ls *logState) toggleAutoScroll() {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+
 	ls.autoScroll = !ls.autoScroll
 }
 
@@ -362,21 +377,17 @@ type Model struct {
 	// File browser state (extracted sub-struct)
 	browserState browserState
 
-	// Sub-controllers (extracted from Model — P-1 decomposition)
 	processingCtl processingController
-	processor     *processingCoordinator
 	browserCtl    browserController
 	eventSub      eventSubscriber
 
-	// Workflow for rescanning
 	scanSvc     ScanService
 	recursive   bool
 	actressRepo database.ActressRepositoryInterface
 
-	// Modal state (extracted into focused structs and controllers)
-	manualSearch    manualSearchModal
-	actressMergeCtl actressMergeController
-	folderPickCtl   folderPickerController
+	manualSearch manualSearchModal
+	actressMerge actressMergeModal
+	folderPicker folderPickerModal
 
 	// Task state (extracted sub-struct)
 	taskTracker taskTracker
@@ -384,8 +395,7 @@ type Model struct {
 	// Statistics
 	startTime time.Time
 
-	// Logs (extracted sub-struct)
-	logState logState
+	logState *logState
 
 	// UI state
 	ready    bool
@@ -473,17 +483,7 @@ func New(cfg TUIModelConfig) *Model {
 	}
 	m.settingsMgr.setLanguage(cfg.Language)
 
-	// Construct the localizer from the ui.language preference. A non-"auto"
-	// value is the explicit BCP 47 preference. "auto"/empty resolves the OS
-	// locale preference list via DetectOSLocale so a Japanese OS renders
-	// Japanese when a ja catalog exists (and falls back to English otherwise).
-	// Failures never block startup.
-	var prefs []string
-	if pref := strings.TrimSpace(cfg.Language); pref != "" && !strings.EqualFold(pref, autoSettingValue) {
-		prefs = []string{pref}
-	} else {
-		prefs = localization.DetectOSLocale()
-	}
+	prefs := resolveLanguagePreferences(cfg.Language)
 	if loc, err := localization.New(prefs...); err == nil {
 		m.localizer = loc
 	}
@@ -496,6 +496,64 @@ func New(cfg TUIModelConfig) *Model {
 	wireModel(m)
 
 	return m
+}
+
+// RuntimeOptions holds the startup dependencies, initial scan results, and
+// mode flags applied to a Model before launching Bubble Tea.
+type RuntimeOptions struct {
+	ConfigPath      string
+	SourcePath      string
+	DestPath        string
+	InitialScan     *ScanResult
+	ScanService     ScanService
+	Recursive       bool
+	ActressRepo     database.ActressRepositoryInterface
+	SortService     SortService
+	EventSubscriber SortEventSubscriber
+	MoveFiles       bool
+	LinkMode        organizer.LinkMode
+	DryRun          bool
+	UpdateMode      bool
+}
+
+// Configure wires startup dependencies and mode settings onto the Model in the
+// order required for settings propagation.
+func (m *Model) Configure(opts RuntimeOptions) {
+	if opts.ConfigPath != "" {
+		m.SetConfigPath(opts.ConfigPath)
+	}
+	if opts.SourcePath != "" {
+		m.SetSourcePath(opts.SourcePath)
+	}
+	if opts.InitialScan != nil {
+		summary := buildScanSummary(opts.SourcePath, opts.InitialScan)
+		m.SetFiles(summary.FileItems)
+		m.SetMatchResults(summary.Files)
+		m.AddLog("info", fmt.Sprintf("Scanned %d files", summary.TotalFiles))
+		m.AddLog("info", fmt.Sprintf("Matched %d JAV IDs", summary.MatchedCount))
+		if summary.Skipped > 0 {
+			m.AddLog("warn", fmt.Sprintf("Skipped %d files", summary.Skipped))
+		}
+	}
+	if opts.ScanService != nil {
+		m.SetScanService(opts.ScanService, opts.Recursive)
+	}
+	if opts.ActressRepo != nil {
+		m.SetActressRepo(opts.ActressRepo)
+	}
+	m.SetMoveFiles(opts.MoveFiles)
+	m.SetLinkMode(opts.LinkMode)
+	if opts.EventSubscriber != nil {
+		m.SetEventSubscriber(opts.EventSubscriber)
+	}
+	if opts.SortService != nil {
+		m.SetSortService(opts.SortService)
+	}
+	if opts.DestPath != "" {
+		m.SetDestPath(opts.DestPath)
+	}
+	m.SetDryRun(opts.DryRun)
+	m.SetUpdateMode(opts.UpdateMode)
 }
 
 // Localizer returns the TUI's localizer for translating user-facing strings.
@@ -619,12 +677,6 @@ func (m *Model) GetSelectedFiles() []string {
 	return m.browserCtl.GetSelectedFiles()
 }
 
-// SetProcessor sets the processing coordinator.
-// Settings are synced via settingsMgr.deps.apply, not directly on the processor.
-func (m *Model) SetProcessor(processor *processingCoordinator) {
-	m.processor = processor
-}
-
 // SetSortService sets the sort service and wires the settingsManager
 // deps to push settings changes to the sort service.
 func (m *Model) SetSortService(svc SortService) {
@@ -635,14 +687,6 @@ func (m *Model) SetSortService(svc SortService) {
 // SetEventSubscriber sets the JobEvent subscriber for progress updates
 func (m *Model) SetEventSubscriber(sub SortEventSubscriber) {
 	m.eventSub.SetEventSubscriber(sub)
-}
-
-// pushSettingsToSortService pushes the full settings snapshot to the sort service.
-// This replaces individual Set* methods so that adding a new toggle
-// only requires updating settingsSnapshot and settingsManager.toggle.
-// Delegates to eventSubscriber which owns the sort service reference.
-func (m *Model) pushSettingsToSortService(s settingsSnapshot) {
-	m.eventSub.pushSettingsToSortService(s)
 }
 
 // SetDryRun sets the dry-run mode and pushes the full snapshot to the processor.

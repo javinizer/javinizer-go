@@ -18,14 +18,15 @@ func TestTUIMergePolicyPreviewAndReset(t *testing.T) {
 	require.NoError(t, repo.Create(t.Context(), &source))
 	model := New(TUIModelConfig{})
 	model.SetActressRepo(repo)
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	am.open()
 	am.targetInput.SetValue(strconv.Itoa(int(target.ID)))
 	am.sourceInput.SetValue(strconv.Itoa(int(source.ID)))
 	_, cmd := am.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
 	require.Nil(t, cmd)
 	require.Equal(t, database.MergePolicyPreserveTarget, am.policy)
-	require.NoError(t, am.loadPreview())
+	am.Update(am.loadPreviewCmd()())
+	require.Empty(t, am.err)
 	require.Len(t, am.previewFields(), 5)
 	require.Empty(t, am.resolutions)
 	require.Empty(t, am.preview.ProposedMerged.LastName)
@@ -67,12 +68,13 @@ func TestTUIPreserveMergeExecutesBlankDecision(t *testing.T) {
 	require.NoError(t, repo.Create(t.Context(), &source))
 	model := New(TUIModelConfig{})
 	model.SetActressRepo(repo)
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	am.open()
 	am.policy = database.MergePolicyPreserveTarget
 	am.targetInput.SetValue(strconv.Itoa(int(target.ID)))
 	am.sourceInput.SetValue(strconv.Itoa(int(source.ID)))
-	require.NoError(t, am.loadPreview())
+	am.Update(am.loadPreviewCmd()())
+	require.Empty(t, am.err)
 	msg := am.applyCmd()()
 	am.Update(msg)
 	require.NotNil(t, am.result)
@@ -86,7 +88,7 @@ func TestTUIPreserveMergeExecutesBlankDecision(t *testing.T) {
 
 func TestTUIMergeFieldPreviewNavigation(t *testing.T) {
 	model := New(TUIModelConfig{})
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	require.Nil(t, am.previewFields())
 	am.preview = &database.ActressMergePreview{Conflicts: []database.ActressMergeConflict{{Field: "last_name", DefaultResolution: "target", TargetValue: "", SourceValue: " Source "}}}
 	require.Len(t, am.previewFields(), 1)
@@ -111,11 +113,12 @@ func TestTUIMergePolicyToggleRetainsOverrides(t *testing.T) {
 	require.NoError(t, repo.Create(t.Context(), &source))
 	model := New(TUIModelConfig{})
 	model.SetActressRepo(repo)
-	am := &model.actressMergeCtl.modal
+	am := &model.actressMerge
 	am.open()
 	am.targetInput.SetValue(strconv.Itoa(int(target.ID)))
 	am.sourceInput.SetValue(strconv.Itoa(int(source.ID)))
-	require.NoError(t, am.loadPreview())
+	am.Update(am.loadPreviewCmd()())
+	require.Empty(t, am.err)
 	am.conflictCursor = 2
 	am.Update(tea.KeyMsg{Type: tea.KeySpace})
 	require.Equal(t, "target", am.resolutions["last_name"])

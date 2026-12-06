@@ -117,24 +117,19 @@ type ProcessorOptions struct {
 	ScraperPriority []string
 }
 
-// processingCoordinator coordinates task execution for the TUI
 type processingCoordinator struct {
 	runner    backgroundRunner
-	forwardCh chan worker.JobEvent
+	forwardCh chan SortEvent
+	closeOnce sync.Once
 	factory   worker.BatchJobFactoryInterface
 	registry  scrape.ScraperInstanceResolver
-	opts      atomic.Value // stores ProcessorOptions
+	opts      atomic.Value
 }
 
 // NewProcessingCoordinator creates a new processing coordinator.
-// factory is the BatchJobFactoryInterface for constructing batch jobs and phase
-// configs without reaching into worker internals. Per NEW-1: replaces the former
-// wf/matcher/posterGen fields with a single factory seam.
-// registry carries the scraper registry for runtime scraper resolution.
-// processorCfg carries the narrow set of fields the coordinator itself reads.
 func NewProcessingCoordinator(
 	runner backgroundRunner,
-	forwardCh chan worker.JobEvent,
+	forwardCh chan SortEvent,
 	factory worker.BatchJobFactoryInterface,
 	registry scrape.ScraperInstanceResolver,
 	processorCfg TUIProcessorConfig,
@@ -305,9 +300,14 @@ func (pc *processingCoordinator) Wait() error {
 	return pc.runner.Wait()
 }
 
-// Stop stops the background runner
+// Stop stops the background runner and closes the forward event channel once.
 func (pc *processingCoordinator) Stop() {
 	pc.runner.Stop()
+	pc.closeOnce.Do(func() {
+		if pc.forwardCh != nil {
+			close(pc.forwardCh)
+		}
+	})
 }
 
 // runBatchJob creates a BatchJob for the given files, subscribes to events,
@@ -384,18 +384,27 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		applyOpts,
 	)
 
+	var fwdWg sync.WaitGroup
+	var jobSub worker.JobEventSubscriber
 	if pc.forwardCh != nil {
-		jobSub := job.Subscribe()
+		jobSub = job.Subscribe()
+		fwdWg.Add(1)
 		go func() {
+			defer fwdWg.Done()
 			defer jobSub.Close()
 			for evt := range jobSub.Events() {
 				select {
-				case pc.forwardCh <- evt:
+				case pc.forwardCh <- translateJobEvent(evt):
 				default:
 				}
 			}
 		}()
 	}
 
-	return job.Run(jobCtx)
+	err := job.Run(jobCtx)
+	if jobSub != nil {
+		jobSub.Close()
+		fwdWg.Wait()
+	}
+	return err
 }
