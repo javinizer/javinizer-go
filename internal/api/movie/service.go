@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -26,6 +27,8 @@ type MovieDeps struct {
 	PosterGenFn          func() poster.PosterGenerator
 	AllowedDirs          []string
 	AllowedDirsFn        func() []string
+	SecurityCfg          *core.SecurityNarrowConfig
+	SecurityCfgFn        func() *core.SecurityNarrowConfig
 	RequestTimeoutFn     func() time.Duration
 	BeginOfflineEvidence func(context.Context, bool) (context.Context, func(), error)
 }
@@ -62,6 +65,16 @@ func WithAllowedDirsFn(fn func() []string) MovieDepsOption {
 	return func(d *MovieDeps) { d.AllowedDirsFn = fn }
 }
 
+// WithSecurityConfig sets the full security configuration for NFO path validation.
+func WithSecurityConfig(cfg *core.SecurityNarrowConfig) MovieDepsOption {
+	return func(d *MovieDeps) { d.SecurityCfg = cfg }
+}
+
+// WithSecurityConfigFn sets a live getter for the full security configuration so config reloads take effect immediately.
+func WithSecurityConfigFn(fn func() *core.SecurityNarrowConfig) MovieDepsOption {
+	return func(d *MovieDeps) { d.SecurityCfgFn = fn }
+}
+
 // WithPosterGen sets the poster generator for temp poster creation during scrape/rescrape.
 func WithPosterGen(pg poster.PosterGenerator) MovieDepsOption {
 	return func(d *MovieDeps) { d.PosterGen = pg }
@@ -91,6 +104,20 @@ func (d MovieDeps) getAllowedDirs() []string {
 		return d.AllowedDirsFn()
 	}
 	return d.AllowedDirs
+}
+
+func (d MovieDeps) getSecurityConfig() *core.SecurityNarrowConfig {
+	if d.SecurityCfgFn != nil {
+		if cfg := d.SecurityCfgFn(); cfg != nil {
+			return cfg
+		}
+	}
+	if d.SecurityCfg != nil {
+		return d.SecurityCfg
+	}
+	return &core.SecurityNarrowConfig{
+		AllowedDirectories: d.getAllowedDirs(),
+	}
 }
 
 func (d MovieDeps) getPosterGen() poster.PosterGenerator {

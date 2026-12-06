@@ -50,11 +50,7 @@ func compareNFO(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Get allowed directories from service for path validation
-		allowedDirs := deps.getAllowedDirs()
-
-		// Validate the NFO path against security constraints
-		validatedPath, err := validateNFOPath(req.NFOPath, allowedDirs)
+		validatedPath, err := validateNFOPathWithSecurity(req.NFOPath, deps.getSecurityConfig())
 		if err != nil {
 			if errors.Is(err, ErrNFONotFound) {
 				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error()})

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -136,7 +138,14 @@ func NewServer(rt *core.APIRuntime) *gin.Engine {
 	}
 
 	router := gin.New()
-	router.Use(gin.LoggerWithWriter(logging.OutputWriter()), gin.RecoveryWithWriter(logging.ErrorOutputWriter()))
+	configureTrustedProxies(router, rt.GetAPIConfig().TrustedProxies)
+	router.Use(
+		gin.LoggerWithConfig(gin.LoggerConfig{
+			Output:    logging.OutputWriter(),
+			Formatter: formatGinLogLine,
+		}),
+		gin.RecoveryWithWriter(logging.ErrorOutputWriter()),
+	)
 	webAssets := loadWebUIAssets()
 
 	registerCORSMiddleware(router, rt)
@@ -183,4 +192,59 @@ func LogServerInfo(cfg *config.Config) {
 	logging.Infof("📚 API Documentation (Scalar): http://%s/docs", addr)
 	logging.Infof("📖 Swagger UI: http://%s/swagger/index.html", addr)
 	logging.Infof("🏥 Health check: http://%s/health", addr)
+}
+
+func configureTrustedProxies(router *gin.Engine, trustedProxies []string) {
+	if len(trustedProxies) == 0 {
+		_ = router.SetTrustedProxies(nil)
+		return
+	}
+	if err := router.SetTrustedProxies(trustedProxies); err != nil {
+		logging.Warnf("Invalid trusted_proxies configuration (%v), disabling proxy header trust", err)
+		_ = router.SetTrustedProxies(nil)
+	}
+}
+
+func formatGinLogLine(param gin.LogFormatterParams) string {
+	latency := param.Latency
+	if latency > time.Minute {
+		latency = latency.Truncate(time.Second)
+	}
+	return fmt.Sprintf("[GIN] %v | %3d | %13v | %15s | %-7s %#v\n%s",
+		param.TimeStamp.Format("2006/01/02 - 15:04:05"),
+		param.StatusCode,
+		latency,
+		param.ClientIP,
+		param.Method,
+		sanitizeLogPath(param.Path),
+		param.ErrorMessage,
+	)
+}
+
+func sanitizeLogPath(rawPath string) string {
+	path, rawQuery, found := strings.Cut(rawPath, "?")
+	if !found || rawQuery == "" {
+		return rawPath
+	}
+	parts := strings.Split(rawQuery, "&")
+	redacted := false
+	for i, part := range parts {
+		key, _, hasEq := strings.Cut(part, "=")
+		unescapedKey, err := url.QueryUnescape(key)
+		if err != nil {
+			unescapedKey = key
+		}
+		if strings.EqualFold(strings.TrimSpace(unescapedKey), "session") {
+			if hasEq {
+				parts[i] = key + "=[REDACTED]"
+			} else {
+				parts[i] = "[REDACTED]"
+			}
+			redacted = true
+		}
+	}
+	if !redacted {
+		return rawPath
+	}
+	return path + "?" + strings.Join(parts, "&")
 }

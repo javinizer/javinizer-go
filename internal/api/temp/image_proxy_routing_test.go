@@ -1,0 +1,170 @@
+package temp
+
+import (
+	"bufio"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
+	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ssrf"
+)
+
+func startMockSOCKS5ImageProxy(t *testing.T, imgData []byte) (string, *atomic.Int32, *sync.Mutex, *[]string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var hits atomic.Int32
+	var mu sync.Mutex
+	var targets []string
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				hdr := make([]byte, 2)
+				if _, err := io.ReadFull(c, hdr); err != nil {
+					return
+				}
+				methods := make([]byte, hdr[1])
+				if _, err := io.ReadFull(c, methods); err != nil {
+					return
+				}
+				if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
+					return
+				}
+				reqHdr := make([]byte, 4)
+				if _, err := io.ReadFull(c, reqHdr); err != nil {
+					return
+				}
+				var targetHost string
+				switch reqHdr[3] {
+				case 0x01:
+					ip := make([]byte, 4)
+					if _, err := io.ReadFull(c, ip); err != nil {
+						return
+					}
+					targetHost = net.IP(ip).String()
+				case 0x03:
+					l := make([]byte, 1)
+					if _, err := io.ReadFull(c, l); err != nil {
+						return
+					}
+					name := make([]byte, l[0])
+					if _, err := io.ReadFull(c, name); err != nil {
+						return
+					}
+					targetHost = string(name)
+				default:
+					return
+				}
+				portBuf := make([]byte, 2)
+				if _, err := io.ReadFull(c, portBuf); err != nil {
+					return
+				}
+				port := binary.BigEndian.Uint16(portBuf)
+				mu.Lock()
+				targets = append(targets, fmt.Sprintf("%s:%d", targetHost, port))
+				mu.Unlock()
+				if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0}); err != nil {
+					return
+				}
+				br := bufio.NewReader(c)
+				if _, err := http.ReadRequest(br); err != nil {
+					return
+				}
+				hits.Add(1)
+				resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", len(imgData))
+				_, _ = c.Write([]byte(resp))
+				_, _ = c.Write(imgData)
+			}(conn)
+		}
+	}()
+
+	return "socks5://" + ln.Addr().String(), &hits, &mu, &targets
+}
+
+func TestServeTempImage_HonorsConfiguredProxy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	}))
+
+	imgData := jpegBytes("proxied-image")
+	proxyURL, proxyHits, mu, targets := startMockSOCKS5ImageProxy(t, imgData)
+
+	for _, cacheEnabled := range []bool{false, true} {
+		name := "uncached"
+		if cacheEnabled {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			before := proxyHits.Load()
+
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.System.TempDir = t.TempDir()
+			cfg.System.ImageCacheEnabled = cacheEnabled
+			cfg.System.ImageCacheTTLHours = 24
+			cfg.Scrapers.Proxy = models.ProxyConfig{
+				Enabled:        true,
+				DefaultProfile: "main",
+				Profiles: map[string]models.ProxyProfile{
+					"main": {URL: proxyURL},
+				},
+			}
+
+			deps := &core.APIDeps{
+				CoreDeps: &commandutil.CoreDeps{},
+				Fs:       afero.NewMemMapFs(),
+			}
+			deps.CoreDeps.SetConfig(cfg)
+			rt := core.NewAPIRuntime(deps)
+			rt.InitAPIConfig()
+
+			router := gin.New()
+			router.GET("/temp/image", serveTempImage(rt))
+
+			target := "http://localhost/" + name + ".jpg"
+			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, imgData, w.Body.Bytes())
+			assert.Equal(t, before+1, proxyHits.Load(), "image proxy request must route through configured proxy")
+		})
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, *targets, 2)
+	for _, target := range *targets {
+		assert.Equal(t, "93.184.216.34:80", target)
+	}
+}

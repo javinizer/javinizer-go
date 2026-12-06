@@ -39,6 +39,13 @@ func (c *Config) Redact() *Config {
 		if s.APIKey != "" {
 			s.APIKey = models.RedactedValue
 		}
+		if len(s.Cookies) > 0 {
+			redactedCookies := make(map[string]string, len(s.Cookies))
+			for k, v := range s.Cookies {
+				redactedCookies[k] = redactString(v)
+			}
+			s.Cookies = redactedCookies
+		}
 	}
 
 	return copy

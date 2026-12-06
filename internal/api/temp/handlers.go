@@ -197,7 +197,8 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			userAgent = config.DefaultUserAgent
 		}
 		referer := resolveTempImageReferer(fetchURL, tempCfg.ScraperReferer)
-		httpClient := ssrf.NewSSRFSafeClient(60 * time.Second)
+		httpClient := core.NewMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, 60*time.Second)
+		defer httpClient.CloseIdleConnections()
 
 		v, ferr, _ := imageCacheGroup.Do(normalizedURL, func() (any, error) {
 			res := fetchAndCache(c.Request.Context(), fs, cacheDir, normalizedURL, fetchURL, httpClient, userAgent, referer, tempCfg.ImageCacheMaxSizeMB)
@@ -296,7 +297,8 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 		return
 	}
 
-	httpClient := ssrf.NewSSRFSafeClient(60 * time.Second)
+	httpClient := core.NewMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, 60*time.Second)
+	defer httpClient.CloseIdleConnections()
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, downloadURL, nil)
 	if err != nil {
