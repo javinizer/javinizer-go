@@ -46,11 +46,9 @@ type scraper struct {
 	maxRetries        int
 	respectRetryAfter bool
 	retryBackoffBase  time.Duration
-	proxyOverride     *models.ProxyConfig
-	downloadProxy     *models.ProxyConfig
 	rateLimiter       *ratelimit.Limiter
-	settings          models.ScraperSettings  // stores the full settings for Config() method
-	dumpLookup        models.R18DevDumpLookup // optional local dump for exact content_id resolution
+	settings          models.ScraperSettings
+	dumpLookup        models.R18DevDumpLookup
 }
 
 // New creates a new R18.dev scraper
@@ -94,8 +92,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		rateLimiter:       ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		maxRetries:        maxRetries,
 		respectRetryAfter: respectRetryAfter,
-		proxyOverride:     settings.Proxy,
-		downloadProxy:     settings.DownloadProxy,
 		settings:          *settings,
 		dumpLookup:        dumpLookup,
 	}
@@ -128,15 +124,8 @@ func (s *scraper) Close() error {
 	return nil
 }
 
-// CanHandleURL returns true if this scraper can handle the given URL
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "r18.dev" || strings.HasSuffix(host, ".r18.dev") ||
-		host == "r18.com" || strings.HasSuffix(host, ".r18.com")
+	return scraperutil.URLMatchesHost(rawURL, "r18.dev", "r18.com")
 }
 
 // ExtractIDFromURL extracts the movie ID from an R18.dev URL
@@ -241,14 +230,7 @@ func redactLogURL(rawURL string) string {
 }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "r18.dev" || strings.HasSuffix(host, ".r18.dev") {
-		return s.downloadProxy, s.proxyOverride, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "r18.dev")
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {

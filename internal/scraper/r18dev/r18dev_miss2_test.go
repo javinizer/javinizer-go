@@ -352,9 +352,7 @@ func TestResolveDownloadProxyForHost_Miss2_Subdomain(t *testing.T) {
 	downloadProxy := &models.ProxyConfig{Enabled: true}
 	overrideProxy := &models.ProxyConfig{Enabled: true}
 	s := &scraper{
-		downloadProxy: downloadProxy,
-		proxyOverride: overrideProxy,
-		settings:      models.ScraperSettings{DownloadProxy: downloadProxy, Proxy: overrideProxy},
+		settings: models.ScraperSettings{DownloadProxy: downloadProxy, Proxy: overrideProxy},
 	}
 	dp, op, ok := s.ResolveDownloadProxyForHost("api.r18.dev")
 	assert.True(t, ok)

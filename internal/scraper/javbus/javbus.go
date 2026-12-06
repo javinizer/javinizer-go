@@ -3,7 +3,6 @@ package javbus
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"path"
 	"regexp"
@@ -36,18 +35,14 @@ var (
 
 // scraper implements the JavBus scraper.
 type scraper struct {
-	client        *resty.Client
-	enabled       bool
-	baseURL       string
-	language      string
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
-	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings // stores the full settings for Config() method
+	client      *resty.Client
+	enabled     bool
+	baseURL     string
+	language    string
+	rateLimiter *ratelimit.Limiter
+	settings    models.ScraperSettings
 }
 
-// New creates a new JavBus scraper.
-// newScraper creates a new JavBus scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
@@ -61,25 +56,14 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 			"existmag": "mag",
 		}),
 	)
-	client := result.Client
-
-	base := strings.TrimSpace(settings.BaseURL)
-	if base == "" {
-		base = defaultBaseURL
-	}
-	base = strings.TrimRight(base, "/")
-
-	lang := normalizeLanguage(settings.Language)
 
 	s := &scraper{
-		client:        client,
-		enabled:       settings.Enabled,
-		baseURL:       base,
-		language:      lang,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		proxyOverride: settings.Proxy,
-		downloadProxy: settings.DownloadProxy,
-		settings:      *settings,
+		client:      result.Client,
+		enabled:     settings.Enabled,
+		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+		language:    normalizeLanguage(settings.Language),
+		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
+		settings:    *settings,
 	}
 
 	if result.ProxyEnabled && result.ProxyProfile.URL != "" {
@@ -89,49 +73,29 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	return s
 }
 
-// Name returns the scraper identifier.
 func (s *scraper) Name() string {
 	return "javbus"
 }
 
-// IsEnabled returns whether the scraper is enabled.
 func (s *scraper) IsEnabled() bool {
 	return s.enabled
 }
 
-// Config returns the scraper's configuration
 func (s *scraper) Config() *models.ScraperSettings {
 	cloned := s.settings.Clone()
 	return &cloned
 }
 
-// Close cleans up resources held by the scraper
 func (s *scraper) Close() error {
 	return nil
 }
 
-// ResolveDownloadProxyForHost declares JavBus-owned media hosts for downloader proxy routing.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "javbus.com" || strings.HasSuffix(host, ".javbus.com") ||
-		host == "javbus.org" || strings.HasSuffix(host, ".javbus.org") {
-		return s.settings.DownloadProxy, s.settings.Proxy, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "javbus.com", "javbus.org")
 }
 
-// GetURL attempts to find a detail URL for the given movie ID.
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "javbus.com" || strings.HasSuffix(host, ".javbus.com") ||
-		host == "javbus.org" || strings.HasSuffix(host, ".javbus.org")
+	return scraperutil.URLMatchesHost(rawURL, "javbus.com", "javbus.org")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
@@ -172,17 +136,8 @@ func (s *scraper) ScrapeURL(ctx context.Context, url string) (*models.ScraperRes
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch JavBus detail page: %w", err)
 	}
-	if status == 404 {
-		return nil, models.NewScraperNotFoundError("JavBus", "page not found")
-	}
-	if status == 429 {
-		return nil, models.NewScraperStatusError("JavBus", http.StatusTooManyRequests, "rate limited")
-	}
-	if status == 403 || status == 451 {
-		return nil, models.NewScraperStatusError("JavBus", status, "access blocked")
-	}
-	if status != 200 {
-		return nil, models.NewScraperStatusError("JavBus", status, fmt.Sprintf("JavBus returned status code %d", status))
+	if err := scraperutil.CheckHTTPStatus("JavBus", status); err != nil {
+		return nil, err
 	}
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))

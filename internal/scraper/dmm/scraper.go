@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/spf13/afero"
 	"golang.org/x/sync/singleflight"
 )
@@ -52,8 +53,6 @@ type scraper struct {
 	browserConfig models.BrowserConfig
 	contentIDRepo models.ContentIDMappingRepositoryInterface
 	proxyProfile  *models.ProxyProfile
-	proxyOverride *models.ProxyConfig
-	downloadProxy *models.ProxyConfig
 	rateLimiter   *ratelimit.Limiter
 	// videoSearchLimiter paces the video.dmm.co.jp search API separately:
 	// it is a different host from the pages rateLimiter protects.
@@ -150,8 +149,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		browserConfig:      opts.Browser,
 		contentIDRepo:      opts.ContentIDRepo,
 		proxyProfile:       proxyProfile,
-		proxyOverride:      settings.Proxy,
-		downloadProxy:      settings.DownloadProxy,
 		rateLimiter:        ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		videoSearchLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		settings:           *settings,
@@ -215,8 +212,7 @@ func (s *scraper) CanHandleURL(rawURL string) bool {
 	if strings.HasPrefix(host, "pics.") || strings.HasPrefix(host, "awsimgsrc.") {
 		return false
 	}
-	return host == "dmm.co.jp" || strings.HasSuffix(host, ".dmm.co.jp") ||
-		host == "dmm.com" || strings.HasSuffix(host, ".dmm.com")
+	return scraperutil.MatchesHostSuffix(host, "dmm.co.jp", "dmm.com")
 }
 
 func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
@@ -234,16 +230,5 @@ func (s *scraper) ExtractIDFromURL(urlStr string) (string, error) {
 }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
-		return nil, nil, false
-	}
-	if host == "libredmm.com" || strings.HasSuffix(host, ".libredmm.com") {
-		return nil, nil, false
-	}
-	if host == "dmm.co.jp" || strings.HasSuffix(host, ".dmm.co.jp") ||
-		host == "dmm.com" || strings.HasSuffix(host, ".dmm.com") {
-		return s.downloadProxy, s.proxyOverride, true
-	}
-	return nil, nil, false
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dmm.co.jp", "dmm.com")
 }
