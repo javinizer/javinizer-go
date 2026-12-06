@@ -27,13 +27,7 @@ describe('unsaved proxy profile tests', () => {
 		});
 		const store = createProxyStore({
 			getConfig: () => config,
-			setConfig: vi.fn(),
-			getError: () => null,
 			setError: vi.fn(),
-			getScrapers: () => [],
-			setScrapers: vi.fn(),
-			getScraperConfigNames: () => [],
-			ensureProxyProfilesInitialized: vi.fn(),
 		});
 		await store.runNamedProxyProfileTest(name);
 		expect(apiClient.testProxy).toHaveBeenLastCalledWith({
@@ -79,5 +73,41 @@ describe('unsaved proxy profile tests', () => {
 			store.setProxyProfileField('main', 'password', 'changed');
 			expect(store.canSaveProfile('backup')).toBe(false);
 		}
+	});
+
+	it('tracks proxy baseline dirtiness, save guard, and verification token payload', async () => {
+		const profiles = {
+			main: { url: 'http://127.0.0.1:7890', username: '', password: '' },
+		};
+		const config = {
+			scrapers: { proxy: { enabled: true, default_profile: 'main', profiles } },
+		} as Config;
+		const store = createProxyStore({
+			getConfig: () => config,
+			setError: vi.fn(),
+		});
+
+		store.updateProxyConfigBaseline();
+		expect(store.checkProxyConfigDirty()).toBe(false);
+		expect(store.canSafelySave()).toBe(true);
+		expect(store.hasUnsavedProxyChanges()).toBe(false);
+
+		store.setProxyProfileField('main', 'url', 'http://127.0.0.1:7899');
+		expect(store.checkProxyConfigDirty()).toBe(true);
+		expect(store.canSafelySave()).toBe(false);
+
+		vi.mocked(apiClient.testProxy).mockResolvedValueOnce({
+			success: true,
+			mode: 'direct',
+			target_url: 'http://example.com',
+			status_code: 200,
+			duration_ms: 1,
+			message: 'ok',
+			verification_token: 'tok-global',
+		});
+		await store.runNamedProxyProfileTest('main');
+		expect(store.hasUnsavedProxyChanges()).toBe(true);
+		expect(store.canSafelySave()).toBe(true);
+		expect(store.buildVerificationTokenPayload()).toEqual({ global: 'tok-global' });
 	});
 });

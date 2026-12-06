@@ -1,9 +1,16 @@
-	import * as m from '$lib/paraglide/messages';
+import * as m from '$lib/paraglide/messages';
+import { untrack } from 'svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
-import { isTestValid, type TestResult, type ScraperProxyMode } from '$lib/proxy/proxy-logic';
-import type { Config, ScraperSettings, ProxyConfig } from '$lib/api/types';
-import { type ScraperItem } from './scraper-store.svelte';
+import {
+	ensureProxyProfilesInitialized,
+	getProxyProfileNames as getProxyProfileNamesFromConfig,
+	getScraperConfigNames,
+	isProxyConfigDirty,
+	isTestValid,
+	type TestResult,
+} from '$lib/proxy/proxy-logic';
+import type { Config, ScraperSettings } from '$lib/api/types';
 
 export interface ProxyStore {
 	testingProxy: boolean;
@@ -14,17 +21,22 @@ export interface ProxyStore {
 	globalProxyTestResult: TestResult | null;
 	globalFlareSolverrTestResult: TestResult | null;
 	verificationTokens: Record<string, string>;
+	proxyConfigBaseline: string;
+	flaresolverrConfigBaseline: string;
 	canSaveProfile: (profileName: string) => boolean;
 	canSaveGlobalProxy: () => boolean;
 	canSaveGlobalFlareSolverr: () => boolean;
+	updateProxyConfigBaseline: () => void;
+	checkProxyConfigDirty: () => boolean;
+	hasUnsavedProxyChanges: () => boolean;
+	canSafelySave: () => boolean;
+	buildVerificationTokenPayload: () => Record<string, string>;
 	isTestExpired: (result: TestResult | null | undefined) => boolean;
 	hasPendingProxyTests: () => boolean;
 	invalidateProfileTest: (profileName: string) => void;
 	invalidateGlobalProxyTest: () => void;
 	invalidateGlobalFlareSolverrTest: () => void;
 	getProxyProfileNames: () => string[];
-	proxyProfileChoices: () => { value: string; label: string }[];
-	refreshLocalProxyProfileChoices: (scrapers: ScraperItem[]) => ScraperItem[];
 	addProxyProfile: () => void;
 	removeProxyProfile: (name: string) => void;
 	renameProxyProfile: (oldName: string, rawNewName: string) => void;
@@ -42,13 +54,8 @@ export interface ProxyStore {
 
 interface ProxyStoreDeps {
 	getConfig: () => Config | null;
-	setConfig: (config: Config | null) => void;
-	getError: () => string | null;
 	setError: (error: string | null) => void;
-	getScrapers: () => ScraperItem[];
-	setScrapers: (scrapers: ScraperItem[]) => void;
-	getScraperConfigNames: () => string[];
-	ensureProxyProfilesInitialized: () => void;
+	getConfigVersion?: () => number;
 }
 
 const TEST_VALIDITY_MS = 5 * 60 * 1000;
@@ -62,6 +69,73 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 	let globalProxyTestResult = $state<TestResult | null>(null);
 	let globalFlareSolverrTestResult = $state<TestResult | null>(null);
 	let verificationTokens = $state<Record<string, string>>({});
+	let proxyConfigBaseline = $state<string>('');
+	let flaresolverrConfigBaseline = $state<string>('');
+
+	function updateProxyConfigBaseline(): void {
+		const config = deps.getConfig();
+		proxyConfigBaseline = JSON.stringify(config?.scrapers?.proxy);
+		flaresolverrConfigBaseline = JSON.stringify(config?.scrapers?.flaresolverr);
+	}
+
+	if (deps.getConfigVersion) {
+		const getConfigVersion = deps.getConfigVersion;
+		$effect(() => {
+			if (getConfigVersion() > 0) {
+				untrack(() => updateProxyConfigBaseline());
+			}
+		});
+	}
+
+	function checkProxyConfigDirty(): boolean {
+		const config = deps.getConfig();
+		return (
+			isProxyConfigDirty(config?.scrapers?.proxy, proxyConfigBaseline) ||
+			isProxyConfigDirty(config?.scrapers?.flaresolverr, flaresolverrConfigBaseline)
+		);
+	}
+
+	function hasUnsavedProxyChanges(): boolean {
+		return (
+			Object.keys(profileTestResults).length > 0 ||
+			globalProxyTestResult !== null ||
+			globalFlareSolverrTestResult !== null
+		);
+	}
+
+	function canSafelySave(): boolean {
+		if (!checkProxyConfigDirty()) return true;
+
+		const config = deps.getConfig();
+		const globalProxyEnabled = config?.scrapers?.proxy?.enabled ?? false;
+		const flaresolverrEnabled = config?.scrapers?.flaresolverr?.enabled ?? false;
+
+		if (
+			globalProxyEnabled &&
+			!isTestValid(globalProxyTestResult, config?.scrapers?.proxy, TEST_VALIDITY_MS)
+		)
+			return false;
+		if (
+			flaresolverrEnabled &&
+			!isTestValid(globalFlareSolverrTestResult, config?.scrapers?.flaresolverr, TEST_VALIDITY_MS)
+		)
+			return false;
+
+		for (const name of Object.keys(profileTestResults)) {
+			const currentProfile = config?.scrapers?.proxy?.profiles?.[name];
+			if (!isTestValid(profileTestResults[name], currentProfile, TEST_VALIDITY_MS)) return false;
+		}
+
+		return true;
+	}
+
+	function buildVerificationTokenPayload(): Record<string, string> {
+		const tokens: Record<string, string> = {};
+		if (verificationTokens['global']) tokens['global'] = verificationTokens['global'];
+		if (verificationTokens['flaresolverr'])
+			tokens['flaresolverr'] = verificationTokens['flaresolverr'];
+		return tokens;
+	}
 
 	function canSaveProfile(profileName: string): boolean {
 		const result = profileTestResults[profileName];
@@ -132,35 +206,14 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 	}
 
 	function getProxyProfileNames(): string[] {
-		if (!deps.getConfig()?.scrapers?.proxy?.profiles) return [];
-		return Object.keys(deps.getConfig()!.scrapers!.proxy!.profiles!).sort();
-	}
-
-	function proxyProfileChoices() {
-		return [
-			{ value: '', label: 'Inherit Default' },
-			...getProxyProfileNames().map((name) => ({ value: name, label: name })),
-		];
-	}
-
-	function refreshLocalProxyProfileChoices(scrapers: ScraperItem[]): ScraperItem[] {
-		const choices = proxyProfileChoices();
-		return scrapers.map((scraper) => ({
-			...scraper,
-			options: (scraper.options || []).map((option) => {
-				if (option.key === 'proxy.profile') {
-					return { ...option, choices };
-				}
-				return option;
-			}),
-		}));
+		return getProxyProfileNamesFromConfig(deps.getConfig());
 	}
 
 	function updateScraperProfileRefs(oldName: string, newName: string): void {
 		const config = deps.getConfig();
 		if (!config?.scrapers) return;
 		const sc = config.scrapers;
-		deps.getScraperConfigNames().forEach((scraperName: string) => {
+		getScraperConfigNames(config).forEach((scraperName: string) => {
 			const scraperCfg = sc[scraperName] as ScraperSettings | undefined;
 			if (scraperCfg?.proxy?.profile === oldName) scraperCfg.proxy.profile = newName;
 		});
@@ -185,7 +238,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		}
 		updateScraperProfileRefs(oldName, newName);
 		config.scrapers.proxy.profiles = { ...config.scrapers.proxy.profiles };
-		deps.setScrapers(refreshLocalProxyProfileChoices(deps.getScrapers()));
 
 		if (profileTestResults[oldName]) {
 			const nextResults = { ...profileTestResults };
@@ -203,7 +255,7 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 	function addProxyProfile(): void {
 		const config = deps.getConfig();
 		if (!config) return;
-		deps.ensureProxyProfilesInitialized();
+		ensureProxyProfilesInitialized(config);
 		const sc = config.scrapers;
 		if (!sc) return;
 		let idx = 1;
@@ -223,7 +275,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 			sc.proxy!.default_profile = name;
 		}
 		sc.proxy!.profiles = { ...sc.proxy!.profiles };
-		deps.setScrapers(refreshLocalProxyProfileChoices(deps.getScrapers()));
 		invalidateGlobalProxyTest();
 	}
 
@@ -238,7 +289,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 			config.scrapers.proxy.default_profile = names[0] ?? '';
 		}
 		config.scrapers.proxy.profiles = { ...config.scrapers.proxy.profiles };
-		deps.setScrapers(refreshLocalProxyProfileChoices(deps.getScrapers()));
 
 		if (profileTestResults[name]) {
 			const next = { ...profileTestResults };
@@ -269,7 +319,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		savingProfile[profileName] = true;
 		deps.setError(null);
 		config.scrapers.proxy.profiles = { ...config.scrapers.proxy.profiles };
-		deps.setScrapers(refreshLocalProxyProfileChoices(deps.getScrapers()));
 		try {
 			await apiClient.request('/api/v1/config', {
 				method: 'PUT',
@@ -340,12 +389,20 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 
 			if (result.success) {
 				toastStore.success(
-					m.settings_proxy_profile_test_passed({ name: profileName, duration: result.duration_ms, message: result.message }),
+					m.settings_proxy_profile_test_passed({
+						name: profileName,
+						duration: result.duration_ms,
+						message: result.message,
+					}),
 					7000,
 				);
 			} else {
 				toastStore.error(
-					m.settings_proxy_profile_test_failed({ name: profileName, duration: result.duration_ms, message: result.message }),
+					m.settings_proxy_profile_test_failed({
+						name: profileName,
+						duration: result.duration_ms,
+						message: result.message,
+					}),
 					7000,
 				);
 			}
@@ -407,11 +464,20 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 
 				if (result.success) {
 					toastStore.success(
-						m.settings_proxy_test_passed_msg({ duration: result.duration_ms, message: result.message }),
+						m.settings_proxy_test_passed_msg({
+							duration: result.duration_ms,
+							message: result.message,
+						}),
 						7000,
 					);
 				} else {
-					toastStore.error(m.settings_proxy_test_failed_msg({ duration: result.duration_ms, message: result.message }), 7000);
+					toastStore.error(
+						m.settings_proxy_test_failed_msg({
+							duration: result.duration_ms,
+							message: result.message,
+						}),
+						7000,
+					);
 				}
 			} catch (e) {
 				globalProxyTestResult = { success: false, timestamp: Date.now() };
@@ -468,18 +534,25 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 
 				if (result.success) {
 					toastStore.success(
-						m.settings_proxy_flaresolverr_test_passed_msg({ duration: result.duration_ms, message: result.message }),
+						m.settings_proxy_flaresolverr_test_passed_msg({
+							duration: result.duration_ms,
+							message: result.message,
+						}),
 						7000,
 					);
 				} else {
 					toastStore.error(
-						m.settings_proxy_flaresolverr_test_failed_msg({ duration: result.duration_ms, message: result.message }),
+						m.settings_proxy_flaresolverr_test_failed_msg({
+							duration: result.duration_ms,
+							message: result.message,
+						}),
 						7000,
 					);
 				}
 			} catch (e) {
 				globalFlareSolverrTestResult = { success: false, timestamp: Date.now() };
-				const msg = e instanceof Error ? e.message : m.settings_proxy_flaresolverr_test_failed_generic();
+				const msg =
+					e instanceof Error ? e.message : m.settings_proxy_flaresolverr_test_failed_generic();
 				toastStore.error(msg, 7000);
 			} finally {
 				testingFlareSolverr = false;
@@ -519,17 +592,26 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		get verificationTokens() {
 			return verificationTokens;
 		},
+		get proxyConfigBaseline() {
+			return proxyConfigBaseline;
+		},
+		get flaresolverrConfigBaseline() {
+			return flaresolverrConfigBaseline;
+		},
 		canSaveProfile,
 		canSaveGlobalProxy,
 		canSaveGlobalFlareSolverr,
+		updateProxyConfigBaseline,
+		checkProxyConfigDirty,
+		hasUnsavedProxyChanges,
+		canSafelySave,
+		buildVerificationTokenPayload,
 		isTestExpired,
 		hasPendingProxyTests,
 		invalidateProfileTest,
 		invalidateGlobalProxyTest,
 		invalidateGlobalFlareSolverrTest,
 		getProxyProfileNames,
-		proxyProfileChoices,
-		refreshLocalProxyProfileChoices,
 		addProxyProfile,
 		removeProxyProfile,
 		renameProxyProfile,
