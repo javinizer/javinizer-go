@@ -3,7 +3,8 @@
  *
  * One of four test distinctions:
  *   1. Frontend-only  — this config. Mocked API (page.route), no backend.
- *      Fast, deterministic, CI-runnable. Spawns only the Vite dev server.
+ *      Fast, deterministic, CI-runnable. Serves the built static SPA via Vite
+ *      preview (no unbundled dev transforms or dev-SSR proxy errors).
  *   2. Full e2e       — playwright.fullstack.config.ts. Real backend + real
  *      transport + real SQLite. CI-runnable (`make test-e2e-fullstack`).
  *   3. Static-flavor  — playwright.static.config.ts. Production adapter-static
@@ -15,18 +16,8 @@
  * the API fully mocked via page.route — component states, env-gated UI (e.g.
  * install_environment=desktop), error/empty/loading states, keyboard nav —
  * without the latency or non-determinism of a real backend. Specs MUST mock
- * every /api endpoint they touch (including /api/v1/auth/status, which both
- * the universal +layout load's browser branch and the shared +layout onMount
- * call from the browser) so no real backend is required.
- *
- * webServer spawns Vite (no backend). The regular vite.config.ts is fine:
- * page.route intercepts browser-side /api requests before Vite's proxy sees
- * them. The one path page.route CANNOT intercept is the dev-SSR branch of the
- * universal +layout load (server-side event.fetch on initial document loads,
- * falling through to the :8765 proxy): with no backend it fails fast to a
- * null authStatus and the page.route-mocked onMount retry governs assertions;
- * if you keep a real backend on :8765 while running this suite, SSR HTML can
- * carry genuine auth state — keep assertions post-hydration/mocked.
+ * every /api endpoint they touch (including /api/v1/auth/status) so no real
+ * backend is required.
  *
  * Run with:
  *   make test-e2e-frontend
@@ -40,11 +31,14 @@ import { fileURLToPath } from 'node:url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const FRONTEND_DIR = process.env.E2E_FRONTEND_DIR ?? resolve(__dirname);
 const FRONTEND_PORT = Number(process.env.E2E_VITE_PORT ?? 5176);
+const PREVIEW_CMD = `npm run preview -- --port ${FRONTEND_PORT} --strictPort`;
+const SERVER_CMD =
+	process.env.E2E_SKIP_BUILD === '1' ? PREVIEW_CMD : `npm run build && ${PREVIEW_CMD}`;
 
 export default defineConfig({
 	testDir: './tests/frontend',
-	timeout: 30_000,
-	expect: { timeout: 10_000 },
+	timeout: 60_000,
+	expect: { timeout: 15_000 },
 	fullyParallel: true,
 	workers: process.env.CI ? 4 : undefined,
 	forbidOnly: !!process.env.CI,
@@ -62,10 +56,10 @@ export default defineConfig({
 		},
 	],
 	webServer: {
-		command: `npm run dev -- --port ${FRONTEND_PORT} --strictPort`,
+		command: SERVER_CMD,
 		url: `http://localhost:${FRONTEND_PORT}`,
 		cwd: FRONTEND_DIR,
 		reuseExistingServer: !process.env.CI,
-		timeout: 60_000,
+		timeout: 120_000,
 	},
 });

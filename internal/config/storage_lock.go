@@ -15,8 +15,9 @@ const (
 	configLockWaitInterval = 50 * time.Millisecond
 	configLockStaleAge     = 2 * time.Minute
 
-	lockRetryAttempts = 3
-	lockRetryBackoff  = 100 * time.Millisecond
+	lockRetryAttempts     = 3
+	lockRetryBackoff      = 100 * time.Millisecond
+	lockOpenRetryAttempts = 15
 )
 
 var (
@@ -161,6 +162,11 @@ func shouldReapConfigLock(content []byte, modTime time.Time, now time.Time) bool
 	return !isProcessAlive(pid)
 }
 
+func lockPathMayExist(lockPath string) bool {
+	_, statErr := os.Stat(lockPath)
+	return statErr == nil || !os.IsNotExist(statErr)
+}
+
 func acquireConfigFileLock(path string) (func(), error) {
 	lockPath := path + ".lock"
 	deadline := time.Now().Add(configLockTimeout)
@@ -185,12 +191,9 @@ func acquireConfigFileLock(path string) (func(), error) {
 		}
 
 		if !os.IsExist(err) {
-			// Windows can briefly report access denied while a previously observed
-			// lock is delete-pending. Retry only that proven contention transition,
-			// and bound retries so a genuine permission failure is still returned.
-			if lockRetryEnabled && observedContention && os.IsPermission(err) {
+			if lockRetryEnabled && os.IsPermission(err) && (observedContention || lockPathMayExist(lockPath)) {
 				transientOpenFailures++
-				if transientOpenFailures < lockRetryAttempts {
+				if transientOpenFailures < lockOpenRetryAttempts && time.Now().Before(deadline) {
 					time.Sleep(configLockWaitInterval)
 					continue
 				}

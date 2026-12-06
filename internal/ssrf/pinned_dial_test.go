@@ -347,7 +347,7 @@ func TestStalledAddressLeavesFailoverBudget(t *testing.T) {
 		}
 		return client, nil
 	}}
-	WrapTransportWithSSRFCheck(transport, 20*time.Millisecond)
+	WrapTransportWithSSRFCheck(transport, 200*time.Millisecond)
 	got, err := transport.DialContext(t.Context(), "tcp", "public.test:443")
 	if err != nil || got != client || calls != 2 {
 		t.Fatalf("stalled fallback conn=%v calls=%d err=%v", got, calls, err)

@@ -1915,8 +1915,13 @@ jobs:
           npx playwright install-deps chromium
         fi
 
+    - name: Build frontend
+      run: npm run build --prefix web/frontend
+
     - name: Run frontend-only E2E suite
       working-directory: web/frontend
+      env:
+        E2E_SKIP_BUILD: '1'
       run: npx playwright test --config=playwright.frontend.config.ts --shard=${{ matrix.shard }}/2
 
     - name: Upload actress collision presentation evidence
