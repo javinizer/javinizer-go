@@ -103,11 +103,12 @@ func cropPosterToBounds(fs afero.Fs, img image.Image, width, height int, posterP
 		// Calculate crop dimensions to achieve 2:3 aspect ratio
 		var cropWidth, cropHeight int
 		if float64(width)/float64(height) > targetAspectRatio {
-			// Image is wider than 2:3, crop width
 			cropHeight = height
 			cropWidth = int(float64(cropHeight) * targetAspectRatio)
+			if cropWidth < 1 {
+				cropWidth = 1
+			}
 		} else {
-			// Image is taller than 2:3, crop height
 			cropWidth = width
 			cropHeight = int(float64(cropWidth) / targetAspectRatio)
 		}
@@ -215,6 +216,9 @@ func cropAndWritePoster(fs afero.Fs, img image.Image, posterPath string, left, t
 	if maxPosterHeight > 0 && croppedHeight > maxPosterHeight {
 		scale := float64(maxPosterHeight) / float64(croppedHeight)
 		newWidth := int(float64(croppedWidth) * scale)
+		if newWidth < 1 {
+			newWidth = 1
+		}
 		newHeight := maxPosterHeight
 
 		resizedBounds := image.Rect(0, 0, newWidth, newHeight)

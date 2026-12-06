@@ -171,6 +171,45 @@ func isKnownMasterElement(id uint32) bool {
 	return false
 }
 
+type limitedSeekReader struct {
+	r   io.ReadSeeker
+	rem int64
+}
+
+func (l *limitedSeekReader) Read(p []byte) (int, error) {
+	if l.rem <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.rem {
+		p = p[:l.rem]
+	}
+	n, err := l.r.Read(p)
+	l.rem -= int64(n)
+	return n, err
+}
+
+func (l *limitedSeekReader) Seek(offset int64, whence int) (int64, error) {
+	if offset > l.rem {
+		return 0, io.EOF
+	}
+	pos, err := l.r.Seek(offset, whence)
+	if err != nil {
+		return pos, err
+	}
+	l.rem -= offset
+	return pos, nil
+}
+
+func (er *ebmlReader) subReader(size int64) *ebmlReader {
+	if size <= 0 {
+		return newEBMLReader(er.r)
+	}
+	if rs, ok := er.r.(io.ReadSeeker); ok {
+		return newEBMLReader(&limitedSeekReader{r: rs, rem: size})
+	}
+	return newEBMLReader(io.LimitReader(er.r, size))
+}
+
 func (er *ebmlReader) skipBytes(n int64) error {
 	if n <= 0 {
 		return nil

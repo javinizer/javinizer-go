@@ -41,9 +41,9 @@ func newActressMerger() *actressMerger {
 //  3. Fallback: if no actresses were found and fallback mode is enabled, add
 //     unknown actress text as a placeholder.
 func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions) []models.Actress {
-	// Phase 1: Collect + Dedup
 	actressByDMMID := make(map[int]*models.Actress)
 	actressByName := make(map[string]*models.Actress)
+	ordered := make([]*models.Actress, 0)
 
 	// Pre-process unknownText for case-insensitive comparison.
 	// The original text is preserved for the fallback actress placeholder.
@@ -76,7 +76,10 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 			}
 
 			if existing == nil && nameKey != "" {
-				for _, actress := range actressByDMMID {
+				for _, actress := range ordered {
+					if actress.DMMID == 0 {
+						continue
+					}
 					actressNameKey := resolveCanonicalNameKey(opts.AliasResolver, actress.JapaneseName, actress.FirstName, actress.LastName)
 					if actressNameKey == nameKey {
 						existing = actress
@@ -134,31 +137,33 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 
 				if info.DMMID != 0 {
 					actressByDMMID[info.DMMID] = actress
+					ordered = append(ordered, actress)
 				} else if nameKey != "" {
 					actressByName[nameKey] = actress
+					ordered = append(ordered, actress)
 				}
 				// Skip actresses with no DMMID and no name
 			}
 		}
 	}
 
-	// Phase 2: Resolve aliases + collect results
-	totalActresses := len(actressByDMMID) + len(actressByName)
-	if totalActresses > 0 {
-		actresses := make([]models.Actress, 0, totalActresses)
+	if len(ordered) > 0 {
+		actresses := make([]models.Actress, 0, len(ordered))
 
-		// Add actresses with DMMID first (primary source)
-		for _, actress := range actressByDMMID {
-			// Apply alias conversion if resolver is available
+		for _, actress := range ordered {
+			if actress.DMMID == 0 {
+				continue
+			}
 			if opts.AliasResolver != nil {
 				opts.AliasResolver.Resolve(actress)
 			}
 			actresses = append(actresses, *actress)
 		}
 
-		// Add actresses without DMMID (fallback)
-		for _, actress := range actressByName {
-			// Apply alias conversion if resolver is available
+		for _, actress := range ordered {
+			if actress.DMMID != 0 {
+				continue
+			}
 			if opts.AliasResolver != nil {
 				opts.AliasResolver.Resolve(actress)
 			}

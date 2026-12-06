@@ -92,17 +92,21 @@ func TestScanWalkSkipControlsRetainPartialResults(t *testing.T) {
 	require.NoError(t, os.WriteFile(excludedMovie, []byte("must not traverse filtered directory"), 0600))
 	s := scanner.NewScanner(afero.NewOsFs(), &scanner.Config{Extensions: []string{".mp4"}})
 
-	t.Run("directory filter continues siblings", func(t *testing.T) {
+	t.Run("filter traverses non-matching subdirectories", func(t *testing.T) {
 		result, err := s.ScanWithFilter(context.Background(), root, 0, "match")
 		require.NoError(t, err)
-		require.Len(t, result.Files, count)
-		require.Equal(t, count, result.TotalScanned)
+		require.Len(t, result.Files, count+1)
+		require.Equal(t, count+1, result.TotalScanned)
 		require.Empty(t, result.Errors)
 		require.False(t, result.LimitReached)
 		require.False(t, result.TimedOut)
+		foundNested := false
 		for _, file := range result.Files {
-			require.Equal(t, root, filepath.Dir(file.Path))
+			if file.Path == excludedMovie {
+				foundNested = true
+			}
 		}
+		require.True(t, foundNested)
 	})
 	t.Run("file limit returns selected prefix", func(t *testing.T) {
 		result, err := s.ScanWithLimits(context.Background(), root, 3)

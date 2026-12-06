@@ -220,7 +220,7 @@ func (d *Downloader) generateActressFilename(movie *models.Movie, actressName st
 		return fmt.Sprintf("%s.jpg", name)
 	}
 
-	return filename
+	return template.SanitizeFilename(filename)
 }
 
 // Download is the single-method seam that downloads all enabled media types.

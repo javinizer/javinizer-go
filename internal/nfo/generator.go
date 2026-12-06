@@ -7,18 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+
+	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/mediainfo"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/template"
-	"github.com/spf13/afero"
 )
 
 const defaultNFOFileName = "metadata"
+
+var nfoTempSeq atomic.Uint64
 
 // Generator creates and merges NFO files for movie metadata.
 type Generator struct {
@@ -86,15 +91,20 @@ var _ GeneratorInterface = (*Generator)(nil)
 
 // Generate creates an NFO file from a Movie model.
 func (g *Generator) Generate(ctx context.Context, movie *models.Movie, outputPath string, partSuffix string, videoFilePath string, tags []string) error {
-	nameCfg := g.config.ToNFONameConfig(false, partSuffix, 0)
-	tmplCtx := newNFOFilenameContext(movie, g.config.ToNFONameConfig(false, "", 0))
+	isMultiPart := partSuffix != ""
+	nameCfg := g.config.ToNFONameConfig(isMultiPart, partSuffix, 0)
+	tmplCtx := newNFOFilenameContext(movie, nameCfg)
 	filename, err := g.templateEngine.Execute(g.config.FilenameTemplate, tmplCtx)
 	if err != nil {
 		return fmt.Errorf("failed to generate NFO filename: %w", err)
 	}
 
 	fullPath := filepath.Join(outputPath, finalizeNFOFilename(filename, movie.ID, nameCfg))
-	nfo, err := g.movieToNFO(ctx, movie, videoFilePath, "", 0, false, tags)
+	contentPartSuffix := ""
+	if g.config.PerFile && isMultiPart {
+		contentPartSuffix = partSuffix
+	}
+	nfo, err := g.movieToNFO(ctx, movie, videoFilePath, contentPartSuffix, 0, isMultiPart, tags)
 	if err != nil {
 		return err
 	}
@@ -157,14 +167,26 @@ func (g *Generator) WriteNFO(nfo *Movie, path string) error {
 	}
 	output := unescapeQuotesInText(buf.String())
 
-	file, err := g.fs.Create(path)
+	tmpPath := filepath.Join(dir, fmt.Sprintf(".javinizer-nfo.%d.%d.tmp", os.Getpid(), nfoTempSeq.Add(1)))
+	file, err := g.fs.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, config.FilePerm)
 	if err != nil {
 		return fmt.Errorf("failed to create NFO file: %w", err)
 	}
-	defer func() { _ = file.Close() }()
 
 	if _, err := file.WriteString(output); err != nil {
+		_ = file.Close()
+		_ = g.fs.Remove(tmpPath)
 		return fmt.Errorf("failed to write NFO file: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		_ = g.fs.Remove(tmpPath)
+		return fmt.Errorf("failed to close NFO file: %w", err)
+	}
+
+	if err := g.fs.Rename(tmpPath, path); err != nil {
+		_ = g.fs.Remove(tmpPath)
+		return fmt.Errorf("failed to replace NFO file: %w", err)
 	}
 
 	return nil
