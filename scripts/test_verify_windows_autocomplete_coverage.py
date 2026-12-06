@@ -81,14 +81,14 @@ class AdmissionTests(unittest.TestCase):
     def test_umask_contract_and_mixed_evidence(self):
         package = "github.com/javinizer/javinizer-go/cmd/javinizer"
         root = "TestInitConfig_UmaskValid"
-        profile = "mode: atomic\n" + package + "/root.go:234.5,234.83 1 1\n"
+        profile = "mode: atomic\n" + package + "/root.go:252.5,252.83 1 1\n"
         events = [{"Action": "pass", "Package": package, "Test": root},
                   {"Action": "pass", "Package": package}]
         metadata = {**self.metadata, "contract": "umask"}
         def check(p=profile, es=None, meta=None, contract="umask"):
             return verify(p, "\n".join(map(json.dumps, events if es is None else es)),
                           metadata if meta is None else meta, self.head, "push", self.head, "", contract)
-        self.assertEqual([234], check()["covered_lines"])
+        self.assertEqual([252], check()["covered_lines"])
         for index in range(2):
             with self.subTest(missing=index), self.assertRaises(ValueError):
                 check(es=events[:index] + events[index + 1:])

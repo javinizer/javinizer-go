@@ -215,15 +215,62 @@ func extractZipFile(f *zip.File, destDir string) error {
 	}
 	mode := f.Mode()
 	if f.FileInfo().IsDir() {
+		if err := validateExtractParent(name, destDir, true); err != nil {
+			return err
+		}
 		return os.MkdirAll(name, mode.Perm()|0o700)
 	}
 	if mode&os.ModeSymlink != 0 {
-		return extractZipSymlink(f, name)
+		return extractZipSymlink(f, name, destDir)
 	}
-	return extractZipRegular(f, name, mode)
+	return extractZipRegular(f, name, destDir, mode)
 }
 
-func extractZipRegular(f *zip.File, name string, mode os.FileMode) error {
+func validateExtractParent(name, destDir string, checkTarget bool) error {
+	resolvedDest, err := filepath.EvalSymlinks(destDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("resolve dest dir %s: %w", destDir, err)
+	}
+	target := filepath.Dir(name)
+	if checkTarget {
+		target = name
+	}
+	cleanDest := filepath.Clean(destDir)
+	cleanTarget := filepath.Clean(target)
+	if cleanTarget == cleanDest {
+		return nil
+	}
+	rel := strings.TrimPrefix(cleanTarget, cleanDest+string(os.PathSeparator))
+	cur := destDir
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break
+			}
+			return fmt.Errorf("lstat %s: %w", cur, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil || !isWithinDir(resolved, resolvedDest) {
+				return fmt.Errorf("zip entry escapes dest dir via symlink: %s", name)
+			}
+		}
+	}
+	return nil
+}
+
+func extractZipRegular(f *zip.File, name, destDir string, mode os.FileMode) error {
+	if err := validateExtractParent(name, destDir, false); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("zip entry would overwrite symlink: %s", f.Name)
+	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		return err
 	}
@@ -249,7 +296,7 @@ func extractZipRegular(f *zip.File, name string, mode os.FileMode) error {
 	return nil
 }
 
-func extractZipSymlink(f *zip.File, name string) error {
+func extractZipSymlink(f *zip.File, name, destDir string) error {
 	rc, err := f.Open()
 	if err != nil {
 		return fmt.Errorf("open symlink entry %s: %w", f.Name, err)
@@ -259,11 +306,24 @@ func extractZipSymlink(f *zip.File, name string) error {
 	if err != nil {
 		return fmt.Errorf("read symlink target %s: %w", f.Name, err)
 	}
+	targetStr := string(target)
+	if filepath.IsAbs(targetStr) || !isWithinDir(filepath.Join(filepath.Dir(name), targetStr), destDir) {
+		return fmt.Errorf("zip symlink target escapes dest dir: %s -> %s", f.Name, targetStr)
+	}
+	if err := validateExtractParent(name, destDir, false); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		return err
 	}
+	if resolvedDest, err := filepath.EvalSymlinks(destDir); err == nil {
+		resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(name))
+		if err != nil || !isWithinDir(resolvedParent, resolvedDest) || !isWithinDir(filepath.Join(resolvedParent, targetStr), resolvedDest) {
+			return fmt.Errorf("zip symlink target escapes dest dir: %s -> %s", f.Name, targetStr)
+		}
+	}
 	_ = os.Remove(name)
-	if err := os.Symlink(string(target), name); err != nil {
+	if err := os.Symlink(targetStr, name); err != nil {
 		return fmt.Errorf("create symlink %s: %w", f.Name, err)
 	}
 	return nil

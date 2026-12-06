@@ -4,11 +4,13 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/tui/localization"
@@ -93,12 +95,22 @@ func (ms *manualSearchModal) executeManualSearch() *manualSearchModal {
 		ms.deps.AddLog("error", "Sort service not initialized")
 		return ms
 	}
-	selectedScrapers := []string{}
-	for scraper, checked := range ms.scraperCheckboxes {
-		if checked {
+	selectedScrapers := make([]string, 0, len(ms.scraperCheckboxes))
+	seen := make(map[string]struct{}, len(ms.scraperList))
+	for _, scraper := range ms.scraperList {
+		seen[scraper] = struct{}{}
+		if ms.scraperCheckboxes[scraper] {
 			selectedScrapers = append(selectedScrapers, scraper)
 		}
 	}
+	var extras []string
+	for scraper, checked := range ms.scraperCheckboxes {
+		if _, ok := seen[scraper]; !ok && checked {
+			extras = append(extras, scraper)
+		}
+	}
+	sort.Strings(extras)
+	selectedScrapers = append(selectedScrapers, extras...)
 	if len(selectedScrapers) == 0 {
 		return ms
 	}
@@ -110,13 +122,12 @@ func (ms *manualSearchModal) executeManualSearch() *manualSearchModal {
 	if parsed.IsURL && parsed.ScraperHint != "" {
 		selectedScrapers = reorderWithPriority(selectedScrapers, parsed.ScraperHint)
 	}
-	ms.deps.SortSvc.SetCustomScrapers(selectedScrapers)
-	originalOrganize := ms.deps.OrganizeEnabled()
-	originalNFO := ms.deps.NFOEnabled()
-	opts := ms.deps.SortSvc.LoadOptions()
-	opts.OrganizeEnabled = false
-	opts.NFOEnabled = false
-	ms.deps.SortSvc.SetOptions(opts)
+	originalOpts := ms.deps.SortSvc.LoadOptions()
+	runOpts := originalOpts
+	runOpts.CustomScraperPriority = append([]string(nil), selectedScrapers...)
+	runOpts.OrganizeEnabled = false
+	runOpts.NFOEnabled = false
+	ms.deps.SortSvc.SetOptions(runOpts)
 	manualMatch := models.FileMatchInfo{Path: "manual-search", Name: parsed.ID, MovieID: parsed.ID}
 	ctx := context.Background()
 	files := []fileItem{{Path: "manual-search", Name: parsed.ID, Matched: true, ID: parsed.ID}}
@@ -126,14 +137,10 @@ func (ms *manualSearchModal) executeManualSearch() *manualSearchModal {
 	} else {
 		ms.deps.AddLog("info", fmt.Sprintf("Started manual search for %s with scrapers: %v (metadata + downloads only)", parsed.ID, selectedScrapers))
 	}
+	ms.deps.SortSvc.SetOptions(originalOpts)
 	ms.showing = false
 	ms.input.SetValue("")
 	ms.input.Blur()
-	ms.deps.SortSvc.SetCustomScrapers(nil)
-	opts = ms.deps.SortSvc.LoadOptions()
-	opts.OrganizeEnabled = originalOrganize
-	opts.NFOEnabled = originalNFO
-	ms.deps.SortSvc.SetOptions(opts)
 	ms.deps.SetCurrentView(viewDashboard)
 	return ms
 }

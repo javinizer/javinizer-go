@@ -23,13 +23,13 @@ func (m *Model) View() string {
 	// Active modal overlays short-circuit rendering before any sub-view access,
 	// so a nil sub-view cannot panic while a modal is showing.
 	if m.manualSearch.showing {
-		return m.manualSearch.ViewLocalized(m.localizer)
+		return m.manualSearch.ViewLocalized(m.Localizer())
 	}
 	if m.actressMerge.showing {
-		return m.actressMerge.ViewLocalized(m.localizer)
+		return m.actressMerge.ViewLocalized(m.Localizer())
 	}
 	if m.folderPicker.showing {
-		return m.folderPicker.ViewLocalized(m.localizer)
+		return m.folderPicker.ViewLocalized(m.Localizer())
 	}
 
 	// Render current view
@@ -218,9 +218,10 @@ func (m *Model) renderBrowserView() string {
 	}
 
 	// Split screen: browser on left, tasks + console on right
-	m.browser.SetLocalizer(m.localizer)
-	m.taskList.SetLocalizer(m.localizer)
-	m.console.SetLocalizer(m.localizer)
+	loc := m.Localizer()
+	m.browser.SetLocalizer(loc)
+	m.taskList.SetLocalizer(loc)
+	m.console.SetLocalizer(loc)
 	browserView := m.browser.View()
 	taskView := m.taskList.View()
 	consoleView := m.console.View()
@@ -251,7 +252,7 @@ func (m *Model) renderDashboardView() string {
 		return "tui: dashboard view is unavailable (component not initialized)"
 	}
 
-	m.dashboard.SetLocalizer(m.localizer)
+	m.dashboard.SetLocalizer(m.Localizer())
 	content := m.dashboard.View()
 
 	// Add completion banner if processing just finished
@@ -268,7 +269,7 @@ func (m *Model) renderLogsView() string {
 	if m.logViewer == nil {
 		return "tui: logs view is unavailable (component not initialized)"
 	}
-	m.logViewer.SetLocalizer(m.localizer)
+	m.logViewer.SetLocalizer(m.Localizer())
 	logs, logScroll, autoScroll := m.logState.snapshot()
 	m.logViewer.SetLogs(logs, logScroll, autoScroll)
 	return m.logViewer.View()
@@ -280,7 +281,7 @@ func (m *Model) renderSettingsView() string {
 		return "tui: settings view is unavailable (component not initialized)"
 	}
 
-	m.settingsView.SetLocalizer(m.localizer)
+	m.settingsView.SetLocalizer(m.Localizer())
 	// Update settings state before rendering
 	m.settingsView.UpdateSettings(m.settingsMgr.cursorPos(), m.settingsMgr.get(), m.settingsMgr.languageValue())
 	return m.settingsView.View()
@@ -291,34 +292,31 @@ func (m *Model) renderHelpView() string {
 	if m.helpView == nil {
 		return "tui: help view is unavailable (component not initialized)"
 	}
-	m.helpView.SetLocalizer(m.localizer)
+	m.helpView.SetLocalizer(m.Localizer())
 	return m.helpView.View()
 }
 
 // renderCompletionBanner renders a completion notification banner
 func (m *Model) renderCompletionBanner() string {
-	elapsed := m.taskTracker.completionTime.Sub(m.startTime).Round(time.Second)
+	elapsed := m.taskTracker.completionTime().Sub(m.startTime).Round(time.Second)
 
-	// Build summary message
 	var summary strings.Builder
 	summary.WriteString(success("✓ " + m.loc("TUIProcessingComplete") + " "))
 
-	// Show file count
-	summary.WriteString(m.localizer.Plural("TUIFilesProcessed", m.taskTracker.totalFilesCount, map[string]any{
+	summary.WriteString(m.plural("TUIFilesProcessed", m.taskTracker.totalFilesCount, map[string]any{
 		"Elapsed": elapsed,
 	}))
 
-	// Show success/failed counts
 	if m.eventSub.Stats().success > 0 || m.eventSub.Stats().Failed > 0 {
 		summary.WriteString(" (")
 		if m.eventSub.Stats().success > 0 {
-			summary.WriteString(success(m.localizer.Plural("TUISucceeded", m.eventSub.Stats().success)))
+			summary.WriteString(success(m.plural("TUISucceeded", m.eventSub.Stats().success)))
 		}
 		if m.eventSub.Stats().Failed > 0 {
 			if m.eventSub.Stats().success > 0 {
 				summary.WriteString(", ")
 			}
-			summary.WriteString(errorStyled(m.localizer.Plural("TUIFailed", m.eventSub.Stats().Failed)))
+			summary.WriteString(errorStyled(m.plural("TUIFailed", m.eventSub.Stats().Failed)))
 		}
 		summary.WriteString(")")
 	}
@@ -351,8 +349,23 @@ func helpKey(key, desc string) string {
 // It is nil-safe so render code cannot panic if the localizer failed to construct
 // at startup; in that case the raw message id is returned as a last resort.
 func (m *Model) loc(id string, template ...map[string]any) string {
-	if m == nil || m.localizer == nil {
+	if m == nil {
 		return id
 	}
-	return m.localizer.Localize(id, template...)
+	loc := m.localizer.Load()
+	if loc == nil {
+		return id
+	}
+	return loc.Localize(id, template...)
+}
+
+func (m *Model) plural(id string, count interface{}, template ...map[string]any) string {
+	if m == nil {
+		return id
+	}
+	loc := m.localizer.Load()
+	if loc == nil {
+		return id
+	}
+	return loc.Plural(id, count, template...)
 }

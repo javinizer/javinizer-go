@@ -34,7 +34,7 @@ func TestStatusProjectionContractCacheOnlyReads(t *testing.T) {
 		{name: "disabled ignores malformed cache", source: update.UpdateSourceDisabled},
 		{name: "missing", enabled: true, source: update.UpdateSourceNone},
 		{name: "fresh available cache", enabled: true, source: update.UpdateSourceCached, version: "v8.4.2", available: true},
-		{name: "fresh unavailable cache", enabled: true, source: update.UpdateSourceCached, version: "v8.4.2"},
+		{name: "fresh unavailable cache", enabled: true, source: update.UpdateSourceCached, version: "v0.0.0"},
 		{name: "malformed JSON", enabled: true, source: update.UpdateSourceError, loadError: true},
 		{name: "blocked cache parent", enabled: true, source: update.UpdateSourceError, loadError: true},
 	} {

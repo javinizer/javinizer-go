@@ -70,7 +70,7 @@ func TestHistoryCommandsReportMissingRevertStatusColumn(t *testing.T) {
 	output := captureMiss2Output(t, func() {
 		revertErr = runHistoryRevert(cmd, []string{batchID}, path)
 	})
-	require.NoError(t, revertErr)
+	require.Error(t, revertErr)
 	require.Contains(t, output, "Failed to verify revert completion:")
 	require.Contains(t, output, "no such column: revert_status")
 	job, err := database.NewJobRepository(db).FindByID(t.Context(), batchID)

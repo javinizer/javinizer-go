@@ -70,7 +70,9 @@ func StartServer(ctx context.Context, configFile string) (*ServerInstance, error
 	port := ln.Addr().(*net.TCPAddr).Port
 	if cfg.Server.Port != port {
 		cfg.Server.Port = port
-		if saveErr := config.Save(cfg, configFile); saveErr != nil {
+		if saveErr := config.Update(configFile, func(c *config.Config) {
+			c.Server.Port = port
+		}); saveErr != nil {
 			logging.Warnf("desktop: failed to persist port %d to config: %v", port, saveErr)
 		}
 	}
@@ -114,8 +116,6 @@ func StartServer(ctx context.Context, configFile string) (*ServerInstance, error
 	srv := &http.Server{
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 

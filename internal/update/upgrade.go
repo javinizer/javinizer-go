@@ -493,7 +493,7 @@ func VerifyFileSHA256(path, expected string) error {
 	defer func() { _ = f.Close() }()
 
 	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, maxAssetSize)); err != nil {
+	if _, err := io.Copy(h, f); err != nil {
 		return fmt.Errorf("hash asset: %w", err)
 	}
 	actual := hex.EncodeToString(h.Sum(nil))

@@ -195,7 +195,7 @@ func runWordExport(cmd *cobra.Command, args []string, configFile string) error {
 	if len(args) == 0 {
 		_, _ = cmd.OutOrStdout().Write(data)
 		_, _ = cmd.OutOrStdout().Write([]byte("\n"))
-		fmt.Printf("Exported %d word replacement(s) to stdout\n", len(replacements))
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exported %d word replacement(s) to stdout\n", len(replacements))
 	} else {
 		if err := os.WriteFile(args[0], data, 0644); err != nil {
 			return fmt.Errorf("failed to write file: %w", err)

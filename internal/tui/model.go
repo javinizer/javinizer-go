@@ -220,12 +220,12 @@ func (bs *browserState) deselectAll() {
 // Extracted from Model to reduce field count and group related concerns.
 type taskTracker struct {
 	tasks              map[string]*taskState
-	taskOrder          []string // Maintain insertion order
+	taskOrder          []string
 	eventSub           SortEventSubscriber
 	isProcessing       atomic.Bool
-	processingComplete atomic.Bool // True when processing has finished
-	completionTime     time.Time   // When processing completed
-	totalFilesCount    int         // Total number of files processed
+	processingComplete atomic.Bool
+	completionTimeNano atomic.Int64
+	totalFilesCount    int
 }
 
 // newTaskTracker creates a taskTracker with sensible defaults.
@@ -259,11 +259,14 @@ func (tt *taskTracker) startProcessing(totalFiles int) {
 	tt.totalFilesCount = totalFiles
 }
 
-// finishProcessing marks processing as complete and records the time.
 func (tt *taskTracker) finishProcessing() {
-	tt.isProcessing.Store(false)
+	tt.completionTimeNano.Store(time.Now().UnixNano())
 	tt.processingComplete.Store(true)
-	tt.completionTime = time.Now()
+	tt.isProcessing.Store(false)
+}
+
+func (tt *taskTracker) completionTime() time.Time {
+	return time.Unix(0, tt.completionTimeNano.Load())
 }
 
 type logState struct {
@@ -414,10 +417,7 @@ type Model struct {
 
 	configPath string // path to config.yaml for persisting TUI settings
 
-	// localizer provides localized TUI strings. Constructed once in New()
-	// from the resolved ui.language preference. English fallback on any
-	// construction error so startup never blocks on localization.
-	localizer *localization.Localizer
+	localizer atomic.Pointer[localization.Localizer]
 }
 
 // fileItem represents a file in the browser
@@ -485,12 +485,7 @@ func New(cfg TUIModelConfig) *Model {
 
 	prefs := resolveLanguagePreferences(cfg.Language)
 	if loc, err := localization.New(prefs...); err == nil {
-		m.localizer = loc
-	}
-	if m.localizer == nil {
-		if loc, err := localization.New(); err == nil {
-			m.localizer = loc
-		}
+		m.localizer.Store(loc)
 	}
 
 	wireModel(m)
@@ -558,7 +553,7 @@ func (m *Model) Configure(opts RuntimeOptions) {
 
 // Localizer returns the TUI's localizer for translating user-facing strings.
 // Returns nil only if construction failed at startup (English fallback).
-func (m *Model) Localizer() *localization.Localizer { return m.localizer }
+func (m *Model) Localizer() *localization.Localizer { return m.localizer.Load() }
 
 // Init initializes the TUI
 func (m *Model) Init() tea.Cmd {
@@ -783,40 +778,37 @@ func (m *Model) applyLanguageChange(lang string) tea.Cmd {
 
 	prefs := resolveLanguagePreferences(lang)
 	if loc, err := localization.New(prefs...); err == nil {
-		m.localizer = loc
+		m.localizer.Store(loc)
 		m.refreshLocalizers()
 	}
 	return nil
 }
 
-// refreshLocalizers pushes the current localizer to every component that holds
-// a reference, including ones not rendered in the active view (e.g. modals).
-// Render methods re-call SetLocalizer each pass, but updating eagerly avoids a
-// stale-pointer window for placeholders captured outside render methods.
 func (m *Model) refreshLocalizers() {
-	if m.localizer == nil {
+	loc := m.localizer.Load()
+	if loc == nil {
 		return
 	}
 	if m.header != nil {
-		m.header.SetLocalizer(m.localizer)
+		m.header.SetLocalizer(loc)
 	}
 	if m.browser != nil {
-		m.browser.SetLocalizer(m.localizer)
+		m.browser.SetLocalizer(loc)
 	}
 	if m.taskList != nil {
-		m.taskList.SetLocalizer(m.localizer)
+		m.taskList.SetLocalizer(loc)
 	}
 	if m.dashboard != nil {
-		m.dashboard.SetLocalizer(m.localizer)
+		m.dashboard.SetLocalizer(loc)
 	}
 	if m.logViewer != nil {
-		m.logViewer.SetLocalizer(m.localizer)
+		m.logViewer.SetLocalizer(loc)
 	}
 	if m.settingsView != nil {
-		m.settingsView.SetLocalizer(m.localizer)
+		m.settingsView.SetLocalizer(loc)
 	}
 	if m.helpView != nil {
-		m.helpView.SetLocalizer(m.localizer)
+		m.helpView.SetLocalizer(loc)
 	}
 }
 
@@ -951,13 +943,15 @@ func (m *Model) Rescan(path string) {
 	m.AddLog("info", fmt.Sprintf("Matched %d JAV IDs", result.MatchedCount))
 	m.AddConsoleOutput(fmt.Sprintf("🎯 Matched %d JAV IDs", result.MatchedCount))
 
-	// Update model from structured result
 	m.SetFiles(result.FileItems)
 	m.SetMatchResults(result.Files)
 
-	// Clear selection since files changed
 	m.browserState.selectedFiles = make(map[string]bool)
 	m.state.Cursor = 0
+	if m.browser != nil {
+		m.browser.cursor = 0
+		m.browser.DeselectAll()
+	}
 
 	// Log results
 	if result.Skipped > 0 {

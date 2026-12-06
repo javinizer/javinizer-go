@@ -63,7 +63,7 @@ Examples:
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
+			configFile := commandutil.ResolveConfigPath(cmd)
 			return runScrape(cmd, args, configFile)
 		},
 	}
@@ -424,10 +424,7 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	id := ids[0]
 
-	// B3: Respect JAVINIZER_CONFIG env var like initConfig() does.
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" {
-		configFile = envConfig
-	}
+	configFile = commandutil.ResolveConfigFile(cmd, configFile)
 
 	// B1: Initialize logger to stderr-only before any code that might log,
 	// preventing stdout contamination of the JSON output.

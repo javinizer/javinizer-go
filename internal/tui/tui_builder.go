@@ -12,12 +12,7 @@ func wireModel(m *Model) {
 		browserState: func() browserState { return m.browserState },
 		setStartTime: func(t time.Time) { m.startTime = t },
 		loc:          m.loc,
-		plural: func(id string, count interface{}, template ...map[string]any) string {
-			if m.localizer == nil {
-				return id
-			}
-			return m.localizer.Plural(id, count, template...)
-		},
+		plural:       m.plural,
 	})
 	m.browserCtl = newBrowserController(browserControllerDeps{
 		setSortSvcDestPath: func(path string) {

@@ -169,15 +169,16 @@ func (c *githubChecker) CheckLatestVersion(ctx context.Context) (*versionInfo, e
 	// NoStableLatest flag don't carry the 404-fallback framing that doesn't
 	// apply when the list was chosen deliberately.
 	if c.preRelease {
-		versions, etag, err := c.getRecentReleases(ctx, 1)
+		releases, etag, err := c.getRecentReleaseInfos(ctx, 1)
 		if err != nil {
 			return nil, fmt.Errorf("prerelease release lookup failed: %w", err)
 		}
-		if len(versions) == 0 {
+		if len(releases) == 0 {
 			return nil, fmt.Errorf("no releases found")
 		}
-		v := versions[0]
-		return &versionInfo{Version: v, TagName: v, Prerelease: IsPrerelease(v), ETag: etag}, nil
+		latest := releases[0]
+		latest.ETag = etag
+		return &latest, nil
 	}
 	// Skip the /releases/latest 404 we already know is coming for a
 	// prerelease-only repo; go straight to the list endpoint.
@@ -421,21 +422,17 @@ func parseStringToInt(s string) (int, error) {
 // versionInfo carries NoStableLatest=true so the service can cache that flag
 // and skip the 404-throwing /releases/latest call on subsequent checks.
 func (c *githubChecker) latestFromReleaseList(ctx context.Context) (*versionInfo, error) {
-	versions, etag, err := c.getRecentReleases(ctx, 1)
+	releases, etag, err := c.getRecentReleaseInfos(ctx, 1)
 	if err != nil {
 		return nil, fmt.Errorf("no stable latest release (404) and list lookup failed: %w", err)
 	}
-	if len(versions) == 0 {
+	if len(releases) == 0 {
 		return nil, fmt.Errorf("GitHub API returned 404 for latest release and no releases were listed")
 	}
-	v := versions[0]
-	return &versionInfo{
-		Version:        v,
-		TagName:        v,
-		Prerelease:     IsPrerelease(v),
-		ETag:           etag,
-		NoStableLatest: true,
-	}, nil
+	latest := releases[0]
+	latest.ETag = etag
+	latest.NoStableLatest = true
+	return &latest, nil
 }
 
 // getLatestStableVersion checks GitHub and returns the latest stable version.
@@ -460,21 +457,18 @@ func checkForUpdateWithChecker(ctx context.Context, currentVersion string, check
 		return nil, false, err
 	}
 
-	// If not checking prereleases and latest is prerelease, skip it
-	if !checkPrerelease && IsPrerelease(latest.Version) {
-		// Try to get the latest non-prerelease
+	if !checkPrerelease && (latest.Prerelease || IsPrerelease(latest.Version)) {
 		foundStable := false
-		if versions, _, err := chk.getRecentReleases(ctx, 10); err == nil {
-			for _, v := range versions {
-				if !IsPrerelease(v) {
-					latest = &versionInfo{Version: v, Prerelease: false}
+		if releases, _, err := chk.getRecentReleaseInfos(ctx, 10); err == nil {
+			for i := range releases {
+				if !releases[i].Prerelease {
+					r := releases[i]
+					latest = &r
 					foundStable = true
 					break
 				}
 			}
 		}
-		// If no stable release was found (or the lookup failed), report no
-		// update instead of falling through with the prerelease candidate.
 		if !foundStable {
 			return latest, false, nil
 		}
@@ -499,6 +493,18 @@ func checkForUpdateWithChecker(ctx context.Context, currentVersion string, check
 // Returns ErrNotModified (with no versions) when GitHub responds 304 — the
 // caller should keep its cached result in that case.
 func (c *githubChecker) getRecentReleases(ctx context.Context, limit int) ([]string, string, error) {
+	releases, etag, err := c.getRecentReleaseInfos(ctx, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	versions := make([]string, 0, len(releases))
+	for _, r := range releases {
+		versions = append(versions, r.Version)
+	}
+	return versions, etag, nil
+}
+
+func (c *githubChecker) getRecentReleaseInfos(ctx context.Context, limit int) ([]versionInfo, string, error) {
 	url := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.apiBaseURL, c.repo, limit)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -516,8 +522,6 @@ func (c *githubChecker) getRecentReleases(ctx context.Context, limit int) ([]str
 		_ = httpclient.DrainAndClose(resp.Body)
 	}()
 
-	// Unchanged since the last check: 304 does not count against the rate
-	// limit. Surface the sentinel so the caller keeps its cached result.
 	if resp.StatusCode == http.StatusNotModified {
 		return nil, "", ErrNotModified
 	}
@@ -536,26 +540,42 @@ func (c *githubChecker) getRecentReleases(ctx context.Context, limit int) ([]str
 	}
 
 	var releases []struct {
-		TagName string `json:"tag_name"`
-		Name    string `json:"name"`
+		TagName     string `json:"tag_name"`
+		Name        string `json:"name"`
+		Draft       bool   `json:"draft"`
+		Prerelease  bool   `json:"prerelease"`
+		PublishedAt string `json:"published_at"`
 	}
 
 	if err := json.Unmarshal(body, &releases); err != nil {
 		return nil, "", fmt.Errorf("failed to parse response: %w", err)
 	}
 
-	var versions []string
+	var infos []versionInfo
 	for _, r := range releases {
+		if r.Draft {
+			continue
+		}
 		version := r.TagName
 		if version == "" && r.Name != "" {
 			version = r.Name
 		}
-		if version != "" {
-			versions = append(versions, version)
+		if version == "" {
+			continue
 		}
+		tagName := r.TagName
+		if tagName == "" {
+			tagName = version
+		}
+		infos = append(infos, versionInfo{
+			Version:     version,
+			TagName:     tagName,
+			Prerelease:  r.Prerelease || IsPrerelease(version),
+			PublishedAt: r.PublishedAt,
+		})
 	}
 
-	return versions, resp.Header.Get("ETag"), nil
+	return infos, resp.Header.Get("ETag"), nil
 }
 
 // getRecentReleases fetches recent releases using the default checker.

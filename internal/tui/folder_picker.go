@@ -74,9 +74,15 @@ func (fp *folderPickerModal) ViewLocalized(loc *localization.Localizer) string {
 	if modalWidth > 80 {
 		modalWidth = 80
 	}
+	if modalWidth < 20 {
+		modalWidth = 20
+	}
 	modalHeight := height - 10
 	if modalHeight > 25 {
 		modalHeight = 25
+	}
+	if modalHeight < 10 {
+		modalHeight = 10
 	}
 	var b strings.Builder
 	pickerTitle := l("TUIFolderPickerSourceTitle")
@@ -84,10 +90,7 @@ func (fp *folderPickerModal) ViewLocalized(loc *localization.Localizer) string {
 		pickerTitle = l("TUIFolderPickerDestTitle")
 	}
 	b.WriteString(title(pickerTitle) + "\n\n")
-	displayPath := fp.path
-	if len(displayPath) > modalWidth-10 {
-		displayPath = "..." + displayPath[len(displayPath)-(modalWidth-13):]
-	}
+	displayPath := truncateStartRunes(fp.path, modalWidth-10)
 	b.WriteString(dimmed(l("TUIFolderPickerCurrent")+" ") + highlight(displayPath) + "\n\n")
 	if len(fp.items) == 0 {
 		b.WriteString(dimmed(l("TUIFolderPickerNoFolders") + "\n"))
@@ -115,10 +118,7 @@ func (fp *folderPickerModal) ViewLocalized(loc *localization.Localizer) string {
 			if item.Name == ".." {
 				icon = "⬆️  "
 			}
-			name := item.Name
-			if len(name) > modalWidth-10 {
-				name = name[:modalWidth-13] + "..."
-			}
+			name := truncateEndRunes(item.Name, modalWidth-10)
 			line := cursor + icon + name
 			if i == fp.cursor {
 				line = selectedItemStyle.Render(line)

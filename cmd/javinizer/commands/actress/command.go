@@ -233,7 +233,7 @@ func runActressExport(cmd *cobra.Command, args []string, configFile string) erro
 	if len(args) == 0 {
 		_, _ = cmd.OutOrStdout().Write(data)
 		_, _ = cmd.OutOrStdout().Write([]byte("\n"))
-		_, _ = fmt.Printf("Exported %d actress(es) to stdout\n", len(actresses))
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exported %d actress(es) to stdout\n", len(actresses))
 	} else {
 		if err := os.WriteFile(args[0], data, 0644); err != nil {
 			return fmt.Errorf("failed to write file: %w", err)

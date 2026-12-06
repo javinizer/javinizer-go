@@ -35,6 +35,22 @@ func (b *browser) SetSize(width, height int) {
 
 func (b *browser) SetItems(items []fileItem) {
 	b.items = items
+	if len(items) == 0 {
+		b.cursor = 0
+	} else if b.cursor >= len(items) {
+		b.cursor = len(items) - 1
+	}
+	if len(b.selected) > 0 {
+		valid := make(map[string]struct{}, len(items))
+		for _, item := range items {
+			valid[item.Path] = struct{}{}
+		}
+		for path := range b.selected {
+			if _, ok := valid[path]; !ok {
+				delete(b.selected, path)
+			}
+		}
+	}
 }
 
 func (b *browser) SetSourcePath(path string) {
@@ -135,24 +151,18 @@ func (b *browser) View() string {
 	// title
 	view := title(b.loc("TUIBrowserFilesTitle")) + " " + dimmed(b.loc("TUIBrowserFilesHint")) + "\n"
 
-	// Source path
 	sourceDisplay := b.sourcePath
 	if sourceDisplay == "" {
 		sourceDisplay = "."
 	}
-	if len(sourceDisplay) > 40 {
-		sourceDisplay = "..." + sourceDisplay[len(sourceDisplay)-37:]
-	}
+	sourceDisplay = truncateStartRunes(sourceDisplay, 40)
 	view += dimmed(b.loc("TUIBrowserFrom")+" ") + highlight(sourceDisplay) + "\n"
 
-	// Destination path
 	destDisplay := b.destPath
 	if destDisplay == "" {
-		destDisplay = sourceDisplay // Default to source
+		destDisplay = sourceDisplay
 	}
-	if len(destDisplay) > 40 {
-		destDisplay = "..." + destDisplay[len(destDisplay)-37:]
-	}
+	destDisplay = truncateStartRunes(destDisplay, 40)
 	view += dimmed(b.loc("TUIBrowserTo")+"   ") + highlight(destDisplay) + "\n\n"
 
 	if len(b.items) == 0 {
@@ -211,10 +221,7 @@ func (b *browser) View() string {
 			icon = "📁 "
 		}
 
-		name := item.Name
-		if len(name) > 30 {
-			name = name[:27] + "..."
-		}
+		name := truncateEndRunes(item.Name, 30)
 
 		// Show matched status for files
 		matchIndicator := ""
@@ -230,4 +237,26 @@ func (b *browser) View() string {
 		"Total":   len(b.items),
 	})
 	return view
+}
+
+func truncateStartRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return string(runes[len(runes)-maxRunes:])
+	}
+	return "..." + string(runes[len(runes)-(maxRunes-3):])
+}
+
+func truncateEndRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
 }

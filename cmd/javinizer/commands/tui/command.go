@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -47,9 +48,7 @@ func NewCommand() *cobra.Command {
 }
 
 func run(cmd *cobra.Command, args []string) error {
-	// Get config file from persistent flag
-	configFile, _ := cmd.Flags().GetString("config")
-	configFile = resolveConfigPath(configFile)
+	configFile := commandutil.ResolveConfigPath(cmd)
 
 	sourceFlag, _ := cmd.Flags().GetString("source")
 	profileKey, _ := cmd.Flags().GetString("profile")
@@ -185,6 +184,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create sort service: %w", err)
 	}
+	defer sortSvc.Stop()
 	sortSvc.SetConfig(processorCfg)
 
 	opts := sortSvc.LoadOptions()
@@ -254,20 +254,12 @@ func run(cmd *cobra.Command, args []string) error {
 // the JAVINIZER_CONFIG env override so the TUI uses the same path the rest of the
 // app (root.go initConfig) does. Without this, LoadOrCreate would load from the
 // env path while SetConfigPath persisted to the --config flag path.
-func resolveConfigPath(flagValue string) string {
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" {
-		return envConfig
-	}
-	return flagValue
-}
-
-// configureTUILogging builds a file-only logging config for TUI mode, stripping
-// stdout/stderr targets so logs don't leak into the terminal and corrupt the
-// TUI display. Rotation settings (max_size_mb, max_backups, max_age_days,
-// compress) are preserved, and the verbose flag overrides the level to debug.
-// The returned config is intended for logging.InitLogger.
 func configureTUILogging(cfg *config.Config, verbose bool) *logging.Config {
-	output := logging.FileOnlyOutput(cfg.Logging.Output, "data/logs/javinizer-tui.log")
+	defaultTUILog := "data/logs/javinizer-tui.log"
+	if envLogDir := os.Getenv("JAVINIZER_LOG_DIR"); envLogDir != "" {
+		defaultTUILog = filepath.Join(envLogDir, "javinizer-tui.log")
+	}
+	output := logging.FileOnlyOutput(cfg.Logging.Output, defaultTUILog)
 	logCfg := &logging.Config{
 		Level:      cfg.Logging.Level,
 		Format:     cfg.Logging.Format,

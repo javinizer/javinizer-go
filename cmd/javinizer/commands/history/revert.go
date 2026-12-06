@@ -144,6 +144,7 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 
 	var totalSucceeded, totalFailed, totalSkipped int
 	var allOutcomes []historypkg.RevertFileResult
+	var scrapeErrs []error
 
 	if len(scrapeIDs) > 0 {
 		// Revert individual movies by scrape IDs (D-05, HIST-09)
@@ -154,6 +155,8 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 					fmt.Printf("⚠️  Movie %s in batch %s is already reverted\n", movieID, batchID)
 					continue
 				}
+				totalFailed++
+				scrapeErrs = append(scrapeErrs, fmt.Errorf("movie %s: %w", movieID, err))
 				fmt.Printf("❌ Failed to revert movie %s: %v\n", movieID, err)
 				continue
 			}
@@ -214,6 +217,10 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 				fmt.Printf("  ⏭️  Movie %s: skipped (%s)\n", o.MovieID, o.Reason)
 			}
 		}
+	}
+
+	if len(scrapeErrs) > 0 {
+		return fmt.Errorf("failed to revert %d movie(s): %w", len(scrapeErrs), errors.Join(scrapeErrs...))
 	}
 
 	return nil

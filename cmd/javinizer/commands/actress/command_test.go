@@ -3,6 +3,7 @@ package actress_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -190,15 +191,17 @@ func TestActressExport_WithData(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "export"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
 	assert.Contains(t, stdout, `"first_name": "Aki"`)
 	assert.Contains(t, stdout, `"last_name": "Toyoda"`)
 	assert.Contains(t, stdout, `"first_name": "Hina"`)
-	assert.Contains(t, stdout, "Exported 2 actress(es)")
+	assert.NotContains(t, stdout, "Exported 2 actress(es)")
+	assert.Contains(t, stderr, "Exported 2 actress(es)")
 }
 
 func TestActressExport_Empty(t *testing.T) {
@@ -209,13 +212,15 @@ func TestActressExport_Empty(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "export"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, stderr := captureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
+	assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON")
 	assert.Contains(t, stdout, "[]")
-	assert.Contains(t, stdout, "Exported 0 actress(es)")
+	assert.NotContains(t, stdout, "Exported 0 actress(es)")
+	assert.Contains(t, stderr, "Exported 0 actress(es)")
 }
 
 func TestActressExport_ToFile(t *testing.T) {

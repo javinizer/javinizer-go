@@ -179,7 +179,7 @@ func TestProcessingCoordinator_FullForwardChannelDropsWithoutBlocking(t *testing
 	require.NoError(t, err)
 	defer pc.Stop()
 
-	require.NoError(t, pc.runBatchJob(context.Background(), []string{"/src/IPX-100.mp4"}))
+	require.NoError(t, pc.runBatchJob(context.Background(), []string{"/src/IPX-100.mp4"}, nil, pc.loadOptions()))
 }
 
 func TestWorkflowScanServiceAndRescanController(t *testing.T) {

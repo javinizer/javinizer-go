@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
+	"syscall"
+
+	"github.com/spf13/cobra"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/actress"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/api"
@@ -28,14 +33,13 @@ import (
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/upgrade"
 	versioncmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/version"
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/word"
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	_ "github.com/javinizer/javinizer-go/internal/config/migrations"
 	"github.com/javinizer/javinizer-go/internal/desktop"
-
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/version"
-	"github.com/spf13/cobra"
 )
 
 var (
@@ -101,19 +105,16 @@ func init() {
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		if desktop.IsDesktopBuild() {
 			cleanupStaleWindowsOldExe()
-			// Only set up the portable env when the user did not pass a custom
-			// --config. With a custom config, the user owns their data layout;
-			// injecting JAVINIZER_DB/LOG_DIR here would have ApplyEnvironmentOverrides
-			// override that file's DB/log settings with the portable paths.
-			if cfgFile == "" || cfgFile == "configs/config.yaml" {
+			configFlagChanged := cmd.Flags().Changed("config")
+			envConfig := os.Getenv("JAVINIZER_CONFIG")
+			if !configFlagChanged && envConfig != "" && (cfgFile == "" || cfgFile == "configs/config.yaml") {
+				cfgFile = envConfig
+			} else if !configFlagChanged && (cfgFile == "" || cfgFile == "configs/config.yaml") {
 				if err := desktop.SetupPortableEnv(); err != nil {
 					_, _ = fmt.Fprintf(os.Stderr, "desktop: %v\n", err)
 				}
 				cfgFile = desktop.DefaultConfigPath()
 			}
-			// Write the resolved path back to the flag so subcommands that read
-			// cmd.Flags().GetString("config") (web, app, tui, …) see the portable
-			// path, not the default "configs/config.yaml".
 			_ = cmd.Flags().Set("config", cfgFile)
 		}
 		if shouldSkipConfigInit(cmd) {
@@ -196,9 +197,15 @@ func isTUICommand(cmd *cobra.Command) bool {
 	return false
 }
 
+func isConfigMigrateCommand(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Name() == "migrate" && cmd.Parent() != nil && cmd.Parent().Name() == "config"
+}
+
 // Execute runs the root command
 func Execute() error {
-	return rootCmd.Execute()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return rootCmd.ExecuteContext(ctx)
 }
 
 // exitOnStartupError reports a failed CLI initialization stage before exiting.
@@ -211,9 +218,20 @@ func exitOnStartupError(stage string, err error) {
 
 // initConfig reads in config file and ENV variables
 func initConfig() {
-	// Check for JAVINIZER_CONFIG environment variable (Docker override)
-	if envConfig := os.Getenv("JAVINIZER_CONFIG"); envConfig != "" {
-		cfgFile = envConfig
+	cfgFile = commandutil.ResolveConfigFile(currentCmd, cfgFile)
+
+	if isConfigMigrateCommand(currentCmd) {
+		if _, err := os.Stat(cfgFile); os.IsNotExist(err) {
+			return
+		}
+		preCfg, err := config.Load(cfgFile)
+		if err != nil {
+			exitOnStartupError("load config", err)
+			return
+		}
+		if preCfg.ConfigVersion < config.CurrentConfigVersion {
+			return
+		}
 	}
 
 	cfg, err := config.LoadOrCreate(cfgFile)
