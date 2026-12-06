@@ -3,7 +3,6 @@ package core
 import (
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -12,7 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
@@ -621,18 +619,11 @@ func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 	cfg := r.deps.CoreDeps.GetConfig()
 
 	if rs == nil {
-		// Fallback: create a fresh instance if runtime state is not yet initialized.
-		httpClient := ssrf.NewSSRFSafeClient(0)
-		idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
-		setPosterHeaderTimeout(httpClient, idleTimeout)
-		return poster.NewPosterManager(r.deps.GetFs(), cfg.System.TempDir, httpClient, idleTimeout)
+		return newPosterManagerFromConfig(r.deps.GetFs(), cfg)
 	}
 
 	return rs.GetPosterManager(func() poster.PosterManagerInterface {
-		httpClient := ssrf.NewSSRFSafeClient(0)
-		idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
-		setPosterHeaderTimeout(httpClient, idleTimeout)
-		return poster.NewPosterManager(r.deps.GetFs(), cfg.System.TempDir, httpClient, idleTimeout)
+		return newPosterManagerFromConfig(r.deps.GetFs(), cfg)
 	})
 }
 

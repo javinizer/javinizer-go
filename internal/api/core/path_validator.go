@@ -118,11 +118,35 @@ const (
 
 // validate runs the shared pipeline and then checks the path type.
 func (v *PathValidator) validate(userPath string, target validateTarget) (string, error) {
-	// Step 1: Allowlist gate — deny by default when empty. Skipped for the
-	// browse validator (enforceAllowlist=false), where the whole point is
-	// listing directories to configure the allowlist. The denylist (step 12)
-	// still applies.
-	if v.enforceAllowlist {
+	canonicalPath, err := v.validatePolicy(userPath, v.enforceAllowlist)
+	if err != nil {
+		return "", err
+	}
+
+	info, err := v.fs.Stat(canonicalPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", apperrors.NewPathError(apperrors.ErrPathNotExist, canonicalPath)
+		}
+		return "", apperrors.ErrPathInvalid
+	}
+
+	switch target {
+	case validateDir:
+		if !info.IsDir() {
+			return "", apperrors.NewPathError(apperrors.ErrPathNotDir, canonicalPath)
+		}
+	case validateFile:
+		if info.IsDir() {
+			return "", apperrors.NewPathError(apperrors.ErrPathNotFile, canonicalPath)
+		}
+	}
+
+	return canonicalPath, nil
+}
+
+func (v *PathValidator) validatePolicy(userPath string, enforceAllowlist bool) (string, error) {
+	if enforceAllowlist {
 		if len(v.allow) == 0 {
 			return "", apperrors.ErrAllowedDirsEmpty
 		}
@@ -142,32 +166,23 @@ func (v *PathValidator) validate(userPath string, target validateTarget) (string
 		}
 	}
 
-	// Step 2: Expand home directory
 	expandedPath := expandHomeDir(userPath)
-
-	// Step 3: Clean the path
 	cleanPath := filepath.Clean(expandedPath)
-
-	// Step 4: Windows — strip trailing dots/spaces
 	cleanPath = stripTrailingChars(cleanPath)
 
-	// Step 5: Windows — check reserved device names
 	for _, component := range strings.Split(cleanPath, string(filepath.Separator)) {
 		if isReservedDeviceName(component) {
 			return "", apperrors.NewPathError(apperrors.ErrReservedDeviceName, cleanPath)
 		}
 	}
 
-	// Step 6: Convert to absolute path
 	absPath, err := filepath.Abs(cleanPath)
 	if err != nil {
 		return "", apperrors.ErrPathInvalid
 	}
 
-	// Step 7: Windows — normalize extended-path prefixes
 	absPath = normalizeWindowsPath(absPath)
 
-	// Step 8: Windows — block/validate UNC paths
 	if isUNCPath(absPath) {
 		if !v.allowUNC {
 			return "", apperrors.NewPathError(apperrors.ErrUNCPathBlocked, absPath)
@@ -179,7 +194,6 @@ func (v *PathValidator) validate(userPath string, target validateTarget) (string
 		absPath = normalizedUNC
 	}
 
-	// Step 9: Canonicalize (resolve symlinks)
 	canonicalPath, err := v.canonicalizePath(absPath)
 	if err != nil {
 		return "", err
@@ -192,37 +206,14 @@ func (v *PathValidator) validate(userPath string, target validateTarget) (string
 		}
 	}
 
-	// Step 10: Windows — normalize path for platform comparison
 	canonicalPath = normalizePathForPlatform(canonicalPath)
 
-	// Step 11: Allowlist check. Skipped for the browse validator (see Step 1).
-	if v.enforceAllowlist && !v.isAllowed(canonicalPath) {
+	if enforceAllowlist && !v.isAllowed(canonicalPath) {
 		return "", apperrors.NewPathError(apperrors.ErrPathOutsideAllowed, canonicalPath)
 	}
 
-	// Step 12: Denylist check (built-in + config)
 	if v.isDenied(canonicalPath) {
 		return "", apperrors.NewPathError(apperrors.ErrPathInDenylist, canonicalPath)
-	}
-
-	// Step 13: Verify path exists and is the correct type
-	info, err := v.fs.Stat(canonicalPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", apperrors.NewPathError(apperrors.ErrPathNotExist, canonicalPath)
-		}
-		return "", apperrors.ErrPathInvalid
-	}
-
-	switch target {
-	case validateDir:
-		if !info.IsDir() {
-			return "", apperrors.NewPathError(apperrors.ErrPathNotDir, canonicalPath)
-		}
-	case validateFile:
-		if info.IsDir() {
-			return "", apperrors.NewPathError(apperrors.ErrPathNotFile, canonicalPath)
-		}
 	}
 
 	return canonicalPath, nil
@@ -283,35 +274,32 @@ func (v *PathValidator) isAllowed(canonicalPath string) bool {
 // isDenied checks if the canonical path falls within any denied directory
 // (built-in system directories + config-provided deny list).
 func (v *PathValidator) isDenied(canonicalPath string) bool {
-	// Built-in denylist
 	for _, blocked := range getDeniedDirectories() {
 		cleanBlocked := filepath.Clean(blocked)
 		if absBlocked, err := filepath.Abs(cleanBlocked); err == nil {
-			canonicalBlocked, err := v.canonicalizePath(absBlocked)
+			canonicalBlocked, err := v.canonicalizePath(normalizePathForPlatform(absBlocked))
 			if err != nil {
 				continue
 			}
+			canonicalBlocked = normalizePathForPlatform(canonicalBlocked)
 			if isPathWithinCanonical(canonicalPath, canonicalBlocked) {
 				return true
 			}
 		}
 	}
 
-	// Config-provided denylist
 	for _, blocked := range v.deny {
-		// Skip blank entries: filepath.Clean("") == "." would resolve to the
-		// process working directory and unintentionally deny it and its children.
-		// Mirrors the allowlist blank-skip below in IsDirAllowed.
 		if strings.TrimSpace(blocked) == "" {
 			continue
 		}
 		expandedBlocked := expandHomeDir(blocked)
 		cleanBlocked := filepath.Clean(expandedBlocked)
 		if absBlocked, err := filepath.Abs(cleanBlocked); err == nil {
-			canonicalBlocked, err := v.canonicalizePath(absBlocked)
+			canonicalBlocked, err := v.canonicalizePath(normalizePathForPlatform(absBlocked))
 			if err != nil {
 				continue
 			}
+			canonicalBlocked = normalizePathForPlatform(canonicalBlocked)
 			if isPathWithinCanonical(canonicalPath, canonicalBlocked) {
 				return true
 			}
@@ -325,84 +313,8 @@ func (v *PathValidator) isDenied(canonicalPath string) bool {
 // This is the boolean counterpart used by batch handlers that need a simple
 // allow/deny answer without detailed error information.
 func (v *PathValidator) IsDirAllowed(dir string) bool {
-	expandedDir := expandHomeDir(dir)
-	d := filepath.Clean(expandedDir)
-
-	absPath, err := filepath.Abs(d)
-	if err != nil {
-		return false
-	}
-	resolved, err := v.canonicalizePath(absPath)
-	if err != nil {
-		return false
-	}
-
-	// Built-in denylist
-	for _, blocked := range getDeniedDirectories() {
-		cleanBlocked := filepath.Clean(blocked)
-		if absBlocked, err := filepath.Abs(cleanBlocked); err == nil {
-			realBlocked, err := v.canonicalizePath(absBlocked)
-			if err != nil {
-				continue
-			}
-			if isPathWithinCanonical(resolved, realBlocked) {
-				return false
-			}
-		}
-	}
-
-	// Config-provided denylist
-	for _, blocked := range v.deny {
-		// Skip blank entries: filepath.Clean("") == "." would resolve to the
-		// process working directory and unintentionally deny it and its children.
-		if strings.TrimSpace(blocked) == "" {
-			continue
-		}
-		expandedBlocked := expandHomeDir(blocked)
-		cleanBlocked := filepath.Clean(expandedBlocked)
-		if absBlocked, err := filepath.Abs(cleanBlocked); err == nil {
-			realBlocked, err := v.canonicalizePath(absBlocked)
-			if err != nil {
-				continue
-			}
-			if isPathWithinCanonical(resolved, realBlocked) {
-				return false
-			}
-		}
-	}
-
-	// Deny by default when no allow list or allow list contains only blank strings
-	// or entries that resolve to a filesystem root.
-	if len(v.allow) == 0 {
-		return false
-	}
-	hasValidEntry := false
-	for _, dir := range v.allow {
-		if strings.TrimSpace(dir) == "" {
-			continue
-		}
-		_, usable := v.effectiveAllowedBase(dir)
-		if usable {
-			hasValidEntry = true
-			break
-		}
-	}
-	if !hasValidEntry {
-		return false
-	}
-
-	// Allowlist check
-	for _, allowed := range v.allow {
-		canonicalBase, usable := v.effectiveAllowedBase(allowed)
-		if !usable {
-			continue
-		}
-		if isPathWithinCanonical(resolved, canonicalBase) {
-			return true
-		}
-	}
-
-	return false
+	_, err := v.validatePolicy(dir, true)
+	return err == nil
 }
 
 // IsUNCAllowed reports whether dir is permitted under the validator's Windows

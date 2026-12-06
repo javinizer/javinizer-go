@@ -1,17 +1,68 @@
 package auth
 
 import (
+	"crypto/subtle"
 	"errors"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
+
+const (
+	maxFailedSetupAttempts = 5
+	failedSetupWindow      = 5 * time.Minute
+	setupLockoutDuration   = 5 * time.Minute
+)
+
+type setupAttemptTracker struct {
+	mu           sync.Mutex
+	failedCount  int
+	windowStart  time.Time
+	blockedUntil time.Time
+	nowFn        func() time.Time
+}
+
+func newSetupAttemptTracker() *setupAttemptTracker {
+	return &setupAttemptTracker{nowFn: time.Now}
+}
+
+func (t *setupAttemptTracker) isBlocked() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.nowFn().Before(t.blockedUntil)
+}
+
+func (t *setupAttemptTracker) recordFailure() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.nowFn()
+	if t.windowStart.IsZero() || now.Sub(t.windowStart) > failedSetupWindow {
+		t.windowStart = now
+		t.failedCount = 0
+	}
+	t.failedCount++
+	if t.failedCount >= maxFailedSetupAttempts {
+		t.blockedUntil = now.Add(setupLockoutDuration)
+		t.failedCount = 0
+		t.windowStart = time.Time{}
+	}
+}
+
+func (t *setupAttemptTracker) reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.failedCount = 0
+	t.windowStart = time.Time{}
+	t.blockedUntil = time.Time{}
+}
 
 // getAuthStatus godoc
 // @Summary Get authentication status
@@ -76,6 +127,10 @@ func getAuthStatus(rt *core.APIRuntime) gin.HandlerFunc {
 // @Failure 503 {object} contracts.ErrorResponse
 // @Router /api/v1/auth/setup [post]
 func setupAuth(rt *core.APIRuntime) gin.HandlerFunc {
+	return setupAuthWithTracker(rt, newSetupAttemptTracker())
+}
+
+func setupAuthWithTracker(rt *core.APIRuntime, tracker *setupAttemptTracker) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if rt == nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
@@ -87,22 +142,31 @@ func setupAuth(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 
+		if tracker.isBlocked() {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, contracts.ErrorResponse{Error: "too many setup attempts, please try again later"})
+			return
+		}
+
 		bootstrapSecret := deps.Auth.GetEnv("JAVINIZER_SETUP_SECRET")
 		clientIP := peerIP(c.Request.RemoteAddr)
 
 		if bootstrapSecret != "" {
 			headerSecret := c.GetHeader("X-Setup-Secret")
-			if headerSecret != bootstrapSecret {
+			if subtle.ConstantTimeCompare([]byte(headerSecret), []byte(bootstrapSecret)) != 1 {
+				tracker.recordFailure()
 				logging.Warnf("Setup attempt rejected from %s: invalid bootstrap secret", clientIP)
 				c.AbortWithStatusJSON(http.StatusForbidden, contracts.ErrorResponse{Error: "setup requires a bootstrap secret", Code: authUnauthorizedCode})
 				return
 			}
+			tracker.reset()
 		} else {
 			if !isTrustedClient(clientIP, deps.Auth.GetEnv) {
+				tracker.recordFailure()
 				logging.Warnf("Setup attempt rejected from %s: remote access without bootstrap secret", clientIP)
 				c.AbortWithStatusJSON(http.StatusForbidden, contracts.ErrorResponse{Error: "setup is only available from localhost or trusted networks", Code: authUnauthorizedCode})
 				return
 			}
+			tracker.reset()
 		}
 
 		if deps.Auth.IsInitialized() {

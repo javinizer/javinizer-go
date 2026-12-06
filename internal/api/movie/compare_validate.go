@@ -16,27 +16,36 @@ var (
 	ErrNFOIsDirectory  = errors.New("path is a directory, not a file")
 )
 
-// validateNFOPath validates an NFO file path against security constraints
-// Returns the validated absolute path or a sentinel error
-func validateNFOPath(requestedPath string, allowedDirs []string) (string, error) {
-	v := core.NewPathValidator(afero.NewOsFs(), allowedDirs, nil)
+func validateNFOPathWithSecurity(requestedPath string, secCfg *core.SecurityNarrowConfig) (string, error) {
+	if secCfg == nil {
+		secCfg = &core.SecurityNarrowConfig{}
+	}
+	v := core.NewPathValidatorWithUNC(
+		afero.NewOsFs(),
+		secCfg.AllowedDirectories,
+		secCfg.DeniedDirectories,
+		secCfg.AllowUNC,
+		secCfg.AllowedUNCServers,
+	)
 	canonicalPath, err := v.ValidateFile(requestedPath)
 	if err != nil {
-		// Map PathValidator errors to the sentinel errors expected by callers
-		switch {
-		case apperrors.IsPathError(err, apperrors.ErrAllowedDirsEmpty):
-			return "", ErrNFOAccessDenied
-		case apperrors.IsPathError(err, apperrors.ErrPathOutsideAllowed):
-			return "", ErrNFOAccessDenied
-		case apperrors.IsPathError(err, apperrors.ErrPathInDenylist):
-			return "", ErrNFOAccessDenied
-		case apperrors.IsPathError(err, apperrors.ErrPathNotExist):
-			return "", ErrNFONotFound
-		case apperrors.IsPathError(err, apperrors.ErrPathNotFile):
-			return "", ErrNFOIsDirectory
-		default:
-			return "", ErrNFOInvalidPath
-		}
+		return "", mapValidateNFOError(err)
 	}
 	return canonicalPath, nil
+}
+
+func mapValidateNFOError(err error) error {
+	switch {
+	case apperrors.IsPathError(err, apperrors.ErrAllowedDirsEmpty),
+		apperrors.IsPathError(err, apperrors.ErrPathOutsideAllowed),
+		apperrors.IsPathError(err, apperrors.ErrPathInDenylist),
+		apperrors.IsPathError(err, apperrors.ErrUNCPathBlocked):
+		return ErrNFOAccessDenied
+	case apperrors.IsPathError(err, apperrors.ErrPathNotExist):
+		return ErrNFONotFound
+	case apperrors.IsPathError(err, apperrors.ErrPathNotFile):
+		return ErrNFOIsDirectory
+	default:
+		return ErrNFOInvalidPath
+	}
 }

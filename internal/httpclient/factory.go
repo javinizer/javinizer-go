@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/go-resty/resty/v2"
+	"golang.org/x/net/proxy"
+
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"golang.org/x/net/proxy"
+	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
 var socks5Dialer = proxy.SOCKS5
@@ -51,8 +53,48 @@ func newDirectTransport() *http.Transport {
 	return transport
 }
 
+func resolveProxyAuth(parsedProxyURL *url.URL, proxyProfile *models.ProxyProfile) (string, string, bool) {
+	username := proxyProfile.Username
+	password := proxyProfile.Password
+	if parsedProxyURL.User != nil {
+		if username == "" {
+			username = parsedProxyURL.User.Username()
+		}
+		if password == "" {
+			if p, ok := parsedProxyURL.User.Password(); ok {
+				password = p
+			}
+		}
+	}
+	if username != "" || password != "" {
+		return username, password, true
+	}
+	return "", "", false
+}
+
 // NewTransport creates an http.Transport with optional proxy support
 func NewTransport(proxyProfile *models.ProxyProfile) (*http.Transport, error) {
+	return newTransport(proxyProfile, proxy.Direct)
+}
+
+// NewSSRFSafeTransport creates an SSRF-hardened http.Transport with optional proxy support.
+// Proxy host connections allow public IPs plus allowedProxyCIDRs; target dials over SOCKS5
+// and direct connections remain strictly public.
+func NewSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs []*net.IPNet, dialBudget time.Duration) (*http.Transport, error) {
+	forward := ssrf.NewPinnedDialer(allowedProxyCIDRs, dialBudget)
+	transport, err := newTransport(proxyProfile, forward)
+	if err != nil {
+		return nil, err
+	}
+	if transport.Proxy != nil {
+		ssrf.WrapTransportWithAllowedCIDRs(transport, allowedProxyCIDRs, dialBudget)
+	} else {
+		ssrf.WrapTransportWithSSRFCheck(transport, dialBudget)
+	}
+	return transport, nil
+}
+
+func newTransport(proxyProfile *models.ProxyProfile, forward proxy.Dialer) (*http.Transport, error) {
 	if proxyProfile != nil && proxyProfile.URL != "" {
 		logging.Debugf("HTTPClient: Creating transport with proxy: %s", SanitizeProxyURL(proxyProfile.URL))
 	} else {
@@ -67,39 +109,32 @@ func NewTransport(proxyProfile *models.ProxyProfile) (*http.Transport, error) {
 			return nil, fmt.Errorf("invalid proxy URL: %w", err)
 		}
 
-		// Handle authentication
+		username, password, hasAuth := resolveProxyAuth(parsedProxyURL, proxyProfile)
 		if proxyProfile.Username != "" && proxyProfile.Password != "" {
 			parsedProxyURL.User = url.UserPassword(proxyProfile.Username, proxyProfile.Password)
 		}
 
-		// Check if SOCKS5
-		if parsedProxyURL.Scheme == "socks5" {
-			// Use golang.org/x/net/proxy for SOCKS5
+		if strings.EqualFold(parsedProxyURL.Scheme, "socks5") {
 			var auth *proxy.Auth
-			if proxyProfile.Username != "" && proxyProfile.Password != "" {
+			if hasAuth {
 				auth = &proxy.Auth{
-					User:     proxyProfile.Username,
-					Password: proxyProfile.Password,
+					User:     username,
+					Password: password,
 				}
 			}
-			dialer, err := socks5Dialer("tcp", parsedProxyURL.Host, auth, proxy.Direct)
+			dialer, err := socks5Dialer("tcp", parsedProxyURL.Host, auth, forward)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create SOCKS5 dialer: %w", err)
 			}
-			// Use DialContext to honor request cancellation and timeouts
-			// Check if dialer supports DialContext (it does - proxy.Dialer implements ContextDialer)
 			if contextDialer, ok := dialer.(proxy.ContextDialer); ok {
 				transport.DialContext = contextDialer.DialContext
 			} else {
-				// Fallback: wrap Dial with context (shouldn't happen with proxy.SOCKS5)
 				transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 					return dialer.Dial(network, addr)
 				}
 			}
-			// Clear transport.Proxy to prevent HTTP_PROXY env vars from overriding SOCKS5
 			transport.Proxy = nil
 		} else {
-			// HTTP/HTTPS proxy
 			transport.Proxy = http.ProxyURL(parsedProxyURL)
 		}
 	}

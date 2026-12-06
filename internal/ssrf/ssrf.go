@@ -7,11 +7,20 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
+const ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+
+// ProxyTrustedCIDRsFromEnv parses ProxyTrustedCIDRsEnv into allowed IP networks and any invalid entries.
+func ProxyTrustedCIDRsFromEnv() ([]*net.IPNet, []string) {
+	return ParseCIDRs(os.Getenv(ProxyTrustedCIDRsEnv))
+}
 
 var (
 	lookupIPMu sync.RWMutex
@@ -180,11 +189,52 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 	transport.Proxy = nil
 	wrapTransportWithSSRFCheck(transport, nil, 30*time.Second)
 
+	return NewSSRFSafeClientWithTransport(transport, timeout)
+}
+
+// NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection.
+func NewSSRFSafeClientWithTransport(transport *http.Transport, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport:     transport,
 		Timeout:       timeout,
 		CheckRedirect: checkRedirect,
 	}
+}
+
+// PinnedDialer dials resolved, SSRF-validated IP addresses and implements proxy.Dialer and proxy.ContextDialer.
+type PinnedDialer struct {
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+// NewPinnedDialer creates a dialer that validates resolved IPs against public ranges and allowedCIDRs.
+func NewPinnedDialer(allowedCIDRs []*net.IPNet, dialTimeout time.Duration) *PinnedDialer {
+	if dialTimeout <= 0 {
+		dialTimeout = 30 * time.Second
+	}
+	base := (&net.Dialer{Timeout: dialTimeout}).DialContext
+	return &PinnedDialer{
+		dialContext: pinnedDialerWithTimeout(base, copyCIDRs(allowedCIDRs), dialTimeout),
+	}
+}
+
+// DialContext validates and dials addr using ctx.
+func (d *PinnedDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.dialContext(ctx, network, addr)
+}
+
+// Dial validates and dials addr using a background context.
+func (d *PinnedDialer) Dial(network, addr string) (net.Conn, error) {
+	return d.dialContext(context.Background(), network, addr)
+}
+
+func copyCIDRs(allowedCIDRs []*net.IPNet) []*net.IPNet {
+	var copied []*net.IPNet
+	for _, cidr := range allowedCIDRs {
+		if cidr != nil {
+			copied = append(copied, cidr)
+		}
+	}
+	return copied
 }
 
 // WrapTransportWithSSRFCheck wraps the given transport's dialer to block connections to private or internal IP addresses.
@@ -199,13 +249,7 @@ func WrapTransportWithAllowedCIDRs(transport *http.Transport, allowedCIDRs []*ne
 	if len(dialBudget) > 0 {
 		budget = dialBudget[0]
 	}
-	var copied []*net.IPNet
-	for _, cidr := range allowedCIDRs {
-		if cidr != nil {
-			copied = append(copied, cidr)
-		}
-	}
-	return wrapTransportWithSSRFCheck(transport, copied, budget)
+	return wrapTransportWithSSRFCheck(transport, copyCIDRs(allowedCIDRs), budget)
 }
 
 func wrapTransportWithSSRFCheck(transport *http.Transport, allowedCIDRs []*net.IPNet, dialTimeout time.Duration) *http.Transport {

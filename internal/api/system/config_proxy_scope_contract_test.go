@@ -12,6 +12,7 @@ func TestValidateProxySaveConfigKeepsChangedScopesIndependent(t *testing.T) {
 	old := config.DefaultConfig(nil, nil)
 	next := old.Clone()
 	next.Scrapers.Proxy.Enabled = !old.Scrapers.Proxy.Enabled
+	next.Scrapers.FlareSolverr.Enabled = true
 	next.Scrapers.FlareSolverr.Timeout++
 
 	deps := newTestDeps(old)

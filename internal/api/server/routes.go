@@ -156,7 +156,7 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	movieDeps := movie.NewMovieDeps(deps.Repos.MovieRepo,
 		movie.WithWorkflow(rt.GetWorkflow),
 		movie.WithOfflineEvidence(rt.BeginOfflineScrapeEvidence),
-		movie.WithAllowedDirsFn(func() []string { return rt.GetAPIConfig().SecurityConfig().AllowedDirectories }),
+		movie.WithSecurityConfigFn(func() *core.SecurityNarrowConfig { return rt.GetAPIConfig().SecurityConfig() }),
 		movie.WithPosterGenFn(rt.GetPosterGen),
 		movie.WithRequestTimeoutFn(func() time.Duration { return rt.GetAPIConfig().RequestTimeout }),
 		movie.WithHistoryRepo(deps.Repos.HistoryRepo),
