@@ -321,9 +321,22 @@ func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.
 	if err != nil {
 		return nil, err
 	}
+	handshakeTimeout := base.TLSHandshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = 10 * time.Second
+	}
+	ioCtx, cancelIO := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancelIO()
+	rawConn := conn
+	stopClose := context.AfterFunc(ioCtx, func() {
+		_ = rawConn.SetDeadline(time.Now())
+		_ = rawConn.Close()
+	})
+	defer stopClose()
+
 	if proxyURL.Scheme == schemeHTTPS {
 		outerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, proxyHost))
-		if err := outerConn.HandshakeContext(ctx); err != nil {
+		if err := outerConn.HandshakeContext(ioCtx); err != nil {
 			_ = conn.Close()
 			return nil, err
 		}
@@ -355,7 +368,7 @@ func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.
 		return nil, fmt.Errorf("proxy CONNECT %s failed: %s", pinnedTargetAddr, resp.Status)
 	}
 	innerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, targetHost))
-	if err := innerConn.HandshakeContext(ctx); err != nil {
+	if err := innerConn.HandshakeContext(ioCtx); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
