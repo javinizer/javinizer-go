@@ -465,44 +465,6 @@ func posterWitnessFence(env *posterEditEnv, posterID string) error {
 	return posterWitnessConflict(env.fs, env.tempDir, env.jobID, posterID)
 }
 
-// rekeyWitnessIDsFor matches pending rekey witnesses by CONTENT (audit
-// F-R6-1): a transition touches BOTH identities — a fence that probes only
-// the OLD-spelled filename leaves the NEW side unprotected (foreign
-// rescrape/download resolve into it, park its stranded legs, discard them).
-// Reads fail closed only on scan IO errors; corrupt payloads skip to the
-// reconciler's ownership.
-func rekeyWitnessIDsFor(fs afero.Fs, dir, posterID string) (bool, error) {
-	entries, err := afero.ReadDir(fs, dir)
-	if err != nil {
-		if errors.Is(err, afero.ErrFileNotFound) {
-			return false, nil
-		}
-		return false, fmt.Errorf("rekey witness scan %s: %w", dir, err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasPrefix(name, rekeyWitnessPrefix) || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-		if rerr != nil {
-			return false, fmt.Errorf("rekey witness scan %s: %w", name, rerr)
-		}
-		var w rekeyWitness
-		if json.Unmarshal(data, &w) != nil {
-			continue
-		}
-		if strings.EqualFold(w.OldID, posterID) || strings.EqualFold(w.NewID, posterID) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// posterWitnessConflict is the raw-seams core of posterWitnessFence (audit
-// F1): rescrape plumbing carries fs/tempDir/jobID without a posterEditEnv.
-// posterWitnessConflict is the full edit-side witness fence: the three
-// witness kinds (core) PLUS in-flight rescrape park markers (F-R10-3).
 func posterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string) error {
 	if err := posterWitnessConflictCore(fs, tempDir, jobID, posterID); err != nil {
 		return err
@@ -511,7 +473,7 @@ func posterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string) error {
 		return nil
 	}
 	dir := filepath.Join(tempDir, "posters", jobID)
-	if parked, perr := rescrapeInFlightBackupPresent(fs, dir, posterID); perr != nil {
+	if parked, perr := HasParkedRescrapeConflict(fs, dir, posterID); perr != nil {
 		return fmt.Errorf("poster rekey backup-scan: %w", perr)
 	} else if parked {
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has an in-flight rescrape — retry after it completes", posterID)}
@@ -519,147 +481,32 @@ func posterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string) error {
 	return nil
 }
 
-// promoteWitnessPendingCore reports whether a promote witness names this
-// poster — by CONTENT (fold-cased payload ID) first, with a name-fallback
-// for legacy contentless payloads (codex cloud P1: probes must fence by family
-// identity regardless of the ID's byte spelling).
-func promoteWitnessPendingCore(fs afero.Fs, dir, posterID string) (bool, error) {
-	entries, err := afero.ReadDir(fs, dir)
-	if err != nil {
-		if errors.Is(err, afero.ErrFileNotFound) {
-			return false, nil
-		}
-		return false, fmt.Errorf("promote witness scan %s: %w", dir, err)
-	}
-	want := strings.TrimSpace(posterID)
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasPrefix(name, promoteWitnessPrefix) || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-		if rerr != nil {
-			return false, fmt.Errorf("promote witness scan %s: %w", name, rerr)
-		}
-		var w promoteWitness
-		if json.Unmarshal(data, &w) == nil && w.PosterID != "" {
-			if strings.EqualFold(strings.TrimSpace(w.PosterID), want) {
-				return true, nil
-			}
-			continue
-		}
-		raw := strings.TrimSuffix(strings.TrimPrefix(name, promoteWitnessPrefix), ".json")
-		if id, uerr := url.PathUnescape(raw); uerr == nil {
-			raw = id
-		}
-		if strings.EqualFold(strings.TrimSpace(raw), want) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// removeWithRetry retries a transient fs removal a bounded number of times.
-// A wedged sweep of a COMMITTED witness used to strand it until the next
-// process start — poisoning every admission fence for the family meanwhile
-// (codex cloud P2).
-const witnessSweepRetries = 3
-
-func removeWithRetry(fs afero.Fs, path string) error {
-	var err error
-	for i := 0; i < witnessSweepRetries; i++ {
-		if err = fs.Remove(path); err == nil || errors.Is(err, afero.ErrFileNotFound) {
-			return nil
-		}
-	}
-	return err
-}
-
-// posterWitnessConflictCore probes promote/rekey/crop witnesses only — the
-// rescrape pipeline's own probes use it (rescrape-vs-rescrape last-writer-
-// wins stays legal: F-R10-1 keys the generation byte windows).
 func posterWitnessConflictCore(fs afero.Fs, tempDir, jobID, posterID string) error {
 	if fs == nil || tempDir == "" || jobID == "" || posterID == "" {
 		return nil
 	}
 	dir := filepath.Join(tempDir, "posters", jobID)
-	// codex cloud P1 (case-fold probes): an exact-name Stat missed witnesses
-	// written under a case-variant spelling — scan contents, fold identity.
-	if hit, pwErr := promoteWitnessPendingCore(fs, dir, posterID); pwErr != nil {
+	if hit, pwErr := HasPendingPromoteWitness(fs, dir, posterID); pwErr != nil {
 		return fmt.Errorf("poster promote witness check: %w", pwErr)
 	} else if hit {
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s promote witness unresolved: restart to reconcile", posterID)}
 	}
-	// audit F5+F-R6-1: rekey witnesses fence by CONTENT at BOTH identities —
-	// a plain PATCH's post-commit eviction could delete the old-ID pair while
-	// a leg is stranded mid-relocation, and a foreign rescue of the NEW id
-	// would overwrite the stranded bytes.
-	if hit, serr := rekeyWitnessIDsFor(fs, dir, posterID); serr != nil {
+	if hit, serr := HasPendingRekeyWitness(fs, dir, posterID); serr != nil {
 		return fmt.Errorf("poster rekey witness check: %w", serr)
 	} else if hit {
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey witness unresolved for %s: the previous rekey left stranded moves — restart to reconcile before rekeying again", posterID)}
 	}
-	entries, err := afero.ReadDir(fs, dir)
-	if err != nil && !errors.Is(err, afero.ErrFileNotFound) {
-		return fmt.Errorf("poster crop witness scan %s: %w", dir, err)
+	if cropName, cerr := FindPendingCropWitness(fs, dir, posterID); cerr != nil {
+		return fmt.Errorf("poster %w", cerr)
+	} else if cropName != "" {
+		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s crop witness unresolved: restart to reconcile", posterID)}
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasPrefix(name, ".crop-") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-		if rerr != nil {
-			return fmt.Errorf("poster crop witness scan %s: %w", name, rerr)
-		}
-		var cw struct {
-			PosterID string `json:"poster_id"`
-		}
-		if json.Unmarshal(data, &cw) == nil && strings.EqualFold(strings.TrimSpace(cw.PosterID), strings.TrimSpace(posterID)) {
-			return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s crop witness unresolved: restart to reconcile", posterID)}
-		}
-	}
-	// codex cloud P2: an outstanding eviction witness fences further poster
-	// ops too — the surviving canon may predate the durable row until
-	// reconcile runs, so any edit must not commit geometry measured on it.
-	if pendingEvict, evErr := pendingEvictWitnessCore(fs, dir, posterID); evErr != nil {
+	if pendingEvict, evErr := HasPendingEvictWitness(fs, dir, posterID); evErr != nil {
 		return fmt.Errorf("poster eviction witness check: %w", evErr)
 	} else if pendingEvict {
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has unresolved eviction — restart to reconcile", posterID)}
 	}
 	return nil
-}
-
-// rescrapeInFlightBackupPresent reports whether the dir holds a rescrape
-// park backup for posterID (F-R8-2's in-flight marker). Dir-read errors fail
-// CLOSED (error out) — a wedged listing must never silently drop the fence.
-func rescrapeInFlightBackupPresent(fs afero.Fs, dir, posterID string) (bool, error) {
-	rEntries, rerr := afero.ReadDir(fs, dir)
-	if rerr != nil {
-		if errors.Is(rerr, afero.ErrFileNotFound) {
-			return false, nil
-		}
-		return false, rerr
-	}
-	inflightPrefix := ".inflight-" + url.PathEscape(posterID) + "."
-	loFull := strings.ToLower(posterID + "-full.jpg.rsbak.")
-	loCrop := strings.ToLower(posterID + ".jpg.rsbak.")
-	loMark := strings.ToLower(inflightPrefix)
-	for _, e := range rEntries {
-		n := e.Name()
-		nl := strings.ToLower(n)
-		// audit codex P2: fold at the probe — a same-file marker parked under
-		// the scraper's case variant registers on case-insensitive filesystems.
-		if strings.HasPrefix(nl, loCrop) || strings.HasPrefix(nl, loFull) {
-			return true, nil
-		}
-		// audit F-R20-2: marker probes are nonce-anchored — canonical files of
-		// an ID beginning ".inflight-" never read as an in-flight sentinel.
-		if markerAnchored(n) && strings.HasPrefix(nl, loMark) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // rewriteTempPosterURL rewrites a /api/v1/temp/posters/<job>/<id>.jpg URL to
@@ -705,48 +552,25 @@ func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 		}
 	}
 	if !failed && wpath != "" {
-		if err := removeWithRetry(env.fs, wpath); err != nil {
+		if err := RemoveWitnessWithRetry(env.fs, wpath); err != nil {
 			logging.Warnf("stale poster evict witness sweep %s: %v", wpath, err)
 		}
 	}
 }
 
-// writeFileAtomicForEvict mirrors the witness write pattern: tmp + rename.
-func writeFileAtomicForEvict(fs afero.Fs, path string, payload []byte) error {
-	tmp := path + ".tmp"
-	if wErr := afero.WriteFile(fs, tmp, payload, 0o644); wErr != nil {
-		return wErr
-	}
-	if rErr := fs.Rename(tmp, path); rErr != nil {
-		_ = fs.Remove(tmp)
-		return rErr
-	}
-	return nil
-}
-
-// sweepEvictionWitness removes a witness whose commit never landed — the
-// bounded retry covers transient wedges (codex cloud P2); any durable failure
-// leaves the witness for startup reconciler clean-up.
 func sweepEvictionWitness(fs afero.Fs, wpath string) {
-	if err := removeWithRetry(fs, wpath); err != nil {
+	if err := RemoveWitnessWithRetry(fs, wpath); err != nil {
 		logging.Warnf("eviction witness sweep %s: %v", wpath, err)
 	}
 }
 
-// writeEvictWitness persists the eviction record BEFORE the metadata commit —
-// a crash between the durable write and the physical removals still leaves the
-// reconcile-complete marker on disk (codex cloud P2).
-// writeEvictWitness persists the eviction record inline-BEFORE the tag on the ✔
 func writeEvictWitness(fs afero.Fs, dir, posterID, newSourceURL, forFilePath string) (string, error) {
-	wpath := filepath.Join(dir, ".evict-"+url.PathEscape(posterID)+".json")
-	// codex cloud P2: a never-postered job has NO posters dir — MkdirAll allows
-	// the source-change witness to persist even when nothing was downloaded yet.
+	wpath := filepath.Join(dir, EvictWitnessPrefix+url.PathEscape(posterID)+witnessJSONExt)
 	if mErr := fs.MkdirAll(dir, 0o755); mErr != nil {
 		return "", fmt.Errorf("evict witness dir %s: %w", dir, mErr)
 	}
-	payload, _ := json.Marshal(evictWitness{OldID: posterID, NewSourceURL: newSourceURL, FilePath: forFilePath})
-	if err := writeFileAtomicForEvict(fs, wpath, payload); err != nil {
-		return "", fmt.Errorf("%w", err)
+	if err := WriteWitnessAtomic(fs, wpath, "evict witness", EvictWitness{OldID: posterID, NewSourceURL: newSourceURL, FilePath: forFilePath}); err != nil {
+		return "", err
 	}
 	return wpath, nil
 }
@@ -1016,7 +840,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				// audit F-R6-1: the NEW identity must be free of ANY pending
 				// rekey witness (as its Old OR New leg) — a stranded foreign
 				// relocation's reversal would otherwise steal this pair.
-				if hit, derr := rekeyWitnessIDsFor(env.fs, dir, newID); derr != nil {
+				if hit, derr := HasPendingRekeyWitness(env.fs, dir, newID); derr != nil {
 					return fmt.Errorf("poster rekey destination check: %w", derr)
 				} else if hit {
 					return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey destination %s has an unresolved witness — restart to reconcile", newID)}
@@ -1040,7 +864,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				// an in-flight rescrape of a DIFFERENT family may have litter
 				// parked at the destination whose losing closeout would
 				// restore over our freshly committed pair.
-				inFlight2, bErr2 := rescrapeInFlightBackupPresent(env.fs, dir, newID)
+				inFlight2, bErr2 := HasParkedRescrapeConflict(env.fs, dir, newID)
 				if bErr2 != nil {
 					return fmt.Errorf("poster rekey backup-scan %s: %w", dir, bErr2)
 				}
@@ -1170,7 +994,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				}
 			}
 			if rollbackComplete && rekeyWitnessPath != "" {
-				if rmErr := removeWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
+				if rmErr := RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
 					logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
 				}
 			}
@@ -1179,21 +1003,15 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 	}
 
 	if err != nil && rekeyWitnessPath != "" {
-		// codex P2 zero-legs: the commit failed with NO pair moved, so nothing
-		// exists for the startup reconciler to arbitrate. A lingered witness
-		// would poison every retry as an unresolved rekey until restart —
-		// sweep it unconditionally here.
 		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
-			if rmErr := removeWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
+			if rmErr := RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
 				logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
 			}
 		}
 	}
 	if err == nil && rekeyWitnessPath != "" {
-		// Commit landed: the witness's job is done (files remain at the new
-		// identity, coherent with the durable row).
 		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
-			if rmErr := removeWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
+			if rmErr := RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
 				logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
 			}
 		}

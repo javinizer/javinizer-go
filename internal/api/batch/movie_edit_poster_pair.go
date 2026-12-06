@@ -7,10 +7,8 @@ package batch
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +18,7 @@ import (
 	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
@@ -187,37 +186,11 @@ func promoteStagedPosterPair(fs afero.Fs, tempDir, jobID, stageID, posterID stri
 	}, nil
 }
 
-// promoteWitness is the recovery record for a staged-pair promotion that
-// crashed AFTER promote but BEFORE the state commit (codex r48 P2): the
-// canonical names hold uncommitted new bytes, the previous pair exists only
-// as .bak, and the durable row still describes the old poster. The wire
-// format is read by worker.TempDirCleaner.ReconcileRekeyWitnesses.
-const promoteWitnessPrefix = ".promote-"
-
-type promoteWitness struct {
-	PosterID string `json:"poster_id"`
-	URL      string `json:"url"`
-	// ResultID pins the arbitration to the TARGET result — URL-global matching
-	// misfires when another family legitimately shares the URL.
-	ResultID string `json:"result_id"`
-	// PrevRevision is the row's revision captured pre-op: the commit is
-	// provably durable only when the row's revision MOVED past it (codex r49
-	// P2 — same-URL refreshes can't be told apart without a commit token).
-	PrevRevision uint64 `json:"prev_revision"`
-	// OldSHA are the pre-promotion content hashes per leg ("full"/"crop");
-	// absent key ⇒ the canonical had NO existing bytes. Hash-matched canon =
-	// already-restored, mismatched canon = uncommitted new bytes — no
-	// cross-retry bookkeeping that itself needs atomic persistence (r49 P2b).
-	OldSHA map[string]string `json:"old_sha,omitempty"`
-}
-
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
-// promoteWitnessHashes captures the pre-op content identities from the
-// already-snapshotted posterPairBackup.
 func promoteWitnessHashes(b *posterPairBackup) map[string]string {
 	m := map[string]string{}
 	if b == nil {
@@ -232,80 +205,38 @@ func promoteWitnessHashes(b *posterPairBackup) map[string]string {
 	return m
 }
 
-// mustMarshal serializes simple witness structs. These types contain only
-// strings, uint64s, and maps -- json.Marshal cannot fail on them, so the
-// error path is eliminated entirely.
-func mustMarshal(v any) []byte {
-	b, _ := json.Marshal(v)
-	return b
-}
-
-// promoteWitnessName keeps the filename inside the job dir AND collision-free
-// (codex r50 P2): PathEscape is injective — "A.B" stays distinct from "A_B",
-// and traversal attempts become opaque %2F paths under the job dir (the
-// reconciler parses the poster ID from the CONTENT, never the filename).
-func promoteWitnessName(posterID string) string {
-	return promoteWitnessPrefix + url.PathEscape(posterID) + ".json"
-}
-
-// errPromoteWitnessPending marks a retry against an UNRESOLVED promote
-// witness (a prior op left .bak + witness for the startup reconciler) —
-// the handler maps it to HTTP 409 (codex r51 P2).
 var errPromoteWitnessPending = errors.New("promote witness outstanding")
 
-// writePromoteWitnessGuarded refuses to overwrite an outstanding witness:
-// the prior operation might have restored SOME legs already — re-snapshotting
-// the half-restored pair as "old" would corrupt the reconciliation baseline.
 func writePromoteWitnessGuarded(fs afero.Fs, tempDir, jobID, posterID, srcURL, resultID string, prevRevision uint64, backup *posterPairBackup) (string, error) {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	// audit F2: a leg that EXISTS but is unreadable never reaches OldSHA —
-	// the reconciler would later misread "no key" as "no pre-op bytes" and
-	// delete a canon the failed promote never touched (killing manual crops).
-	// Refuse to witness such a promote at all.
 	if backup != nil && (backup.fullUnreadable || backup.croppedUnreadable) {
 		return "", fmt.Errorf("poster pair unreadable at backup (full=%v crop=%v) — refusing to witness an unrecoverable promote; retry when the files are readable", backup.fullUnreadable, backup.croppedUnreadable)
 	}
 	dir := filepath.Join(tempDir, "posters", jobID)
-	p := filepath.Join(dir, promoteWitnessName(posterID))
-	// codex cloud P1 (case-fold probes): an exact-name Stat misses a pending
-	// witness written under a case-variant spelling of this poster. Content
-	// scan (with a name-fold fallback for legacy empty payloads) fences by
-	// identity, not by byte-spelling; read errors still fail closed.
-	if pwErr := promoteWitnessConflict(fs, dir, posterID); pwErr != nil {
-		if errors.Is(pwErr, errPromoteWitnessPending) {
-			return "", fmt.Errorf("%w for %s — restart to reconcile before retrying", errPromoteWitnessPending, posterID)
-		}
+	p := filepath.Join(dir, worker.PromoteWitnessName(posterID))
+	if hit, pwErr := worker.HasPendingPromoteWitness(fs, dir, posterID); pwErr != nil {
 		return "", fmt.Errorf("promote witness check %s: %w", p, pwErr)
+	} else if hit {
+		return "", fmt.Errorf("%w for %s — restart to reconcile before retrying", errPromoteWitnessPending, posterID)
 	}
-	// codex P2: an unresolved REKEY witness (.rekey-<rawID>.json, matching the
-	// worker writer) means one poster leg may live under another ID; a
-	// download recreating the old-ID leg beside the stranded new one would
-	// corrupt the next startup's rekey reconciliation.
-	if hit, serr := rekeyWitnessIDsFor(fs, dir, posterID); serr != nil {
+	if hit, serr := worker.HasPendingRekeyWitness(fs, dir, posterID); serr != nil {
 		return "", fmt.Errorf("rekey witness check: %w", serr)
 	} else if hit {
 		return "", fmt.Errorf("%w for %s (rekey witness) — restart to reconcile before retrying", errPromoteWitnessPending, posterID)
 	}
-	if parked, perr := parkedBackupConflictFor(fs, dir, posterID); perr != nil {
+	if parked, perr := worker.HasParkedRescrapeConflict(fs, dir, posterID); perr != nil {
 		return "", perr
 	} else if parked {
 		return "", fmt.Errorf("%w for %s (in-flight rescrape) — retry after it completes", errPromoteWitnessPending, posterID)
 	}
-	// codex P2: an unresolved CROP witness also fences the download. When the
-	// crop committed but its promote exhausted retries, promoting new bytes
-	// at the same canonical URL makes startup reconciliation misclassify the
-	// older crop as committed and promote its STALE staged bytes over the new
-	// poster.
-	if cropName, cerr := cropWitnessConflict(fs, dir, posterID); cerr != nil {
+	if cropName, cerr := worker.FindPendingCropWitness(fs, dir, posterID); cerr != nil {
 		return "", cerr
 	} else if cropName != "" {
 		return "", fmt.Errorf("%w for %s (crop witness %s) — restart to reconcile before retrying", errPromoteWitnessPending, posterID, cropName)
 	}
-	// codex cloud P2 (@snFs): same for the from-URL download admission — a
-	// retained eviction witness means canon content is undecidable-vs-durable.
-	if pending, perr := pendingEvictFromDir(fs, dir, posterID); perr != nil {
+	if pending, perr := worker.HasPendingEvictWitness(fs, dir, posterID); perr != nil {
 		return "", fmt.Errorf("eviction witness check %s: %w", posterID, perr)
 	} else if pending {
 		return "", fmt.Errorf("%w for %s (eviction witness) — restart to reconcile before retrying", errPromoteWitnessPending, posterID)
@@ -317,19 +248,15 @@ func writePromoteWitness(fs afero.Fs, tempDir, jobID, posterID, srcURL, resultID
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	dir := filepath.Join(tempDir, "posters", jobID)
-	p := filepath.Join(dir, promoteWitnessName(posterID))
-	payload := mustMarshal(promoteWitness{PosterID: posterID, URL: srcURL, ResultID: resultID, PrevRevision: prevRevision, OldSHA: promoteWitnessHashes(backup)})
-	// codex r53 P2: atomic write via temp+rename so a partial write never
-	// leaves truncated JSON at the final path (which would permanently
-	// block retries via the guarded check).
-	tmp := p + ".tmp"
-	if err := afero.WriteFile(fs, tmp, payload, 0o644); err != nil {
-		return "", fmt.Errorf("promote witness write %s: %w", tmp, err)
-	}
-	if err := fs.Rename(tmp, p); err != nil {
-		_ = fs.Remove(tmp)
-		return "", fmt.Errorf("promote witness rename %s: %w", p, err)
+	p := filepath.Join(tempDir, "posters", jobID, worker.PromoteWitnessName(posterID))
+	if err := worker.WriteWitnessAtomic(fs, p, "promote witness", worker.PromoteWitness{
+		PosterID:     posterID,
+		URL:          srcURL,
+		ResultID:     resultID,
+		PrevRevision: prevRevision,
+		OldSHA:       promoteWitnessHashes(backup),
+	}); err != nil {
+		return "", err
 	}
 	return p, nil
 }
@@ -338,225 +265,39 @@ func removePromoteWitness(fs afero.Fs, p string) {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	// codex cloud P2: retry the sweep of a COMMITTED witness — a transient wedge
-	// stranded it once, and every family fence poisoned poster edits till restart.
-	if err := removeWithRetry(fs, p); err != nil {
+	if err := worker.RemoveWitnessWithRetry(fs, p); err != nil {
 		logging.Warnf("promote witness sweep %s: %v", p, err)
 	}
 }
 
-// cropWitness is the crash-recovery record for the staged manual-crop flow
-// (codex r51 P2): the manager writes preview bytes to a STAGE name first;
-// only AFTER the state commit lands does promotion move the bytes over the
-// canonical crop. A crash mid-way leaves either an untouched canonical
-// (pre-commit — nothing to repair) or committed-state + staged leftovers
-// (the startup reconciler completes the promote). Wire format is read by
-// worker.TempDirCleaner.
-const cropWitnessPrefix = ".crop-"
-
-type cropWitness struct {
-	PosterID     string `json:"poster_id"`
-	ResultID     string `json:"result_id"`
-	StageID      string `json:"stage_id"`
-	CroppedURL   string `json:"cropped_url"`
-	PrevRevision uint64 `json:"prev_revision"`
-}
-
-func cropWitnessName(stageID string) string {
-	return cropWitnessPrefix + url.PathEscape(stageID) + ".json"
-}
-
-// rekeyWitnessIDsFor matches pending rekey witnesses by CONTENT (audit
-// F-R6-1 mirrors the worker-side helper): a transition touches BOTH
-// identities, so a fence probing only the OLD-spelled filename leaves the
-// NEW side unprotected. Scan IO errors fail closed; corrupt payloads skip.
-func rekeyWitnessIDsFor(fs afero.Fs, dir, posterID string) (bool, error) {
-	entries, err := afero.ReadDir(fs, dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("rekey witness scan %s: %w", dir, err)
-	}
-	var w struct {
-		OldID string `json:"old_id"`
-		NewID string `json:"new_id"`
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasPrefix(name, ".rekey-") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-		if rerr != nil {
-			return false, fmt.Errorf("rekey witness scan %s: %w", name, rerr)
-		}
-		w.OldID, w.NewID = "", ""
-		if json.Unmarshal(data, &w) != nil {
-			continue
-		}
-		if strings.EqualFold(w.OldID, posterID) || strings.EqualFold(w.NewID, posterID) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// hexLowerHexTail mirrors the worker's anchored marker tail check (audit
-// F-R20-2, batch side): ".<lowhex>.<lowhex>".
-func hexLowerHexTail(s string) bool {
-	i1 := strings.LastIndexByte(s, '.')
-	if i1 < 2 || i1 == len(s)-1 {
-		return false
-	}
-	i0 := strings.LastIndexByte(s[:i1], '.')
-	if i0 < 1 {
-		return false
-	}
-	for _, part := range []string{s[i0+1 : i1], s[i1+1:]} {
-		if part == "" {
-			return false
-		}
-		for _, ch := range part {
-			if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// markerAnchoredBatch matches the in-flight sentinel shape only when its
-// tail carries the hex.hex nonce — plain-canonical ".inflight-*" names are
-// never markers. Both ends of the PREFIX match compare lowercase (codex P2):
-// a probe with ID "ABC-1" must hit a marker written by a variant "abc-1" —
-// same bytes on a case-insensitive filesystem.
-func markerAnchoredBatch(name, prefix string) bool {
-	return strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) &&
-		len(name) > len(prefix) && hexLowerHexTail(name)
-}
-
-// parkedBackupConflictFor reports whether a rescrape's parked backup legs
-// (probe suffix .rsbak.) exist for posterID — admission signals for the
-// download/crop guards (audit F-R9-2: an in-flight rescrape's losing closeout
-// can restore parked litter OVER freshly committed review bytes). Scan errors
-// fail closed.
-func parkedBackupConflictFor(fs afero.Fs, dir, posterID string) (bool, error) {
-	entries, err := afero.ReadDir(fs, dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, fmt.Errorf("rescrape backup scan %s: %w", dir, err)
-	}
-	inflightPrefix := ".inflight-" + url.PathEscape(posterID) + "."
-	loFull := strings.ToLower(posterID + "-full.jpg.rsbak.")
-	loCrop := strings.ToLower(posterID + ".jpg.rsbak.")
-	loMark := strings.ToLower(inflightPrefix)
-	for _, e := range entries {
-		n := e.Name()
-		nl := strings.ToLower(n)
-		// audit codex P2: fold-case marker probing — case-insensitive fs + a
-		// case-variant scraper ID names the same bytes.
-		if strings.HasPrefix(nl, loCrop) || strings.HasPrefix(nl, loFull) {
-			return true, nil
-		}
-		if strings.HasPrefix(nl, loMark) && markerAnchoredBatch(n, inflightPrefix) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// cropWitnessConflict scans the poster dir for crop witnesses naming
-// posterID, returning the conflicting witness filename ("" when none). Both
-// admission guards (crop write + from-URL promote) share this scan so a
-// committed-but-unpromoted crop blocks BOTH follow-up mutations. Corrupt
-// payloads defer to the reconciler; scan errors fail CLOSED (codex P2).
-func cropWitnessConflict(fs afero.Fs, dir, posterID string) (string, error) {
-	entries, err := afero.ReadDir(fs, dir)
-	switch {
-	case err == nil:
-	case os.IsNotExist(err):
-		return "", nil
-	default:
-		return "", fmt.Errorf("crop witness scan %s: %w", dir, err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasPrefix(name, cropWitnessPrefix) || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, rerr := afero.ReadFile(fs, filepath.Join(dir, name))
-		if rerr != nil {
-			return "", fmt.Errorf("crop witness scan %s: %w", name, rerr)
-		}
-		var foreign cropWitness
-		if jerr := json.Unmarshal(data, &foreign); jerr != nil {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(foreign.PosterID), strings.TrimSpace(posterID)) {
-			// codex cloud P1 (case-fold fences): family resolution folds case —
-			// a pending witness written under a case-variant spelling of the
-			// same poster must fence identically.
-			return name, nil
-		}
-	}
-	return "", nil
-}
-
-// errCropWitnessPending fences a crop when an EARLIER crop witness for the
-// same poster is still unresolved (codex P2: the promote-failure branch
-// retains its witness for the startup reconciler; production runs no periodic
-// reconciliation). Without the fence a second crop could commit and promote
-// successfully, after which startup would treat the older witness as
-// committed (identical canonical URL) and promote its STALE staged bytes
-// over the newer crop. The handler maps this to HTTP 409 — restart to
-// reconcile before retrying.
 var errCropWitnessPending = errors.New("crop witness outstanding")
 
-// writeCropWitnessGuarded refuses to create a crop witness while one for the
-// same poster is already outstanding, mirroring writePromoteWitnessGuarded.
-// Unknown/corrupt foreign witnesses are skipped (the reconciler owns them);
-// transient scan errors fail CLOSED so a half-counted fence is impossible.
-func writeCropWitnessGuarded(fs afero.Fs, tempDir, jobID string, w cropWitness) (string, error) {
+func writeCropWitnessGuarded(fs afero.Fs, tempDir, jobID string, w worker.CropWitness) (string, error) {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
 	dir := filepath.Join(tempDir, "posters", jobID)
-	// codex P2: rekey/promote witnesses for this poster also fence a new crop.
-	// A rekey that failed mid-relocation can leave one leg under the NEW id —
-	// admitting an old-id crop beside the stranded leg corrupts later rekey
-	// reconciliation. Probe the exact names the writers use (promote escapes
-	// via PathEscape; rekey concatenates raw — mirror each) and fail CLOSED on
-	// stat errors.
-	// codex cloud P1 (case-fold probes): pending-state keyed by exact name
-	// missed case-variant spellings — promoteWitnessConflict folds.
-	if pwErr := promoteWitnessConflict(fs, dir, w.PosterID); pwErr != nil {
-		if errors.Is(pwErr, errPromoteWitnessPending) {
-			return "", fmt.Errorf("%w for %s (fence: promote witness) — restart to reconcile before retrying", errCropWitnessPending, w.PosterID)
-		}
-		return "", fmt.Errorf("crop witness scan %s: %w", promoteWitnessName(w.PosterID), pwErr)
+	if hit, pwErr := worker.HasPendingPromoteWitness(fs, dir, w.PosterID); pwErr != nil {
+		return "", fmt.Errorf("crop witness scan %s: %w", worker.PromoteWitnessName(w.PosterID), pwErr)
+	} else if hit {
+		return "", fmt.Errorf("%w for %s (fence: promote witness) — restart to reconcile before retrying", errCropWitnessPending, w.PosterID)
 	}
-	if hit, serr := rekeyWitnessIDsFor(fs, dir, w.PosterID); serr != nil {
+	if hit, serr := worker.HasPendingRekeyWitness(fs, dir, w.PosterID); serr != nil {
 		return "", fmt.Errorf("crop witness scan: %w", serr)
 	} else if hit {
 		return "", fmt.Errorf("%w for %s (fence: rekey witness) — restart to reconcile before retrying", errCropWitnessPending, w.PosterID)
 	}
-
-	// codex cloud P2 (@snFs): a retained eviction record for this poster means
-	// the committed edit's physical removals aren't done — refuse further ops.
-	if pending, perr := pendingEvictFromDir(fs, dir, w.PosterID); perr != nil {
+	if pending, perr := worker.HasPendingEvictWitness(fs, dir, w.PosterID); perr != nil {
 		return "", fmt.Errorf("crop witness scan: eviction probe: %w", perr)
 	} else if pending {
 		return "", fmt.Errorf("%w for %s (fence: eviction witness) — restart to reconcile before retrying", errCropWitnessPending, w.PosterID)
 	}
-	if parked, perr := parkedBackupConflictFor(fs, dir, w.PosterID); perr != nil {
+	if parked, perr := worker.HasParkedRescrapeConflict(fs, dir, w.PosterID); perr != nil {
 		return "", perr
 	} else if parked {
 		return "", fmt.Errorf("%w for %s (fence: in-flight rescrape) — retry after it completes", errCropWitnessPending, w.PosterID)
 	}
-	conflict, cerr := cropWitnessConflict(fs, dir, w.PosterID)
+	conflict, cerr := worker.FindPendingCropWitness(fs, dir, w.PosterID)
 	if cerr != nil {
 		return "", cerr
 	}
@@ -566,13 +307,8 @@ func writeCropWitnessGuarded(fs afero.Fs, tempDir, jobID string, w cropWitness) 
 	return writeCropWitness(fs, tempDir, jobID, w)
 }
 
-// cropPromoteMaxAttempts bounds the immediate promote retry so a transient
-// rename failure never strands a crop behind the witness fence.
 const cropPromoteMaxAttempts = 3
 
-// promoteCroppedLegWithRetry retries the post-commit promote a bounded number
-// of times before yielding to the witness+fence path (codex P2: retry
-// immediately instead of deferring every transient failure to restart).
 func promoteCroppedLegWithRetry(fs afero.Fs, tempDir, jobID, stageID, posterID string) error {
 	err := promoteCroppedLeg(fs, tempDir, jobID, stageID, posterID)
 	for attempt := 1; err != nil && attempt < cropPromoteMaxAttempts; attempt++ {
@@ -581,19 +317,13 @@ func promoteCroppedLegWithRetry(fs afero.Fs, tempDir, jobID, stageID, posterID s
 	return err
 }
 
-func writeCropWitness(fs afero.Fs, tempDir, jobID string, w cropWitness) (string, error) {
+func writeCropWitness(fs afero.Fs, tempDir, jobID string, w worker.CropWitness) (string, error) {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	p := filepath.Join(tempDir, "posters", jobID, cropWitnessName(w.StageID))
-	payload := mustMarshal(w)
-	tmp := p + ".tmp"
-	if err := afero.WriteFile(fs, tmp, payload, 0o644); err != nil {
-		return "", fmt.Errorf("crop witness write %s: %w", tmp, err)
-	}
-	if err := fs.Rename(tmp, p); err != nil {
-		_ = fs.Remove(tmp)
-		return "", fmt.Errorf("crop witness rename %s: %w", p, err)
+	p := filepath.Join(tempDir, "posters", jobID, worker.CropWitnessName(w.StageID))
+	if err := worker.WriteWitnessAtomic(fs, p, "crop witness", w); err != nil {
+		return "", err
 	}
 	return p, nil
 }
@@ -602,8 +332,7 @@ func removeCropWitness(fs afero.Fs, p string) {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
-	// codex cloud P2: same bounded retry as the promote sweep.
-	if err := removeWithRetry(fs, p); err != nil {
+	if err := worker.RemoveWitnessWithRetry(fs, p); err != nil {
 		logging.Warnf("crop witness sweep %s: %v", p, err)
 	}
 }

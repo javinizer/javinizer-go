@@ -234,60 +234,6 @@ func ClearMissingTempPosters(fs afero.Fs, tempDir, jobID string, results map[str
 	}
 }
 
-// rekeyWitness is the recovery record for a whole-movie rekey's poster-pair
-// relocation (POSTER-WRITE-HARDENING codex r40 P2): the rekey path renames
-// the pair BEFORE the state commit (a failed relocation must leave no DB
-// mutation, and a failed commit rolls the renames back), so a crash in that
-// window leaves files at the NEW identity while the durable row still
-// references the old one. The witness names both identities.
-const rekeyWitnessPrefix = ".rekey-"
-
-// promoteWitness is the recovery record for a staged poster promotion that
-// crashed post-promote/pre-commit (codex r48 P2) — canonical holds
-// uncommitted NEW bytes, the pre-promotion pair is parked as <name>.bak,
-// and the durable row still holds the OLD poster source.
-//
-// Wire contract with internal/api/batch (movie_edit_poster_pair.go); the
-// filename encodes nothing trusted — PosterID comes from the content.
-const promoteWitnessPrefix = ".promote-"
-
-type promoteWitness struct {
-	PosterID     string            `json:"poster_id"`
-	URL          string            `json:"url"`
-	ResultID     string            `json:"result_id"`
-	PrevRevision uint64            `json:"prev_revision"`
-	OldSHA       map[string]string `json:"old_sha,omitempty"`
-}
-
-// cropWitness is the crash-recovery record for the staged manual-crop flow
-// (codex r51 P2/durability): staged crop bytes never touch canonical until
-// the state commit lands.
-const cropWitnessPrefix = ".crop-"
-
-// evictWitnessPrefix names the crash-recovery record for a committed patch's
-// stale-poster eviction (codex cloud P2): complete-on-restart, no arbitration
-// needed (the DURABLE row already names the new source).
-const evictWitnessPrefix = ".evict-"
-
-type cropWitness struct {
-	PosterID     string `json:"poster_id"`
-	ResultID     string `json:"result_id"`
-	StageID      string `json:"stage_id"`
-	CroppedURL   string `json:"cropped_url"`
-	PrevRevision uint64 `json:"prev_revision"`
-}
-
-type rekeyWitness struct {
-	OldID        string `json:"old_id"`
-	NewID        string `json:"new_id"`
-	PrevRevision uint64 `json:"prev_revision"`
-	// ResultID pins the transitioning result so arbitration can scope the
-	// OLD-ID presence gate to THIS family (audit F-R7-1): a sibling family
-	// legitimately sharing the canonical Movie.ID must not flip "committed"
-	// detection to false forever. Empty ⇒ legacy global scan.
-	ResultID string `json:"result_id,omitempty"`
-}
-
 // ReconcileRekeyWitnesses repairs relocation witnesses left behind by a crash
 // (or a partially-failed rollback). For each witness the DURABLE job row is
 // the arbiter: when the committed results already reference the new ID the
@@ -462,44 +408,9 @@ func arbitrateResults(job *models.Job) (map[string]*resultstore.MovieResult, boo
 	return snap.Results, true
 }
 
-// hexLowerHexTail reports whether a marker name ends in ".<lowhex>.<lowhex>"
-// — the anchored shape every in-flight marker carries (audit F-R20-2).
-// witnessLegBasename gates every witness-carried ID before it enters a
-// filepath.Join: a hostile or corrupt witness must never steer reconcile-time
-// Rename/Remove outside the job poster dir (local codex review P1).
 func witnessLegBasename(s string) bool {
 	return s != "" && s != "." && s != ".." && filepath.Base(s) == s &&
 		!strings.ContainsAny(s, "/\\")
-}
-
-func hexLowerHexTail(s string) bool {
-	i1 := strings.LastIndexByte(s, '.')
-	if i1 < 2 || i1 == len(s)-1 {
-		return false
-	}
-	i0 := strings.LastIndexByte(s[:i1], '.')
-	if i0 < 1 {
-		return false
-	}
-	return isHexLowerRun(s[i0+1:i1]) && isHexLowerRun(s[i1+1:])
-}
-
-func isHexLowerRun(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, ch := range s {
-		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// markerAnchored is true iff name carries the inflight sentinel's anchored
-// shape: ".inflight-" + escaped ID + "." + <lowhex>.<lowhex> nonce.
-func markerAnchored(name string) bool {
-	return strings.HasPrefix(name, ".inflight-") && hexLowerHexTail(name)
 }
 
 // reconcileParkedPosterBackups re-homes .rsbak.*/.dlbak legs a crash or

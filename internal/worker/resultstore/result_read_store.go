@@ -277,6 +277,13 @@ func (rt *ResultTracker) SnapshotForStatus() (ResultSnapshot, ProgressSnapshot) 
 	return rt.snapshotDataLocked(), rt.progressSnapshotLocked()
 }
 
+// ProgressSnapshot returns only the progress counters without cloning results.
+func (rt *ResultTracker) ProgressSnapshot() ProgressSnapshot {
+	rt.mu.RLock()
+	defer rt.mu.RUnlock()
+	return rt.progressSnapshotLocked()
+}
+
 func (rt *ResultTracker) progressSnapshotLocked() ProgressSnapshot {
 	return ProgressSnapshot{
 		TotalFiles: rt.TotalFiles,

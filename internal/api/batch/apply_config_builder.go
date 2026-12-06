@@ -324,6 +324,14 @@ func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface
 	if msg == nil || job == nil {
 		return msg
 	}
+	if counter, ok := job.(worker.JobProgressCounter); ok {
+		counts := counter.GetProgressCounts()
+		msg.TotalFiles = counts.TotalFiles
+		msg.Completed = counts.Completed
+		msg.Failed = counts.Failed
+		msg.ApplyGeneration = counts.ApplyGeneration
+		return msg
+	}
 	if status := job.GetStatus(); status != nil {
 		msg.TotalFiles = status.TotalFiles
 		msg.Completed = status.Completed
@@ -380,12 +388,10 @@ func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate
 	return func(filePath string) {
 		fileStatus := status
 		recoveryWarning := ""
-		if snapshot := job.GetStatus(); snapshot != nil {
-			if result := snapshot.Results[filePath]; result != nil {
-				recoveryWarning = result.RecoveryWarning
-				if result.VideoOutcome == "replaced" {
-					fileStatus = websocket.ProgressStatus("replaced")
-				}
+		if result, err := job.GetMovieResult(filePath); err == nil && result != nil {
+			recoveryWarning = result.RecoveryWarning
+			if result.VideoOutcome == "replaced" {
+				fileStatus = websocket.ProgressStatus("replaced")
 			}
 		}
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{

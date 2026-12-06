@@ -173,3 +173,14 @@ func TestResolveUpdateApplyConfig_WiresOnFileOrganizeStart(t *testing.T) {
 		applyOpts.OnFileOrganizeStart("/src/movie-2.mp4")
 	})
 }
+
+func TestStampJobCounts_UsesProgressCounterFastPath(t *testing.T) {
+	store := worker.NewJobStore(nil, nil, nil, "", nil, nil)
+	job := store.CreateJob([]string{"/a.mp4", "/b.mp4", "/c.mp4"})
+
+	msg := stampJobCounts(&websocket.ProgressMessage{JobID: job.GetID()}, job)
+	require.NotNil(t, msg)
+	assert.Equal(t, 3, msg.TotalFiles)
+	assert.Equal(t, 0, msg.Completed)
+	assert.Equal(t, 0, msg.Failed)
+}

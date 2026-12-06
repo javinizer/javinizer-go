@@ -291,3 +291,14 @@ func TestMovieIDsForResult_CaseInsensitiveDedup(t *testing.T) {
 		assert.Nil(t, ids)
 	})
 }
+
+func TestResultTracker_ProgressSnapshot(t *testing.T) {
+	rt := New(2, []string{"/a.mp4", "/b.mp4"})
+	rt.UpdateFileResult("/a.mp4", &MovieResult{Status: models.JobStatusCompleted})
+	rt.UpdateFileResult("/b.mp4", &MovieResult{Status: models.JobStatusFailed})
+
+	snap := rt.ProgressSnapshot()
+	assert.Equal(t, 2, snap.TotalFiles)
+	assert.Equal(t, 1, snap.Completed)
+	assert.Equal(t, 1, snap.Failed)
+}
