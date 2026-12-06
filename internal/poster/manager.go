@@ -344,7 +344,7 @@ func (pm *PosterManager) fetchPosterAttempt(ctx context.Context, rawURL, userAge
 
 	written, err := io.Copy(tmpFile, io.LimitReader(resp.Body, maxPosterSize+1))
 	closeErr := tmpFile.Close()
-	if stallBody != nil && err == nil {
+	if stallBody != nil && err == nil && written < maxPosterSize+1 {
 		stallBody.Disarm()
 	}
 	if err != nil {

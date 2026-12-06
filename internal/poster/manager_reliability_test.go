@@ -179,12 +179,24 @@ func TestScrapePosterGenerator_FallsBackToCoverURLWhenPosterURLFails(t *testing.
 	}
 	require.NoError(t, gen.GeneratePoster(context.Background(), "job1", movie))
 	assert.NotEmpty(t, movie.Poster.CroppedPosterURL)
+	assert.Empty(t, movie.Poster.PosterURL)
+	assert.True(t, movie.Poster.ShouldCropPoster)
 	assert.Equal(t, int32(1), posterHits.Load())
 	assert.Equal(t, int32(1), coverHits.Load())
 
-	staged, err := gen.StagePoster(context.Background(), "job1", movie)
+	stagedMovie := &models.Movie{
+		ID: "FALLBACK-2",
+		Poster: models.PosterState{
+			PosterURL: srv.URL + "/poster.jpg",
+			CoverURL:  srv.URL + "/cover.jpg",
+		},
+	}
+	staged, err := gen.StagePoster(context.Background(), "job1", stagedMovie)
 	require.NoError(t, err)
 	require.NotNil(t, staged)
+	require.NoError(t, gen.CommitStagedPoster(stagedMovie, staged))
+	assert.Empty(t, stagedMovie.Poster.PosterURL)
+	assert.True(t, stagedMovie.Poster.ShouldCropPoster)
 	assert.Equal(t, int32(2), posterHits.Load())
 	assert.Equal(t, int32(2), coverHits.Load())
 }

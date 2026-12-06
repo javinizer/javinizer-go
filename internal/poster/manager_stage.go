@@ -159,6 +159,7 @@ type StagedPoster struct {
 	sourceHeight      int
 	sourceRevision    uint64
 	sourceFingerprint string
+	fellBackToCover   bool
 }
 
 // NewStagedPosterHandleForTest builds a handle directly — usable only from
