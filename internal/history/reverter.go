@@ -711,7 +711,7 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 			return failRevert(ctx, batchFileOpRepo, op, reason, fmt.Sprintf("failed to rename directory back: %v", err)), nil
 		}
 
-		if paths.SourcePath != op.OriginalPath {
+		if filepath.Clean(paths.SourcePath) != filepath.Clean(op.OriginalPath) {
 			rollbackDir := func() {
 				if rbErr := fs.Rename(paths.OriginalDirPath, paths.CurrentDir); rbErr != nil {
 					logging.Warnf("failed to roll back directory rename %s -> %s: %v", paths.OriginalDirPath, paths.CurrentDir, rbErr)
