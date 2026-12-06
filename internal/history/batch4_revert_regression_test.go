@@ -43,6 +43,23 @@ func (f *failRollbackRenameFS) Rename(oldname, newname string) error {
 	return f.Fs.Rename(oldname, newname)
 }
 
+type failReadDirFS struct {
+	afero.Fs
+}
+
+func (f *failReadDirFS) Open(name string) (afero.File, error) {
+	return nil, errors.New("readdir failed")
+}
+
+type sameFileAliasFS struct {
+	afero.Fs
+	info os.FileInfo
+}
+
+func (f *sameFileAliasFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
+	return f.info, true, nil
+}
+
 func TestIsCaseOnlySelfAlias_Edges(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	assert.False(t, isCaseOnlySelfAlias(fs, "/a/B.mp4", "/a/b.mp4", nil))
@@ -53,6 +70,23 @@ func TestIsCaseOnlySelfAlias_Edges(t *testing.T) {
 	dstInfo, err := os.Lstat(dst)
 	require.NoError(t, err)
 	assert.False(t, isCaseOnlySelfAlias(afero.NewMemMapFs(), filepath.Join(dir, "B.mp4"), dst, dstInfo))
+
+	other := filepath.Join(dir, "other.mp4")
+	require.NoError(t, os.WriteFile(other, []byte("y"), 0o644))
+	otherInfo, err := os.Lstat(other)
+	require.NoError(t, err)
+	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: otherInfo}, "/a/B.mp4", "/a/b.mp4", dstInfo))
+
+	require.NoError(t, fs.MkdirAll("/hl", 0o755))
+	require.NoError(t, afero.WriteFile(fs, "/hl/ABC-123.mp4", []byte("x"), 0o644))
+	require.NoError(t, afero.WriteFile(fs, "/hl/abc-123.mp4", []byte("x"), 0o644))
+	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: dstInfo}, "/hl/ABC-123.mp4", "/hl/abc-123.mp4", dstInfo))
+
+	require.NoError(t, fs.MkdirAll("/single/Sub", 0o755))
+	require.NoError(t, afero.WriteFile(fs, "/single/Sub/ABC-123.mp4", []byte("x"), 0o644))
+	assert.True(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: dstInfo}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
+
+	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: &failReadDirFS{Fs: fs}, info: dstInfo}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
 }
 
 func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {

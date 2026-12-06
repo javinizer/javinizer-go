@@ -648,6 +648,34 @@ func computeRevertPrimaryPaths(op *models.BatchFileOperation) revertPrimaryPaths
 // revertPrimaryFileFS is the standalone filesystem implementation of revertPrimaryFile.
 // cleanupDirFn routes empty-directory cleanup through the caller's seam (typically
 // aferoFSReverter.cleanupEmptyDir) instead of calling cleanupEmptyDirFS directly.
+func hasBothCaseEntries(fs afero.Fs, src, dst string) bool {
+	for {
+		srcBase, dstBase := filepath.Base(src), filepath.Base(dst)
+		srcDir, dstDir := filepath.Dir(src), filepath.Dir(dst)
+		if srcBase != dstBase {
+			entries, err := afero.ReadDir(fs, srcDir)
+			if err != nil {
+				return true
+			}
+			var seenSrc, seenDst bool
+			for _, e := range entries {
+				if e.Name() == srcBase {
+					seenSrc = true
+				} else if e.Name() == dstBase {
+					seenDst = true
+				}
+			}
+			if seenSrc && seenDst {
+				return true
+			}
+		}
+		if srcDir == dstDir || srcDir == src || dstDir == dst {
+			return false
+		}
+		src, dst = srcDir, dstDir
+	}
+}
+
 func isCaseOnlySelfAlias(fs afero.Fs, src, dst string, dstInfo os.FileInfo) bool {
 	if dstInfo == nil {
 		return false
@@ -661,7 +689,10 @@ func isCaseOnlySelfAlias(fs afero.Fs, src, dst string, dstInfo os.FileInfo) bool
 	if err != nil {
 		return false
 	}
-	return os.SameFile(srcInfo, dstInfo)
+	if !os.SameFile(srcInfo, dstInfo) {
+		return false
+	}
+	return !hasBothCaseEntries(fs, cleanSrc, cleanDst)
 }
 
 func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, cleanupDirFn func(dirPath, stopAt string)) (*RevertFileResult, error) {
