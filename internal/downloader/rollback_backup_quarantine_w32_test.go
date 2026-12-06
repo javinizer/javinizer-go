@@ -263,19 +263,19 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		w32RollbackBackup(t, base, backup, "old")
 		hold, err := quarantineRollbackBackupForRemoval(base, backup, nil, "w32 unit")
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
+		require.NoError(t, hold.RemoveVerified())
 		exists, _ := afero.Exists(base, backup)
 		require.False(t, exists)
-		hold.restore()
-		require.False(t, hold.moved)
+		hold.Restore()
+		require.False(t, hold.Moved())
 	})
 
 	t.Run("absent-at-gate hold is an inert success", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		hold, err := quarantineRollbackBackupForRemoval(base, "/w32dl/never", nil, "w32 unit")
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
-		hold.restore()
+		require.NoError(t, hold.RemoveVerified())
+		hold.Restore()
 	})
 
 	t.Run("open vanished under the gate is an inert success", func(t *testing.T) {
@@ -290,8 +290,8 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		}
 		hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
-		hold.restore()
+		require.NoError(t, hold.RemoveVerified())
+		hold.Restore()
 	})
 
 	t.Run("entropy draw failure retains", func(t *testing.T) {
@@ -313,7 +313,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		fs := &w32QuarClaimFs{Fs: base, lstatOccupiedAnswers: 1}
 		hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
+		require.NoError(t, hold.RemoveVerified())
 		require.Empty(t, w32RollbackQuarNames(t, base, "/w32dl"))
 	})
 
@@ -335,7 +335,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		fs := &w32QuarClaimFs{Fs: base, openExistAnswers: 1}
 		hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.NoError(t, err)
-		require.NoError(t, hold.removeVerified())
+		require.NoError(t, hold.RemoveVerified())
 	})
 
 	t.Run("reservation failure retains", func(t *testing.T) {
@@ -467,7 +467,7 @@ func quarantineAndRemoveVerifiedRollbackBackup(fs afero.Fs, backup string, copie
 	if err != nil {
 		return err
 	}
-	return hold.removeVerified()
+	return hold.RemoveVerified()
 }
 
 type w32ErrReader struct{ err error }

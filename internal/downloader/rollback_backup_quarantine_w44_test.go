@@ -87,7 +87,7 @@ func TestRollbackBackupQuarantineW44_PublishCompletedInstallsQuarantine(t *testi
 	require.ErrorIs(t, serr, os.ErrNotExist, "the verified object moved off the journaled name")
 	require.Equal(t, "old", string(readW31(t, base, fs.quar)),
 		"the installed quarantine names the verified bytes")
-	require.NoError(t, hold.removeVerified())
+	require.NoError(t, hold.RemoveVerified())
 	require.Empty(t, w32RollbackQuarNames(t, base, "/w44dh"),
 		"no .dlq. residue: the installed quarantine was consumed by the verified unlink and the taken placeholder dropped claim-bound")
 	require.Contains(t, logs.String(), "treating the quarantine as INSTALLED",
