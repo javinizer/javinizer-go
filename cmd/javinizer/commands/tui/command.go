@@ -172,7 +172,7 @@ func run(cmd *cobra.Command, args []string) error {
 			nil,
 			bs.Workflow,
 			bs.Matcher,
-			bs.PosterGen,
+			nil,
 			processorCfg.BatchJobConfig,
 			nil,
 			movieRepo,
