@@ -25,9 +25,6 @@ import type {
 	ScalarMergeStrategy,
 	ArrayMergeStrategy,
 	ReviewApplyOverrides,
-	VideoCollision,
-	VideoCollisionDecision,
-	VideoCollisionReport,
 } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
@@ -38,22 +35,16 @@ import {
 	type FileStatus,
 	type OrganizeOperation,
 } from '../logic/organize-controller';
+import { createReviewRescrapeStore } from './review-rescrape-store.svelte';
 import {
-	createRescrapeController,
-	type ArrayStrategy,
-	type ScalarStrategy,
-} from '../logic/rescrape-controller';
-import {
-	createPosterCropController,
-	type PosterCropDragState,
-} from '../logic/poster-crop-controller';
-import { createReviewPageController } from '../logic/review-page-controller';
+	createReviewPosterCropStore,
+	fetchPreparedCropAsset,
+	revokeCropAssetURL,
+} from './review-poster-crop-store.svelte';
+import { createReviewCollisionsStore } from './review-collisions-store.svelte';
 import {
 	normalizeCropBox,
 	resolvePosterUrl as resolvePosterUrlPure,
-	type PosterCropBox,
-	type PosterCropMetrics,
-	type PosterCropState,
 	type PosterPreviewOverride,
 } from '../review-utils';
 import equal from 'fast-deep-equal';
@@ -79,13 +70,7 @@ import {
 	type ReviewApplyControlState,
 	type ReviewMergePreset,
 } from './review-apply-controls';
-import {
-	buildVideoCollisionRequest,
-	collectFailedApplyPaths,
-	createApplyRecoveryStore,
-	readVideoCollisionDecisions,
-	writeVideoCollisionDecisions,
-} from './review-apply-recovery';
+import { collectFailedApplyPaths, createApplyRecoveryStore } from './review-apply-recovery';
 import * as m from '$lib/paraglide/messages';
 
 export {
@@ -324,31 +309,6 @@ export function createReviewState(
 	let showAllSidebarScreenshots = $state(false);
 	let showFullSourcePath = $state(false);
 
-	let videoCollisionDecisions = $state<Record<string, VideoCollisionDecision>>({});
-	let videoCollisionReport = $state<VideoCollisionReport | null>(null);
-	let videoCollisionPending = $state(false);
-	let videoCollisionPendingJob = $state('');
-	let videoCollisionEpoch = 0;
-	let videoCollisionError = $state<string | null>(null);
-	let videoCollisionSignature = $state('');
-	let videoCollisionAttemptSignature = $state('');
-	$effect(() => {
-		const signature = currentVideoCollisionSignature();
-		if (
-			!canOrganize ||
-			editedMovies.size > 0 ||
-			isUpdateMode ||
-			organizing ||
-			(videoCollisionPending && videoCollisionPendingJob === jobId) ||
-			getEffectiveOperationMode() === 'metadata-artwork' ||
-			(!destinationPath && getEffectiveOperationMode() === 'organize') ||
-			videoCollisionAttemptSignature === signature
-		)
-			return;
-		const timer = setTimeout(() => void reviewVideoCollisions(), 250);
-		return () => clearTimeout(timer);
-	});
-	let videoDecisionsJobId = $state('');
 	function failedApplyPaths(recovery?: ApplyRecoveryState | null) {
 		return collectFailedApplyPaths({
 			job,
@@ -357,111 +317,33 @@ export function createReviewState(
 			currentCommittedWarning,
 		});
 	}
-	function videoCollisionRequest() {
-		const retryOptions =
+
+	const collisions = createReviewCollisionsStore({
+		getBrowser: () => browser,
+		getJobId: () => jobId,
+		getJob: () => job,
+		getConfig: () => config,
+		getCanOrganize: () => canOrganize,
+		getEditedMoviesSize: () => editedMovies.size,
+		getIsUpdateMode: () => isUpdateMode,
+		getOrganizing: () => organizing,
+		getDestinationPath: () => destinationPath,
+		getOrganizeOperation: () => organizeOperation,
+		getEffectiveOperationMode,
+		getRetryOptions: () =>
 			organizeController.retryOptions ??
-			(organizeController.hasApplyContext ? null : readApplyRecovery(jobId));
-		const failedPaths =
-			retryOptions?.operation === 'organize'
-				? failedApplyPaths('failed' in retryOptions ? retryOptions : null)
-				: [];
-		return buildVideoCollisionRequest({
-			retryOptions,
-			failedPaths,
-			currentOverrides: buildReviewOverrides(),
-			destinationPath,
-			effectiveOperationMode: getEffectiveOperationMode(),
-			organizeOperation,
-		});
-	}
-	function currentVideoCollisionSignature() {
-		return JSON.stringify([
-			jobId,
-			job?.apply_generation,
-			videoCollisionRequest(),
-			job?.excluded,
-			Object.values(job?.results ?? {}).map((result) => [result.file_path, result.revision]),
-			config?.output,
-		]);
-	}
-	function videoCollisionBlocked() {
-		return (
-			!isUpdateMode &&
-			canOrganize &&
-			getEffectiveOperationMode() !== 'metadata-artwork' &&
-			(editedMovies.size > 0 ||
-				!videoCollisionReport ||
-				(videoCollisionPending && videoCollisionPendingJob === jobId) ||
-				!!videoCollisionError ||
-				videoCollisionReport.unresolved > 0 ||
-				videoCollisionSignature !== currentVideoCollisionSignature())
-		);
-	}
+			(organizeController.hasApplyContext ? null : readApplyRecovery(jobId)),
+		getFailedApplyPaths: failedApplyPaths,
+		buildReviewOverrides,
+	});
+
 	function setOrganizing(next: boolean) {
 		if (next && !organizing) {
-			// A preflight response belongs to the editable review phase, never the
-			// running Apply (or a later retry). Invalidate synchronously, before
-			// a queued promise callback can publish its stale report or error.
-			videoCollisionEpoch += 1;
-			videoCollisionPending = false;
-			videoCollisionAttemptSignature = '';
-			videoCollisionSignature = '';
+			collisions.invalidate();
 		}
 		organizing = next;
 	}
-	async function reviewVideoCollisions() {
-		if (organizing || editedMovies.size > 0) return;
-		const targetJobId = jobId;
-		const epoch = ++videoCollisionEpoch;
-		videoCollisionPendingJob = targetJobId;
-		videoCollisionAttemptSignature = currentVideoCollisionSignature();
-		videoCollisionPending = true;
-		videoCollisionError = null;
-		try {
-			if (videoDecisionsJobId !== targetJobId) {
-				videoDecisionsJobId = targetJobId;
-				videoCollisionDecisions = readVideoCollisionDecisions(targetJobId, browser);
-			}
-			const signature = currentVideoCollisionSignature();
-			videoCollisionAttemptSignature = signature;
-			const report = await apiClient.reviewVideoCollisions(targetJobId, videoCollisionRequest());
-			if (jobId !== targetJobId || epoch !== videoCollisionEpoch) return;
-			videoCollisionReport = report;
-			videoCollisionSignature = signature;
-		} catch (error) {
-			if (jobId === targetJobId && epoch === videoCollisionEpoch)
-				videoCollisionError =
-					error instanceof Error ? error.message : m.review_video_review_failed();
-		} finally {
-			if (epoch === videoCollisionEpoch) videoCollisionPending = false;
-		}
-	}
-	async function decideVideoCollision(item: VideoCollision, policy: 'fail' | 'skip' | 'replace') {
-		if (organizing) return;
-		const selected = item.selected_source
-			? videoCollisionReport?.items.find(
-					(candidate) => candidate.source === item.selected_source && !candidate.selected_source,
-				)
-			: item;
-		if (!selected) return;
-		const next = { ...videoCollisionDecisions };
-		if (policy === 'fail') delete next[selected.source];
-		else
-			next[selected.source] = {
-				source: selected.source,
-				destination: selected.destination,
-				policy,
-				review_token: selected.review_token ?? '',
-			};
-		videoCollisionDecisions = next;
-		try {
-			writeVideoCollisionDecisions(jobId, next, browser);
-		} catch {
-			videoCollisionError = m.review_retry_storage_unavailable();
-			return;
-		}
-		await reviewVideoCollisions();
-	}
+
 	let forceOverwrite = $state(false);
 	let preserveNfo = $state(false);
 	let skipNfo = $state(false);
@@ -479,20 +361,10 @@ export function createReviewState(
 	let showImagePanelContent = $state(true);
 	let showAllPreviewScreenshots = $state(false);
 
-	let showPosterCropModal = $state(false);
 	let showSourceViewerModal = $state(false);
 	let showOutputPreviewModal = $state(false);
 	let showImageManagerModal = $state(false);
-	let posterCropLoadError = $state<string | null>(null);
-	let cropSourceURL = $state('');
-	let cropImageElement = $state<HTMLImageElement | null>(null);
-	let cropMetrics = $state<PosterCropMetrics | null>(null);
-	let cropBox = $state<PosterCropBox | null>(null);
-	let maxPosterHeight = $state<number | null>(null);
-	let cropDragState = $state<PosterCropDragState | null>(null);
-	let cropApplying = $state(false);
 	let posterPreviewOverrides = new SvelteMap<string, PosterPreviewOverride>();
-	let posterCropStates = new SvelteMap<string, PosterCropState>();
 
 	$effect(() => {
 		const currentJobId = jobId;
@@ -598,12 +470,7 @@ export function createReviewState(
 			}
 			availableScrapers = [];
 			scrapersProfileId = null;
-			videoCollisionEpoch += 1;
-			videoCollisionPending = false;
-			videoCollisionAttemptSignature = '';
-			videoCollisionSignature = '';
-			videoCollisionReport = null;
-			videoCollisionError = null;
+			collisions.invalidate({ clearReport: true });
 			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
 			void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] });
 			void queryClient.invalidateQueries({ queryKey: ['organize-preview', targetJobId] });
@@ -642,22 +509,6 @@ export function createReviewState(
 	function dismissSuggestedProfileDestination() {
 		suggestedProfileDestination = null;
 	}
-	let showRescrapeModal = $state(false);
-	let rescrapeMovieId = $state('');
-	let rescrapeResultId = $state('');
-	let rescrapeSelectedScrapers: string[] = $state([]);
-	let rescrapingStates = new SvelteMap<string, boolean>();
-	let manualSearchMode = $state(false);
-	let manualSearchInput = $state('');
-	let rescrapeTargetResult = $state<FileResult | null>(null);
-
-	let rescrapePreset: string | undefined = $state(undefined);
-	let rescrapeScalarStrategy: ScalarStrategy = $state('prefer-nfo');
-	let rescrapeArrayStrategy: ArrayStrategy = $state('merge');
-
-	let bulkRescraping = $state(false);
-	let bulkRescrapeProgress: { movie_id: string; status: string; error?: string }[] = $state([]);
-	let bulkRescrapeMovieIds: string[] = $state([]);
 
 	const movieGroups = $derived<MovieGroup[]>(
 		job
@@ -988,9 +839,9 @@ export function createReviewState(
 		getEditedMovies: () => editedMovies,
 		getCurrentResult: () => currentResult,
 		getPosterPreviewOverrides: () => posterPreviewOverrides,
-		getPosterCropStates: () => posterCropStates,
-		getCropMetrics: () => cropMetrics,
-		getCropBox: () => cropBox,
+		getPosterCropStates: () => posterCropController.posterCropStates,
+		getCropMetrics: () => posterCropController.cropMetrics,
+		getCropBox: () => posterCropController.cropBox,
 		getQueryClient: () => queryClient,
 		onRefreshFailure: (error) => {
 			collisionRefreshError = error instanceof Error ? error.message : m.review_refresh_error();
@@ -1007,7 +858,7 @@ export function createReviewState(
 			void goto('/jobs');
 		},
 		setShowPosterCropModal: (show) => {
-			showPosterCropModal = show;
+			posterCropController.showPosterCropModal = show;
 		},
 		updateBatchMoviePosterFromURL: (mutationJobId, resultId, body) =>
 			apiClient.updateBatchMoviePosterFromURL(mutationJobId, resultId, body),
@@ -1100,28 +951,33 @@ export function createReviewState(
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
 		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
-		rescrapeMovieId = '';
-		bulkRescrapeMovieIds = Array.from(selectedMovieIds);
-		rescrapeSelectedScrapers = availableScrapers.filter((s) => s.enabled).map((s) => s.name);
-		manualSearchMode = false;
-		manualSearchInput = '';
-		rescrapePreset = undefined;
-		rescrapeScalarStrategy = 'prefer-nfo';
-		rescrapeArrayStrategy = 'merge';
-		showRescrapeModal = true;
+		rescrapeController.rescrapeMovieId = '';
+		rescrapeController.bulkRescrapeMovieIds = Array.from(selectedMovieIds);
+		rescrapeController.rescrapeSelectedScrapers = availableScrapers
+			.filter((s) => s.enabled)
+			.map((s) => s.name);
+		rescrapeController.manualSearchMode = false;
+		rescrapeController.manualSearchInput = '';
+		rescrapeController.rescrapePreset = undefined;
+		rescrapeController.rescrapeScalarStrategy = 'prefer-nfo';
+		rescrapeController.rescrapeArrayStrategy = 'merge';
+		rescrapeController.showRescrapeModal = true;
 	}
 
 	async function executeBulkRescrape(mode?: { showOfflineEvidence?: boolean }) {
-		if (bulkRescrapeMovieIds.length === 0) return;
-		const selectedScrapers = rescrapeSelectedScrapers;
+		if (rescrapeController.bulkRescrapeMovieIds.length === 0) return;
+		const selectedScrapers = rescrapeController.rescrapeSelectedScrapers;
 		if (selectedScrapers.length === 0) {
 			toastStore.error(m.review_select_at_least_one_scraper());
 			return;
 		}
 
-		bulkRescraping = true;
-		bulkRescrapeProgress = bulkRescrapeMovieIds.map((id) => ({ movie_id: id, status: 'pending' }));
-		showRescrapeModal = false;
+		rescrapeController.bulkRescraping = true;
+		rescrapeController.bulkRescrapeProgress = rescrapeController.bulkRescrapeMovieIds.map((id) => ({
+			movie_id: id,
+			status: 'pending',
+		}));
+		rescrapeController.showRescrapeModal = false;
 
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
@@ -1130,17 +986,17 @@ export function createReviewState(
 				mutations.bulkRescrapeMutation.mutateAsync({
 					jobId: targetJobId,
 					generation: targetGeneration,
-					movieIds: bulkRescrapeMovieIds,
+					movieIds: rescrapeController.bulkRescrapeMovieIds,
 					showOfflineEvidence: mode?.showOfflineEvidence === true,
 					selectedScrapers,
-					preset: rescrapePreset,
-					scalarStrategy: rescrapeScalarStrategy || undefined,
-					arrayStrategy: rescrapeArrayStrategy || undefined,
+					preset: rescrapeController.rescrapePreset,
+					scalarStrategy: rescrapeController.rescrapeScalarStrategy || undefined,
+					arrayStrategy: rescrapeController.rescrapeArrayStrategy || undefined,
 				}),
 			);
 
 			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
-			bulkRescrapeProgress = result.results.map((r) => ({
+			rescrapeController.bulkRescrapeProgress = result.results.map((r) => ({
 				movie_id: r.movie_id,
 				status: r.status,
 				error: r.error,
@@ -1157,7 +1013,8 @@ export function createReviewState(
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			toastStore.error(m.review_bulk_rescrape_failed({ error: errorMessage }));
 		} finally {
-			if (jobId === targetJobId && routeGeneration === targetGeneration) bulkRescraping = false;
+			if (jobId === targetJobId && routeGeneration === targetGeneration)
+				rescrapeController.bulkRescraping = false;
 		}
 	}
 
@@ -1437,8 +1294,7 @@ export function createReviewState(
 			}
 		},
 		onApplyRejected: () => {
-			videoCollisionSignature = '';
-			videoCollisionAttemptSignature = '';
+			collisions.invalidate({ clearSignaturesOnly: true });
 		},
 		clearApplyRecovery: () => {
 			currentApplyRecovery = null;
@@ -1567,12 +1423,12 @@ export function createReviewState(
 			: undefined;
 	}
 
-	const rescrapeController = createRescrapeController({
+	const rescrapeController = createReviewRescrapeStore({
 		getJobId: activeJobId,
 		isCurrentOperation: (candidateJobId, candidateGeneration) =>
 			candidateJobId === jobId && candidateGeneration === routeGeneration,
 		getRouteGeneration: () => activeGeneration(),
-		getCurrentResult: () => rescrapeTargetResult ?? currentResult,
+		getCurrentResult: () => currentResult,
 		getJob: () => job,
 		setJob: (nextJob, expectedJobId = nextJob.id, expectedGeneration = routeGeneration) => {
 			if (expectedJobId === jobId && expectedGeneration === routeGeneration && nextJob.id === jobId)
@@ -1583,38 +1439,6 @@ export function createReviewState(
 		setAvailableScrapers: (scrapers) => {
 			availableScrapers = scrapers;
 		},
-		getRescrapeResultId: () => rescrapeResultId,
-		setRescrapeResultId: (resultId) => {
-			rescrapeResultId = resultId;
-		},
-		getSelectedScrapers: () => rescrapeSelectedScrapers,
-		setSelectedScrapers: (scrapers) => {
-			rescrapeSelectedScrapers = scrapers;
-		},
-		getManualSearchMode: () => manualSearchMode,
-		setManualSearchMode: (manual) => {
-			manualSearchMode = manual;
-		},
-		getManualSearchInput: () => manualSearchInput,
-		setManualSearchInput: (input) => {
-			manualSearchInput = input;
-		},
-		setShowRescrapeModal: (show) => {
-			showRescrapeModal = show;
-		},
-		getRescrapePreset: () => rescrapePreset,
-		setRescrapePreset: (preset) => {
-			rescrapePreset = preset;
-		},
-		getRescrapeScalarStrategy: () => rescrapeScalarStrategy,
-		setRescrapeScalarStrategy: (strategy) => {
-			rescrapeScalarStrategy = strategy;
-		},
-		getRescrapeArrayStrategy: () => rescrapeArrayStrategy,
-		setRescrapeArrayStrategy: (strategy) => {
-			rescrapeArrayStrategy = strategy;
-		},
-		getRescrapingStates: () => rescrapingStates,
 		toastSuccess: (message, duration) => toastStore.success(message, duration),
 		toastError: (message, duration) => toastStore.error(message, duration),
 		api: {
@@ -1624,7 +1448,7 @@ export function createReviewState(
 		},
 	});
 
-	const posterCropController = createPosterCropController({
+	const posterCropController = createReviewPosterCropStore({
 		getBrowser: () => browser,
 		getJobId: activeJobId,
 		isCurrentOperation: (candidateJobId, candidateGeneration) =>
@@ -1632,117 +1456,65 @@ export function createReviewState(
 		getRouteGeneration: () => activeGeneration(),
 		getCurrentMovie: () => currentMovie,
 		getCurrentResult: () => currentResult,
-		getShowPosterCropModal: () => showPosterCropModal,
-		setShowPosterCropModal: (show) => {
-			showPosterCropModal = show;
-		},
-		setPosterCropLoadError: (errorMessage) => {
-			posterCropLoadError = errorMessage;
-		},
-		getCropSourceURL: () => cropSourceURL,
-		setCropSourceURL: (url) => {
-			cropSourceURL = url;
-		},
-		getCropImageElement: () => cropImageElement,
-		setCropImageElement: (imageElement) => {
-			cropImageElement = imageElement;
-		},
-		getCropMetrics: () => cropMetrics,
-		setCropMetrics: (metrics) => {
-			cropMetrics = metrics;
-		},
-		getCropBox: () => cropBox,
-		setCropBox: (nextBox) => {
-			cropBox = nextBox;
-		},
-		getMaxPosterHeight: () => maxPosterHeight,
-		setMaxPosterHeight: (h) => {
-			maxPosterHeight = h;
-		},
-		getCropDragState: () => cropDragState,
-		setCropDragState: (state) => {
-			cropDragState = state;
-		},
-		getPosterCropStates: () => posterCropStates,
-		prepareCropAsset: async (sourceURL) => {
-			const response = await fetch(sourceURL, {
-				method: 'GET',
-				credentials: 'same-origin',
-				cache: 'no-store',
-				headers: BaseClient.getSessionID() ? { 'X-Session-ID': BaseClient.getSessionID()! } : {},
-			});
-			if (!response.ok) {
-				throw new Error('poster source request failed');
-			}
-			const rawRevision = response.headers.get('X-Poster-Revision');
-			const fingerprint = (response.headers.get('X-Poster-Fingerprint') ?? '').toLowerCase();
-			const revision = rawRevision === null ? Number.NaN : Number(rawRevision);
-			if (!Number.isSafeInteger(revision) || revision < 0 || !/^[0-9a-f]{64}$/.test(fingerprint)) {
-				throw new Error('poster source identity is unavailable');
-			}
-			const body = await response.blob();
-			return {
-				displayURL: URL.createObjectURL(body),
-				identity: { revision, fingerprint },
-			};
-		},
-		releaseCropAsset: (displayURL) => {
-			if (displayURL.startsWith('blob:')) URL.revokeObjectURL(displayURL);
-		},
+		prepareCropAsset: fetchPreparedCropAsset,
+		releaseCropAsset: revokeCropAssetURL,
 		applyPosterFromUrlAsync: (resultId, url) => mutations.applyPosterFromUrlAsync(resultId, url),
-		mutatePosterCropAsync: (mutationJobId, resultId, crop, maxPosterHeightArg, identity) => {
-			return mutations.applyPosterCropAsync(
-				mutationJobId,
-				resultId,
-				crop,
-				maxPosterHeightArg,
-				identity,
-			);
-		},
-		setCropApplying: (applying) => {
-			cropApplying = applying;
-		},
+		mutatePosterCropAsync: (mutationJobId, resultId, crop, maxPosterHeightArg, identity) =>
+			mutations.applyPosterCropAsync(mutationJobId, resultId, crop, maxPosterHeightArg, identity),
 	});
 
-	const reviewPageController = createReviewPageController({
-		getJob: () => job,
-		getCurrentMovie: () => currentMovie,
-		getCurrentResult: () => currentResult,
-		getEditedMovies: () => editedMovies,
-		getDestinationPath: () => destinationPath,
-		setDestinationPath: (path) => {
-			destinationPath = path;
-		},
-		getTempDestinationPath: () => tempDestinationPath,
-		setTempDestinationPath: (path) => {
-			tempDestinationPath = path;
-		},
-		setShowDestinationBrowser: (show) => {
-			showDestinationBrowser = show;
-		},
-		setShowImageViewer: (show) => {
-			showImageViewer = show;
-		},
-		setImageViewerImages: (images) => {
-			imageViewerImages = images;
-		},
-		setImageViewerIndex: (index) => {
-			imageViewerIndex = index;
-		},
-		setImageViewerTitle: (title) => {
-			imageViewerTitle = title;
-		},
-		excludeMovie: (mutationJobId, resultId) => {
-			mutations.excludeMovieMutation.mutate({
-				jobId: mutationJobId,
-				generation: activeGeneration(),
-				resultId,
-			});
-		},
-		api: {
-			getPreviewImageURL: (url) => apiClient.getPreviewImageURL(url),
-		},
-	});
+	function hasChanges(filePath: string): boolean {
+		return editedMovies.has(filePath);
+	}
+
+	function openDestinationBrowser() {
+		tempDestinationPath = destinationPath;
+		showDestinationBrowser = true;
+	}
+
+	function confirmDestination() {
+		destinationPath = tempDestinationPath;
+		showDestinationBrowser = false;
+	}
+
+	function cancelDestination() {
+		showDestinationBrowser = false;
+	}
+
+	function previewImageURL(url: string | undefined): string {
+		if (!url) return '';
+		if (url.startsWith('/api/v1/') || url.startsWith('/')) return url;
+		return apiClient.getPreviewImageURL(url);
+	}
+
+	function openScreenshotViewer(index: number) {
+		if (!currentMovie?.screenshot_urls) return;
+		imageViewerImages = currentMovie.screenshot_urls.map((url) => previewImageURL(url));
+		imageViewerIndex = index;
+		imageViewerTitle = undefined;
+		showImageViewer = true;
+	}
+
+	function openCoverViewer() {
+		if (!currentMovie?.cover_url) return;
+		imageViewerImages = [previewImageURL(currentMovie.cover_url)];
+		imageViewerIndex = 0;
+		imageViewerTitle = 'Cover/Fanart';
+		showImageViewer = true;
+	}
+
+	function closeImageViewer() {
+		showImageViewer = false;
+	}
+
+	function excludeCurrentMovie() {
+		if (!currentResult || !currentMovie || !job) return;
+		mutations.excludeMovieMutation.mutate({
+			jobId: job.id,
+			generation: activeGeneration(),
+			resultId: currentResult.result_id,
+		});
+	}
 
 	function applyRescrapePreset(preset: 'conservative' | 'gap-fill' | 'aggressive') {
 		rescrapeController.applyRescrapePreset(preset);
@@ -1767,8 +1539,8 @@ export function createReviewState(
 	}
 
 	async function openRescrapeModal(movieId: string) {
-		bulkRescrapeMovieIds = [];
-		rescrapeTargetResult = null;
+		rescrapeController.bulkRescrapeMovieIds = [];
+		rescrapeController.rescrapeTargetResult = null;
 		const group = movieGroups.find((g) => g.movieId === movieId);
 		if (!group) {
 			toastStore.error(m.review_unable_to_open_rescrape());
@@ -1781,25 +1553,21 @@ export function createReviewState(
 	async function openRescrapeModalForFailed(result: FileResult) {
 		const targetJobId = jobId;
 		const targetGeneration = routeGeneration;
-		bulkRescrapeMovieIds = [];
+		rescrapeController.bulkRescrapeMovieIds = [];
 		if (!(await tryLoadScrapersForActiveProfile(targetJobId, targetGeneration))) return;
-		rescrapeTargetResult = result;
-		rescrapeMovieId = result.movie_id;
-		rescrapeResultId = result.result_id;
-		rescrapeSelectedScrapers = availableScrapers.filter((s) => s.enabled).map((s) => s.name);
-		manualSearchMode = true;
-		manualSearchInput = '';
-		rescrapePreset = undefined;
-		rescrapeScalarStrategy = 'prefer-nfo';
-		rescrapeArrayStrategy = 'merge';
-		showRescrapeModal = true;
+		rescrapeController.rescrapeTargetResult = result;
+		rescrapeController.rescrapeMovieId = result.movie_id;
+		rescrapeController.rescrapeResultId = result.result_id;
+		rescrapeController.rescrapeSelectedScrapers = availableScrapers
+			.filter((s) => s.enabled)
+			.map((s) => s.name);
+		rescrapeController.manualSearchMode = true;
+		rescrapeController.manualSearchInput = '';
+		rescrapeController.rescrapePreset = undefined;
+		rescrapeController.rescrapeScalarStrategy = 'prefer-nfo';
+		rescrapeController.rescrapeArrayStrategy = 'merge';
+		rescrapeController.showRescrapeModal = true;
 	}
-
-	$effect(() => {
-		if (!showRescrapeModal) {
-			rescrapeTargetResult = null;
-		}
-	});
 
 	async function executeRescrape(mode?: {
 		manualSearchMode: boolean;
@@ -1828,7 +1596,7 @@ export function createReviewState(
 		);
 		if (!isUpdateMode) {
 			overrides.video_collision_policy = job?.apply_plan?.video_collision_policy ?? 'fail';
-			overrides.video_collision_decisions = JSON.parse(JSON.stringify(videoCollisionDecisions));
+			overrides.video_collision_decisions = JSON.parse(JSON.stringify(collisions.decisions));
 		}
 		return overrides;
 	}
@@ -1946,14 +1714,14 @@ export function createReviewState(
 			return;
 		}
 		if (options?.operation === 'organize') {
-			if (videoCollisionBlocked()) await reviewVideoCollisions();
+			if (collisions.isBlocked()) await collisions.review();
 			if (
 				jobId !== targetJobId ||
 				job?.apply_generation !== options.acceptedApplyGeneration ||
-				videoCollisionBlocked()
+				collisions.isBlocked()
 			)
 				return;
-			const overrides = videoCollisionRequest().overrides;
+			const overrides = collisions.request().overrides;
 			await organizeAll(
 				options.skipNfo,
 				options.skipDownload,
@@ -2028,54 +1796,22 @@ export function createReviewState(
 			showFullSourcePath = false;
 			showImagePanelContent = true;
 			showAllPreviewScreenshots = false;
-			showPosterCropModal = false;
 			showSourceViewerModal = false;
 			showOutputPreviewModal = false;
 			showImageManagerModal = false;
-			posterCropLoadError = null;
-			cropSourceURL = '';
-			cropImageElement = null;
-			cropMetrics = null;
-			cropBox = null;
-			maxPosterHeight = null;
-			cropDragState = null;
-			cropApplying = false;
-			posterCropStates.clear();
+			posterCropController.resetForJob();
 			availableScrapers = [];
 			scrapersProfileId = null;
 			swappingProfile = false;
 			suggestedProfileDestination = null;
-			showRescrapeModal = false;
-			rescrapeMovieId = '';
-			rescrapeResultId = '';
-			rescrapeSelectedScrapers = [];
-			rescrapingStates.clear();
-			manualSearchMode = false;
-			manualSearchInput = '';
-			rescrapeTargetResult = null;
-			rescrapePreset = undefined;
-			rescrapeScalarStrategy = 'prefer-nfo';
-			rescrapeArrayStrategy = 'merge';
-			bulkRescraping = false;
-			bulkRescrapeProgress = [];
-			bulkRescrapeMovieIds = [];
+			rescrapeController.resetForJob();
 			existingNfo = null;
 			nfoDifferences = undefined;
 		});
 
-		if (browser) {
-			const savedCrops = localStorage.getItem(posterCropStatesStorageKey);
-			if (savedCrops) {
-				try {
-					const parsed = JSON.parse(savedCrops) as Record<string, PosterCropState>;
-					untrack(() => {
-						for (const [key, value] of Object.entries(parsed)) posterCropStates.set(key, value);
-					});
-				} catch {
-					localStorage.removeItem(posterCropStatesStorageKey);
-				}
-			}
-		}
+		untrack(() => {
+			posterCropController.loadFromStorage(posterCropStatesStorageKey);
+		});
 	});
 
 	$effect(() => {
@@ -2142,13 +1878,7 @@ export function createReviewState(
 	});
 
 	$effect(() => {
-		if (!browser) return;
-		if (posterCropStates.size === 0) return;
-		const entries: Record<string, PosterCropState> = {};
-		posterCropStates.forEach((v, k) => {
-			entries[k] = v;
-		});
-		localStorage.setItem(posterCropStatesStorageKey, JSON.stringify(entries));
+		posterCropController.persistToStorage(posterCropStatesStorageKey);
 	});
 
 	/**
@@ -2284,19 +2014,9 @@ export function createReviewState(
 				}
 			}
 			viewModeInitialized = true;
-			const savedCrops = localStorage.getItem(posterCropStatesStorageKey);
-			if (savedCrops) {
-				try {
-					const parsed = JSON.parse(savedCrops) as Record<string, PosterCropState>;
-					untrack(() => {
-						for (const [k, v] of Object.entries(parsed)) {
-							posterCropStates.set(k, v);
-						}
-					});
-				} catch {
-					localStorage.removeItem(posterCropStatesStorageKey);
-				}
-			}
+			untrack(() => {
+				posterCropController.loadFromStorage(posterCropStatesStorageKey);
+			});
 
 			// editedMovies + posterPreviewOverrides restore moved to a $effect
 			// declared before the persistence $effects above — restore-on-mount
@@ -2444,22 +2164,22 @@ export function createReviewState(
 	}
 	return {
 		get videoCollisionReport() {
-			return videoDecisionsJobId === jobId ? videoCollisionReport : null;
+			return collisions.report;
 		},
 		get videoCollisionPending() {
-			return videoCollisionPending && videoCollisionPendingJob === jobId;
+			return collisions.pending;
 		},
 		get videoCollisionError() {
-			return editedMovies.size > 0 ? m.review_video_save_first() : videoCollisionError;
+			return collisions.error;
 		},
 		get videoCollisionBlocked() {
-			return videoCollisionBlocked();
+			return collisions.blocked;
 		},
 		get videoCollisionDecisions() {
-			return videoCollisionDecisions;
+			return collisions.decisions;
 		},
-		reviewVideoCollisions,
-		decideVideoCollision,
+		reviewVideoCollisions: collisions.review,
+		decideVideoCollision: collisions.decide,
 		get job() {
 			return job;
 		},
@@ -2730,10 +2450,10 @@ export function createReviewState(
 			showAllPreviewScreenshots = v;
 		},
 		get showPosterCropModal() {
-			return showPosterCropModal;
+			return posterCropController.showPosterCropModal;
 		},
 		set showPosterCropModal(v) {
-			showPosterCropModal = v;
+			posterCropController.showPosterCropModal = v;
 		},
 		get showSourceViewerModal() {
 			return showSourceViewerModal;
@@ -2760,52 +2480,52 @@ export function createReviewState(
 			return mutations.fieldOverrideMutation.isPending;
 		},
 		get posterCropLoadError() {
-			return posterCropLoadError;
+			return posterCropController.posterCropLoadError;
 		},
 		set posterCropLoadError(v) {
-			posterCropLoadError = v;
+			posterCropController.posterCropLoadError = v;
 		},
 		get cropSourceURL() {
-			return cropSourceURL;
+			return posterCropController.cropSourceURL;
 		},
 		set cropSourceURL(v) {
-			cropSourceURL = v;
+			posterCropController.cropSourceURL = v;
 		},
 		get cropImageElement() {
-			return cropImageElement;
+			return posterCropController.cropImageElement;
 		},
 		set cropImageElement(v) {
-			cropImageElement = v;
+			posterCropController.cropImageElement = v;
 		},
 		get cropMetrics() {
-			return cropMetrics;
+			return posterCropController.cropMetrics;
 		},
 		set cropMetrics(v) {
-			cropMetrics = v;
+			posterCropController.cropMetrics = v;
 		},
 		get cropBox() {
-			return cropBox;
+			return posterCropController.cropBox;
 		},
 		set cropBox(v) {
-			cropBox = v;
+			posterCropController.cropBox = v;
 		},
 		get maxPosterHeight() {
-			return maxPosterHeight;
+			return posterCropController.maxPosterHeight;
 		},
 		set maxPosterHeight(v) {
-			maxPosterHeight = v;
+			posterCropController.maxPosterHeight = v;
 		},
 		get cropDragState() {
-			return cropDragState;
+			return posterCropController.cropDragState;
 		},
 		set cropDragState(v) {
-			cropDragState = v;
+			posterCropController.cropDragState = v;
 		},
 		get posterPreviewOverrides() {
 			return posterPreviewOverrides;
 		},
 		get posterCropStates() {
-			return posterCropStates;
+			return posterCropController.posterCropStates;
 		},
 		get availableScrapers() {
 			return availableScrapers;
@@ -2814,61 +2534,61 @@ export function createReviewState(
 			availableScrapers = v;
 		},
 		get showRescrapeModal() {
-			return showRescrapeModal;
+			return rescrapeController.showRescrapeModal;
 		},
 		set showRescrapeModal(v) {
-			showRescrapeModal = v;
+			rescrapeController.showRescrapeModal = v;
 		},
 		get rescrapeMovieId() {
-			return rescrapeMovieId;
+			return rescrapeController.rescrapeMovieId;
 		},
 		set rescrapeMovieId(v) {
-			rescrapeMovieId = v;
+			rescrapeController.rescrapeMovieId = v;
 		},
 		get rescrapeResultId() {
-			return rescrapeResultId;
+			return rescrapeController.rescrapeResultId;
 		},
 		set rescrapeResultId(v) {
-			rescrapeResultId = v;
+			rescrapeController.rescrapeResultId = v;
 		},
 		get rescrapeSelectedScrapers() {
-			return rescrapeSelectedScrapers;
+			return rescrapeController.rescrapeSelectedScrapers;
 		},
 		set rescrapeSelectedScrapers(v) {
-			rescrapeSelectedScrapers = v;
+			rescrapeController.rescrapeSelectedScrapers = v;
 		},
 		get rescrapingStates() {
-			return rescrapingStates;
+			return rescrapeController.rescrapingStates;
 		},
 		get manualSearchMode() {
-			return manualSearchMode;
+			return rescrapeController.manualSearchMode;
 		},
 		set manualSearchMode(v) {
-			manualSearchMode = v;
+			rescrapeController.manualSearchMode = v;
 		},
 		get manualSearchInput() {
-			return manualSearchInput;
+			return rescrapeController.manualSearchInput;
 		},
 		set manualSearchInput(v) {
-			manualSearchInput = v;
+			rescrapeController.manualSearchInput = v;
 		},
 		get rescrapePreset() {
-			return rescrapePreset;
+			return rescrapeController.rescrapePreset;
 		},
 		set rescrapePreset(v) {
-			rescrapePreset = v;
+			rescrapeController.rescrapePreset = v;
 		},
 		get rescrapeScalarStrategy() {
-			return rescrapeScalarStrategy;
+			return rescrapeController.rescrapeScalarStrategy;
 		},
 		set rescrapeScalarStrategy(v) {
-			rescrapeScalarStrategy = v;
+			rescrapeController.rescrapeScalarStrategy = v;
 		},
 		get rescrapeArrayStrategy() {
-			return rescrapeArrayStrategy;
+			return rescrapeController.rescrapeArrayStrategy;
 		},
 		set rescrapeArrayStrategy(v) {
-			rescrapeArrayStrategy = v;
+			rescrapeController.rescrapeArrayStrategy = v;
 		},
 		get movieGroups() {
 			return movieGroups;
@@ -2921,7 +2641,7 @@ export function createReviewState(
 		posterFromUrlMutation: mutations.posterFromUrlMutation,
 		posterCropMutation: mutations.posterCropMutation,
 		get posterCropSaving() {
-			return mutations.posterCropMutation.isPending || cropApplying;
+			return mutations.posterCropMutation.isPending || posterCropController.cropApplying;
 		},
 		bulkExcludeMutation: mutations.bulkExcludeMutation,
 		bulkRescrapeMutation: mutations.bulkRescrapeMutation,
@@ -2972,23 +2692,29 @@ export function createReviewState(
 		toggleSelectionMode: selection.toggleSelectionMode,
 		bulkExcludeMovies,
 		get bulkRescraping() {
-			return bulkRescraping;
+			return rescrapeController.bulkRescraping;
 		},
 		get bulkRescrapeProgress() {
-			return bulkRescrapeProgress;
+			return rescrapeController.bulkRescrapeProgress;
 		},
 		get bulkRescrapeMovieIds() {
-			return bulkRescrapeMovieIds;
+			return rescrapeController.bulkRescrapeMovieIds;
 		},
-		dismissBulkRescrapeProgress() {
-			bulkRescrapeProgress = [];
-		},
+		dismissBulkRescrapeProgress: rescrapeController.dismissBulkRescrapeProgress,
 		openBulkRescrapeModal,
 		executeBulkRescrape,
 		organizeController,
 		rescrapeController,
 		posterCropController,
-		reviewPageController,
+		hasChanges,
+		openDestinationBrowser,
+		confirmDestination,
+		cancelDestination,
+		previewImageURL,
+		openScreenshotViewer,
+		openCoverViewer,
+		closeImageViewer,
+		excludeCurrentMovie,
 		applyRescrapePreset,
 		openRescrapeModal,
 		openRescrapeModalForFailed,
