@@ -90,3 +90,22 @@ func TestGetURL_MatchesProductCardsOnly(t *testing.T) {
 		})
 	}
 }
+
+// The page's product ID is compared in full: the generic ID pattern would
+// cut T28-623 to T28 and reject the requested page.
+func TestSearch_ComparesFullProductID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/product/" {
+			_, _ = fmt.Fprint(w, `<a href="/product/t28623/">(作品番号: T28-623)</a>`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><head><title>Title | Tokyo-Hot</title></head><body><dl class="info"><dt>作品番号</dt><dd>T28-623</dd></dl></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(testSettings(server.URL), nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), "T28-623")
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+}

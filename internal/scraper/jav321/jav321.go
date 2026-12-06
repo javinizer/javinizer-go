@@ -34,6 +34,9 @@ var (
 	linkRegex        = regexp.MustCompile(`(?is)<a[^>]*>(.*?)</a>`)
 )
 
+// idLabels name the ID field of a detail page.
+var idLabels = []string{"品番", "識別碼", "识别码", "ID"}
+
 // scraper implements the Jav321 scraper.
 type scraper struct {
 	client        *resty.Client
@@ -157,11 +160,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to parse Jav321 search page: %w", err)
 	}
 
-	var found string
-	doc.Find("a[href*='/video/']").EachWithBreak(func(_ int, a *goquery.Selection) bool {
+	picker := scraperutil.NewMovieIDPicker(id)
+	doc.Find("a[href*='/video/']").Each(func(_ int, a *goquery.Selection) {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
 		if href == "" {
-			return true
+			return
 		}
 		text := scraperutil.CleanString(a.Parent().Text())
 		cand := extractID(text)
@@ -172,14 +175,10 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if u, err := url.Parse(href); err == nil {
 			pathID = videoIDFromPath(u.Path)
 		}
-		if scraperutil.SameMovieID(cand, id) || scraperutil.SameMovieID(pathID, id) {
-			found = scraperutil.ResolveURL(s.baseURL, href)
-			return false
-		}
-		return true
+		picker.Offer(scraperutil.ResolveURL(s.baseURL, href), cand, pathID)
 	})
 
-	if found != "" {
+	if found, ok := picker.Pick(); ok {
 		return found, nil
 	}
 	// A lone result that does not carry the requested ID is another title:
@@ -290,10 +289,21 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	result := parseDetailPage(doc, detailURL, id)
 	// The search can redirect straight to a detail page, so check that the
 	// page is the requested title.
-	if !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(result.ID, id) {
-		return nil, models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 page is %s, not %s", result.ID, id))
+	if pageID := detailPageID(doc, result); !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(pageID, id) {
+		return nil, models.NewScraperNotFoundError("Jav321", fmt.Sprintf("Jav321 page is %s, not %s", pageID, id))
 	}
 	return result, nil
+}
+
+// detailPageID is the ID a detail page states: the labeled ID in full
+// (extractID cuts T28-623 to T28 and IPX-535HD to IPX-535H), else the
+// parsed one.
+func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
+	htmlText, _ := doc.Html()
+	if fields := strings.Fields(extractLabeledValue(htmlText, idLabels)); len(fields) > 0 {
+		return fields[0]
+	}
+	return result.ID
 }
 
 // ParseHTML parses a JAV321 detail page from a goquery.Document.
@@ -323,7 +333,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	}
 
 	htmlText, _ := doc.Html()
-	if id := extractLabeledValue(htmlText, []string{"品番", "識別碼", "识别码", "ID"}); id != "" {
+	if id := extractLabeledValue(htmlText, idLabels); id != "" {
 		result.ID = strings.ToUpper(extractID(id))
 	}
 	if result.ID == "" {

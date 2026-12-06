@@ -148,14 +148,6 @@ func TestApplyLanguageToURLDeep2_Japanese(t *testing.T) {
 	assert.NotContains(t, result, "/en/")
 }
 
-func TestIdsMatchDeep2(t *testing.T) {
-	// idsMatch normalizes the candidate and checks if it equals or contains target
-	assert.True(t, idsMatch("ABC-123", "abc123")) // candidate is normalized
-	assert.False(t, idsMatch("", "abc123"))
-	assert.False(t, idsMatch("abc123", ""))
-	assert.False(t, idsMatch("ABC-123", "XYZ-456"))
-}
-
 func TestIsLikelyImageURLDeep2(t *testing.T) {
 	assert.True(t, isLikelyImageURL("https://example.com/image.jpg"))
 	assert.True(t, isLikelyImageURL("https://example.com/image.png"))

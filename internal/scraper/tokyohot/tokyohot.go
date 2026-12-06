@@ -33,6 +33,9 @@ var (
 	tokyoHotShortIDRe   = regexp.MustCompile(`(?i)^([A-Za-z]{1,2})[-_]?(\d{2,5})$`)
 )
 
+// productIDLabels name the product ID field of a detail page.
+var productIDLabels = []string{"Product ID", "品番", "商品番号"}
+
 // scraper implements the TokyoHot scraper.
 type scraper struct {
 	client        *resty.Client
@@ -238,27 +241,24 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	// A card names its title by its link (/product/n1234/) and by its
 	// product number ("作品番号: n1234"); its free text is not used, since
 	// titles carry tokens like "part12".
-	var found string
-	doc.Find("a[href*='/product/']").EachWithBreak(func(_ int, a *goquery.Selection) bool {
+	picker := scraperutil.NewMovieIDPicker(id)
+	doc.Find("a[href*='/product/']").Each(func(_ int, a *goquery.Selection) {
 		href := strings.TrimSpace(a.AttrOr("href", ""))
 		m := productDetailHrefRe.FindStringSubmatch(href)
 		if m == nil {
-			return true
+			return
 		}
 		number := ""
 		if n := productNumberRe.FindStringSubmatch(a.Text()); n != nil {
 			number = n[1]
 		}
-		if scraperutil.SameMovieID(m[1], id) || scraperutil.SameMovieID(number, id) {
-			found = scraperutil.ResolveURL(s.baseURL, href)
-			return false
-		}
-		return true
+		picker.Offer(scraperutil.ResolveURL(s.baseURL, href), m[1], number)
 	})
 
 	// A lone result that does not carry the requested ID is another title
 	// (BKS-016 used to resolve to an unrelated product), so it is not taken.
-	if found == "" {
+	found, ok := picker.Pick()
+	if !ok {
 		return "", models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("movie %s not found on TokyoHot", id))
 	}
 
@@ -290,10 +290,19 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	result := parseDetailPage(doc, detailURL, id, s.language)
-	if !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(result.ID, id) {
-		return nil, models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("TokyoHot page is %s, not %s", result.ID, id))
+	if pageID := detailPageID(doc, result); !scraperutil.IsHTTPURL(id) && scraperutil.MovieIDsConflict(pageID, id) {
+		return nil, models.NewScraperNotFoundError("TokyoHot", fmt.Sprintf("TokyoHot page is %s, not %s", pageID, id))
 	}
 	return result, nil
+}
+
+// detailPageID is the ID a detail page states: the labeled ID in full
+// (extractID cuts IPX-535HD to IPX-535H), else the parsed one.
+func detailPageID(doc *goquery.Document, result *models.ScraperResult) string {
+	if fields := strings.Fields(extractInfoDD(doc, productIDLabels)); len(fields) > 0 {
+		return fields[0]
+	}
+	return result.ID
 }
 
 // ParseHTML parses a TokyoHot detail page from a goquery.Document.
@@ -316,7 +325,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 	result.Title = title
 	result.OriginalTitle = title
 
-	if id := extractInfoDD(doc, []string{"Product ID", "品番", "商品番号"}); id != "" {
+	if id := extractInfoDD(doc, productIDLabels); id != "" {
 		result.ID = strings.ToUpper(extractID(id))
 	}
 	if result.ID == "" {

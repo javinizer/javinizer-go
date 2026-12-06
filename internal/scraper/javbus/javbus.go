@@ -392,11 +392,11 @@ func (s *scraper) findDetailURL(html, base, id string) string {
 
 	// Search results are fuzzy (BF-342 lists ABF-342 first; LUXU-593 lists
 	// LUXU-1593), so a card is taken only when its ID names the same title.
-	var found string
-	doc.Find("a.movie-box[href]").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
+	picker := scraperutil.NewMovieIDPicker(id)
+	doc.Find("a.movie-box[href]").Each(func(_ int, sel *goquery.Selection) {
 		href, ok := sel.Attr("href")
 		if !ok || href == "" {
-			return true
+			return
 		}
 
 		candidateID := scraperutil.CleanString(sel.Find("date").First().Text())
@@ -404,12 +404,9 @@ func (s *scraper) findDetailURL(html, base, id string) string {
 		if u, err := url.Parse(href); err == nil {
 			pathID = path.Base(strings.TrimRight(u.Path, "/"))
 		}
-		if idsMatch(candidateID, id) || idsMatch(pathID, id) {
-			found = scraperutil.ResolveURL(base, href)
-			return false
-		}
-		return true
+		picker.Offer(scraperutil.ResolveURL(base, href), candidateID, pathID)
 	})
+	found, _ := picker.Pick()
 	return found
 }
 
@@ -687,10 +684,6 @@ func (s *scraper) applyLanguageToURL(rawURL string) string {
 
 	u.Path = "/" + strings.Join(parts, "/")
 	return u.String()
-}
-
-func idsMatch(candidate, target string) bool {
-	return scraperutil.SameMovieID(candidate, target)
 }
 
 func isLikelyImageURL(raw string) bool {

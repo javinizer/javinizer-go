@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,4 +128,70 @@ func TestSearch_RejectsDetailPageForAnotherTitle(t *testing.T) {
 	require.True(t, ok, "error %v", err)
 	assert.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
 	assert.Contains(t, se.Message, "Jav321 page is ABF-342")
+}
+
+// IDs the generic ID pattern would truncate (series digits, two-letter
+// suffix) still match the requested title.
+func TestSearch_AcceptsFullLabeledID(t *testing.T) {
+	for _, tc := range []struct{ id, target string }{{"T28-623", "/video/55t2800623"}, {"IPX-535HD", "/video/ipx00535hd"}} {
+		var server *httptest.Server
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/search" {
+				http.Redirect(w, r, server.URL+tc.target, http.StatusFound)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `<html><body><h3>Title</h3><b>品番</b>: %s<br></body></html>`, tc.id)
+		}))
+		s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+		result, err := s.Search(context.Background(), tc.id)
+
+		require.NoError(t, err, tc.id)
+		require.NotNil(t, result, tc.id)
+		server.Close()
+	}
+}
+
+// The ID the matcher takes from a file name finds the page that states it
+// in the site's own spelling (HD for the folded H, a padded content ID).
+func TestSearch_FindsPageForMatchedFileName(t *testing.T) {
+	m, err := matcher.NewMatcher(&matcher.Config{})
+	require.NoError(t, err)
+	id := m.MatchString("IPX-535-HD-480p.mkv")
+	require.Equal(t, "IPX-535H", id)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, server.URL+"/video/ipx00535hd", http.StatusFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><body><h3>Title</h3><b>品番</b>: IPX-535HD<br></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), id)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+}
+
+// Jav321 paths are DMM content IDs, which may carry a distribution tail
+// (the r of a rental release); the redirect is the requested title.
+func TestSearch_AcceptsContentIDWithDistributionTail(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, server.URL+"/video/149rd245r", http.StatusFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><body><h3>Title</h3><b>品番</b>: RD-245<br></body></html>`)
+	}))
+	defer server.Close()
+	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: server.URL}, nil, models.FlareSolverrConfig{})
+
+	result, err := s.Search(context.Background(), "RD-245")
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
 }
