@@ -8,7 +8,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
 )
@@ -82,28 +81,21 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 	}
 	defer func() { _ = db.Close() }()
 
-	logger := history.NewLogger(database.NewHistoryRepository(db))
+	repo := database.NewHistoryRepository(db)
 
-	// Get flags
 	limit, _ := cmd.Flags().GetInt("limit")
 	operation, _ := cmd.Flags().GetString("operation")
 	status, _ := cmd.Flags().GetString("status")
 
-	var records []models.History
-
-	// Apply filters. Derive ctx from the command so cancellation propagates.
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	if operation != "" {
-		records, err = logger.GetByOperation(ctx, models.HistoryOperation(operation), limit)
-	} else if status != "" {
-		records, err = logger.GetByStatus(ctx, models.HistoryStatus(status), limit)
-	} else {
-		records, err = logger.GetRecent(ctx, limit)
-	}
+	records, err := repo.ListFiltered(ctx, database.HistoryFilter{
+		Operation: models.HistoryOperation(operation),
+		Status:    models.HistoryStatus(status),
+	}, limit, 0)
 
 	if err != nil {
 		return fmt.Errorf("failed to retrieve history: %w", err)
@@ -175,9 +167,9 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 	}
 	defer func() { _ = db.Close() }()
 
-	logger := history.NewLogger(database.NewHistoryRepository(db))
+	repo := database.NewHistoryRepository(db)
 
-	stats, err := logger.GetStats(ctx)
+	stats, err := repo.GetStats(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve stats: %w", err)
 	}
@@ -212,9 +204,9 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 	}
 	defer func() { _ = db.Close() }()
 
-	logger := history.NewLogger(database.NewHistoryRepository(db))
+	repo := database.NewHistoryRepository(db)
 
-	records, err := logger.GetByMovieID(ctx, movieID)
+	records, err := repo.ListFiltered(ctx, database.HistoryFilter{MovieID: movieID}, 0, 0)
 	if err != nil {
 		return fmt.Errorf("failed to retrieve history: %w", err)
 	}
@@ -276,23 +268,21 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 	}
 	defer func() { _ = db.Close() }()
 
-	logger := history.NewLogger(database.NewHistoryRepository(db))
+	repo := database.NewHistoryRepository(db)
 
 	days, _ := cmd.Flags().GetInt("days")
 
-	// Get count before deletion
-	countBefore, err := logger.Count(ctx)
+	countBefore, err := repo.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to count records: %w", err)
 	}
 
-	// Perform cleanup
-	if err := logger.CleanupOldRecords(ctx, time.Duration(days)*24*time.Hour); err != nil {
+	cutoffDate := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	if err := repo.DeleteOlderThan(ctx, cutoffDate); err != nil {
 		return fmt.Errorf("failed to clean up history: %w", err)
 	}
 
-	// Get count after deletion
-	countAfter, err := logger.Count(ctx)
+	countAfter, err := repo.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to count records: %w", err)
 	}

@@ -144,20 +144,21 @@ func TestCatalogFiltersHTTPRepositoryFailuresAndContext(t *testing.T) {
 				repo := mocks.NewMockActressRepositoryInterface(t)
 				sameContext := mock.MatchedBy(func(got context.Context) bool { return got == ctx })
 				err := errors.New("catalog unavailable")
+				expectedQuery := database.ActressCatalogQuery{
+					Filter:    "has_dmm",
+					Limit:     1,
+					Offset:    1,
+					SortBy:    "id",
+					SortOrder: "desc",
+				}
 				if search {
-					if failCount {
-						repo.EXPECT().CountSearchFiltered(sameContext, "23", "has_dmm").Return(0, err).Once()
-					} else {
-						repo.EXPECT().CountSearchFiltered(sameContext, "23", "has_dmm").Return(2, nil).Once()
-						repo.EXPECT().SearchFiltered(sameContext, "23", "has_dmm", 1, 1, "id", "desc").Return(nil, err).Once()
-					}
+					expectedQuery.Query = "23"
+				}
+				if failCount {
+					repo.EXPECT().CountCatalog(sameContext, expectedQuery).Return(0, err).Once()
 				} else {
-					if failCount {
-						repo.EXPECT().CountFiltered(sameContext, "has_dmm").Return(0, err).Once()
-					} else {
-						repo.EXPECT().CountFiltered(sameContext, "has_dmm").Return(2, nil).Once()
-						repo.EXPECT().ListFiltered(sameContext, "has_dmm", 1, 1, "id", "desc").Return(nil, err).Once()
-					}
+					repo.EXPECT().CountCatalog(sameContext, expectedQuery).Return(2, nil).Once()
+					repo.EXPECT().ListCatalog(sameContext, expectedQuery).Return(nil, err).Once()
 				}
 				params := url.Values{"filter": {" has_dmm "}, "limit": {"1"}, "offset": {"1"}, "sort_by": {"id"}, "sort_order": {"desc"}}
 				if search {

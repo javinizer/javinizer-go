@@ -212,18 +212,18 @@ func TestActressRepository(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		page1, err := repo.SearchPaged(context.TODO(), "小川", 1, 0)
+		page1, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "小川", Limit: 1, Offset: 0})
 		require.NoError(t, err)
 		require.Len(t, page1, 1)
 		assert.Contains(t, page1[0].JapaneseName, "小川")
 
-		page2, err := repo.SearchPaged(context.TODO(), "小川", 1, 1)
+		page2, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "小川", Limit: 1, Offset: 1})
 		require.NoError(t, err)
 		require.Len(t, page2, 1)
 		assert.Contains(t, page2[0].JapaneseName, "小川")
 		assert.NotEqual(t, page1[0].ID, page2[0].ID)
 
-		noMatch, err := repo.SearchPaged(context.TODO(), "no-such-actress", 10, 0)
+		noMatch, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "no-such-actress", Limit: 10, Offset: 0})
 		require.NoError(t, err)
 		assert.Len(t, noMatch, 0)
 	})
@@ -367,8 +367,8 @@ func TestActressRepository_Sorting(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	t.Run("ListSorted by name ascending", func(t *testing.T) {
-		list, err := repo.ListSorted(context.TODO(), 10, 0, "name", "asc")
+	t.Run("ListCatalog by name ascending", func(t *testing.T) {
+		list, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "name", SortOrder: "asc"})
 		require.NoError(t, err)
 		assert.Len(t, list, 3)
 		assert.Equal(t, "Alice", list[0].FirstName)
@@ -376,8 +376,8 @@ func TestActressRepository_Sorting(t *testing.T) {
 		assert.Equal(t, "Zara", list[2].FirstName)
 	})
 
-	t.Run("ListSorted by name descending", func(t *testing.T) {
-		list, err := repo.ListSorted(context.TODO(), 10, 0, "name", "desc")
+	t.Run("ListCatalog by name descending", func(t *testing.T) {
+		list, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "name", SortOrder: "desc"})
 		require.NoError(t, err)
 		assert.Len(t, list, 3)
 		assert.Equal(t, "Zara", list[0].FirstName)
@@ -385,8 +385,8 @@ func TestActressRepository_Sorting(t *testing.T) {
 		assert.Equal(t, "Alice", list[2].FirstName)
 	})
 
-	t.Run("ListSorted by last updated", func(t *testing.T) {
-		list, err := repo.ListSorted(context.TODO(), 10, 0, "updated_at", "asc")
+	t.Run("ListCatalog by last updated", func(t *testing.T) {
+		list, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "updated_at", SortOrder: "asc"})
 		require.NoError(t, err)
 		assert.Len(t, list, 3)
 	})
@@ -487,17 +487,15 @@ func TestActressRepository_Search(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	t.Run("CountSearch", func(t *testing.T) {
-		count, err := repo.CountSearch(context.TODO(), "Doe")
+	t.Run("CountCatalog", func(t *testing.T) {
+		count, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "Doe"})
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), count)
 	})
 
-	t.Run("SearchPagedSorted", func(t *testing.T) {
-		list, err := repo.SearchPagedSorted(context.TODO(), "John", 10, 0, "name", "asc")
+	t.Run("ListCatalog", func(t *testing.T) {
+		list, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "John", Limit: 10, SortBy: "name", SortOrder: "asc"})
 		require.NoError(t, err)
-		// total is not returned by SearchPagedSorted
-		// Search might match partial names, so we just verify it returns results
 		assert.Greater(t, len(list), 0)
 	})
 }

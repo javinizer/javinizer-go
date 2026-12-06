@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	historypkg "github.com/javinizer/javinizer-go/internal/history"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
@@ -18,9 +18,9 @@ import (
 // @Success 200 {object} HistoryStats
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/history/stats [get]
-func getHistoryStats(logger *historypkg.Logger) gin.HandlerFunc {
+func getHistoryStats(repo database.HistoryRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		stats, err := logger.GetStats(c.Request.Context())
+		stats, err := repo.GetStats(c.Request.Context())
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to get statistics"})
 			return

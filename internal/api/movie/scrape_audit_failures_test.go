@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -76,7 +77,7 @@ func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
 				wantStatus = http.StatusNotFound
 			}
 			require.Equal(t, wantStatus, rec.Code)
-			rows, err := d.Repos.HistoryRepo.FindByOperation(context.Background(), models.HistoryOpScrape, 10)
+			rows, err := d.Repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 10, 0)
 			require.NoError(t, err)
 			if mode == "cancelled error" {
 				require.Empty(t, rows)

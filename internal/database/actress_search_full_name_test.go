@@ -18,12 +18,11 @@ func TestActressSearchFullNameAcrossCatalogQueries(t *testing.T) {
 		t.Run(query, func(t *testing.T) {
 			searches := []func() ([]models.Actress, error){
 				func() ([]models.Actress, error) { return repo.Search(t.Context(), query) },
-				func() ([]models.Actress, error) { return repo.SearchPaged(t.Context(), query, 10, 0) },
 				func() ([]models.Actress, error) {
-					return repo.SearchPagedSorted(t.Context(), query, 10, 0, "name", "asc")
+					return repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: query, Limit: 10, SortBy: "name", SortOrder: "asc"})
 				},
 				func() ([]models.Actress, error) {
-					return repo.SearchFiltered(t.Context(), query, "has_dmm", 10, 0, "name", "asc")
+					return repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: "has_dmm", Limit: 10, SortBy: "name", SortOrder: "asc"})
 				},
 			}
 			for _, search := range searches {
@@ -32,13 +31,13 @@ func TestActressSearchFullNameAcrossCatalogQueries(t *testing.T) {
 				require.Len(t, results, 1)
 				require.Equal(t, actor.ID, results[0].ID)
 			}
-			count, err := repo.CountSearch(t.Context(), query)
+			count, err := repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: query})
 			require.NoError(t, err)
 			require.Equal(t, int64(1), count)
-			count, err = repo.CountSearchFiltered(t.Context(), query, "has_dmm")
+			count, err = repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: "has_dmm"})
 			require.NoError(t, err)
 			require.Equal(t, int64(1), count)
-			count, err = repo.CountSearchFiltered(t.Context(), query, "missing_dmm")
+			count, err = repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: "missing_dmm"})
 			require.NoError(t, err)
 			require.Zero(t, count)
 		})
@@ -56,12 +55,12 @@ func TestActressSearchFullNamePreservesNullableSingleNames(t *testing.T) {
 			japanese = tc.name
 		}
 		require.NoError(t, db.Exec("INSERT INTO actresses (first_name, last_name, japanese_name, verified, origin) VALUES (?, ?, ?, 1, 'user')", tc.first, tc.last, japanese).Error)
-		results, err := NewActressRepository(db).SearchPaged(t.Context(), tc.name, 10, 0)
+		results, err := NewActressRepository(db).ListCatalog(t.Context(), ActressCatalogQuery{Query: tc.name, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, results, 1)
 	}
 	// SQL-looking user input remains bound data, not an executable predicate.
-	results, err := NewActressRepository(db).SearchPaged(t.Context(), "' OR 1=1 --", 10, 0)
+	results, err := NewActressRepository(db).ListCatalog(t.Context(), ActressCatalogQuery{Query: "' OR 1=1 --", Limit: 10})
 	require.NoError(t, err)
 	require.Empty(t, results)
 }

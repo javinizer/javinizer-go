@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/scrape"
@@ -163,7 +164,7 @@ func TestHistoryTimeoutContext_WriteSucceedsWithAuditContext(t *testing.T) {
 		ErrorMessage: "apply timed out",
 	})
 
-	records, err := repo.FindByMovieID(context.Background(), "TIMEOUT-001")
+	records, err := repo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "TIMEOUT-001"}, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, records, 1, "audit context must succeed even when the worker ctx would be expired")
 	assert.Equal(t, models.HistoryStatusFailed, records[0].Status)

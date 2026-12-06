@@ -152,46 +152,46 @@ func TestMiss3_ActressFindByJapaneseNameAndDMMID_InvalidLookup(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestMiss3_ActressSearchPaged(t *testing.T) {
+func TestMiss3_ActressListCatalog(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30201, JapaneseName: "SearchPaged", FirstName: "PagedFirst"}))
 
-	results, err := repo.SearchPaged(context.TODO(), "PagedFirst", 10, 0)
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "PagedFirst", Limit: 10})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-func TestMiss3_ActressSearchPagedSorted(t *testing.T) {
+func TestMiss3_ActressListCatalogSorted(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30202, JapaneseName: "SearchPagedSorted", FirstName: "SortedFirst"}))
 
-	results, err := repo.SearchPagedSorted(context.TODO(), "SortedFirst", 10, 0, "japanese_name", "asc")
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "SortedFirst", Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-func TestMiss3_ActressCountSearch(t *testing.T) {
+func TestMiss3_ActressCountCatalog(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30203, JapaneseName: "CountSearchTest", FirstName: "CountFirst"}))
 
-	count, err := repo.CountSearch(context.TODO(), "CountFirst")
+	count, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "CountFirst"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, count, int64(1))
 }
 
-func TestMiss3_ActressListSorted(t *testing.T) {
+func TestMiss3_ActressListCatalogNoQuery(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 30204, JapaneseName: "ListSortedTest"}))
 
-	results, err := repo.ListSorted(context.TODO(), 10, 0, "japanese_name", "asc")
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
 }

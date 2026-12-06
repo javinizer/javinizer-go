@@ -893,35 +893,21 @@ func TestMiss5_BaseRepository_CreateStringID(t *testing.T) {
 	assert.Equal(t, models.JobStatusPending, found.Status)
 }
 
-// =====================================================================
-// ActressRepository — error branches for SearchPaged, SearchPagedSorted, CountSearch
-// Lines 133,149,171,184,195,207
-// =====================================================================
-
-func TestMiss5_ActressSearchPaged_ErrorBranch(t *testing.T) {
+func TestMiss5_ActressListCatalog_ErrorBranch(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE actresses").Error)
 
-	_, err := repo.SearchPaged(context.TODO(), "test", 10, 0)
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "test", Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 
-func TestMiss5_ActressSearchPagedSorted_ErrorBranch(t *testing.T) {
+func TestMiss5_ActressCountCatalog_ErrorBranch(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE actresses").Error)
 
-	_, err := repo.SearchPagedSorted(context.TODO(), "test", 10, 0, "japanese_name", "asc")
-	assert.Error(t, err)
-}
-
-func TestMiss5_ActressCountSearch_ErrorBranch(t *testing.T) {
-	db := missDB(t)
-	repo := NewActressRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE actresses").Error)
-
-	_, err := repo.CountSearch(context.TODO(), "test")
+	_, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "test"})
 	assert.Error(t, err)
 }
 
@@ -943,11 +929,11 @@ func TestMiss5_ActressSearch_EmptyQueryError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestMiss5_ActressListSorted_InvalidSort(t *testing.T) {
+func TestMiss5_ActressListCatalog_InvalidSort(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 
-	_, err := repo.ListSorted(context.TODO(), 10, 0, "invalid_field", "asc")
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "invalid_field", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 

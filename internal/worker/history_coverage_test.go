@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +17,7 @@ func TestAuditCoverage_OrganizeFailureWithURLInError(t *testing.T) {
 	movie := &models.Movie{ID: "COV-001"}
 	result := &workflow.ApplyResult{}
 	auditOrganizeFailure(inputs, movie, "/in/cov.mp4", result, context.DeadlineExceeded, ApplyPhaseConfig{})
-	records, err := repos.HistoryRepo.FindByMovieID(context.Background(), "COV-001")
+	records, err := repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "COV-001"}, 0, 0)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, records)
 }
@@ -28,7 +29,7 @@ func TestAuditCoverage_OrganizeFailureWithURLErrorMessage(t *testing.T) {
 	movie := &models.Movie{ID: "COV-002"}
 	result := &workflow.ApplyResult{}
 	auditOrganizeFailure(inputs, movie, "/in/cov.mp4", result, newURLError("https://alice:secret@example.com/path"), ApplyPhaseConfig{})
-	records, err := repos.HistoryRepo.FindByMovieID(context.Background(), "COV-002")
+	records, err := repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "COV-002"}, 0, 0)
 	assert.NoError(t, err)
 	if len(records) > 0 {
 		assert.NotContains(t, records[0].ErrorMessage, "alice")

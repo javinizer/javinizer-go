@@ -254,7 +254,7 @@ func TestRunBatchCommand_DryRun_WritesNoOperationalRows(t *testing.T) {
 	historyCount, err := repos.HistoryRepo.Count(ctx)
 	require.NoError(t, err)
 	assert.Greater(t, historyCount, int64(0), "dry-run history rows remain visible")
-	rows, err := repos.HistoryRepo.FindByOperation(ctx, models.HistoryOpOrganize, 50)
+	rows, err := repos.HistoryRepo.ListFiltered(ctx, database.HistoryFilter{Operation: models.HistoryOpOrganize}, 50, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, rows)
 	var batchID string
