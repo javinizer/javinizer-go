@@ -111,16 +111,29 @@ func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targ
 			}
 		}
 	}
-	ids := make([]uint, len(aliases))
+	newKey := models.NormalizeActressNameKey(newCanonicalName)
+	var selfIDs []uint
+	var updateIDs []uint
 	for i := range aliases {
-		ids[i] = aliases[i].ID
+		if newKey != "" && models.NormalizeActressNameKey(aliases[i].AliasName) == newKey {
+			selfIDs = append(selfIDs, aliases[i].ID)
+		} else {
+			updateIDs = append(updateIDs, aliases[i].ID)
+		}
 	}
-	if err := tx.Model(&models.ActressAlias{}).Where("id IN ?", ids).Updates(map[string]interface{}{
-		colCanonicalName:     newCanonicalName,
-		"canonical_name_key": models.NormalizeActressNameKey(newCanonicalName),
-		colUpdatedAt:         time.Now().UTC(),
-	}).Error; err != nil {
-		return err
+	if len(selfIDs) > 0 {
+		if err := tx.Delete(&models.ActressAlias{}, selfIDs).Error; err != nil {
+			return err
+		}
+	}
+	if len(updateIDs) > 0 {
+		if err := tx.Model(&models.ActressAlias{}).Where("id IN ?", updateIDs).Updates(map[string]interface{}{
+			colCanonicalName:     newCanonicalName,
+			"canonical_name_key": newKey,
+			colUpdatedAt:         time.Now().UTC(),
+		}).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -131,15 +144,18 @@ func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targ
 func claimNormalizedActressAliasTx(tx *gorm.DB, alias *models.ActressAlias) error {
 	existing, err := normalizedActressAliasesTx(tx, alias.AliasName)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if err := tx.Create(alias).Error; err != nil {
-			if isLocked(err) {
-				return fmt.Errorf("claim actress alias %q encountered a concurrent owner: %w", alias.AliasName, ErrActressAliasOwnershipConflict)
-			}
-			return wrapDBErr("create", fmt.Sprintf("actress alias %s", alias.AliasName), err)
+		createErr := tx.Create(alias).Error
+		if createErr == nil {
+			return nil
 		}
-		return nil
-	}
-	if err != nil {
+		if !IsDuplicateKey(createErr) {
+			return wrapDBErr("create", fmt.Sprintf("actress alias %s", alias.AliasName), createErr)
+		}
+		existing, err = normalizedActressAliasesTx(tx, alias.AliasName)
+		if err != nil {
+			return wrapDBErr("find", fmt.Sprintf("actress alias %s", alias.AliasName), err)
+		}
+	} else if err != nil {
 		return wrapDBErr("find", fmt.Sprintf("actress alias %s", alias.AliasName), err)
 	}
 	existingOwner := existing[0].CanonicalName

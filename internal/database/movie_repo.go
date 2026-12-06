@@ -47,7 +47,7 @@ func (r *MovieRepository) Update(ctx context.Context, movie *models.Movie) error
 	contentID := movieEntityID(movie)
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return mutateMovieRenderInputsTx(tx, []string{contentID}, func() error {
-			if err := tx.Save(movie).Error; err != nil {
+			if err := tx.Omit("RenderDirty", "RenderGeneration").Save(movie).Error; err != nil {
 				return wrapDBErr("update", fmt.Sprintf("movie %s", contentID), err)
 			}
 			return nil
@@ -331,10 +331,17 @@ func (r *MovieRepository) FindByContentID(ctx context.Context, contentID string)
 func (r *MovieRepository) Delete(ctx context.Context, id string) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var movie models.Movie
-		if err := tx.Model(&models.Movie{}).
-			Select("content_id").
+		err := tx.Model(&models.Movie{}).
+			Select("content_id", "id").
 			Where("id = ?", id).
-			First(&movie).Error; err != nil {
+			First(&movie).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = tx.Model(&models.Movie{}).
+				Select("content_id", "id").
+				Where("content_id = ?", id).
+				First(&movie).Error
+		}
+		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
@@ -364,7 +371,22 @@ func (r *MovieRepository) Delete(ctx context.Context, id string) error {
 			return wrapDBErr("delete", fmt.Sprintf("translations for movie %s", movie.ContentID), err)
 		}
 
-		if err := tx.Delete(&models.MovieTag{}, "movie_id = ?", movie.ContentID).Error; err != nil {
+		if err := tx.Exec(`DELETE FROM movie_tags
+			WHERE movie_id = ?
+			   OR (
+			       ? <> ''
+			       AND ? <> ?
+			       AND movie_id = ?
+			       AND NOT EXISTS (
+			           SELECT 1 FROM movies other
+			           WHERE other.content_id <> ?
+			             AND (other.id = ? OR other.content_id = ?)
+			       )
+			   )`,
+			movie.ContentID,
+			movie.ID, movie.ID, movie.ContentID, movie.ID,
+			movie.ContentID, movie.ID, movie.ID,
+		).Error; err != nil {
 			return wrapDBErr("delete", fmt.Sprintf("tags for movie %s", movie.ContentID), err)
 		}
 

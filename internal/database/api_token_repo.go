@@ -100,11 +100,17 @@ func (r *ApiTokenRepository) Regenerate(ctx context.Context, id string, newHash 
 		return nil, fmt.Errorf("cannot regenerate revoked api token %s: %w", id, ErrNotFound)
 	}
 
-	if err := r.db.WithContext(ctx).Model(&token).Updates(map[string]any{
-		"token_hash":   newHash,
-		"token_prefix": newPrefix,
-	}).Error; err != nil {
-		return nil, wrapDBErr("regenerate", fmt.Sprintf("api token %s", id), err)
+	result := r.db.WithContext(ctx).Model(&models.ApiToken{}).
+		Where("id = ? AND revoked_at IS NULL", id).
+		Updates(map[string]any{
+			"token_hash":   newHash,
+			"token_prefix": newPrefix,
+		})
+	if result.Error != nil {
+		return nil, wrapDBErr("regenerate", fmt.Sprintf("api token %s", id), result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return nil, fmt.Errorf("cannot regenerate revoked api token %s: %w", id, ErrNotFound)
 	}
 
 	token.TokenHash = newHash

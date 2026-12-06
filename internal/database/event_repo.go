@@ -20,7 +20,7 @@ func NewEventRepository(db *DB) *EventRepository {
 		BaseRepository: NewBaseRepository[models.Event, uint](
 			db, "event",
 			func(e models.Event) string { return fmt.Sprintf("%d", e.ID) },
-			withDefaultOrder[models.Event, uint]("created_at DESC"),
+			withDefaultOrder[models.Event, uint]("created_at DESC, id DESC"),
 			WithNewEntity[models.Event, uint](func() models.Event { return models.Event{} }),
 		),
 	}
@@ -59,7 +59,10 @@ func (r *EventRepository) filteredQuery(ctx context.Context, filter EventFilter)
 
 // FindFiltered returns events matching the filter, ordered newest-first with limit/offset paging.
 func (r *EventRepository) FindFiltered(ctx context.Context, filter EventFilter, limit, offset int) ([]models.Event, error) {
-	query := r.filteredQuery(ctx, filter).Order("created_at DESC").Limit(limit).Offset(offset)
+	query := r.filteredQuery(ctx, filter).Order("created_at DESC, id DESC")
+	if limit > 0 {
+		query = query.Limit(limit).Offset(offset)
+	}
 	var events []models.Event
 	err := query.Find(&events).Error
 	if err != nil {

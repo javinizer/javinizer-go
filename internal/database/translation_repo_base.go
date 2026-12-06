@@ -72,7 +72,7 @@ func (r *translationRepo[T, K]) upsertTx(tx *gorm.DB, record *T) error {
 			return wrapDBErr("find", r.entityID(ownerID, lang), err)
 		}
 		if err := tx.Create(record).Error; err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
+			if IsDuplicateKey(err) {
 				loadErr := tx.First(&existing, clause, ownerID, lang).Error
 				if loadErr == nil {
 					r.spec.copyIdentity(record, &existing)

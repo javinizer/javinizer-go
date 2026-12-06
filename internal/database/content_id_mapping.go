@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"gorm.io/gorm/clause"
+
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -36,12 +38,12 @@ func (r *ContentIDMappingRepository) FindBySearchID(ctx context.Context, searchI
 func (r *ContentIDMappingRepository) Create(ctx context.Context, mapping *models.ContentIDMapping) error {
 	mapping.SearchID = strings.ToUpper(mapping.SearchID)
 
-	if err := r.db.WithContext(ctx).Where(models.ContentIDMapping{SearchID: mapping.SearchID}).
-		Assign(models.ContentIDMapping{
-			ContentID: mapping.ContentID,
-			Source:    mapping.Source,
-		}).
-		FirstOrCreate(mapping).Error; err != nil {
+	if err := retryOnLocked(func() error {
+		return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "search_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"content_id", "source"}),
+		}, clause.Returning{}).Create(mapping).Error
+	}); err != nil {
 		return wrapDBErr("create", fmt.Sprintf("content ID mapping %s", mapping.SearchID), err)
 	}
 	return nil

@@ -489,7 +489,7 @@ func (m *actressMerger) ExecuteMerge(ctx context.Context, plan *MergePlan, db *D
 				colAmbiguityQuarantined: merged.AmbiguityQuarantined,
 				colUpdatedAt:            time.Now().UTC(),
 			}).Error; err != nil {
-				if errors.Is(err, gorm.ErrDuplicatedKey) {
+				if IsDuplicateKey(err) {
 					return ErrActressMergeUniqueConstraint
 				}
 				return wrapDBErr("update", fmt.Sprintf("merge actress %d", targetID), err)

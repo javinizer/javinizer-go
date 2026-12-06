@@ -329,16 +329,18 @@ func (r *JobRepository) Delete(ctx context.Context, id string) error {
 func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.Time) error {
 	var prunedJobs []models.Job
 	var prunedOps []models.BatchFileOperation
+	cutoff := date.UTC().Format(sqliteTimeFormat)
+	hook := r.organizedJobPruneHook()
 	err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Claim is the first write. A concurrent job/operation writer either
 		// commits before this fence and is included in the fresh snapshot, or
 		// observes pruningJobStatus and is rejected until cleanup finishes.
 		if err := tx.Model(&models.Job{}).
-			Where("status = ? AND organized_at < ?", models.JobStatusOrganized, date).
+			Where("status = ? AND datetime(organized_at) < datetime(?)", models.JobStatusOrganized, cutoff).
 			Update("status", pruningJobStatus).Error; err != nil {
 			return wrapDBErr("claim", "organized jobs for pruning", err)
 		}
-		if err := tx.Where("status = ? AND organized_at < ?", pruningJobStatus, date).Find(&prunedJobs).Error; err != nil {
+		if err := tx.Where("status = ? AND datetime(organized_at) < datetime(?)", pruningJobStatus, cutoff).Find(&prunedJobs).Error; err != nil {
 			return wrapDBErr("find", "organized jobs", err)
 		}
 		if len(prunedJobs) == 0 {
@@ -397,6 +399,9 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 			}
 			prunedJobs, prunedOps = eligibleJobs, eligibleOps
 		}
+		if hasReplacementLedger(prunedOps) && hook == nil {
+			return fmt.Errorf("prune organized jobs: replacement cleanup hook is not configured")
+		}
 		return nil
 	})
 	if err != nil {
@@ -406,10 +411,6 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 		return nil
 	}
 
-	hook := r.organizedJobPruneHook()
-	if hasReplacementLedger(prunedOps) && hook == nil {
-		return fmt.Errorf("prune organized jobs: replacement cleanup hook is not configured")
-	}
 	if hook != nil && len(prunedOps) > 0 {
 		if err := hook(WithPruneMaintenance(ctx), prunedOps); err != nil {
 			return wrapDBErr("prune", "organized job backups", err)

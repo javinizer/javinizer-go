@@ -21,7 +21,7 @@ func NewHistoryRepository(db *DB) *HistoryRepository {
 		BaseRepository: NewBaseRepository[models.History, uint](
 			db, "history",
 			func(h models.History) string { return fmt.Sprintf("%d", h.ID) },
-			withDefaultOrder[models.History, uint]("created_at DESC"),
+			withDefaultOrder[models.History, uint]("created_at DESC, id DESC"),
 			WithNewEntity[models.History, uint](func() models.History { return models.History{} }),
 		),
 	}
@@ -152,7 +152,7 @@ func (r *HistoryRepository) CountFiltered(ctx context.Context, filter HistoryFil
 // Nonpositive limits disable pagination, matching List's existing semantics.
 func (r *HistoryRepository) ListFiltered(ctx context.Context, filter HistoryFilter, limit, offset int) ([]models.History, error) {
 	var history []models.History
-	query := r.filteredQuery(ctx, filter).Order("created_at DESC")
+	query := r.filteredQuery(ctx, filter).Order("created_at DESC, id DESC")
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}

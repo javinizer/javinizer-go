@@ -248,29 +248,16 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 				}
 			}
 
-			// Step 6: Reload with associations
-			var loaded models.Movie
-			if err := tx.Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&loaded, "content_id = ?", movie.ContentID).Error; err != nil {
-				return wrapDBErr("reload", fmt.Sprintf("movie %s", movie.ContentID), err)
-			}
-			if render == nil {
-				if err := invalidateChangedMovieRenderInputsTx(tx, beforeRender, []string{movie.ContentID}); err != nil {
-					return err
-				}
-				if err := tx.Model(&models.Movie{}).Select("render_dirty", "render_generation").Where("content_id = ?", movie.ContentID).First(&loaded).Error; err != nil {
-					return wrapDBErr("reload render state", fmt.Sprintf("movie %s", movie.ContentID), err)
-				}
-			}
 			if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
 				return err
 			}
-			// Alias mutations from later credits can make an earlier exact-DMM
-			// candidate ambiguous only in the final global derivation. Reconcile
-			// that authoritative state last so no per-credit supersession can
-			// close the newly required evidence. The quarantine bit is already
-			// true, so recording the collision needs no second global pass.
 			if err := u.reconcileFinalCandidateCollisionsTx(tx, movie.ContentID); err != nil {
 				return err
+			}
+
+			var loaded models.Movie
+			if err := tx.Preload("Actresses").Preload("Genres").Preload("Translations", func(db *gorm.DB) *gorm.DB { return db.Order("language ASC") }).First(&loaded, "content_id = ?", movie.ContentID).Error; err != nil {
+				return wrapDBErr("reload", fmt.Sprintf("movie %s", movie.ContentID), err)
 			}
 			credits, err := NewMovieCreditRepository(u.repo.GetDB()).ListByMovieTx(tx, loaded.ContentID)
 			if err != nil {
@@ -278,19 +265,16 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 			}
 			loaded.Credits = credits
 			if render != nil {
-				// Render only after final identity/quarantine resolution. Updating
-				// this scalar here keeps the row and its returned snapshot atomic.
-				// Invalidate against the final title, never a provisional scrape title.
 				loaded.DisplayTitle = render(ctx, &loaded)
 				if err := tx.Model(&models.Movie{}).Where("content_id = ?", loaded.ContentID).UpdateColumn("display_title", loaded.DisplayTitle).Error; err != nil {
 					return wrapDBErr("update display title", fmt.Sprintf("movie %s", loaded.ContentID), err)
 				}
-				if err := invalidateChangedMovieRenderInputsTx(tx, beforeRender, []string{loaded.ContentID}); err != nil {
-					return err
-				}
-				if err := tx.Model(&models.Movie{}).Select("render_dirty", "render_generation").Where("content_id = ?", loaded.ContentID).First(&loaded).Error; err != nil {
-					return wrapDBErr("reload render state", fmt.Sprintf("movie %s", loaded.ContentID), err)
-				}
+			}
+			if err := invalidateChangedMovieRenderInputsTx(tx, beforeRender, []string{loaded.ContentID}); err != nil {
+				return err
+			}
+			if err := tx.Model(&models.Movie{}).Select("render_dirty", "render_generation").Where("content_id = ?", loaded.ContentID).First(&loaded).Error; err != nil {
+				return wrapDBErr("reload render state", fmt.Sprintf("movie %s", loaded.ContentID), err)
 			}
 			result = &loaded
 			return nil
@@ -421,7 +405,7 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 // duplicate-key path was taken; leaves result nil for the normal create path.
 func (u *MovieUpserter) insertOrHandleDuplicateTx(tx *gorm.DB, movie *models.Movie, result **models.Movie) error {
 	if err := tx.Omit("Actresses", "Genres", "Translations").Create(movie).Error; err != nil {
-		if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		if !IsDuplicateKey(err) {
 			return wrapDBErr("create", fmt.Sprintf("movie %s", movie.ContentID), err)
 		}
 
@@ -834,11 +818,24 @@ func (u *MovieUpserter) resolveActressGroup(tx *gorm.DB, actresses []models.Actr
 			// key; create a genuinely new record with an auto-assigned id instead of
 			// re-inserting with the stale PK (which could resurrect the row or merge
 			// onto a reused id). For DMM/JP/Name groups the id is already 0.
+			hadID := g.act.ID != 0
 			g.act.ID = 0
 			if err := raceRetryCreate(tx, g.act, func(tx *gorm.DB) error {
-				found, ok, findErr := lookupFn(tx, g.act)
-				if !ok {
+				var (
+					found   models.Actress
+					ok      bool
+					findErr error
+				)
+				if hadID {
+					found, ok, findErr = lookupActressByName(tx, g.act)
+				} else {
+					found, ok, findErr = lookupFn(tx, g.act)
+				}
+				if findErr != nil {
 					return findErr
+				}
+				if !ok {
+					return gorm.ErrRecordNotFound
 				}
 				previous := found
 				if u.mergeActressData(&found, *g.act) {
