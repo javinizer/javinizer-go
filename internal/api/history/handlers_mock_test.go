@@ -12,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
-	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -350,17 +349,14 @@ func TestGetHistory_OperationAndStatusCompose(t *testing.T) {
 // getHistoryStats error paths
 // ---------------------------------------------------------------------------
 
-func TestGetHistoryStats_LoggerGetStatsError(t *testing.T) {
+func TestGetHistoryStats_Error(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
-	// Logger.GetStats calls repo.Count first — make it fail
-	repo.EXPECT().Count(context.Background()).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
+	repo.EXPECT().GetStats(context.Background()).Return(nil, errors.New("db error"))
 
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()
@@ -373,66 +369,23 @@ func TestGetHistoryStats_LoggerGetStatsError(t *testing.T) {
 	assert.Equal(t, "Failed to get statistics", resp.Error)
 }
 
-func TestGetHistoryStats_CountByStatusError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	// Count succeeds, but CountByStatus(success) fails
-	repo.EXPECT().Count(context.Background()).Return(int64(10), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestGetHistoryStats_CountByOperationError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	// Count and CountByStatus succeed, but CountByOperation fails
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(1), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpScrape).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
 func TestGetHistoryStats_Success(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
-	repo.EXPECT().Count(context.Background()).Return(int64(10), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(6), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpScrape).Return(int64(4), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpOrganize).Return(int64(3), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpDownload).Return(int64(2), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpNFO).Return(int64(1), nil)
-
-	logger := historypkg.NewLogger(repo)
+	repo.EXPECT().GetStats(context.Background()).Return(&database.HistoryStats{
+		Total:    10,
+		Success:  6,
+		Failed:   3,
+		Reverted: 1,
+		Scrape:   4,
+		Organize: 3,
+		Download: 2,
+		NFO:      1,
+	}, nil)
 
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()
@@ -589,11 +542,11 @@ func TestDeleteHistoryBulk_MissingParams(t *testing.T) {
 	assert.Equal(t, "Must specify either older_than_days or movie_id", resp.Error)
 }
 
-func TestDeleteHistoryBulk_FindByMovieIDError(t *testing.T) {
+func TestDeleteHistoryBulk_CountByMovieIDError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
-	repo.EXPECT().FindByMovieID(context.Background(), "ABC-001").Return(nil, errors.New("db error"))
+	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(0), errors.New("db error"))
 
 	router := gin.New()
 	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
@@ -613,7 +566,7 @@ func TestDeleteHistoryBulk_DeleteByMovieIDError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
-	repo.EXPECT().FindByMovieID(context.Background(), "ABC-001").Return([]models.History{{ID: 1, MovieID: "ABC-001"}}, nil)
+	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
 	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(errors.New("db error"))
 
 	router := gin.New()
@@ -634,9 +587,7 @@ func TestDeleteHistoryBulk_DeleteByMovieIDSuccess(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
-	repo.EXPECT().FindByMovieID(context.Background(), "ABC-001").Return([]models.History{
-		{ID: 1, MovieID: "ABC-001"}, {ID: 2, MovieID: "ABC-001"},
-	}, nil)
+	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(2), nil)
 	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(nil)
 
 	router := gin.New()
@@ -971,123 +922,6 @@ func TestGetHistory_RecordWithAllFields(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// getHistoryStats: partial error in CountByOperation chain
-// ---------------------------------------------------------------------------
-
-func TestGetHistoryStats_CountByOperationOrganizeError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(1), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpScrape).Return(int64(2), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpOrganize).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestGetHistoryStats_CountByStatusFailedError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestGetHistoryStats_CountByStatusRevertedError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(1), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestGetHistoryStats_CountByOperationDownloadError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(1), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpScrape).Return(int64(2), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpOrganize).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpDownload).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-func TestGetHistoryStats_CountByOperationNFOError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	repo := newMockRepo(t)
-
-	repo.EXPECT().Count(context.Background()).Return(int64(5), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusSuccess).Return(int64(3), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusFailed).Return(int64(1), nil)
-	repo.EXPECT().CountByStatus(context.Background(), models.HistoryStatusReverted).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpScrape).Return(int64(2), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpOrganize).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpDownload).Return(int64(1), nil)
-	repo.EXPECT().CountByOperation(context.Background(), models.HistoryOpNFO).Return(int64(0), errors.New("db error"))
-
-	logger := historypkg.NewLogger(repo)
-
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(logger))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
-// ---------------------------------------------------------------------------
 // deleteHistory: overflow ID test
 // ---------------------------------------------------------------------------
 
@@ -1119,7 +953,7 @@ func TestDeleteHistoryBulk_MovieIDTakesPrecedenceOverOlderThanDays(t *testing.T)
 	repo := newMockRepo(t)
 
 	// When both params are provided, movie_id path is taken first
-	repo.EXPECT().FindByMovieID(context.Background(), "ABC-001").Return([]models.History{{ID: 1}}, nil)
+	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
 	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(nil)
 
 	router := gin.New()

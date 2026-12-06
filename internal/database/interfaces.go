@@ -45,10 +45,8 @@ type ApplyArtifactPublicationFencer interface {
 
 // ActressRepositoryInterface defines the contract for actress database operations
 type ActressRepositoryInterface interface {
-	ListFiltered(ctx context.Context, filter string, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error)
-	SearchFiltered(ctx context.Context, query, filter string, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error)
-	CountFiltered(ctx context.Context, filter string) (int64, error)
-	CountSearchFiltered(ctx context.Context, query, filter string) (int64, error)
+	ListCatalog(ctx context.Context, query ActressCatalogQuery) ([]models.Actress, error)
+	CountCatalog(ctx context.Context, query ActressCatalogQuery) (int64, error)
 
 	Create(ctx context.Context, actress *models.Actress) error
 	Update(ctx context.Context, actress *models.Actress) error
@@ -63,11 +61,8 @@ type ActressRepositoryInterface interface {
 	FindOrCreate(ctx context.Context, actress *models.Actress) error
 	List(ctx context.Context, limit, offset int) ([]models.Actress, error)
 	ListAll(ctx context.Context) ([]models.Actress, error)
-	ListSorted(ctx context.Context, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error)
 	Search(ctx context.Context, query string) ([]models.Actress, error)
-	SearchPagedSorted(ctx context.Context, query string, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error)
 	Count(ctx context.Context) (int64, error)
-	CountSearch(ctx context.Context, query string) (int64, error)
 	Delete(ctx context.Context, id uint) error
 	PreviewMerge(ctx context.Context, targetID, sourceID uint) (*ActressMergePreview, error)
 	Merge(ctx context.Context, targetID, sourceID uint, resolutions map[string]string) (*ActressMergeResult, error)
@@ -150,25 +145,11 @@ type GenreReplacementRepositoryInterface interface {
 type HistoryRepositoryInterface interface {
 	CountFiltered(ctx context.Context, filter HistoryFilter) (int64, error)
 	ListFiltered(ctx context.Context, filter HistoryFilter, limit, offset int) ([]models.History, error)
+	GetStats(ctx context.Context) (*HistoryStats, error)
 	Create(ctx context.Context, history *models.History) error
 	FindByID(ctx context.Context, id uint) (*models.History, error)
-	FindByMovieID(ctx context.Context, movieID string) ([]models.History, error)
-	// ListByMovieID returns a paginated slice of history records for the given movie ID.
-	ListByMovieID(ctx context.Context, movieID string, limit, offset int) ([]models.History, error)
-	// CountByMovieID returns the total number of history records for the given movie ID.
-	CountByMovieID(ctx context.Context, movieID string) (int64, error)
 	FindByBatchJobID(ctx context.Context, batchJobID string) ([]models.History, error)
-	FindByOperation(ctx context.Context, operation models.HistoryOperation, limit int) ([]models.History, error)
-	// ListByOperation returns a paginated slice of history records for the given operation.
-	ListByOperation(ctx context.Context, operation models.HistoryOperation, limit, offset int) ([]models.History, error)
-	FindByStatus(ctx context.Context, status models.HistoryStatus, limit int) ([]models.History, error)
-	// ListByStatus returns a paginated slice of history records for the given status.
-	ListByStatus(ctx context.Context, status models.HistoryStatus, limit, offset int) ([]models.History, error)
-	FindRecent(ctx context.Context, limit int) ([]models.History, error)
-	FindByDateRange(ctx context.Context, start, end time.Time) ([]models.History, error)
 	Count(ctx context.Context) (int64, error)
-	CountByStatus(ctx context.Context, status models.HistoryStatus) (int64, error)
-	CountByOperation(ctx context.Context, operation models.HistoryOperation) (int64, error)
 	Delete(ctx context.Context, id uint) error
 	DeleteByMovieID(ctx context.Context, movieID string) error
 	DeleteOlderThan(ctx context.Context, date time.Time) error

@@ -50,7 +50,13 @@ func runActressCatalog(cmd *cobra.Command, repo *database.ActressRepository, sea
 	var actresses []models.Actress
 	var err error
 	if search {
-		actresses, err = repo.SearchPaged(cmd.Context(), query, limit, offset)
+		actresses, err = repo.ListCatalog(cmd.Context(), database.ActressCatalogQuery{
+			Query:     query,
+			Limit:     limit,
+			Offset:    offset,
+			SortBy:    "japanese_name",
+			SortOrder: "asc",
+		})
 	} else {
 		actresses, err = repo.List(cmd.Context(), limit, offset)
 	}

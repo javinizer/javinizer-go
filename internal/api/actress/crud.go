@@ -120,50 +120,23 @@ func listActresses(deps ActressDeps) gin.HandlerFunc {
 			}
 		}
 
-		var actresses []models.Actress
-		var total int64
-
-		repo := deps.ActressRepo
-		if query == "" {
-			if filter != "" {
-				total, err = repo.CountFiltered(c.Request.Context(), filter)
-			} else {
-				total, err = repo.Count(c.Request.Context())
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-
-			if filter != "" {
-				actresses, err = repo.ListFiltered(c.Request.Context(), filter, limit, offset, sortBy, sortOrder)
-			} else {
-				actresses, err = repo.ListSorted(c.Request.Context(), limit, offset, sortBy, sortOrder)
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-		} else {
-			if filter != "" {
-				total, err = repo.CountSearchFiltered(c.Request.Context(), query, filter)
-			} else {
-				total, err = repo.CountSearch(c.Request.Context(), query)
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-
-			if filter != "" {
-				actresses, err = repo.SearchFiltered(c.Request.Context(), query, filter, limit, offset, sortBy, sortOrder)
-			} else {
-				actresses, err = repo.SearchPagedSorted(c.Request.Context(), query, limit, offset, sortBy, sortOrder)
-			}
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
+		catalogQuery := database.ActressCatalogQuery{
+			Query:     query,
+			Filter:    filter,
+			Limit:     limit,
+			Offset:    offset,
+			SortBy:    sortBy,
+			SortOrder: sortOrder,
+		}
+		total, err := deps.ActressRepo.CountCatalog(c.Request.Context(), catalogQuery)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+			return
+		}
+		actresses, err := deps.ActressRepo.ListCatalog(c.Request.Context(), catalogQuery)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+			return
 		}
 
 		includeLang := strings.ToLower(strings.TrimSpace(c.Query("include_translations")))

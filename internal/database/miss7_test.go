@@ -24,12 +24,12 @@ func TestMiss7_ActressFindByJapaneseNameAndDMMID_NotFound(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestMiss7_ActressListSorted_DBError(t *testing.T) {
+func TestMiss7_ActressListCatalog_DBError(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE actresses").Error)
 
-	_, err := repo.ListSorted(context.TODO(), 10, 0, "japanese_name", "asc")
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "japanese_name", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 

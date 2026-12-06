@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -471,139 +470,12 @@ func TestRepoCRUD_History_FindByMovieID(t *testing.T) {
 		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
 	}))
 
-	results, err := repo.FindByMovieID(context.Background(), "HIST-MOVIE")
+	results, err := repo.ListFiltered(context.Background(), HistoryFilter{MovieID: "HIST-MOVIE"}, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, results, 2)
 }
 
-func TestRepoCRUD_History_FindByOperation(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-OP1", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-OP2", Operation: models.HistoryOpOrganize,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-
-	results, err := repo.FindByOperation(context.Background(), models.HistoryOpScrape, 10)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(results), 1)
-	for _, r := range results {
-		assert.Equal(t, models.HistoryOpScrape, r.Operation)
-	}
-}
-
-func TestRepoCRUD_History_FindByStatus(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-ST1", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusFailed, CreatedAt: time.Now().UTC(),
-	}))
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-ST2", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-
-	results, err := repo.FindByStatus(context.Background(), models.HistoryStatusFailed, 10)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(results), 1)
-	for _, r := range results {
-		assert.Equal(t, models.HistoryStatusFailed, r.Status)
-	}
-}
-
-func TestRepoCRUD_History_FindRecent(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-RECENT", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-
-	results, err := repo.FindRecent(context.Background(), 10)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(results), 1)
-}
-
-func TestRepoCRUD_History_FindByDateRange(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	now := time.Now().UTC()
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-DR", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: now,
-	}))
-
-	results, err := repo.FindByDateRange(context.Background(), now.Add(-1*time.Hour), now.Add(1*time.Hour))
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(results), 1)
-}
-
-func TestRepoCRUD_History_CountByStatus(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-CBS", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-
-	count, err := repo.CountByStatus(context.Background(), models.HistoryStatusSuccess)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, count, int64(1))
-}
-
-func TestRepoCRUD_History_CountByOperation(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-CBO", Operation: models.HistoryOpOrganize,
-		Status: models.HistoryStatusSuccess, CreatedAt: time.Now().UTC(),
-	}))
-
-	count, err := repo.CountByOperation(context.Background(), models.HistoryOpOrganize)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, count, int64(1))
-}
-
-func TestRepoCRUD_History_CountByMovieID(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 3; i++ {
-		require.NoError(t, repo.Create(context.Background(), &models.History{
-			MovieID:   "HIST-CBM",
-			Operation: models.HistoryOpScrape,
-			Status:    models.HistoryStatusSuccess,
-			CreatedAt: base.Add(time.Duration(i) * time.Second),
-		}))
-	}
-	// An unrelated movie must not be counted.
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "HIST-OTHER", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: base,
-	}))
-
-	count, err := repo.CountByMovieID(context.Background(), "HIST-CBM")
-	require.NoError(t, err)
-	assert.Equal(t, int64(3), count)
-
-	other, err := repo.CountByMovieID(context.Background(), "HIST-OTHER")
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), other)
-}
-
-func TestRepoCRUD_History_ListByMovieID_Pagination(t *testing.T) {
+func TestRepoCRUD_History_ListFiltered_Pagination(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
@@ -617,24 +489,26 @@ func TestRepoCRUD_History_ListByMovieID_Pagination(t *testing.T) {
 			CreatedAt: base.Add(time.Duration(i) * time.Second),
 		}))
 	}
+	require.NoError(t, repo.Create(context.Background(), &models.History{
+		MovieID: "HIST-OTHER", Operation: models.HistoryOpOrganize,
+		Status: models.HistoryStatusFailed, CreatedAt: base,
+	}))
 
-	count, err := repo.CountByMovieID(context.Background(), "PAG-MOVIE")
+	filter := HistoryFilter{MovieID: "PAG-MOVIE", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}
+	count, err := repo.CountFiltered(context.Background(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, int64(total), count)
 
-	// First page: the 10 newest records (created_at DESC).
-	page1, err := repo.ListByMovieID(context.Background(), "PAG-MOVIE", 10, 0)
+	page1, err := repo.ListFiltered(context.Background(), filter, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, page1, 10)
 	assert.True(t, page1[0].CreatedAt.Equal(base.Add(14*time.Second)))
 
-	// Second page: the remaining 5 records.
-	page2, err := repo.ListByMovieID(context.Background(), "PAG-MOVIE", 10, 10)
+	page2, err := repo.ListFiltered(context.Background(), filter, 10, 10)
 	require.NoError(t, err)
 	assert.Len(t, page2, 5)
 	assert.True(t, page2[0].CreatedAt.Equal(base.Add(4*time.Second)))
 
-	// Pages must not overlap and page1 must be strictly newer than page2.
 	seen := make(map[uint]struct{}, len(page1)+len(page2))
 	for _, h := range page1 {
 		seen[h.ID] = struct{}{}
@@ -643,80 +517,6 @@ func TestRepoCRUD_History_ListByMovieID_Pagination(t *testing.T) {
 		_, dup := seen[h.ID]
 		assert.False(t, dup, "page2 record %d must not appear in page1", h.ID)
 	}
-	assert.True(t, page1[0].CreatedAt.After(page2[0].CreatedAt))
-}
-
-func TestRepoCRUD_History_ListByOperation_Pagination(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	const total = 12
-	for i := 0; i < total; i++ {
-		require.NoError(t, repo.Create(context.Background(), &models.History{
-			MovieID:   fmt.Sprintf("OP-%03d", i+1),
-			Operation: models.HistoryOpScrape,
-			Status:    models.HistoryStatusSuccess,
-			CreatedAt: base.Add(time.Duration(i) * time.Second),
-		}))
-	}
-	// Records with a different operation must be excluded.
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "OP-OTHER", Operation: models.HistoryOpOrganize,
-		Status: models.HistoryStatusSuccess, CreatedAt: base,
-	}))
-
-	count, err := repo.CountByOperation(context.Background(), models.HistoryOpScrape)
-	require.NoError(t, err)
-	assert.Equal(t, int64(total), count)
-
-	page1, err := repo.ListByOperation(context.Background(), models.HistoryOpScrape, 10, 0)
-	require.NoError(t, err)
-	assert.Len(t, page1, 10)
-	for _, h := range page1 {
-		assert.Equal(t, models.HistoryOpScrape, h.Operation)
-	}
-
-	page2, err := repo.ListByOperation(context.Background(), models.HistoryOpScrape, 10, 10)
-	require.NoError(t, err)
-	assert.Len(t, page2, 2)
-	assert.True(t, page1[0].CreatedAt.After(page2[0].CreatedAt))
-}
-
-func TestRepoCRUD_History_ListByStatus_Pagination(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewHistoryRepository(db)
-
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	const total = 12
-	for i := 0; i < total; i++ {
-		require.NoError(t, repo.Create(context.Background(), &models.History{
-			MovieID:   fmt.Sprintf("ST-%03d", i+1),
-			Operation: models.HistoryOpScrape,
-			Status:    models.HistoryStatusFailed,
-			CreatedAt: base.Add(time.Duration(i) * time.Second),
-		}))
-	}
-	// Records with a different status must be excluded.
-	require.NoError(t, repo.Create(context.Background(), &models.History{
-		MovieID: "ST-OTHER", Operation: models.HistoryOpScrape,
-		Status: models.HistoryStatusSuccess, CreatedAt: base,
-	}))
-
-	count, err := repo.CountByStatus(context.Background(), models.HistoryStatusFailed)
-	require.NoError(t, err)
-	assert.Equal(t, int64(total), count)
-
-	page1, err := repo.ListByStatus(context.Background(), models.HistoryStatusFailed, 10, 0)
-	require.NoError(t, err)
-	assert.Len(t, page1, 10)
-	for _, h := range page1 {
-		assert.Equal(t, models.HistoryStatusFailed, h.Status)
-	}
-
-	page2, err := repo.ListByStatus(context.Background(), models.HistoryStatusFailed, 10, 10)
-	require.NoError(t, err)
-	assert.Len(t, page2, 2)
 	assert.True(t, page1[0].CreatedAt.After(page2[0].CreatedAt))
 }
 
@@ -731,7 +531,7 @@ func TestRepoCRUD_History_DeleteByMovieID(t *testing.T) {
 
 	require.NoError(t, repo.DeleteByMovieID(context.Background(), "HIST-DBM"))
 
-	results, err := repo.FindByMovieID(context.Background(), "HIST-DBM")
+	results, err := repo.ListFiltered(context.Background(), HistoryFilter{MovieID: "HIST-DBM"}, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, results, 0)
 }
@@ -751,11 +551,11 @@ func TestRepoCRUD_History_DeleteOlderThan(t *testing.T) {
 
 	require.NoError(t, repo.DeleteOlderThan(context.Background(), time.Now().UTC().Add(-24*time.Hour)))
 
-	results, err := repo.FindByMovieID(context.Background(), "HIST-OLD")
+	results, err := repo.ListFiltered(context.Background(), HistoryFilter{MovieID: "HIST-OLD"}, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, results, 0, "old history should be deleted")
 
-	results, err = repo.FindByMovieID(context.Background(), "HIST-NEW")
+	results, err = repo.ListFiltered(context.Background(), HistoryFilter{MovieID: "HIST-NEW"}, 0, 0)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1, "recent history should remain")
 }

@@ -56,10 +56,10 @@ func TestActressCatalogFilterSemantics(t *testing.T) {
 	}
 	for filter, want := range expected {
 		t.Run(filter, func(t *testing.T) {
-			count, err := repo.CountFiltered(t.Context(), filter)
+			count, err := repo.CountCatalog(t.Context(), ActressCatalogQuery{Filter: filter})
 			require.NoError(t, err)
 			require.EqualValues(t, len(want), count)
-			got, err := repo.ListFiltered(t.Context(), filter, 100, 0, "id", "asc")
+			got, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Filter: filter, Limit: 100, Offset: 0, SortBy: "id", SortOrder: "asc"})
 			require.NoError(t, err)
 			require.Equal(t, want, ids(got))
 			for _, query := range []string{"", "10", "Complete", "名前", "No", "not found"} {
@@ -72,10 +72,10 @@ func TestActressCatalogFilterSemantics(t *testing.T) {
 						}
 					}
 				}
-				search, err := repo.SearchFiltered(t.Context(), query, filter, 100, 0, "id", "asc")
+				search, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: filter, Limit: 100, Offset: 0, SortBy: "id", SortOrder: "asc"})
 				require.NoError(t, err)
 				require.Equal(t, matches, ids(search))
-				total, err := repo.CountSearchFiltered(t.Context(), query, filter)
+				total, err := repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: filter})
 				require.NoError(t, err)
 				require.EqualValues(t, len(search), total)
 				for _, a := range search {
@@ -83,7 +83,7 @@ func TestActressCatalogFilterSemantics(t *testing.T) {
 					require.Contains(t, want, a.ID)
 				}
 				for offset := 0; offset <= len(search); offset++ {
-					page, err := repo.SearchFiltered(t.Context(), query, filter, 1, offset, "id", "asc")
+					page, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: query, Filter: filter, Limit: 1, Offset: offset, SortBy: "id", SortOrder: "asc"})
 					require.NoError(t, err)
 					if offset < len(search) {
 						require.Equal(t, []uint{search[offset].ID}, ids(page))
@@ -92,7 +92,7 @@ func TestActressCatalogFilterSemantics(t *testing.T) {
 					}
 				}
 			}
-			descending, err := repo.ListFiltered(t.Context(), filter, 1, 0, "id", "desc")
+			descending, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Filter: filter, Limit: 1, Offset: 0, SortBy: "id", SortOrder: "desc"})
 			require.NoError(t, err)
 			require.Equal(t, want[len(want)-1], descending[0].ID)
 		})
@@ -100,26 +100,25 @@ func TestActressCatalogFilterSemantics(t *testing.T) {
 	// DMM matching is substring-based and shared by all existing search entry points.
 	for _, search := range []func() ([]models.Actress, error){
 		func() ([]models.Actress, error) { return repo.Search(t.Context(), "101") },
-		func() ([]models.Actress, error) { return repo.SearchPaged(t.Context(), "101", 10, 0) },
 		func() ([]models.Actress, error) {
-			return repo.SearchPagedSorted(t.Context(), "101", 10, 0, "id", "asc")
+			return repo.ListCatalog(t.Context(), ActressCatalogQuery{Query: "101", Limit: 10, SortBy: "id", SortOrder: "asc"})
 		},
 	} {
 		got, err := search()
 		require.NoError(t, err)
 		require.Equal(t, []uint{1}, ids(got))
 	}
-	count, err := repo.CountSearch(t.Context(), "101")
+	count, err := repo.CountCatalog(t.Context(), ActressCatalogQuery{Query: "101"})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 	// TRIM/COALESCE semantics for migrated NULL values and trimmed filter tokens.
 	require.NoError(t, db.Exec("UPDATE actresses SET dmm_id=NULL, first_name=NULL, last_name=NULL, japanese_name=NULL, thumb_url=NULL WHERE id=2").Error)
 	for _, filter := range []string{" missing_dmm ", "missing_thumbnail", "missing_japanese_name"} {
-		got, err := repo.ListFiltered(t.Context(), filter, 100, 0, "id", "asc")
+		got, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Filter: filter, Limit: 100, SortBy: "id", SortOrder: "asc"})
 		require.NoError(t, err)
 		require.Contains(t, ids(got), uint(2))
 	}
-	got, err := repo.ListFiltered(t.Context(), "missing_metadata", 100, 0, "id", "asc")
+	got, err := repo.ListCatalog(t.Context(), ActressCatalogQuery{Filter: "missing_metadata", Limit: 100, SortBy: "id", SortOrder: "asc"})
 	require.NoError(t, err)
 	require.NotContains(t, ids(got), uint(2))
 }
@@ -129,11 +128,11 @@ func TestActressCatalogFilterValidationAndErrors(t *testing.T) {
 	repo := NewActressRepository(db)
 	listCalls := []func(context.Context, string, string, string) error{
 		func(ctx context.Context, f, s, o string) error {
-			_, err := repo.ListFiltered(ctx, f, 10, 0, s, o)
+			_, err := repo.ListCatalog(ctx, ActressCatalogQuery{Filter: f, Limit: 10, SortBy: s, SortOrder: o})
 			return err
 		},
 		func(ctx context.Context, f, s, o string) error {
-			_, err := repo.SearchFiltered(ctx, "test", f, 10, 0, s, o)
+			_, err := repo.ListCatalog(ctx, ActressCatalogQuery{Query: "test", Filter: f, Limit: 10, SortBy: s, SortOrder: o})
 			return err
 		},
 	}
@@ -144,9 +143,12 @@ func TestActressCatalogFilterValidationAndErrors(t *testing.T) {
 		require.NoError(t, call(t.Context(), " ", "id", "asc"))
 	}
 	countCalls := []func(context.Context, string) error{
-		func(ctx context.Context, f string) error { _, err := repo.CountFiltered(ctx, f); return err },
 		func(ctx context.Context, f string) error {
-			_, err := repo.CountSearchFiltered(ctx, "test", f)
+			_, err := repo.CountCatalog(ctx, ActressCatalogQuery{Filter: f})
+			return err
+		},
+		func(ctx context.Context, f string) error {
+			_, err := repo.CountCatalog(ctx, ActressCatalogQuery{Query: "test", Filter: f})
 			return err
 		},
 	}

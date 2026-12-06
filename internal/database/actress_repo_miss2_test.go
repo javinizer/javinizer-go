@@ -189,44 +189,40 @@ func TestMiss2_FindByJapaneseNameAndDMMID_BothSpecified(t *testing.T) {
 	assert.Equal(t, 76001, found.DMMID)
 }
 
-// SearchPaged: with results
-func TestMiss2_SearchPaged_WithResults(t *testing.T) {
+func TestMiss2_ListCatalog_WithSearch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 77001, JapaneseName: "検索テスト1"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 77002, JapaneseName: "検索テスト2"}))
 
-	results, err := repo.SearchPaged(context.TODO(), "検索", 10, 0)
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "検索", Limit: 10})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 2)
 }
 
-// SearchPagedSorted: with results
-func TestMiss2_SearchPagedSorted_WithResults(t *testing.T) {
+func TestMiss2_ListCatalog_SortedSearch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 78001, JapaneseName: "ソート検索1"}))
 
-	results, err := repo.SearchPagedSorted(context.TODO(), "ソート", 10, 0, "name", "asc")
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Query: "ソート", Limit: 10, SortBy: "name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-// CountSearch: with results
-func TestMiss2_CountSearch_WithResults(t *testing.T) {
+func TestMiss2_CountCatalog_WithSearch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 79001, JapaneseName: "カウント検索"}))
 
-	count, err := repo.CountSearch(context.TODO(), "カウント")
+	count, err := repo.CountCatalog(context.TODO(), ActressCatalogQuery{Query: "カウント"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, count, int64(1))
 }
 
-// Search: empty query returns limited results
 func TestMiss2_Search_EmptyQuery(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -238,7 +234,6 @@ func TestMiss2_Search_EmptyQuery(t *testing.T) {
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-// Search: with query
 func TestMiss2_Search_WithQuery(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -250,24 +245,22 @@ func TestMiss2_Search_WithQuery(t *testing.T) {
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-// ListSorted: with valid sort
-func TestMiss2_ListSorted_WithSort(t *testing.T) {
+func TestMiss2_ListCatalog_WithSort(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	require.NoError(t, repo.Create(context.TODO(), &models.Actress{DMMID: 82001, JapaneseName: "ソート1"}))
 
-	results, err := repo.ListSorted(context.TODO(), 10, 0, "name", "asc")
+	results, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "name", SortOrder: "asc"})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(results), 1)
 }
 
-// ListSorted: with invalid sort
-func TestMiss2_ListSorted_InvalidSort(t *testing.T) {
+func TestMiss2_ListCatalog_InvalidSort(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	_, err := repo.ListSorted(context.TODO(), 10, 0, "invalid_field", "asc")
+	_, err := repo.ListCatalog(context.TODO(), ActressCatalogQuery{Limit: 10, SortBy: "invalid_field", SortOrder: "asc"})
 	assert.Error(t, err)
 }
 

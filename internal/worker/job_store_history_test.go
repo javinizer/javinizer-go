@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -136,6 +135,7 @@ func TestTrackApplyResults_PanicOnlyNotDoubleWritten(t *testing.T) {
 }
 
 type failingHistoryRepo struct {
+	database.HistoryRepositoryInterface
 	err       error
 	callCount int
 }
@@ -144,56 +144,9 @@ func (r *failingHistoryRepo) Create(_ context.Context, _ *models.History) error 
 	r.callCount++
 	return r.err
 }
-func (r *failingHistoryRepo) FindByID(_ context.Context, _ uint) (*models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) FindByMovieID(_ context.Context, _ string) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) ListByMovieID(_ context.Context, _ string, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) CountByMovieID(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-func (r *failingHistoryRepo) FindByBatchJobID(_ context.Context, _ string) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) FindByOperation(_ context.Context, _ models.HistoryOperation, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) ListByOperation(_ context.Context, _ models.HistoryOperation, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) FindByStatus(_ context.Context, _ models.HistoryStatus, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) ListByStatus(_ context.Context, _ models.HistoryStatus, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) FindRecent(_ context.Context, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) FindByDateRange(_ context.Context, _, _ time.Time) ([]models.History, error) {
-	return nil, nil
-}
-func (r *failingHistoryRepo) Count(_ context.Context) (int64, error) {
-	return 0, nil
-}
-func (r *failingHistoryRepo) CountByStatus(_ context.Context, _ models.HistoryStatus) (int64, error) {
-	return 0, nil
-}
-func (r *failingHistoryRepo) CountByOperation(_ context.Context, _ models.HistoryOperation) (int64, error) {
-	return 0, nil
-}
-func (r *failingHistoryRepo) Delete(_ context.Context, _ uint) error               { return nil }
-func (r *failingHistoryRepo) DeleteByMovieID(_ context.Context, _ string) error    { return nil }
-func (r *failingHistoryRepo) DeleteOlderThan(_ context.Context, _ time.Time) error { return nil }
-func (r *failingHistoryRepo) List(_ context.Context, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
 
 type countingHistoryRepo struct {
+	database.HistoryRepositoryInterface
 	mu    sync.Mutex
 	count int
 }
@@ -209,68 +162,4 @@ func (r *countingHistoryRepo) Create(_ context.Context, _ *models.History) error
 	r.count++
 	r.mu.Unlock()
 	return nil
-}
-func (r *countingHistoryRepo) FindByID(_ context.Context, _ uint) (*models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) FindByMovieID(_ context.Context, _ string) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) ListByMovieID(_ context.Context, _ string, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) CountByMovieID(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-func (r *countingHistoryRepo) FindByBatchJobID(_ context.Context, _ string) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) FindByOperation(_ context.Context, _ models.HistoryOperation, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) ListByOperation(_ context.Context, _ models.HistoryOperation, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) FindByStatus(_ context.Context, _ models.HistoryStatus, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) ListByStatus(_ context.Context, _ models.HistoryStatus, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) FindRecent(_ context.Context, _ int) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) FindByDateRange(_ context.Context, _, _ time.Time) ([]models.History, error) {
-	return nil, nil
-}
-func (r *countingHistoryRepo) Count(_ context.Context) (int64, error) {
-	return 0, nil
-}
-func (r *countingHistoryRepo) CountByStatus(_ context.Context, _ models.HistoryStatus) (int64, error) {
-	return 0, nil
-}
-func (r *countingHistoryRepo) CountByOperation(_ context.Context, _ models.HistoryOperation) (int64, error) {
-	return 0, nil
-}
-func (r *countingHistoryRepo) Delete(_ context.Context, _ uint) error               { return nil }
-func (r *countingHistoryRepo) DeleteByMovieID(_ context.Context, _ string) error    { return nil }
-func (r *countingHistoryRepo) DeleteOlderThan(_ context.Context, _ time.Time) error { return nil }
-func (r *countingHistoryRepo) List(_ context.Context, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-
-func (r *failingHistoryRepo) CountFiltered(_ context.Context, _ database.HistoryFilter) (int64, error) {
-	return 0, nil
-}
-
-func (r *failingHistoryRepo) ListFiltered(_ context.Context, _ database.HistoryFilter, _, _ int) ([]models.History, error) {
-	return nil, nil
-}
-
-func (r *countingHistoryRepo) CountFiltered(_ context.Context, _ database.HistoryFilter) (int64, error) {
-	return 0, nil
-}
-
-func (r *countingHistoryRepo) ListFiltered(_ context.Context, _ database.HistoryFilter, _, _ int) ([]models.History, error) {
-	return nil, nil
 }

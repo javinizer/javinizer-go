@@ -74,12 +74,12 @@ func deleteHistoryBulk(repo database.HistoryRepositoryInterface) gin.HandlerFunc
 		var deleted int64
 
 		if movieID != "" {
-			records, err := repo.FindByMovieID(c.Request.Context(), movieID)
+			count, err := repo.CountFiltered(c.Request.Context(), database.HistoryFilter{MovieID: movieID})
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history"})
 				return
 			}
-			deleted = int64(len(records))
+			deleted = count
 
 			if err := repo.DeleteByMovieID(c.Request.Context(), movieID); err != nil {
 				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete history"})

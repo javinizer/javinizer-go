@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -45,93 +47,74 @@ func resolveActressFilter(filter string) (string, error) {
 	return clause, nil
 }
 
-// ListFiltered returns a sorted page of verified actresses matching filter.
-func (r *ActressRepository) ListFiltered(ctx context.Context, filter string, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error) {
-	var actresses []models.Actress
-	sortBy, sortOrder, err := normalizeActressSort(sortBy, sortOrder)
-	if err != nil {
-		return nil, err
-	}
-	clause, err := resolveActressFilter(filter)
+// ActressCatalogQuery combines optional search, filter, sort, and pagination parameters
+// for querying the verified actress catalog.
+type ActressCatalogQuery struct {
+	Query     string
+	Filter    string
+	Limit     int
+	Offset    int
+	SortBy    string
+	SortOrder string
+}
+
+func (r *ActressRepository) catalogFilteredQuery(ctx context.Context, q ActressCatalogQuery) (*gorm.DB, error) {
+	clause, err := resolveActressFilter(q.Filter)
 	if err != nil {
 		return nil, err
 	}
 	dbq := r.catalogQuery(ctx)
-	if clause != "" {
-		dbq = dbq.Where(clause)
-	}
-	for _, orderClause := range actressOrderClauses(sortBy, sortOrder) {
-		dbq = dbq.Order(orderClause)
-	}
-	err = dbq.Limit(limit).Offset(offset).Find(&actresses).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "actresses", err)
-	}
-	return actresses, nil
-}
-
-// SearchFiltered returns a sorted page matching both search and filter.
-func (r *ActressRepository) SearchFiltered(ctx context.Context, query, filter string, limit, offset int, sortBy, sortOrder string) ([]models.Actress, error) {
-	var actresses []models.Actress
-	sortBy, sortOrder, err := normalizeActressSort(sortBy, sortOrder)
-	if err != nil {
-		return nil, err
-	}
-	searchPattern := "%" + query + "%"
-	clause, err := resolveActressFilter(filter)
-	if err != nil {
-		return nil, err
-	}
-	dbq := r.catalogQuery(ctx).Where(actressSearchCondition,
-		searchPattern, searchPattern, searchPattern, searchPattern)
-	if clause != "" {
-		dbq = dbq.Where(clause)
-	}
-	for _, orderClause := range actressOrderClauses(sortBy, sortOrder) {
-		dbq = dbq.Order(orderClause)
-	}
-	err = dbq.Limit(limit).Offset(offset).Find(&actresses).Error
-	if err != nil {
-		return nil, wrapDBErr("search", "actresses", err)
-	}
-	return actresses, nil
-}
-
-// CountFiltered counts verified actresses matching filter.
-func (r *ActressRepository) CountFiltered(ctx context.Context, filter string) (int64, error) {
-	var count int64
-	clause, err := resolveActressFilter(filter)
-	if err != nil {
-		return 0, err
-	}
-	dbq := r.catalogQuery(ctx).Model(&models.Actress{})
-	if clause != "" {
-		dbq = dbq.Where(clause)
-	}
-	err = dbq.Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", "actresses", err)
-	}
-	return count, nil
-}
-
-// CountSearchFiltered counts verified actresses matching both search and filter.
-func (r *ActressRepository) CountSearchFiltered(ctx context.Context, query, filter string) (int64, error) {
-	var count int64
-	searchPattern := "%" + query + "%"
-	dbq := r.catalogQuery(ctx).Model(&models.Actress{}).
-		Where(actressSearchCondition,
+	if q.Query != "" {
+		searchPattern := "%" + q.Query + "%"
+		dbq = dbq.Where(actressSearchCondition,
 			searchPattern, searchPattern, searchPattern, searchPattern)
-	clause, err := resolveActressFilter(filter)
-	if err != nil {
-		return 0, err
 	}
 	if clause != "" {
 		dbq = dbq.Where(clause)
 	}
-	err = dbq.Count(&count).Error
+	return dbq, nil
+}
+
+// ListCatalog returns a sorted, optionally searched and filtered page of verified actresses.
+func (r *ActressRepository) ListCatalog(ctx context.Context, q ActressCatalogQuery) ([]models.Actress, error) {
+	sortBy, sortOrder, err := normalizeActressSort(q.SortBy, q.SortOrder)
 	if err != nil {
-		return 0, wrapDBErr("count", "search actresses", err)
+		return nil, err
+	}
+	dbq, err := r.catalogFilteredQuery(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for _, orderClause := range actressOrderClauses(sortBy, sortOrder) {
+		dbq = dbq.Order(orderClause)
+	}
+	if q.Limit > 0 {
+		dbq = dbq.Limit(q.Limit).Offset(q.Offset)
+	}
+	var actresses []models.Actress
+	if err := dbq.Find(&actresses).Error; err != nil {
+		op := "find"
+		if q.Query != "" {
+			op = "search"
+		}
+		return nil, wrapDBErr(op, "actresses", err)
+	}
+	return actresses, nil
+}
+
+// CountCatalog counts verified actresses matching optional search and filter predicates.
+func (r *ActressRepository) CountCatalog(ctx context.Context, q ActressCatalogQuery) (int64, error) {
+	dbq, err := r.catalogFilteredQuery(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	if err := dbq.Model(&models.Actress{}).Count(&count).Error; err != nil {
+		entity := "actresses"
+		if q.Query != "" {
+			entity = "search actresses"
+		}
+		return 0, wrapDBErr("count", entity, err)
 	}
 	return count, nil
 }

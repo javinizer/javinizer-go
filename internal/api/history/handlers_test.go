@@ -12,7 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -272,7 +271,7 @@ func TestGetHistoryStats(t *testing.T) {
 			}
 
 			router := gin.New()
-			router.GET("/api/v1/history/stats", getHistoryStats(historypkg.NewLogger(repo)))
+			router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 			w := httptest.NewRecorder()
@@ -301,7 +300,7 @@ func TestGetHistoryStats_EmptyDatabase(t *testing.T) {
 
 	// Empty database - no records
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(historypkg.NewLogger(repo)))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()
@@ -341,7 +340,7 @@ func TestGetHistoryStats_WithAllOperationTypes(t *testing.T) {
 	}
 
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(historypkg.NewLogger(repo)))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()
@@ -376,7 +375,7 @@ func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 	seedHistoryData(t, repo)
 
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(historypkg.NewLogger(repo)))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()
@@ -481,7 +480,7 @@ func TestDeleteHistoryBulk(t *testing.T) {
 			expectedStatus: http.StatusOK,
 			validateFn: func(t *testing.T, resp *DeleteHistoryBulkResponse, repo *database.HistoryRepository) {
 				assert.Equal(t, int64(3), resp.Deleted)
-				records, _ := repo.FindByMovieID(context.Background(), "IPX-001")
+				records, _ := repo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "IPX-001"}, 0, 0)
 				assert.Empty(t, records)
 			},
 		},
@@ -584,7 +583,7 @@ func TestGetHistoryStats_ByOperationType(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-005", Operation: models.HistoryOpNFO, Status: models.HistoryStatusReverted}))
 
 	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(historypkg.NewLogger(repo)))
+	router.GET("/api/v1/history/stats", getHistoryStats(repo))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
 	w := httptest.NewRecorder()

@@ -150,7 +150,7 @@ func TestIntegration_CrossTableIndependence(t *testing.T) {
 	assert.Equal(t, int64(0), eventCount, "All events should be deleted")
 
 	// Verify history is still accessible
-	historyRecords, err := historyRepo.FindByMovieID(context.TODO(), "TEST-001")
+	historyRecords, err := historyRepo.ListFiltered(context.TODO(), HistoryFilter{MovieID: "TEST-001"}, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, historyRecords, 1, "History record should still exist after events deletion")
 

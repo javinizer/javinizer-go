@@ -32,7 +32,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/temp"
 	"github.com/javinizer/javinizer-go/internal/api/token"
 	apiversion "github.com/javinizer/javinizer-go/internal/api/version"
-	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/logging"
 
 	webui "github.com/javinizer/javinizer-go/web"
@@ -172,8 +171,7 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 	desktop.RegisterRoutes(protected, deps)
 	file.RegisterRoutes(writeProtected, rt)
 	batch.RegisterRoutes(writeProtected, rt)
-	historyLogger := historypkg.NewLogger(deps.Repos.HistoryRepo)
-	history.RegisterRoutes(protected, deps.Repos.HistoryRepo, historyLogger)
+	history.RegisterRoutes(protected, deps.Repos.HistoryRepo)
 	jobs.RegisterRoutes(protected, jobsDeps)
 	events.RegisterRoutes(protected, deps.Repos.EventRepo)
 	temp.RegisterRoutes(protected, rt)
