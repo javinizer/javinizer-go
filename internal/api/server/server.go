@@ -136,8 +136,7 @@ func NewServer(rt *core.APIRuntime) *gin.Engine {
 	}
 
 	router := gin.New()
-	logWriter := logging.OutputWriter()
-	router.Use(gin.LoggerWithWriter(logWriter), gin.RecoveryWithWriter(logWriter))
+	router.Use(gin.LoggerWithWriter(logging.OutputWriter()), gin.RecoveryWithWriter(logging.ErrorOutputWriter()))
 	webAssets := loadWebUIAssets()
 
 	registerCORSMiddleware(router, rt)

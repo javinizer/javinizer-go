@@ -515,21 +515,37 @@ func (n *noOpLogger) Warnf(_ string, _ ...any)  {}
 func (n *noOpLogger) Error(_ ...any)            {}
 func (n *noOpLogger) Errorf(_ string, _ ...any) {}
 
-type dynamicLogWriter struct {
-	mu   sync.Mutex
-	init *loggerInit
+type formattedLogWriter struct {
+	init  *loggerInit
+	isErr bool
 }
 
-func (w *dynamicLogWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.init.getLogrus().Out.Write(p)
+func (w *formattedLogWriter) Write(p []byte) (int, error) {
+	logger := w.init.getLogrus()
+	for _, rawLine := range strings.Split(string(p), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if w.isErr {
+			logger.Error(line)
+		} else {
+			logger.Info(line)
+		}
+	}
+	return len(p), nil
 }
 
-// OutputWriter returns a concurrency-safe io.Writer that always writes to the
-// currently active logger's output and follows InitLogger reloads.
+// OutputWriter returns an io.Writer that routes written lines through the
+// active logger's configured formatter and follows InitLogger reloads.
 func OutputWriter() io.Writer {
-	return &dynamicLogWriter{init: globalInit}
+	return &formattedLogWriter{init: globalInit}
+}
+
+// ErrorOutputWriter returns an io.Writer that routes written lines at error
+// level through the active logger's configured formatter and follows reloads.
+func ErrorOutputWriter() io.Writer {
+	return &formattedLogWriter{init: globalInit, isErr: true}
 }
 
 // SetOutput swaps the global logger's output writer and returns a restoration

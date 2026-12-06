@@ -762,11 +762,14 @@ func TestOutputWriter_FollowsLoggerReload(t *testing.T) {
 		t.Fatalf("OutputWriter write 1: %v", err)
 	}
 
-	if err := InitLogger(&Config{Level: "info", Format: "text", Output: log2}); err != nil {
+	if err := InitLogger(&Config{Level: "info", Format: "json", Output: log2}); err != nil {
 		t.Fatalf("InitLogger log2: %v", err)
 	}
-	if _, err := w.Write([]byte("line-two\n")); err != nil {
+	if _, err := w.Write([]byte("line-two\n\n")); err != nil {
 		t.Fatalf("OutputWriter write 2: %v", err)
+	}
+	if _, err := ErrorOutputWriter().Write([]byte("panic-line\n")); err != nil {
+		t.Fatalf("ErrorOutputWriter write: %v", err)
 	}
 
 	b1, err := os.ReadFile(log1)
@@ -780,7 +783,7 @@ func TestOutputWriter_FollowsLoggerReload(t *testing.T) {
 	if !strings.Contains(string(b1), "line-one") {
 		t.Fatalf("expected log1 to contain line-one, got %q", string(b1))
 	}
-	if !strings.Contains(string(b2), "line-two") {
-		t.Fatalf("expected log2 to contain line-two, got %q", string(b2))
+	if !strings.Contains(string(b2), `"msg":"line-two"`) || !strings.Contains(string(b2), `"level":"error"`) || !strings.Contains(string(b2), `"msg":"panic-line"`) {
+		t.Fatalf("expected JSON-formatted entries in log2, got %q", string(b2))
 	}
 }
