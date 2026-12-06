@@ -2,7 +2,9 @@ package aventertainment
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"regexp"
@@ -180,6 +182,25 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return s.getURLCtx(ctx, id)
 }
 
+func classifyAVEProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return true, err
+		}
+		if se, ok := models.AsScraperError(err); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
+			return true, err
+		}
+		return false, err
+	}
+	if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
+		return true, scraperutil.CheckHTTPStatus("AVEntertainment", status)
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return false, scraperutil.CheckHTTPStatus("AVEntertainment", status)
+	}
+	return false, nil
+}
+
 func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -196,12 +217,25 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 
 	candidateSet := map[string]struct{}{}
 	candidateOrder := make([]string, 0, 8)
+	hadOK := false
+	var lastErr error
 	for _, endpoint := range searchEndpoints {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		searchURL := s.applyLanguage(s.baseURL + endpoint)
 		html, status, err := s.fetchPageCtx(ctx, searchURL)
-		if err != nil || status != 200 {
+		if err != nil || status != http.StatusOK {
+			abort, probeErr := classifyAVEProbeError(ctx, status, err)
+			if abort {
+				return "", probeErr
+			}
+			if probeErr != nil {
+				lastErr = probeErr
+			}
 			continue
 		}
+		hadOK = true
 		links := extractDetailLinks(html, s.baseURL)
 		for _, link := range links {
 			if _, exists := candidateSet[link]; exists {
@@ -213,6 +247,9 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	}
 
 	if len(candidateOrder) == 0 {
+		if !hadOK && lastErr != nil {
+			return "", lastErr
+		}
 		return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 	}
 
@@ -222,12 +259,25 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		maxInspect = 12
 	}
 
+	inspectedOK := false
+	var inspectErr error
 	for i := 0; i < maxInspect; i++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		candidate := candidateOrder[i]
 		html, status, err := s.fetchPageCtx(ctx, candidate)
-		if err != nil || status != 200 {
+		if err != nil || status != http.StatusOK {
+			abort, probeErr := classifyAVEProbeError(ctx, status, err)
+			if abort {
+				return "", probeErr
+			}
+			if probeErr != nil {
+				inspectErr = probeErr
+			}
 			continue
 		}
+		inspectedOK = true
 		candidateID := extractCandidateID(html)
 		if candidateID == "" {
 			candidateID = extractID(candidate)
@@ -236,6 +286,10 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if candidateNorm != "" && (candidateNorm == target || strings.HasSuffix(candidateNorm, target) || strings.HasSuffix(target, candidateNorm)) {
 			return s.applyLanguage(candidate), nil
 		}
+	}
+
+	if !inspectedOK && inspectErr != nil {
+		return "", inspectErr
 	}
 
 	// Fallback: choose first candidate if exact ID wasn't parsed.
@@ -835,7 +889,7 @@ func extractID(v string) string {
 		if token == "" {
 			return ""
 		}
-		for _, prefix := range []string{"dl", "st"} {
+		for _, prefix := range []string{"dl-", "dl_", "st-", "st_"} {
 			if strings.HasPrefix(token, prefix) {
 				tail := strings.Trim(token[len(prefix):], "_-")
 				if tail != "" {

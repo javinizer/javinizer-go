@@ -20,9 +20,16 @@ const imageProbeBytes = 64 << 10
 // media hosts. Probes fetch the files the downloader fetches next, so they
 // follow the same routing: the scraper's download_proxy when set, otherwise
 // its proxy.
-func NewImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig) *resty.Client {
+func NewImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, downloadProxy ...*models.ProxyConfig) *resty.Client {
 	imageSettings := settings.Clone()
-	if settings.DownloadProxy != nil {
+	var globalDownloadProxy *models.ProxyConfig
+	if len(downloadProxy) > 0 {
+		globalDownloadProxy = downloadProxy[0]
+	}
+	switch {
+	case globalDownloadProxy != nil:
+		imageSettings.Proxy = globalDownloadProxy
+	case settings.DownloadProxy != nil:
 		imageSettings.Proxy = settings.DownloadProxy
 	}
 	return InitScraperClient(&imageSettings, globalProxy, models.FlareSolverrConfig{},

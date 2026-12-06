@@ -23,7 +23,7 @@ func TestFindDetailURL_StrictIDs(t *testing.T) {
 		{name: "bare number", html: card("ADN-823"), id: "82"},
 		{name: "zero padding and case", html: card("ABP-001"), id: "abp1", want: base + "/ABP-001"},
 		{name: "ID only in the link", html: `<a class="movie-box" href="/ja/SSIS-200/"></a>`, id: "SSIS-200", want: base + "/ja/SSIS-200/"},
-		{name: "link with a query", html: `<a class="movie-box" href="/ja/SSIS-200?from=search#top"></a>`, id: "SSIS-200", want: base + "/ja/SSIS-200%3Ffrom=search%23top"},
+		{name: "link with a query", html: `<a class="movie-box" href="/ja/SSIS-200?from=search#top"></a>`, id: "SSIS-200", want: base + "/ja/SSIS-200?from=search#top"},
 		{name: "unparseable link", html: `<a class="movie-box" href="%zz"></a>`, id: "SSIS-200"},
 		{name: "exact beats an earlier listing without the prefix", html: card("LUXU-1500") + card("259LUXU-1500"), id: "259LUXU-1500", want: base + "/259LUXU-1500"},
 		{name: "two label prefixes are ambiguous", html: card("259LUXU-1500") + card("300LUXU-1500"), id: "LUXU-1500"},

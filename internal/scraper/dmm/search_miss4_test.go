@@ -460,10 +460,9 @@ func TestGetURLCtx_Miss4_SearchRequestFails(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(&errorRoundedTripper{})
 
-	// Search requests will fail, then tryDirectURLs will also fail
 	_, err := scraper.getURLCtx(context.Background(), "SRF-001")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no scrapable URL")
+	assert.Contains(t, err.Error(), "connection refused")
 }
 
 // --- Search: failed to parse HTML from browser mode ---

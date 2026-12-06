@@ -513,7 +513,7 @@ func parseReleaseDate(raw string) *time.Time {
 	}
 	raw = strings.ReplaceAll(raw, "/", "-")
 
-	for _, layout := range []string{"2006-01-02", "01-02-2006"} {
+	for _, layout := range []string{"2006-01-02", "2006-1-2", "01-02-2006", "1-2-2006"} {
 		if t, err := time.Parse(layout, raw); err == nil {
 			return &t
 		}

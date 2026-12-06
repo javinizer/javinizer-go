@@ -427,17 +427,12 @@ func TestGetURLCtx_Miss_CancelledRequests(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	scraper.client = newCancelledFixtureClient(t, map[string]int{
-		"GET https://www.javbus.com/search/CNC-001&type=0&parent=uc":            1,
-		"GET https://www.javbus.com/uncensored/search/CNC-001&type=0&parent=uc": 1,
-		"GET https://www.javbus.org/search/CNC-001&type=0&parent=uc":            1,
-		"GET https://www.javbus.org/uncensored/search/CNC-001&type=0&parent=uc": 1,
-	})
+	scraper.client = newCancelledFixtureClient(t, map[string]int{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	_, err := scraper.getURLCtx(ctx, "CNC-001")
-	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // --- findDetailURL: multiple candidates (no match) ---
@@ -561,7 +556,7 @@ func TestExtractActresses_Miss_InvalidName(t *testing.T) {
 </body></html>`
 
 	doc := docFromHTMLMissJavbus(t, html)
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	// "出演者" should be filtered out, "画像を拡大" should be filtered
 	hasInvalid := false
 	for _, a := range actresses {
@@ -621,7 +616,5 @@ func TestGetURLCtx_Miss_RateLimitCancelled(t *testing.T) {
 	_, err := scraper.getURLCtx(ctx, "CNC-001")
 	require.Error(t, err)
 	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
-	classified, ok := models.AsScraperError(err)
-	require.True(t, ok)
-	assert.Equal(t, models.ScraperErrorKindNotFound, classified.Kind)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }

@@ -250,7 +250,25 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, models.NewScraperNotFoundError("JAVStash", fmt.Sprintf("no results for %s", id))
 	}
 
-	return s.parseScene(&graphQLResp.Data.SearchScene[0], searchTerm)
+	matched := selectMatchingScene(graphQLResp.Data.SearchScene, searchTerm)
+	if matched == nil {
+		return nil, models.NewScraperNotFoundError("JAVStash", fmt.Sprintf("no matching results for %s", id))
+	}
+
+	return s.parseScene(matched, searchTerm)
+}
+
+func selectMatchingScene(scenes []scene, searchTerm string) *scene {
+	var best *scene
+	bestGrade := scraperutil.MovieIDUnknown
+	for i := range scenes {
+		grade := scraperutil.MatchMovieID(scenes[i].Code, searchTerm)
+		if grade >= scraperutil.MovieIDPrefixMissing && grade > bestGrade {
+			bestGrade = grade
+			best = &scenes[i]
+		}
+	}
+	return best
 }
 
 func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResult, error) {

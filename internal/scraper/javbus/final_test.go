@@ -99,7 +99,7 @@ func TestExtractActressesFinal_JapaneseName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse HTML: %v", err)
 	}
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	if len(actresses) != 1 {
 		t.Fatalf("expected 1 actress, got %d", len(actresses))
 	}
@@ -116,7 +116,7 @@ func TestExtractActressesFinal_WesternName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse HTML: %v", err)
 	}
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	if len(actresses) != 1 {
 		t.Fatalf("expected 1 actress, got %d", len(actresses))
 	}
@@ -134,7 +134,7 @@ func TestExtractActressesFinal_InvalidNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse HTML: %v", err)
 	}
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	if len(actresses) != 0 {
 		t.Errorf("expected 0 actresses (invalid names), got %d", len(actresses))
 	}

@@ -36,7 +36,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		},
 		Priority: 5,
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
-			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr), nil
+			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr, deps.DownloadProxy), nil
 		},
 		ValidateFn: validateScraperSettings,
 	})

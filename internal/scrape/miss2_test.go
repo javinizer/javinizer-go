@@ -172,7 +172,7 @@ func TestScrapeMiss2_QuerySingle_ErrorWithMappedQueryRetry(t *testing.T) {
 	scraper := &queryResolverMockScraper{
 		name:        "mapped",
 		mappedQuery: "MAPPED-001",
-		err:         errors.New("not found with mapped"),
+		err:         models.NewScraperNotFoundError("mapped", "not found with mapped"),
 		result:      &models.ScraperResult{ID: "TEST-001"},
 	}
 	outcome := querySingle(context.Background(), "TEST-001", "", scraper)
@@ -186,7 +186,7 @@ func TestScrapeMiss2_QuerySingle_ErrorWithMappedQueryRetryFails(t *testing.T) {
 	scraper := &queryResolverMockScraper{
 		name:        "mapped-fail",
 		mappedQuery: "MAPPED-001",
-		err:         errors.New("not found"),
+		err:         models.NewScraperNotFoundError("mapped-fail", "not found"),
 		retryErr:    errors.New("also not found"),
 	}
 	outcome := querySingle(context.Background(), "TEST-001", "", scraper)

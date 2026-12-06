@@ -127,16 +127,13 @@ func (s *scraper) extractScreenshotsNewSite(doc *goquery.Document) []string {
 		// The attribute selector guarantees src is present.
 		src, _ := sel.Attr("src")
 
-		// Only process screenshot images (those with -1.jpg, -2.jpg, etc.)
-		if !strings.Contains(src, "-") || strings.HasSuffix(src, "pl.jpg") {
-			return
-		}
-
-		// Convert awsimgsrc to pics.dmm.co.jp and remove query parameters
-		src = strings.Replace(src, "awsimgsrc.dmm.co.jp/pics_dig", "pics.dmm.co.jp", 1)
 		if idx := strings.Index(src, "?"); idx != -1 {
 			src = src[:idx]
 		}
+		if !strings.Contains(src, "-") || strings.HasSuffix(src, "pl.jpg") {
+			return
+		}
+		src = strings.Replace(src, "awsimgsrc.dmm.co.jp/pics_dig", "pics.dmm.co.jp", 1)
 
 		// Deduplicate
 		if !seen[src] {

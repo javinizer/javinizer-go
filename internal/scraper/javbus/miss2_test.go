@@ -237,7 +237,7 @@ func TestMiss2_ExtractActresses_InfoLinks(t *testing.T) {
 	</body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	require.NoError(t, err)
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	assert.GreaterOrEqual(t, len(actresses), 0) // may or may not find depending on selectors
 }
 

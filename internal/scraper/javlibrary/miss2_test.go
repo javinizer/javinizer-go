@@ -163,8 +163,8 @@ func TestMiss2_ExtractDescription_None(t *testing.T) {
 func TestMiss2_ExtractSeries(t *testing.T) {
 	s := &scraper{}
 	html := `<div id="video_series"><a href="/series/1">Test Series</a></div>`
-	assert.Equal(t, "Test Series", s.extractSeries(html))
-	assert.Equal(t, "", s.extractSeries("<html></html>"))
+	assert.Equal(t, "Test Series", s.extractSeries(mustParseDoc(t, html)))
+	assert.Equal(t, "", s.extractSeries(mustParseDoc(t, "<html></html>")))
 }
 
 // --- extractRating: num span ---
@@ -411,10 +411,10 @@ func TestMiss2_ExtractDescription_StarRatingFiltered(t *testing.T) {
 
 // --- extractSeries: with Series: fallback ---
 
-func TestMiss2_ExtractSeries_SeriesFallback(t *testing.T) {
+func TestMiss2_ExtractSeries_NoFallbackBleed(t *testing.T) {
 	s := &scraper{}
-	html := `Series:<a href="/series/1">Fallback Series</a>`
-	assert.Equal(t, "Fallback Series", s.extractSeries(html))
+	html := `<div>Series:</div><div id="video_genres"><a href="/genre/1">GenreLink</a></div>`
+	assert.Equal(t, "", s.extractSeries(mustParseDoc(t, html)))
 }
 
 // --- extractRating: num span ---

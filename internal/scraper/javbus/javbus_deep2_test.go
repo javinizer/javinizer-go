@@ -74,7 +74,7 @@ func TestExtractActressesDeep2_JapaneseName(t *testing.T) {
 	html := `<div id="star-div"><a href="/star/1"><img title="田中麻美" src="https://example.com/thumb.jpg"></a></div>`
 	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(html))
 
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	assert.Len(t, actresses, 1)
 	assert.Equal(t, "田中麻美", actresses[0].JapaneseName)
 }
@@ -83,7 +83,7 @@ func TestExtractActressesDeep2_WesternName(t *testing.T) {
 	html := `<div id="star-div"><a href="/star/1"><img title="Jane Smith" src="https://example.com/thumb.jpg"></a></div>`
 	doc, _ := goquery.NewDocumentFromReader(strings.NewReader(html))
 
-	actresses := extractActresses(doc)
+	actresses := extractActresses(doc, "")
 	assert.Len(t, actresses, 1)
 	assert.Equal(t, "Jane", actresses[0].FirstName)
 	assert.Equal(t, "Smith", actresses[0].LastName)

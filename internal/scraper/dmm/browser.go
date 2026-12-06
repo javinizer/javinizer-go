@@ -10,6 +10,7 @@ import (
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/system"
@@ -74,20 +75,46 @@ func validateBrowserURL(rawURL string) error {
 	return nil
 }
 
-// fetchWithBrowser fetches a URL using Chrome browser automation with age verification cookies.
-// envLookup and fs are injected dependencies for environment variable and filesystem access.
-func fetchWithBrowser(parentCtx context.Context, url string, timeout int, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (string, error) {
+func resolveBrowserBinaryPath(configuredPath string, envLookup func(string) string) string {
+	if bin := strings.TrimSpace(configuredPath); bin != "" {
+		return bin
+	}
+	if bin := strings.TrimSpace(envLookup("CHROME_BIN")); bin != "" {
+		return bin
+	}
+	return strings.TrimSpace(envLookup("CHROME_PATH"))
+}
+
+func buildBrowserProxyURL(proxyProfile *models.ProxyProfile) (string, error) {
+	if proxyProfile == nil || strings.TrimSpace(proxyProfile.URL) == "" {
+		return "", nil
+	}
+	raw := strings.TrimSpace(proxyProfile.URL)
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("invalid proxy URL %s", httpclient.SanitizeProxyURL(proxyProfile.URL))
+	}
+	if proxyProfile.Username != "" || proxyProfile.Password != "" {
+		u.User = url.UserPassword(proxyProfile.Username, proxyProfile.Password)
+	}
+	return u.String(), nil
+}
+
+func fetchWithBrowserConfig(parentCtx context.Context, targetURL string, browserCfg models.BrowserConfig, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (string, error) {
+	timeout := browserCfg.Timeout
 	if timeout <= 0 {
-		timeout = 30 // Default timeout
+		timeout = 30
 	}
 
-	if err := validateBrowserURL(url); err != nil {
+	if err := validateBrowserURL(targetURL); err != nil {
 		return "", err
 	}
 
-	logging.Debugf("DMM Browser: Starting browser for %s (timeout: %ds)", redactLogURL(url), timeout)
+	logging.Debugf("DMM Browser: Starting browser for %s (timeout: %ds)", redactLogURL(targetURL), timeout)
 
-	// Create allocator options
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),
@@ -96,9 +123,6 @@ func fetchWithBrowser(parentCtx context.Context, url string, timeout int, proxyP
 		chromedp.Flag("disable-extensions", true),
 	)
 
-	// Check if running in Docker container
-	// Chrome's sandbox doesn't work in containers due to namespace restrictions
-	// Trade-off: We run as non-root user, and the container itself provides isolation
 	if system.IsRunningInContainer(fs) {
 		logging.Debug("DMM Browser: Detected container environment, disabling Chrome sandbox and crashpad")
 		opts = append(opts,
@@ -108,55 +132,40 @@ func fetchWithBrowser(parentCtx context.Context, url string, timeout int, proxyP
 		)
 	}
 
-	// Only override Chrome binary path if explicitly set via environment variable
-	// This allows chromedp to use its built-in discovery on dev machines while
-	// respecting the container's CHROME_BIN setting in production
-	chromeBin := envLookup("CHROME_BIN")
-	if chromeBin == "" {
-		chromeBin = envLookup("CHROME_PATH")
-	}
-	if chromeBin != "" {
+	if chromeBin := resolveBrowserBinaryPath(browserCfg.BinaryPath, envLookup); chromeBin != "" {
 		logging.Debugf("DMM Browser: Using explicit Chrome binary: %s", chromeBin)
 		opts = append(opts, chromedp.ExecPath(chromeBin))
 	}
 
-	// Add proxy if configured (ProxyProfile has URL, no Enabled field)
-	if proxyProfile != nil && proxyProfile.URL != "" {
-		proxyURL := proxyProfile.URL
-		if proxyProfile.Username != "" && proxyProfile.Password != "" {
-			if idx := strings.Index(proxyURL, "://"); idx != -1 {
-				proxyURL = proxyURL[:idx+3] + proxyProfile.Username + ":" + proxyProfile.Password + "@" + proxyURL[idx+3:]
-			} else {
-				logging.Warnf("DMM Browser: Cannot embed proxy credentials — URL missing scheme: %s", proxyURL[:strings.IndexByte(proxyURL, ':')+1])
-			}
+	if proxyProfile != nil && strings.TrimSpace(proxyProfile.URL) != "" {
+		proxyURL, err := buildBrowserProxyURL(proxyProfile)
+		if err != nil {
+			logging.Warnf("DMM Browser: %v", err)
+		} else {
+			logging.Debugf("DMM Browser: Using proxy %s", httpclient.SanitizeProxyURL(proxyURL))
+			opts = append(opts, chromedp.ProxyServer(proxyURL))
 		}
-		logging.Debugf("DMM Browser: Using proxy (credentials embedded if configured)")
-		opts = append(opts, chromedp.ProxyServer(proxyURL))
 	}
 
-	// Create context with custom allocator
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parentCtx, opts...)
 	defer allocCancel()
 
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
 
-	// Set timeout
 	ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 
 	var bodyHTML string
 
-	// Prepare actions list
 	actions := []chromedp.Action{
 		chromedp.ActionFunc(setAgeVerificationCookies),
-		chromedp.Navigate(url),
+		chromedp.Navigate(targetURL),
 		chromedp.WaitReady("body"),
-		chromedp.Sleep(3 * time.Second), // Wait for JavaScript rendering
-		chromedp.InnerHTML("body", &bodyHTML),
+		chromedp.Sleep(3 * time.Second),
+		chromedp.OuterHTML("html", &bodyHTML),
 	}
 
-	// Run chromedp actions
 	err := chromedp.Run(ctx, actions...)
 	if err != nil {
 		return "", fmt.Errorf("browser automation failed: %w", err)
@@ -171,7 +180,7 @@ func (s *scraper) fetchBrowserHTML(ctx context.Context, url string) (string, err
 	if s.browserFetch != nil {
 		return s.browserFetch(ctx, url)
 	}
-	return fetchWithBrowser(ctx, url, s.browserConfig.Timeout, s.proxyProfile, s.getEnvLookup(), s.getFs())
+	return fetchWithBrowserConfig(ctx, url, s.browserConfig, s.proxyProfile, s.getEnvLookup(), s.getFs())
 }
 
 // setAgeVerificationCookies configures the two browser session cookies before

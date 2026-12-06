@@ -72,9 +72,8 @@ func TestOfflineRecoveryInitUsesExplicitNoProxyFallback(t *testing.T) {
 	transport, ok := result.Client.GetClient().Transport.(*http.Transport)
 	require.True(t, ok)
 	assert.Nil(t, transport.Proxy, "fallback must not retain the broken proxy or consult proxy environment variables")
-	assert.True(t, result.ProxyEnabled, "resolved configuration remains available for diagnostics")
-	require.NotNil(t, result.ProxyProfile)
-	assert.Equal(t, "http://proxy.invalid/%zz", result.ProxyProfile.URL)
+	assert.False(t, result.ProxyEnabled)
+	assert.Nil(t, result.ProxyProfile)
 	assert.Nil(t, result.FlareSolverr)
 }
 

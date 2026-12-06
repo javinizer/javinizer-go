@@ -2,7 +2,9 @@ package dlgetchu
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -139,6 +141,25 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	return s.getURLCtx(ctx, id)
 }
 
+func classifyDLGetchuProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return true, err
+		}
+		if se, ok := models.AsScraperError(err); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
+			return true, err
+		}
+		return false, err
+	}
+	if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
+		return true, scraperutil.CheckHTTPStatus("DLgetchu", status)
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return false, scraperutil.CheckHTTPStatus("DLgetchu", status)
+	}
+	return false, nil
+}
+
 func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -148,11 +169,24 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return id, nil
 	}
 
+	hadOK := false
+	var lastErr error
+
 	if numericID := extractNumericID(id); numericID != "" {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		candidate := fmt.Sprintf("%s/i/item%s", s.baseURL, numericID)
 		_, status, err := s.fetchPageCtx(ctx, candidate)
-		if err == nil && status == 200 {
+		if err == nil && status == http.StatusOK {
 			return candidate, nil
+		}
+		abort, probeErr := classifyDLGetchuProbeError(ctx, status, err)
+		if abort {
+			return "", probeErr
+		}
+		if probeErr != nil {
+			lastErr = probeErr
 		}
 	}
 
@@ -161,14 +195,29 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		fmt.Sprintf("%s/gcosin/?search_keyword=%s", s.baseURL, url.QueryEscape(id)),
 		fmt.Sprintf("%s/gcosl/?search_keyword=%s", s.baseURL, url.QueryEscape(id)),
 	} {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		html, status, err := s.fetchPageCtx(ctx, searchURL)
-		if err != nil || status != 200 {
+		if err != nil || status != http.StatusOK {
+			abort, probeErr := classifyDLGetchuProbeError(ctx, status, err)
+			if abort {
+				return "", probeErr
+			}
+			if probeErr != nil {
+				lastErr = probeErr
+			}
 			continue
 		}
+		hadOK = true
 
 		if link := findFirstDetailLink(html, s.baseURL); link != "" {
 			return link, nil
 		}
+	}
+
+	if !hadOK && lastErr != nil {
+		return "", lastErr
 	}
 
 	return "", models.NewScraperNotFoundError(

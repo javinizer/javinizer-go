@@ -129,13 +129,13 @@ func TestExtractActressesDeep2(t *testing.T) {
 func TestExtractSeriesDeep2(t *testing.T) {
 	html := `<div id="video_series"><a>Test Series</a></div>`
 	s := &scraper{}
-	assert.Equal(t, "Test Series", s.extractSeries(html))
+	assert.Equal(t, "Test Series", s.extractSeries(mustParseDoc(t, html)))
 }
 
-func TestExtractSeriesDeep2_Fallback(t *testing.T) {
-	html := `Series: <a>Test Series Fallback</a>`
+func TestExtractSeriesDeep2_NoSiblingBleed(t *testing.T) {
+	html := `<div id="video_series"></div><div id="video_genres"><a href="/genre/1">Drama</a></div>`
 	s := &scraper{}
-	assert.Equal(t, "Test Series Fallback", s.extractSeries(html))
+	assert.Equal(t, "", s.extractSeries(mustParseDoc(t, html)))
 }
 
 func TestExtractRatingDeep2_Valid(t *testing.T) {

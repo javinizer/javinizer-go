@@ -1,6 +1,6 @@
 package httpclient
 
 const (
-	acceptedEncodings   = "gzip, deflate"
+	acceptedEncodings   = "gzip"
 	keepAliveConnection = "keep-alive"
 )

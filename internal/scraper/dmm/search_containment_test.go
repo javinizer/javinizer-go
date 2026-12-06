@@ -186,7 +186,7 @@ func TestSearchCancellationAfterSearchStopsDetailAdmission(t *testing.T) {
 			if cancelAfterSearch {
 				require.Nil(t, result)
 				require.ErrorIs(t, err, context.Canceled)
-				require.ErrorContains(t, err, "DMM: rate limit wait failed")
+				require.ErrorContains(t, err, "DMM search cancelled")
 				require.ErrorIs(t, ctx.Err(), context.Canceled)
 			} else {
 				require.NoError(t, err)

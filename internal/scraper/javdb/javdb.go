@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -50,6 +51,7 @@ type scraper struct {
 	rateLimiter  *ratelimit.Limiter
 	settings     models.ScraperSettings
 	cookieMu     sync.Mutex
+	cookies      map[string]http.Cookie
 }
 
 // New creates a new JavDB scraper.
@@ -76,7 +78,10 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	usingProxy := err == nil && proxyEnabled && proxyCfg != nil && strings.TrimSpace(proxyCfg.URL) != ""
 	if err != nil {
 		logging.Errorf("JavDB: Failed to create HTTP client with proxy/flaresolverr: %v, using explicit no-proxy fallback", err)
-		client = httpclient.NewRestyClientNoProxy(time.Duration(settings.Timeout)*time.Second, settings.RetryCount)
+		client = httpclient.NewFallbackScraperClient(settings,
+			httpclient.WithScraperHeaders(httpclient.StandardHTMLHeaders()),
+			httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+		)
 		flaresolverr = nil
 	}
 
@@ -547,6 +552,36 @@ func redactLogURL(rawURL string) string {
 	return u.String()
 }
 
+func (s *scraper) storeCookies(cookies []http.Cookie) {
+	if len(cookies) == 0 {
+		return
+	}
+	s.cookieMu.Lock()
+	if s.cookies == nil {
+		s.cookies = make(map[string]http.Cookie, len(cookies))
+	}
+	for _, c := range cookies {
+		if c.Name != "" {
+			s.cookies[c.Name] = c
+		}
+	}
+	s.cookieMu.Unlock()
+}
+
+func (s *scraper) snapshotCookies() []*http.Cookie {
+	s.cookieMu.Lock()
+	defer s.cookieMu.Unlock()
+	if len(s.cookies) == 0 {
+		return nil
+	}
+	out := make([]*http.Cookie, 0, len(s.cookies))
+	for _, c := range s.cookies {
+		cc := c
+		out = append(out, &cc)
+	}
+	return out
+}
+
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, error) {
 	if err := s.validateFetchURL(targetURL); err != nil {
 		return "", err
@@ -555,7 +590,11 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, e
 		return "", err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
+	req := s.client.R().SetContext(ctx)
+	if cookies := s.snapshotCookies(); len(cookies) > 0 {
+		req.SetCookies(cookies)
+	}
+	resp, err := req.Get(targetURL)
 	if err == nil && resp != nil && resp.StatusCode() == 200 {
 		html := resp.String()
 		if isCountryRestrictionPage(html) {
@@ -576,11 +615,7 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, e
 			if isCountryRestrictionPage(html) {
 				return "", countryRestrictionError()
 			}
-			s.cookieMu.Lock()
-			for _, c := range cookies {
-				s.client.SetCookie(&c)
-			}
-			s.cookieMu.Unlock()
+			s.storeCookies(cookies)
 			if challengedetect.IsCloudflareChallengePage(html) {
 				return "", models.NewScraperChallengeError(
 					"JavDB",
@@ -603,17 +638,25 @@ func (s *scraper) fetchPageDirectCtx(ctx context.Context, targetURL string) (str
 		return "", err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
+	req := s.client.R().SetContext(ctx)
+	if cookies := s.snapshotCookies(); len(cookies) > 0 {
+		req.SetCookies(cookies)
+	}
+	resp, err := req.Get(targetURL)
 	return s.fetchPageDirectResponse(resp, err)
 }
 
 func (s *scraper) fetchPageDirectResponse(resp *resty.Response, err error) (string, error) {
 	if err != nil {
-		// Wrap raw transport errors as a classified ScraperStatusError so request
-		// details (URL/headers) are not leaked through API/job errors; keep the
-		// raw detail only in debug logs.
 		logging.Debugf("JavDB: request failed: %v", err)
-		return "", models.NewScraperStatusError("JavDB", 0, "request failed: "+err.Error())
+		msg := "request failed: " + err.Error()
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			msg = "request failed: " + urlErr.Err.Error()
+		}
+		se := models.NewScraperStatusError("JavDB", 0, msg)
+		se.Cause = err
+		return "", se
 	}
 	if resp.StatusCode() != 200 {
 		return "", models.NewScraperStatusError(
@@ -1142,20 +1185,17 @@ func parseRating(s string) *models.Rating {
 	score := 0.0
 	votes := 0
 
-	if m := ratingRegex.FindStringSubmatch(s); len(m) > 1 {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+	if loc := ratingRegex.FindStringSubmatchIndex(s); len(loc) >= 4 {
+		if v, err := strconv.ParseFloat(s[loc[2]:loc[3]], 64); err == nil {
 			score = v
-			// JavDB usually shows ratings on a 5-point scale.
 			if score > 0 && score <= 5 {
 				score *= 2
 			}
 		}
-	}
-
-	allVotes := votesRegex.FindAllString(s, -1)
-	if len(allVotes) > 1 {
-		if v, err := strconv.Atoi(strings.ReplaceAll(allVotes[len(allVotes)-1], ",", "")); err == nil {
-			votes = v
+		if allVotes := votesRegex.FindAllString(s[loc[1]:], -1); len(allVotes) > 0 {
+			if v, err := strconv.Atoi(strings.ReplaceAll(allVotes[len(allVotes)-1], ",", "")); err == nil {
+				votes = v
+			}
 		}
 	}
 

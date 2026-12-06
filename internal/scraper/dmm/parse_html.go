@@ -18,7 +18,7 @@ import (
 
 var (
 	dateRegex      = regexp.MustCompile(`\d{4}/\d{2}/\d{2}`)
-	runtimeRegex   = regexp.MustCompile(`(\d{2,3})\s?(?:minutes|分)`)
+	runtimeRegex   = regexp.MustCompile(`(\d+)\s?(?:minutes|分)`)
 	seriesRegex    = regexp.MustCompile(`<a href="(?:/digital/videoa/|(?:/en)?/mono/dvd/)-/list/=/article=series/id=\d*/"[^>]*?>(.*)</a></td>`)
 	ratingRegex    = regexp.MustCompile(`<strong>(.*)\s?(?:points|点)</strong>`)
 	votesRegex     = regexp.MustCompile(`<p class="d-review__evaluates">.*?<strong>(\d+)</strong>`)

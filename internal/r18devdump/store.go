@@ -406,40 +406,89 @@ func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovi
 	// so a single corrupt join table does not force the entire movie back to
 	// rate-limit-prone HTTP — the core video data and already-resolved joins
 	// are still returned. Only the core videos-row query (above) hard-fails.
-	if e, err := s.lookupNamedEntity(ctx, "makers", makerID); err != nil {
-		s.logJoinDegraded(m.ContentID, "maker", err)
-	} else {
-		m.Maker = e
+	joins := []struct {
+		name string
+		fn   func() error
+	}{
+		{
+			name: "maker",
+			fn: func() error {
+				e, err := s.lookupNamedEntity(ctx, "makers", makerID)
+				if err == nil {
+					m.Maker = e
+				}
+				return err
+			},
+		},
+		{
+			name: "label",
+			fn: func() error {
+				e, err := s.lookupNamedEntity(ctx, "labels", labelID)
+				if err == nil {
+					m.Label = e
+				}
+				return err
+			},
+		},
+		{
+			name: "series",
+			fn: func() error {
+				e, err := s.lookupNamedEntity(ctx, "series", seriesID)
+				if err == nil {
+					m.Series = e
+				}
+				return err
+			},
+		},
+		{
+			name: "director",
+			fn: func() error {
+				d, err := s.lookupDirector(ctx, m.ContentID)
+				if err == nil {
+					m.Director = d
+				}
+				return err
+			},
+		},
+		{
+			name: "actresses",
+			fn: func() error {
+				a, err := s.lookupActresses(ctx, m.ContentID)
+				if err == nil {
+					m.Actresses = a
+				}
+				return err
+			},
+		},
+		{
+			name: "categories",
+			fn: func() error {
+				c, err := s.lookupCategories(ctx, m.ContentID)
+				if err == nil {
+					m.Categories = c
+				}
+				return err
+			},
+		},
+		{
+			name: "trailer",
+			fn: func() error {
+				t, err := s.lookupTrailer(ctx, m.ContentID)
+				if err == nil {
+					m.TrailerURL = t
+				}
+				return err
+			},
+		},
 	}
-	if e, err := s.lookupNamedEntity(ctx, "labels", labelID); err != nil {
-		s.logJoinDegraded(m.ContentID, "label", err)
-	} else {
-		m.Label = e
-	}
-	if e, err := s.lookupNamedEntity(ctx, "series", seriesID); err != nil {
-		s.logJoinDegraded(m.ContentID, "series", err)
-	} else {
-		m.Series = e
-	}
-	if d, err := s.lookupDirector(ctx, m.ContentID); err != nil {
-		s.logJoinDegraded(m.ContentID, "director", err)
-	} else {
-		m.Director = d
-	}
-	if a, err := s.lookupActresses(ctx, m.ContentID); err != nil {
-		s.logJoinDegraded(m.ContentID, "actresses", err)
-	} else {
-		m.Actresses = a
-	}
-	if c, err := s.lookupCategories(ctx, m.ContentID); err != nil {
-		s.logJoinDegraded(m.ContentID, "categories", err)
-	} else {
-		m.Categories = c
-	}
-	if t, err := s.lookupTrailer(ctx, m.ContentID); err != nil {
-		s.logJoinDegraded(m.ContentID, "trailer", err)
-	} else {
-		m.TrailerURL = t
+
+	for _, j := range joins {
+		if err := j.fn(); err != nil {
+			s.logJoinDegraded(m.ContentID, j.name, err)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+		}
 	}
 
 	return &m, nil

@@ -3,7 +3,9 @@ package r18dev
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -41,6 +43,7 @@ var (
 // scraper implements the R18.dev scraper.
 type scraper struct {
 	client            *resty.Client
+	mediaClient       *resty.Client
 	enabled           bool
 	language          string
 	maxRetries        int
@@ -53,7 +56,7 @@ type scraper struct {
 
 // New creates a new R18.dev scraper
 // newScraper creates a new R18.dev scraper.
-func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, dumpLookup models.R18DevDumpLookup) *scraper {
+func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, dumpLookup models.R18DevDumpLookup, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithScraperHeaders(httpclient.R18DevHeaders()),
 		httpclient.WithScraperHeaders(httpclient.RefererHeader("https://r18.dev/")),
@@ -70,7 +73,7 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	} else {
 		client.SetHeader("Accept-Language", "en-US,en;q=0.9,ja;q=0.8")
 	}
-	client.SetHeader("Accept-Encoding", "gzip, deflate, br")
+	client.SetHeader("Accept-Encoding", "gzip")
 	client.SetHeader("Connection", "keep-alive")
 
 	if result.ProxyEnabled && result.ProxyProfile.URL != "" {
@@ -85,8 +88,14 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 
 	respectRetryAfter := settings.ShouldRespectRetryAfter(true) // Default: respect Cloudflare Retry-After header on 429 responses
 
+	var mediaClient *resty.Client
+	if hasDownloadProxy(settings, downloadProxy) {
+		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
+	}
+
 	scraper := &scraper{
 		client:            client,
+		mediaClient:       mediaClient,
 		enabled:           settings.Enabled,
 		language:          language,
 		rateLimiter:       ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
@@ -101,6 +110,20 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	}
 
 	return scraper
+}
+
+func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
+	if len(downloadProxy) > 0 && downloadProxy[0] != nil {
+		return true
+	}
+	return settings != nil && settings.DownloadProxy != nil
+}
+
+func (s *scraper) mediaHTTPClient() *resty.Client {
+	if s.mediaClient != nil {
+		return s.mediaClient
+	}
+	return s.client
 }
 
 // Name returns the scraper identifier
@@ -286,16 +309,15 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 
 		// Handle rate limiting
 		if resp != nil && (resp.StatusCode() == 429 || resp.StatusCode() == 503) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			retryAfter := resp.Header().Get("Retry-After")
+			waitTime := s.computeRateLimitWait(attempt, retryAfter)
+			s.rateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
 
 			if attempt < s.maxRetries {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return nil, ctxErr
-				}
-				waitTime := s.computeRateLimitWait(attempt, retryAfter)
-
 				logging.Warnf("R18: Rate limited (%d), retrying in %v (attempt %d/%d)", resp.StatusCode(), waitTime, attempt+1, s.maxRetries)
-				s.rateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
 				continue
 			}
 
@@ -370,7 +392,7 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 	for _, idVariation := range uniqueVariations {
 		if err := ctx.Err(); err != nil {
 			logging.Debugf("R18: Context cancelled during dvd_id lookup for %s", id)
-			break
+			return "", false, err
 		}
 		dvdIDURL := fmt.Sprintf("%s/videos/vod/movies/detail/-/dvd_id=%s/json", baseURL, idVariation)
 		logging.Debugf("R18: Trying dvd_id lookup: %s (%s)", idVariation, dvdIDURL)
@@ -378,10 +400,7 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		resp, err := s.doRequestWithRetryCtx(ctx, dvdIDURL)
 		if err != nil {
 			logging.Debugf("R18: Failed to lookup with %s: %v", idVariation, err)
-			if isRetryExhaustedRateLimit(err) {
-				return "", false, err
-			}
-			continue
+			return "", false, err
 		}
 
 		if resp.StatusCode() == 200 {
@@ -434,6 +453,9 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 			}
 		} else {
 			logging.Debugf("R18: Content-ID lookup returned status %d for %s", resp.StatusCode(), idVariation)
+			if isAbortableResolutionStatus(resp.StatusCode()) {
+				return "", false, models.NewScraperStatusError("R18.dev", resp.StatusCode(), fmt.Sprintf("R18.dev returned status code %d", resp.StatusCode()))
+			}
 		}
 	}
 
@@ -510,7 +532,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 			return guardRemasterResult(id, res)
 		} else if fetchErr != nil {
 			logging.Debugf("R18: dump-resolved candidate %s failed for %s: %v", candidateURL, id, fetchErr)
-			if isRetryExhaustedRateLimit(fetchErr) {
+			if isAbortableCandidateErr(ctx, fetchErr) {
 				return nil, fetchErr
 			}
 		}
@@ -803,7 +825,8 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		// (below) requires it. UpgradeDMMCoverCDN is applied after discovery.
 		result.CoverURL = coverImageURL
 
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(coverImageURL, s.client.GetClient())
+		mediaClient := s.mediaHTTPClient()
+		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(coverImageURL, mediaClient.GetClient())
 		result.ShouldCropPoster = shouldCrop
 		if shouldCrop {
 			result.PosterURL = coverImageURL
@@ -812,7 +835,7 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 		}
 
 		if result.PosterURL == coverImageURL && data.ContentID != "" {
-			if awsURL := s.resolveAwsimgsrcPoster(ctx, data.ContentID, s.client.GetClient()); awsURL != "" {
+			if awsURL := s.resolveAwsimgsrcPoster(ctx, data.ContentID, mediaClient.GetClient()); awsURL != "" {
 				result.PosterURL = awsURL
 				result.ShouldCropPoster = false
 			}
@@ -838,7 +861,7 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 	if len(result.ScreenshotURL) > 0 {
 		cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
 		if cfg.Enabled {
-			filtered, count := placeholder.FilterURLs(ctx, s.client, result.ScreenshotURL, cfg)
+			filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
 			if count > 0 {
 				logging.Debugf("r18dev: Filtered %d placeholder screenshots", count)
 				result.ScreenshotURL = filtered
@@ -849,7 +872,7 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 	// Fallback: discover screenshots by probing pics.dmm.co.jp when the API returns none
 	// or when the placeholder filter removes all screenshots
 	if len(result.ScreenshotURL) == 0 && result.CoverURL != "" && !placeholder.ShouldSkipFilter(ctx) {
-		if discovered := imageutil.DiscoverScreenshotsCtx(ctx, result.CoverURL, s.client.GetClient()); len(discovered) > 0 {
+		if discovered := imageutil.DiscoverScreenshotsCtx(ctx, result.CoverURL, s.mediaHTTPClient().GetClient()); len(discovered) > 0 {
 			logging.Debugf("r18dev: Discovered %d screenshots via cover URL probing for %s", len(discovered), result.ID)
 			result.ScreenshotURL = discovered
 		}
@@ -1007,6 +1030,31 @@ func stripDMMPrefix(id string) string {
 // requested id (same series + number) before the variation is accepted. This guards against
 // r18.dev returning a 200 for a different movie that happens to share a prefix slot, so the
 // result does not depend solely on global prefix-table ordering.
+func isAbortableResolutionStatus(status int) bool {
+	return status == http.StatusForbidden ||
+		status == http.StatusUnavailableForLegalReasons ||
+		status == http.StatusTooManyRequests ||
+		status >= http.StatusInternalServerError
+}
+
+func isAbortableCandidateErr(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if isRetryExhaustedRateLimit(err) {
+		return true
+	}
+	if se, ok := models.AsScraperError(err); ok {
+		return se.Kind != models.ScraperErrorKindNotFound
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
+}
+
 func (s *scraper) resolveByContentIDVariations(ctx context.Context, id string) (string, error) {
 	foldedMarker, markerSeries := classifyRemaster(id)
 	variations := r18devdump.ContentIDCandidates(id)
@@ -1025,19 +1073,15 @@ func (s *scraper) resolveByContentIDVariations(ctx context.Context, id string) (
 	for _, variation := range variations {
 		if err := ctx.Err(); err != nil {
 			logging.Debugf("R18: Context cancelled during content-id variation lookup for %s", id)
-			break
+			return "", err
 		}
 		u := fmt.Sprintf("%s/videos/vod/movies/detail/-/combined=%s/json", baseURL, variation)
 		logging.Debugf("R18: Trying content-id variation: %s (%s)", variation, u)
 
 		resp, err := s.doRequestWithRetryCtx(ctx, u)
 		if err != nil {
-			failed++
 			logging.Debugf("R18: Failed content-id variation %s: %v", variation, err)
-			if isRetryExhaustedRateLimit(err) {
-				return "", err
-			}
-			continue
+			return "", err
 		}
 
 		if resp.StatusCode() == 200 {
@@ -1058,6 +1102,9 @@ func (s *scraper) resolveByContentIDVariations(ctx context.Context, id string) (
 			}
 			invalid++
 			continue
+		}
+		if isAbortableResolutionStatus(resp.StatusCode()) {
+			return "", models.NewScraperStatusError("R18.dev", resp.StatusCode(), fmt.Sprintf("R18.dev returned status code %d", resp.StatusCode()))
 		}
 		if resp.StatusCode() == 404 {
 			notFound++

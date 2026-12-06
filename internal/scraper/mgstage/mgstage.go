@@ -202,6 +202,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	if err == nil && foundURL != "" {
 		return foundURL, nil
 	}
+	if err != nil {
+		if se, ok := models.AsScraperError(err); !ok || se.Kind != models.ScraperErrorKindNotFound {
+			return "", err
+		}
+	}
 
 	// Guessed prefixes are exact product codes, so the product page alone
 	// settles each one; searching for it as well would double the requests.
@@ -209,7 +214,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	if letterPrefix != "" {
 		for _, prefixedID := range expandMGStagePrefixes(letterPrefix, number) {
 			directURL := fmt.Sprintf(productURL, prefixedID)
-			if s.checkDirectURL(ctx, directURL) {
+			ok, checkErr := s.checkDirectURLWithErr(ctx, directURL)
+			if checkErr != nil {
+				return "", checkErr
+			}
+			if ok {
 				return directURL, nil
 			}
 		}
@@ -231,15 +240,21 @@ func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("failed to search MGStage: %w", err)
 	}
 
-	if resp.StatusCode() == 200 {
+	if resp.StatusCode() == http.StatusOK {
 		foundURL := s.findProductInSearchResults(resp.String(), id)
 		if foundURL != "" {
 			return foundURL, nil
 		}
+	} else if resp.StatusCode() != http.StatusNotFound {
+		return "", s.httpStatusError("search", resp.StatusCode())
 	}
 
 	directURL := fmt.Sprintf(productURL, id)
-	if s.checkDirectURL(ctx, directURL) {
+	ok, err := s.checkDirectURLWithErr(ctx, directURL)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		return directURL, nil
 	}
 
@@ -279,9 +294,9 @@ func (s *scraper) findProductInSearchResults(html string, id string) string {
 // checkDirectURL verifies that a direct product URL actually resolves to a product page.
 // MGStage redirects nonexistent IDs to the home page; that redirect is not
 // followed, so a miss costs no page download.
-func (s *scraper) checkDirectURL(ctx context.Context, directURL string) bool {
+func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (bool, error) {
 	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return false
+		return false, err
 	}
 
 	client := s.productClient
@@ -289,23 +304,30 @@ func (s *scraper) checkDirectURL(ctx context.Context, directURL string) bool {
 		client = s.client
 	}
 	resp, err := client.R().SetContext(ctx).Get(directURL)
-	if err != nil || resp.StatusCode() != 200 {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("failed to check MGStage direct URL: %w", err)
+	}
+	status := resp.StatusCode()
+	if status == http.StatusNotFound || (status >= 300 && status < 400) {
+		return false, nil
+	}
+	if status != http.StatusOK {
+		return false, s.httpStatusError("direct", status)
 	}
 
 	if resp.RawResponse != nil && resp.RawResponse.Request != nil {
 		finalURL := resp.RawResponse.Request.URL.String()
 		if !strings.Contains(finalURL, "/product/product_detail/") {
-			return false
+			return false, nil
 		}
 	}
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(resp.String()))
 	if err != nil {
-		return false
+		return false, fmt.Errorf("failed to parse MGStage HTML: %w", err)
 	}
 
-	return extractTableValue(doc, "品番：") != ""
+	return extractTableValue(doc, "品番：") != "", nil
 }
 
 // Search searches for and scrapes metadata for a given movie ID with context support
@@ -719,28 +741,29 @@ func extractRating(doc *goquery.Document) *models.Rating {
 	// Look for elements with star_ class
 	var rating float64
 
-	doc.Find(".star_, [class*='star']").Each(func(i int, sel *goquery.Selection) {
+	starRe := regexp.MustCompile(`star_(\d+)`)
+	doc.Find(".star_, [class*='star']").EachWithBreak(func(i int, sel *goquery.Selection) bool {
 		class, _ := sel.Attr("class")
-		// Extract rating from class like "star_40" (means 4.0/5.0)
-		re := regexp.MustCompile(`star_(\d+)`)
-		matches := re.FindStringSubmatch(class)
+		matches := starRe.FindStringSubmatch(class)
 		if len(matches) > 1 {
 			if val, err := strconv.ParseFloat(matches[1], 64); err == nil {
-				// Convert from 0-50 scale to 0-10 scale
 				rating = val / 5.0
+				return false
 			}
 		}
+		return true
 	})
 
-	// Also try looking for review/evaluator count
 	var votes int
-	doc.Find(".review_cnt, .evaluator_cnt").Each(func(i int, sel *goquery.Selection) {
+	votesRe := regexp.MustCompile(`(\d+)`)
+	doc.Find(".review_cnt, .evaluator_cnt").EachWithBreak(func(i int, sel *goquery.Selection) bool {
 		text := sel.Text()
-		re := regexp.MustCompile(`(\d+)`)
-		matches := re.FindStringSubmatch(text)
+		matches := votesRe.FindStringSubmatch(text)
 		if len(matches) > 1 {
 			votes, _ = strconv.Atoi(matches[1])
+			return false
 		}
+		return true
 	})
 
 	if rating > 0 || votes > 0 {
@@ -785,9 +808,8 @@ func extractCoverURL(doc *goquery.Document) string {
 		})
 	}
 
-	// Make URL absolute if needed
-	if coverURL != "" && !strings.HasPrefix(coverURL, "http") {
-		coverURL = baseURL + coverURL
+	if coverURL != "" {
+		coverURL = scraperutil.ResolveURL(baseURL, coverURL)
 	}
 
 	return coverURL
@@ -805,11 +827,7 @@ func extractScreenshots(doc *goquery.Document) []string {
 		}
 
 		if strings.Contains(href, ".jpg") || strings.Contains(href, ".png") {
-			// Make URL absolute if needed
-			if !strings.HasPrefix(href, "http") {
-				href = baseURL + href
-			}
-			screenshots = append(screenshots, href)
+			screenshots = append(screenshots, scraperutil.ResolveURL(baseURL, href))
 		}
 	})
 

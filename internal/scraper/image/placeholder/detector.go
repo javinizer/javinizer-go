@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/go-resty/resty/v2"
@@ -77,6 +78,9 @@ func isPlaceholder(ctx context.Context, client *resty.Client, url string, cfg Co
 	}
 
 	for k, vv := range client.Header {
+		if strings.EqualFold(k, "Accept-Encoding") {
+			continue
+		}
 		for _, v := range vv {
 			req.Header.Add(k, v)
 		}
