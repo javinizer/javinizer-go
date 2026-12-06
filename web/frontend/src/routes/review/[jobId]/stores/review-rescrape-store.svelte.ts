@@ -9,7 +9,6 @@ import type {
 	Scraper,
 } from '$lib/api/types';
 import { acceptsResultSnapshot } from './reconcile-job-snapshot';
-import { siblingResultFilePaths } from './poster-crop-sync';
 
 export type ScalarStrategy =
 	| ''
@@ -340,28 +339,15 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 				return;
 
 			const updatedMovie = response.movie;
-			const affectedPathsSet = new Set<string>(
-				siblingResultFilePaths(liveJob.results, currentResult.result_id),
-			);
-			if (currentResult.file_path) {
-				affectedPathsSet.add(currentResult.file_path);
-			}
+			const targetPath = currentResult.file_path;
 			const resultToPath = new Map<string, string>(
 				Object.entries(liveJob.results).map(([fp, r]) => [r.result_id, fp]),
 			);
-			if (response.revisions) {
-				for (const rid of Object.keys(response.revisions)) {
-					const fp = resultToPath.get(rid);
-					if (fp) affectedPathsSet.add(fp);
-				}
-			}
-			const affectedPaths = Array.from(affectedPathsSet);
 
 			const newResults = { ...liveJob.results };
-			for (const fp of affectedPaths) {
-				const prev = newResults[fp];
-				if (!prev) continue;
-				const nextResult: FileResult = {
+			if (targetPath && newResults[targetPath]) {
+				const prev = newResults[targetPath];
+				newResults[targetPath] = {
 					...prev,
 					status: 'completed',
 					movie: updatedMovie,
@@ -375,7 +361,6 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 					translation_warning: response.translation_warning,
 					translation_warning_code: response.translation_warning_code,
 				};
-				newResults[fp] = nextResult;
 			}
 
 			if (response.revisions && Object.keys(response.revisions).length > 0) {
@@ -385,13 +370,9 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 						newResults[fp] = { ...newResults[fp], revision };
 					}
 				}
-			} else if (
-				response.revision !== undefined &&
-				currentResult.file_path &&
-				newResults[currentResult.file_path]
-			) {
-				newResults[currentResult.file_path] = {
-					...newResults[currentResult.file_path],
+			} else if (response.revision !== undefined && targetPath && newResults[targetPath]) {
+				newResults[targetPath] = {
+					...newResults[targetPath],
 					revision: response.revision,
 				};
 			}
@@ -399,12 +380,10 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 			deps.setJob({ ...liveJob, results: newResults }, operationJobId, operationGeneration);
 
 			const editedMovies = deps.getEditedMovies();
-			for (const fp of affectedPaths) {
-				if (editedMovies.has(fp)) {
-					editedMovies.delete(fp);
-				}
+			if (targetPath && editedMovies.has(targetPath)) {
+				editedMovies.delete(targetPath);
 			}
-			deps.onRescrapeComplete?.(operationJobId, affectedPaths);
+			deps.onRescrapeComplete?.(operationJobId, targetPath ? [targetPath] : []);
 
 			deps.toastSuccess(
 				effectiveManualSearchMode

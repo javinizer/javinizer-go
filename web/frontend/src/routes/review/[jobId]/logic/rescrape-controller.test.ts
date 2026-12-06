@@ -412,17 +412,15 @@ describe('offline evidence operation and stale-response ownership', () => {
 		expect(currentJob.results[part1Path].revision).toBe(3);
 		expect(currentJob.results[part1Path].error).toBeUndefined();
 		expect(currentJob.results[part1Path].error_code).toBeUndefined();
-		expect(currentJob.results[part2Path].movie).toEqual(rescrapedMovie);
-		expect(currentJob.results[part2Path].movie_id).toBe('IPX-951');
+		expect(currentJob.results[part2Path].movie).toEqual(part2.movie);
+		expect(currentJob.results[part2Path].movie_id).toBe('old-951');
+		expect(currentJob.results[part2Path].status).toBe('failed');
 		expect(currentJob.results[part2Path].revision).toBe(4);
-		expect(currentJob.results[part2Path].error).toBeUndefined();
+		expect(currentJob.results[part2Path].error).toBe('previous scrape error');
 		expect(currentJob.results[otherPath].movie_id).toBe('OTHER-001');
 		expect(editedMovies.has(part1Path)).toBe(false);
-		expect(editedMovies.has(part2Path)).toBe(false);
+		expect(editedMovies.has(part2Path)).toBe(true);
 		expect(editedMovies.has(otherPath)).toBe(true);
-		expect(onRescrapeComplete).toHaveBeenCalledWith(
-			'job-1',
-			expect.arrayContaining([part1Path, part2Path]),
-		);
+		expect(onRescrapeComplete).toHaveBeenCalledWith('job-1', [part1Path]);
 	});
 });
