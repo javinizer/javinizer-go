@@ -52,14 +52,14 @@ func TestCopyFileFs_SourceNotFoundUncovered(t *testing.T) {
 func TestMoveFileFs_SameSourceAndDestUncovered(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/tmp/file.txt", []byte("content"), 0644))
-	err := MoveFileFs(fs, "/tmp/file.txt", "/tmp/file.txt")
+	_, err := MoveFileFsDestReplaced(fs, "/tmp/file.txt", "/tmp/file.txt")
 	assert.NoError(t, err)
 }
 
 func TestMoveFileFs_WithMemMapFsUncovered(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/tmp/src.txt", []byte("move me"), 0644))
-	err := MoveFileFs(fs, "/tmp/src.txt", "/tmp/dst.txt")
+	_, err := MoveFileFsDestReplaced(fs, "/tmp/src.txt", "/tmp/dst.txt")
 	require.NoError(t, err)
 	content, err := afero.ReadFile(fs, "/tmp/dst.txt")
 	require.NoError(t, err)

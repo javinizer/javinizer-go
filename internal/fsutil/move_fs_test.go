@@ -63,7 +63,7 @@ func TestMoveFileFs_MemMapFs(t *testing.T) {
 	err := afero.WriteFile(fs, "/source.txt", []byte("move fs test"), 0644)
 	assert.NoError(t, err)
 
-	err = MoveFileFs(fs, "/source.txt", "/subdir/dest.txt")
+	_, err = MoveFileFsDestReplaced(fs, "/source.txt", "/subdir/dest.txt")
 	assert.NoError(t, err)
 
 	content, err := afero.ReadFile(fs, "/subdir/dest.txt")
@@ -77,7 +77,7 @@ func TestMoveFileFs_SamePath(t *testing.T) {
 	err := afero.WriteFile(fs, "/source.txt", []byte("same"), 0644)
 	assert.NoError(t, err)
 
-	err = MoveFileFs(fs, "/source.txt", "/source.txt")
+	_, err = MoveFileFsDestReplaced(fs, "/source.txt", "/source.txt")
 	assert.NoError(t, err)
 }
 

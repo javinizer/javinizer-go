@@ -55,7 +55,7 @@ func TestMoveFileFs_EXDEVCleanupFailure_PublishCompleted(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, "/in/movie.mkv", []byte("owner-bytes"), 0o644))
 	fs := &exdevCleanupFailFs{Fs: base, src: "/in/movie.mkv", dst: "/out/movie.mkv"}
 
-	err := MoveFileFs(fs, "/in/movie.mkv", "/out/movie.mkv")
+	_, err := MoveFileFsDestReplaced(fs, "/in/movie.mkv", "/out/movie.mkv")
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrPublishCompleted,
 		"the destination was published before the source cleanup failed — the typed ambiguity must ride along")
@@ -77,7 +77,7 @@ func TestMoveFileFs_PrePublishFailure_NoPublishCompleted(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, "/in/movie.mkv", []byte("owner-bytes"), 0o644))
 	fs := &exdevIOFailFs{Fs: base, src: "/in/movie.mkv", dst: "/out/movie.mkv"}
 
-	err := MoveFileFs(fs, "/in/movie.mkv", "/out/movie.mkv")
+	_, err := MoveFileFsDestReplaced(fs, "/in/movie.mkv", "/out/movie.mkv")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrPublishCompleted, "a pre-publication refusal installed nothing")
 	exists, _ := afero.Exists(base, "/out/movie.mkv")

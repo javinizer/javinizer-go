@@ -202,18 +202,12 @@ func run(cmd *cobra.Command, args []string) error {
 	sortSvc, sortEventCh, err := tui.NewSortService(
 		bgRunner,
 		worker.NewBatchJobFactory(
-			nil, // no JobStore — TUI doesn't need persistence
+			nil,
 			bs.Workflow,
 			bs.Matcher,
 			bs.PosterGen,
-			worker.BatchJobConfig{
-				MaxWorkers:      processorCfg.MaxWorkers,
-				WorkerTimeout:   processorCfg.WorkerTimeout,
-				RequestTimeout:  processorCfg.RequestTimeout,
-				ScraperPriority: processorCfg.ScraperPriority,
-				NFOEnabled:      processorCfg.NFOEnabled,
-			},
-			nil, // no emitter for TUI
+			processorCfg.BatchJobConfig,
+			nil,
 			movieRepo,
 		),
 		bs.ScraperRegistry,

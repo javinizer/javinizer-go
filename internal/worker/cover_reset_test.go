@@ -20,7 +20,7 @@ func TestUpdateMovie_BackupCoverOriginal(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Poster: models.PosterState{CoverURL: "original-cover.jpg"}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		updated := &models.Movie{ID: "ABC-001", Poster: models.PosterState{CoverURL: "new-cover.jpg"}}
@@ -42,7 +42,7 @@ func TestUpdateMovie_BackupCoverOriginal(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Poster: models.PosterState{CoverURL: "cover.jpg"}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		// Edit an unrelated field (Title); cover stays the same.
@@ -64,7 +64,7 @@ func TestUpdateMovie_BackupCoverOriginal(t *testing.T) {
 			Movie:         &models.Movie{ID: "ABC-001", Poster: models.PosterState{CoverURL: "original-cover.jpg"}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		// First change: snapshot the original.
@@ -96,7 +96,7 @@ func TestUpdateMovie_BackupCoverOriginal(t *testing.T) {
 			}},
 		})
 
-		ej, ok := jq.GetJobForEdit(job.ID.String())
+		ej, ok := jq.GetBatchJob(job.ID.String())
 		require.True(t, ok)
 
 		// A client edit that drops OriginalCoverURL from the payload must not

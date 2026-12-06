@@ -117,7 +117,7 @@ func TestVerifiedCompositesPublishExplicitStagingMode(t *testing.T) {
 		assert.Equal(t, StagingFileMode(), permOf(t, dst))
 
 		dst2 := filepath.Join(t.TempDir(), "default-digest.mp4")
-		digest, err := CopyFileNoReplaceVerifiedDigest(fs, src, dst2, admitAll)
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(fs, src, dst2, admitAll, stagingFileMode())
 		require.NoError(t, err)
 		assert.NotEmpty(t, digest)
 		assert.Equal(t, StagingFileMode(), permOf(t, dst2))

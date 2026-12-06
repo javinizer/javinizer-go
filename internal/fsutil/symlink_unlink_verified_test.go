@@ -303,10 +303,10 @@ func TestUnlinkSymlinkVerified_ClaimFaultRefuses(t *testing.T) {
 }
 
 func TestSymlinkTargetsEqual_Contract(t *testing.T) {
-	assert.True(t, SymlinkTargetsEqual("/a/b.mkv", "/a/b.mkv"), "byte equality")
-	assert.True(t, SymlinkTargetsEqual("/a/./b.mkv", "/a/b.mkv"), "clean-equal spellings name the same object")
-	assert.False(t, SymlinkTargetsEqual("/a/b.mkv", "/a/c.mkv"))
-	assert.False(t, SymlinkTargetsEqual("/a/b.mkv", "/A/b.mkv"), "case drift is substantive")
+	assert.True(t, symlinkTargetsEqual("/a/b.mkv", "/a/b.mkv"), "byte equality")
+	assert.True(t, symlinkTargetsEqual("/a/./b.mkv", "/a/b.mkv"), "clean-equal spellings name the same object")
+	assert.False(t, symlinkTargetsEqual("/a/b.mkv", "/a/c.mkv"))
+	assert.False(t, symlinkTargetsEqual("/a/b.mkv", "/A/b.mkv"), "case drift is substantive")
 }
 
 func TestReadlinkNoFollow(t *testing.T) {

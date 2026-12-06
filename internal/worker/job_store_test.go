@@ -621,56 +621,6 @@ func TestBatchJob_PointerFieldIndependence(t *testing.T) {
 	assert.Equal(t, newError, *snapshot.Results["file1.mp4"].PosterError)
 }
 
-func TestJobStore_GetJobForEdit_returns_existing(t *testing.T) {
-	jq := NewJobStore(nil, nil, nil, "", nil, nil)
-	job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-	editable, ok := jq.GetJobForEdit(job.ID.String())
-	require.True(t, ok)
-	require.NotNil(t, editable)
-
-	assert.Equal(t, job.ID.String(), editable.GetID())
-	// IsJobActive is concrete-type-only; verify via status snapshot
-	status := editable.GetStatus()
-	assert.True(t, status.Status == models.JobStatusPending || status.Status == models.JobStatusCompleted)
-}
-
-func TestJobStore_GetJobForEdit_returns_nil_for_nonexistent(t *testing.T) {
-	jq := NewJobStore(nil, nil, nil, "", nil, nil)
-
-	editable, ok := jq.GetJobForEdit("nonexistent")
-	assert.False(t, ok)
-	assert.Nil(t, editable)
-}
-
-func TestJobStore_GetJobForEdit(t *testing.T) {
-	t.Run("returns EditableJob for existing job", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-		job := jq.CreateJobBatch([]string{"file1.mp4"})
-
-		editable, ok := jq.GetJobForEdit(job.ID.String())
-		require.True(t, ok)
-		require.NotNil(t, editable)
-
-		// Verify EditableJob has read + edit + persist + lookup methods
-		assert.Equal(t, job.ID.String(), editable.GetID())
-		status := editable.GetStatus()
-		assert.True(t, status.Status == models.JobStatusPending || status.Status == models.JobStatusCompleted)
-
-		// Verify lookup methods are available
-		paths := editable.FindFilePathsForMovieID("ABC-001")
-		_ = paths // empty slice, just verifying no panic
-	})
-
-	t.Run("returns nil and false for nonexistent job", func(t *testing.T) {
-		jq := NewJobStore(nil, nil, nil, "", nil, nil)
-
-		editable, ok := jq.GetJobForEdit("nonexistent")
-		assert.False(t, ok)
-		assert.Nil(t, editable)
-	})
-}
-
 func TestJobStore_GetJobForControl(t *testing.T) {
 	t.Run("returns ControlledJob for existing job", func(t *testing.T) {
 		jq := NewJobStore(nil, nil, nil, "", nil, nil)

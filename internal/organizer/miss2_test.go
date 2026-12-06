@@ -604,8 +604,7 @@ func TestOrganizer_Organize_ForceUpdateSkipsValidation(t *testing.T) {
 // --- Verify fsutil.MoveFileFs and CopyFileFs are used correctly ---
 
 func TestFsutilMoveAndCopyFuncs(t *testing.T) {
-	// Verify the function references exist and are callable
-	assert.NotNil(t, fsutil.MoveFileFs)
+	assert.NotNil(t, fsutil.MoveFileFsDestReplaced)
 	assert.NotNil(t, fsutil.CopyFileFs)
 }
 

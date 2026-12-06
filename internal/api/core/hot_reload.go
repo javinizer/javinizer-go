@@ -56,8 +56,7 @@ func (r *APIRuntime) ReplaceReloadable(cfg *config.Config, registry *scraperutil
 // to construct aggregator or matcher directly — the workflow factory creates them
 // from config on each request.
 func (r *APIRuntime) ReloadConfig(cfg *config.Config) error {
-	reg := scraperutil.NewScraperRegistry()
-	scraper.RegisterAll(reg)
+	reg := newRegisteredScraperRegistry()
 	if err := r.prepareReload(cfg, reg); err != nil {
 		return err
 	}
@@ -77,8 +76,7 @@ func (r *APIRuntime) ReloadConfig(cfg *config.Config) error {
 
 // ReloadConfigLocked reloads config while the caller holds reloadMu.
 func (r *APIRuntime) ReloadConfigLocked(cfg *config.Config) error {
-	reg := scraperutil.NewScraperRegistry()
-	scraper.RegisterAll(reg)
+	reg := newRegisteredScraperRegistry()
 	if err := r.prepareReload(cfg, reg); err != nil {
 		return err
 	}

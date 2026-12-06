@@ -39,8 +39,6 @@ type DefaultSettings struct {
 
 var (
 	_ models.ScraperConfigResolverInterface = (*ScraperRegistry)(nil)
-	_ ScraperCatalogInterface               = (*ScraperRegistry)(nil)
-	_ ScraperInstancesInterface             = (*ScraperRegistry)(nil)
 	_ ScraperRegistrar                      = (*ScraperRegistry)(nil)
 	_ ScraperListerInterface                = (*ScraperRegistry)(nil)
 )
