@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -52,18 +51,13 @@ func runLogsList(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	eventRepo := database.NewEventRepository(deps.DB)
+	eventRepo := database.NewEventRepository(db)
 
 	limit, _ := cmd.Flags().GetInt("limit")
 	eventTypeStr, _ := cmd.Flags().GetString("type")
@@ -155,18 +149,13 @@ func runLogsStats(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	eventRepo := database.NewEventRepository(deps.DB)
+	eventRepo := database.NewEventRepository(db)
 
 	total, err := eventRepo.Count(ctx)
 	if err != nil {

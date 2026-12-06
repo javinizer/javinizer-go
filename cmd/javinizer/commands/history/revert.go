@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -135,21 +134,15 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		}
 	}
 
-	// Initialize dependencies
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
-
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
+	defer func() { _ = db.Close() }()
 
 	// Create repositories
-	jobRepo := database.NewJobRepository(deps.DB)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(deps.DB)
+	jobRepo := database.NewJobRepository(db)
+	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -171,8 +164,7 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 	// interrupted CLI apply before revert — but BOUNDED: scoped to the target
 	// batch's roots and time-capped, so a hung network root can never block
 	// the revert forever (a deadline logs and the revert proceeds).
-	deps2 := deps.DB.Repositories()
-	runPreRevertReplacementSweep(ctx, deps2.BatchFileOpRepo, batchID)
+	runPreRevertReplacementSweep(ctx, batchFileOpRepo, batchID)
 
 	// Create Reverter
 	reverter := historypkg.NewReverter(afero.NewOsFs(), batchFileOpRepo)

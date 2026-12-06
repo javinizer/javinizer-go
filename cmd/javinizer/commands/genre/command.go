@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -80,20 +79,13 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 	replacement := args[1]
 
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewGenreReplacementRepository(deps.DB)
+	repo := database.NewGenreReplacementRepository(db)
 
 	genreReplacement := &models.GenreReplacement{
 		Original:    original,
@@ -110,20 +102,13 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runList(cmd *cobra.Command, args []string, configFile string) error {
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewGenreReplacementRepository(deps.DB)
+	repo := database.NewGenreReplacementRepository(db)
 
 	replacements, err := repo.List(context.Background())
 	if err != nil {
@@ -151,20 +136,13 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 
-	// Load configuration
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	// Initialize dependencies
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewGenreReplacementRepository(deps.DB)
+	repo := database.NewGenreReplacementRepository(db)
 
 	if err := repo.Delete(context.Background(), original); err != nil {
 		return fmt.Errorf("failed to remove genre replacement: %w", err)
@@ -176,18 +154,13 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runGenreExport(cmd *cobra.Command, args []string, configFile string) error {
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewGenreReplacementRepository(deps.DB)
+	repo := database.NewGenreReplacementRepository(db)
 
 	replacements, err := repo.List(context.Background())
 	if err != nil {
@@ -232,18 +205,13 @@ func runGenreImport(cmd *cobra.Command, args []string, configFile string) error 
 		return fmt.Errorf("no genre replacements found in import file")
 	}
 
-	cfg, err := config.LoadOrCreate(configFile)
+	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
+	defer func() { _ = db.Close() }()
 
-	deps, err := commandutil.NewDependencies(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to initialize dependencies: %w", err)
-	}
-	defer func() { _ = deps.Close() }()
-
-	repo := database.NewGenreReplacementRepository(deps.DB)
+	repo := database.NewGenreReplacementRepository(db)
 
 	imported := 0
 	skipped := 0
