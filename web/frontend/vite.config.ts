@@ -7,10 +7,10 @@ export default defineConfig({
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
-			strategy: ['localStorage', 'preferredLanguage', 'baseLocale'],
-			localStorageKey: 'javinizer-locale'
+			strategy: ['custom-localStorage', 'preferredLanguage', 'baseLocale'],
+			localStorageKey: 'javinizer-locale',
 		}),
-		sveltekit()
+		sveltekit(),
 	],
 	build: {
 		rollupOptions: {

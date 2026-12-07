@@ -286,3 +286,46 @@ func TestAcquireConfigFileLock_ReturnsPersistentAccessDenied(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrPermission)
 	assert.Equal(t, int32(1+lockOpenRetryAttempts), atomic.LoadInt32(&calls), "persistent access denial must be returned after bounded retries")
 }
+
+func TestRemoveLockFile_RenamesAsideBeforeRemoveOnWindows(t *testing.T) {
+	withRetryEnabled(t)
+
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "config.yaml.lock")
+	require.NoError(t, os.WriteFile(lockPath, []byte("pid=1,time=1"), 0o600))
+
+	var removedPath string
+	prevRemove := osRemoveFunc
+	osRemoveFunc = func(p string) error {
+		removedPath = p
+		return errors.New("delete pending")
+	}
+	t.Cleanup(func() { osRemoveFunc = prevRemove })
+
+	err := removeLockFile(lockPath)
+	require.Error(t, err)
+	assert.NotEqual(t, lockPath, removedPath)
+	assert.Contains(t, removedPath, ".releasing.")
+
+	_, statErr := os.Stat(lockPath)
+	assert.True(t, os.IsNotExist(statErr), "original lock path must be freed immediately even if unlinking the staged path fails")
+	_ = prevRemove(removedPath)
+}
+
+func TestRemoveLockFile_FallsBackToOriginalPathWhenRenameFails(t *testing.T) {
+	withRetryEnabled(t)
+
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "config.yaml.lock")
+	require.NoError(t, os.WriteFile(lockPath, []byte("pid=1,time=1"), 0o600))
+
+	prevRename := osRenameFunc
+	osRenameFunc = func(_, _ string) error {
+		return errors.New("rename failed")
+	}
+	t.Cleanup(func() { osRenameFunc = prevRename })
+
+	require.NoError(t, removeLockFile(lockPath))
+	_, statErr := os.Stat(lockPath)
+	assert.True(t, os.IsNotExist(statErr))
+}
