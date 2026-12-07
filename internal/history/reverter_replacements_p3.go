@@ -31,20 +31,11 @@ import (
 // ErrRestoreSourceRefused identifies a restore refusal caused by an unsafe
 // backup object. Callers can classify this through errors.Is without losing
 // the path-specific reason wrapped around it.
-var ErrRestoreSourceRefused = errors.New("restore source refused")
+var ErrRestoreSourceRefused = fsutil.ErrRestoreSourceRefused
 
 // RestoreSourceRefusedError is returned when a journaled backup is not a
 // regular, non-symlink file that can safely be used as a restore source.
-type RestoreSourceRefusedError struct {
-	Backup string
-	Reason string
-}
-
-func (e *RestoreSourceRefusedError) Error() string {
-	return fmt.Sprintf("restore source %s refused: %s", e.Backup, e.Reason)
-}
-
-func (e *RestoreSourceRefusedError) Unwrap() error { return ErrRestoreSourceRefused }
+type RestoreSourceRefusedError = fsutil.RestoreSourceRefusedError
 
 func refuseRestoreSource(backup, reason string) error {
 	logging.Warnf("replacement restore refused for backup %s: %s; backup and journal retained", backup, reason)
@@ -1042,11 +1033,7 @@ var restoreOpenReplacementSource = openRestoreSourceNoFollow
 // forwards restoreSourceNoFollow to os.OpenFile, while MemMapFs ignores the
 // unknown flag bit and relies on the caller's Lstat gate.
 func openRestoreSourceNoFollow(fsys afero.Fs, backup string) (afero.File, error) {
-	f, err := fsutil.OpenReadOnlyNoFollow(fsys, backup)
-	if errors.Is(err, fsutil.ErrOpenNoFollowSymlink) {
-		return nil, refuseRestoreSource(backup, "backup became a symlink before open")
-	}
-	return f, err
+	return fsutil.OpenRestoreSourceNoFollow(fsys, backup, refuseRestoreSource)
 }
 
 // restoreStagingOwnershipFn forwards the history restore path to the wave-7
@@ -1065,12 +1052,7 @@ var restoreStagingOwnershipFn = fsutil.RestoreStagingOwnership
 // it to classify a DESTINATION without following: a dangling symlink is an
 // existing directory entry, never the restore-able absent state Stat reports.
 func lstatRestoreSource(fs afero.Fs, backup string) (info os.FileInfo, err error) {
-	if ls, ok := fs.(afero.Lstater); ok {
-		info, _, err := ls.LstatIfPossible(backup)
-		return info, err
-	}
-	info, err = fs.Stat(backup)
-	return info, err
+	return fsutil.LstatIfPossible(fs, backup)
 }
 
 // restoreOSPath converts a possibly slash-normalized absolute path (journal
@@ -1169,414 +1151,116 @@ func copyRestoreBytesIdentityFacts(fs afero.Fs, backup, dest string, entry *mode
 }
 
 func copyRestoreBytesPublish(fs afero.Fs, backup, dest string, publish func(afero.Fs, string, string) error, noReplace bool, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
-	// Journal spellings may carry the legacy `/` form on Windows: every OS call
-	// built on dest below (the .rstr staging name -> mode fix-up Chmod,
-	// Chtimes, and ReplaceFile's native MoveFileEx on the swap) sees the
-	// OS-native spelling. See restoreOSPath for the MemMapFs-raw-Chmod miss.
 	dest = restoreOSPath(dest)
-	// Lstat is deliberately before OpenFile: Stat/Open would follow a hostile
-	// backup symlink and copy its target into the media directory.
-	sourceInfo, err := lstatRestoreSource(fs, backup)
+	src, _, openedInfo, err := fsutil.OpenVerifiedRegularFile(fsutil.OpenVerifiedRegularFileSpec{
+		FS:            fs,
+		Path:          backup,
+		OpenFn:        restoreOpenReplacementSource,
+		KindLabel:     "backup",
+		OpenErrPrefix: "read backup",
+		StatErrPrefix: "stat opened backup",
+		Refuse:        refuseRestoreSource,
+	})
 	if err != nil {
-		return restoredDestIdentity{}, fmt.Errorf("read backup: %w", err)
-	}
-	if sourceInfo == nil {
-		return restoredDestIdentity{}, refuseRestoreSource(backup, "filesystem returned no file information")
-	}
-	if sourceInfo.Mode()&os.ModeSymlink != 0 {
-		return restoredDestIdentity{}, refuseRestoreSource(backup, "backup is a symlink")
-	}
-	if !sourceInfo.Mode().IsRegular() {
-		return restoredDestIdentity{}, refuseRestoreSource(backup, fmt.Sprintf("backup is not a regular file (mode %s)", sourceInfo.Mode()))
-	}
-
-	// The open itself is platform-specific (see restoreOpenReplacementSource):
-	// POSIX passes O_NOFOLLOW through OsFs to os.OpenFile; Windows opens with
-	// FILE_FLAG_OPEN_REPARSE_POINT and refuses a reparse point on the returned
-	// handle. MemMapFs ignores unknown read flags and has no symlink
-	// representation; the Lstat+regularity gate above is therefore its
-	// available protection, with the documented residual Lstat/OpenFile TOCTOU
-	// for non-OsFs implementations.
-	src, err := restoreOpenReplacementSource(fs, backup)
-	if err != nil {
-		return restoredDestIdentity{}, fmt.Errorf("read backup: %w", err)
+		return restoredDestIdentity{}, err
 	}
 	defer func() { _ = src.Close() }()
 
-	// File.Stat is fstat for afero OsFs. Verify the object actually opened is
-	// still regular, and compare identity when the OsFs Stat_t is available.
-	openedInfo, err := src.Stat()
-	if err != nil {
-		return restoredDestIdentity{}, fmt.Errorf("stat opened backup: %w", err)
-	}
-	if openedInfo == nil || openedInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() {
-		return restoredDestIdentity{}, refuseRestoreSource(backup, "opened object is not a regular file")
-	}
-	if sourceDev, sourceIno, sourceOK := restoreSourceIdentity(sourceInfo); sourceOK {
-		if openedDev, openedIno, openedOK := restoreSourceIdentity(openedInfo); openedOK && (sourceDev != openedDev || sourceIno != openedIno) {
-			return restoredDestIdentity{}, refuseRestoreSource(backup, "opened object differs from the Lstat object")
-		}
-	}
-	// Wave-62 (codex P2, PR#215 finding F1): authenticate the OPENED backup
-	// AGAINST the journaled entry's arm-time facts (the dev/ino consistency
-	// above + the wave-25-stamped size/mtime) BEFORE any bytes reach dest.
-	// A foreign file swapped onto the backup name after the journal write used
-	// to land at dest — the removal-side quarantine refused only the unlink,
-	// so the substituted bytes already stood at dest and only cleanup was
-	// stopped. The copy now refuses up front on a stamped-facts mismatch: dest
-	// stays untouched, the entry stays live, and the foreign occupant at the
-	// backup name is preserved byte-intact. A nil or unstamped entry keeps the
-	// legacy pathname posture (the documented size/mtime residual remains).
 	if entry != nil && entry.BackupFactsStamped() {
 		if openedInfo.Size() != entry.BackupSize || openedInfo.ModTime().Unix() != entry.BackupModUnix {
 			return restoredDestIdentity{}, refuseRestoreSource(backup, fmt.Sprintf("occupant identity mismatch — journaled %d bytes @ %d, found %d bytes @ %d", entry.BackupSize, entry.BackupModUnix, openedInfo.Size(), openedInfo.ModTime().Unix()))
 		}
 	}
 
-	stagedOrdinal := restoreCopyNonce.Add(1)
-	// codex P3 R18h: stage with the backup's OWN permission bits so a revert
-	// never widens restrictive media (0600 trailer) into world-readable.
-	mode := openedInfo.Mode().Perm()
-	staged, dstFile, err := fsutil.CreateExclusiveStagingFile(fs, dest, ".rstr", stagedOrdinal, mode)
-	if err != nil {
-		return restoredDestIdentity{}, fmt.Errorf("stage restore open: %w", err)
-	}
-	// R5-3: stream with a bounded buffer — trailer-class backups can reach
-	// gigabytes; a whole-file read would exhaust memory on revert/startup
-	// recovery alike. Wave-36 (codex local review round 6, PR#215 finding F2):
-	// tee the stream through SHA-256 as it lands — the digest of the bytes this
-	// pass PUBLISHES rides the returned identity, so the rechecks and the
-	// wave-35 undo-quarantine can reject an inode-reused substitute whose
-	// content was swapped after the identity metadata still matched.
-	buf := make([]byte, 256*1024)
-	digest := sha256.New()
-	if _, cerr := io.CopyBuffer(dstFile, io.TeeReader(src, digest), buf); cerr != nil {
-		// The staged name (dest-adjacent .rstr.<ordinal>) is
-		// near-predictable: discard ONLY while it provably names the handle's
-		// inode — a substitute planted in the copy→remove window is preserved
-		// byte-intact (the wave-45 bound cleanup; it closes the handle).
-		fsutil.DiscardFailedExclusiveStaging(fs, staged, dstFile)
-		return restoredDestIdentity{}, fmt.Errorf("stage restore copy: %w", cerr)
-	}
-	var publishedSum [32]byte
-	copy(publishedSum[:], digest.Sum(nil))
-	// Wave-63 (codex P2): the opened backup's sha256 must equal the journaled
-	// BackupSHA256 — size+mtime are forgeable. Mismatch refuses before the
-	// publish: staged copy discarded, dest untouched, entry live, foreign
-	// preserved. An unstamped entry keeps the wave-25 posture.
+	var verifySHA func(string) error
 	if entry != nil && entry.BackupSHA256 != "" {
-		if hex.EncodeToString(publishedSum[:]) != entry.BackupSHA256 {
-			fsutil.DiscardFailedExclusiveStaging(fs, staged, dstFile)
-			return restoredDestIdentity{}, refuseRestoreSource(backup, fmt.Sprintf("backup sha256 mismatch — journaled %s, streamed %s", entry.BackupSHA256, hex.EncodeToString(publishedSum[:])))
+		verifySHA = func(streamed string) error {
+			if streamed != entry.BackupSHA256 {
+				return refuseRestoreSource(backup, fmt.Sprintf("backup sha256 mismatch — journaled %s, streamed %s", entry.BackupSHA256, streamed))
+			}
+			return nil
 		}
 	}
-	// Wave-8 codex P2 follow-up: hand the staged inode back to the backup's
-	// owner BEFORE the swap, mirroring the downloader's rollback restore
-	// (install_overwrite.go). A privileged history restore (or startup sweep —
-	// both funnels share this staging path) of a backup owned by another
-	// account otherwise loses the original uid/gid the moment the backup is
-	// deleted after the swap. Best-effort semantics ride the helper: EPERM
-	// escalations are swallowed there and restore resilience is unchanged.
-	// wave-29 (codex P1, PR#215): the hand-off is fchown THROUGH THE OPEN
-	// HANDLE — the mode re-assert at create, the ownership here, and the times
-	// inside CloseStaged all ride the descriptor, so a directory writer
-	// renaming the staged name away and planting a symlink inside the window
-	// can no longer redirect chmod/times/chown onto an arbitrary target (the
-	// pre-wave-29 path-based calls on the staged name would have followed the
-	// planted link). Virtual filesystems keep name-based fallback legs against
-	// the stored spelling inside the fsutil helpers (they have no symlink
-	// model).
-	restoreStagingOwnershipFn(fs, dstFile, openedInfo)
-	// wave-30 (codex P1, PR#215): the whole staging tail — identity proof,
-	// times, close, publish — runs through fsutil.PublishStagedBound, which
-	// binds the staged identity ACROSS the publish (hold-through-publish +
-	// post-publish reverify + bounded re-stage-from-handle loop on POSIX;
-	// prove-close-publish-reverify on Windows). The wave-29 proof alone left
-	// a verify→publish window in which a directory writer could rename the
-	// staged name away and plant a substitute that the path publish then
-	// installed at dest — genuine backup bytes were consumed afterwards. The
-	// caller-facing phase split below preserves every pre-wave-30 wrap text
-	// and cleanup posture: an unproven staged name is never removed; a
-	// proven-ours staged name is removed exactly where wave-29 removed it.
-	// wave-31 (codex local round 1, PR#215 finding L1): the Info variant hands
-	// back the post-publish-VERIFIED destination object — the staged inode as
-	// it landed — so the caller can revalidate dest against exactly what this
-	// restore published before deleting the backup or consuming the journal.
-	published, pubErr := publishStagedBoundInfoFn(fsutil.StagedPublish{
-		FS:          fs,
-		Publish:     publish,
-		NoReplace:   noReplace,
-		Staged:      staged,
-		Handle:      dstFile,
-		Dest:        dest,
-		Atime:       openedInfo.ModTime(),
-		Mtime:       openedInfo.ModTime(),
-		ApplyTimes:  true,
-		Suffix:      ".rstr",
-		NextOrdinal: func() uint64 { return restoreCopyNonce.Add(1) },
+
+	published, publishedSum, err := fsutil.StreamVerifiedStaged(fsutil.StreamVerifiedStagedSpec{
+		FS:                      fs,
+		Src:                     src,
+		Dest:                    dest,
+		Suffix:                  ".rstr",
+		Mode:                    openedInfo.Mode().Perm(),
+		NextOrdinal:             func() uint64 { return restoreCopyNonce.Add(1) },
+		BufferSize:              256 * 1024,
+		ComputeSHA256:           true,
+		VerifySHA256:            verifySHA,
+		ApplyMetadataFrom:       openedInfo,
+		RestoreOwnershipFn:      restoreStagingOwnershipFn,
+		Publish:                 publish,
+		NoReplace:               noReplace,
+		PublishBoundInfoFn:      publishStagedBoundInfoFn,
+		AcceptCompletedWithInfo: true,
+		Labels: fsutil.StagedStreamErrorLabels{
+			StageOpen: "stage restore open",
+			Copy:      "stage restore copy",
+			Identity:  "stage restore identity",
+			Times:     "stage restore times",
+			Close:     "stage restore close",
+			Swap:      "swap staged restore",
+			LogPrefix: "replacement restore: ",
+		},
 	})
-	if pubErr != nil {
-		var timesErr *fsutil.StagingTimesError
-		switch {
-		case errors.Is(pubErr, fsutil.ErrPublishStagedVerify):
-			return restoredDestIdentity{}, fmt.Errorf("stage restore identity: %w", pubErr)
-		case errors.As(pubErr, &timesErr):
-			// Codex P2 (r26): the handle was released before the name was
-			// cleaned — a directory writer can replace .rstr.* afterwards, so
-			// removing it by pathname could delete foreign bytes. ONLY a
-			// rename-based vacate is safe; the timeline's windows have been
-			// salted (<suffix>.<ordinal>), so the retained residue is inert.
-			// Never Remove it blind; document and warn per the retain posture
-			// already used by the claim/release helpers (wave-57/62).
-			// Codex P2 (r26): the staged name was closed BEFORE this cleanup;
-			// a directory writer can replace the name afterwards, so a
-			// pathname Remove could delete foreign bytes. The stage names are
-			// O_EXCL + ordinal-salted (.rstr.<n>) so their residue is inert;
-			// retain with a warn — never unlink the unproven name.
-			logging.Warnf("replacement restore: staged name %s left in place after the times failure (closed handle, unverifiable post-close identity) — residue is inert, manual cleanup advised", staged)
-			return restoredDestIdentity{}, fmt.Errorf("stage restore times: %w", pubErr)
-		case errors.Is(pubErr, fsutil.ErrPublishStagedClose):
-			logging.Warnf("replacement restore: staged name %s left in place after the close failure (closed handle, unverifiable post-close identity) — residue is inert, manual cleanup advised", staged)
-			return restoredDestIdentity{}, fmt.Errorf("stage restore close: %w", pubErr)
-		default:
-			// Wave-34 (codex local review round 4, PR#215 finding F3): a
-			// publish failure carrying fsutil.ErrPublishCompleted proves the
-			// DESTINATION already carries the staged bytes while fsutil
-			// DELIBERATELY left the staged name in place — the POSIX hard-link
-			// fallback's staged cleanup could not re-prove it
-			// (fsutil.ErrPublishNoReplaceStagedUnverified: the name may now
-			// address a foreign object swapped on mid-window) or its unlink
-			// failed with the destination rollback failing too (wave-20). An
-			// unlink here could destroy those possibly-foreign bytes, so the
-			// staged cleanup runs ONLY for error classes that prove nothing
-			// was published (our own staged copy, safe to drop); the retained
-			// litter is a transient staging name, never a backup-grammar file.
-			// r12: the ENOSYS leg (a platform with no fd-scoped times primitive)
-			// joins the completed class too — the times are SKIPPED after an
-			// identity-verified publish (the name-based fallback is refused),
-			// and the successful publish itself consumed the staged name, so
-			// there the skipped Remove has nothing to do; the posture is shared.
-			// Wave-61 (codex P2, PR#215): when that completed leg carries a
-			// VERIFIED non-nil identity (the ENOSYS-times-skipped publish —
-			// fsutil.PublishStagedBoundInfo hands back the post-publish-verified
-			// destination stat), the publish SUCCEEDED: dest provably carries
-			// the restored bytes. Treat it as a successful restore — hand the
-			// identity back so the caller's wave-31 revalidation + backup
-			// removal + journal consumption run exactly like the plain-success
-			// leg; on drift mid-revalidation the caller's wave-31 refusal
-			// fires (no consumption, no overwrite of a substitute). Pre-wave-61
-			// this returned the error, so the backup + journal entry were never
-			// consumed and every retry republished and failed again. A nil
-			// identity (the hard-link fallback's staged-cleanup refusal /
-			// rollback failure) keeps the legacy completed discipline below: no
-			// verified identity to revalidate against.
-			if fsutil.PublishCompleted(pubErr) && published != nil {
-				return restoredDestIdentityFromContent(published, publishedSum), nil
-			}
-			if fsutil.PublishCompleted(pubErr) {
-				logging.Warnf("staged restore copy %s left in place — publish completed but the staged name could not be re-proven (possibly foreign); manual cleanup advised: %v", staged, pubErr)
-			} else {
-				_ = fs.Remove(staged)
-			}
-			return restoredDestIdentity{}, fmt.Errorf("swap staged restore: %w", pubErr)
-		}
+	if err != nil {
+		return restoredDestIdentity{}, err
 	}
 	return restoredDestIdentityFromContent(published, publishedSum), nil
 }
 
-// openRearmSource opens the destination whose bytes must rebuild a removed
-// backup (journal-consumption compensation, rearmReplacementBackup) under the
-// SAME discipline copyRestoreBytes applies to the backup open: Lstat first
-// (never following the final component), require a regular non-symlink file,
-// open through the platform no-follow seam, then verify the opened object is
-// still that same regular file (dev+inode identity when the filesystem
-// exposes it). Wave-10 codex follow-up: the compensation path used to copy
-// dest→backup via a plain path open, so an attacker swapping the destination
-// for a symlink between the backup removal and the re-arm got a PROTECTED
-// file copied into the media-dir backup, armed for a later restore. The
-// caller MUST stream from the returned handle — reopening the path would
-// re-widen exactly this Lstat→open window.
 func openRearmSource(fs afero.Fs, dest string) (afero.File, error) {
-	sourceInfo, err := lstatRestoreSource(fs, dest)
-	if err != nil {
-		return nil, fmt.Errorf("re-arm source %s: %w", dest, err)
-	}
-	if sourceInfo == nil {
-		return nil, refuseRestoreSource(dest, "filesystem returned no file information")
-	}
-	if sourceInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, refuseRestoreSource(dest, "destination is a symlink")
-	}
-	if !sourceInfo.Mode().IsRegular() {
-		return nil, refuseRestoreSource(dest, fmt.Sprintf("destination is not a regular file (mode %s)", sourceInfo.Mode()))
-	}
-
-	// Waves 7–9 discipline mirrored from copyRestoreBytes: POSIX passes
-	// O_NOFOLLOW through OsFs to os.OpenFile (a symlink swapped in after the
-	// Lstat gate fails here); Windows opens with FILE_FLAG_OPEN_REPARSE_POINT
-	// and refuses a reparse point on the returned handle. MemMapFs ignores the
-	// unknown read flag and has no symlink model; the Lstat+regularity gate
-	// above is its available protection.
-	src, err := restoreOpenReplacementSource(fs, dest)
-	if err != nil {
-		return nil, fmt.Errorf("re-arm source %s: %w", dest, err)
-	}
-	openedInfo, err := src.Stat()
-	if err != nil {
-		_ = src.Close()
-		return nil, fmt.Errorf("stat opened re-arm source %s: %w", dest, err)
-	}
-	if openedInfo == nil || openedInfo.Mode()&os.ModeSymlink != 0 || !openedInfo.Mode().IsRegular() {
-		_ = src.Close()
-		return nil, refuseRestoreSource(dest, "opened object is not a regular file")
-	}
-	if sourceDev, sourceIno, sourceOK := restoreSourceIdentity(sourceInfo); sourceOK {
-		if openedDev, openedIno, openedOK := restoreSourceIdentity(openedInfo); openedOK && (sourceDev != openedDev || sourceIno != openedIno) {
-			_ = src.Close()
-			return nil, refuseRestoreSource(dest, "opened object differs from the Lstat object")
-		}
-	}
-	return src, nil
+	src, _, _, err := fsutil.OpenVerifiedRegularFile(fsutil.OpenVerifiedRegularFileSpec{
+		FS:            fs,
+		Path:          dest,
+		OpenFn:        restoreOpenReplacementSource,
+		KindLabel:     "destination",
+		OpenErrPrefix: fmt.Sprintf("re-arm source %s", dest),
+		StatErrPrefix: fmt.Sprintf("stat opened re-arm source %s", dest),
+		Refuse:        refuseRestoreSource,
+	})
+	return src, err
 }
 
-// copyRearmSourceBytes streams an already-open, identity-verified re-arm
-// source into the backup path through an EXCLUSIVELY OWNED same-directory
-// staging file + a no-replace publish — fsutil.CopyFileFs's write side
-// WITHOUT its path re-open, which would drop the no-follow handle
-// openRearmSource established.
-//
-// Wave-15: the publish is fsutil.PublishNoReplace, never a bare rename — an
-// occupied backup name yields fsutil.ErrPublishCollision (staged copy dropped,
-// foreign bytes intact) instead of a silent clobber. Wave-17: a volume that
-// cannot express no-replace at all yields fsutil.ErrPublishNoReplaceUnsupported
-// through the same publish error — the caller's re-arm failure stays the
-// kept+warn posture (the conservative leg), never a replacing rename.
-//
-// Wave-21 (codex P1, PR#215): the stage is fsutil.CreateExclusiveStagingFile
-// (O_EXCL — the staged inode is PROVABLY ours) with the caller's requested
-// mode applied at create, and ALL remaining metadata (times, ownership) is
-// applied BEFORE the publish. The pre-wave-21 flow ran
-// RestoreStagingOwnership/Chmod/Chtimes on the PUBLISHED backup path: in a
-// directory writable by another user the name could be swapped for a
-// symlink inside the publish→metadata window, and the path-based
-// chown/chmod/chtimes would follow the link to an arbitrary target. Path
-// operations on the O_EXCL-created staged name are safe, and the published
-// backup lands with the requested mode+times+ownership complete — NO
-// post-publish metadata calls remain in this flow.
-//
-// wave-29 (codex P1, PR#215) hardens the pre-publish operations themselves:
-// O_EXCL pins the INODE, not the NAME — a directory writer can still rename
-// the staged name away and plant a symlink on it inside the copy/metadata
-// window, so times+ownership+the publish-time identity proof now ride the
-// OPEN HANDLE (fsutil.CloseStaged applies fd-scoped times before closing;
-// fsutil.RestoreStagingOwnership takes the handle for fchown;
-// fsutil.VerifyStagedIdentity must pass before the path-based publish may
-// run). On identity failure the staged name is foreign: the handle is
-// closed, NOTHING is removed at the name (removing it would delete the
-// plant), and the failure classifies like every other pre-publish failure
-// (rearmPendingKind → rearm-refused).
 func copyRearmSourceBytes(fs afero.Fs, src io.Reader, backup string, info os.FileInfo) error {
 	if err := fs.MkdirAll(filepath.Dir(backup), config.DirPerm); err != nil {
 		return fmt.Errorf("re-arm create backup directory: %w", err)
 	}
-	// info == nil keeps wave-9's copy-only posture with the default mode;
-	// otherwise the requested permission bits land on the staged inode at
-	// create (CreateExclusiveStagingFile re-asserts them past the umask).
 	mode := os.FileMode(config.FilePerm)
 	if info != nil {
 		mode = info.Mode().Perm()
 	}
-	staged, dstFile, err := fsutil.CreateExclusiveStagingFile(fs, backup, rearmStagingSuffix, rearmCopyNonce.Add(1), mode)
-	if err != nil {
-		return fmt.Errorf("re-arm staging backup %s: %w", backup, err)
-	}
-	if _, cerr := io.Copy(dstFile, src); cerr != nil {
-		// Same wave-45 bound discard as the restore copy: the staged name
-		// (backup-adjacent .dlrarm.<ordinal>) is near-predictable — unlink it
-		// only while it provably names the handle's inode, preserving any
-		// mid-window substitute byte-intact. The helper closes the handle.
-		fsutil.DiscardFailedExclusiveStaging(fs, staged, dstFile)
-		return fmt.Errorf("re-arm copy bytes for %s: %w", backup, cerr)
-	}
-	if info != nil {
-		// Wave-14's ownership hand-off, pre-publish and now THROUGH THE HANDLE
-		// (wave-29): the staged inode receives the original backup's uid/gid via
-		// fchown before it becomes the backup. Best-effort semantics ride the
-		// helper (EPERM swallowed; windows no-op), same as the restore path.
-		restoreStagingOwnershipFn(fs, dstFile, info)
-	}
-	// wave-30 (codex P1, PR#215): the staging tail runs through
-	// fsutil.PublishStagedBound (same bind as the restore path): the wave-29
-	// pre-publish proof alone left a verify→publish window where the staged
-	// name could be swapped for a plant that the no-replace publish then
-	// installed at the ABSENT backup name, while the caller consumed the
-	// journal as if the re-arm landed. The bound helper holds the handle
-	// through the publish and re-verifies afterwards (POSIX recovery loop).
-	// info == nil skips the times leg entirely (pre-wave-30 parity).
-	var atime, mtime time.Time
-	if info != nil {
-		atime, mtime = info.ModTime(), info.ModTime()
-	}
-	pubErr := fsutil.PublishStagedBound(fsutil.StagedPublish{
-		FS:          fs,
-		Publish:     func(fsys afero.Fs, src, dst string) error { return rearmPublishFn(fsys, src, dst) },
-		NoReplace:   true,
-		Staged:      staged,
-		Handle:      dstFile,
-		Dest:        backup,
-		Atime:       atime,
-		Mtime:       mtime,
-		ApplyTimes:  info != nil,
-		Suffix:      rearmStagingSuffix,
-		NextOrdinal: rearmNextOrdinal,
+	_, _, err := fsutil.StreamVerifiedStaged(fsutil.StreamVerifiedStagedSpec{
+		FS:                 fs,
+		Src:                src,
+		Dest:               backup,
+		Suffix:             rearmStagingSuffix,
+		Mode:               mode,
+		NextOrdinal:        rearmNextOrdinal,
+		ApplyMetadataFrom:  info,
+		RestoreOwnershipFn: restoreStagingOwnershipFn,
+		Publish:            func(fsys afero.Fs, s, d string) error { return rearmPublishFn(fsys, s, d) },
+		NoReplace:          true,
+		PublishBoundInfoFn: func(sp fsutil.StagedPublish) (os.FileInfo, error) {
+			return nil, fsutil.PublishStagedBound(sp)
+		},
+		Labels: fsutil.StagedStreamErrorLabels{
+			StageOpen: fmt.Sprintf("re-arm staging backup %s", backup),
+			Copy:      fmt.Sprintf("re-arm copy bytes for %s", backup),
+			Identity:  fmt.Sprintf("re-arm stage backup identity %s", backup),
+			Times:     fmt.Sprintf("re-arm stage backup times %s", backup),
+			Close:     fmt.Sprintf("re-arm close backup %s", backup),
+			Swap:      fmt.Sprintf("re-arm install backup %s", backup),
+			LogPrefix: "replacement re-arm: ",
+		},
 	})
-	if pubErr != nil {
-		// Wave-15 (codex P2): publish the staged re-arm with NO-REPLACE
-		// semantics. The original backup was REMOVED by the caller before
-		// this compensation ran, so the window between staging the copy and
-		// the publish is wide: a foreign writer claiming the backup name
-		// mid-window would be destroyed by a plain rename, destroying
-		// unrelated bytes with no ledger trace. The no-replace publish
-		// refuses an occupied backup name instead; callers disarm any re-arm
-		// failure into a restore-pending marker (kinds: rearm-refused unless
-		// the publish definitely completed — fsutil.PublishCompleted — the
-		// only post-publish signal left), so the collision surfaces through
-		// the typed fsutil.ErrPublishCollision class with the foreign bytes
-		// intact and the staged copy dropped. wave-30's identity break /
-		// exhaustion classes take the same unproven-name classification.
-		var timesErr *fsutil.StagingTimesError
-		switch {
-		case errors.Is(pubErr, fsutil.ErrPublishStagedVerify):
-			// The staged name is unproven (foreign): left untouched, handle
-			// already closed by the helper — wave-29 posture.
-			return fmt.Errorf("re-arm stage backup identity %s: %w", backup, pubErr)
-		case errors.As(pubErr, &timesErr):
-			_ = fs.Remove(staged)
-			return fmt.Errorf("re-arm stage backup times %s: %w", backup, pubErr)
-		case errors.Is(pubErr, fsutil.ErrPublishStagedClose):
-			_ = fs.Remove(staged)
-			return fmt.Errorf("re-arm close backup %s: %w", backup, pubErr)
-		default:
-			// Wave-34 (codex local review round 4, PR#215 finding F3): the
-			// staged-cleanup discipline of the restore publish applies here too
-			// — an fsutil.ErrPublishCompleted-carrying publish failure (the
-			// wave-33 staged-cleanup refusal, joined with the completed class,
-			// or the wave-20 rollback-failure leg) left the staged name in place
-			// DELIBERATELY because it may address a foreign object; the backup
-			// name already carries this operation's bytes. Refuse the cleanup
-			// for that class and drop only provably-unpublished staged copies.
-			// r12: the ENOSYS leg (platform without an fd-scoped times primitive)
-			// joins the completed class with the times SKIPPED after a verified
-			// publish — its successful publish consumed the staged name, so the
-			// skipped Remove below is a no-op there too (same posture, nothing
-			// foreign ever stamped or removed by the times leg).
-			if fsutil.PublishCompleted(pubErr) {
-				logging.Warnf("staged re-arm copy %s left in place — publish completed but the staged name could not be re-proven (possibly foreign); manual cleanup advised: %v", staged, pubErr)
-			} else {
-				_ = fs.Remove(staged)
-			}
-			return fmt.Errorf("re-arm install backup %s: %w", backup, pubErr)
-		}
+	if err != nil {
+		return err
 	}
 	fsutil.SetHiddenAttribute(fs, backup)
 	return nil

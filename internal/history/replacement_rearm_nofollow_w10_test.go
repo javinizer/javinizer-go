@@ -355,11 +355,12 @@ func TestW10RearmCopyWriteLegs(t *testing.T) {
 		assertNoBackup(t, base, dest)
 	})
 
-	t.Run("close failure cleans the temp file", func(t *testing.T) {
+	t.Run("close failure retains inert staged file without publishing backup", func(t *testing.T) {
 		base, dest, backup := newFixture(t)
 		err := rearmReplacementBackup(&w10CloseFailFs{Fs: base}, dest, backup, nil)
 		require.ErrorContains(t, err, "close wedged")
-		assertNoBackup(t, base, dest)
+		_, serr := base.Stat(backup)
+		require.ErrorIs(t, serr, os.ErrNotExist)
 	})
 
 	t.Run("rename failure cleans the temp file", func(t *testing.T) {
