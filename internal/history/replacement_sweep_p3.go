@@ -117,6 +117,11 @@ func IsReplacementBackupName(name string) bool {
 	return replacementBackupName.MatchString(name)
 }
 
+func destinationBaseFromBackupName(baseName string) string {
+	stem := strings.TrimSuffix(baseName, replacementBackupName.FindString(baseName))
+	return fsutil.StripHiddenBackupPrefix(stem)
+}
+
 // warnRetainedUnjournaledBackup keeps name-only matches inspectable. Marker
 // shape is not ownership proof, so the conservative restore posture leaves
 // manual deletion to the user when no journal entry proves Javinizer created it.
@@ -1226,8 +1231,7 @@ func (s *ReplacementSweeper) SweepDestinations(ctx context.Context, destinations
 			// belonging to a destination the caller never named. Both sides are
 			// compared under the probe-aware sweepSlash key, so separator and
 			// case normalization stay exactly DestKey-consistent.
-			candidateDest := sweepSlash(filepath.Join(g.enumDir,
-				strings.TrimSuffix(e.Name(), replacementBackupName.FindString(e.Name()))))
+			candidateDest := sweepSlash(filepath.Join(g.enumDir, destinationBaseFromBackupName(e.Name())))
 			matched := false
 			for _, destKey := range g.destKeys {
 				if candidateDest == destKey {
@@ -1261,7 +1265,7 @@ func (s *ReplacementSweeper) sweepOne(ctx context.Context, idx *replacementLedge
 	// plus conditional case folding); actual fs paths keep their recorded case.
 	backupKey := sweepSlash(backup)
 
-	dest := strings.TrimSuffix(backup, replacementBackupName.FindString(e.Name()))
+	dest := filepath.FromSlash(dirSlash + "/" + destinationBaseFromBackupName(e.Name()))
 
 	// The marker is an on-disk cross-process exclusion. Acquire it before
 	// reading or changing ownership state: the downloader creates the same

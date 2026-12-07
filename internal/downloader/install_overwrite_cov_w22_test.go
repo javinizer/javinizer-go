@@ -22,7 +22,7 @@ func resetBackupOrdinalW22(t *testing.T) {
 }
 
 func backupCandidateW22(dest, opID string, ordinal uint64) string {
-	return dest + backupSuffixForDest + "." + sha1hex8(opID) + "." + strconv.FormatUint(ordinal, 16)
+	return fsutil.HiddenSiblingPath(dest, backupSuffixForDest+"."+sha1hex8(opID)+"."+strconv.FormatUint(ordinal, 16))
 }
 
 func TestInstallOverwritingW22_OccupiedBackupNamesAdvanceWithoutClobber(t *testing.T) {

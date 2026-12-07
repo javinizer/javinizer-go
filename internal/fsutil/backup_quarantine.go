@@ -95,6 +95,7 @@ func ClaimBackupQuarantineName(fs afero.Fs, backup string, randReader io.Reader,
 				ReleaseBackupQuarantineReservation(fs, candidate, info, logPrefix)
 				return "", nil, fmt.Errorf("close quarantine reservation %s: %w", candidate, cerr)
 			}
+			SetHiddenAttribute(fs, candidate)
 			return candidate, info, nil
 		case os.IsExist(rerr):
 			continue

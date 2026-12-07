@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -94,7 +95,7 @@ func TestUndoPolicyCapturedBeforePublication(t *testing.T) {
 			ledger := f.ledger(t, result)
 			require.NotNil(t, ledger.UndoRetention)
 			require.Equal(t, enabled, *ledger.UndoRetention)
-			backups, err := filepath.Glob(f.dest + ".dlbak.*")
+			backups, err := filepath.Glob(fsutil.HiddenSiblingPath(f.dest, ".dlbak.*"))
 			require.NoError(t, err)
 			if enabled {
 				require.Len(t, ledger.Replacements, 1)
@@ -187,7 +188,7 @@ func TestUndoPolicyForeignBackupSubstitutionPreserved(t *testing.T) {
 	f := newUndoPolicyFixture(t, false)
 	var backup string
 	f.cmd.PublicationFence = postPublishFence{movie: f.cmd.Movie, after: func() {
-		backups, err := filepath.Glob(f.dest + ".dlbak.*")
+		backups, err := filepath.Glob(fsutil.HiddenSiblingPath(f.dest, ".dlbak.*"))
 		require.NoError(t, err)
 		require.Len(t, backups, 1)
 		backup = backups[0]
@@ -241,7 +242,7 @@ func TestUndoPolicyOrdinaryOrganizeCopy(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, finalNFO, result.NFOPath)
 			ledger := f.ledger(t, result)
-			backups, err := filepath.Glob(finalNFO + ".dlbak.*")
+			backups, err := filepath.Glob(fsutil.HiddenSiblingPath(finalNFO, ".dlbak.*"))
 			require.NoError(t, err)
 			if enabled {
 				require.Len(t, backups, 1)

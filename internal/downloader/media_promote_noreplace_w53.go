@@ -126,6 +126,7 @@ func promotePosterCandidateNoReplace(fs afero.Fs, candidate, destPath string, pr
 		}
 	}
 	if rerr == nil {
+		fsutil.ClearHiddenForDestination(fs, destPath)
 		return promotePosterCandidateSucceeded, nil
 	}
 	if errors.Is(rerr, errStagedInputSubstituted) {
