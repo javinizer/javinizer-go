@@ -2,8 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,12 +157,11 @@ func (c *TempDirCleaner) CleanJobTempDir(id string) {
 		logging.Warnf("DeleteJob: refusing to clean temp poster dir with invalid job ID: %v", err)
 		return
 	}
-	tempPosterDir := filepath.Join(c.tempDir, "posters", id)
 	if c.fs != nil {
-		if err := fsutil.AferoRemoveAll(c.fs, tempPosterDir); err != nil {
+		if err := poster.CleanJobTempDir(c.fs, c.tempDir, id); err != nil {
 			logging.Warnf("Failed to clean up temp posters for job %s: %v", id, err)
 		} else {
-			logging.Debugf("[Job %s] Cleaned up temporary poster directory: %s", id, tempPosterDir)
+			logging.Debugf("[Job %s] Cleaned up temporary poster directory: %s", id, poster.TempPosterDir(c.tempDir, id))
 		}
 	}
 }
@@ -291,7 +288,7 @@ func (c *TempDirCleaner) ReconcileRekeyWitnesses(ctx context.Context) (int, erro
 				logging.Warnf("rekey witness %s unreadable/corrupt — left in place", wpath)
 				continue
 			}
-			if !witnessLegBasename(w.OldID) || !witnessLegBasename(w.NewID) {
+			if !poster.IsSafePosterFileID(w.OldID) || !poster.IsSafePosterFileID(w.NewID) {
 				logging.Warnf("rekey witness %s carries unsafe id fields — left in place", wpath)
 				continue
 			}
@@ -406,11 +403,6 @@ func arbitrateResults(job *models.Job) (map[string]*resultstore.MovieResult, boo
 		return nil, false
 	}
 	return snap.Results, true
-}
-
-func witnessLegBasename(s string) bool {
-	return s != "" && s != "." && s != ".." && filepath.Base(s) == s &&
-		!strings.ContainsAny(s, "/\\")
 }
 
 // reconcileParkedPosterBackups re-homes .rsbak.*/.dlbak legs a crash or
@@ -608,7 +600,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 		for _, e2 := range entries2 {
 			n2 := e2.Name()
 			idx := strings.LastIndex(n2, ".rsbak.")
-			if idx < 0 || !isBackupNonce(n2[idx+len(".rsbak."):]) {
+			if idx < 0 || !poster.IsBackupNonce(n2[idx+len(".rsbak."):]) {
 				continue
 			}
 			remaining[n2[idx+len(".rsbak."):]] = true
@@ -817,11 +809,11 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 						if wantSHA == "" {
 							continue
 						}
-						switch shaContentHex(canonData) == wantSHA {
+						switch poster.SHA256Hex(canonData) == wantSHA {
 						case true:
 							matchedCanon = true
 						}
-						if shaContentHex(bakData) == wantSHA {
+						if poster.SHA256Hex(bakData) == wantSHA {
 							matchedBak = true
 						}
 					}
@@ -875,7 +867,7 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 // means a poster id containing the token (codex cloud P2 @541).
 func isParkedBackupName(name string) bool {
 	i := strings.LastIndex(name, ".rsbak.")
-	if i < 0 || !isBackupNonce(name[i+len(".rsbak."):]) {
+	if i < 0 || !poster.IsBackupNonce(name[i+len(".rsbak."):]) {
 		return false
 	}
 	pre := name[:i]
@@ -923,7 +915,7 @@ const commitWitnessPrefix = ".commit-"
 // commitAnchored mirrors markerAnchored for the ".commit-" lane: prefix plus
 // the hex.hex nonce tail — never a parked-leg interpretation.
 func commitAnchored(name string) bool {
-	return strings.HasPrefix(name, commitWitnessPrefix) && hexLowerHexTail(name)
+	return strings.HasPrefix(name, commitWitnessPrefix) && poster.HexLowerHexTail(name)
 }
 
 // tokenForNonce finds the commit token produced by the SAME op (nonce pair).
@@ -994,29 +986,6 @@ func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, poste
 	return best, found
 }
 
-// isBackupNonce matches the "<hex>.<hex>" park-path tail, preventing dotted
-// poster ids from misclassifying as backups (audit F-R5-3).
-func isBackupNonce(s string) bool {
-	parts := strings.Split(s, ".")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return false
-	}
-	for _, p := range parts {
-		for _, ch := range p {
-			if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// shaContentHex hashes a poster leg for witness arbitration.
-func shaContentHex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
 // reconcilePromoteWitness arbitrates one .promote- witness against the
 // durable job row: the commit landed when any stored result's poster source
 // URL equals the witnessed URL (only the witness is swept then). Otherwise
@@ -1030,7 +999,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 		logging.Warnf("promote witness %s unreadable/corrupt — left in place", wpath)
 		return 0
 	}
-	if !witnessLegBasename(w.PosterID) {
+	if !poster.IsSafePosterFileID(w.PosterID) {
 		logging.Warnf("promote witness %s carries an unsafe poster id — left in place", wpath)
 		return 0
 	}
@@ -1102,7 +1071,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 						logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
 						continue
 					}
-					if shaContentHex(data) != oldSHA {
+					if poster.SHA256Hex(data) != oldSHA {
 						if rmErr := c.fs.Remove(canon); rmErr != nil {
 							clean = false
 							logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
@@ -1135,7 +1104,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 				logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
 				continue
 			}
-			if shaContentHex(data) != oldSHA {
+			if poster.SHA256Hex(data) != oldSHA {
 				if rmErr := c.fs.Remove(canon); rmErr != nil {
 					clean = false
 					logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
@@ -1175,7 +1144,7 @@ func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, w
 		logging.Warnf("crop witness %s unreadable/corrupt — left in place", wpath)
 		return 0
 	}
-	if !witnessLegBasename(w.PosterID) || !witnessLegBasename(w.StageID) {
+	if !poster.IsSafePosterFileID(w.PosterID) || !poster.IsSafePosterFileID(w.StageID) {
 		logging.Warnf("crop witness %s carries unsafe id fields — left in place", wpath)
 		return 0
 	}

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -75,121 +74,6 @@ func seedPosterPair(t *testing.T, fs afero.Fs, dir, id string) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, id+"-full.jpg"), []byte("full-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, id+".jpg"), []byte("crop-bytes"), 0o644))
-}
-
-func TestBackupPosterPairDefaultsFs(t *testing.T) {
-	b := backupPosterPair(nil, t.TempDir(), "JOB-X", "PID-9")
-	require.NotNil(t, b)
-	b.restore() // nothing existed: no writes, no warnings
-}
-
-func TestBackupPosterPairMarksUnreadables(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	dir := "posters/JOB-U"
-	seedPosterPair(t, mem, dir, "PID-U")
-	fs := &brokenFS{Fs: mem, failOpen: func(n string) bool { return true }}
-	b := backupPosterPair(fs, "", "JOB-U", "PID-U")
-	assert.True(t, b.fullUnreadable)
-	assert.True(t, b.croppedUnreadable)
-	// unreadable files must never be removed by restore
-	mem2 := afero.NewMemMapFs()
-	seedPosterPair(t, mem2, dir, "PID-U")
-	b2 := backupPosterPair(&brokenFS{Fs: mem2, failOpen: func(n string) bool { return filepath.Base(n) == "PID-U-full.jpg" }}, "", "JOB-U", "PID-U")
-	assert.True(t, b2.fullUnreadable)
-	assert.False(t, b2.croppedUnreadable)
-	b2.restore()
-	_, err := mem2.Stat(filepath.Join(dir, "PID-U-full.jpg"))
-	assert.NoError(t, err, "unreadable-marked files are left untouched by restore")
-}
-
-func TestPosterPairBackupRestoreErrorsWarn(t *testing.T) {
-	t.Run("missing file but remove fails", func(t *testing.T) {
-		mem := afero.NewMemMapFs()
-		fs := &brokenFS{Fs: mem, failRemove: func(n string) bool { return true }}
-		// Backup sees nothing (fresh fs), restore tries to remove anyway.
-		b := backupPosterPair(fs, "", "JOB-R", "PID-R")
-		b.restore()
-	})
-	t.Run("existed but rewrite fails", func(t *testing.T) {
-		mem := afero.NewMemMapFs()
-		dir := "posters/JOB-W"
-		seedPosterPair(t, mem, dir, "PID-W")
-		// Backup on the healthy fs captures bytes; restore through a write-broken fs.
-		healthy := backupPosterPair(mem, "", "JOB-W", "PID-W")
-		fs := &brokenFS{Fs: mem, failOpenFile: func(n string) bool { return true }}
-		healthy.fs = fs
-		healthy.restore()
-	})
-}
-
-func TestPromoteStagedPosterPairNilFsOnRealTemp(t *testing.T) {
-	finalize, err := promoteStagedPosterPair(nil, t.TempDir(), "JOB-NIL", "ST-1", "PID-N")
-	require.NoError(t, err)
-	finalize()
-}
-
-func TestPromoteStagedPosterPairFailureArms(t *testing.T) {
-	setup := func(t *testing.T) (*brokenFS, string) {
-		mem := afero.NewMemMapFs()
-		dir := "posters/JOB-P"
-		seedPosterPair(t, mem, dir, "PID-P") // installed pair
-		seedPosterPair(t, mem, dir, "ST-1")  // staged pair to promote
-		return &brokenFS{Fs: mem}, dir
-	}
-
-	t.Run("non-exist stat error rolls back", func(t *testing.T) {
-		fs, _ := setup(t)
-		fs.failStat = func(n string) bool { return strings.Contains(n, "ST-1-full") }
-		_, err := promoteStagedPosterPair(fs, "", "JOB-P", "ST-1", "PID-P")
-		require.ErrorContains(t, err, "stat wedged")
-	})
-
-	t.Run("park rename failure", func(t *testing.T) {
-		fs, _ := setup(t)
-		fs.failRenameAt = map[int]bool{1: true}
-		_, err := promoteStagedPosterPair(fs, "", "JOB-P", "ST-1", "PID-P")
-		require.ErrorContains(t, err, "park previous poster")
-	})
-
-	t.Run("promote rename failure unparks", func(t *testing.T) {
-		fs, dir := setup(t)
-		fs.failRenameAt = map[int]bool{2: true}
-		_, err := promoteStagedPosterPair(fs, "", "JOB-P", "ST-1", "PID-P")
-		require.ErrorContains(t, err, "promote staged poster")
-		// The parked existing full file was restored by the rollback.
-		bytes, readErr := afero.ReadFile(fs.Fs, filepath.Join(dir, "PID-P-full.jpg"))
-		require.NoError(t, readErr)
-		assert.Equal(t, "full-bytes", string(bytes))
-	})
-
-	t.Run("rollback warn on failed unpromote remove", func(t *testing.T) {
-		fs, _ := setup(t)
-		fs.failRenameAt = map[int]bool{3: true} // cropped park fails after full promoted
-		fs.failRemove = func(n string) bool { return strings.HasSuffix(n, "PID-P-full.jpg") }
-		_, err := promoteStagedPosterPair(fs, "", "JOB-P", "ST-1", "PID-P")
-		require.ErrorContains(t, err, "park previous poster")
-	})
-
-	t.Run("finalize warns on bak remove failure", func(t *testing.T) {
-		fs, _ := setup(t)
-		finalize, err := promoteStagedPosterPair(fs, "", "JOB-P", "ST-1", "PID-P")
-		require.NoError(t, err)
-		fs.failRemove = func(n string) bool { return strings.HasSuffix(n, ".bak") }
-		finalize()
-	})
-}
-
-func TestCleanupStagedPosterPairArms(t *testing.T) {
-	cleanupStagedPosterPair(nil, t.TempDir(), "JOB-C", "ST-9")
-	mem := afero.NewMemMapFs()
-	dir := "posters/JOB-C"
-	seedPosterPair(t, mem, dir, "ST-9")
-	fs := &brokenFS{Fs: mem, failRemove: func(n string) bool { return filepath.Base(n) == "ST-9-full.jpg" }}
-	cleanupStagedPosterPair(fs, "", "JOB-C", "ST-9")
-	_, statErr := mem.Stat(filepath.Join(dir, "ST-9-full.jpg"))
-	assert.NoError(t, statErr, "failed remove leaves the staged file")
-	_, statErr = mem.Stat(filepath.Join(dir, "ST-9.jpg"))
-	assert.Error(t, statErr, "healthy remove still cleans what it can")
 }
 
 func TestResolvePosterIDArms(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func TestFencedSkipRetryFailureSurvivesRestartWithoutRevisingDomain(t *testing.T
 	job.results = f.store
 	f.inputs.RecordApplyRetryFailure = job.recordApplyRetryFailure
 	fs, dir := witnessFixture(t)
-	witness := promoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: admitted.ResultID, PrevRevision: admitted.Revision, OldSHA: map[string]string{"crop": shaContentHex([]byte("old-bytes"))}}
+	witness := promoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: admitted.ResultID, PrevRevision: admitted.Revision, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}}
 	payload, err := json.Marshal(witness)
 	require.NoError(t, err)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-"+f.movie.ID+".json"), payload, 0o644))

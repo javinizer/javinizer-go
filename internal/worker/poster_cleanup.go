@@ -12,6 +12,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/fscase"
 	"github.com/spf13/afero"
 )
@@ -109,7 +110,7 @@ func writeCommitToken(fs afero.Fs, commitPath, id string, genSHA map[string]stri
 	if sha, ok := genSHA[id+jpgExtension]; ok {
 		meta.CropSHA = sha
 	}
-	return WriteWitnessAtomic(fs, commitPath, "commit token", meta)
+	return poster.WriteWitnessAtomic(fs, commitPath, "commit token", meta)
 }
 
 // had=true so later cleanup never treats the leg as op-created.
@@ -121,7 +122,7 @@ func parkCanonicalPosterPair(fs afero.Fs, dir, id string, prevRev uint64) *rescr
 	// codex P1 (@poster_cleanup): park paths derive directly from the ID —
 	// isSafePosterFileID gates filepath construction, NOT the scraper-shaped
 
-	if !isSafePosterFileID(id) {
+	if !poster.IsSafePosterFileID(id) {
 		logging.Warnf("rescrape pair backup skipped: unsafe poster ID %q", id)
 		return b
 	}
@@ -327,7 +328,7 @@ func OrphanedPosterPaths(orphanedIDs []string, newMovieID string, tempDir string
 		// codex P1: orphaned IDs flow from committed scraper state that the
 		// poster manager's validation never rejected the COMMIT — a legacy
 		// "../victim" ID would join outside the job dir. Build nothing.
-		if !isSafePosterFileID(id) {
+		if !poster.IsSafePosterFileID(id) {
 			logging.Warnf("[Rescrape] orphan sweep skipped unsafe poster ID %q", id)
 			continue
 		}

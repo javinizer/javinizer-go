@@ -62,12 +62,6 @@ type PosterManagerInterface interface {
 	// DownloadFromURL downloads an image from rawURL and creates both a
 	// full-size and a cropped poster file.
 	DownloadFromURL(ctx context.Context, jobID, posterID, rawURL, userAgent, referer string) (*cropResult, error)
-	// SnapshotAssets captures the (jobID, posterID) asset pair for later
-	// compensation (POSTER-WRITE-HARDENING P2).
-	SnapshotAssets(jobID, posterID string) (*PosterAssetSnapshot, error)
-	// RestoreAssets returns the pair to its snapshot state, removing any
-	// legs created after the snapshot.
-	RestoreAssets(snap *PosterAssetSnapshot) error
 	// StagePosterDownload downloads a poster to a unique staged identity
 	// (network, unlocked — never call under an edit lock).
 	StagePosterDownload(ctx context.Context, req StagePosterRequest) (*StagedPoster, error)

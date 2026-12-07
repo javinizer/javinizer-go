@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
@@ -65,7 +66,7 @@ func TestHexLowerHexTailBatchGuards(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, worker.HexLowerHexTail(tc.in), "HexLowerHexTail(%q)", tc.in)
+			require.Equal(t, tc.want, poster.HexLowerHexTail(tc.in), "HexLowerHexTail(%q)", tc.in)
 		})
 	}
 }

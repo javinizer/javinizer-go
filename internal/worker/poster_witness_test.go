@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -12,19 +11,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-func TestPosterWitnessHelpersAndProgressCounts(t *testing.T) {
-	assert.Equal(t, ".promote-A%2FB.json", PromoteWitnessName("A/B"))
-	assert.Equal(t, ".crop-S%2F1.json", CropWitnessName("S/1"))
-
+func TestJobProgressCounts(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/JOB-CW"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-bad.json"), []byte("{not-json"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-other.json"), []byte(`{"poster_id":"OTHER-9"}`), 0o644))
-	name, err := FindPendingCropWitness(fs, dir, "IPX-123")
-	require.NoError(t, err)
-	assert.Empty(t, name)
-
 	store := NewJobStore(nil, nil, nil, "", nil, fs)
 	iface := store.CreateJob([]string{"/a.mp4", "/b.mp4"})
 

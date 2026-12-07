@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,14 +51,14 @@ func TestRemoveWithRetry(t *testing.T) {
 
 	// transient wedge — succeeds inside the budget:
 	flaky := &flakyRemoveFS{Fs: base, name: "/tmp/x.json", failFirst: 2}
-	require.NoError(t, RemoveWitnessWithRetry(flaky, "/tmp/x.json"))
+	require.NoError(t, poster.RemoveWitnessWithRetry(flaky, "/tmp/x.json"))
 	_, err := base.Stat("/tmp/x.json")
 	require.Error(t, err, "file gone after transient wedges healed")
 
 	// permanent wedge — surface after attempts:
 	require.NoError(t, afero.WriteFile(base, "/tmp/y.json", []byte("{}"), 0o644))
 	stuck := &flakyRemoveFS{Fs: base, name: "/tmp/y.json", stuckError: errors.New("permanent wedge")}
-	require.ErrorContains(t, RemoveWitnessWithRetry(stuck, "/tmp/y.json"), "permanent wedge")
+	require.ErrorContains(t, poster.RemoveWitnessWithRetry(stuck, "/tmp/y.json"), "permanent wedge")
 }
 
 func arbJobRow(t *testing.T, id string, rev uint64) *models.Job {
@@ -317,7 +318,7 @@ func seedStrandedSentinel(t *testing.T, fs afero.Fs, dir, id, nonce string, prev
 func seedCommitToken(t *testing.T, fs afero.Fs, dir, id, nonce, content string, fullLeg bool) {
 	t.Helper()
 	meta := commitMeta{PosterID: id}
-	sha := shaContentHex([]byte(content))
+	sha := poster.SHA256Hex([]byte(content))
 	if fullLeg {
 		meta.FullSHA = sha
 	} else {
@@ -721,8 +722,8 @@ func TestWriteCommitTokenArms(t *testing.T) {
 	dir := "/tmp/posters/JW"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	shas := map[string]string{
-		"W-1-full.jpg": shaContentHex([]byte("cf")),
-		"W-1.jpg":      shaContentHex([]byte("cc")),
+		"W-1-full.jpg": poster.SHA256Hex([]byte("cf")),
+		"W-1.jpg":      poster.SHA256Hex([]byte("cc")),
 	}
 	tok := filepath.Join(dir, ".commit-W-1.a1.b2")
 	require.NoError(t, writeCommitToken(base, tok, "W-1", shas))
@@ -736,11 +737,11 @@ func TestWriteCommitTokenArms(t *testing.T) {
 
 	// Only the full leg fingerprinted → no crop SHA recorded
 	tok2 := filepath.Join(dir, ".commit-W-2.a1.b2")
-	require.NoError(t, writeCommitToken(base, tok2, "W-2", map[string]string{"W-2-full.jpg": shaContentHex([]byte("f2"))}))
+	require.NoError(t, writeCommitToken(base, tok2, "W-2", map[string]string{"W-2-full.jpg": poster.SHA256Hex([]byte("f2"))}))
 	data2, _ := afero.ReadFile(base, tok2)
 	var meta2 commitMeta
 	_ = json.Unmarshal(data2, &meta2)
-	assert.Equal(t, shaContentHex([]byte("f2")), meta2.FullSHA)
+	assert.Equal(t, poster.SHA256Hex([]byte("f2")), meta2.FullSHA)
 	assert.Empty(t, meta2.CropSHA)
 
 	writeWedged := createWedgeFS{Fs: base, contains: ".tmp"}

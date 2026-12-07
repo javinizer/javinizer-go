@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestInterpretSkippedVideoPreservesUnresolvedPromoteWitnessRevision(t *testi
 			before := f.store.CloneResults()
 			provenance := f.store.GetProvenance(skippedFencePath)
 			fs, dir := witnessFixture(t)
-			witness := promoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: before[skippedFencePath].ResultID, PrevRevision: before[skippedFencePath].Revision, OldSHA: map[string]string{"crop": shaContentHex([]byte("old-bytes"))}}
+			witness := promoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: before[skippedFencePath].ResultID, PrevRevision: before[skippedFencePath].Revision, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}}
 			payload, err := json.Marshal(witness)
 			require.NoError(t, err)
 			require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-"+f.movie.ID+".json"), payload, 0o644))

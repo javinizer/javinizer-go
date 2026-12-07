@@ -4,19 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/assetidentity"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
@@ -122,10 +121,8 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 			// first; canonical <posterID>.jpg is never rewritten pre-commit.
 			fs := rt.Deps().GetFs()
 			tmpDir := resolveJobTempDir(job, snap)
-			dir := filepath.Join(tmpDir, "posters", jobID)
+			dir := poster.TempPosterDir(tmpDir, jobID)
 
-			// P4: when a client supplies either camera token, require the complete
-			// pair and compare it with the installed full-size bytes before staging.
 			expectedRevision := req.ExpectedPosterRevision
 			expectedFingerprint := strings.ToLower(strings.TrimSpace(req.ExpectedPosterFingerprint))
 			if expectedRevision != nil || expectedFingerprint != "" {
@@ -143,47 +140,26 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 					return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("poster source identity unavailable: %v", ierr)}
 				}
 			}
-			stageID := nextPosterStageID(posterID, "crop")
-			for _, leg := range [][2]string{{posterID + "-full.jpg", stageID + "-full.jpg"}, {posterID + ".jpg", stageID + ".jpg"}} {
-				data, rerr := afero.ReadFile(fs, filepath.Join(dir, leg[0]))
-				if rerr != nil {
-					if !os.IsNotExist(rerr) {
-						// codex P2: only ABSENCE permits skipping a leg — a transient
-						// read error must abort, else CropWithBounds silently falls
-						// back to the cropped image while the UI measured its
-						// coordinates against the full-size source.
-						cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
-						return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("poster crop staging source %s: %v", leg[0], rerr)}
-					}
-					continue
-				}
-				if werr := afero.WriteFile(fs, filepath.Join(dir, leg[1]), data, 0o644); werr != nil {
-					cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
-					return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("poster crop staging %s: %v", leg[1], werr)}
-				}
+			stageID := poster.NextStageID(posterID, "crop")
+			if serr := poster.StagePairForCrop(fs, tmpDir, jobID, posterID, stageID); serr != nil {
+				return &worker.EditAdmissionConflictError{Message: serr.Error()}
 			}
 			cropResult, err := snap.PosterManagerForTempDir(tmpDir).CropWithBounds(c.Request.Context(), jobID, stageID, req.X, req.Y, req.Width, req.Height, maxPosterHeight)
 			if err != nil {
-				cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
+				poster.CleanupStagedPair(fs, tmpDir, jobID, stageID)
 				cropErr = err
 				return nil //nolint:nilerr // captured to cropErr; mapped to 400 after lock release
 			}
-			croppedURL = strings.Replace(cropResult.CroppedURL, url.PathEscape(stageID)+".jpg", url.PathEscape(posterID)+".jpg", 1)
+			croppedURL = poster.RewriteTempPosterURL(cropResult.CroppedURL, jobID, stageID, posterID)
 			if cropResult.SourceFingerprint != "" {
 				posterFingerprint = cropResult.SourceFingerprint
 				rv := cropResult.SourceRevision
 				posterRevision = &rv
 			}
 			if expectedRevision != nil && !assetidentity.Matches(assetidentity.AssetRevision{Revision: cropResult.SourceRevision, Fingerprint: cropResult.SourceFingerprint}, *expectedRevision, expectedFingerprint) {
-				cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
+				poster.CleanupStagedPair(fs, tmpDir, jobID, stageID)
 				return &worker.EditAdmissionConflictError{Message: "poster source identity changed during the crop; retry"}
 			}
-			// Persist the manual crop geometry (normalized 0–1 fractions) next
-			// to the preview URL so the apply phase can reproduce the crop on
-			// the downloaded source image. Bounds are validated in integer
-			// pixel space against the measured source dimensions, then
-			// normalized and re-validated. When the legacy already-cropped
-			// fallback served as the source no applyable geometry exists.
 			if cropResult.SourceFull && cropResult.SourceWidth > 0 && cropResult.SourceHeight > 0 {
 				bounds = &models.CropBounds{
 					X:                 float64(req.X) / float64(cropResult.SourceWidth),
@@ -194,43 +170,30 @@ func updateBatchMoviePosterCrop(rt *core.APIRuntime) gin.HandlerFunc {
 					SourceFingerprint: cropResult.SourceFingerprint,
 				}
 			}
-			// Durable witness BEFORE the commit — authorizes the reconciler to
-			// complete the promote if we crash between commit and promote.
 			var prerev uint64
 			if live, _, found := job.GetFileResultByResultID(resultID); found && live != nil {
 				prerev = live.Revision
 			}
-			cwPath, werr := writeCropWitnessGuarded(fs, tmpDir, jobID, worker.CropWitness{
+			cwPath, werr := poster.WriteCropWitnessGuarded(fs, tmpDir, jobID, poster.CropWitness{
 				PosterID: posterID, ResultID: resultID, StageID: stageID,
 				CroppedURL: croppedURL, PrevRevision: prerev,
 			})
 			if werr != nil {
-				cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
+				poster.CleanupStagedPair(fs, tmpDir, jobID, stageID)
 				return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("poster crop witness: %v", werr)}
 			}
 			cerr := m.UpdatePosterCrop(croppedURL, bounds, bounds != nil)
 			if cerr != nil {
-				// Commit never landed: canonical untouched — just drop the staged
-				// bytes and the witness.
-				cleanupStagedPosterPair(fs, tmpDir, jobID, stageID)
-				removeCropWitness(fs, cwPath)
+				poster.CleanupStagedPair(fs, tmpDir, jobID, stageID)
+				poster.RemoveCropWitness(fs, cwPath)
 				return cerr
 			}
-			if pErr := promoteCroppedLegWithRetry(fs, tmpDir, jobID, stageID, posterID); pErr != nil {
-				// Committed but promotion failed even after immediate retries: KEEP
-				// the witness — the startup reconciler completes the promote, and
-				// the guarded witness write FENCES any later crop for this poster
-				// (409) until reconciliation, so a stale stage can never promote
-				// over a newer crop (codex P2 fence-followup). The handler surfaces the
-				// deferred state as a 500 instead of a false 200 (local codex review P1).
+			if pErr := poster.PromoteCroppedLegWithRetry(fs, tmpDir, jobID, stageID, posterID); pErr != nil {
 				promoteErr = pErr
 				logging.Warnf("crop promote %s→%s failed after retries (witness retained; crops fenced until reconciliation): %v", stageID, posterID, pErr)
 			} else {
-				removeCropWitness(fs, cwPath)
-				// r52 P2: free the staged full-size copy left over from the
-				// crop stage (only the crop leg is promoted; the reconcile arm
-				// handles leftovers when the witness survives).
-				if rmErr := fs.Remove(filepath.Join(tmpDir, "posters", jobID, stageID+"-full.jpg")); rmErr != nil && !os.IsNotExist(rmErr) {
+				poster.RemoveCropWitness(fs, cwPath)
+				if rmErr := fs.Remove(filepath.Join(dir, stageID+"-full.jpg")); rmErr != nil && !os.IsNotExist(rmErr) {
 					logging.Warnf("crop staged-full sweep %s: %v", stageID+"-full.jpg", rmErr)
 				}
 			}
@@ -337,7 +300,7 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		// Revision captured BEFORE the download — a stale revision on the
 		// retry would compare against the post-download source.
 		scalarRev := result.Revision
-		stageID := nextPosterStageID(posterID, "stage")
+		stageID := poster.NextStageID(posterID, "stage")
 		var dlErr error
 		var croppedURL string
 		var echoRev *uint64
@@ -355,70 +318,47 @@ func updateBatchMoviePosterFromURL(rt *core.APIRuntime) gin.HandlerFunc {
 		var opErr error
 		if dlErr == nil {
 			opErr = job.WithMovieEditLock(movieID, func(m *worker.LockedMovieOps) error {
-				backup := backupPosterPair(rt.Deps().GetFs(), tmpDir, jobID, posterID)
-				// codex r38: family revalidation before promotion — a rekeyed
-				// multipart family must not promote into the stale sibling.
+				backup := poster.BackupPair(rt.Deps().GetFs(), tmpDir, jobID, posterID)
 				if live, _, found := job.GetFileResultByResultID(resultID); found && live != nil && live.FileMatchInfo.MovieID != "" &&
 					!strings.EqualFold(strings.TrimSpace(live.FileMatchInfo.MovieID), strings.TrimSpace(movieID)) {
-					backup.restore()
+					backup.Restore()
 					return &worker.EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during the URL download; retry", resultID, live.FileMatchInfo.MovieID)}
 				}
-				// Revalidate under the key (codex r22): a concurrent edit between
-				// the unlocked download and this section cannot be allowed to
-				// promote bytes measured against a state that has moved on.
 				if live, _, found := job.GetFileResultByResultID(resultID); found && live.Revision != scalarRev {
-					backup.restore()
+					backup.Restore()
 					return &worker.EditAdmissionConflictError{Message: "poster source changed while downloading; retry"}
 				}
-				// codex r48 P2: durable promotion witness BEFORE promote — a crash
-				// between promote and commit strands uncommitted bytes at canonical
-				// with the old pair only as .bak; the startup reconciler
-				// (worker.ReconcileRekeyWitnesses) arbitrates it against the row.
-				// codex r51 P2: refuse promotion when a witness is ALREADY
-				// outstanding (an incomplete restore left .bak + witness for the
-				// startup reconciler) — overwriting it would re-snapshot the
-				// partially-restored pair as the "old" state.
-				pwPath, werr := writePromoteWitnessGuarded(rt.Deps().GetFs(), tmpDir, jobID, posterID, req.URL, resultID, scalarRev, backup)
+				pwPath, werr := poster.WritePromoteWitnessGuarded(rt.Deps().GetFs(), tmpDir, jobID, posterID, req.URL, resultID, scalarRev, backup)
 				if werr != nil {
-					backup.restore()
-					if errors.Is(werr, errPromoteWitnessPending) {
+					backup.Restore()
+					if errors.Is(werr, poster.ErrPromoteWitnessPending) {
 						return &worker.EditAdmissionConflictError{Message: werr.Error()}
 					}
 					return fmt.Errorf("poster promote witness: %w", werr)
 				}
-				finalize, pErr := promoteStagedPosterPair(rt.Deps().GetFs(), tmpDir, jobID, stageID, posterID)
+				finalize, pErr := poster.PromoteStagedPair(rt.Deps().GetFs(), tmpDir, jobID, stageID, posterID)
 				if pErr != nil {
-					// codex r48-followup P2: sweep the witness ONLY when the byte
-					// restore is complete — a partial restore keeps .bak + witness
-					// for the startup reconciler.
-					if backup.restore() {
-						removePromoteWitness(rt.Deps().GetFs(), pwPath)
+					if backup.Restore() {
+						poster.RemovePromoteWitness(rt.Deps().GetFs(), pwPath)
 					}
 					return pErr
 				}
-				// Commit failure also finalizes: it removes the parked .bak
-				// files (the backup restore returns canonical bytes), so a
-				// failed from-URL+commit leaves no backup litter (codex r27).
-				croppedURL = strings.Replace(posterResult.CroppedURL, url.PathEscape(stageID)+".jpg", url.PathEscape(posterID)+".jpg", 1)
+				croppedURL = poster.RewriteTempPosterURL(posterResult.CroppedURL, jobID, stageID, posterID)
 				cerr := m.UpdatePosterFromURL(c.Request.Context(), req.URL, croppedURL)
 				if cerr != nil {
-					// reap parking + witness ONLY on a complete restore (r48-fu P2):
-					// partial restores leave markers for the startup reconciler.
-					if backup.restore() {
+					if backup.Restore() {
 						finalize()
-						removePromoteWitness(rt.Deps().GetFs(), pwPath)
+						poster.RemovePromoteWitness(rt.Deps().GetFs(), pwPath)
 					}
 					return cerr
 				}
-				finalize() // reap .bak parking FIRST — a crash here strands
-				// backups, but the witness survives to tell the reconciler.
-				removePromoteWitness(rt.Deps().GetFs(), pwPath)
-				// audit F-R7-2: CAS echo inside the key (see crop handler).
+				finalize()
+				poster.RemovePromoteWitness(rt.Deps().GetFs(), pwPath)
 				echoRev = currentResultRevision(job, resultID)
 				echoFam = familyRevisions(job, resultID)
 				return nil
 			})
-			cleanupStagedPosterPair(rt.Deps().GetFs(), tmpDir, jobID, stageID)
+			poster.CleanupStagedPair(rt.Deps().GetFs(), tmpDir, jobID, stageID)
 		}
 		if dlErr != nil {
 			if strings.Contains(dlErr.Error(), "SSRF") || strings.Contains(dlErr.Error(), "invalid URL") {

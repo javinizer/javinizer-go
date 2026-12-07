@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"os"
 	"path/filepath"
 	"strings"
@@ -446,21 +447,21 @@ func TestUpdateMovieFamilyRekeyRewritesCropURLs(t *testing.T) {
 func TestRewriteTempPosterURL(t *testing.T) {
 	assert.Equal(t,
 		"/api/v1/temp/posters/J-1/IPX-9.jpg?v=42",
-		rewriteTempPosterURL("/api/v1/temp/posters/J-1/OLD-1.jpg?v=42", "J-1", "OLD-1", "IPX-9"))
+		poster.RewriteTempPosterURL("/api/v1/temp/posters/J-1/OLD-1.jpg?v=42", "J-1", "OLD-1", "IPX-9"))
 	// no query string
 	assert.Equal(t,
 		"/api/v1/temp/posters/J-1/NEW.jpg",
-		rewriteTempPosterURL("/api/v1/temp/posters/J-1/OLD.jpg", "J-1", "OLD", "NEW"))
+		poster.RewriteTempPosterURL("/api/v1/temp/posters/J-1/OLD.jpg", "J-1", "OLD", "NEW"))
 	// non-poster URLs and mismatched segments pass through untouched
 	assert.Equal(t, "https://cdn.example/x.jpg",
-		rewriteTempPosterURL("https://cdn.example/x.jpg", "J-1", "OLD", "NEW"))
+		poster.RewriteTempPosterURL("https://cdn.example/x.jpg", "J-1", "OLD", "NEW"))
 	assert.Equal(t, "/api/v1/temp/posters/J-2/OLD.jpg",
-		rewriteTempPosterURL("/api/v1/temp/posters/J-2/OLD.jpg", "J-1", "OLD", "NEW"), "other job's URL untouched")
-	assert.Equal(t, "", rewriteTempPosterURL("", "J-1", "OLD", "NEW"))
+		poster.RewriteTempPosterURL("/api/v1/temp/posters/J-2/OLD.jpg", "J-1", "OLD", "NEW"), "other job's URL untouched")
+	assert.Equal(t, "", poster.RewriteTempPosterURL("", "J-1", "OLD", "NEW"))
 	// IDs round-trip through PathEscape, matching manager.go's encoding.
 	assert.Equal(t,
 		"/api/v1/temp/posters/J%201/A%2FB.jpg",
-		rewriteTempPosterURL("/api/v1/temp/posters/J%201/C%20D.jpg", "J 1", "C D", "A/B"))
+		poster.RewriteTempPosterURL("/api/v1/temp/posters/J%201/C%20D.jpg", "J 1", "C D", "A/B"))
 }
 
 // --- codex r43: case-only rekeys + stat-error abort ---
@@ -581,7 +582,7 @@ func TestIsSafePosterFileID(t *testing.T) {
 		"..x":       true, // prefix-dots alone are fine; only separator/base tricks are unsafe
 		"x/../../y": false,
 	} {
-		assert.Equalf(t, want, isSafePosterFileID(id), "id=%q", id)
+		assert.Equalf(t, want, poster.IsSafePosterFileID(id), "id=%q", id)
 	}
 }
 

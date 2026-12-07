@@ -197,7 +197,7 @@ func TestPromoteRollbackWarnsWhenUnparkRenameFails(t *testing.T) {
 	seedPosterPair(t, mem, dir, "PID-U2")
 	seedPosterPair(t, mem, dir, "ST-U2")
 	fs := &brokenFS{Fs: mem, failRenameAt: map[int]bool{3: true, 4: true}}
-	_, err := promoteStagedPosterPair(fs, "", "JOB-U2", "ST-U2", "PID-U2")
+	_, err := poster.PromoteStagedPair(fs, "", "JOB-U2", "ST-U2", "PID-U2")
 	require.ErrorContains(t, err, "park previous poster")
 }
 
