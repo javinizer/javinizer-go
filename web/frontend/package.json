@@ -7,7 +7,7 @@
 		"dev": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true vite dev",
 		"build": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true vite build",
 		"preview": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true vite preview",
-		"prepare": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-kit sync || echo '' && npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide || echo ''",
+		"prepare": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-kit sync || echo '' && npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy custom-localStorage preferredLanguage baseLocale || echo ''",
 		"check": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-kit sync && cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-kit sync && cross-env BROWSERSLIST_IGNORE_OLD_DATA=true svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=true vitest run",

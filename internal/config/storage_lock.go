@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -24,9 +25,11 @@ var (
 	configLockTimeout = 10 * time.Second
 	osOpenFileFunc    = os.OpenFile
 	osRemoveFunc      = os.Remove
+	osRenameFunc      = os.Rename
 	osReadFileFunc    = os.ReadFile
 
 	lockRetryEnabled = runtime.GOOS == "windows" //nolint:goconst // OS literal repeated for readability
+	lockReleaseSeq   atomic.Uint64
 )
 
 func makeConfigLockToken() string {
@@ -71,6 +74,17 @@ func readFileWithRetry(path string) ([]byte, error) {
 	return nil, lastErr
 }
 
+func removeLockFile(lockPath string) error {
+	target := lockPath
+	if lockRetryEnabled {
+		staged := fmt.Sprintf("%s.releasing.%d", lockPath, lockReleaseSeq.Add(1))
+		if err := osRenameFunc(lockPath, staged); err == nil {
+			target = staged
+		}
+	}
+	return removeWithRetry(target)
+}
+
 func releaseConfigFileLock(lockPath string, token string) {
 	currentToken, err := readFileWithRetry(lockPath)
 	if err != nil {
@@ -79,7 +93,7 @@ func releaseConfigFileLock(lockPath string, token string) {
 	if string(currentToken) != token {
 		return
 	}
-	_ = removeWithRetry(lockPath)
+	_ = removeLockFile(lockPath)
 }
 
 func parseConfigLockMetadata(content string) (pid int, createdUnixNano int64, ok bool) {
@@ -178,7 +192,7 @@ func acquireConfigFileLock(path string) (func(), error) {
 		lockFile, err := osOpenFileFunc(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
 			if err := writeSyncClose(lockFile, []byte(token), "config lock"); err != nil {
-				_ = os.Remove(lockPath)
+				_ = removeLockFile(lockPath)
 				return nil, err
 			}
 
@@ -211,7 +225,7 @@ func acquireConfigFileLock(path string) (func(), error) {
 				continue
 			}
 			if statErr == nil && shouldReapConfigLock(lockContent, lockInfo.ModTime(), now) {
-				if removeErr := os.Remove(lockPath); removeErr == nil || os.IsNotExist(removeErr) {
+				if removeErr := removeLockFile(lockPath); removeErr == nil || os.IsNotExist(removeErr) {
 					continue
 				}
 			}
