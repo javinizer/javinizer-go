@@ -111,7 +111,7 @@ func prepareAndLaunchApply(
 func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req contracts.OrganizeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := bindSingleJSON(c, &req); err != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 			return
 		}
