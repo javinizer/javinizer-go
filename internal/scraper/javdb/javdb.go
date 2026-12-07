@@ -57,47 +57,25 @@ type scraper struct {
 // New creates a new JavDB scraper.
 // newScraper creates a new JavDB scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	// Preserve decoded numeric presence without opting in to automatic cookies.
-	configForHTTP := settings.Clone()
-	configForHTTP.Cookies = nil
-
-	client, flaresolverr, err := httpclient.FromScraperSettings(&configForHTTP, globalProxy, globalFlareSolverr,
+	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
+		httpclient.WithFlareSolverr(),
 		httpclient.WithHeaders(httpclient.StandardHTMLHeaders()),
 		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
-	).BuildWithFlareSolverr()
-
-	proxyEnabled := false
-	var proxyCfg *models.ProxyProfile
-	if globalProxy != nil {
-		proxyEnabled = globalProxy.Enabled
-		proxyCfg = models.ResolveScraperProxy(*globalProxy, settings.Proxy)
-	}
-	if settings.Proxy != nil && settings.Proxy.Enabled {
-		proxyEnabled = true
-	}
-	usingProxy := err == nil && proxyEnabled && proxyCfg != nil && strings.TrimSpace(proxyCfg.URL) != ""
-	if err != nil {
-		logging.Errorf("JavDB: Failed to create HTTP client with proxy/flaresolverr: %v, using explicit no-proxy fallback", err)
-		client = httpclient.NewFallbackScraperClient(settings,
-			httpclient.WithScraperHeaders(httpclient.StandardHTMLHeaders()),
-			httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
-		)
-		flaresolverr = nil
-	}
+	)
 
 	s := &scraper{
-		client:       client,
-		flaresolverr: flaresolverr,
+		client:       result.Client,
+		flaresolverr: result.FlareSolverr,
 		enabled:      settings.Enabled,
 		baseURL:      scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		rateLimiter:  ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:     *settings,
+		settings:     settings.Clone(),
 	}
 
-	if usingProxy && proxyCfg != nil {
-		logging.Infof("JavDB: Using proxy %s", httpclient.SanitizeProxyURL(proxyCfg.URL))
+	if result.ProxyEnabled && result.ProxyProfile != nil && strings.TrimSpace(result.ProxyProfile.URL) != "" {
+		logging.Infof("JavDB: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
 	}
-	if settings.UseFlareSolverr && flaresolverr == nil {
+	if settings.UseFlareSolverr && result.FlareSolverr == nil {
 		logging.Warn("JavDB: use_flaresolverr=true but no FlareSolverr client is configured")
 	}
 

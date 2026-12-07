@@ -7,58 +7,47 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestNewScraperHTTPClient_BasicConfig(t *testing.T) {
+func TestBuildScraperClient_BasicConfig(t *testing.T) {
 	cfg := &models.ScraperSettings{
 		Enabled:    true,
 		Timeout:    30,
 		RetryCount: 3,
 	}
 
-	client, err := newScraperHTTPClient(cfg, nil, models.FlareSolverrConfig{})
+	res, err := BuildScraperClient(cfg, nil, models.FlareSolverrConfig{})
 	assert.NoError(t, err)
-	assert.NotNil(t, client)
+	assert.NotNil(t, res)
+	assert.NotNil(t, res.Client)
 }
 
-func TestNewScraperHTTPClient_WithHeaders(t *testing.T) {
+func TestBuildScraperClient_WithHeaders(t *testing.T) {
 	cfg := &models.ScraperSettings{
 		Enabled:    true,
 		Timeout:    30,
 		RetryCount: 3,
 	}
 
-	client, err := newScraperHTTPClient(cfg, nil, models.FlareSolverrConfig{},
-		WithScraperHeaders(map[string]string{"X-Custom": "test"}),
+	res, err := BuildScraperClient(cfg, nil, models.FlareSolverrConfig{},
+		WithHeaders(map[string]string{"X-Custom": "test"}),
 	)
 	assert.NoError(t, err)
-	assert.NotNil(t, client)
+	assert.NotNil(t, res)
+	assert.Equal(t, "test", res.Client.Header.Get("X-Custom"))
 }
 
-func TestNewScraperHTTPClient_WithCookies(t *testing.T) {
+func TestBuildScraperClient_WithCookies(t *testing.T) {
 	cfg := &models.ScraperSettings{
 		Enabled:    true,
 		Timeout:    30,
 		RetryCount: 3,
 	}
 
-	client, err := newScraperHTTPClient(cfg, nil, models.FlareSolverrConfig{},
-		WithScraperCookies(map[string]string{"session": "abc123"}),
+	res, err := BuildScraperClient(cfg, nil, models.FlareSolverrConfig{},
+		WithCookies(map[string]string{"session": "abc123"}),
 	)
 	assert.NoError(t, err)
-	assert.NotNil(t, client)
-}
-
-func TestNewScraperHTTPClient_WithProxyProfile(t *testing.T) {
-	cfg := &models.ScraperSettings{
-		Enabled:    true,
-		Timeout:    30,
-		RetryCount: 3,
-	}
-
-	client, err := newScraperHTTPClient(cfg, nil, models.FlareSolverrConfig{},
-		WithProxyProfile(),
-	)
-	assert.NoError(t, err)
-	assert.NotNil(t, client)
+	assert.NotNil(t, res)
+	assert.Equal(t, "session=abc123", res.Client.Header.Get("Cookie"))
 }
 
 func TestInitScraperClient_BasicConfig(t *testing.T) {

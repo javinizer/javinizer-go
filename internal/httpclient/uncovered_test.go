@@ -169,54 +169,41 @@ func TestFlareSolverr_CloseUncovered(t *testing.T) {
 	assert.NoError(t, fs.Close())
 }
 
-func TestScraperClientBuilder_TimeoutOptionUncovered(t *testing.T) {
-	client, err := newScraperClientBuilder().
-		Apply(withTimeout(45 * time.Second)).
-		build(false)
-	require.NoError(t, err)
-	require.NotNil(t, client)
-}
-
-func TestScraperClientBuilder_GlobalProxyOptionUncovered(t *testing.T) {
-	globalProxy := models.ProxyConfig{
+func TestBuildScraperClient_TimeoutAndGlobalProxy(t *testing.T) {
+	globalProxy := &models.ProxyConfig{
 		Enabled: true,
 		Profiles: map[string]models.ProxyProfile{
 			"default": {URL: "http://proxy.example.com:8080"},
 		},
 		DefaultProfile: "default",
 	}
-	client, err := newScraperClientBuilder().
-		Apply(withGlobalProxy(globalProxy)).
-		build(false)
+	res, err := BuildScraperClient(&models.ScraperSettings{Timeout: 45}, globalProxy, models.FlareSolverrConfig{})
 	require.NoError(t, err)
-	require.NotNil(t, client)
+	require.NotNil(t, res)
+	assert.Equal(t, 45*time.Second, res.Client.GetClient().Timeout)
+	assert.True(t, res.ProxyEnabled)
 }
 
-func TestScraperClientBuilder_FlareSolverrFallbackUncovered(t *testing.T) {
-	// FlareSolverr enabled but with invalid config — should fall back to plain client
+func TestBuildScraperClient_FlareSolverrFallback(t *testing.T) {
 	fsCfg := models.FlareSolverrConfig{
 		Enabled:    true,
-		URL:        "", // invalid — will cause fallback
+		URL:        "",
 		Timeout:    30,
 		MaxRetries: 3,
 	}
-	client, err := newScraperClientBuilder().
-		Apply(withFlareSolverr(true), withGlobalFlareSolverr(fsCfg)).
-		build(false)
+	res, err := BuildScraperClient(&models.ScraperSettings{UseFlareSolverr: true}, nil, fsCfg, WithFlareSolverr())
 	require.NoError(t, err)
-	require.NotNil(t, client)
-	assert.Nil(t, client.FlareSolverr, "should fall back to plain client when FlareSolverr creation fails")
+	require.NotNil(t, res)
+	assert.Nil(t, res.FlareSolverr)
 }
 
-func TestScraperClientBuilder_NilSettingsUncovered(t *testing.T) {
-	builder := FromScraperSettings(nil, nil, models.FlareSolverrConfig{})
-	require.NotNil(t, builder)
-	client, err := builder.build(false)
+func TestBuildScraperClient_NilSettings(t *testing.T) {
+	res, err := BuildScraperClient(nil, nil, models.FlareSolverrConfig{}, nil)
 	require.NoError(t, err)
-	require.NotNil(t, client)
+	require.NotNil(t, res)
 }
 
-func TestScraperClientBuilder_SettingsWithProxyUncovered(t *testing.T) {
+func TestBuildScraperClient_SettingsWithProxy(t *testing.T) {
 	settings := &models.ScraperSettings{
 		Proxy: &models.ProxyConfig{
 			Enabled: true,
@@ -226,8 +213,9 @@ func TestScraperClientBuilder_SettingsWithProxyUncovered(t *testing.T) {
 			DefaultProfile: "scraper-proxy",
 		},
 	}
-	builder := FromScraperSettings(settings, nil, models.FlareSolverrConfig{})
-	require.NotNil(t, builder)
+	res, err := BuildScraperClient(settings, nil, models.FlareSolverrConfig{})
+	require.NoError(t, err)
+	require.NotNil(t, res)
 }
 
 func TestIsTokenCharUncovered(t *testing.T) {

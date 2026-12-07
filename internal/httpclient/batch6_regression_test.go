@@ -15,11 +15,11 @@ import (
 func TestBatch6_InitScraperClientFallbackPreservesDefaultsHeadersAndCookies(t *testing.T) {
 	settings := &models.ScraperSettings{Enabled: true}
 	result := InitScraperClient(settings, malformedRecoveryProxy(), models.FlareSolverrConfig{},
-		WithScraperHeaders(map[string]string{
+		WithHeaders(map[string]string{
 			"User-Agent": "TestUA/1.0",
 			"Cookie":     "age_check_done=1",
 		}),
-		WithScraperCookies(map[string]string{"session": "tok123"}),
+		WithCookies(map[string]string{"session": "tok123"}),
 	)
 
 	require.NotNil(t, result)
@@ -32,13 +32,15 @@ func TestBatch6_InitScraperClientFallbackPreservesDefaultsHeadersAndCookies(t *t
 	assert.Equal(t, "age_check_done=1; session=tok123", result.Client.Header.Get("Cookie"))
 }
 
-func TestBatch6_NewFallbackScraperClientCookiesWithoutExistingHeader(t *testing.T) {
-	client := NewFallbackScraperClient(nil,
-		WithScraperCookies(map[string]string{"cf_clearance": "abc"}),
+func TestBatch6_InitScraperClientFallbackCookiesWithoutExistingHeader(t *testing.T) {
+	result := InitScraperClient(nil, malformedRecoveryProxy(), models.FlareSolverrConfig{},
+		WithCookies(map[string]string{"cf_clearance": "abc"}),
 	)
-	assert.Equal(t, DefaultTimeout, client.GetClient().Timeout)
-	assert.Equal(t, DefaultRetryCount, client.RetryCount)
-	assert.Equal(t, "cf_clearance=abc", client.Header.Get("Cookie"))
+	require.NotNil(t, result)
+	require.NotNil(t, result.Client)
+	assert.Equal(t, DefaultTimeout, result.Client.GetClient().Timeout)
+	assert.Equal(t, DefaultRetryCount, result.Client.RetryCount)
+	assert.Equal(t, "cf_clearance=abc", result.Client.Header.Get("Cookie"))
 }
 
 func TestBatch6_AcceptEncodingDropsUnsupportedEncodings(t *testing.T) {

@@ -103,8 +103,8 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	baseURL = strings.TrimSuffix(baseURL, "/")
 
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithScraperHeaders(httpclient.JSONAPIHeaders()),
-		httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+		httpclient.WithHeaders(httpclient.JSONAPIHeaders()),
+		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	)
 	client := result.Client
 

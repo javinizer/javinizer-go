@@ -32,26 +32,18 @@ func malformedRecoveryProxy() *models.ProxyConfig {
 }
 
 func TestOfflineRecoveryBuildersRejectMalformedResolvedProxy(t *testing.T) {
-	for _, mode := range []string{"client", "proxy", "flaresolverr"} {
-		t.Run(mode, func(t *testing.T) {
-			builder := FromScraperSettings(nil, malformedRecoveryProxy(), models.FlareSolverrConfig{})
-			var err error
-			switch mode {
-			case "client":
-				client, buildErr := builder.BuildClient()
-				assert.Nil(t, client, "a malformed resolved proxy must not return a usable client")
-				err = buildErr
-			case "proxy":
-				client, profile, buildErr := builder.BuildWithProxy()
-				assert.Nil(t, client)
-				assert.Nil(t, profile)
-				err = buildErr
-			case "flaresolverr":
-				client, fs, buildErr := builder.BuildWithFlareSolverr()
-				assert.Nil(t, client)
-				assert.Nil(t, fs)
-				err = buildErr
+	for _, withFS := range []bool{false, true} {
+		name := "plain"
+		if withFS {
+			name = "flaresolverr"
+		}
+		t.Run(name, func(t *testing.T) {
+			var opts []ScraperOption
+			if withFS {
+				opts = append(opts, WithFlareSolverr())
 			}
+			res, err := BuildScraperClient(nil, malformedRecoveryProxy(), models.FlareSolverrConfig{}, opts...)
+			assert.Nil(t, res, "a malformed resolved proxy must not return a usable client")
 			require.ErrorContains(t, err, "failed to create HTTP client: invalid proxy URL")
 			var parseErr *url.Error
 			require.ErrorAs(t, err, &parseErr, "preserve the underlying proxy parse error")
@@ -78,10 +70,12 @@ func TestOfflineRecoveryInitUsesExplicitNoProxyFallback(t *testing.T) {
 }
 
 func TestOfflineRecoveryBuilderPreservesPresetCookies(t *testing.T) {
-	client, err := FromScraperSettings(&models.ScraperSettings{
-		Cookies: map[string]string{"session": "fixture-token"},
-	}, nil, models.FlareSolverrConfig{}, WithHeaders(DMMHeaders())).BuildClient()
+	res, err := BuildScraperClient(&models.ScraperSettings{}, nil, models.FlareSolverrConfig{},
+		WithHeaders(DMMHeaders()),
+		WithCookies(map[string]string{"session": "fixture-token"}),
+	)
 	require.NoError(t, err)
+	client := res.Client
 	wantCookie := DMMHeaders()["Cookie"] + "; session=fixture-token"
 	assert.Equal(t, wantCookie, client.Header.Get("Cookie"))
 	calls := 0

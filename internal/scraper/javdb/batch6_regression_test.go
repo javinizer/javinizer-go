@@ -117,6 +117,27 @@ func TestBatch6_NewScraperInvalidProxyFallbackPreservesTimeoutAndHeaders(t *test
 	assert.Equal(t, "gzip", s.client.Header.Get("Accept-Encoding"))
 }
 
+func TestBatch6_NewScraperProxyRoutingAndOptOut(t *testing.T) {
+	globalProxy := &models.ProxyConfig{
+		Enabled:        true,
+		DefaultProfile: "default",
+		Profiles:       map[string]models.ProxyProfile{"default": {URL: "http://proxy.example.com:8080"}},
+	}
+
+	proxied := newScraper(&models.ScraperSettings{Enabled: true}, globalProxy, models.FlareSolverrConfig{})
+	transport, ok := proxied.client.GetClient().Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.NotNil(t, transport.Proxy)
+
+	direct := newScraper(&models.ScraperSettings{
+		Enabled: true,
+		Proxy:   &models.ProxyConfig{Enabled: false},
+	}, globalProxy, models.FlareSolverrConfig{})
+	directTransport, ok := direct.client.GetClient().Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.Nil(t, directTransport.Proxy)
+}
+
 func TestBatch6_ParseRatingDoesNotFabricateVotesFromDecimals(t *testing.T) {
 	r := parseRating("4.25")
 	require.NotNil(t, r)

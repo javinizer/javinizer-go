@@ -45,29 +45,11 @@ type scraper struct {
 // New creates a new JavLibrary scraper.
 // newScraper creates a new JavLibrary scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
-	// Preserve decoded numeric presence without opting in to automatic cookies.
-	configForHTTP := settings.Clone()
-	configForHTTP.Cookies = nil
-
-	client, flaresolverr, err := httpclient.FromScraperSettings(&configForHTTP, globalProxy, globalFlareSolverr,
+	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
+		httpclient.WithFlareSolverr(),
 		httpclient.WithHeaders(httpclient.StandardHTMLHeaders()),
 		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
-	).BuildWithFlareSolverr()
-
-	var resolvedProxy *models.ProxyProfile
-	usingProxy := false
-	if globalProxy != nil {
-		resolvedProxy = models.ResolveScraperProxy(*globalProxy, settings.Proxy)
-		usingProxy = err == nil && globalProxy.Enabled && strings.TrimSpace(resolvedProxy.URL) != ""
-	}
-	if err != nil {
-		logging.Errorf("JavLibrary: Failed to create HTTP client with proxy/flaresolverr: %v, using explicit no-proxy fallback", err)
-		client = httpclient.NewFallbackScraperClient(settings,
-			httpclient.WithScraperHeaders(httpclient.StandardHTMLHeaders()),
-			httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
-		)
-		flaresolverr = nil
-	}
+	)
 
 	baseURL := settings.BaseURL
 	if baseURL == "" {
@@ -83,13 +65,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		language = "en"
 	}
 
-	if usingProxy && resolvedProxy != nil {
-		logging.Infof("JavLibrary: Using proxy %s", httpclient.SanitizeProxyURL(resolvedProxy.URL))
+	if result.ProxyEnabled && result.ProxyProfile != nil && strings.TrimSpace(result.ProxyProfile.URL) != "" {
+		logging.Infof("JavLibrary: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
 	}
 
 	return &scraper{
-		client:       client,
-		flaresolverr: flaresolverr,
+		client:       result.Client,
+		flaresolverr: result.FlareSolverr,
 		enabled:      settings.Enabled,
 		baseURL:      baseURL,
 		language:     language,
