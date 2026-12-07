@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/mediainfo"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -172,6 +173,7 @@ func (g *Generator) WriteNFO(nfo *Movie, path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create NFO file: %w", err)
 	}
+	fsutil.SetHiddenAttribute(g.fs, tmpPath)
 
 	if _, err := file.WriteString(output); err != nil {
 		_ = file.Close()
@@ -188,6 +190,7 @@ func (g *Generator) WriteNFO(nfo *Movie, path string) error {
 		_ = g.fs.Remove(tmpPath)
 		return fmt.Errorf("failed to replace NFO file: %w", err)
 	}
+	fsutil.ClearHiddenForDestination(g.fs, path)
 
 	return nil
 }

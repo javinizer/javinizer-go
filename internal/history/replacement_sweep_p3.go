@@ -117,6 +117,18 @@ func IsReplacementBackupName(name string) bool {
 	return replacementBackupName.MatchString(name)
 }
 
+func destinationBaseFromBackupName(baseName string) string {
+	stem := strings.TrimSuffix(baseName, replacementBackupName.FindString(baseName))
+	return fsutil.StripHiddenBackupPrefix(stem)
+}
+
+func resolveBackupDestination(idx *replacementLedgerIndex, dirSlash, baseName, backupKey string) string {
+	if recorded := idx.journaledDest[backupKey]; recorded != "" {
+		return filepath.FromSlash(dirSlash + "/" + filepath.Base(restoreOSPath(recorded)))
+	}
+	return filepath.FromSlash(dirSlash + "/" + destinationBaseFromBackupName(baseName))
+}
+
 // warnRetainedUnjournaledBackup keeps name-only matches inspectable. Marker
 // shape is not ownership proof, so the conservative restore posture leaves
 // manual deletion to the user when no journal entry proves Javinizer created it.
@@ -842,6 +854,7 @@ type replacementLedgerIndex struct {
 	// removal legs on stale evidence alone — an ownership decision only the
 	// LIVE ledger may authorize (the orphan posture retains + warns instead).
 	journaled       map[string]*models.BatchFileOperation // backup path → owning row
+	journaledDest   map[string]string                     // backup path → journaled destination
 	dirs            map[string]bool                       // directories holding journaled destinations
 	refusedPendings []rearmRefusedLedgerEntry
 	prunePendings   []prunePendingLedgerEntry // wave-29: ledger-only rearm-refused pendings
@@ -888,6 +901,7 @@ func (s *ReplacementSweeper) index(ctx context.Context) (*replacementLedgerIndex
 	rows = append(rows, ledgerRows...)
 	idx := &replacementLedgerIndex{
 		journaled:               map[string]*models.BatchFileOperation{},
+		journaledDest:           map[string]string{},
 		dirs:                    map[string]bool{},
 		pruneQuarantineFailures: make(map[string]bool),
 	}
@@ -905,6 +919,7 @@ func (s *ReplacementSweeper) index(ctx context.Context) (*replacementLedgerIndex
 		for _, rep := range gf.Replacements {
 			backupSlash := sweepSlash(rep.Backup)
 			idx.journaled[backupSlash] = row
+			idx.journaledDest[backupSlash] = rep.Destination
 			if rep.RestorePending && rep.PendingKind() == models.RestorePendingKindPrune {
 				idx.prunePendings = append(idx.prunePendings, prunePendingLedgerEntry{
 					rowID: row.ID, backup: rep.Backup, journalBackup: rep.Backup, dest: rep.Destination, backupSlash: backupSlash,
@@ -1226,8 +1241,8 @@ func (s *ReplacementSweeper) SweepDestinations(ctx context.Context, destinations
 			// belonging to a destination the caller never named. Both sides are
 			// compared under the probe-aware sweepSlash key, so separator and
 			// case normalization stay exactly DestKey-consistent.
-			candidateDest := sweepSlash(filepath.Join(g.enumDir,
-				strings.TrimSuffix(e.Name(), replacementBackupName.FindString(e.Name()))))
+			backupKey := sweepSlash(filepath.FromSlash(g.enumDir + "/" + e.Name()))
+			candidateDest := sweepSlash(resolveBackupDestination(idx, g.enumDir, e.Name(), backupKey))
 			matched := false
 			for _, destKey := range g.destKeys {
 				if candidateDest == destKey {
@@ -1261,7 +1276,7 @@ func (s *ReplacementSweeper) sweepOne(ctx context.Context, idx *replacementLedge
 	// plus conditional case folding); actual fs paths keep their recorded case.
 	backupKey := sweepSlash(backup)
 
-	dest := strings.TrimSuffix(backup, replacementBackupName.FindString(e.Name()))
+	dest := resolveBackupDestination(idx, dirSlash, e.Name(), backupKey)
 
 	// The marker is an on-disk cross-process exclusion. Acquire it before
 	// reading or changing ownership state: the downloader creates the same
@@ -1331,6 +1346,7 @@ func (s *ReplacementSweeper) sweepOne(ctx context.Context, idx *replacementLedge
 		// consults only state still present in the ledger.
 		if s.restoreAndConsume(ctx, owner, backup, dest, backupKey, claim) {
 			delete(idx.journaled, backupKey)
+			delete(idx.journaledDest, backupKey)
 			return 1
 		}
 		return 0

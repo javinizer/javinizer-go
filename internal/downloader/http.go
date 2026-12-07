@@ -655,7 +655,7 @@ func ReleaseDownloadOwnerClaim(dedup *sync.Map, logicalKey, ownerKey string) {
 func uniqueTempPath(destPath, suffix string) string {
 	buf := make([]byte, 8)
 	_, _ = rand.Read(buf)
-	return destPath + "." + hex.EncodeToString(buf) + "." + suffix
+	return fsutil.HiddenTempPath(destPath, "."+hex.EncodeToString(buf)+"."+suffix)
 }
 
 // downloadTempClaimTries bounds the exclusive temp-name claim loop; every
@@ -676,6 +676,7 @@ func createDownloadTempFile(fs afero.Fs, destPath string) (string, afero.File, e
 		outFile, err := fs.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
 		switch {
 		case err == nil:
+			fsutil.SetHiddenAttribute(fs, tempPath)
 			return tempPath, outFile, nil
 		case os.IsExist(err):
 			continue // a racer (or a stale shard) owns this draw — draw again

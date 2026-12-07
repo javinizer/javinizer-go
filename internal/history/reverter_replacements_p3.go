@@ -1578,6 +1578,7 @@ func copyRearmSourceBytes(fs afero.Fs, src io.Reader, backup string, info os.Fil
 			return fmt.Errorf("re-arm install backup %s: %w", backup, pubErr)
 		}
 	}
+	fsutil.SetHiddenAttribute(fs, backup)
 	return nil
 }
 

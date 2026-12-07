@@ -150,6 +150,7 @@ func AcquireReplacementBusyEx(fs afero.Fs, dest string) (func(), string, error) 
 				discardBusyMarkerClaim(fs, path, file, claimIdentity)
 				return nil, "", fmt.Errorf("close replacement busy marker: %w", err)
 			}
+			SetHiddenAttribute(fs, path)
 			var releaseMu sync.Mutex
 			released := false
 			return func() {
@@ -163,7 +164,6 @@ func AcquireReplacementBusyEx(fs afero.Fs, dest string) (func(), string, error) 
 		if !os.IsExist(err) {
 			return nil, "", fmt.Errorf("create replacement busy marker: %w", err)
 		}
-
 		inspection, inspectErr := replacementBusyInspect(fs, path)
 		if inspectErr != nil {
 			return nil, "", fmt.Errorf("inspect replacement busy marker: %w", inspectErr)

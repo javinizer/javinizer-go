@@ -296,6 +296,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		// posture (retain, never unlink on doubt) applies.
 		cropOK, cropIdentity = d.cropDownloadedPoster(verifiedSource, cropPath, bounds)
 		if cropOK {
+			fsutil.SetHiddenAttribute(d.fs, cropPath)
 			candidate = cropPath
 			cropped = true
 		}
@@ -319,6 +320,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 			fullResult.Duration = time.Since(startTime)
 			return fullResult, fullResult.Error
 		}
+		fsutil.SetHiddenAttribute(d.fs, cropPath)
 		candidate = cropPath
 		// Wave-67: same producer-returned record for the auto-crop leg.
 		cropIdentity = installedIdentityFromFileInfo(cropInfo)

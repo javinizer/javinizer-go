@@ -389,6 +389,7 @@ func rearmReplacementBackup(fsys afero.Fs, dest, backup string) error {
 func restoreAsideBackup(fsys afero.Fs, destPath, backupPath string) (bool, error) {
 	switch err := fsutil.PublishNoReplace(fsys, backupPath, destPath); {
 	case err == nil:
+		fsutil.ClearHiddenForDestination(fsys, destPath)
 		return true, nil
 	case rollbackRestoreRefused(err):
 		logging.Warnf("downloader: rollback restore of %s refused — %v; backup %s retained in place (foreign/unsupported destination never clobbered, original bytes stay recoverable)", destPath, err, backupPath)
@@ -652,7 +653,7 @@ func destStillHoldsInstalledObject(fsys afero.Fs, destPath string, id installedD
 // opID folded as a hash (never a path component) plus a process-unique
 // ordinal, so stacked same-op or cross-op overwrites never clobber a backup.
 func overwriteBackupPath(destPath, opID string) string {
-	return destPath + backupSuffixForDest + "." + sha1hex8(opID) + "." + strconv.FormatUint(backupOrdinal.Add(1), 16)
+	return fsutil.HiddenSiblingPath(destPath, backupSuffixForDest+"."+sha1hex8(opID)+"."+strconv.FormatUint(backupOrdinal.Add(1), 16))
 }
 
 // sha1hex8 folds an op's identity to 16 lowercase hex chars for backup path
@@ -742,6 +743,7 @@ func claimOverwriteBackupPath(fsys afero.Fs, destPath, opID string) (string, os.
 				releaseClaimedReservation(fsys, candidate, info)
 				return "", nil, fmt.Errorf("close backup reservation %s: %w", candidate, err)
 			}
+			fsutil.SetHiddenAttribute(fsys, candidate)
 			return candidate, info, nil
 		case os.IsExist(reserveErr):
 			// A foreign claimant won the Lstat-to-OpenFile window; climb.
@@ -1272,6 +1274,9 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 			pubErr = fsutil.PublishNoReplace(d.fs, stagedPath, destPath)
 		}
 		if !errors.Is(pubErr, fsutil.ErrPublishCollision) {
+			if pubErr == nil {
+				fsutil.ClearHiddenForDestination(d.fs, destPath)
+			}
 			return false, false, pubErr
 		}
 		logging.Warnf("downloader: create install of %s raced a foreign writer — no-replace publish preserved its bytes; reclassifying destination as present", destPath)
@@ -1354,6 +1359,7 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 	if err := handoffToReservedBackup(d.fs, destPath, backupPath, backupClaim); err != nil {
 		return false, true, fmt.Errorf("failed to set aside existing bytes for %s: %w", destPath, err)
 	}
+	fsutil.SetHiddenAttribute(d.fs, backupPath)
 	// Wave-25 (codex P3 PR#215 finding 2): stamp the journal entry with the
 	// OWNED backup object's identity facts (size + mtime) captured right after
 	// the handoff — history's removal gate later binds its unlink to these
@@ -1634,5 +1640,6 @@ func (d *Downloader) installOverwritingIdentity(ctx context.Context, stagedPath,
 		}
 		return false, true, fmt.Errorf("install-confirm failed, rolled back to pre-existing bytes: %w", cErr)
 	}
+	fsutil.ClearHiddenForDestination(d.fs, destPath)
 	return false, true, nil
 }

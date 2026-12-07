@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
@@ -31,7 +32,7 @@ func TestIssue277DisabledUndoCleansCommittedReplacement(t *testing.T) {
 			require.NotNil(t, ledger.ApplyTerminal)
 			require.Equal(t, "success", ledger.ApplyTerminal.Outcome)
 			require.Empty(t, ledger.Replacements, "only committed transaction backups may be discarded")
-			backups, err := filepath.Glob(plan.TargetPath + ".dlbak.*")
+			backups, err := filepath.Glob(fsutil.HiddenSiblingPath(plan.TargetPath, ".dlbak.*"))
 			require.NoError(t, err)
 			require.Empty(t, backups)
 			body, err := os.ReadFile(plan.TargetPath)
