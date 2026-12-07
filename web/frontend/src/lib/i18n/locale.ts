@@ -25,19 +25,41 @@ export const LOCALE_CHOICE_KEY = 'javinizer-locale-choice';
 // currentLocaleChoice returns the selector value for the recorded choice:
 // 'auto' (browser preference) or an explicit supported tag. Pre-auth there is
 // no config, so this is the source of truth for the dropdown display.
+const memoryStorage = new Map<string, string>();
+const localeChangeListeners = new Set<() => void>();
+
+export function onLocaleChange(listener: () => void): () => void {
+	localeChangeListeners.add(listener);
+	return () => {
+		localeChangeListeners.delete(listener);
+	};
+}
+
+export function clearMemoryLocaleStorage(): void {
+	memoryStorage.clear();
+}
+
+function notifyLocaleChange(): void {
+	for (const listener of localeChangeListeners) {
+		listener();
+	}
+}
+
 function readStorage(key: string): string | null {
 	try {
 		return localStorage.getItem(key);
 	} catch {
-		return null;
+		return memoryStorage.get(key) ?? null;
 	}
 }
 
 function writeStorage(key: string, value: string): boolean {
 	try {
 		localStorage.setItem(key, value);
+		memoryStorage.delete(key);
 		return true;
 	} catch {
+		memoryStorage.set(key, value);
 		return false;
 	}
 }
@@ -56,6 +78,9 @@ function canPersistLocale(): boolean {
 async function applyParaglideLocale(resolved: string, persisted?: boolean): Promise<void> {
 	if (persisted === false || (persisted === undefined && !canPersistLocale())) {
 		await setLocale(resolved as (typeof locales)[number], { reload: false });
+		document.documentElement.lang = resolved;
+		document.documentElement.dir = localeDir(resolved);
+		notifyLocaleChange();
 		return;
 	}
 	await setLocale(resolved as (typeof locales)[number]);

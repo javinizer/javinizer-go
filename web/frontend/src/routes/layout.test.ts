@@ -738,3 +738,42 @@ it('creates the admin account when submitting the credentials form', async () =>
 	await waitFor(() => expect(apiClient.setupAuth).toHaveBeenCalledTimes(1));
 	await waitFor(() => expect(container.textContent).toContain('Your admin account is secured'));
 });
+
+it('re-renders translated login UI without reloading when localStorage is denied', async () => {
+	const { clearMemoryLocaleStorage, selectLocale } = await import('$lib/i18n/locale');
+	const { setLocale } = await import('$lib/paraglide/runtime');
+	const m = await import('$lib/paraglide/messages');
+	await setLocale('en', { reload: false });
+	clearMemoryLocaleStorage();
+
+	apiClient.getAuthStatus.mockResolvedValue({
+		initialized: true,
+		authenticated: false,
+		username: null,
+	} as unknown as Awaited<ReturnType<typeof apiClient.getAuthStatus>>);
+
+	vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+		throw new Error('storage denied');
+	});
+	vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+		throw new Error('storage denied');
+	});
+	vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+		throw new Error('storage denied');
+	});
+
+	try {
+		const { container } = render(Layout);
+		await waitFor(() => expect(container.textContent).toContain('Login Required'));
+
+		await selectLocale('ja');
+		await tick();
+
+		const expectedJapanese = m.auth_login_required({ locale: 'ja' });
+		await waitFor(() => expect(container.textContent).toContain(expectedJapanese));
+	} finally {
+		vi.restoreAllMocks();
+		clearMemoryLocaleStorage();
+		await setLocale('en', { reload: false });
+	}
+});

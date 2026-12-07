@@ -17,7 +17,7 @@
 	import SetupWizard from '$lib/components/setup/SetupWizard.svelte';
 	import { clearClientStorage } from '$lib/utils/storage';
 	import * as m from '$lib/paraglide/messages';
-	import { bootstrapLocale } from '$lib/i18n/locale';
+	import { bootstrapLocale, onLocaleChange } from '$lib/i18n/locale';
 	import { translateErrorCode } from '$lib/i18n/api-messages';
 	import { ApiError } from '$lib/api/clients/common';
 	import type { AuthStatusResponse } from '$lib/api/types';
@@ -47,6 +47,8 @@
 	let loginRememberMe = $state(true);
 	let clientStorageCleared = false;
 	let setupSessionActive = $state(false);
+	let localeVersion = $state(0);
+	let unsubscribeLocaleChange: (() => void) | undefined;
 
 	function localizeApiError(error: unknown, fallback: string): string {
 		if (error instanceof ApiError && error.code) {
@@ -185,6 +187,9 @@
 	}
 
 	onMount(() => {
+		unsubscribeLocaleChange = onLocaleChange(() => {
+			localeVersion += 1;
+		});
 		authLoadingTimer = window.setTimeout(() => {
 			if (authLoading) showAuthLoading = true;
 		}, 500);
@@ -211,6 +216,7 @@
 	// createConfigQuery call has access to the QueryClient context.
 
 	onDestroy(() => {
+		unsubscribeLocaleChange?.();
 		if (authLoadingTimer !== undefined) window.clearTimeout(authLoadingTimer);
 		if (restoreRetryTimer !== undefined) window.clearTimeout(restoreRetryTimer);
 		getThemeStore().destroyTheme();
@@ -221,25 +227,30 @@
 <!-- Keep one reactive title owner: a persistent layout's static title is not
      restored when a child page with its own title unmounts. -->
 <svelte:head>
-	<title>{!authLoading && !authUnavailable && authInitialized && authAuthenticated && !page.error && page.route.id === '/manual' ? m.manual_title() : 'Javinizer'}</title>
+	<title>{(void localeVersion, !authLoading && !authUnavailable && authInitialized && authAuthenticated && !page.error && page.route.id === '/manual' ? m.manual_title() : 'Javinizer')}</title>
 </svelte:head>
 
 {#if !authAuthenticated && !(setupSessionActive && !authInitialized)}
-	<div class="fixed top-4 right-4 z-50">
-		<LanguageSelector />
-	</div>
+	{#key localeVersion}
+		<div class="fixed top-4 right-4 z-50">
+			<LanguageSelector />
+		</div>
+	{/key}
 {/if}
 
 {#if authLoading}
-	{#if showAuthLoading}
-		<div class="min-h-screen bg-background flex items-center justify-center px-4">
-			<div class="w-full max-w-md rounded-lg border bg-card p-6 shadow-sm text-center">
-				<p class="text-lg font-semibold">{m.auth_checking()}</p>
+	{#key localeVersion}
+		{#if showAuthLoading}
+			<div class="min-h-screen bg-background flex items-center justify-center px-4">
+				<div class="w-full max-w-md rounded-lg border bg-card p-6 shadow-sm text-center">
+					<p class="text-lg font-semibold">{m.auth_checking()}</p>
+				</div>
 			</div>
-		</div>
-	{/if}
+		{/if}
+	{/key}
 {:else if authUnavailable}
-	<div class="min-h-screen bg-background flex items-center justify-center px-4 py-10">
+	{#key localeVersion}
+		<div class="min-h-screen bg-background flex items-center justify-center px-4 py-10">
 		<div class="w-full max-w-md rounded-lg border bg-card p-6 shadow-sm space-y-4">
 			<div class="space-y-1">
 				<h1 class="text-2xl font-bold">{m.auth_service_unavailable()}</h1>
@@ -263,13 +274,17 @@
 			</button>
 		</div>
 	</div>
+	{/key}
 {:else if !authInitialized}
-	<SetupWizard
-		onComplete={() => { void refreshAuthStatus(); }}
-		onSessionCreated={() => { setupSessionActive = true; }}
-	/>
+	{#key localeVersion}
+		<SetupWizard
+			onComplete={() => { void refreshAuthStatus(); }}
+			onSessionCreated={() => { setupSessionActive = true; }}
+		/>
+	{/key}
 {:else if !authAuthenticated}
-	<div class="min-h-screen bg-background flex items-center justify-center px-4 py-10">
+	{#key localeVersion}
+		<div class="min-h-screen bg-background flex items-center justify-center px-4 py-10">
 		<div class="w-full max-w-md rounded-lg border bg-card p-6 shadow-sm space-y-4">
 			<div class="space-y-1">
 				<h1 class="text-2xl font-bold">{m.auth_login_required()}</h1>
@@ -330,9 +345,11 @@
 			</form>
 		</div>
 	</div>
+	{/key}
 {:else}
 	<QueryClientProvider client={getQueryClient()}>
 		{#if browser}<LocaleReconciler getAuthenticated={() => authAuthenticated} />{/if}
+		{#key localeVersion}
 			<div class="min-h-screen bg-background">
 				<Navigation authenticated={authAuthenticated} username={authUsername} onLogout={handleLogout} />
 				<main class="route-container">
@@ -342,22 +359,23 @@
 						</div>
 					{/key}
 				</main>
-			<ToastContainer />
-			<DialogContainer />
-			{#if bgJobId && !bgShowModal}
-				<BackgroundJobIndicator
-					jobId={bgJobId}
-					onReopen={reopenModal}
-					onDismiss={dismiss}
-				/>
-			{/if}
-			{#if bgShowModal && bgJobId}
-				<ProgressModal
-					jobId={bgJobId}
-					onClose={closeModal}
-				/>
-			{/if}
-		</div>
+				<ToastContainer />
+				<DialogContainer />
+				{#if bgJobId && !bgShowModal}
+					<BackgroundJobIndicator
+						jobId={bgJobId}
+						onReopen={reopenModal}
+						onDismiss={dismiss}
+					/>
+				{/if}
+				{#if bgShowModal && bgJobId}
+					<ProgressModal
+						jobId={bgJobId}
+						onClose={closeModal}
+					/>
+				{/if}
+			</div>
+		{/key}
 	</QueryClientProvider>
 {/if}
 

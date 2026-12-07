@@ -3,6 +3,7 @@ import {
 	applyLocale,
 	applySavedLocale,
 	bootstrapLocale,
+	clearMemoryLocaleStorage,
 	currentLocaleChoice,
 	LOCALE_CHOICE_KEY,
 	LOCALE_STORAGE_KEY,
@@ -482,6 +483,7 @@ describe('custom-localStorage strategy and denied storage resilience', () => {
 	beforeEach(() => {
 		vi.restoreAllMocks();
 		localStorage.clear();
+		clearMemoryLocaleStorage();
 		mockGetLocale.mockReset();
 		mockSetLocale.mockReset();
 		mockGetLocale.mockReturnValue('en');
