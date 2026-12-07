@@ -122,8 +122,19 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 			}
 		}))
 
-		proxyURL, err := url.Parse("http://127.0.0.1:8080")
+		var seenHTTPURL string
+		var seenHTTPAuth string
+		httpProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seenHTTPURL = r.URL.String()
+			seenHTTPAuth = r.Header.Get("Proxy-Authorization")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}))
+		defer httpProxy.Close()
+
+		proxyURL, err := url.Parse(httpProxy.URL)
 		require.NoError(t, err)
+		proxyURL.User = url.UserPassword("puser", "ppass")
 
 		var gotReq *http.Request
 		var gotDialTLS func(context.Context, string, string) (net.Conn, error)
@@ -148,8 +159,16 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 		resp, err := wrapped.RoundTrip(req)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		assert.Equal(t, "93.184.216.34:80", gotReq.URL.Host)
-		assert.Equal(t, "public.example", gotReq.Host)
+		assert.Equal(t, "http://93.184.216.34:80/img.jpg", seenHTTPURL)
+		assert.NotEmpty(t, seenHTTPAuth)
+
+		socksProxyURL, err := url.Parse("socks5h://127.0.0.1:1080")
+		require.NoError(t, err)
+		tr.Proxy = http.ProxyURL(socksProxyURL)
+		_, err = wrapped.RoundTrip(req)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unsupported proxy scheme")
+		tr.Proxy = http.ProxyURL(proxyURL)
 
 		reqHTTPS, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://public.example/img.jpg", nil)
 		require.NoError(t, err)
@@ -218,7 +237,91 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 		resp, err := rt.RoundTrip(req)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		assert.Equal(t, "http://127.0.0.1/pinned", seenURL)
+		assert.Equal(t, "http://127.0.0.1:80/pinned", seenURL)
+	})
+
+	t.Run("HTTP proxy round-trip handles dial, write, read, and cancellation failures", func(t *testing.T) {
+		t.Cleanup(SetLookupIPForTest(func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}))
+
+		proxyURL, err := url.Parse("http://127.0.0.1:8080")
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://public.example/img.jpg", nil)
+		require.NoError(t, err)
+
+		trDialFail := &http.Transport{
+			Proxy: http.ProxyURL(proxyURL),
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("dial boom")
+			},
+		}
+		_, err = NewPinnedProxyRoundTripper(trDialFail, nil).RoundTrip(req)
+		require.ErrorContains(t, err, "dial boom")
+
+		trWriteFail := &http.Transport{
+			Proxy: http.ProxyURL(proxyURL),
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				c1, c2 := net.Pipe()
+				_ = c1.Close()
+				_ = c2.Close()
+				return c1, nil
+			},
+		}
+		_, err = NewPinnedProxyRoundTripper(trWriteFail, nil).RoundTrip(req)
+		require.Error(t, err)
+
+		eofLn, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = eofLn.Close() }()
+		go func() {
+			if c, aerr := eofLn.Accept(); aerr == nil {
+				_ = c.Close()
+			}
+		}()
+		eofProxyURL, err := url.Parse("http://" + eofLn.Addr().String())
+		require.NoError(t, err)
+		_, err = NewPinnedProxyRoundTripper(&http.Transport{Proxy: http.ProxyURL(eofProxyURL)}, nil).RoundTrip(req)
+		require.Error(t, err)
+
+		stallLn, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		acceptDone := make(chan struct{})
+		accepted := make(chan net.Conn, 4)
+		go func() {
+			defer close(acceptDone)
+			for {
+				c, aerr := stallLn.Accept()
+				if aerr != nil {
+					return
+				}
+				accepted <- c
+			}
+		}()
+		t.Cleanup(func() {
+			_ = stallLn.Close()
+			<-acceptDone
+			close(accepted)
+			for c := range accepted {
+				_ = c.Close()
+			}
+		})
+
+		stallHTTPProxyURL, err := url.Parse("http://" + stallLn.Addr().String())
+		require.NoError(t, err)
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		cancelReq, err := http.NewRequestWithContext(cancelCtx, http.MethodGet, "http://public.example/stall", nil)
+		require.NoError(t, err)
+		_, err = NewPinnedProxyRoundTripper(&http.Transport{Proxy: http.ProxyURL(stallHTTPProxyURL)}, nil).RoundTrip(cancelReq)
+		require.Error(t, err)
+
+		stallHTTPSProxyURL, err := url.Parse("https://" + stallLn.Addr().String())
+		require.NoError(t, err)
+		tlsCancelCtx, tlsCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer tlsCancel()
+		_, err = dialHTTPSViaProxy(tlsCancelCtx, &http.Transport{TLSHandshakeTimeout: 50 * time.Millisecond}, stallHTTPSProxyURL, "93.184.216.34:443", "public.example")
+		require.Error(t, err)
 	})
 
 	t.Run("HTTPS proxy and HTTPS destination verify separate TLS server names end-to-end", func(t *testing.T) {

@@ -634,6 +634,7 @@ func (m *LockedMovieOps) UpdatePosterFromURL(ctx context.Context, posterURL stri
 		plan.MutateMovie = func(mv *models.Movie) {
 			mv.Poster.PosterURL = posterURL
 			mv.Poster.CroppedPosterURL = croppedURL
+			mv.Poster.ShouldCropPoster = false
 		}
 	})
 }

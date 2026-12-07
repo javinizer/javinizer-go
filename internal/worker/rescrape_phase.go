@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
@@ -760,8 +761,12 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		// with existing) or in the unified establishScrapedBaseline call below
 		// (non-merge, or merge-enabled with no prior result).
 		baselineFromScraped := true
+		var scrapedActresses []models.Actress
+		var scrapedCredits []models.MovieCredit
 		if cmd.MergeEnabled && movieResult.Movie != nil && inputs.ResultMap != nil {
 			if existing, getErr := inputs.ResultMap.GetMovieResult(lookup.FilePath); getErr == nil && existing != nil && existing.Movie != nil {
+				scrapedActresses = append([]models.Actress(nil), movieResult.Movie.Actresses...)
+				scrapedCredits = append([]models.MovieCredit(nil), movieResult.Movie.Credits...)
 				movieResult.Movie = mergeRescrapeMovie(existing.Movie, movieResult.Movie, cmd.Merge, lookup.FilePath)
 				baselineFromScraped = false // mergeRescrapeMovie already established it
 			}
@@ -780,6 +785,10 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		// (including same-URL refreshes) rather than relying on the merge
 		// engine incidentally dropping the runtime-only field.
 		clearPosterCropGeometry(movieResult.Movie)
+
+		if !baselineFromScraped && inputs.MovieRepo != nil && movieResult.Movie != nil && strings.TrimSpace(movieResult.Movie.ContentID) != "" {
+			persistMergedRescrapeMovie(ctx, inputs.MovieRepo, movieResult.Movie, scrapedActresses, scrapedCredits)
+		}
 
 		// Commit result (provenance rides the same keyed section via prov).
 		outcome, commitErr := p.CompleteRescrape(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, newMovieID, lookup.OldMovieID, prov)
@@ -800,6 +809,27 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 	}
 
 	return outcome, nil
+}
+
+func persistMergedRescrapeMovie(ctx context.Context, repo database.MovieRepositoryInterface, movie *models.Movie, scrapedActresses []models.Actress, scrapedCredits []models.MovieCredit) {
+	renderCredits, hasRenderCredits := movie.RenderingCredits()
+	toPersist := movie.Clone()
+	toPersist.Actresses = scrapedActresses
+	toPersist.Credits = scrapedCredits
+	toPersist.SkipCreditReconcile = len(scrapedCredits) > 0
+	saved, err := repo.Upsert(ctx, toPersist)
+	if err != nil {
+		logging.Warnf("[Rescrape] failed to persist merged movie %s: %v", movie.ContentID, err)
+		return
+	}
+	if saved == nil {
+		return
+	}
+	movie.RenderGeneration = saved.RenderGeneration
+	movie.Credits = append([]models.MovieCredit(nil), saved.Credits...)
+	if hasRenderCredits {
+		movie.SetRenderCredits(renderCredits)
+	}
 }
 
 // mergeRescrapeMovie merges a freshly scraped Movie into the existing one for

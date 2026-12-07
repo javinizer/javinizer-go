@@ -202,6 +202,7 @@ type rescrapePhaseInputs struct {
 	persister persister
 
 	// additional dependencies for full rescrape sequence
+	MovieRepo   database.MovieRepositoryInterface
 	HistoryRepo database.HistoryRepositoryInterface
 
 	Finder      resultstore.FileFinder // for FindFileForMovieID and GetRevision

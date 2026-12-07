@@ -603,6 +603,7 @@ func (c *jobController) buildRescrapeInputs(wf workflow.WorkflowInterface, batch
 	pg := c.job.deps.PosterGen
 	pfn := c.job.deps.PersistFn
 	tempDir := c.job.cfg.tempDir
+	movieRepo := c.job.deps.MovieRepo
 	histRepo := c.job.deps.HistoryRepo
 	c.job.mu.RUnlock()
 
@@ -611,6 +612,7 @@ func (c *jobController) buildRescrapeInputs(wf workflow.WorkflowInterface, batch
 		Concurrency: newConcurrencyConfig(batchCfg.MaxWorkers, batchCfg.WorkerTimeout, batchCfg.RequestTimeout, defaultMaxWorkers, defaultWorkerTimeout),
 		WF:          wf,
 		PosterGen:   pg,
+		MovieRepo:   movieRepo,
 		HistoryRepo: histRepo,
 		// Commit leg wraps through the family lock (codex r20): the scrape's network section stays unlocked; CommitResult serializes with concurrent family edits on the process-wide registry.
 		ResultMap: &familyKeyedResultMap{

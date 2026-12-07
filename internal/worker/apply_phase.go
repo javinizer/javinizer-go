@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -333,10 +334,37 @@ func refreshApplyMovieIdentity(ctx context.Context, repo database.MovieRepositor
 			continue
 		}
 		refreshed := persisted.Clone()
+		preserveApplyJobLocalState(fileResult.Movie, refreshed)
 		fileResult.Movie = refreshed
 		known[strings.TrimSpace(refreshed.ContentID)] = true
 	}
 	return known
+}
+
+func preserveApplyJobLocalState(cur, refreshed *models.Movie) {
+	if cur.Poster.PosterURL == refreshed.Poster.PosterURL {
+		hasManualCrop := cur.Poster.PosterCropBounds != nil ||
+			(!cur.Poster.ShouldCropPoster && cur.Poster.CroppedPosterURL != "" &&
+				(cur.Poster.OriginalCroppedPosterURL != "" || cur.Poster.OriginalShouldCropPoster != nil || cur.Poster.CroppedPosterURL != refreshed.Poster.CroppedPosterURL))
+		if hasManualCrop {
+			clonedPoster := cur.Poster.Clone()
+			refreshed.Poster.PosterCropBounds = clonedPoster.PosterCropBounds
+			refreshed.Poster.PosterCropSourceFull = clonedPoster.PosterCropSourceFull
+			refreshed.Poster.CroppedPosterURL = clonedPoster.CroppedPosterURL
+			refreshed.Poster.ShouldCropPoster = clonedPoster.ShouldCropPoster
+			refreshed.Poster.OriginalPosterURL = clonedPoster.OriginalPosterURL
+			refreshed.Poster.OriginalCroppedPosterURL = clonedPoster.OriginalCroppedPosterURL
+			refreshed.Poster.OriginalShouldCropPoster = clonedPoster.OriginalShouldCropPoster
+			refreshed.Poster.OriginalCoverURL = clonedPoster.OriginalCoverURL
+		}
+	}
+	if rc, present := cur.RenderingCredits(); present &&
+		cur.ID == refreshed.ID &&
+		cur.ContentID == refreshed.ContentID &&
+		cur.RenderGeneration == refreshed.RenderGeneration &&
+		reflect.DeepEqual(cur.Credits, refreshed.Credits) {
+		refreshed.SetRenderCredits(rc)
+	}
 }
 
 // markCollisionGateFailure publishes a collision gate block through the ordinary per-file failure lane.

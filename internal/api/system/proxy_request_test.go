@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -60,10 +61,11 @@ func TestProxy_RedactedRequestCredentials(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var targetURL string
+			var wantPinnedURL string
 			var proxyRequests atomic.Int64
 			proxy := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				proxyRequests.Add(1)
-				if r.Method != http.MethodGet || !r.URL.IsAbs() || r.URL.String() != targetURL {
+				if r.Method != http.MethodGet || !r.URL.IsAbs() || r.URL.String() != wantPinnedURL {
 					t.Errorf("unexpected proxy request: %s %s", r.Method, r.URL)
 					http.Error(w, "unexpected proxy request", http.StatusBadRequest)
 					return
@@ -80,6 +82,9 @@ func TestProxy_RedactedRequestCredentials(t *testing.T) {
 			}))
 			defer proxy.Close()
 			targetURL = proxy.URL + "/proxy-probe"
+			parsedProxy, err := url.Parse(proxy.URL)
+			require.NoError(t, err)
+			wantPinnedURL = "http://8.8.8.8:" + parsedProxy.Port() + "/proxy-probe"
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Proxy = models.ProxyConfig{Enabled: true, DefaultProfile: "main", Profiles: map[string]models.ProxyProfile{
 				"main":   {URL: "http://old-proxy:8080", Username: "saved-user", Password: "saved-password"},
@@ -155,10 +160,11 @@ func TestProxy_RequestProfiles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var targetURL string
+			var wantPinnedURL string
 			var proxyRequests atomic.Int64
 			proxy := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				proxyRequests.Add(1)
-				if r.Method != http.MethodGet || !r.URL.IsAbs() || r.URL.String() != targetURL {
+				if r.Method != http.MethodGet || !r.URL.IsAbs() || r.URL.String() != wantPinnedURL {
 					t.Errorf("unexpected proxy request: %s %s", r.Method, r.URL)
 					http.Error(w, "unexpected proxy request", http.StatusBadRequest)
 					return
@@ -167,6 +173,9 @@ func TestProxy_RequestProfiles(t *testing.T) {
 			}))
 			defer proxy.Close()
 			targetURL = proxy.URL + "/proxy-probe"
+			parsedProxy, err := url.Parse(proxy.URL)
+			require.NoError(t, err)
+			wantPinnedURL = "http://8.8.8.8:" + parsedProxy.Port() + "/proxy-probe"
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Proxy = tc.persisted
 			before, err := json.Marshal(cfg.Scrapers.Proxy)

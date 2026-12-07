@@ -250,6 +250,9 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 	if proxyURL == nil {
 		return p.roundTrip(p.transport, req)
 	}
+	if !strings.EqualFold(proxyURL.Scheme, schemeHTTP) && !strings.EqualFold(proxyURL.Scheme, schemeHTTPS) {
+		return nil, fmt.Errorf("SSRF blocked: unsupported proxy scheme %q", proxyURL.Scheme)
+	}
 	if req.URL.Scheme != schemeHTTP && req.URL.Scheme != schemeHTTPS {
 		return nil, fmt.Errorf("SSRF blocked: non-http(s) scheme %q", req.URL.Scheme)
 	}
@@ -284,12 +287,7 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 		resp.Body = &idleClosingBody{ReadCloser: resp.Body, closeIdle: tr.CloseIdleConnections}
 		return resp, nil
 	}
-	cloned := req.Clone(req.Context())
-	if cloned.Host == "" {
-		cloned.Host = req.URL.Host
-	}
-	cloned.URL.Host = pinnedAddr
-	return p.roundTrip(p.transport, cloned)
+	return roundTripHTTPViaProxy(req, p.transport, proxyURL, pinnedAddr)
 }
 
 func cloneTLSConfigForHost(base *tls.Config, serverName string) *tls.Config {
@@ -303,11 +301,11 @@ func cloneTLSConfigForHost(base *tls.Config, serverName string) *tls.Config {
 	return cfg
 }
 
-func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.URL, pinnedTargetAddr, targetHost string) (net.Conn, error) {
+func dialProxyConn(ctx context.Context, base *http.Transport, proxyURL *url.URL) (net.Conn, net.Conn, error) {
 	proxyHost := proxyURL.Hostname()
 	proxyPort := proxyURL.Port()
 	if proxyPort == "" {
-		if proxyURL.Scheme == schemeHTTPS {
+		if strings.EqualFold(proxyURL.Scheme, schemeHTTPS) {
 			proxyPort = "443"
 		} else {
 			proxyPort = "80"
@@ -317,7 +315,78 @@ func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.
 	if dialFn == nil {
 		dialFn = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
 	}
-	conn, err := dialFn(ctx, "tcp", net.JoinHostPort(proxyHost, proxyPort))
+	rawConn, err := dialFn(ctx, "tcp", net.JoinHostPort(proxyHost, proxyPort))
+	if err != nil {
+		return nil, nil, err
+	}
+	conn := rawConn
+	if strings.EqualFold(proxyURL.Scheme, schemeHTTPS) {
+		handshakeTimeout := base.TLSHandshakeTimeout
+		if handshakeTimeout <= 0 {
+			handshakeTimeout = 10 * time.Second
+		}
+		ioCtx, cancelIO := context.WithTimeout(ctx, handshakeTimeout)
+		stopClose := context.AfterFunc(ioCtx, func() {
+			_ = rawConn.SetDeadline(time.Now())
+			_ = rawConn.Close()
+		})
+		outerConn := tls.Client(rawConn, cloneTLSConfigForHost(base.TLSClientConfig, proxyHost))
+		err = outerConn.HandshakeContext(ioCtx)
+		stopClose()
+		cancelIO()
+		if err != nil {
+			_ = rawConn.Close()
+			return nil, nil, err
+		}
+		conn = outerConn
+	}
+	return conn, rawConn, nil
+}
+
+func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *url.URL, pinnedAddr string) (*http.Response, error) {
+	conn, rawConn, err := dialProxyConn(req.Context(), base, proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	stopClose := context.AfterFunc(req.Context(), func() {
+		_ = rawConn.SetDeadline(time.Now())
+		_ = rawConn.Close()
+	})
+	proxyReq := req.Clone(req.Context())
+	if proxyReq.Host == "" {
+		proxyReq.Host = req.URL.Host
+	}
+	proxyReq.URL.Host = pinnedAddr
+	proxyReq.URL.Opaque = proxyReq.URL.Scheme + "://" + pinnedAddr + req.URL.RequestURI()
+	proxyReq.Close = true
+	if proxyURL.User != nil {
+		pw, _ := proxyURL.User.Password()
+		creds := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
+		proxyReq.Header.Set("Proxy-Authorization", "Basic "+creds)
+	}
+	if err := proxyReq.WriteProxy(conn); err != nil {
+		stopClose()
+		_ = conn.Close()
+		return nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), proxyReq)
+	if err != nil {
+		stopClose()
+		_ = conn.Close()
+		return nil, err
+	}
+	resp.Body = &idleClosingBody{
+		ReadCloser: resp.Body,
+		closeIdle: func() {
+			stopClose()
+			_ = conn.Close()
+		},
+	}
+	return resp, nil
+}
+
+func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.URL, pinnedTargetAddr, targetHost string) (net.Conn, error) {
+	conn, rawConn, err := dialProxyConn(ctx, base, proxyURL)
 	if err != nil {
 		return nil, err
 	}
@@ -327,21 +396,12 @@ func dialHTTPSViaProxy(ctx context.Context, base *http.Transport, proxyURL *url.
 	}
 	ioCtx, cancelIO := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancelIO()
-	rawConn := conn
 	stopClose := context.AfterFunc(ioCtx, func() {
 		_ = rawConn.SetDeadline(time.Now())
 		_ = rawConn.Close()
 	})
 	defer stopClose()
 
-	if proxyURL.Scheme == schemeHTTPS {
-		outerConn := tls.Client(conn, cloneTLSConfigForHost(base.TLSClientConfig, proxyHost))
-		if err := outerConn.HandshakeContext(ioCtx); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		conn = outerConn
-	}
 	connectReq := &http.Request{
 		Method: http.MethodConnect,
 		URL:    &url.URL{Opaque: pinnedTargetAddr},
