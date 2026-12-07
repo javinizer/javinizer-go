@@ -1,7 +1,9 @@
 package mediainfo
 
 import (
+	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"testing"
 
@@ -530,4 +532,12 @@ func TestMiss4_ParseStrlList_AudioOddSizeStrfAlignment(t *testing.T) {
 	assert.Equal(t, "mp3", stream.codec)
 	assert.Equal(t, 2, stream.audioChannels)
 	assert.Equal(t, 44100, stream.audioSampleRate)
+}
+
+func TestParseHdrlList_TruncatedChunkHeaderReturnsError(t *testing.T) {
+	var videoFound, audioFound bool
+	err := parseHdrlList(bytes.NewReader([]byte("avih")), &VideoInfo{}, 0, 16, &videoFound, &audioFound)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Contains(t, err.Error(), "failed to read chunk in hdrl")
 }

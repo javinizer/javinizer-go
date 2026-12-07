@@ -4,8 +4,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/require"
 )
@@ -37,4 +39,23 @@ func TestFoundationSearchRejectsConflictingDisplay(t *testing.T) {
 	result, err := s.Search(context.Background(), "RCT-156H")
 	require.Error(t, err)
 	require.Nil(t, result)
+}
+
+func TestSearch_RateLimitWaitCanceledReturnsError(t *testing.T) {
+	s, repo := newRemasterTestScraper(t)
+	s.useBrowser = false
+	s.rateLimiter = ratelimit.NewLimiter(time.Hour)
+	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
+		SearchID: "IPX-535", ContentID: "ipx00535", Source: s.Name(),
+	}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result, err := s.Search(ctx, "IPX-535")
+	require.Error(t, err)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Contains(t, err.Error(), "rate limit wait failed")
 }

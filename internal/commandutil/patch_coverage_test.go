@@ -3,14 +3,19 @@ package commandutil
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/javinizer/javinizer-go/internal/testutil"
+	"github.com/javinizer/javinizer-go/internal/worker"
+	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,4 +92,52 @@ func TestMemoryContentIDRepository_GetAllPaginated_CancelledContext(t *testing.T
 	_, err := repo.GetAllPaginated(ctx, 1, 0)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestLoadCLIConfig_PrepareError(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	_, err := LoadCLIConfig(cfgPath, "bad startup config", func(cfg *config.Config) {
+		cfg.Scrapers.Browser.Enabled = true
+		cfg.Scrapers.Browser.Timeout = 99999
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bad startup config")
+}
+
+func TestRunBatchCommand_OrganizeProfileWorkflowCreationError(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	require.NoError(t, os.MkdirAll(srcDir, 0o755))
+	require.NoError(t, os.MkdirAll(dstDir, 0o755))
+	testutil.CreateTestVideoFile(t, srcDir, "IPX-535.mp4")
+
+	configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
+	seedCLIProfile(t, db, &profile.Profile{
+		ID:             "prof-org-wf-err",
+		Slug:           "org-wf-err",
+		Name:           "Org Workflow Err",
+		DestinationDir: dstDir,
+	})
+
+	orig := newCLIBatchRuntimeFn
+	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
+	newCLIBatchRuntimeFn = func(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (*cliBatchRuntime, error) {
+		rt, err := orig(bs, cfg, opts, batchCfg, filePaths)
+		bs.ScraperRegistry = nil
+		return rt, err
+	}
+
+	err := RunBatchCommand(context.Background(), io.Discard, BatchCommandOptions{
+		ConfigFile:        configPath,
+		OrganizeProfile:   "org-wf-err",
+		SourcePath:        srcDir,
+		DryRun:            true,
+		Resolved:          &workflow.ResolvedSeamStrings{},
+		CommandLabel:      "Javinizer Sort",
+		ActionVerb:        "Processing files",
+		CompletionMessage: "Sort complete!",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to create organize profile workflow")
 }

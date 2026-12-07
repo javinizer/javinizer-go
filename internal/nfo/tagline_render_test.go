@@ -3,6 +3,7 @@ package nfo
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -369,4 +370,34 @@ func TestMovieToNFO_TaglineMalformedTagWithDigitDropped(t *testing.T) {
 	g := NewGenerator(afero.NewMemMapFs(), &Config{Tagline: "Featured: <TITLE2>", FirstNameOrder: true})
 	nfo, _ := g.movieToNFO(context.Background(), taglineTestMovie(), "", "", 0, false, nil)
 	assert.Equal(t, "", nfo.Tagline)
+}
+
+type cancelAfterFirstErrContext struct {
+	context.Context
+	calls int
+}
+
+func (c *cancelAfterFirstErrContext) Err() error {
+	c.calls++
+	if c.calls > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestRenderConfiguredText_ExecuteErrorAndMidExecutionCancel(t *testing.T) {
+	g := NewGenerator(afero.NewMemMapFs(), &Config{FirstNameOrder: true})
+
+	movie := taglineTestMovie()
+	movie.Title = strings.Repeat("a", 16*1024)
+	tmplCtx := g.movieTemplateContext(context.Background(), movie, "", "", 0, false)
+
+	rendered, err := g.renderConfiguredText(context.Background(), tmplCtx, "tagline", strings.Repeat("<TITLE>", 1000))
+	assert.NoError(t, err)
+	assert.Empty(t, rendered)
+
+	cancelCtx := &cancelAfterFirstErrContext{Context: context.Background()}
+	rendered, err = g.renderConfiguredText(cancelCtx, tmplCtx, "tagline", "<ID>")
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, rendered)
 }

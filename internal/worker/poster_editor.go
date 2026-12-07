@@ -447,7 +447,11 @@ func checkPosterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string, in
 	if conflict == nil {
 		return nil
 	}
-	switch conflict.Kind {
+	return formatPosterWitnessConflict(posterID, conflict.Kind)
+}
+
+func formatPosterWitnessConflict(posterID string, kind poster.WitnessConflictKind) error {
+	switch kind {
 	case poster.ConflictPromote:
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s promote witness unresolved: restart to reconcile", posterID)}
 	case poster.ConflictRekey:
@@ -458,8 +462,9 @@ func checkPosterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string, in
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has unresolved eviction — restart to reconcile", posterID)}
 	case poster.ConflictParkedRescrape:
 		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has an in-flight rescrape — retry after it completes", posterID)}
+	default:
+		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s witness unresolved: restart to reconcile", posterID)}
 	}
-	return nil
 }
 
 func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {

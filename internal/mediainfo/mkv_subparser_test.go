@@ -390,3 +390,43 @@ func writeTestFile(path string, data []byte) error {
 func openFile(path string) (*os.File, error) {
 	return os.Open(path)
 }
+
+func TestMKVSubparsers_SkipUnknownMasterElementOverflow(t *testing.T) {
+	var raw bytes.Buffer
+	raw.Write(encodeEBMLID(elemCues))
+	raw.Write(encodeEBMLSize(64))
+	payload := raw.Bytes()
+
+	t.Run("parseSegmentInfo", func(t *testing.T) {
+		info := &VideoInfo{}
+		parseSegmentInfo(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
+		assert.Equal(t, 0.0, info.Duration)
+	})
+
+	t.Run("parseTracks", func(t *testing.T) {
+		info := &VideoInfo{}
+		parseTracks(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
+		assert.Empty(t, info.VideoCodec)
+	})
+
+	t.Run("parseTrackEntry", func(t *testing.T) {
+		info := &VideoInfo{}
+		parseTrackEntry(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
+		assert.Empty(t, info.VideoCodec)
+	})
+
+	t.Run("parseVideoElement", func(t *testing.T) {
+		var w, h uint64
+		parseVideoElement(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &w, &h)
+		assert.Zero(t, w)
+		assert.Zero(t, h)
+	})
+
+	t.Run("parseAudioElement", func(t *testing.T) {
+		var freq float64
+		var ch uint64
+		parseAudioElement(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &freq, &ch)
+		assert.Zero(t, freq)
+		assert.Zero(t, ch)
+	})
+}
