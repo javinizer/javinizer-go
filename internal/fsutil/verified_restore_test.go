@@ -332,7 +332,7 @@ func TestOpenVerifiedRegularFile_OsFsSymlinkAndDevIno(t *testing.T) {
 	osfs := afero.NewOsFs()
 	refuse := func(p, r string) error { return &RestoreSourceRefusedError{Backup: p, Reason: r} }
 
-	_, _, _, err := OpenVerifiedRegularFile(OpenVerifiedRegularFileSpec{
+	f, _, _, err := OpenVerifiedRegularFile(OpenVerifiedRegularFileSpec{
 		FS:            osfs,
 		Path:          a,
 		OpenFn:        func(f afero.Fs, _ string) (afero.File, error) { return f.Open(b) },
@@ -341,6 +341,9 @@ func TestOpenVerifiedRegularFile_OsFsSymlinkAndDevIno(t *testing.T) {
 		StatErrPrefix: "stat backup",
 		Refuse:        refuse,
 	})
+	if f != nil {
+		defer func() { _ = f.Close() }()
+	}
 	if _, _, ok := StatIdentity(mustStat(t, a)); ok {
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 		assert.Contains(t, err.Error(), "differs from the Lstat object")
