@@ -32,7 +32,7 @@ type recoveryContext struct {
 	// this recovery write-back is the ONLY panic publication, so it must
 	// fence or its revision bump flips startup arbitration to committed).
 	promoteWitnessFn func(posterID string) bool
-	updater          resultstore.ResultUpdater
+	updater          resultstore.Store
 	broadcast        func(panicErr string) // optional: send a JobEvent on panic (apply phase uses this)
 	startTime        time.Time             // optional: included in MovieResult if non-zero
 }

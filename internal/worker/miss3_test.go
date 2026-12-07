@@ -471,11 +471,6 @@ func TestNoopJobPersistence_PersistJob(t *testing.T) {
 	p.PersistJob(job)
 }
 
-func TestNoopJobPersistence_PersistJobByID(t *testing.T) {
-	p := NewNoopJobPersistence()
-	p.PersistJobByID("test-id")
-}
-
 func TestNoopJobPersistence_DeleteJobFromDB(t *testing.T) {
 	p := NewNoopJobPersistence()
 	err := p.DeleteJobFromDB("job-1")
@@ -503,11 +498,6 @@ func TestNoopJobPersistence_UpsertJob(t *testing.T) {
 func TestNewDBJobPersistence(t *testing.T) {
 	p := NewDBJobPersistence(nil)
 	require.NotNil(t, p)
-}
-
-func TestDBJobPersistence_PersistJobByID(t *testing.T) {
-	p := NewDBJobPersistence(nil)
-	p.PersistJobByID("some-id") // no-op without store
 }
 
 func TestDBJobPersistence_UpsertJob_NilRepo(t *testing.T) {
@@ -584,7 +574,6 @@ func TestRescrapePhase_Rescrape_NoFilePath(t *testing.T) {
 	phase := NewRescrapePhase()
 	inputs := rescrapePhaseInputs{
 		ResultMap: resultstore.New(0, nil),
-		Finder:    resultstore.New(0, nil),
 	}
 
 	cmd := RescrapeCmd{MovieID: "NFP-001"}
@@ -597,7 +586,6 @@ func TestRescrapePhase_Rescrape_WithManualSearchURL(t *testing.T) {
 	rt := resultstore.New(1, []string{"f1.mp4"})
 	inputs := rescrapePhaseInputs{
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 
@@ -616,7 +604,6 @@ func TestRescrapePhase_Rescrape_WithManualSearchNonURL(t *testing.T) {
 	rt := resultstore.New(1, []string{"f1.mp4"})
 	inputs := rescrapePhaseInputs{
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 
@@ -635,7 +622,6 @@ func TestRescrapePhase_Rescrape_SelectedScrapers(t *testing.T) {
 	rt := resultstore.New(1, []string{"f1.mp4"})
 	inputs := rescrapePhaseInputs{
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 

@@ -147,6 +147,7 @@ func fromURLFixture(t *testing.T, movieID string) (*coreDepsOut, *worker.BatchJo
 
 	mockJ := workermocks.NewMockBatchJobInterface(t)
 	mockJ.EXPECT().GetProfileID().Return("").Maybe()
+	mockJ.EXPECT().GetTempDir().Return("").Maybe()
 	mockJ.EXPECT().GetFileResultByResultID(movieID).Return(&resultstore.MovieResult{
 		ResultID:      movieID,
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/" + movieID + ".mp4", MovieID: movieID},
@@ -213,7 +214,7 @@ func TestPosterFromURL_CommitFailureFinalizesAndReturnsTyped404(t *testing.T) {
 	// Capture a LockedMovieOps wired to an EMPTY family store so the commit
 	// inside the keyed section fails with the typed empty-family error.
 	emptyStore := resultstore.New(0, nil)
-	pe := worker.NewPosterEditor(emptyStore, emptyStore, nil)
+	pe := worker.NewPosterEditor(emptyStore, nil)
 	var captured *worker.LockedMovieOps
 	_ = pe.WithMovieEditLock("URLC-3", func(m *worker.LockedMovieOps) error { captured = m; return nil })
 	mockJ.EXPECT().GetFileResultByResultID("URLC-3").Return(&resultstore.MovieResult{

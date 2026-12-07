@@ -12,7 +12,7 @@ func TestResolvePosterID_Uncovered(t *testing.T) {
 	tests := []struct {
 		name      string
 		movieID   string
-		lookup    resultstore.MovieLookup
+		lookup    movieResultFinder
 		expectID  string
 		expectErr bool
 	}{

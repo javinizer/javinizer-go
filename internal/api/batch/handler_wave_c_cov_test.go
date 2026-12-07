@@ -206,12 +206,13 @@ func TestPromoteRollbackWarnsWhenUnparkRenameFails(t *testing.T) {
 func TestPosterCrop_CommitFailureRestoresBackup(t *testing.T) {
 	deps, job, router := cropJobFixture(t, "CROPE-5")
 	emptyStore := resultstore.New(0, nil)
-	pe := worker.NewPosterEditor(emptyStore, emptyStore, nil)
+	pe := worker.NewPosterEditor(emptyStore, nil)
 	var captured *worker.LockedMovieOps
 	_ = pe.WithMovieEditLock("CROPE-5", func(m *worker.LockedMovieOps) error { captured = m; return nil })
 
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().GetProfileID().Return("").Maybe()
+	mockJob.EXPECT().GetTempDir().Return("").Maybe()
 	mockJob.EXPECT().GetFileResultByResultID("CROPE-5").Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-5.mp4", MovieID: "CROPE-5"},
 		Movie:         &models.Movie{ID: "CROPE-5"},

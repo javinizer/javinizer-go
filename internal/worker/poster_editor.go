@@ -38,11 +38,10 @@ import (
 // back and state stays untouched. Without the seam (CLI/test stores), the
 // editor publishes first and flushes a best-effort envelope via persistFn.
 type PosterEditor struct {
-	lookup  resultstore.ResultReadFacade
-	updater resultstore.ResultUpdater
+	store resultstore.Store
 
 	mu        sync.RWMutex
-	movieRepo database.MovieRepositoryInterface // legacy best-effort DB write (fallback only)
+	movieRepo database.MovieRepositoryInterface
 	env       *posterEditEnv
 	locks     *keyedMutexRegistry
 }
@@ -67,12 +66,9 @@ type posterEditEnv struct {
 	ciProbe func(dir string) bool
 }
 
-// NewPosterEditor creates a PosterEditor backed by a ResultReadFacade (for
-// lookups) and a ResultUpdater (for atomic mutations). If movieRepo is
-// non-nil, UpdatePosterFromURL will also persist the poster change to the
-// database (best-effort: DB failures are logged, not returned).
-func NewPosterEditor(lookup resultstore.ResultReadFacade, updater resultstore.ResultUpdater, movieRepo database.MovieRepositoryInterface) *PosterEditor {
-	return &PosterEditor{lookup: lookup, updater: updater, movieRepo: movieRepo, locks: newKeyedMutexRegistry()}
+// NewPosterEditor creates a PosterEditor backed by a result store.
+func NewPosterEditor(store resultstore.Store, movieRepo database.MovieRepositoryInterface) *PosterEditor {
+	return &PosterEditor{store: store, movieRepo: movieRepo, locks: newKeyedMutexRegistry()}
 }
 
 // attachEnv wires the store-provided edit environment (composite tx seam,
@@ -152,7 +148,7 @@ func (pe *PosterEditor) WithMovieEditLock(movieID string, fn func(m *LockedMovie
 // and its stored content-id (PK). Deduplication lives in AcquireMany.
 func (pe *PosterEditor) identityKeysFor(movieID string) []string {
 	keys := []string{movieID}
-	if r, err := pe.lookup.FindMovieResultForMovieID(movieID); err == nil && r != nil && r.Movie != nil {
+	if r, err := pe.store.FindMovieResultForMovieID(movieID); err == nil && r != nil && r.Movie != nil {
 		if id := strings.TrimSpace(r.Movie.ID); id != "" && !strings.EqualFold(id, strings.TrimSpace(movieID)) {
 			keys = append(keys, id)
 		}
@@ -179,7 +175,7 @@ func (m *LockedMovieOps) MovieID() string { return m.movieID }
 // familyFilePaths re-resolves the family under the held edit lock.
 // Combines POSTER-WRITE-HARDENING typed empty-family error (404-able).
 func (m *LockedMovieOps) familyFilePaths() ([]string, error) {
-	filePaths := m.pe.lookup.FindFilePathsForMovieID(m.movieID)
+	filePaths := m.pe.store.FindFilePathsForMovieID(m.movieID)
 	if len(filePaths) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, m.movieID)
 	}
@@ -192,7 +188,7 @@ func (m *LockedMovieOps) familyFilePaths() ([]string, error) {
 func (m *LockedMovieOps) mutateCandidates(filePaths []string, mutator func(movie *models.Movie)) map[string]*resultstore.MovieResult {
 	candidates := make(map[string]*resultstore.MovieResult, len(filePaths))
 	for _, fp := range filePaths {
-		current, err := m.pe.lookup.GetMovieResult(fp)
+		current, err := m.pe.store.GetMovieResult(fp)
 		if err != nil || current == nil || current.Movie == nil {
 			continue
 		}
@@ -217,24 +213,17 @@ func (m *LockedMovieOps) mutateCandidates(filePaths []string, mutator func(movie
 // also rewrites the live FileMatchInfo map (not only the per-result field)
 // so later lookups never resolve the stale family (codex r15).
 func (m *LockedMovieOps) publishCandidates(candidates map[string]*resultstore.MovieResult) error {
-	type matchWriter interface {
-		SetFileMatchInfo(string, models.FileMatchInfo)
-	}
-	st, _ := m.pe.updater.(matchWriter)
 	for fp, cand := range candidates {
-		if err := m.pe.updater.AtomicUpdateFileResult(fp, func(_ *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-			// Revision was already predicted on the candidate (envelope
-			// parity); AtomicUpdateFileResult reassigns rev+1 itself — same
-			// value, no drift.
+		if err := m.pe.store.AtomicUpdateFileResult(fp, func(_ *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 			return cand.Clone(), nil
 		}); err != nil {
 			return fmt.Errorf("publish %s: %w", fp, err)
 		}
-		if st != nil && cand.FileMatchInfo.MovieID != "" {
-			if cur, ok := m.pe.lookup.GetFileMatchInfo(fp); ok && cur.MovieID != cand.FileMatchInfo.MovieID {
+		if cand.FileMatchInfo.MovieID != "" {
+			if cur, ok := m.pe.store.GetFileMatchInfo(fp); ok && cur.MovieID != cand.FileMatchInfo.MovieID {
 				fm := cur
 				fm.MovieID = cand.FileMatchInfo.MovieID
-				st.SetFileMatchInfo(fp, fm)
+				m.pe.store.SetFileMatchInfo(fp, fm)
 			}
 		}
 	}
@@ -296,7 +285,7 @@ func (m *LockedMovieOps) commitCandidate(ctx context.Context, candidates map[str
 
 func (m *LockedMovieOps) publishProvenance(provOverrides map[string]*resultstore.ProvenanceData) {
 	for fp, prov := range provOverrides {
-		m.pe.updater.SetProvenance(fp, prov)
+		m.pe.store.SetProvenance(fp, prov)
 	}
 }
 
@@ -408,7 +397,7 @@ func actressThumbEdited(a models.Actress) bool {
 
 func fileFirstMovieResult(m *LockedMovieOps, filePaths []string) *resultstore.MovieResult {
 	for _, fp := range filePaths {
-		if r, err := m.pe.lookup.GetMovieResult(fp); err == nil && r != nil && r.Movie != nil {
+		if r, err := m.pe.store.GetMovieResult(fp); err == nil && r != nil && r.Movie != nil {
 			return r
 		}
 	}
@@ -626,7 +615,7 @@ func (m *LockedMovieOps) UpdatePosterFromURL(ctx context.Context, posterURL stri
 		return fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, m.movieID)
 	}
 	posterID := m.movieID
-	if mr, _ := m.pe.lookup.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
+	if mr, _ := m.pe.store.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
 		posterID = mr.Movie.ID
 	}
 	return m.commitCandidate(ctx, candidates, nil, func(plan *EditCommitPlan) {
@@ -684,7 +673,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 	var curPosterURL, curCoverURL string
 	var curShouldCrop bool
 	for _, fp := range filePaths {
-		cur, err := m.pe.lookup.GetMovieResult(fp)
+		cur, err := m.pe.store.GetMovieResult(fp)
 		if err != nil || cur == nil || cur.Movie == nil {
 			continue
 		}
@@ -759,7 +748,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 	}
 	stalePosterID := ""
 	if sourceChanged {
-		if mr, _ := m.pe.lookup.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
+		if mr, _ := m.pe.store.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
 			stalePosterID = mr.Movie.ID
 		} else {
 			stalePosterID = m.movieID
@@ -849,7 +838,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				// audit F-R7-1: refuse the relocation when a SIBLING family
 				// shares the old canonical ID — its parts share the same bytes
 				// and the pinned arbitration gates would misread forever.
-				for _, sib := range m.pe.lookup.SnapshotData().Results {
+				for _, sib := range m.pe.store.SnapshotData().Results {
 					if sib == nil || sib.Movie == nil || !strings.EqualFold(strings.TrimSpace(sib.Movie.ID), canonicalOldPosterID) {
 						continue
 					}
@@ -1034,7 +1023,7 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 	if fieldKey == "content_id" || fieldKey == "id" {
 		return nil, nil, &EditAdmissionConflictError{JobID: "", Message: "content-id / id changes must go through rescrape flows"}
 	}
-	result, filePath, found := m.pe.lookup.GetFileResultByResultID(resultID)
+	result, filePath, found := m.pe.store.GetFileResultByResultID(resultID)
 	if !found || result == nil || result.Movie == nil {
 		return nil, nil, fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, resultID)
 	}
@@ -1051,7 +1040,7 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 	if err := posterWitnessFence(m.pe.currentEnv(), result.Movie.ID); err != nil {
 		return nil, nil, err
 	}
-	prov := m.pe.lookup.GetProvenance(filePath)
+	prov := m.pe.store.GetProvenance(filePath)
 	if prov == nil {
 		prov = &resultstore.ProvenanceData{}
 	}
@@ -1084,9 +1073,9 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 		// reads those bytes. A share-by-ID alone must not pin the pair forever
 		// (already-migrated siblings would keep the stale bytes alive),
 		// while an untouched sibling mustn't lose its preview.
-		if stalePosterID != "" && m.pe.lookup != nil {
+		if stalePosterID != "" && m.pe.store != nil {
 			oldEffective := effectivePosterSourceOf(result.Movie.Poster.PosterURL, result.Movie.Poster.CoverURL)
-			snap := m.pe.lookup.SnapshotData()
+			snap := m.pe.store.SnapshotData()
 			bysider := ""
 			for fp, row := range snap.Results {
 				if fp == filePath || row == nil || row.Movie == nil {
@@ -1168,8 +1157,8 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 		// pair; a failed leg keeps the witness for startup reconcile.
 		m.evictStalePosterPair(stalePosterID, evictWitnessPath)
 	}
-	updated, _, _ := m.pe.lookup.GetFileResultByResultID(resultID)
-	updatedProv := m.pe.lookup.GetProvenance(filePath)
+	updated, _, _ := m.pe.store.GetFileResultByResultID(resultID)
+	updatedProv := m.pe.store.GetProvenance(filePath)
 	return updated, updatedProv, nil
 }
 
@@ -1184,13 +1173,13 @@ func (m *LockedMovieOps) ApplyFieldOverrideWithRevisions(ctx context.Context, re
 }
 
 func (m *LockedMovieOps) familyRevisionSnapshot() map[string]uint64 {
-	paths := m.pe.lookup.FindFilePathsForMovieID(m.movieID)
+	paths := m.pe.store.FindFilePathsForMovieID(m.movieID)
 	if len(paths) == 0 {
 		return nil
 	}
 	revisions := make(map[string]uint64, len(paths))
 	for _, path := range paths {
-		result, err := m.pe.lookup.GetMovieResult(path)
+		result, err := m.pe.store.GetMovieResult(path)
 		if err != nil || result == nil || result.ResultID == "" {
 			continue
 		}
@@ -1210,19 +1199,15 @@ func (m *LockedMovieOps) familyRevisionSnapshot() map[string]uint64 {
 // edits for Cancelled jobs; a transient live flip would admit a racing PATCH
 // mid-commit, and persist that status even when the commit later fails (the
 // old flip's rollback restored memory only).
-func allExcludedTerminal(lc *JobLifecycle, excluded map[string]bool, lookup resultstore.ResultReadFacade) bool {
-	if lc == nil || len(excluded) == 0 {
+func allExcludedTerminal(lc *JobLifecycle, excluded map[string]bool, store resultstore.Store) bool {
+	if lc == nil || len(excluded) == 0 || store == nil {
 		return false
 	}
 	st := lc.GetJobStatus()
 	if st != models.JobStatusPending && st != models.JobStatusRunning {
 		return false
 	}
-	ra, ok := lookup.(resultstore.ResultMapAccessor)
-	if !ok {
-		return false
-	}
-	snap := ra.SnapshotData()
+	snap := store.SnapshotData()
 	if len(snap.Results) == 0 {
 		return false
 	}
@@ -1247,7 +1232,7 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 	// excluded map flips ride the same composite tx path when available.
 	publish := func() {
 		for _, fp := range filePaths {
-			m.pe.updater.MarkExcluded(fp)
+			m.pe.store.MarkExcluded(fp)
 		}
 	}
 	cancelIfAll := func() bool {
@@ -1258,7 +1243,7 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 		if lc == nil {
 			return false
 		}
-		if ra, ok := m.pe.lookup.(resultstore.ResultMapAccessor); ok && ra.IsAllExcluded() {
+		if m.pe.store.IsAllExcluded() {
 			// codex P1-F2 follow-up: the P5-A flip marks the job Cancelled in the
 			// envelope ENCODING while leaving the lifecycle transition unfinished
 			// (done channel open, completedAt unset). When the marker flip left
@@ -1290,7 +1275,7 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 				// a different family key, so a pre-captured stale map would erase
 				// its entry from the durable envelope.
 				excludedSnap := m.excludedSnapshot(filePaths)
-				terminal := allExcludedTerminal(env.lifecycle, excludedSnap, m.pe.lookup)
+				terminal := allExcludedTerminal(env.lifecycle, excludedSnap, m.pe.store)
 				row, err := env.envelope(nil, nil, excludedSnap)
 				if err != nil || row == nil {
 					return row, err
@@ -1345,10 +1330,8 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 // excludedSnapshot clones the live excluded map and marks each family path.
 func (m *LockedMovieOps) excludedSnapshot(filePaths []string) map[string]bool {
 	excluded := map[string]bool{}
-	if ra, ok := m.pe.lookup.(resultstore.ResultMapAccessor); ok {
-		for k, v := range ra.SnapshotData().Excluded {
-			excluded[k] = v
-		}
+	for k, v := range m.pe.store.SnapshotData().Excluded {
+		excluded[k] = v
 	}
 	for _, fp := range filePaths {
 		excluded[fp] = true
@@ -1385,8 +1368,8 @@ func (m *LockedMovieOps) rejectIdentityChangeLocked(filePaths []string, movie *m
 	if movie != nil && movie.ID != "" && !strings.EqualFold(strings.TrimSpace(movie.ID), strings.TrimSpace(m.movieID)) {
 		lockedNorm := strings.ToUpper(strings.TrimSpace(m.movieID))
 		foreign := false
-		for _, fp := range m.pe.lookup.FindFilePathsForMovieID(movie.ID) {
-			o, err := m.pe.lookup.GetMovieResult(fp)
+		for _, fp := range m.pe.store.FindFilePathsForMovieID(movie.ID) {
+			o, err := m.pe.store.GetMovieResult(fp)
 			if err != nil || o == nil {
 				continue
 			}
@@ -1401,7 +1384,7 @@ func (m *LockedMovieOps) rejectIdentityChangeLocked(filePaths []string, movie *m
 	}
 
 	for _, fp := range filePaths {
-		cur, err := m.pe.lookup.GetMovieResult(fp)
+		cur, err := m.pe.store.GetMovieResult(fp)
 		if err != nil || cur == nil || cur.Movie == nil {
 			continue
 		}
@@ -1437,7 +1420,7 @@ func (m *LockedMovieOps) updateMovieSingleLocked(ctx context.Context, filePath s
 		}
 		renames = append(renames, ActressRenamePlan{ID: a.ID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: actressThumbEdited(a)})
 	}
-	current, err := m.pe.lookup.GetMovieResult(filePath)
+	current, err := m.pe.store.GetMovieResult(filePath)
 	if err != nil || current == nil {
 		return fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, filePath)
 	}
@@ -1580,7 +1563,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 		// resolution and this acquisition; without CAS nothing re-checked the
 		// mapping. Refuse to commit to the old family's siblings while the
 		// target lives elsewhere (regardless of CAS being supplied).
-		if cur, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && cur != nil {
+		if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur != nil {
 			curFam := strings.TrimSpace(cur.FileMatchInfo.MovieID)
 			if curFam == "" && cur.Movie != nil {
 				curFam = strings.TrimSpace(cur.Movie.ID)
@@ -1593,19 +1576,19 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			opts.ActressEditGuard = &ActressEditGuard{PreserveCurrent: true}
 		}
 		if opts.ActressEditGuard != nil {
-			if cur, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && cur != nil {
+			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur != nil {
 				opts.ActressEditGuard.KnownPersisted = cur.PersistedMovie
 			}
 		}
 		if opts.ExpectedResultRevision != nil {
-			if cur, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && cur.Revision != *opts.ExpectedResultRevision {
+			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur.Revision != *opts.ExpectedResultRevision {
 				return &EditAdmissionConflictError{Message: fmt.Sprintf("result revision stale: expected %d, found %d", *opts.ExpectedResultRevision, cur.Revision)}
 			}
 		}
 		// codex r39: multipart CAS — every listed part's revision must match,
 		// or the save 409s before ANY candidate write.
 		for rid, expected := range opts.ExpectedResultRevisions {
-			cur, _, ok := m.pe.lookup.GetFileResultByResultID(rid)
+			cur, _, ok := m.pe.store.GetFileResultByResultID(rid)
 			if !ok || cur == nil {
 				return &EditAdmissionConflictError{Message: fmt.Sprintf("result %s vanished for CAS check", rid)}
 			}
@@ -1633,8 +1616,8 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			for rid := range opts.ExpectedResultRevisions {
 				guardSet[rid] = struct{}{}
 			}
-			for _, fp := range m.pe.lookup.FindFilePathsForMovieID(strings.TrimSpace(movieID)) {
-				cur, gerr := m.pe.lookup.GetMovieResult(fp)
+			for _, fp := range m.pe.store.FindFilePathsForMovieID(strings.TrimSpace(movieID)) {
+				cur, gerr := m.pe.store.GetMovieResult(fp)
 				if gerr != nil || cur == nil || cur.ResultID == "" {
 					continue // unreadable or ID-less: not committable membership evidence
 				}
@@ -1650,7 +1633,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			// Revalidate the omitted-bounds carry INSIDE the locked section
 			// (R29/D1): read the CURRENT stored geometry from the target
 			// result here — never the handler's pre-lock read.
-			if cur, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && cur.Movie != nil {
+			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur.Movie != nil {
 				if stored := cur.Movie.Poster.PosterCropBounds; stored != nil {
 					b := *stored
 					movie.Poster.PosterCropBounds = &b
@@ -1664,7 +1647,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			if repo := m.pe.currentMovieRepo(); repo != nil {
 				contentID := strings.TrimSpace(movie.ContentID)
 				if contentID == "" {
-					if current, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
+					if current, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
 						contentID = strings.TrimSpace(current.Movie.ContentID)
 					}
 				}
@@ -1680,7 +1663,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 				}
 			}
 			if !found {
-				if current, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
+				if current, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
 					authoritative = current.Movie.Actresses
 					found = true
 				}
@@ -1695,7 +1678,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 		}
 		// in-key echo capture (audit F-R15-1): result + folded-family map at
 		// their post-commit values — never a racer that already landed.
-		if stored, _, ok := m.pe.lookup.GetFileResultByResultID(resultID); ok && stored != nil {
+		if stored, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && stored != nil {
 			rv := stored.Revision
 			echoRev = &rv
 			famID := strings.TrimSpace(stored.FileMatchInfo.MovieID)
@@ -1703,7 +1686,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 				famID = strings.TrimSpace(stored.Movie.ID)
 			}
 			fam := map[string]uint64{}
-			for _, r2 := range m.pe.lookup.GetMovieResultsForMovieID(famID) {
+			for _, r2 := range m.pe.store.GetMovieResultsForMovieID(famID) {
 				if r2 != nil && r2.ResultID != "" {
 					fam[r2.ResultID] = r2.Revision
 				}
@@ -1734,7 +1717,7 @@ func (pe *PosterEditor) lockKeysFor(movieID string, movie *models.Movie) []strin
 		}
 	}
 	// Stored content-id of the current family — the row we're about to write.
-	if res, _ := pe.lookup.FindMovieResultForMovieID(movieID); res != nil && res.Movie != nil {
+	if res, _ := pe.store.FindMovieResultForMovieID(movieID); res != nil && res.Movie != nil {
 		if c := strings.TrimSpace(res.Movie.ContentID); c != "" {
 			keys = append(keys, "cid:"+c)
 		}
@@ -1767,7 +1750,7 @@ func (pe *PosterEditor) withKeyedSection(movieID string, movie *models.Movie, fn
 // file's resolved family (plus the incoming ID's key on a rekey).
 func (pe *PosterEditor) UpdateMovieSingle(ctx context.Context, filePath string, movie *models.Movie) error {
 	movieID := ""
-	if res, err := pe.lookup.GetMovieResult(filePath); err == nil && res != nil {
+	if res, err := pe.store.GetMovieResult(filePath); err == nil && res != nil {
 		movieID = res.FileMatchInfo.MovieID
 	}
 	if movieID == "" {
@@ -1776,6 +1759,22 @@ func (pe *PosterEditor) UpdateMovieSingle(ctx context.Context, filePath string, 
 	return pe.withKeyedSection(movieID, movie, func(m *LockedMovieOps) error {
 		return m.updateMovieSingleLocked(ctx, filePath, movie)
 	})
+}
+
+// ExcludeFile marks a file as excluded and cancels the job if all files are excluded while Pending or Running.
+func (pe *PosterEditor) ExcludeFile(filePath string) {
+	pe.store.MarkExcluded(filePath)
+	env := pe.currentEnv()
+	if env == nil || env.lifecycle == nil {
+		return
+	}
+	env.lifecycle.mu.RLock()
+	status := env.lifecycle.Status
+	env.lifecycle.mu.RUnlock()
+	if pe.store.IsAllExcluded() &&
+		(status == models.JobStatusPending || status == models.JobStatusRunning) {
+		env.lifecycle.Cancel()
+	}
 }
 
 // ExcludeMovieFamily excludes every file of the family as one admitted
@@ -1811,7 +1810,7 @@ func (pe *PosterEditor) ApplyFieldOverrideWithRevisions(ctx context.Context, res
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		keySet := []string{key}
-		if res, _, found := pe.lookup.GetFileResultByResultID(resultID); found && res != nil && res.Movie != nil {
+		if res, _, found := pe.store.GetFileResultByResultID(resultID); found && res != nil && res.Movie != nil {
 			if res.Movie.ID != "" && !strings.EqualFold(strings.TrimSpace(res.Movie.ID), strings.TrimSpace(key)) {
 				keySet = append(keySet, res.Movie.ID)
 			}
@@ -1835,7 +1834,7 @@ func (pe *PosterEditor) ApplyFieldOverrideWithRevisions(ctx context.Context, res
 		if !errors.Is(err, ErrFamilyRekeyed) {
 			return out, prov, revisions, err
 		}
-		if res, _, found := pe.lookup.GetFileResultByResultID(resultID); found && res != nil && res.FileMatchInfo.MovieID != "" {
+		if res, _, found := pe.store.GetFileResultByResultID(resultID); found && res != nil && res.FileMatchInfo.MovieID != "" {
 			key = res.FileMatchInfo.MovieID
 		} else {
 			return nil, nil, nil, fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, resultID)

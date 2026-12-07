@@ -21,5 +21,5 @@ func (job *BatchJob) prog() resultstore.ProgressSnapshot {
 }
 
 func excludeFile(job *BatchJob, filePath string) {
-	(&jobEditorImpl{store: job.results, lifecycle: job.lifecycle}).ExcludeFile(filePath)
+	job.ExcludeFile(filePath)
 }

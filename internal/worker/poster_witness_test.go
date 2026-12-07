@@ -27,8 +27,6 @@ func TestPosterWitnessHelpersAndProgressCounts(t *testing.T) {
 
 	store := NewJobStore(nil, nil, nil, "", nil, fs)
 	iface := store.CreateJob([]string{"/a.mp4", "/b.mp4"})
-	counter, ok := iface.(JobProgressCounter)
-	require.True(t, ok)
 
 	rawJob := store.jobs[models.JobID(iface.GetID())]
 	require.NotNil(t, rawJob)
@@ -41,13 +39,13 @@ func TestPosterWitnessHelpersAndProgressCounts(t *testing.T) {
 	rawJob.lifecycle.applyGeneration = 4
 	rawJob.lifecycle.mu.Unlock()
 
-	counts := counter.GetProgressCounts()
+	counts := iface.GetProgressCounts()
 	assert.Equal(t, JobProgressCounts{TotalFiles: 2, Completed: 1, Failed: 0, ApplyGeneration: 4}, counts)
 
 	admitted, err := rawJob.results.GetMovieResult("/a.mp4")
 	require.NoError(t, err)
 	rawJob.recordApplyRetryFailure("/a.mp4", admitted, "retry failed")
 
-	countsWithRetry := counter.GetProgressCounts()
+	countsWithRetry := iface.GetProgressCounts()
 	assert.Equal(t, JobProgressCounts{TotalFiles: 2, Completed: 0, Failed: 1, ApplyGeneration: 4}, countsWithRetry)
 }

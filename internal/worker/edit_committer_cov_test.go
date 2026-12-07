@@ -11,7 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
 // execTransactor runs the plan legs against a mocked EditUnit.
@@ -150,24 +149,23 @@ func TestEditAdmissionErrorMatrix(t *testing.T) {
 	assert.NoError(t, editAdmissionError("J", models.JobStatusCancelled, ""))
 }
 
-// --- jobReaderImpl / jobEditorImpl direct coverage ---
+// --- BatchJob reader / editor direct coverage ---
 
 func TestJobReaderGetCurrentPhase(t *testing.T) {
-	lc := &JobLifecycle{Status: models.JobStatusRunning}
-	lc.SetCurrentPhase(string(JobPhaseApply) + "x")
-	jr := &jobReaderImpl{lifecycle: lc}
-	assert.Equal(t, "applyx", jr.GetCurrentPhase())
-	assert.Equal(t, "", jr.GetProfileID())
+	job := newBatchJob([]string{"/f/a.mp4"})
+	job.lifecycle.Status = models.JobStatusRunning
+	job.lifecycle.SetCurrentPhase(string(JobPhaseApply) + "x")
+	assert.Equal(t, "applyx", job.GetCurrentPhase())
+	assert.Equal(t, "", job.GetProfileID())
 }
 
-func TestJobEditorImplExcludeFamilyAndKeyedSection(t *testing.T) {
-	store := resultstore.New(2, []string{"/f/a.mp4", "/f/b.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-e1", "EJ-1", "")
-	seedFamilyResult(store, "/f/b.mp4", "res-e2", "EJ-1", "")
-	je := &jobEditorImpl{store: store}
-	require.NoError(t, je.ExcludeMovieFamily(context.Background(), "EJ-1"))
-	assert.True(t, store.IsAllExcluded())
-	require.NoError(t, je.WithMovieEditLock("EJ-1", func(m *LockedMovieOps) error {
+func TestJobEditorExcludeFamilyAndKeyedSection(t *testing.T) {
+	job := newBatchJob([]string{"/f/a.mp4", "/f/b.mp4"})
+	seedFamilyResult(job.results, "/f/a.mp4", "res-e1", "EJ-1", "")
+	seedFamilyResult(job.results, "/f/b.mp4", "res-e2", "EJ-1", "")
+	require.NoError(t, job.ExcludeMovieFamily(context.Background(), "EJ-1"))
+	assert.True(t, job.results.IsAllExcluded())
+	require.NoError(t, job.WithMovieEditLock("EJ-1", func(m *LockedMovieOps) error {
 		assert.Equal(t, "EJ-1", m.MovieID())
 		return nil
 	}))

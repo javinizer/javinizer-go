@@ -38,7 +38,6 @@ func TestRescrapeUnpublishedFailuresPreserveCommittedResult(t *testing.T) {
 			rm.commitErr = tc.commitErr
 			inputs := makeRescrapeInputs(tc.wf)
 			inputs.ResultMap = rm
-			inputs.Finder = resultstore.New(1, []string{file})
 			inputs.Fs = afero.NewMemMapFs()
 			inputs.HistoryRepo = db.Repositories().HistoryRepo
 

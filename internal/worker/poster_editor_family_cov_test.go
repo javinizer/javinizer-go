@@ -19,9 +19,20 @@ import (
 
 // --- fakes shared by the coverage tests below ---
 
-type failAtomicUpdater struct{ err error }
+type failAtomicUpdater struct {
+	resultstore.Store
+	err error
+}
 
 func (f *failAtomicUpdater) UpdateFileResult(string, *resultstore.MovieResult) {}
+func (f *failAtomicUpdater) UpsertFileResultWithProvenance(string, *resultstore.MovieResult, *resultstore.ProvenanceData) {
+}
+func (f *failAtomicUpdater) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
+	if f.Store == nil {
+		return nil, errors.New("not found")
+	}
+	return f.Store.GetMovieResult(fp)
+}
 func (f *failAtomicUpdater) SetProvenance(string, *resultstore.ProvenanceData) {}
 func (f *failAtomicUpdater) UpdateMovie(string, *models.Movie) error           { return nil }
 func (f *failAtomicUpdater) MarkExcluded(string)                               {}
@@ -30,6 +41,10 @@ func (f *failAtomicUpdater) AtomicUpdateFileResult(string, func(*resultstore.Mov
 }
 
 func (f *failAtomicUpdater) AtomicUpdateFileResultWithProvenance(string, func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
+	return f.err
+}
+
+func (f *failAtomicUpdater) AtomicUpdateFileResultWithProvenanceAfter(string, func(func() error) error, func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
 	return f.err
 }
 
@@ -46,7 +61,7 @@ func (t *okTransactor) WithEditTx(_ context.Context, fn func(database.EditUnit) 
 	return fn(database.EditUnit{})
 }
 
-type noFamilyLookup struct{ resultstore.ResultReadFacade }
+type noFamilyLookup struct{ resultstore.Store }
 
 func (noFamilyLookup) FindMovieResultForMovieID(string) (*resultstore.MovieResult, error) {
 	return nil, nil
@@ -80,7 +95,7 @@ func seedFamilyResult(store resultstore.Store, path, resultID, movieID, contentI
 }
 
 func newEditorForStore(store resultstore.Store) *PosterEditor {
-	return NewPosterEditor(store, store, nil)
+	return NewPosterEditor(store, nil)
 }
 
 // Poster-only commits must not rewrite the matcher alias (codex P3-A).
@@ -92,7 +107,7 @@ func TestUpdatePosterCropPreservesMatcherAlias(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "ALIAS-9"},
 	})
 	store.SetFileMatchInfo("/f/a.mp4", models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "ALIAS-9"})
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	require.NoError(t, pe.UpdatePosterCrop("ALIAS-9", "https://img.example/crop.jpg", &models.CropBounds{X: 0, Y: 0, Width: 0.5, Height: 0.5}, false))
 	fmi, ok := store.GetFileMatchInfo("/f/a.mp4")
 	require.True(t, ok)
@@ -167,7 +182,7 @@ func TestUpdateMovieSingleRejectsEmptyID(t *testing.T) {
 func TestPublishCandidatesPropagatesAtomicUpdateError(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	boom := errors.New("store wedged")
-	pe := &PosterEditor{lookup: store, updater: &failAtomicUpdater{err: boom}}
+	pe := &PosterEditor{store: &failAtomicUpdater{Store: store, err: boom}}
 	m := &LockedMovieOps{pe: pe, movieID: "X-1"}
 	err := m.publishCandidates(map[string]*resultstore.MovieResult{
 		"/f/a.mp4": {Movie: &models.Movie{ID: "X-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "X-1"}},
@@ -196,7 +211,7 @@ func TestCommitCandidateLegacyPublishErrorSkipsPersist(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "SSNI-1", "")
 	persistCalled := false
-	pe := NewPosterEditor(store, &failAtomicUpdater{err: errors.New("boom")}, nil)
+	pe := NewPosterEditor(&failAtomicUpdater{Store: store, err: errors.New("boom")}, nil)
 	pe.attachEnv(&posterEditEnv{persistFn: func() error {
 		persistCalled = true
 		return nil
@@ -298,7 +313,7 @@ func TestUpdateMovieFamilyStalePosterFallbackToMatcherKey(t *testing.T) {
 		Movie:         &models.Movie{ID: "KEY-9"},
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "KEY-9"},
 	})
-	pe := NewPosterEditor(noFamilyLookup{store}, store, nil)
+	pe := NewPosterEditor(noFamilyLookup{store}, nil)
 	m := &LockedMovieOps{pe: pe, movieID: "KEY-9"}
 	movie := &models.Movie{ID: "KEY-9", Poster: models.PosterState{PosterURL: "https://img.example/new.jpg"}}
 	require.NoError(t, m.UpdateMovieFamily(context.Background(), movie))

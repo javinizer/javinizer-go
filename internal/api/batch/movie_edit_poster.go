@@ -21,8 +21,8 @@ import (
 )
 
 func resolveJobTempDir(job worker.BatchJobInterface, snap *core.RuntimeSnapshot) string {
-	if getter, ok := job.(interface{ GetTempDir() string }); ok {
-		if tempDir := getter.GetTempDir(); tempDir != "" {
+	if job != nil {
+		if tempDir := job.GetTempDir(); tempDir != "" {
 			return tempDir
 		}
 	}

@@ -27,10 +27,6 @@ type JobPersistencer interface {
 	// error channel as repo failures).
 	PersistJob(job *BatchJob) error
 
-	// PersistJobByID persists a job by its ID. Returns ErrJobNotFound when no
-	// job resolves for id.
-	PersistJobByID(id string) error
-
 	// DeleteJobFromDB deletes a job from the database.
 	DeleteJobFromDB(id string) error
 
@@ -53,7 +49,6 @@ func NewNoopJobPersistence() JobPersistencer {
 type noopJobPersistence struct{}
 
 func (noopJobPersistence) PersistJob(_ *BatchJob) error                     { return nil }
-func (noopJobPersistence) PersistJobByID(_ string) error                    { return nil }
 func (noopJobPersistence) DeleteJobFromDB(_ string) error                   { return nil }
 func (noopJobPersistence) LoadJobs(_ context.Context) ([]models.Job, error) { return nil, nil }
 func (noopJobPersistence) UpsertJob(_ *models.Job) error                    { return nil }
@@ -74,14 +69,6 @@ type dbJobPersistence struct {
 
 func (p *dbJobPersistence) PersistJob(job *BatchJob) error {
 	return persistToDatabase(p.jobRepo, job)
-}
-
-func (p *dbJobPersistence) PersistJobByID(id string) error {
-	// dbJobPersistence only holds the job repo, not the store's id→*BatchJob
-	// map, so it cannot resolve a job by ID. ID→job resolution lives in
-	// JobStore.PersistJobByID (which looks up s.jobs then calls PersistJob).
-	// Surface the inability as an error instead of silently dropping.
-	return fmt.Errorf("%w: dbJobPersistence.PersistJobByID(%s) cannot resolve job by ID without the store map", ErrJobNotFound, id)
 }
 
 func (p *dbJobPersistence) DeleteJobFromDB(id string) error {

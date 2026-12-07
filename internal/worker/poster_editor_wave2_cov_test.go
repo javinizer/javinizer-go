@@ -159,7 +159,7 @@ func TestCommitCandidateCommitterLegPublishErrorSurfaces(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "CP-1", "")
 	committer := NewEditCommitter(&okTransactor{}, newKeyedMutexRegistry(), "JOB-CP", newKeyedMutexRegistry())
-	pe := NewPosterEditor(store, &failAtomicUpdater{err: errors.New("publish wedged")}, nil)
+	pe := NewPosterEditor(&failAtomicUpdater{Store: store, err: errors.New("publish wedged")}, nil)
 	pe.attachEnv(&posterEditEnv{committer: committer, envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
 		return nil, nil
 	}})
@@ -177,7 +177,7 @@ func TestLegacyRenamesPersistThroughActressRepo(t *testing.T) {
 	actressRepo.EXPECT().FindByID(context.Background(), uint(7)).Return(&models.Actress{ID: 7, FirstName: "old", LastName: "name"}, nil)
 	actressRepo.EXPECT().RenameNameFields(context.Background(), uint(7), "new", "name", "").Return(nil)
 	movieRepo.EXPECT().Upsert(context.Background(), &models.Movie{ID: "RN-1", Actresses: []models.Actress{{ID: 7, FirstName: "new", LastName: "name"}}}).Return(nil, nil)
-	pe := NewPosterEditor(store, store, movieRepo)
+	pe := NewPosterEditor(store, movieRepo)
 	pe.attachEnv(&posterEditEnv{actressRepo: actressRepo})
 	m := &LockedMovieOps{pe: pe, movieID: "RN-1"}
 	require.NoError(t, m.UpdateMovieFamily(context.Background(), &models.Movie{ID: "RN-1", Actresses: []models.Actress{{ID: 7, FirstName: "new", LastName: "name"}}}))

@@ -106,7 +106,7 @@ func TestRescrape_StagedPosterDownloadOutsideLockPromoteInside(t *testing.T) {
 	gen := &stagingTrackerGen{tracks: tracks}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "LOCK-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: tracks.acquire,
 		Fs:         fs, TempDir: "/tmp",
@@ -187,7 +187,7 @@ func TestRescrape_AssetPromotionAndProvenanceAtomic_RestoredOnCommitFailure(t *t
 	}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CAS-1", Title: "rescrape-stale"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return func() {} },
 		Fs:         fs, TempDir: "/tmp",
@@ -233,7 +233,7 @@ func TestRescrape_StageFailureSurfacesAsPosterError(t *testing.T) {
 	gen := &stagingTrackerGen{stageErr: boom}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "STG-1"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen: gen,
 		Fs:        fs, TempDir: "/tmp",
 	}
@@ -260,7 +260,7 @@ func TestRescrape_StagedNilNoPosterState(t *testing.T) {
 	gen := &stagingTrackerGen{stageNil: true} // stage resolves to nothing
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "STG-2"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen: gen,
 		Fs:        fs, TempDir: "/tmp",
 	}
@@ -289,7 +289,7 @@ func TestRescrape_StagedBytesDiscardedWhenWitnessFences(t *testing.T) {
 	gen := &stagingTrackerGen{discarded: &discarded}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "DSC-1"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen: gen,
 		Fs:        fs, TempDir: "/tmp",
 	}
@@ -321,7 +321,7 @@ func TestRescrape_LegacyGeneratorErrorRecorded(t *testing.T) {
 	boom := errors.New("legacy poster wedge")
 	inputs := rescrapePhaseInputs{
 		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "LEG-1"}, Status: scrape.StatusCompleted}},
-		ResultMap: store, Finder: store, JobID: jobID,
+		ResultMap: store, JobID: jobID,
 		PosterGen: legacyErrGen{err: boom},
 		Fs:        fs, TempDir: "/tmp",
 	}
@@ -348,7 +348,7 @@ func TestRescrape_StagedCommitFailureRecorded(t *testing.T) {
 	gen := &stagingTrackerGen{commitErr: boom, discarded: &discarded}
 	inputs := rescrapePhaseInputs{
 		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CF-9"}, Status: scrape.StatusCompleted}},
-		ResultMap: store, Finder: store, JobID: jobID,
+		ResultMap: store, JobID: jobID,
 		PosterGen: gen,
 		Fs:        fs, TempDir: "/tmp",
 	}

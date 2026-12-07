@@ -241,9 +241,8 @@ func TestIntegration_RescrapePhase_ThroughBatchJob(t *testing.T) {
 func TestIntegration_CallbackInterfaces_Satisfied(t *testing.T) {
 	// These assertions mirror the compile-time checks in phase_interfaces.go.
 	// They verify the interface satisfaction at runtime for clarity.
-	var _ resultstore.ResultUpdater = (*resultstore.ResultTracker)(nil)
+	var _ resultstore.Store = (*resultstore.ResultTracker)(nil)
 	var _ PhaseLifecycle = (*JobLifecycle)(nil)
-	var _ resultstore.ResultMapAccessor = (*resultstore.ResultTracker)(nil)
 
 	// Verify that BatchJob methods used by the phases exist and are callable
 	job := newBatchJob(nil)
@@ -663,6 +662,5 @@ func TestIntegration_MultipartMetadata_AppliedOnRescrape(t *testing.T) {
 }
 
 // Compile-time assertions for integration test stubs
-var _ resultstore.ResultUpdater = (*resultstore.ResultTracker)(nil)
+var _ resultstore.Store = (*resultstore.ResultTracker)(nil)
 var _ PhaseLifecycle = (*JobLifecycle)(nil)
-var _ resultstore.ResultMapAccessor = (*resultstore.ResultTracker)(nil)

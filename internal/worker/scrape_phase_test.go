@@ -43,21 +43,45 @@ func (s *stubBroadcaster) isClosed() bool {
 }
 
 type stubUpdater struct {
+	resultstore.Store
 	results    map[string]*resultstore.MovieResult
 	provenance map[string]*resultstore.ProvenanceData
 	mu         sync.Mutex
 }
 
-var _ resultstore.ResultUpdater = (*stubUpdater)(nil)
+var _ resultstore.Store = (*stubUpdater)(nil)
 
 func newStubUpdater() *stubUpdater {
-	return &stubUpdater{results: make(map[string]*resultstore.MovieResult), provenance: make(map[string]*resultstore.ProvenanceData)}
+	return &stubUpdater{
+		Store:      resultstore.New(0, nil),
+		results:    make(map[string]*resultstore.MovieResult),
+		provenance: make(map[string]*resultstore.ProvenanceData),
+	}
 }
 
 func (s *stubUpdater) UpdateFileResult(fp string, r *resultstore.MovieResult) {
 	s.mu.Lock()
 	s.results[fp] = r
 	s.mu.Unlock()
+}
+
+func (s *stubUpdater) UpsertFileResultWithProvenance(fp string, r *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
+	s.mu.Lock()
+	s.results[fp] = r
+	if prov != nil {
+		s.provenance[fp] = prov
+	}
+	s.mu.Unlock()
+}
+
+func (s *stubUpdater) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.results[fp]
+	if r == nil {
+		return nil, fmt.Errorf("not found: %s", fp)
+	}
+	return r, nil
 }
 
 func (s *stubUpdater) SetProvenance(fp string, prov *resultstore.ProvenanceData) {
@@ -95,6 +119,34 @@ func (s *stubUpdater) AtomicUpdateFileResultWithProvenance(fp string, fn func(*r
 	s.results[fp] = updated
 	if prov != nil {
 		s.provenance[fp] = prov
+	}
+	return nil
+}
+
+func (s *stubUpdater) AtomicUpdateFileResultWithProvenanceAfter(fp string, transaction func(prepare func() error) error, fn func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
+	var updated *resultstore.MovieResult
+	var newProv *resultstore.ProvenanceData
+	called := false
+	err := transaction(func() error {
+		called = true
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		current := s.results[fp]
+		if current == nil {
+			return fmt.Errorf("not found: %s", fp)
+		}
+		var fnErr error
+		updated, newProv, fnErr = fn(current, s.provenance[fp])
+		return fnErr
+	})
+	if err != nil || !called {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.results[fp] = updated
+	if newProv != nil {
+		s.provenance[fp] = newProv
 	}
 	return nil
 }

@@ -29,7 +29,7 @@ func TestApplyFieldOverrideLocksContentIDKey(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "FO-9"},
 	})
 	store.SetProvenance("/f/a.mp4", prov)
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 
 	hold := pe.lockRegistry().Acquire("cid:fo-9-content")
 	done := make(chan error, 1)
@@ -65,7 +65,7 @@ func TestApplyFieldOverrideWithRevisionsCapturesFamilySnapshot(t *testing.T) {
 	})
 	store.SetProvenance("/f/a.mp4", prov)
 	store.SetProvenance("/f/b.mp4", prov)
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 
 	_, _, revisions, err := pe.ApplyFieldOverrideWithRevisions(context.Background(), "res-a", "FO-REV", "maker", "dmm")
 	require.NoError(t, err)
@@ -359,8 +359,9 @@ func TestApplyFieldOverride_ConcurrentDifferentFieldsSameResult(t *testing.T) {
 		tracker.UpdateFileResult(filePath, mr)
 		tracker.SetProvenance(filePath, prov)
 
-		je := &jobEditorImpl{
-			store: tracker,
+		je := &BatchJob{
+			results:      tracker,
+			posterEditor: NewPosterEditor(tracker, nil),
 		}
 
 		var wg sync.WaitGroup
@@ -464,7 +465,7 @@ func TestRebuildActressSources_EmptyListClears(t *testing.T) {
 
 func TestApplyFieldOverride_ResultNotFound(t *testing.T) {
 	tracker := resultstore.New(1, []string{"x.mp4"})
-	je := &jobEditorImpl{store: tracker}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, nil)}
 	_, _, err := je.ApplyFieldOverride(context.Background(), "nope", "maker", "dmm")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
@@ -479,7 +480,7 @@ func TestApplyFieldOverride_BogusSourceErrors(t *testing.T) {
 		ResultID: resultID, FileMatchInfo: models.FileMatchInfo{Path: filePath}, Movie: movie, Status: models.JobStatusCompleted,
 	})
 	tracker.SetProvenance(filePath, prov)
-	je := &jobEditorImpl{store: tracker}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, nil)}
 	_, _, err := je.ApplyFieldOverride(context.Background(), resultID, "maker", "nonexistent-source")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not contribute")
@@ -493,7 +494,7 @@ func TestApplyFieldOverride_NilProvenanceUsesSynthesizedFallback(t *testing.T) {
 	tracker.UpdateFileResult(filePath, &resultstore.MovieResult{
 		ResultID: resultID, FileMatchInfo: models.FileMatchInfo{Path: filePath}, Movie: movie, Status: models.JobStatusCompleted,
 	})
-	je := &jobEditorImpl{store: tracker}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, nil)}
 	res, prov, err := je.ApplyFieldOverride(context.Background(), resultID, "maker", "scraper")
 	require.NoError(t, err)
 	require.NotNil(t, res)
@@ -521,7 +522,7 @@ func TestUpdateMovie_DBPersistError(t *testing.T) {
 	})
 	repo := mocks.NewMockMovieRepositoryInterface(t)
 	repo.On("Upsert", mock.Anything, mock.Anything).Return(nil, errors.New("db down"))
-	je := &jobEditorImpl{store: tracker, movieRepo: repo}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, repo)}
 	err := je.UpdateMovie(context.Background(), filePath, movie)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "persist movie update")
@@ -537,7 +538,7 @@ func TestApplyFieldOverride_PersistErrorWrapped(t *testing.T) {
 	})
 	repo := mocks.NewMockMovieRepositoryInterface(t)
 	repo.On("Upsert", mock.Anything, mock.Anything).Return(nil, errors.New("db down"))
-	je := &jobEditorImpl{store: tracker, movieRepo: repo}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, repo)}
 	_, _, err := je.ApplyFieldOverride(context.Background(), resultID, "maker", "scraper")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "persist field override")

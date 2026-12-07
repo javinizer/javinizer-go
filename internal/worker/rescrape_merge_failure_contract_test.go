@@ -98,7 +98,7 @@ func TestRescrapeAmbiguityFallbackCommitsOwnedMovie(t *testing.T) {
 			before, err := store.GetMovieResult("file.mp4")
 			require.NoError(t, err)
 			wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: scraped, Status: scrape.StatusCompleted}}
-			inputs := rescrapePhaseInputs{WF: wf, ResultMap: store, Finder: store, JobID: models.NewJobID()}
+			inputs := rescrapePhaseInputs{WF: wf, ResultMap: store, JobID: models.NewJobID()}
 			outcome, err := NewRescrapePhase().Rescrape(t.Context(), inputs, RescrapeCmd{MovieID: existing.ID, FilePath: "file.mp4", MergeEnabled: true, Merge: workflow.MergeOptions{ScalarStrategy: nfo.PreferScraper, ArrayStrategy: true}})
 			require.NoError(t, err)
 			require.NotNil(t, outcome)

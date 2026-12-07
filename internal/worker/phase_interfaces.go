@@ -63,11 +63,6 @@ type progressBroadcaster interface {
 	Close()
 }
 
-// ResultUpdater, ResultMapAccessor, FileFinder, MovieLookup, and
-// ResultReadFacade are now defined in internal/worker/resultstore. They are
-// redefined there with the same method groupings as before; the 7 new
-// Store-only methods are NOT members of any narrow sub-interface.
-
 // PhaseLifecycle handles phase lifecycle transitions.
 // *BatchJob satisfies this interface.
 type PhaseLifecycle interface {
@@ -119,7 +114,7 @@ type scrapePhaseInputs struct {
 	HistoryRepo database.HistoryRepositoryInterface
 
 	Broadcaster progressBroadcaster
-	Updater     resultstore.ResultUpdater
+	Updater     resultstore.Store
 	Lifecycle   PhaseLifecycle
 	persister   persister
 }
@@ -174,46 +169,28 @@ type applyPhaseInputs struct {
 	Dedup           *sync.Map
 
 	Broadcaster progressBroadcaster
-	Updater     resultstore.ResultUpdater
+	Updater     resultstore.Store
 	Lifecycle   PhaseLifecycle
 	persister   persister
 }
 
-// rescrapePhaseInputs carries only what the rescrape phase needs.
-// Not the full *BatchJob — each field is a narrow dependency.
-//
-// rescrapePhaseInputs is unique among phase inputs because CompleteRescrape
-// performs atomic read-modify-write on the results map under a lock.
-// The ResultMap interface abstracts this so RescrapePhase doesn't need *BatchJob.
-// Per the result-store extraction: ResultMap and Finder use the narrow
-// resultstore sub-interfaces (the rescrape phase calls 6 ResultMapAccessor
-// methods and 2 FileFinder methods — it does NOT need full Store). The Lookup
-// field is removed (dead weight — no callers).
 type rescrapePhaseInputs struct {
 	JobID       models.JobID
 	Concurrency concurrencyConfig
 	WF          workflow.WorkflowInterface
 	PosterGen   poster.PosterGenerator
 
-	// For ScrapeSingle — no job state access needed
-	// For CompleteRescrape — needs result map access + metadata
-	ResultMap resultstore.ResultMapAccessor
+	ResultMap resultstore.Store
 	Lifecycle PhaseLifecycle
 	persister persister
 
-	// additional dependencies for full rescrape sequence
 	MovieRepo   database.MovieRepositoryInterface
 	HistoryRepo database.HistoryRepositoryInterface
 
-	Finder      resultstore.FileFinder // for FindFileForMovieID and GetRevision
-	Fs          afero.Fs               // for poster cleanup
-	TempDir     string                 // for poster cleanup paths
-	FsCaseCache *fscase.FSCaseCache    // for orphaned poster detection
+	Fs          afero.Fs
+	TempDir     string
+	FsCaseCache *fscase.FSCaseCache
 
-	// EditLockFn acquires per-family edit keys (audit F-R3-1/R3-3): poster
-	// cleanup decisions (conflict closeout, orphan sweep) are revalidated
-	// UNDER the key so a concurrent commit can never interleave between the
-	// ownership check and the delete. nil ⇒ no revalidation (test seams).
 	EditLockFn func(movieIDs ...string) (release func())
 }
 

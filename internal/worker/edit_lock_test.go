@@ -497,9 +497,6 @@ func (g *gatedPersistencer) PersistJob(j *BatchJob) error {
 	}
 	return g.inner.PersistJob(j)
 }
-func (g *gatedPersistencer) PersistJobByID(id string) error {
-	return g.inner.PersistJobByID(id)
-}
 func (g *gatedPersistencer) DeleteJobFromDB(id string) error { return g.inner.DeleteJobFromDB(id) }
 func (g *gatedPersistencer) LoadJobs(ctx context.Context) ([]models.Job, error) {
 	return g.inner.LoadJobs(ctx)

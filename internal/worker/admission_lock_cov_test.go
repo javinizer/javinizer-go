@@ -268,7 +268,7 @@ func TestCommitResultLocksAllIdentitySurfaces(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "AL-1"},
 	})
 	store.SetFileMatchInfo("/f/a.mp4", models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "AL-1"})
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, registry: newKeyedMutexRegistry()}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-9"}}
@@ -276,18 +276,15 @@ func TestCommitResultLocksAllIdentitySurfaces(t *testing.T) {
 	require.NoError(t, wrapped.CommitResult("/f/a.mp4", incoming, cur.Revision), "matching revision commits")
 }
 
-// codex r36 P1: provenance publishes inside the SAME family-locked section as
-// the result commit — a successful CommitResultWithProvenance must leave both
-// the result AND the provenance visible, with no interleave window.
 func TestCommitResultWithProvenanceLockedSection(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/p.mp4"})
 	seedFamilyResult(store, "/f/p.mp4", "res-p", "PROV-1", "")
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry()}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
 	cur, err := store.GetMovieResult("/f/p.mp4")
 	require.NoError(t, err)
 	prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "r18.dev"}}
 	incoming := &resultstore.MovieResult{ResultID: "res-p", Movie: &models.Movie{ID: "PROV-2"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/p.mp4", MovieID: "PROV-2"}}
-	require.NoError(t, wrapped.CommitResultWithProvenance("/f/p.mp4", incoming, cur.Revision, prov))
+	require.NoError(t, wrapped.CommitResultAndProvenance("/f/p.mp4", incoming, cur.Revision, prov))
 	got, err := store.GetMovieResult("/f/p.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, "PROV-2", got.Movie.ID, "result committed")
@@ -296,48 +293,30 @@ func TestCommitResultWithProvenanceLockedSection(t *testing.T) {
 	assert.Equal(t, map[string]string{"title": "r18.dev"}, gotProv.FieldSources)
 }
 
-// A commit that FAILS the revision check must not leave half-state behind:
-// neither the result nor the provenance moves.
 func TestCommitResultWithProvenanceFailurePublishesNeither(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/q.mp4"})
 	seedFamilyResult(store, "/f/q.mp4", "res-q", "PROV-3", "")
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry()}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
 	cur, err := store.GetMovieResult("/f/q.mp4")
 	require.NoError(t, err)
 	prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "x"}}
 	incoming := &resultstore.MovieResult{ResultID: "res-q", Movie: &models.Movie{ID: "PROV-9"}}
-	require.Error(t, wrapped.CommitResultWithProvenance("/f/q.mp4", incoming, cur.Revision+99, prov))
+	require.Error(t, wrapped.CommitResultAndProvenance("/f/q.mp4", incoming, cur.Revision+99, prov))
 	assert.Nil(t, store.GetProvenance("/f/q.mp4"), "failed commit publishes no provenance")
 	still, err := store.GetMovieResult("/f/q.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, "PROV-3", still.Movie.ID, "failed commit leaves the stored result untouched")
 }
 
-// Zero-value provenance and a nil updater both keep publish-side effects off
-// (parity with the retired controller tail gate).
 func TestCommitResultWithProvenanceGates(t *testing.T) {
-	mk := func(withUpdater bool) (resultstore.Store, *familyKeyedResultMap) {
-		store := resultstore.New(1, []string{"/f/g.mp4"})
-		seedFamilyResult(store, "/f/g.mp4", "res-g", "G-1", "")
-		var upd resultstore.ResultUpdater
-		if withUpdater {
-			upd = store
-		}
-		return store, &familyKeyedResultMap{ResultMapAccessor: store, updater: upd, registry: newKeyedMutexRegistry()}
-	}
-	// zero-value prov: nothing to publish
-	s1, w1 := mk(true)
-	cur, err := s1.GetMovieResult("/f/g.mp4")
+	store := resultstore.New(1, []string{"/f/g.mp4"})
+	seedFamilyResult(store, "/f/g.mp4", "res-g", "G-1", "")
+	w1 := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	cur, err := store.GetMovieResult("/f/g.mp4")
 	require.NoError(t, err)
 	in := &resultstore.MovieResult{ResultID: "res-g", Movie: &models.Movie{ID: "G-2"}}
-	require.NoError(t, w1.CommitResultWithProvenance("/f/g.mp4", in, cur.Revision, &resultstore.ProvenanceData{}))
-	assert.Nil(t, s1.GetProvenance("/f/g.mp4"), "empty provenance is never published")
-	// nil updater: commit proceeds, publish skipped
-	s2, w2 := mk(false)
-	cur2, err := s2.GetMovieResult("/f/g.mp4")
-	require.NoError(t, err)
-	require.NoError(t, w2.CommitResultWithProvenance("/f/g.mp4", in, cur2.Revision, &resultstore.ProvenanceData{FieldSources: map[string]string{"t": "x"}}))
-	assert.Nil(t, s2.GetProvenance("/f/g.mp4"), "nil updater cannot publish")
+	require.NoError(t, w1.CommitResultAndProvenance("/f/g.mp4", in, cur.Revision, &resultstore.ProvenanceData{}))
+	assert.Nil(t, store.GetProvenance("/f/g.mp4"), "empty provenance is never published")
 }
 
 // CompleteRescape publishes provenance through the fallback setter path when

@@ -19,25 +19,25 @@ func workerEvidence(digest string) *scrapeevidence.Report {
 }
 
 type evidencePublicationSpy struct {
-	resultstore.ResultUpdater
+	resultstore.Store
 	atomicCalls, updateCalls, provenanceCalls int
 	fail                                      bool
 }
 
 func (s *evidencePublicationSpy) UpdateFileResult(path string, r *resultstore.MovieResult) {
 	s.updateCalls++
-	s.ResultUpdater.UpdateFileResult(path, r)
+	s.Store.UpdateFileResult(path, r)
 }
 func (s *evidencePublicationSpy) SetProvenance(path string, p *resultstore.ProvenanceData) {
 	s.provenanceCalls++
-	s.ResultUpdater.SetProvenance(path, p)
+	s.Store.SetProvenance(path, p)
 }
 func (s *evidencePublicationSpy) AtomicUpdateFileResultWithProvenance(path string, fn func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
 	s.atomicCalls++
 	if s.fail {
 		return errors.New("atomic unavailable")
 	}
-	return s.ResultUpdater.AtomicUpdateFileResultWithProvenance(path, fn)
+	return s.Store.AtomicUpdateFileResultWithProvenance(path, fn)
 }
 
 func TestEvidenceInitialPublicationAtomicOwnedAndDefaultOffGate(t *testing.T) {
@@ -46,7 +46,7 @@ func TestEvidenceInitialPublicationAtomicOwnedAndDefaultOffGate(t *testing.T) {
 			store := resultstore.New(1, []string{"file"})
 			store.UpdateFileResult("file", &resultstore.MovieResult{ResultID: "stable", Status: models.JobStatusRunning})
 			before, _ := store.GetMovieResult("file")
-			spy := &evidencePublicationSpy{ResultUpdater: store, fail: mode == "atomic failure"}
+			spy := &evidencePublicationSpy{Store: store, fail: mode == "atomic failure"}
 			candidate := &resultstore.MovieResult{ResultID: "candidate", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ID", Title: "canonical"}}
 			prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "r18dev"}}
 			if mode != "off" {
@@ -170,8 +170,8 @@ func TestEvidenceRescrapeFailureCancelPanicPreserveCommittedReport(t *testing.T)
 			case "success on":
 				wf.scrapeResult.OfflineEvidence = workerEvidence("B")
 			}
-			wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry()}
-			inputs := rescrapePhaseInputs{WF: wf, ResultMap: wrapped, Finder: store, JobID: models.NewJobID()}
+			wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+			inputs := rescrapePhaseInputs{WF: wf, ResultMap: wrapped, JobID: models.NewJobID()}
 			outcome, err := NewRescrapePhase().Rescrape(ctx, inputs, RescrapeCmd{MovieID: "ID", FilePath: "file.mp4"})
 			if mode == "success on" || mode == "success off" {
 				require.NoError(t, err)
@@ -195,16 +195,6 @@ func TestEvidenceRescrapeFailureCancelPanicPreserveCommittedReport(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestEvidenceRescrapeLegacyStoreFailsClosed(t *testing.T) {
-	rm := newStubResultMap()
-	_, err := commitResultWithProvenanceAndRevisions(rm, "file", &resultstore.MovieResult{}, 0, &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("A")})
-	require.ErrorContains(t, err, "atomic publication")
-	require.Empty(t, rm.getCommitted())
-	_, err = commitResultWithProvenanceAndRevisions(rm, "file", &resultstore.MovieResult{}, 0, nil)
-	require.NoError(t, err)
-	require.Equal(t, []string{"file"}, rm.getCommitted())
 }
 
 func TestEvidenceApplyWritebackUsesLiveWholeReportIncludingClear(t *testing.T) {
@@ -267,7 +257,7 @@ func TestEvidenceInitialDeferredPersistenceBoundary(t *testing.T) {
 			store := resultstore.New(1, []string{"file.mp4"})
 			inputs.Updater = store
 			if mode == "atomic unavailable" {
-				inputs.Updater = &evidencePublicationSpy{ResultUpdater: store, fail: true}
+				inputs.Updater = &evidencePublicationSpy{Store: store, fail: true}
 			}
 			writes := 0
 			var initialID string
@@ -311,25 +301,12 @@ func TestEvidenceInitialDeferredPersistenceBoundary(t *testing.T) {
 	}
 }
 
-type evidenceLegacyStore struct{ resultstore.Store }
-
-func TestEvidenceLegacyStoreCannotClearHistoricalReportNonAtomically(t *testing.T) {
-	store := resultstore.New(1, []string{"file"})
-	store.UpdateFileResult("file", &resultstore.MovieResult{Movie: &models.Movie{Title: "committed"}})
-	store.SetProvenance("file", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("A")})
-	before := store.SnapshotData()
-	legacy := evidenceLegacyStore{store}
-	_, err := commitResultWithProvenanceAndRevisions(legacy, "file", &resultstore.MovieResult{}, before.Results["file"].Revision, nil)
-	require.ErrorContains(t, err, "atomic publication")
-	require.Equal(t, before, store.SnapshotData())
-}
-
 func TestEvidenceFamilyCommitCASFailurePublishesNeitherHalf(t *testing.T) {
 	store := resultstore.New(1, []string{"file"})
 	store.UpdateFileResult("file", &resultstore.MovieResult{ResultID: "stable", Movie: &models.Movie{ID: "ID", Title: "committed"}})
 	store.SetProvenance("file", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("A")})
 	before := store.SnapshotData()
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry()}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
 	outcome, err := NewRescrapePhase().CompleteRescrape(rescrapePhaseInputs{ResultMap: wrapped}, "file", &resultstore.MovieResult{Movie: &models.Movie{ID: "ID", Title: "stale"}}, 0, "ID", "ID", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("B")})
 	require.NoError(t, err)
 	require.Equal(t, models.RescrapeStatusConflict, outcome.Status)

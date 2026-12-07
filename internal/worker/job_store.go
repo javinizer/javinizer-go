@@ -417,8 +417,7 @@ func (s *JobStore) acquireAdmission(id string, gate func(status models.JobStatus
 			return nil, nil, err
 		}
 	}
-	jobAdapter, _ := s.GetBatchJob(id)
-	return jobAdapter, release, nil
+	return job, release, nil
 }
 
 // AcquireEditAccess admits review-edit operations (PATCH/crop/poster-from-URL/
@@ -523,51 +522,9 @@ func (s *JobStore) recoverOrphanedJobs() {
 	}
 }
 
-type jobAdapters struct {
-	controlled *controlledJobAdapter
-	batch      *batchJobAdapter
-}
-
-func buildAdapters(job *BatchJob) *jobAdapters {
-	jr := &jobReaderImpl{
-		id:          job.ID.String(),
-		profileIDFn: job.GetProfileID,
-		lifecycle:   job.lifecycle,
-		results:     job.results,
-		snapshotFn:  job.GetStatus,
-		subscribeFn: job.Subscribe,
-	}
-	editor := &jobEditorImpl{
-		store:        job.results,
-		lifecycle:    job.lifecycle,
-		posterEditor: job.posterEditor,
-		movieRepo:    job.deps.MovieRepo,
-		actressRepo:  job.deps.ActressRepo,
-	}
-	return &jobAdapters{
-		controlled: &controlledJobAdapter{
-			JobReader:       jr,
-			MovieLookup:     job.results,
-			PhaseController: job.controller,
-			JobCanceller:    job.lifecycle,
-		},
-		batch: &batchJobAdapter{
-			results:         job.results,
-			countsFn:        job.GetProgressCounts,
-			tempDirFn:       job.GetTempDir,
-			JobReader:       jr,
-			MovieLookup:     job.results,
-			PhaseController: job.controller,
-			JobCanceller:    job.lifecycle,
-			JobEditor:       editor,
-		},
-	}
-}
-
 // CreateJob creates a new batch job and returns it as a BatchJobInterface.
 func (s *JobStore) CreateJob(files []string, jobCfg ...*JobConfig) BatchJobInterface {
-	job := s.createJob(files, jobCfg...)
-	return job.getAdapters().batch
+	return s.createJob(files, jobCfg...)
 }
 
 // CreateJobBatch creates a new batch job and returns the concrete *BatchJob.
@@ -668,7 +625,7 @@ func (s *JobStore) GetJobForControl(id string) (ControlledJob, bool) {
 	if !ok {
 		return nil, false
 	}
-	return job.getAdapters().controlled, true
+	return job, true
 }
 
 // GetBatchJob retrieves a BatchJobInterface for full lifecycle operations.
@@ -679,7 +636,7 @@ func (s *JobStore) GetBatchJob(id string) (BatchJobInterface, bool) {
 	if !ok {
 		return nil, false
 	}
-	return job.getAdapters().batch, true
+	return job, true
 }
 
 // deleteJobFromDB deletes a job from the database via the job repository.

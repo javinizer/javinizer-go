@@ -183,15 +183,11 @@ func updateApplyFailureWithPublicationFence(ctx context.Context, inputs applyPha
 	if !fenced || movie == nil || strings.TrimSpace(movie.ContentID) == "" {
 		return inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, update)
 	}
-	staged, ok := inputs.Updater.(resultstore.StagedResultUpdater)
-	if !ok {
-		return fmt.Errorf("%w: result updater does not support staged publication", errApplyPublicationFence)
-	}
 	generation := movie.RenderGeneration
 	if afc != nil {
 		generation = afc.PublicationGeneration
 	}
-	err := staged.AtomicUpdateFileResultWithProvenanceAfter(filePath, func(prepare func() error) error {
+	err := inputs.Updater.AtomicUpdateFileResultWithProvenanceAfter(filePath, func(prepare func() error) error {
 		err := fencer.WithApplyPublicationFence(ctx, movie.ContentID, generation, func(*models.Movie) error {
 			return prepare()
 		})
@@ -201,12 +197,10 @@ func updateApplyFailureWithPublicationFence(ctx context.Context, inputs applyPha
 		return err
 	}, update)
 	if errors.Is(err, database.ErrApplyPublicationStale) {
-		// Translate a skipped generation only AFTER staging has discarded it.
 		logging.Warnf("[Apply] skipping failure write-back for %s — persisted generation changed during apply", filePath)
 		return nil
 	}
 	if err != nil {
-		// Never replace a row unfenced after staging or transaction failure.
 		return fmt.Errorf("%w: %w", errApplyPublicationFence, err)
 	}
 	return nil
@@ -241,22 +235,9 @@ func mergeWriteBackProvenance(frozen, live *resultstore.ProvenanceData) *results
 	return out
 }
 
-// upsertWriteBackResultWithProvenance keeps missing-row fallbacks atomic when
-// the concrete result store supports the lock-held upsert seam. Test doubles
-// that only implement the older interface retain the safe two-call fallback.
-func upsertWriteBackResultWithProvenance(updater resultstore.ResultUpdater, filePath string, result *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
-	// Missing live rows cannot resurrect a phase-frozen report.
+func upsertWriteBackResultWithProvenance(updater resultstore.Store, filePath string, result *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
 	prov = mergeWriteBackProvenance(prov, nil)
-	if atomic, ok := updater.(interface {
-		UpsertFileResultWithProvenance(string, *resultstore.MovieResult, *resultstore.ProvenanceData)
-	}); ok {
-		atomic.UpsertFileResultWithProvenance(filePath, result, prov)
-		return
-	}
-	updater.UpdateFileResult(filePath, result)
-	if prov != nil {
-		updater.SetProvenance(filePath, prov)
-	}
+	updater.UpsertFileResultWithProvenance(filePath, result, prov)
 }
 
 func mergeSourceMap(frozen, live map[string]string) map[string]string {
@@ -307,14 +288,8 @@ func applyWritebackIdentityMismatch(phaseMovie *models.Movie, current *resultsto
 // change, breaking the client's CAS against the just-committed rekey).
 // Returns true to skip the atomic call entirely. The in-callback mismatch
 // check stays in place as the same-race safety net.
-func writebackPreSkipped(updater resultstore.ResultUpdater, movie *models.Movie, filePath, label string) bool {
-	reader, ok := updater.(interface {
-		GetMovieResult(string) (*resultstore.MovieResult, error)
-	})
-	if !ok {
-		return false // unknown seam: the in-callback check remains the guard
-	}
-	cur, err := reader.GetMovieResult(filePath)
+func writebackPreSkipped(updater resultstore.Store, movie *models.Movie, filePath, label string) bool {
+	cur, err := updater.GetMovieResult(filePath)
 	if err != nil || cur == nil {
 		return false
 	}

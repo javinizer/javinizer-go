@@ -53,7 +53,7 @@ func TestRescrapeCancellationAfterGenerationPreservesResultAndProvenance(t *test
 	generator := &cancelAfterPosterGeneration{fs: fs, tempDir: "temp", cancel: cancel}
 	inputs := makeRescrapeInputs(wf)
 	inputs.JobID, inputs.Fs, inputs.TempDir = jobID, fs, "temp"
-	inputs.ResultMap, inputs.Finder, inputs.PosterGen = store, store, generator
+	inputs.ResultMap, inputs.PosterGen = store, generator
 
 	result, err := NewRescrapePhase().Rescrape(ctx, inputs, RescrapeCmd{FilePath: file, MovieID: movieID})
 

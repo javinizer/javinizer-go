@@ -31,7 +31,7 @@ func TestPR260ResidualCachedCastReadFailureDoesNotPublish(t *testing.T) {
 	baseline := &models.Movie{ID: "CACHE-ERR", ContentID: "cache-read-failure", Title: "baseline", Actresses: []models.Actress{{ID: 7}}}
 	store.UpdateFileResult(path, &resultstore.MovieResult{ResultID: "read-failure-result", Status: models.JobStatusCompleted, Movie: baseline, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: baseline.ID}})
 	incoming := &models.Movie{ID: baseline.ID, ContentID: baseline.ContentID, Title: "unpublished", Actresses: []models.Actress{{ID: 8}}}
-	pe := NewPosterEditor(store, store, repo)
+	pe := NewPosterEditor(store, repo)
 	_, _, err := pe.UpdateMovieFamilyWithEcho(ctx, baseline.ID, "read-failure-result", incoming, FamilySaveOptions{PreserveCachedActresses: true})
 	require.ErrorIs(t, err, fault)
 	stored, _, ok := store.GetFileResultByResultID("read-failure-result")

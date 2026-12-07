@@ -48,7 +48,7 @@ func TestRescrapeCorrectedIDKeepsMergedCreditPresentation(t *testing.T) {
 				store := resultstore.New(1, []string{"file.mp4"})
 				store.UpdateFileResult("file.mp4", &resultstore.MovieResult{Movie: existing, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "file.mp4", MovieID: existing.ID}})
 				wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: scraped, Status: scrape.StatusCompleted}}
-				inputs := rescrapePhaseInputs{WF: wf, ResultMap: store, Finder: store, JobID: models.NewJobID()}
+				inputs := rescrapePhaseInputs{WF: wf, ResultMap: store, JobID: models.NewJobID()}
 				outcome, err := NewRescrapePhase().Rescrape(t.Context(), inputs, RescrapeCmd{MovieID: existing.ID, FilePath: "file.mp4", MergeEnabled: true, Merge: workflow.MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: mergeArrays}})
 				require.NoError(t, err)
 				require.Equal(t, models.RescrapeStatusSuccess, outcome.Status)

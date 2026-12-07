@@ -248,8 +248,6 @@ func (f *fakePersistencer) PersistJob(job *BatchJob) error {
 	return nil
 }
 
-func (f *fakePersistencer) PersistJobByID(id string) error { return nil }
-
 func (f *fakePersistencer) DeleteJobFromDB(id string) error { return nil }
 
 func (f *fakePersistencer) LoadJobs(_ context.Context) ([]models.Job, error) {
