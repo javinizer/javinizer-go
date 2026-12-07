@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,7 +201,7 @@ func TestWithRescrapeStatusErrPathDeletesOnlyOwned(t *testing.T) {
 		// production fingerprints whatever generation wrote (PosterGenerated
 		// gates it, PosterError no longer suppresses it) — model the same.
 		require.NoError(t, afero.WriteFile(fs, refCanon, []byte("loser-bytes"), 0o644))
-		scope.genSHA = map[string]string{"REF-1.jpg": shaContentHex([]byte("loser-bytes"))}
+		scope.genSHA = map[string]string{"REF-1.jpg": poster.SHA256Hex([]byte("loser-bytes"))}
 		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "REF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, errors.New("cancelled mid-flight")
 	})
 	require.Error(t, err)
@@ -280,7 +281,7 @@ func TestWithRescrapeStatusConflictRestoreContentVerified(t *testing.T) {
 	parked := parkCanonicalPosterPair(fs, dir, "CV-1", 0)
 	require.True(t, parked.hadCrop)
 	require.NoError(t, afero.WriteFile(fs, canon, []byte("ours-gen"), 0o644))
-	oursSHA := shaContentHex([]byte("ours-gen"))
+	oursSHA := poster.SHA256Hex([]byte("ours-gen"))
 
 	// Case A: canon still ours → restore rewinds to C0
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
@@ -300,7 +301,7 @@ func TestWithRescrapeStatusConflictRestoreContentVerified(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, canon, []byte("winner-D"), 0o644))
 	_, err = withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
 		scope.parked = parked2
-		scope.genSHA = map[string]string{"CV-1.jpg": shaContentHex([]byte("ours-gen2"))}
+		scope.genSHA = map[string]string{"CV-1.jpg": poster.SHA256Hex([]byte("ours-gen2"))}
 		scope.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "CV-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
@@ -328,7 +329,7 @@ func TestWithRescrapeStatusConflictVerifyMissingCanonAllowsLegacy(t *testing.T) 
 	// canonical missing entirely; fingerprint claims we SAW bytes post-gen
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
 		scope.parked = parked
-		scope.genSHA = map[string]string{"LF-1.jpg": shaContentHex([]byte("some"))}
+		scope.genSHA = map[string]string{"LF-1.jpg": poster.SHA256Hex([]byte("some"))}
 		scope.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "LF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
@@ -469,7 +470,7 @@ func TestVerifySkipOnUnreadableCanonKeepsParked(t *testing.T) {
 	lc.inputs.Fs = wedged
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
 		scope.parked = parked
-		scope.genSHA = map[string]string{"UPI-1.jpg": shaContentHex([]byte("ours-gen"))}
+		scope.genSHA = map[string]string{"UPI-1.jpg": poster.SHA256Hex([]byte("ours-gen"))}
 		scope.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "UPI-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
@@ -584,7 +585,7 @@ func TestInFlightProbesFoldCaseSentinels(t *testing.T) {
 	dir := "/tmp/posters/JCV-W"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".inflight-abc-1.a1.b2"), []byte("{}"), 0o644))
-	hit, err := HasParkedRescrapeConflict(fs, dir, "ABC-1")
+	hit, err := poster.HasParkedRescrapeConflict(fs, dir, "ABC-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "variant-case sentinel fences the canonical probe")
 }
@@ -593,7 +594,7 @@ func TestInFlightProbesFoldCase(t *testing.T) {
 	dir := "/tmp/posters/JCF"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "abc-1.jpg.rsbak.a1.b2"), []byte("parked"), 0o644))
-	hit, err := HasParkedRescrapeConflict(fs, dir, "ABC-1")
+	hit, err := poster.HasParkedRescrapeConflict(fs, dir, "ABC-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "folded probe catches the variant-case marker")
 }
@@ -605,12 +606,9 @@ func TestMarkerAnchoredShapeMatrix(t *testing.T) {
 	assert.False(t, markerAnchored(".inflight-x.y.z"), "non-hex")
 	assert.False(t, markerAnchored(".inflight-x"))
 	assert.False(t, markerAnchored(".inflight-x.1.2.extra"))
-	assert.True(t, isHexLowerRun("09abcef"))
-	assert.False(t, isHexLowerRun(""))
-	assert.False(t, isHexLowerRun("09Ab"))
-	assert.False(t, hexLowerHexTail(".inflight-x"))
-	assert.True(t, hexLowerHexTail("..a1.b2"), "empty head segments still tail-parse (markerAnchored's prefix guards this path)")
-	assert.False(t, hexLowerHexTail(".x.a1."))
+	assert.False(t, poster.HexLowerHexTail(".inflight-x"))
+	assert.True(t, poster.HexLowerHexTail("..a1.b2"), "empty head segments still tail-parse (markerAnchored's prefix guards this path)")
+	assert.False(t, poster.HexLowerHexTail(".x.a1."))
 }
 
 // A wedged MkdirAll on the marker dir degrades to no-marker (park still runs).
@@ -646,7 +644,7 @@ func TestParkCanonicalPosterPairMarkerWriteFailure(t *testing.T) {
 	assert.False(t, b.hadFull)
 	_, statErr := fs.Stat("/tmp/posters/JMW/PI-W.jpg")
 	require.NoError(t, statErr)
-	hit, herr := HasParkedRescrapeConflict(fs, "/tmp/posters/JMW", "PI-W")
+	hit, herr := poster.HasParkedRescrapeConflict(fs, "/tmp/posters/JMW", "PI-W")
 	require.NoError(t, herr)
 	assert.False(t, hit)
 }
@@ -670,7 +668,7 @@ func TestRescrapeInFlightSentinelLifecycle(t *testing.T) {
 	// park with zero pre-existing legs still writes the sentinel
 	b := parkCanonicalPosterPair(fs, "/tmp/posters/JIF", "PI-4", 0)
 	require.NotEmpty(t, b.markerPath, "marker written even when no parkable legs")
-	hit, err := HasParkedRescrapeConflict(fs, "/tmp/posters/JIF", "PI-4")
+	hit, err := poster.HasParkedRescrapeConflict(fs, "/tmp/posters/JIF", "PI-4")
 	require.NoError(t, err)
 	assert.True(t, hit, "sentinel marks in-flight even with empty park")
 	_, statErr := fs.Stat(b.markerPath)
@@ -706,7 +704,7 @@ func TestCloseoutDeleteGatedByFingerprint(t *testing.T) {
 	// ours: full only (handwritable)
 	require.NoError(t, afero.WriteFile(fs, canonFull, []byte("our-full"), 0o644))
 	// sibling wrote BOTH
-	mineSHA := shaContentHex([]byte("our-full"))
+	mineSHA := poster.SHA256Hex([]byte("our-full"))
 
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
 		scope.genSHA = map[string]string{"GATE-1-full.jpg": mineSHA}
@@ -744,11 +742,11 @@ func TestInflightMarkerAnchoringRejectsMisnames(t *testing.T) {
 	assert.False(t, markerAnchored(".inflight-PI-7.jpg"))
 	assert.False(t, markerAnchored(".inflight-PI-7.nothex"))
 	assert.True(t, markerAnchored(".inflight-PI-7.a14.f9"))
-	hit, err := HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-7")
+	hit, err := poster.HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-7")
 	require.NoError(t, err)
 	assert.False(t, hit, "mis-shaped sentinel-likes must not fence")
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/JAM/.inflight-PI-8.a14.f9", nil, 0o644))
-	hit2, _ := HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-8")
+	hit2, _ := poster.HasParkedRescrapeConflict(fs, "/tmp/posters/JAM", "PI-8")
 	assert.True(t, hit2, "well-shaped sentinel fences")
 }
 
@@ -783,7 +781,7 @@ func TestWithRescrapeStatusConflictVerifySkipDisposesParked(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, canon, []byte("winner-committed"), 0o644))
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
 		scope.parked = parked
-		scope.genSHA = map[string]string{"CV-2.jpg": shaContentHex([]byte("ours-gen"))}
+		scope.genSHA = map[string]string{"CV-2.jpg": poster.SHA256Hex([]byte("ours-gen"))}
 		scope.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "CV-2"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
@@ -792,7 +790,7 @@ func TestWithRescrapeStatusConflictVerifySkipDisposesParked(t *testing.T) {
 	assert.Equal(t, "winner-committed", string(got), "winner bytes stand")
 	_, statErr := fs.Stat(parked.cropBak)
 	assert.Error(t, statErr, "verify-skipped parked copy disposed — fences unlock")
-	hit, _ := HasParkedRescrapeConflict(fs, dir, "CV-2")
+	hit, _ := poster.HasParkedRescrapeConflict(fs, dir, "CV-2")
 	assert.False(t, hit, "no in-flight marker left behind")
 }
 
@@ -851,7 +849,7 @@ func TestCloseoutOwnLegSweepRemoveFailWarns(t *testing.T) {
 	lc := rescrapeLifecycleShim(jobID, fs, store)
 
 	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
-		scope.genSHA = map[string]string{"SWPD-9-full.jpg": shaContentHex([]byte("mine-full"))}
+		scope.genSHA = map[string]string{"SWPD-9-full.jpg": poster.SHA256Hex([]byte("mine-full"))}
 		scope.preExistedPair = false
 		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "SWPD-9"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
@@ -1205,23 +1203,23 @@ func TestPromoteWitnessPending_FoldMatters(t *testing.T) {
 	// payload with variant spelling:
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-1.json"),
 		[]byte(`{"poster_id":"abx-1","url":"https://x","result_id":"res-1"}`), 0o644))
-	hit, err := HasPendingPromoteWitness(fs, dir, "ABX-1")
+	hit, err := poster.HasPendingPromoteWitness(fs, dir, "ABX-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "case-variant pending witness fences")
 
 	// legacy contentless payload under a variant NAME fences via folded name:
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-2.json"), []byte("{}"), 0o644))
-	hit2, err := HasPendingPromoteWitness(fs, dir, "ABX-2")
+	hit2, err := poster.HasPendingPromoteWitness(fs, dir, "ABX-2")
 	require.NoError(t, err)
 	assert.True(t, hit2)
 
 	// unrelated spelling: no fence:
-	hit3, err := HasPendingPromoteWitness(fs, dir, "ZZZ-9")
+	hit3, err := poster.HasPendingPromoteWitness(fs, dir, "ZZZ-9")
 	require.NoError(t, err)
 	assert.False(t, hit3)
 
 	// missing dir ⇒ no fence:
-	hit4, err := HasPendingPromoteWitness(fs, "/tmp/posters/NOPE", "ABX-1")
+	hit4, err := poster.HasPendingPromoteWitness(fs, "/tmp/posters/NOPE", "ABX-1")
 	require.NoError(t, err)
 	assert.False(t, hit4)
 }

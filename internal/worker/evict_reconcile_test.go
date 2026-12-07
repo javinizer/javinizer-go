@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
 	"testing"
 
@@ -62,31 +63,31 @@ func TestPendingEvictWitnessCore(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 
 	// miss: empty dir
-	hit, err := HasPendingEvictWitness(fs, dir, "PE-1")
+	hit, err := poster.HasPendingEvictWitness(fs, dir, "PE-1")
 	require.NoError(t, err)
 	assert.False(t, hit)
 
 	// content match with fold
 	payload, _ := json.Marshal(evictWitness{OldID: "pe-1", NewSourceURL: "https://n/y.jpg"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-pe-1.json"), payload, 0o644))
-	hit, err = HasPendingEvictWitness(fs, dir, "PE-1")
+	hit, err = poster.HasPendingEvictWitness(fs, dir, "PE-1")
 	require.NoError(t, err)
 	assert.True(t, hit, "content match fences")
 
 	// non-matching → no fence
-	hit2, err := HasPendingEvictWitness(fs, dir, "OTH-9")
+	hit2, err := poster.HasPendingEvictWitness(fs, dir, "OTH-9")
 	require.NoError(t, err)
 	assert.False(t, hit2)
 
 	// legacy contentless witness still fences by name
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-LG-9.json"), []byte("{}"), 0o644))
-	hit3, err := HasPendingEvictWitness(fs, dir, "LG-9")
+	hit3, err := poster.HasPendingEvictWitness(fs, dir, "LG-9")
 	require.NoError(t, err)
 	assert.True(t, hit3)
 
 	// read-wedge on a DB containing one witness fails closed
 	fs2 := witnessOpenFailFS{Fs: fs, suffix: ".evict-pe-1.json"}
-	_, err2 := HasPendingEvictWitness(fs2, dir, "PE-1")
+	_, err2 := poster.HasPendingEvictWitness(fs2, dir, "PE-1")
 	require.Error(t, err2)
 }
 
@@ -364,7 +365,7 @@ func TestWriteFileAtomicForEvictRenameWedge(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{1: true}}
 	target := filepath.Join(dir, ".evict-EVQ.json")
-	err := WriteWitnessAtomic(fs, target, "evict witness", struct{}{})
+	err := poster.WriteWitnessAtomic(fs, target, "evict witness", struct{}{})
 	require.Error(t, err)
 	_, sErr := base.Stat(target + ".tmp")
 	assert.Error(t, sErr, "tmp swept on failed rename")
@@ -444,7 +445,7 @@ func TestPendingEvictWitnessCoreReadWedgeFailsClosed(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-pe-2.json"), []byte("{}"), 0o644))
 	wedged := witnessOpenFailFS{Fs: fs, suffix: ".evict-pe-2.json"}
-	_, err := HasPendingEvictWitness(wedged, dir, "PE-2")
+	_, err := poster.HasPendingEvictWitness(wedged, dir, "PE-2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "eviction witness scan")
 }
@@ -468,7 +469,7 @@ func TestPendingEvictWitnessCoreDirWedgeFailsClosed(t *testing.T) {
 	dir := "/tmp/posters/J-PE3"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
 	fs := witnessOpenFailFS{Fs: mem, suffix: dir}
-	_, err := HasPendingEvictWitness(fs, dir, "PE-3")
+	_, err := poster.HasPendingEvictWitness(fs, dir, "PE-3")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "eviction witness scan")
 }

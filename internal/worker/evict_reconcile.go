@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/afero"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
 // reconcileEvictWitness completes a COMMITTED eviction: no commit ⇒ sweep the
@@ -23,7 +24,7 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 		logging.Warnf("evict witness %s unreadable/corrupt — left in place", wpath)
 		return 0
 	}
-	if !witnessLegBasename(w.OldID) {
+	if !poster.IsSafePosterFileID(w.OldID) {
 		logging.Warnf("evict witness %s carries an unsafe id — left in place", wpath)
 		return 0
 	}

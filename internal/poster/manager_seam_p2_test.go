@@ -326,10 +326,6 @@ func (f *fakePosterManager) CropWithBounds(context.Context, string, string, int,
 func (f *fakePosterManager) DownloadFromURL(context.Context, string, string, string, string, string) (*cropResult, error) {
 	return &cropResult{}, nil
 }
-func (f *fakePosterManager) SnapshotAssets(string, string) (*PosterAssetSnapshot, error) {
-	return nil, nil
-}
-func (f *fakePosterManager) RestoreAssets(*PosterAssetSnapshot) error { return nil }
 func (f *fakePosterManager) StagePosterDownload(context.Context, StagePosterRequest) (*StagedPoster, error) {
 	return f.handle, f.stageErr
 }

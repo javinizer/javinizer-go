@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,11 +44,11 @@ func TestScanJSONWitnessDir_IgnoresConcurrentENOENT(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-ZZZ-9.json"), []byte(`{"poster_id":"ZZZ-9"}`), 0o644))
 
 	fs := &vanishOnOpenWitnessFS{Fs: base, vanishName: ".promote-AAA-1.json"}
-	hit, err := HasPendingPromoteWitness(fs, dir, "ZZZ-9")
+	hit, err := poster.HasPendingPromoteWitness(fs, dir, "ZZZ-9")
 	require.NoError(t, err)
 	assert.True(t, hit)
 
-	hitOther, err := HasPendingPromoteWitness(fs, dir, "OTHER-1")
+	hitOther, err := poster.HasPendingPromoteWitness(fs, dir, "OTHER-1")
 	require.NoError(t, err)
 	assert.False(t, hitOther)
 }

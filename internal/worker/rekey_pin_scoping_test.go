@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -188,14 +189,14 @@ func TestRekeyDestinationBackupScanWedgeFailsClosed(t *testing.T) {
 // F-R8-2 helper edges: dir read wedge fails closed; absence is not in-flight.
 func TestRescrapeInFlightBackupPresentEdges(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	hit, err := HasParkedRescrapeConflict(fs, "/no/such/dir", "PI-1")
+	hit, err := poster.HasParkedRescrapeConflict(fs, "/no/such/dir", "PI-1")
 	assert.False(t, hit)
 	assert.NoError(t, err)
 
 	dir := "/tmp/posters/JPI"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	fsWedge := openFailSuffixFS{Fs: fs, suffix: dir}
-	_, err = HasParkedRescrapeConflict(fsWedge, dir, "PI-1")
+	_, err = poster.HasParkedRescrapeConflict(fsWedge, dir, "PI-1")
 	assert.Error(t, err, "read wedge fails closed")
 }
 

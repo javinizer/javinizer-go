@@ -259,7 +259,7 @@ func closeoutRescrapePosterBytes(inputs rescrapePhaseInputs, scope *rescrapeGenS
 			// content — never rewind: dispose the obsolete parked copy.
 			return false, false
 		}
-		return shaContentHex(data) == sha, false
+		return poster.SHA256Hex(data) == sha, false
 	}
 	scope.parked.restore(verify)
 	if rescrapeOwnsPosterLegs(inputs, scope, mr, mv.ID) {
@@ -279,7 +279,7 @@ func closeoutRescrapePosterBytes(inputs rescrapePhaseInputs, scope *rescrapeGenS
 				if rdErr != nil {
 					continue
 				}
-				if shaContentHex(data) != want {
+				if poster.SHA256Hex(data) != want {
 					continue
 				}
 				if rmErr := inputs.Fs.Remove(lp); rmErr != nil && !os.IsNotExist(rmErr) {
@@ -408,7 +408,7 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(scope *rescrapeGenScope) (
 				// audit F-R18-1: in-flight generation marker — a sibling op's
 				// uncommitted bytes sit at this ID's canonical names; row-only
 				// orphan probing structurally cannot see them. Skip it.
-				if inFlight, perr := HasParkedRescrapeConflict(lc.inputs.Fs, pdir, id); perr != nil {
+				if inFlight, perr := poster.HasParkedRescrapeConflict(lc.inputs.Fs, pdir, id); perr != nil {
 					logging.Warnf("orphan sweep marker probe for %s failed (%v) — kept (undecidable)", id, perr)
 					continue
 				} else if inFlight {
@@ -676,7 +676,7 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 				scope.genSHA = map[string]string{}
 				for _, lp := range []string{filepath.Join(pdir2, movieResult.Movie.ID+fullImageSuffix), filepath.Join(pdir2, movieResult.Movie.ID+jpgExtension)} {
 					if data, rerr := afero.ReadFile(inputs.Fs, lp); rerr == nil {
-						scope.genSHA[filepath.Base(lp)] = shaContentHex(data)
+						scope.genSHA[filepath.Base(lp)] = poster.SHA256Hex(data)
 						continue
 					} else if !os.IsNotExist(rerr) {
 						// codex cloud P2: a TRANSIENT fingerprint read failure must
