@@ -136,9 +136,12 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 	}
 
 	async function useScreenshotAsPoster(url: string) {
+		const targetJobId = deps.getJobId();
 		const currentResult = deps.getCurrentResult();
 		const currentMovie = deps.getCurrentMovie();
 		if (!currentMovie || !currentResult) return;
+		const targetResultId = currentResult.result_id;
+		const targetFilePath = currentResult.file_path;
 
 		const confirmed = await confirmDialog(
 			m.review_set_as_poster_title(),
@@ -146,14 +149,28 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 		);
 		if (!confirmed) return;
 
+		const latestResult = deps.getCurrentResult();
+		const latestMovie = deps.getCurrentMovie();
+		if (
+			deps.getJobId() !== targetJobId ||
+			latestResult?.result_id !== targetResultId ||
+			latestResult?.file_path !== targetFilePath ||
+			!latestMovie
+		) {
+			return;
+		}
+
 		deps.clearPosterPreviewOverride();
-		deps.applyPosterFromUrl(currentResult.result_id, url);
+		deps.applyPosterFromUrl(latestResult.result_id, url);
 	}
 
 	async function useScreenshotAsCover(url: string) {
+		const targetJobId = deps.getJobId();
 		const currentResult = deps.getCurrentResult();
 		const currentMovie = deps.getCurrentMovie();
 		if (!currentMovie || !currentResult) return;
+		const targetResultId = currentResult.result_id;
+		const targetFilePath = currentResult.file_path;
 
 		const confirmed = await confirmDialog(
 			m.review_set_as_cover_title(),
@@ -161,7 +178,18 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 		);
 		if (!confirmed) return;
 
-		deps.updateCurrentMovie({ ...currentMovie, cover_url: url });
+		const latestResult = deps.getCurrentResult();
+		const latestMovie = deps.getCurrentMovie();
+		if (
+			deps.getJobId() !== targetJobId ||
+			latestResult?.result_id !== targetResultId ||
+			latestResult?.file_path !== targetFilePath ||
+			!latestMovie
+		) {
+			return;
+		}
+
+		deps.updateCurrentMovie({ ...latestMovie, cover_url: url });
 	}
 
 	function previewImageURL(url: string | undefined): string {
