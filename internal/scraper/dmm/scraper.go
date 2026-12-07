@@ -92,7 +92,7 @@ func newMediaClient(settings *models.ScraperSettings, globalProxy, downloadProxy
 		mediaSettings.Proxy = settings.DownloadProxy
 	}
 	return httpclient.InitScraperClient(&mediaSettings, globalProxy, models.FlareSolverrConfig{},
-		httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	).Client
 }
 
@@ -132,11 +132,10 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	settings.Timeout = resolvedTimeout
 
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithScraperHeaders(httpclient.CombineHeaders(
+		httpclient.WithHeaders(httpclient.CombineHeaders(
 			httpclient.DMMHeaders(),
 			httpclient.UserAgentHeader(settings.UserAgent),
 		)),
-		httpclient.WithProxyProfile(),
 	)
 	client := result.Client
 	proxyProfile := result.ProxyProfile

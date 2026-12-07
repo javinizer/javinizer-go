@@ -58,9 +58,9 @@ type scraper struct {
 // newScraper creates a new R18.dev scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, dumpLookup models.R18DevDumpLookup, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-		httpclient.WithScraperHeaders(httpclient.R18DevHeaders()),
-		httpclient.WithScraperHeaders(httpclient.RefererHeader("https://r18.dev/")),
-		httpclient.WithScraperHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
+		httpclient.WithHeaders(httpclient.R18DevHeaders()),
+		httpclient.WithHeaders(httpclient.RefererHeader("https://r18.dev/")),
+		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	)
 	client := result.Client
 

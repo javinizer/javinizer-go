@@ -33,7 +33,7 @@ func NewImageClient(settings *models.ScraperSettings, globalProxy *models.ProxyC
 		imageSettings.Proxy = settings.DownloadProxy
 	}
 	return InitScraperClient(&imageSettings, globalProxy, models.FlareSolverrConfig{},
-		WithScraperHeaders(UserAgentHeader(settings.UserAgent)),
+		WithHeaders(UserAgentHeader(settings.UserAgent)),
 	).Client
 }
 

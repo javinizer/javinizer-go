@@ -51,12 +51,12 @@ var (
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	newClient := func() *httpclient.ScraperClientResult {
 		return httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
-			httpclient.WithScraperHeaders(httpclient.CombineHeaders(
+			httpclient.WithHeaders(httpclient.CombineHeaders(
 				httpclient.StandardHTMLHeaders(),
 				httpclient.UserAgentHeader(settings.UserAgent),
 				map[string]string{"Accept-Language": "ja,en-US;q=0.7,en;q=0.3"},
 			)),
-			httpclient.WithScraperCookies(map[string]string{
+			httpclient.WithCookies(map[string]string{
 				"adc": "1",
 			}),
 		)

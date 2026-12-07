@@ -24,7 +24,7 @@ func TestScraperClientNumericPresence(t *testing.T) {
 			var settings models.ScraperSettings
 			require.NoError(t, json.Unmarshal([]byte(tc.input), &settings))
 			settings.MergeDefaultsFrom(models.ScraperSettings{RetryCount: 3, Timeout: 30})
-			client, err := FromScraperSettings(&settings, nil, models.FlareSolverrConfig{}).build(false)
+			client, err := BuildScraperClient(&settings, nil, models.FlareSolverrConfig{})
 			require.NoError(t, err)
 			assert.Equal(t, tc.retry, client.Client.RetryCount)
 			assert.Equal(t, DefaultTimeout, client.Client.GetClient().Timeout, "zero timeout retains existing default inheritance, not unbounded requests")
@@ -41,7 +41,7 @@ func TestNumericPresenceInitPreservesOptInExclusions(t *testing.T) {
 	require.Zero(t, result.Client.RetryCount)
 	require.Empty(t, result.Client.Header.Get("Cookie"))
 	require.Nil(t, result.FlareSolverr)
-	opted := InitScraperClient(&settings, nil, models.FlareSolverrConfig{}, WithScraperCookies(map[string]string{"session": "explicit"}))
+	opted := InitScraperClient(&settings, nil, models.FlareSolverrConfig{}, WithCookies(map[string]string{"session": "explicit"}))
 	require.Equal(t, "session=explicit", opted.Client.Header.Get("Cookie"))
 	require.Equal(t, "not-automatic", settings.Cookies["session"])
 	require.True(t, settings.UseFlareSolverr)
