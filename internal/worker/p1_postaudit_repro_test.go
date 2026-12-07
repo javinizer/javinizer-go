@@ -25,6 +25,18 @@ func (r rescrapeUpsertStubRepo) Upsert(ctx context.Context, m *models.Movie) (*m
 	return r.upsert(ctx, m)
 }
 
+type hookedRescrapeWorkflow struct {
+	stubRescrapeWorkflow
+	onScrape func()
+}
+
+func (h *hookedRescrapeWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	if h.onScrape != nil {
+		h.onScrape()
+	}
+	return h.stubRescrapeWorkflow.Scrape(ctx, cmd)
+}
+
 func TestReconcileParkedPosterBackups_TimestampedDLBakRestoresSweepsAndRespectsWitness(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	tempDir := t.TempDir()
@@ -249,6 +261,107 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 		require.Len(t, renderCredits, 2)
 		assert.Equal(t, "Canonical", renderCredits[0].Actress.FirstName)
 		assert.Equal(t, "Imported", renderCredits[1].Actress.FirstName)
+	})
+
+	t.Run("merged rescrape through familyKeyedResultMap persists only on authorized commit", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			wrapFamily  bool
+			bumpRev     bool
+			wantStatus  models.RescrapeStatus
+			wantDBTitle string
+		}{
+			{
+				name:        "family-locked authorized commit persists merged title",
+				wrapFamily:  true,
+				bumpRev:     false,
+				wantStatus:  models.RescrapeStatusSuccess,
+				wantDBTitle: "Curated Review Title",
+			},
+			{
+				name:        "family-locked stale revision conflict does not overwrite DB",
+				wrapFamily:  true,
+				bumpRev:     true,
+				wantStatus:  models.RescrapeStatusConflict,
+				wantDBTitle: "Canonical DB Title",
+			},
+			{
+				name:        "raw store stale revision conflict does not overwrite DB",
+				wrapFamily:  false,
+				bumpRev:     true,
+				wantStatus:  models.RescrapeStatusConflict,
+				wantDBTitle: "Canonical DB Title",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := newActressEditTestDB(t)
+				repos := db.Repositories()
+
+				scraped := &models.Movie{
+					ContentID: "rescrape-fence-001",
+					ID:        "RSF-001",
+					Title:     "Canonical DB Title",
+					Poster:    models.PosterState{PosterURL: "https://example.invalid/new.jpg"},
+				}
+				savedScraped, err := repos.MovieRepo.Upsert(ctx, scraped)
+				require.NoError(t, err)
+
+				existing := savedScraped.Clone()
+				existing.Title = "Curated Review Title"
+				existing.Poster.PosterURL = "https://example.invalid/old.jpg"
+
+				const filePath = "/incoming/RSF-001.mp4"
+				store := resultstore.New(1, []string{filePath})
+				store.UpdateFileResult(filePath, &resultstore.MovieResult{
+					Status:        models.JobStatusCompleted,
+					Movie:         existing,
+					FileMatchInfo: models.FileMatchInfo{Path: filePath, Name: "RSF-001.mp4", MovieID: "RSF-001"},
+				})
+
+				var rm resultstore.ResultMapAccessor = store
+				if tc.wrapFamily {
+					rm = &familyKeyedResultMap{
+						ResultMapAccessor: store,
+						updater:           store,
+						registry:          newKeyedMutexRegistry(),
+					}
+				}
+
+				wf := &hookedRescrapeWorkflow{
+					stubRescrapeWorkflow: stubRescrapeWorkflow{
+						scrapeResult: &scrape.ScrapeResult{Movie: savedScraped.Clone(), Status: scrape.StatusCompleted},
+					},
+					onScrape: func() {
+						if !tc.bumpRev {
+							return
+						}
+						_ = store.AtomicUpdateFileResult(filePath, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
+							cur.Movie.Title = "Concurrent Winner Edit"
+							return cur, nil
+						})
+					},
+				}
+
+				outcome, err := NewRescrapePhase().Rescrape(ctx, rescrapePhaseInputs{
+					WF:        wf,
+					ResultMap: rm,
+					Finder:    store,
+					JobID:     models.NewJobID(),
+					MovieRepo: repos.MovieRepo,
+				}, RescrapeCmd{
+					MovieID:      "RSF-001",
+					FilePath:     filePath,
+					MergeEnabled: true,
+					Merge:        workflow.MergeOptions{ScalarStrategy: nfo.PreferNFO, ArrayStrategy: false},
+				})
+				require.NoError(t, err)
+				require.Equal(t, tc.wantStatus, outcome.Status)
+
+				persisted, err := repos.MovieRepo.FindByContentID(ctx, "rescrape-fence-001")
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantDBTitle, persisted.Title)
+			})
+		}
 	})
 
 	t.Run("persistMergedRescrapeMovie handles upsert error and nil return without panicking", func(t *testing.T) {

@@ -487,4 +487,56 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 		_, err = dialHTTPSViaProxy(stalledCtx, stalledBase, httpProxyNoPort, "93.184.216.34:443", "target.test")
 		require.Error(t, err)
 	})
+
+	t.Run("early close of stalled chunked HTTP proxy response does not block", func(t *testing.T) {
+		t.Cleanup(SetLookupIPForTest(func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}))
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = ln.Close() }()
+
+		releaseServer := make(chan struct{})
+		serverDone := make(chan struct{})
+		go func() {
+			defer close(serverDone)
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
+			_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"))
+			<-releaseServer
+		}()
+		defer func() {
+			close(releaseServer)
+			<-serverDone
+		}()
+
+		proxyURL, err := url.Parse("http://" + ln.Addr().String())
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://public.example/stream", nil)
+		require.NoError(t, err)
+
+		resp, err := NewPinnedProxyRoundTripper(&http.Transport{Proxy: http.ProxyURL(proxyURL)}, nil).RoundTrip(req)
+		require.NoError(t, err)
+
+		buf := make([]byte, 5)
+		_, err = io.ReadFull(resp.Body, buf)
+		require.NoError(t, err)
+		assert.Equal(t, "hello", string(buf))
+
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- resp.Body.Close()
+		}()
+
+		select {
+		case <-closeDone:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("resp.Body.Close blocked waiting to drain stalled chunked HTTP proxy response")
+		}
+	})
 }

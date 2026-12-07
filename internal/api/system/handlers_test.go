@@ -451,9 +451,10 @@ func startTestForwardProxy(t *testing.T) *httptest.Server {
 		if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
 			targetURL = r.URL.String()
 		}
-		if parsed, parseErr := url.Parse(targetURL); parseErr == nil && r.Host != "" {
-			if origHost, _, splitErr := net.SplitHostPort(r.Host); splitErr == nil && strings.EqualFold(origHost, "localhost") {
-				parsed.Host = r.Host
+		if parsed, parseErr := url.Parse(targetURL); parseErr == nil && parsed.Port() != "" {
+			switch parsed.Hostname() {
+			case "8.8.8.8", "93.184.216.34":
+				parsed.Host = "127.0.0.1:" + parsed.Port()
 				targetURL = parsed.String()
 			}
 		}

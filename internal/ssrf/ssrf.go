@@ -221,6 +221,16 @@ func (b *idleClosingBody) Close() error {
 	return err
 }
 
+type connFirstClosingBody struct {
+	io.ReadCloser
+	closeConn func()
+}
+
+func (b *connFirstClosingBody) Close() error {
+	b.closeConn()
+	return b.ReadCloser.Close()
+}
+
 type pinnedProxyRoundTripper struct {
 	transport          *http.Transport
 	allowedTargetCIDRs []*net.IPNet
@@ -375,9 +385,9 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 		_ = conn.Close()
 		return nil, err
 	}
-	resp.Body = &idleClosingBody{
+	resp.Body = &connFirstClosingBody{
 		ReadCloser: resp.Body,
-		closeIdle: func() {
+		closeConn: func() {
 			stopClose()
 			_ = conn.Close()
 		},

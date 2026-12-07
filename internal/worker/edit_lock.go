@@ -169,6 +169,10 @@ func (w *familyKeyedResultMap) CommitResultWithProvenance(filePath string, resul
 // the commit lock is still held, so a response cannot pair stale content with
 // a later concurrent edit's revisions.
 func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisions(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) (map[string]uint64, error) {
+	return w.CommitResultWithProvenanceAndRevisionsHook(filePath, result, expectedRevision, prov, nil)
+}
+
+func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisionsHook(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
 	release := w.registry.AcquireMany(w.commitKeys(filePath, result))
 	defer release()
 	// audit F1: re-probe witnesses UNDER the family key — a fence-exempt
@@ -202,6 +206,19 @@ func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisions(filePath s
 	if prov != nil && prov.OfflineEvidence != nil && w.updater == nil {
 		return nil, fmt.Errorf("offline evidence unavailable: result store has no provenance publisher")
 	}
+	if _, atomic := w.ResultMapAccessor.(resultstore.AtomicResultCommitter); !atomic && requiresAtomicEvidence(w.ResultMapAccessor, filePath, prov) {
+		return nil, fmt.Errorf("offline evidence unavailable: result store does not support atomic publication")
+	}
+	if beforeCommit != nil && result != nil {
+		curRev := uint64(0)
+		if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil {
+			curRev = cur.Revision
+		}
+		if curRev != expectedRevision {
+			return nil, fmt.Errorf("conflict: expected revision %d, got %d", expectedRevision, curRev)
+		}
+		beforeCommit()
+	}
 	if atomic, ok := w.ResultMapAccessor.(resultstore.AtomicResultCommitter); ok {
 		publish := prov
 		if w.updater == nil {
@@ -211,9 +228,6 @@ func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisions(filePath s
 			return nil, err
 		}
 		return familyRevisionSnapshotFromResultMap(w.ResultMapAccessor, filePath), nil
-	}
-	if requiresAtomicEvidence(w.ResultMapAccessor, filePath, prov) {
-		return nil, fmt.Errorf("offline evidence unavailable: result store does not support atomic publication")
 	}
 	if err := w.ResultMapAccessor.CommitResult(filePath, result, expectedRevision); err != nil {
 		return nil, err
