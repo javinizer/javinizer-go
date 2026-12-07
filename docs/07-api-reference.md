@@ -309,6 +309,7 @@ Browse filesystem, scan directories, and preview organization results.
 | `POST` | `/api/v1/scan` | Scan directory for JAV files |
 | `POST` | `/api/v1/browse` | Browse filesystem (directory listing) |
 | `POST` | `/api/v1/browse/autocomplete` | Get path autocomplete suggestions |
+| `GET` | `/api/v1/browse/thumbnail` | Thumbnail for an image or video file (video frames require ffmpeg) |
 
 **Example - Scan directory:**
 ```bash

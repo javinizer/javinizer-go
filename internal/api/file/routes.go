@@ -11,4 +11,5 @@ func RegisterRoutes(protected *gin.RouterGroup, rt *core.APIRuntime) {
 	protected.POST("/scan", scanDirectory(rt))
 	protected.POST("/browse", browseDirectory(rt))
 	protected.POST("/browse/autocomplete", autocompletePath(rt))
+	protected.GET("/browse/thumbnail", serveThumbnail(rt))
 }

@@ -5595,6 +5595,42 @@ paths:
       summary: Autocomplete directory path
       tags:
       - web
+  /api/v1/browse/thumbnail:
+    get:
+      description: Returns a thumbnail for an image or video file inside the allowed
+        directories. Video frames require ffmpeg; 404 when no thumbnail can be produced.
+      parameters:
+      - description: Absolute file path
+        in: query
+        name: path
+        required: true
+        type: string
+      - description: Longest edge in pixels (64-512, default 256)
+        in: query
+        name: size
+        type: integer
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse'
+      summary: Get file thumbnail
+      tags:
+      - file
   /api/v1/config:
     get:
       description: Retrieve the current server configuration including all settings

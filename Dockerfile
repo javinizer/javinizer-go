@@ -32,6 +32,7 @@ FROM golang:1.27-alpine AS go-builder
 WORKDIR /build
 
 # Install build dependencies
+# Install runtime dependencies including Chromium for browser automation
 RUN apk add --no-cache \
     git \
     ca-certificates \
@@ -102,7 +103,8 @@ RUN apk add --no-cache \
     nss \
     freetype \
     harfbuzz \
-    ttf-freefont
+    ttf-freefont \
+    ffmpeg
 
 # Preserve image defaults for runtime UID/GID selection. The entrypoint still
 # prefers PUID/PGID, then falls back to USER_ID/GROUP_ID, and only uses these
