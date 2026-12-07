@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	httpclient "github.com/javinizer/javinizer-go/internal/httpclient"
@@ -318,7 +319,7 @@ func buildOrchestratorConfigs(cfg *config.Config, dcs domainConfigs, fs afero.Fs
 // objects from a raw config. Callers that want to inject custom domain objects
 // for testing should construct workflowFactoryConfig directly.
 func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, repos database.Repositories) (workflowFactoryConfig, error) {
-	if cfg == nil || registry == nil {
+	if cfg == nil || isNilScraperResolver(registry) {
 		return workflowFactoryConfig{Repositories: repos}, fmt.Errorf("NewFactoryConfigFromRepos: cfg and registry must not be nil")
 	}
 
@@ -379,6 +380,14 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 	baseFC.Scraper = scraperObj
 	baseFC.Aggregator = agg
 	return baseFC, nil
+}
+
+func isNilScraperResolver(r ScraperResolver) bool {
+	if r == nil {
+		return true
+	}
+	v := reflect.ValueOf(r)
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
 // NewWorkflowFactoryFromRepos builds the shared factory from application

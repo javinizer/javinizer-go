@@ -651,3 +651,19 @@ func TestGetPreferredString_Miss2(t *testing.T) {
 	assert.Equal(t, "preferred", getPreferredString("preferred", "fallback"))
 	assert.Equal(t, "fallback", getPreferredString("", "fallback"))
 }
+
+func TestResolveByContentIDVariations_Non404NonAbortableStatusCountsAsFailed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "dvd_id=") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	s := newR18TestScraper(server, true, "en")
+	cid, err := s.resolveByContentIDVariations(context.Background(), "ZZZ-999")
+	require.NoError(t, err)
+	assert.Empty(t, cid)
+}

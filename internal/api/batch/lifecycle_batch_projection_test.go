@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -207,4 +209,26 @@ func TestFindAuthoritativeMovieProjectionPrecedence(t *testing.T) {
 	require.Nil(t, findAuthoritativeMovieProjection(ambiguous, &models.Movie{ID: "missing"}, "alias"), "an ambiguous alias canonical ID must fail closed before content fallback")
 	require.Nil(t, findAuthoritativeMovieProjection(&database.AuthoritativeMovieProjection{ByContentID: map[string]*models.Movie{"content": {ContentID: "wrong"}}}, &models.Movie{ContentID: "content"}, ""))
 	require.Nil(t, findAuthoritativeMovieProjection(&database.AuthoritativeMovieProjection{ByCanonicalID: map[string]*models.Movie{"alias": {ID: "wrong"}}}, &models.Movie{}, "alias"))
+}
+
+func TestProjectJobDisplayTitles_UnavailableWorkflowFactoryNoOps(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Matching.RegexEnabled = true
+	cfg.Matching.RegexPattern = "[invalid"
+	deps := createTestDeps(t, cfg, "")
+	rt := core.NewAPIRuntime(deps)
+	job := &worker.BatchJobStatus{
+		ID:     models.JobID("job-no-factory"),
+		Status: models.JobStatusCompleted,
+		Results: map[string]*resultstore.MovieResult{
+			"a.mp4": {Movie: &models.Movie{ID: "IPX-535", Title: "Title"}},
+		},
+	}
+	resp := &contracts.BatchJobResponse{
+		Results: map[string]*contracts.BatchFileResult{
+			"a.mp4": {Movie: &contracts.MovieView{ID: "IPX-535", Title: "Title", DisplayTitle: "Original"}},
+		},
+	}
+	projectJobDisplayTitles(context.Background(), rt, job, resp)
+	require.Equal(t, "Original", resp.Results["a.mp4"].Movie.DisplayTitle)
 }

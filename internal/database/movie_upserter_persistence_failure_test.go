@@ -171,6 +171,21 @@ func TestMovieUpserterPersistenceFailureRollback(t *testing.T) {
 			},
 			writes: true,
 		},
+		{
+			name: "post write movie credits reload", want: "list credits for movie persistence-target",
+			match: func() func(*gorm.DB) bool {
+				sawReload := false
+				return func(tx *gorm.DB) bool {
+					if movie, ok := tx.Statement.Dest.(*models.Movie); ok && movie.Title == "Updated title" && len(tx.Statement.Preloads) == 3 {
+						sawReload = true
+						return false
+					}
+					_, ok := tx.Statement.Dest.(*[]models.MovieCredit)
+					return sawReload && ok && tx.Statement.Table == "movie_credits" && len(tx.Statement.Preloads) == 1
+				}
+			}(),
+			writes: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, existing, actress := moviePersistenceFixture(t)

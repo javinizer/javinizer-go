@@ -443,3 +443,19 @@ func TestReconcileSparse_DeleteAllProfilesAbsentSubtree(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, loaded.Scrapers.Proxy.Profiles)
 }
+
+func TestReconcileMappings_SourceAuthoritativeFreeFormNullEntryDropped(t *testing.T) {
+	t.Parallel()
+
+	dstDoc, err := parseYAMLDocument([]byte("a: one\nb: two\n"))
+	require.NoError(t, err)
+	srcDoc, err := parseYAMLDocument([]byte("a: null\nb: updated\n"))
+	require.NoError(t, err)
+
+	reconcileMappings(mappingRoot(dstDoc), mappingRoot(srcDoc), nil, nil, "scrapers.dmm.cookies")
+
+	out, err := yaml.Marshal(dstDoc)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "a:")
+	assert.Contains(t, string(out), "b: updated")
+}
