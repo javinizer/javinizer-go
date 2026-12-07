@@ -578,4 +578,51 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 		assert.Equal(t, "done", string(body))
 		assert.Equal(t, "http://93.184.216.34:80/img.jpg?token=abc&sig=1", <-seenURI)
 	})
+
+	t.Run("HTTP proxy enforces MaxResponseHeaderBytes without limiting response body", func(t *testing.T) {
+		t.Cleanup(SetLookupIPForTest(func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}))
+
+		serveRaw := func(raw string) *url.URL {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				conn, aerr := ln.Accept()
+				if aerr != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_, _ = http.ReadRequest(bufio.NewReader(conn))
+				_, _ = conn.Write([]byte(raw))
+			}()
+			u, err := url.Parse("http://" + ln.Addr().String())
+			require.NoError(t, err)
+			return u
+		}
+
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://public.example/img.jpg", nil)
+		require.NoError(t, err)
+
+		oversizedHeaderProxy := serveRaw("HTTP/1.1 200 OK\r\nX-Big: " + strings.Repeat("a", 512) + "\r\nContent-Length: 2\r\n\r\nok")
+		_, err = NewPinnedProxyRoundTripper(&http.Transport{
+			Proxy:                  http.ProxyURL(oversizedHeaderProxy),
+			MaxResponseHeaderBytes: 256,
+		}, nil).RoundTrip(req)
+		require.ErrorContains(t, err, "response header exceeded 256 bytes")
+
+		largeBody := strings.Repeat("b", 2048)
+		largeBodyProxy := serveRaw("HTTP/1.1 200 OK\r\nContent-Length: 2048\r\n\r\n" + largeBody)
+		resp, err := NewPinnedProxyRoundTripper(&http.Transport{
+			Proxy:                  http.ProxyURL(largeBodyProxy),
+			MaxResponseHeaderBytes: 256,
+		}, nil).RoundTrip(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+
+		gotBody, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, largeBody, string(gotBody))
+	})
 }

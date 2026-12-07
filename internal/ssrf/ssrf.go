@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -381,13 +382,21 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 		_ = conn.Close()
 		return nil, err
 	}
-	br := bufio.NewReader(conn)
+	maxHeaderBytes := base.MaxResponseHeaderBytes
+	if maxHeaderBytes <= 0 {
+		maxHeaderBytes = 10 << 20
+	}
+	lr := &io.LimitedReader{R: conn, N: maxHeaderBytes}
+	br := bufio.NewReader(lr)
 	var resp *http.Response
 	for {
 		resp, err = http.ReadResponse(br, proxyReq)
 		if err != nil {
 			stopClose()
 			_ = conn.Close()
+			if lr.N <= 0 {
+				return nil, fmt.Errorf("http: response header exceeded %d bytes", maxHeaderBytes)
+			}
 			return nil, err
 		}
 		if resp.StatusCode >= 100 && resp.StatusCode <= 199 && resp.StatusCode != http.StatusSwitchingProtocols {
@@ -396,6 +405,7 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 		}
 		break
 	}
+	lr.N = math.MaxInt64
 	resp.Body = &connFirstClosingBody{
 		ReadCloser: resp.Body,
 		closeConn: func() {
