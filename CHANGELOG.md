@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.7.0] - 2026-12-07
+
+### Added
+
+- Add multi-profile support for the Web UI and CLI with sparse overrides, profile import/export, and per-job profile tracking (#741).
+- Support scraping multiple IDs and input files in a single `javinizer scrape` invocation (#738).
+- Fetch higher-resolution covers from digital DMM, XCity, and AV-Channel, and add configurable image width, height, size, and JPEG quality caps (#740).
+- Hide replacement `.dlbak` backups and temporary staging files across Linux, macOS, and Windows using `.jvz.` / leading-dot prefixes and `FILE_ATTRIBUTE_HIDDEN`, while clearing hidden attributes on published or restored user files (#792).
+- Allow configuring trusted private CIDRs for proxy tests (#737).
+- Add a GitHub repository link to the Web UI navigation (#734).
+
+### Fixed
+
+- Guard denied and quota-exhausted `localStorage` in Paraglide locale resolution with an in-memory fallback and no-reload layout remount, and rename Windows config lock files aside before unlinking to avoid NTFS `DELETE_PENDING` contention (#793).
+- Fix timestamped `.dlbak` poster backup recovery, preserve manual poster crops and merged rescrapes across DB-backed apply, enforce proxy pinning with header size limits and 1xx handling, and support CIDR ranges in trusted proxy cookie checks (#791).
+- Resolve security, concurrency, deadlock, persistence, parser, NFO, scraper, frontend, CLI, TUI, and desktop bugs across the full audit sweep (#780–#790).
+- Write CLI startup errors to `crash.log` and route Gin and stdlib logs through logrus (#779).
+- Harden poster fetches, cover fallback, rate-limit cooldowns, 429 aborts, context cancellation, download retries, and file logging (#775–#778).
+- Stop JavBus, Jav321, and TokyoHot from matching unrelated titles (#744).
+- Show faulty scrapers and cache collision preview digests in Review (#750).
+- Accept DMM zero-padding variants on forced refresh and keep movies when a single credit identity is ambiguous (#745, #748).
+- Avoid false positives on normal Cloudflare pages in challenge detection (#747).
+- Tolerate refused `chmod` on media staging and restaging (#736).
+- Eliminate frontend E2E timeouts, Windows test flakes, and Windows contract merge verifier base drift (#765, #773).
+
+### Changed
+
+- Cut DMM and MGStage scraping time per title (#742).
+- Refactor frontend stores, API handlers, repositories, worker/resultstore adapters, TUI coordinator, NFO/translation/scraper/remaster-ID modules, CLI bootstrap, and `fsutil` primitives into deeper, unified seams (#753–#772, #774).
+- Tier and shard CI workflows and add coverage tests to reach 100% statement coverage on covered suites (#735, #749, #751, #752).
+
 ## [v1.6.7] - 2026-11-29
 
 ### Added
