@@ -5,14 +5,12 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
-	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // atoiSafe parses an integer string, returning 0 on failure (matching the
@@ -46,9 +44,10 @@ func (s *scraper) resultFromDump(d *models.DumpMovie) *models.ScraperResult {
 	// It is NOT fetched — this result is built entirely from the local dump —
 	// but downstream code uses it as a stable canonical identifier.
 
-	s.buildDumpTranslations(d, result)
-	s.resolveDumpLocalizedStrings(d, result)
-	s.resolveDumpReleaseDate(d, result)
+	fields := dumpLocalizedFields(d)
+	result.Translations = buildLocalizedTranslations(s.Name(), fields)
+	applyLocalizedStrings(s.language, fields, result)
+	result.ReleaseDate = parseReleaseDate(d.ReleaseDate)
 	s.resolveDumpActresses(d, result)
 	s.resolveDumpGenres(d, result)
 	s.resolveDumpMediaURLs(d, result)
@@ -56,146 +55,39 @@ func (s *scraper) resultFromDump(d *models.DumpMovie) *models.ScraperResult {
 	return result
 }
 
-func (s *scraper) buildDumpTranslations(d *models.DumpMovie, result *models.ScraperResult) {
-	translations := make([]models.MovieTranslation, 0, 2)
-
-	directorEn, directorJa := "", ""
+func dumpLocalizedFields(d *models.DumpMovie) localizedMovieFields {
+	fields := localizedMovieFields{
+		TitleEn:       d.TitleEn,
+		TitleJa:       d.TitleJa,
+		DescriptionEn: d.CommentEn,
+		DescriptionJa: d.CommentJa,
+	}
 	if d.Director != nil {
-		directorEn = scraperutil.CleanString(getPreferredString(d.Director.NameRomaji, d.Director.NameKanji))
-		directorJa = scraperutil.CleanString(getPreferredString(d.Director.NameKanji, d.Director.NameRomaji))
+		fields.DirectorEn, fields.DirectorJa = resolveDirectorPair(d.Director.NameRomaji, d.Director.NameKanji)
 	}
-
-	makerEn, makerJa := "", ""
 	if d.Maker != nil {
-		makerEn = scraperutil.CleanString(d.Maker.NameEn)
-		makerJa = scraperutil.CleanString(d.Maker.NameJa)
-	}
-
-	labelEn, labelJa := "", ""
-	if d.Label != nil {
-		labelEn = scraperutil.CleanString(d.Label.NameEn)
-		labelJa = scraperutil.CleanString(d.Label.NameJa)
-	}
-
-	seriesEn, seriesJa := "", ""
-	if d.Series != nil {
-		seriesEn = scraperutil.CleanString(d.Series.NameEn)
-		seriesJa = scraperutil.CleanString(d.Series.NameJa)
-	}
-
-	if d.TitleEn != "" || makerEn != "" || labelEn != "" || seriesEn != "" || d.CommentEn != "" {
-		translations = append(translations, models.MovieTranslation{
-			Language:      "en",
-			Title:         scraperutil.CleanString(d.TitleEn),
-			OriginalTitle: scraperutil.CleanString(d.TitleJa),
-			Description:   scraperutil.CleanString(d.CommentEn),
-			Director:      directorEn,
-			Maker:         makerEn,
-			Label:         labelEn,
-			Series:        seriesEn,
-			SourceName:    s.Name(),
-		})
-	}
-
-	if d.TitleJa != "" || makerJa != "" || labelJa != "" || seriesJa != "" {
-		translations = append(translations, models.MovieTranslation{
-			Language:      "ja",
-			Title:         scraperutil.CleanString(d.TitleJa),
-			OriginalTitle: scraperutil.CleanString(d.TitleJa),
-			Description:   scraperutil.CleanString(d.CommentJa),
-			Director:      directorJa,
-			Maker:         makerJa,
-			Label:         labelJa,
-			Series:        seriesJa,
-			SourceName:    s.Name(),
-		})
-	}
-
-	result.Translations = translations
-}
-
-func (s *scraper) resolveDumpLocalizedStrings(d *models.DumpMovie, result *models.ScraperResult) {
-	result.Title = scraperutil.CleanString(selectLocalizedString(s.language, d.TitleEn, d.TitleJa))
-	result.OriginalTitle = scraperutil.CleanString(d.TitleJa)
-	result.Description = scraperutil.CleanString(selectLocalizedString(s.language, d.CommentEn, d.CommentJa))
-
-	if d.Director != nil {
-		if s.language == "ja" {
-			result.Director = scraperutil.CleanString(getPreferredString(d.Director.NameKanji, d.Director.NameRomaji))
-		} else {
-			result.Director = scraperutil.CleanString(getPreferredString(d.Director.NameRomaji, d.Director.NameKanji))
-		}
-	}
-
-	if d.Maker != nil {
-		result.Maker = scraperutil.CleanString(selectLocalizedString(s.language, d.Maker.NameEn, d.Maker.NameJa))
+		fields.MakerEn = d.Maker.NameEn
+		fields.MakerJa = d.Maker.NameJa
 	}
 	if d.Label != nil {
-		result.Label = scraperutil.CleanString(selectLocalizedString(s.language, d.Label.NameEn, d.Label.NameJa))
+		fields.LabelEn = d.Label.NameEn
+		fields.LabelJa = d.Label.NameJa
 	}
 	if d.Series != nil {
-		if s.language == "ja" {
-			result.Series = scraperutil.CleanString(getPreferredString(d.Series.NameJa, d.Series.NameEn))
-		} else {
-			result.Series = scraperutil.CleanString(getPreferredString(d.Series.NameEn, d.Series.NameJa))
-		}
+		fields.SeriesEn = d.Series.NameEn
+		fields.SeriesJa = d.Series.NameJa
 	}
-}
-
-func (s *scraper) resolveDumpReleaseDate(d *models.DumpMovie, result *models.ScraperResult) {
-	if d.ReleaseDate == "" {
-		return
-	}
-	t, err := time.Parse("2006-01-02", d.ReleaseDate)
-	if err == nil {
-		result.ReleaseDate = &t
-	}
+	return fields
 }
 
 func (s *scraper) resolveDumpActresses(d *models.DumpMovie, result *models.ScraperResult) {
 	result.Actresses = make([]models.ActressInfo, 0, len(d.Actresses))
 	refs := make([]string, 0, min(len(d.Actresses), 65))
 	for _, a := range d.Actresses {
-		// Preserve the opaque derived_actress key before legacy atoi projection.
 		if len(refs) < 65 {
 			refs = append(refs, a.ID)
 		}
-		thumbURL := a.ImageURL
-		if thumbURL != "" && !strings.HasPrefix(thumbURL, "http") {
-			thumbURL = "https://pics.dmm.co.jp/mono/actjpgs/" + thumbURL
-		}
-		if thumbURL == "" && a.NameRomaji != "" {
-			parts := strings.Fields(a.NameRomaji)
-			var filename string
-			if len(parts) >= 2 {
-				filename = strings.ToLower(parts[1]) + "_" + strings.ToLower(parts[0])
-			} else if len(parts) == 1 {
-				filename = strings.ToLower(parts[0])
-			}
-			filename = specialCharsRegex.ReplaceAllString(filename, "")
-			if filename != "" {
-				thumbURL = "https://pics.dmm.co.jp/mono/actjpgs/" + filename + ".jpg"
-			}
-		}
-
-		firstName, lastName := "", ""
-		if a.NameRomaji != "" {
-			parts := strings.Fields(a.NameRomaji)
-			if len(parts) > 0 {
-				firstName = parts[0]
-			}
-			if len(parts) > 1 {
-				lastName = parts[1]
-			}
-		}
-
-		result.Actresses = append(result.Actresses, models.ActressInfo{
-			DMMID:        atoiSafe(a.ID),
-			FirstName:    firstName,
-			LastName:     lastName,
-			JapaneseName: scraperutil.CleanString(a.NameKanji),
-			ThumbURL:     thumbURL,
-		})
+		result.Actresses = append(result.Actresses, buildActressInfo(atoiSafe(a.ID), a.ImageURL, a.NameRomaji, a.NameKanji))
 	}
 	result.SetR18DumpActorReferences(refs)
 }
@@ -203,13 +95,7 @@ func (s *scraper) resolveDumpActresses(d *models.DumpMovie, result *models.Scrap
 func (s *scraper) resolveDumpGenres(d *models.DumpMovie, result *models.ScraperResult) {
 	result.Genres = make([]string, 0, len(d.Categories))
 	for _, c := range d.Categories {
-		var name string
-		if s.language == "ja" {
-			name = scraperutil.CleanString(getPreferredString(c.NameJa, c.NameEn))
-		} else {
-			name = scraperutil.CleanString(getPreferredString(c.NameEn, c.NameJa))
-		}
-		if name != "" {
+		if name := selectLocalizedGenre(s.language, c.NameEn, c.NameJa, ""); name != "" {
 			result.Genres = append(result.Genres, name)
 		}
 	}

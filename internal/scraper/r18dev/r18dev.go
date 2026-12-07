@@ -634,18 +634,9 @@ func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceUR
 		Runtime:   data.Runtime,
 	}
 
-	// Build translations for both languages if API provides both English and Japanese data
 	result.Translations = s.buildTranslations(data, movieID)
-
 	resolveLocalizedStrings(s.language, data, result)
-
-	// Parse release date (now in YYYY-MM-DD format)
-	if data.ReleaseDate != "" {
-		t, err := time.Parse("2006-01-02", data.ReleaseDate)
-		if err == nil {
-			result.ReleaseDate = &t
-		}
-	}
+	result.ReleaseDate = parseReleaseDate(data.ReleaseDate)
 
 	resolveActresses(data, result)
 	resolveGenres(s.language, data, result)
@@ -695,111 +686,48 @@ func cidCarriesRemasterMarker(cid string) bool {
 	return ok && tail.Marker != ""
 }
 
-// resolveLocalizedStrings populates title, description, director, maker, label, and series
-// on the result based on the configured language preference.
-func resolveLocalizedStrings(language string, data *r18Response, result *models.ScraperResult) {
-	result.Title = scraperutil.CleanString(selectLocalizedString(language, data.TitleEn, data.TitleJA))
-	result.OriginalTitle = scraperutil.CleanString(data.TitleJA) // Japanese title
-	result.Description = scraperutil.CleanString(selectLocalizedString(language, data.DescriptionEn, data.Description))
-
-	// Parse director based on configured language preference.
-	// Try directors array first (new API format), then fall back to flat fields
+func responseLocalizedFields(data *r18Response) localizedMovieFields {
+	var directorEn, directorJa string
 	if len(data.Directors) > 0 {
-		if language == "ja" {
-			result.Director = scraperutil.CleanString(getPreferredString(data.Directors[0].NameKanji, data.Directors[0].NameRomaji))
-		} else {
-			result.Director = scraperutil.CleanString(getPreferredString(data.Directors[0].NameRomaji, data.Directors[0].NameKanji))
-		}
+		directorEn, directorJa = resolveDirectorPair(data.Directors[0].NameRomaji, data.Directors[0].NameKanji)
 	} else {
-		// Deprecated: Legacy format fallback.
-		result.Director = scraperutil.CleanString(selectLocalizedString(language, data.DirectorEn, data.Director))
+		directorEn, directorJa = resolveDirectorPair(data.DirectorEn, data.Director)
 	}
-
-	// Parse maker/studio based on configured language preference.
-	result.Maker = scraperutil.CleanString(selectLocalizedString(language, data.MakerNameEn, data.MakerNameJa))
-	if result.Maker == "" {
-		// Deprecated: Legacy format fallback.
-		result.Maker = scraperutil.CleanString(selectLocalizedString(language, "", data.Maker.Name))
-	}
-
-	result.Label = scraperutil.CleanString(selectLocalizedString(language, data.LabelNameEn, data.LabelNameJa))
-	if result.Label == "" {
-		// Deprecated: Legacy format fallback.
-		result.Label = scraperutil.CleanString(selectLocalizedString(language, "", data.Label.Name))
-	}
-
-	// Parse series based on configured language preference.
-	if language == "ja" {
-		result.Series = scraperutil.CleanString(getPreferredString(data.SeriesNameJa, getPreferredString(data.Series.Name, getPreferredString(data.SeriesName, data.SeriesNameEn))))
-	} else {
-		result.Series = scraperutil.CleanString(getPreferredString(data.SeriesNameEn, getPreferredString(data.SeriesNameJa, getPreferredString(data.Series.Name, data.SeriesName))))
+	return localizedMovieFields{
+		TitleEn:          data.TitleEn,
+		TitleJa:          data.TitleJA,
+		DescriptionEn:    data.DescriptionEn,
+		DescriptionJa:    data.Description,
+		DirectorEn:       directorEn,
+		DirectorJa:       directorJa,
+		MakerEn:          data.MakerNameEn,
+		MakerJa:          data.MakerNameJa,
+		MakerLegacy:      data.Maker.Name,
+		LabelEn:          data.LabelNameEn,
+		LabelJa:          data.LabelNameJa,
+		LabelLegacy:      data.Label.Name,
+		SeriesEn:         data.SeriesNameEn,
+		SeriesJa:         data.SeriesNameJa,
+		SeriesLegacyObj:  data.Series.Name,
+		SeriesLegacyName: data.SeriesName,
 	}
 }
 
-// resolveActresses parses actress details from the API response into the result.
+func resolveLocalizedStrings(language string, data *r18Response, result *models.ScraperResult) {
+	applyLocalizedStrings(language, responseLocalizedFields(data), result)
+}
+
 func resolveActresses(data *r18Response, result *models.ScraperResult) {
 	result.Actresses = make([]models.ActressInfo, 0, len(data.Actresses))
 	for _, actress := range data.Actresses {
-		// Build thumb URL from image_url field
-		thumbURL := actress.ImageURL
-		if thumbURL != "" && !strings.HasPrefix(thumbURL, "http") {
-			thumbURL = "https://pics.dmm.co.jp/mono/actjpgs/" + thumbURL
-		}
-
-		// If no image URL provided, construct from romaji name
-		if thumbURL == "" && actress.NameRomaji != "" {
-			parts := strings.Fields(actress.NameRomaji)
-			var filename string
-			if len(parts) >= 2 {
-				// Reverse the order: lastname_firstname
-				lastname := strings.ToLower(parts[1])
-				firstname := strings.ToLower(parts[0])
-				filename = lastname + "_" + firstname
-			} else if len(parts) == 1 {
-				filename = strings.ToLower(parts[0])
-			}
-			filename = specialCharsRegex.ReplaceAllString(filename, "")
-			if filename != "" {
-				thumbURL = "https://pics.dmm.co.jp/mono/actjpgs/" + filename + ".jpg"
-			}
-		}
-
-		// Parse romaji name into first/last names
-		firstName := ""
-		lastName := ""
-		if actress.NameRomaji != "" {
-			parts := strings.Fields(actress.NameRomaji)
-			if len(parts) > 0 {
-				firstName = parts[0]
-			}
-			if len(parts) > 1 {
-				lastName = parts[1]
-			}
-		}
-
-		result.Actresses = append(result.Actresses, models.ActressInfo{
-			DMMID:        actress.ID,
-			FirstName:    firstName,
-			LastName:     lastName,
-			JapaneseName: scraperutil.CleanString(actress.NameKanji),
-			ThumbURL:     thumbURL,
-		})
+		result.Actresses = append(result.Actresses, buildActressInfo(actress.ID, actress.ImageURL, actress.NameRomaji, actress.NameKanji))
 	}
 }
 
-// resolveGenres parses genre categories from the API response into the result.
 func resolveGenres(language string, data *r18Response, result *models.ScraperResult) {
 	result.Genres = make([]string, 0, len(data.Categories))
 	for _, category := range data.Categories {
-		var genreName string
-		if language == "ja" {
-			// Deprecated: Legacy format fallback.
-			genreName = scraperutil.CleanString(getPreferredString(category.NameJa, getPreferredString(category.NameEn, category.Name)))
-		} else {
-			// Deprecated: Legacy format fallback.
-			genreName = scraperutil.CleanString(getPreferredString(category.NameEn, getPreferredString(category.NameJa, category.Name)))
-		}
-		if genreName != "" {
+		if genreName := selectLocalizedGenre(language, category.NameEn, category.NameJa, category.Name); genreName != "" {
 			result.Genres = append(result.Genres, genreName)
 		}
 	}
@@ -1313,60 +1241,6 @@ type r18Response struct {
 	} `json:"sample"`
 }
 
-// buildTranslations creates translation records for both English and Japanese
-// if the API provides data in both languages
-func (s *scraper) buildTranslations(data *r18Response, movieID string) []models.MovieTranslation {
-	translations := make([]models.MovieTranslation, 0, 2)
-
-	// Add English translation if English data is available
-	if data.TitleEn != "" || data.MakerNameEn != "" || data.LabelNameEn != "" ||
-		data.SeriesNameEn != "" || data.DescriptionEn != "" {
-
-		// Build director from English preference
-		directorEn := ""
-		if len(data.Directors) > 0 {
-			directorEn = scraperutil.CleanString(getPreferredString(data.Directors[0].NameRomaji, data.Directors[0].NameKanji))
-		} else {
-			directorEn = scraperutil.CleanString(getPreferredString(data.DirectorEn, data.Director))
-		}
-
-		translations = append(translations, models.MovieTranslation{
-			Language:      "en",
-			Title:         scraperutil.CleanString(data.TitleEn),
-			OriginalTitle: scraperutil.CleanString(data.TitleJA),
-			Description:   scraperutil.CleanString(data.DescriptionEn),
-			Director:      directorEn,
-			Maker:         scraperutil.CleanString(data.MakerNameEn),
-			Label:         scraperutil.CleanString(data.LabelNameEn),
-			Series:        scraperutil.CleanString(data.SeriesNameEn),
-			SourceName:    s.Name(),
-		})
-	}
-
-	// Add Japanese translation if Japanese data is available
-	if data.TitleJA != "" || data.MakerNameJa != "" || data.LabelNameJa != "" ||
-		data.SeriesNameJa != "" {
-
-		// Build director from Japanese preference
-		directorJa := ""
-		if len(data.Directors) > 0 {
-			directorJa = scraperutil.CleanString(getPreferredString(data.Directors[0].NameKanji, data.Directors[0].NameRomaji))
-		} else {
-			directorJa = scraperutil.CleanString(getPreferredString(data.Director, data.DirectorEn))
-		}
-
-		translations = append(translations, models.MovieTranslation{
-			Language:      "ja",
-			Title:         scraperutil.CleanString(data.TitleJA),
-			OriginalTitle: scraperutil.CleanString(data.TitleJA),
-			Description:   scraperutil.CleanString(data.Description),
-			Director:      directorJa,
-			Maker:         scraperutil.CleanString(data.MakerNameJa),
-			Label:         scraperutil.CleanString(data.LabelNameJa),
-			Series:        scraperutil.CleanString(data.SeriesNameJa),
-			SourceName:    s.Name(),
-		})
-	}
-
-	return translations
+func (s *scraper) buildTranslations(data *r18Response, _ string) []models.MovieTranslation {
+	return buildLocalizedTranslations(s.Name(), responseLocalizedFields(data))
 }
