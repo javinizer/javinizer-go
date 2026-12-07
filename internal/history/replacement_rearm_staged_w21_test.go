@@ -305,9 +305,13 @@ func TestRearmW21_PrePublishFailuresNeverReachThePublishSeam(t *testing.T) {
 		}
 		_, serr := fs.Stat(backup)
 		require.ErrorIs(t, serr, os.ErrNotExist)
+		var retained int
 		for _, name := range w15DirListing(t, fs, filepath.Dir(dest)) {
-			require.NotContains(t, name, rearmStagingSuffix+".", "staged residue removed: %q", name)
+			if strings.Contains(name, rearmStagingSuffix+".") {
+				retained++
+			}
 		}
+		require.Equal(t, 1, retained, "post-close times failure retains inert staged file rather than unlinking by pathname")
 	})
 
 	t.Run("publish seam refusal keeps name untouched", func(t *testing.T) {
