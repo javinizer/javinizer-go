@@ -90,43 +90,17 @@ func (p *rescrapePhase) ScrapeSingle(ctx context.Context, inputs rescrapePhaseIn
 	return result, meta, scrapeErr
 }
 
-// provenanceLockedCommitter is implemented by familyKeyedResultMap: the
-// result commit and the provenance publish share ONE family-locked section
-// (codex r36 P1).
-type provenanceLockedCommitter interface {
-	CommitResultWithProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error
+type rescrapeCommitter interface {
+	CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error)
 }
 
-type provenanceRevisionLockedCommitter interface {
-	CommitResultWithProvenanceAndRevisions(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) (map[string]uint64, error)
-}
-
-type provenanceSetter interface {
-	SetProvenance(filePath string, prov *resultstore.ProvenanceData)
-}
-
-// commitResultWithProvenanceAndRevisions commits the rescrape result and
-// publishes its provenance, returning the family revisions captured at the
-// same commit boundary.
-type provenanceRevisionHookCommitter interface {
-	CommitResultWithProvenanceAndRevisionsHook(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error)
-}
-
-func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, filePath string, result *resultstore.MovieResult, rev uint64, prov *resultstore.ProvenanceData, beforeCommit ...func()) (map[string]uint64, error) {
+func commitResultWithProvenanceAndRevisions(rm resultstore.Store, filePath string, result *resultstore.MovieResult, rev uint64, prov *resultstore.ProvenanceData, beforeCommit ...func()) (map[string]uint64, error) {
 	var hook func()
 	if len(beforeCommit) > 0 {
 		hook = beforeCommit[0]
 	}
-	// Legacy provenance committers promise only edit-lock ordering, not a
-	// coherent reader snapshot. Only the concrete family wrapper may delegate
-	// the evidence capability check to its underlying result store.
-	if _, family := rm.(*familyKeyedResultMap); !family {
-		if _, atomic := rm.(resultstore.AtomicResultCommitter); !atomic && requiresAtomicEvidence(rm, filePath, prov) {
-			return nil, fmt.Errorf("offline evidence unavailable: result store does not support atomic publication")
-		}
-	}
-	if pc, ok := rm.(provenanceRevisionHookCommitter); ok {
-		return pc.CommitResultWithProvenanceAndRevisionsHook(filePath, result, rev, prov, hook)
+	if rc, ok := rm.(rescrapeCommitter); ok {
+		return rc.CommitRescrape(filePath, result, rev, prov, hook)
 	}
 	if hook != nil && result != nil {
 		curRev := uint64(0)
@@ -138,32 +112,8 @@ func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, fi
 		}
 		hook()
 	}
-	if pc, ok := rm.(provenanceRevisionLockedCommitter); ok {
-		return pc.CommitResultWithProvenanceAndRevisions(filePath, result, rev, prov)
-	}
-	if atomic, ok := rm.(resultstore.AtomicResultCommitter); ok {
-		if err := atomic.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {
-			return nil, err
-		}
-		return familyRevisionSnapshotFromResultMap(rm, filePath), nil
-	}
-	if prov != nil {
-		if pc, ok := rm.(provenanceLockedCommitter); ok {
-			if err := pc.CommitResultWithProvenance(filePath, result, rev, prov); err != nil {
-				return nil, err
-			}
-			return familyRevisionSnapshotFromResultMap(rm, filePath), nil
-		}
-	}
-	if err := rm.CommitResult(filePath, result, rev); err != nil {
+	if err := rm.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {
 		return nil, err
-	}
-	// Zero-value provenance carries no attribution — skip the write entirely
-	// (matches the retired controller tail's "any source non-nil" gate).
-	if prov != nil && (prov.FieldSources != nil || prov.ActressSources != nil || prov.ScraperResults != nil) {
-		if ps, ok := rm.(provenanceSetter); ok {
-			ps.SetProvenance(filePath, prov)
-		}
 	}
 	return familyRevisionSnapshotFromResultMap(rm, filePath), nil
 }
@@ -243,7 +193,7 @@ type rescrapeGenScope struct {
 // a winner's concurrent commit references the same ID — excluding the losing
 // file alone still lets its closeout delete committed bytes. Any reference
 // (Movie.ID or matcher alias, case-folded) ⇒ the bytes are owned, never ours.
-func anyResultUsesMovieID(acc resultstore.ResultMapAccessor, movieID string) bool {
+func anyResultUsesMovieID(acc resultstore.Store, movieID string) bool {
 	if acc == nil || movieID == "" {
 		return false
 	}
@@ -531,7 +481,7 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		var capturedRevision uint64
 		var oldMovieID string
 		if inputs.ResultMap != nil {
-			capturedRevision = inputs.Finder.GetRevision(cmd.FilePath)
+			capturedRevision = inputs.ResultMap.GetRevision(cmd.FilePath)
 			currentMovieID := inputs.ResultMap.GetCurrentMovieID(cmd.FilePath)
 			if currentMovieID != "" {
 				oldMovieID = currentMovieID
@@ -544,7 +494,7 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		}
 	} else {
 		var err error
-		lookup, err = inputs.Finder.FindFileForMovieID(cmd.MovieID)
+		lookup, err = inputs.ResultMap.FindFileForMovieID(cmd.MovieID)
 		if err != nil {
 			return nil, err
 		}

@@ -325,20 +325,11 @@ func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface
 	if msg == nil || job == nil {
 		return msg
 	}
-	if counter, ok := job.(worker.JobProgressCounter); ok {
-		counts := counter.GetProgressCounts()
-		msg.TotalFiles = counts.TotalFiles
-		msg.Completed = counts.Completed
-		msg.Failed = counts.Failed
-		msg.ApplyGeneration = counts.ApplyGeneration
-		return msg
-	}
-	if status := job.GetStatus(); status != nil {
-		msg.TotalFiles = status.TotalFiles
-		msg.Completed = status.Completed
-		msg.Failed = status.Failed
-		msg.ApplyGeneration = status.ApplyGeneration
-	}
+	counts := job.GetProgressCounts()
+	msg.TotalFiles = counts.TotalFiles
+	msg.Completed = counts.Completed
+	msg.Failed = counts.Failed
+	msg.ApplyGeneration = counts.ApplyGeneration
 	return msg
 }
 

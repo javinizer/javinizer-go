@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"maps"
 	"sync"
 	"time"
@@ -143,14 +144,9 @@ type BatchJob struct {
 
 	fsCaseCache *fscase.FSCaseCache `json:"-"` // Per-job filesystem case-sensitivity cache
 
-	// POSTER-WRITE-HARDENING D1/D3: per-job edit serialization and
-	// delete-drain primitives. Created once per job in wireJobDeps.
-	editLocks *keyedMutexRegistry `json:"-"` // Per-(job,movie) edit lock registry
-	admission *admissionBarrier   `json:"-"` // Shared edit leases / exclusive delete-drain
-	profileMu sync.Mutex          `json:"-"` // Serializes profile swaps and persist rollback
-
-	adapters     *jobAdapters `json:"-"` // Cached adapters — built once, used by JobStore methods (D-6)
-	adaptersOnce sync.Once    `json:"-"` // Guards adapters lazy-init against concurrent JobStore RLock callers
+	editLocks *keyedMutexRegistry `json:"-"`
+	admission *admissionBarrier   `json:"-"`
+	profileMu sync.Mutex          `json:"-"`
 }
 
 // newBatchJob creates a BatchJob without a JobStore.
@@ -220,33 +216,6 @@ func isJobTransitioned(status models.JobStatus) bool {
 		status == models.JobStatusFailed ||
 		status == models.JobStatusCancelled ||
 		status == models.JobStatusReverted
-}
-
-// ExcludeFile is owned by jobEditorImpl (via the JobEditor interface).
-// Per DEEP-1: BatchJob is a pure state container — file exclusion crosses the
-// results/lifecycle boundary and is available through the EditableJob/
-// BatchJobInterface adapter. Callers with *BatchJob should use
-// job.Results().MarkExcluded() + job.Lifecycle() directly, or use the
-// JobEditor interface obtained from JobStore.GetJobForEdit.
-
-// attachLifecycleCallback sets the markCompletedFn callback on JobLifecycle
-// so that MarkCompleted can handle the cross-boundary progress recalculation.
-// Also sets the goneChecker callback on ResultTracker so it can satisfy
-// ResultMapAccessor.IsGone(). consolidated from 3 construction
-// paths into a single method.
-// getAdapters returns the cached jobAdapters for this BatchJob, constructing them
-// on first call. Per D-6: buildAdapters was called 4 times per job (CreateJob,
-// GetJobForEdit, GetJobForControl, GetBatchJob); caching eliminates the redundant
-// construction. Thread-safe: a sync.Once guards the lazy init, so concurrent
-// JobStore callers (which hold the store's RLock, allowing multiple readers)
-// can all enter getAdapters simultaneously without racing the adapters write.
-// After the first call returns, subsequent calls read the stable pointer with
-// no lock contention.
-func (job *BatchJob) getAdapters() *jobAdapters {
-	job.adaptersOnce.Do(func() {
-		job.adapters = buildAdapters(job)
-	})
-	return job.adapters
 }
 
 func (job *BatchJob) attachLifecycleCallback() {
@@ -489,27 +458,154 @@ func (job *BatchJob) TemplateEngine() template.EngineInterface {
 	return job.templateEngine
 }
 
-// Rescrape is owned by jobController. Per DEEP-1: phase-launch orchestration
-// is a controller concern. See jobController.Rescrape.
-// Callers should use job.Controller().Rescrape(ctx, cmd) or the PhaseController interface.
+// GetJobStatus returns the current lifecycle status of the job.
+func (job *BatchJob) GetJobStatus() models.JobStatus { return job.lifecycle.GetJobStatus() }
 
-// resolveWF and resolveBatchCfg are owned by jobController. Per DEEP-1: dependency
-// resolution is a controller concern. See jobController.resolveWF and resolveBatchCfg.
+// GetCurrentPhase returns the currently active execution phase.
+func (job *BatchJob) GetCurrentPhase() string { return job.lifecycle.CurrentPhase() }
 
-// StartScrape is owned by jobController. Per DEEP-1: phase-launch orchestration
-// is a controller concern. See jobController.StartScrape.
-// Callers should use job.Controller().StartScrape(ctx, files, cfg) or the PhaseController interface.
+// GetMovieResult returns a clone of the MovieResult for filePath.
+func (job *BatchJob) GetMovieResult(filePath string) (*resultstore.MovieResult, error) {
+	return job.results.GetMovieResult(filePath)
+}
 
-// StartApply is owned by jobController. Per DEEP-1: phase-launch orchestration
-// is a controller concern. See jobController.StartApply.
-// Callers should use job.Controller().StartApply(ctx, cfg) or the PhaseController interface.
+// GetResults returns all results currently stored in the job.
+func (job *BatchJob) GetResults() []resultstore.MovieResult { return job.results.GetResults() }
 
-// SetRunOptions and Run are owned by JobRunner. Per DEEP-1: BatchJob is a pure
-// state container — orchestration is owned by JobRunner.
-// See JobRunner.SetRunOptions and JobRunner.Run.
-// The StandaloneJob interface routes through JobRunner directly; the
-// standaloneJobAdapter holds a *JobRunner instead of closing over *BatchJob.
+// FindFilePathsForMovieID returns all file paths associated with movieID.
+func (job *BatchJob) FindFilePathsForMovieID(movieID string) []string {
+	return job.results.FindFilePathsForMovieID(movieID)
+}
 
-// Wait is owned by jobController. Per DEEP-1: phase lifecycle observation
-// is a controller concern. See jobController.Wait.
-// Callers should use job.Controller().Wait() or the PhaseController interface.
+// FindMovieResultForMovieID returns the primary MovieResult for movieID.
+func (job *BatchJob) FindMovieResultForMovieID(movieID string) (*resultstore.MovieResult, error) {
+	return job.results.FindMovieResultForMovieID(movieID)
+}
+
+// GetMovieResultsForMovieID returns all MovieResults matching movieID.
+func (job *BatchJob) GetMovieResultsForMovieID(movieID string) []*resultstore.MovieResult {
+	return job.results.GetMovieResultsForMovieID(movieID)
+}
+
+// GetFileMatchInfosForMovieID returns all FileMatchInfos matching movieID.
+func (job *BatchJob) GetFileMatchInfosForMovieID(movieID string) []models.FileMatchInfo {
+	return job.results.GetFileMatchInfosForMovieID(movieID)
+}
+
+// GetFileResultByResultID returns the MovieResult and file path for resultID.
+func (job *BatchJob) GetFileResultByResultID(resultID string) (*resultstore.MovieResult, string, bool) {
+	return job.results.GetFileResultByResultID(resultID)
+}
+
+// GetProvenance returns a clone of provenance metadata for filePath.
+func (job *BatchJob) GetProvenance(filePath string) *resultstore.ProvenanceData {
+	return job.results.GetProvenance(filePath)
+}
+
+// StartScrape begins the scrape phase for files.
+func (job *BatchJob) StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error {
+	return job.controller.StartScrape(ctx, files, cfg)
+}
+
+// StartApply begins the apply phase.
+func (job *BatchJob) StartApply(ctx context.Context, cfg ApplyPhaseConfig) error {
+	return job.controller.StartApply(ctx, cfg)
+}
+
+// Wait blocks until the running phase settles.
+func (job *BatchJob) Wait() error { return job.controller.Wait() }
+
+// Rescrape re-scrapes a single movie within the job.
+func (job *BatchJob) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
+	return job.controller.Rescrape(ctx, cmd)
+}
+
+// SetWorkflow sets the workflow dependency on the job.
+func (job *BatchJob) SetWorkflow(wf workflow.WorkflowInterface) { job.controller.SetWorkflow(wf) }
+
+// SetBatchCfg sets the batch configuration on the job.
+func (job *BatchJob) SetBatchCfg(cfg BatchJobConfig) { job.controller.SetBatchCfg(cfg) }
+
+// SetJobStatus sets the job status directly.
+func (job *BatchJob) SetJobStatus(status models.JobStatus) { job.controller.SetJobStatus(status) }
+
+// SetOperationModeOverride sets the operation mode override for the job.
+func (job *BatchJob) SetOperationModeOverride(mode operationmode.OperationMode) error {
+	return job.controller.SetOperationModeOverride(mode)
+}
+
+// SetProfileID sets the profile ID for the job.
+func (job *BatchJob) SetProfileID(profileID string) error {
+	return job.controller.SetProfileID(profileID)
+}
+
+// SetPersistError sets the persist error message on the job.
+func (job *BatchJob) SetPersistError(msg string) { job.controller.SetPersistError(msg) }
+
+// Cancel cancels the job lifecycle.
+func (job *BatchJob) Cancel() { job.lifecycle.Cancel() }
+
+// MarkReverted marks the job as reverted.
+func (job *BatchJob) MarkReverted() { job.lifecycle.MarkReverted() }
+
+// Done returns a channel closed when the job reaches a terminal state.
+func (job *BatchJob) Done() <-chan struct{} { return job.lifecycle.Done() }
+
+// UpdateMovie saves a whole-movie edit for filePath.
+func (job *BatchJob) UpdateMovie(ctx context.Context, filePath string, movie *models.Movie) error {
+	return job.posterEditor.UpdateMovieSingle(ctx, filePath, movie)
+}
+
+// UpdateMovieFamily saves a whole-movie edit for every file in the movie family.
+func (job *BatchJob) UpdateMovieFamily(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) error {
+	return job.posterEditor.UpdateMovieFamily(ctx, movieID, resultID, movie, opts)
+}
+
+// UpdateMovieFamilyWithEcho saves a movie family edit and returns the post-commit revision echo.
+func (job *BatchJob) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) (*uint64, map[string]uint64, error) {
+	return job.posterEditor.UpdateMovieFamilyWithEcho(ctx, movieID, resultID, movie, opts)
+}
+
+// ExcludeFile excludes filePath and cancels the job if all files are excluded while active.
+func (job *BatchJob) ExcludeFile(filePath string) { job.posterEditor.ExcludeFile(filePath) }
+
+// ExcludeMovieFamily excludes every file of movieID.
+func (job *BatchJob) ExcludeMovieFamily(ctx context.Context, movieID string) error {
+	return job.posterEditor.ExcludeMovieFamily(ctx, movieID)
+}
+
+// UpdatePosterCrop updates the manual poster crop for movieID.
+func (job *BatchJob) UpdatePosterCrop(movieID string, croppedURL string, bounds *models.CropBounds, sourceFull bool) error {
+	return job.posterEditor.UpdatePosterCrop(movieID, croppedURL, bounds, sourceFull)
+}
+
+// UpdatePosterFromURL updates the poster from a URL for movieID.
+func (job *BatchJob) UpdatePosterFromURL(ctx context.Context, movieID string, posterURL string, croppedURL string) error {
+	return job.posterEditor.UpdatePosterFromURL(ctx, movieID, posterURL, croppedURL)
+}
+
+// WithMovieEditLock runs fn under the family edit lock for movieID.
+func (job *BatchJob) WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error {
+	return job.posterEditor.WithMovieEditLock(movieID, fn)
+}
+
+// ApplyFieldOverride applies a field override from source to resultID.
+func (job *BatchJob) ApplyFieldOverride(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+	result, prov, _, err := job.ApplyFieldOverrideWithRevisions(ctx, resultID, fieldKey, source)
+	return result, prov, err
+}
+
+// ApplyFieldOverrideWithRevisions applies a field override and returns the family revision snapshot.
+func (job *BatchJob) ApplyFieldOverrideWithRevisions(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error) {
+	result, _, found := job.results.GetFileResultByResultID(resultID)
+	movieID := resultID
+	if found && result != nil && result.FileMatchInfo.MovieID != "" {
+		movieID = result.FileMatchInfo.MovieID
+	}
+	return job.posterEditor.ApplyFieldOverrideWithRevisions(ctx, resultID, movieID, fieldKey, source)
+}
+
+// MarkPersistedMovie records repository provenance on the live result if unchanged.
+func (job *BatchJob) MarkPersistedMovie(filePath, resultID string, revision uint64) {
+	job.results.MarkPersistedMovie(filePath, resultID, revision)
+}

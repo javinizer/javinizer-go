@@ -103,7 +103,7 @@ func TestControllerRescrapeTailFilePathButNoKeys(t *testing.T) {
 // codex P2-C: a settled identity mismatch must NOT invoke the atomic updater
 // (which bumps the revision even for a no-op callback).
 type skipVerifyUpdater struct {
-	resultstore.ResultUpdater
+	resultstore.Store
 	result      *resultstore.MovieResult
 	atomicCalls int
 }
@@ -138,15 +138,25 @@ func TestWritebackPreSkippedAvoidsAtomic(t *testing.T) {
 // Seam without a read channel: the pre-check can't prove anything, and the
 // in-callback mismatch check carries the skip (safety-net arm).
 type callbackOnlyUpdater struct {
+	resultstore.Store
 	inner resultstore.Store
 	calls int
 }
 
 func (u *callbackOnlyUpdater) UpdateFileResult(string, *resultstore.MovieResult) {}
+func (u *callbackOnlyUpdater) UpsertFileResultWithProvenance(string, *resultstore.MovieResult, *resultstore.ProvenanceData) {
+}
+func (u *callbackOnlyUpdater) GetMovieResult(string) (*resultstore.MovieResult, error) {
+	return nil, nil
+}
 func (u *callbackOnlyUpdater) SetProvenance(string, *resultstore.ProvenanceData) {}
 func (u *callbackOnlyUpdater) AtomicUpdateFileResultWithProvenance(fp string, fn func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
 	u.calls++
 	return u.inner.AtomicUpdateFileResultWithProvenance(fp, fn)
+}
+func (u *callbackOnlyUpdater) AtomicUpdateFileResultWithProvenanceAfter(fp string, tx func(func() error) error, fn func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
+	u.calls++
+	return u.inner.AtomicUpdateFileResultWithProvenanceAfter(fp, tx, fn)
 }
 func (u *callbackOnlyUpdater) UpdateMovie(string, *models.Movie) error { return nil }
 func (u *callbackOnlyUpdater) MarkExcluded(string)                     {}
@@ -155,7 +165,7 @@ func (u *callbackOnlyUpdater) AtomicUpdateFileResult(fp string, fn func(*results
 	return u.inner.AtomicUpdateFileResult(fp, fn)
 }
 
-var _ resultstore.ResultUpdater = (*callbackOnlyUpdater)(nil)
+var _ resultstore.Store = (*callbackOnlyUpdater)(nil)
 
 func TestCallbackOnlyUpdaterFallsBackToInCallbackCheck(t *testing.T) {
 	inner := resultstore.New(1, []string{"/f/a.mp4"})
@@ -311,7 +321,7 @@ func TestRecoverRunPanicMarksFailed(t *testing.T) {
 }
 
 type flipCurStore struct {
-	resultstore.ResultMapAccessor
+	resultstore.Store
 	alt *resultstore.MovieResult
 }
 
@@ -326,9 +336,9 @@ func TestCommitResultFoldsAliasWhenCanonicalDiffersFromKey(t *testing.T) {
 	})
 
 	wrapped := &familyKeyedResultMap{
-		ResultMapAccessor: flipCurStore{
-			ResultMapAccessor: inner,
-			alt:               &resultstore.MovieResult{Movie: &models.Movie{ID: "ALT-9", ContentID: "cid9"}},
+		Store: flipCurStore{
+			Store: inner,
+			alt:   &resultstore.MovieResult{Movie: &models.Movie{ID: "ALT-9", ContentID: "cid9"}},
 		},
 		registry: newKeyedMutexRegistry(),
 	}

@@ -14,7 +14,7 @@ type failingProvenanceCommitter struct {
 	err error
 }
 
-func (f *failingProvenanceCommitter) CommitResultWithProvenance(string, *resultstore.MovieResult, uint64, *resultstore.ProvenanceData) error {
+func (f *failingProvenanceCommitter) CommitResultAndProvenance(string, *resultstore.MovieResult, uint64, *resultstore.ProvenanceData) error {
 	return f.err
 }
 
@@ -32,7 +32,7 @@ type successfulProvenanceCommitter struct {
 	resultstore.Store
 }
 
-func (successfulProvenanceCommitter) CommitResultWithProvenance(string, *resultstore.MovieResult, uint64, *resultstore.ProvenanceData) error {
+func (successfulProvenanceCommitter) CommitResultAndProvenance(string, *resultstore.MovieResult, uint64, *resultstore.ProvenanceData) error {
 	return nil
 }
 

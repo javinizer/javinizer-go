@@ -938,6 +938,50 @@ func (_c *MockBatchJobInterface_GetProfileID_Call) RunAndReturn(run func() strin
 	return _c
 }
 
+// GetProgressCounts provides a mock function for the type MockBatchJobInterface
+func (_mock *MockBatchJobInterface) GetProgressCounts() worker.JobProgressCounts {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetProgressCounts")
+	}
+
+	var r0 worker.JobProgressCounts
+	if returnFunc, ok := ret.Get(0).(func() worker.JobProgressCounts); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(worker.JobProgressCounts)
+	}
+	return r0
+}
+
+// MockBatchJobInterface_GetProgressCounts_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetProgressCounts'
+type MockBatchJobInterface_GetProgressCounts_Call struct {
+	*mock.Call
+}
+
+// GetProgressCounts is a helper method to define mock.On call
+func (_e *MockBatchJobInterface_Expecter) GetProgressCounts() *MockBatchJobInterface_GetProgressCounts_Call {
+	return &MockBatchJobInterface_GetProgressCounts_Call{Call: _e.mock.On("GetProgressCounts")}
+}
+
+func (_c *MockBatchJobInterface_GetProgressCounts_Call) Run(run func()) *MockBatchJobInterface_GetProgressCounts_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetProgressCounts_Call) Return(jobProgressCounts worker.JobProgressCounts) *MockBatchJobInterface_GetProgressCounts_Call {
+	_c.Call.Return(jobProgressCounts)
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetProgressCounts_Call) RunAndReturn(run func() worker.JobProgressCounts) *MockBatchJobInterface_GetProgressCounts_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetProvenance provides a mock function for the type MockBatchJobInterface
 func (_mock *MockBatchJobInterface) GetProvenance(filePath string) *resultstore.ProvenanceData {
 	ret := _mock.Called(filePath)
@@ -1080,6 +1124,102 @@ func (_c *MockBatchJobInterface_GetStatus_Call) Return(batchJobStatus *worker.Ba
 
 func (_c *MockBatchJobInterface_GetStatus_Call) RunAndReturn(run func() *worker.BatchJobStatus) *MockBatchJobInterface_GetStatus_Call {
 	_c.Call.Return(run)
+	return _c
+}
+
+// GetTempDir provides a mock function for the type MockBatchJobInterface
+func (_mock *MockBatchJobInterface) GetTempDir() string {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetTempDir")
+	}
+
+	var r0 string
+	if returnFunc, ok := ret.Get(0).(func() string); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	return r0
+}
+
+// MockBatchJobInterface_GetTempDir_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetTempDir'
+type MockBatchJobInterface_GetTempDir_Call struct {
+	*mock.Call
+}
+
+// GetTempDir is a helper method to define mock.On call
+func (_e *MockBatchJobInterface_Expecter) GetTempDir() *MockBatchJobInterface_GetTempDir_Call {
+	return &MockBatchJobInterface_GetTempDir_Call{Call: _e.mock.On("GetTempDir")}
+}
+
+func (_c *MockBatchJobInterface_GetTempDir_Call) Run(run func()) *MockBatchJobInterface_GetTempDir_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetTempDir_Call) Return(s string) *MockBatchJobInterface_GetTempDir_Call {
+	_c.Call.Return(s)
+	return _c
+}
+
+func (_c *MockBatchJobInterface_GetTempDir_Call) RunAndReturn(run func() string) *MockBatchJobInterface_GetTempDir_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// MarkPersistedMovie provides a mock function for the type MockBatchJobInterface
+func (_mock *MockBatchJobInterface) MarkPersistedMovie(filePath string, resultID string, revision uint64) {
+	_mock.Called(filePath, resultID, revision)
+	return
+}
+
+// MockBatchJobInterface_MarkPersistedMovie_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MarkPersistedMovie'
+type MockBatchJobInterface_MarkPersistedMovie_Call struct {
+	*mock.Call
+}
+
+// MarkPersistedMovie is a helper method to define mock.On call
+//   - filePath string
+//   - resultID string
+//   - revision uint64
+func (_e *MockBatchJobInterface_Expecter) MarkPersistedMovie(filePath any, resultID any, revision any) *MockBatchJobInterface_MarkPersistedMovie_Call {
+	return &MockBatchJobInterface_MarkPersistedMovie_Call{Call: _e.mock.On("MarkPersistedMovie", filePath, resultID, revision)}
+}
+
+func (_c *MockBatchJobInterface_MarkPersistedMovie_Call) Run(run func(filePath string, resultID string, revision uint64)) *MockBatchJobInterface_MarkPersistedMovie_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 uint64
+		if args[2] != nil {
+			arg2 = args[2].(uint64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockBatchJobInterface_MarkPersistedMovie_Call) Return() *MockBatchJobInterface_MarkPersistedMovie_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockBatchJobInterface_MarkPersistedMovie_Call) RunAndReturn(run func(filePath string, resultID string, revision uint64)) *MockBatchJobInterface_MarkPersistedMovie_Call {
+	_c.Run(run)
 	return _c
 }
 

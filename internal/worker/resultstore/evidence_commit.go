@@ -2,13 +2,6 @@ package resultstore
 
 import "fmt"
 
-// AtomicResultCommitter is an optional capability: an evidence-bearing rescrape
-// requires one store-lock CAS for both result and provenance. Keeping it optional
-// preserves compatibility with legacy stores, which cannot publish evidence.
-type AtomicResultCommitter interface {
-	CommitResultAndProvenance(string, *MovieResult, uint64, *ProvenanceData) error
-}
-
 // ScrapeReplacementProvenance retains legacy attribution when a successful
 // scrape has none, while replacing evidence as a whole (nil clears opt-out).
 // The returned data is owned and safe to publish under the result store lock.

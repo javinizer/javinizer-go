@@ -414,7 +414,7 @@ func TestBuildRescrapeInputs(t *testing.T) {
 	// ResultMap is wrapped by familyKeyedResultMap (codex r20 commit-leg serialization) — unwrap.
 	wrapped, ok := inputs.ResultMap.(*familyKeyedResultMap)
 	require.True(t, ok, "rescrape ResultMap should route commits through the family key")
-	assert.Equal(t, job.results, wrapped.ResultMapAccessor)
+	assert.Equal(t, job.results, wrapped.Store)
 	assert.Equal(t, job.lifecycle, inputs.Lifecycle)
 }
 

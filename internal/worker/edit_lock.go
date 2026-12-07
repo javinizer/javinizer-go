@@ -99,36 +99,15 @@ func (r *keyedMutexRegistry) AcquireMany(keys []string) func() {
 	}
 }
 
-// familyKeyedResultMap routes the rescrape phase's CommitResult through the
-// per-family edit key so it serializes with review edits (codex r20 P1):
-// the network leg runs unlocked, the commit leg is serialized.
 type familyKeyedResultMap struct {
-	resultstore.ResultMapAccessor
-	// updater publishes provenance inside the same keyed section as the
-	// result commit (codex r36 P1); nil in bare test fixtures.
-	updater  resultstore.ResultUpdater
+	resultstore.Store
 	registry *keyedMutexRegistry
-	// fs/tempDir/jobID feed the witness fence (audit F1): the rescrape commit
-	// leg must not advance a family's revision while a promote/crop/rekey
-	// witness is unresolved. Nil fs ⇒ no probe (bare test fixtures).
-	fs      afero.Fs
-	tempDir string
-	jobID   string
+	fs       afero.Fs
+	tempDir  string
+	jobID    string
 }
 
-// commitKeys computes the full identity key set for a commit: the matcher
-// alias, the stored canonical and content-id, and the incoming candidate ID
-// — any edit/rescrape of this file collides on the same set (codex r28–r34).
 func (w *familyKeyedResultMap) commitKeys(filePath string, result *resultstore.MovieResult) []string {
-	// codex r28+r29: edits lock with the matcher alias; rescrape reads the
-	// canonical Movie.ID of the CURRENT result and the INCOMING identity of
-	// the rescrape candidate. Acquire ALL of them atomically — acquiring
-	// only one lets a concurrent edit use the OTHER key and interleave
-	// writes across the commit boundary.
-	// codex r30: GetCurrentMovieID already prefers the canonical Movie.ID —
-	// the MATCHER alias (FileMatchInfo.MovieID) is what edits lock on. Include
-	// it too so any review edit and any rescrape of this file collide on the
-	// same key set.
 	key := w.GetCurrentMovieID(filePath)
 	pair := []string{key}
 	if fm, ok := w.GetFileMatchInfo(filePath); ok && fm.MovieID != "" && !strings.EqualFold(strings.TrimSpace(fm.MovieID), strings.TrimSpace(key)) {
@@ -140,9 +119,6 @@ func (w *familyKeyedResultMap) commitKeys(filePath string, result *resultstore.M
 	if result != nil && result.Movie != nil && result.Movie.ID != "" && !strings.EqualFold(strings.TrimSpace(result.Movie.ID), strings.TrimSpace(key)) {
 		pair = append(pair, result.Movie.ID)
 	}
-	// codex r34: fold the stored content-id (PK) into the commit lock — the
-	// PATCH path keys it via "cid:" and a rescrape commit writes the same
-	// movie row.
 	if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil && cur.Movie != nil {
 		if cid := strings.TrimSpace(cur.Movie.ContentID); cid != "" {
 			pair = append(pair, "cid:"+cid)
@@ -152,32 +128,18 @@ func (w *familyKeyedResultMap) commitKeys(filePath string, result *resultstore.M
 }
 
 func (w *familyKeyedResultMap) CommitResult(filePath string, result *resultstore.MovieResult, expectedRevision uint64) error {
-	return w.CommitResultWithProvenance(filePath, result, expectedRevision, nil)
-}
-
-// CommitResultWithProvenance commits the result AND publishes its provenance
-// within ONE continuous family-locked section (codex r36 P1): a concurrent
-// field override can never slip into a post-commit/pre-provenance gap, read
-// the new movie with stale attribution, and then have its commit overwritten
-// by the rescrape's provenance write.
-func (w *familyKeyedResultMap) CommitResultWithProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
-	_, err := w.CommitResultWithProvenanceAndRevisions(filePath, result, expectedRevision, prov)
+	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, nil)
 	return err
 }
 
-// CommitResultWithProvenanceAndRevisions returns the family revision map while
-// the commit lock is still held, so a response cannot pair stale content with
-// a later concurrent edit's revisions.
-func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisions(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) (map[string]uint64, error) {
-	return w.CommitResultWithProvenanceAndRevisionsHook(filePath, result, expectedRevision, prov, nil)
+func (w *familyKeyedResultMap) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
+	_, err := w.CommitRescrape(filePath, result, expectedRevision, prov, nil)
+	return err
 }
 
-func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisionsHook(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
+func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
 	release := w.registry.AcquireMany(w.commitKeys(filePath, result))
 	defer release()
-	// audit F1: re-probe witnesses UNDER the family key — a fence-exempt
-	// rescrape commit would otherwise advance the revision while canonical
-	// bytes are mid-recovery, misflipping startup arbitration to committed.
 	if w.fs != nil {
 		seen := map[string]struct{}{}
 		var storedID string
@@ -201,14 +163,6 @@ func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisionsHook(filePa
 			}
 		}
 	}
-	// The family lock fences edits, but only the store lock also fences readers.
-	// Evidence must never be visible beside another result revision.
-	if prov != nil && prov.OfflineEvidence != nil && w.updater == nil {
-		return nil, fmt.Errorf("offline evidence unavailable: result store has no provenance publisher")
-	}
-	if _, atomic := w.ResultMapAccessor.(resultstore.AtomicResultCommitter); !atomic && requiresAtomicEvidence(w.ResultMapAccessor, filePath, prov) {
-		return nil, fmt.Errorf("offline evidence unavailable: result store does not support atomic publication")
-	}
 	if beforeCommit != nil && result != nil {
 		curRev := uint64(0)
 		if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil {
@@ -219,26 +173,13 @@ func (w *familyKeyedResultMap) CommitResultWithProvenanceAndRevisionsHook(filePa
 		}
 		beforeCommit()
 	}
-	if atomic, ok := w.ResultMapAccessor.(resultstore.AtomicResultCommitter); ok {
-		publish := prov
-		if w.updater == nil {
-			publish = nil
-		}
-		if err := atomic.CommitResultAndProvenance(filePath, result, expectedRevision, publish); err != nil {
-			return nil, err
-		}
-		return familyRevisionSnapshotFromResultMap(w.ResultMapAccessor, filePath), nil
-	}
-	if err := w.ResultMapAccessor.CommitResult(filePath, result, expectedRevision); err != nil {
+	if err := w.Store.CommitResultAndProvenance(filePath, result, expectedRevision, prov); err != nil {
 		return nil, err
 	}
-	if prov != nil && (prov.FieldSources != nil || prov.ActressSources != nil || prov.ScraperResults != nil) && w.updater != nil {
-		w.updater.SetProvenance(filePath, prov)
-	}
-	return familyRevisionSnapshotFromResultMap(w.ResultMapAccessor, filePath), nil
+	return familyRevisionSnapshotFromResultMap(w.Store, filePath), nil
 }
 
-func familyRevisionSnapshotFromResultMap(rm resultstore.ResultMapAccessor, filePath string) map[string]uint64 {
+func familyRevisionSnapshotFromResultMap(rm resultstore.Store, filePath string) map[string]uint64 {
 	if rm == nil {
 		return nil
 	}

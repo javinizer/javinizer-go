@@ -89,7 +89,7 @@ func TestEvidenceQueuedPersistenceCancellationDoesNotPublishReport(t *testing.T)
 }
 
 type evidenceCancelAtPublication struct {
-	resultstore.ResultUpdater
+	resultstore.Store
 	cancel          context.CancelFunc
 	accepted        *atomic.Bool
 	calls           atomic.Int32
@@ -101,7 +101,7 @@ func (u *evidenceCancelAtPublication) AtomicUpdateFileResultWithProvenance(path 
 		u.afterAcceptance.Store(u.accepted.Load())
 		u.cancel()
 	}
-	return u.ResultUpdater.AtomicUpdateFileResultWithProvenance(path, fn)
+	return u.Store.AtomicUpdateFileResultWithProvenance(path, fn)
 }
 
 func TestEvidenceCancellationAtAtomicPublicationAfterDatabaseAcceptance(t *testing.T) {
@@ -112,7 +112,7 @@ func TestEvidenceCancellationAtAtomicPublicationAfterDatabaseAcceptance(t *testi
 	inputs := makeInputs(&stubWorkflow{scrapeResult: result})
 	store := resultstore.New(1, []string{"file.mp4"})
 	var accepted atomic.Bool
-	updater := &evidenceCancelAtPublication{ResultUpdater: store, cancel: cancel, accepted: &accepted}
+	updater := &evidenceCancelAtPublication{Store: store, cancel: cancel, accepted: &accepted}
 	inputs.Updater = updater
 	var writes atomic.Int32
 	var initial *resultstore.MovieResult

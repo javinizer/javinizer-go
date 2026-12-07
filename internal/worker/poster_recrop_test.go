@@ -23,7 +23,7 @@ func TestPosterRecropRetryAndResolution(t *testing.T) {
 			job := newBatchJob([]string{path})
 			movie := &models.Movie{ID: "CROP-1", Poster: models.PosterState{PosterURL: "https://example.test/a.jpg", PosterCropSourceFull: true, PosterCropBounds: &models.CropBounds{Width: .4, Height: 1}}}
 			job.results.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, ErrorCode: downloader.PosterRecropRequiredCode, Error: "poster requires a fresh crop: source identity unavailable", Status: models.JobStatusFailed, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}})
-			pe := NewPosterEditor(job.results, job.results, nil)
+			pe := NewPosterEditor(job.results, nil)
 			fresh := &models.CropBounds{Width: .5, Height: 1, SourceFingerprint: assetidentity.FromBytes([]byte("fresh source")).Fingerprint}
 			edit := movie.Clone()
 			edit.Title = "edited"
@@ -116,7 +116,7 @@ func TestPosterRecropConcurrentNewCrop(t *testing.T) {
 	store.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}})
 	before, err := store.GetMovieResult(path)
 	require.NoError(t, err)
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	wf := &blockedRecropWorkflow{started: make(chan struct{}), release: make(chan struct{})}
 	inputs := minimalApplyInputs(t, store, true)
 	inputs.EditLockFn = func(ids ...string) func() { return pe.lockRegistry().AcquireMany(ids) }
@@ -197,7 +197,7 @@ func TestPosterRecropLateWriteback(t *testing.T) {
 			store.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}})
 			before, err := store.GetMovieResult(path)
 			require.NoError(t, err)
-			pe := NewPosterEditor(store, store, nil)
+			pe := NewPosterEditor(store, nil)
 			edited := movie.Clone()
 			edited.Title = "concurrent edit"
 			if newerCrop {
@@ -263,7 +263,7 @@ func TestPosterRecropUnmeasuredPreviewCropKeepsBlock(t *testing.T) {
 	job := newBatchJob([]string{path})
 	movie := &models.Movie{ID: "CROP-1", Poster: models.PosterState{PosterURL: "https://example.test/a.jpg", PosterCropSourceFull: true, PosterCropBounds: &models.CropBounds{Width: .4, Height: 1}}}
 	job.results.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, ErrorCode: downloader.PosterRecropRequiredCode, Error: "poster requires a fresh crop: source identity unavailable", Status: models.JobStatusFailed, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}})
-	pe := NewPosterEditor(job.results, job.results, nil)
+	pe := NewPosterEditor(job.results, nil)
 	require.NoError(t, pe.UpdatePosterCrop(movie.ID, "preview-cropped.jpg", nil, false))
 	current, err := job.results.GetMovieResult(path)
 	require.NoError(t, err)
@@ -277,7 +277,7 @@ func TestPosterRecropSourceReplacementClearsBlock(t *testing.T) {
 	job := newBatchJob([]string{path})
 	movie := &models.Movie{ID: "CROP-1", Poster: models.PosterState{PosterURL: "https://example.test/a.jpg", PosterCropSourceFull: true, PosterCropBounds: &models.CropBounds{Width: .4, Height: 1}}}
 	job.results.UpdateFileResult(path, &resultstore.MovieResult{Movie: movie, ErrorCode: downloader.PosterRecropRequiredCode, Error: "poster requires a fresh crop: source identity unavailable", Status: models.JobStatusFailed, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}})
-	pe := NewPosterEditor(job.results, job.results, nil)
+	pe := NewPosterEditor(job.results, nil)
 	require.NoError(t, pe.UpdatePosterFromURL(context.Background(), movie.ID, "https://example.test/b.jpg", ""))
 	current, err := job.results.GetMovieResult(path)
 	require.NoError(t, err)
@@ -326,7 +326,7 @@ func TestPosterRecropExplicitRemovalSurvivesOldApply(t *testing.T) {
 	movie := &models.Movie{ID: "CROP-1", Poster: models.PosterState{PosterURL: "https://example.test/a.jpg", PosterCropSourceFull: true, PosterCropBounds: &models.CropBounds{Width: .4, Height: 1}}}
 	stale := &resultstore.MovieResult{Movie: movie, ErrorCode: downloader.PosterRecropRequiredCode, Error: "poster requires a fresh crop: source identity unavailable", Status: models.JobStatusFailed, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: movie.ID}}
 	job.results.UpdateFileResult(path, stale)
-	pe := NewPosterEditor(job.results, job.results, nil)
+	pe := NewPosterEditor(job.results, nil)
 	require.NoError(t, pe.UpdatePosterCrop(movie.ID, "", nil, false))
 	inputs := minimalApplyInputs(t, job.results, true)
 	cfg := ApplyPhaseConfig{}

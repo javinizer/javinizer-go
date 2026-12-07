@@ -33,7 +33,7 @@ func TestUpdatePosterFromURL_DBSuccess(t *testing.T) {
 	})
 
 	movieRepo := mocks.NewMockMovieRepositoryInterface(t)
-	job.posterEditor = NewPosterEditor(job.results, job.results, movieRepo)
+	job.posterEditor = NewPosterEditor(job.results, movieRepo)
 
 	existingMovie := &models.Movie{
 		ID: "ABC-001",
@@ -78,7 +78,7 @@ func TestUpdatePosterFromURL_DBUpsertError(t *testing.T) {
 	})
 
 	movieRepo := mocks.NewMockMovieRepositoryInterface(t)
-	job.posterEditor = NewPosterEditor(job.results, job.results, movieRepo)
+	job.posterEditor = NewPosterEditor(job.results, movieRepo)
 
 	existingMovie := &models.Movie{
 		ID: "ABC-002",
@@ -119,7 +119,7 @@ func TestUpdatePosterFromURL_DBFindByIDError(t *testing.T) {
 	})
 
 	movieRepo := mocks.NewMockMovieRepositoryInterface(t)
-	job.posterEditor = NewPosterEditor(job.results, job.results, movieRepo)
+	job.posterEditor = NewPosterEditor(job.results, movieRepo)
 
 	movieRepo.EXPECT().FindByID(context.TODO(), "ABC-003").Return(nil, errors.New("not found"))
 
@@ -152,7 +152,7 @@ func TestUpdatePosterFromURL_DBFindByIDReturnsNil(t *testing.T) {
 	})
 
 	movieRepo := mocks.NewMockMovieRepositoryInterface(t)
-	job.posterEditor = NewPosterEditor(job.results, job.results, movieRepo)
+	job.posterEditor = NewPosterEditor(job.results, movieRepo)
 
 	// FindByID returns nil movie, no error — Upsert should NOT be called
 	movieRepo.EXPECT().FindByID(context.TODO(), "ABC-004").Return(nil, nil)

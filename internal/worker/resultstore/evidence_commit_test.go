@@ -20,10 +20,9 @@ func TestEvidenceCommitOwnsBothPayloadsAndCASPreservesHistory(t *testing.T) {
 	s := New(1, []string{"a"})
 	s.UpdateFileResult("a", &MovieResult{ResultID: "stable", Movie: &models.Movie{ID: "ID", Title: "before"}})
 	before, _ := s.GetMovieResult("a")
-	c := s.(AtomicResultCommitter)
 	candidate := &MovieResult{ResultID: "new", Movie: &models.Movie{ID: "ID", Title: "after"}}
 	prov := &ProvenanceData{FieldSources: map[string]string{"title": "r18dev"}, OfflineEvidence: reportFixture("A")}
-	require.NoError(t, c.CommitResultAndProvenance("a", candidate, before.Revision, prov))
+	require.NoError(t, s.CommitResultAndProvenance("a", candidate, before.Revision, prov))
 	require.Equal(t, before.Revision+1, candidate.Revision)
 	require.Equal(t, "stable", candidate.ResultID)
 	candidate.Movie.Title = "mutated"
@@ -34,7 +33,7 @@ func TestEvidenceCommitOwnsBothPayloadsAndCASPreservesHistory(t *testing.T) {
 	require.Equal(t, "Whole alias", snapshot.Provenance["a"].OfflineEvidence.Observations[0].Aliases[0])
 	require.False(t, snapshot.Provenance["a"].OfflineEvidence.Observations[0].ObservedAt.IsZero())
 	stale := &MovieResult{Movie: &models.Movie{Title: "stale"}}
-	require.ErrorContains(t, c.CommitResultAndProvenance("a", stale, before.Revision, &ProvenanceData{OfflineEvidence: reportFixture("B")}), "conflict:")
+	require.ErrorContains(t, s.CommitResultAndProvenance("a", stale, before.Revision, &ProvenanceData{OfflineEvidence: reportFixture("B")}), "conflict:")
 	require.Equal(t, uint64(0), stale.Revision)
 	require.Equal(t, snapshot, s.SnapshotData())
 	snapshot.Provenance["a"].OfflineEvidence.SnapshotDigest = "outside"
@@ -47,7 +46,7 @@ func TestEvidenceCommitOptOutClearsReportPreservingLegacyAttribution(t *testing.
 		s.UpdateFileResult("a", &MovieResult{ResultID: "stable"})
 		s.SetProvenance("a", &ProvenanceData{FieldSources: map[string]string{"title": "old"}, OfflineEvidence: reportFixture("A")})
 		before, _ := s.GetMovieResult("a")
-		require.NoError(t, s.(AtomicResultCommitter).CommitResultAndProvenance("a", &MovieResult{}, before.Revision, incoming))
+		require.NoError(t, s.CommitResultAndProvenance("a", &MovieResult{}, before.Revision, incoming))
 		got := s.GetProvenance("a")
 		require.Nil(t, got.OfflineEvidence)
 		want := "old"
@@ -57,13 +56,13 @@ func TestEvidenceCommitOptOutClearsReportPreservingLegacyAttribution(t *testing.
 		require.Equal(t, want, got.FieldSources["title"])
 	}
 	s := New(1, []string{"a"})
-	require.NoError(t, s.(AtomicResultCommitter).CommitResultAndProvenance("a", &MovieResult{}, 0, &ProvenanceData{}))
+	require.NoError(t, s.CommitResultAndProvenance("a", &MovieResult{}, 0, &ProvenanceData{}))
 	require.Nil(t, s.GetProvenance("a"))
 }
 
 func TestEvidenceCommitConcurrentSnapshotsStayCoherent(t *testing.T) {
 	s := New(1, []string{"a"})
-	require.NoError(t, s.(AtomicResultCommitter).CommitResultAndProvenance("a", &MovieResult{ResultID: "stable", Movie: &models.Movie{Title: "0"}}, 0, &ProvenanceData{OfflineEvidence: reportFixture("0")}))
+	require.NoError(t, s.CommitResultAndProvenance("a", &MovieResult{ResultID: "stable", Movie: &models.Movie{Title: "0"}}, 0, &ProvenanceData{OfflineEvidence: reportFixture("0")}))
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	bad := make(chan string, 1)
@@ -71,7 +70,7 @@ func TestEvidenceCommitConcurrentSnapshotsStayCoherent(t *testing.T) {
 		defer close(done)
 		for i := 1; i <= 400; i++ {
 			value := fmt.Sprint(i)
-			if err := s.(AtomicResultCommitter).CommitResultAndProvenance("a", &MovieResult{Movie: &models.Movie{Title: value}}, uint64(i), &ProvenanceData{OfflineEvidence: reportFixture(value)}); err != nil {
+			if err := s.CommitResultAndProvenance("a", &MovieResult{Movie: &models.Movie{Title: value}}, uint64(i), &ProvenanceData{OfflineEvidence: reportFixture(value)}); err != nil {
 				select {
 				case bad <- err.Error():
 				default:
@@ -137,7 +136,7 @@ func TestEvidenceRestoreOwnsHistoricalReports(t *testing.T) {
 
 func TestEvidenceNilCandidateCannotPublish(t *testing.T) {
 	store := New(0, nil)
-	require.ErrorContains(t, store.(AtomicResultCommitter).CommitResultAndProvenance("missing", nil, 0, &ProvenanceData{OfflineEvidence: reportFixture("A")}), "nil result")
+	require.ErrorContains(t, store.CommitResultAndProvenance("missing", nil, 0, &ProvenanceData{OfflineEvidence: reportFixture("A")}), "nil result")
 	require.Empty(t, store.SnapshotData().Results)
 	require.Empty(t, store.SnapshotData().Provenance)
 }

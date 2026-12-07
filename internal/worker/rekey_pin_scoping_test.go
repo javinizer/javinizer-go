@@ -20,10 +20,10 @@ import (
 
 // JobEditor-seam coverage: the WithEcho passthrough delegates to the editor
 // inside the section and surfaces the echo.
-func TestJobEditorImplWithEchoDelegates(t *testing.T) {
+func TestJobEditorWithEchoDelegates(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "JEDO-1", "")
-	ed := &jobEditorImpl{store: store, lifecycle: &JobLifecycle{Status: models.JobStatusCompleted, done: make(chan struct{})}}
+	ed := &BatchJob{results: store, lifecycle: &JobLifecycle{Status: models.JobStatusCompleted, done: make(chan struct{})}, posterEditor: NewPosterEditor(store, nil)}
 	rev, fam, err := ed.UpdateMovieFamilyWithEcho(context.Background(), "JEDO-1", "res-1", &models.Movie{ID: "JEDO-1", Title: "echo"}, FamilySaveOptions{})
 	require.NoError(t, err)
 	require.NotNil(t, rev)
@@ -249,7 +249,7 @@ func TestRescrapeParkFailureAbortsGeneration(t *testing.T) {
 	wedgedFS := &seqRenameFailFS{Fs: fs, failOn: map[int]bool{1: true}}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "PF-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen: &spyPosterGen{},
 		Fs:        wedgedFS, TempDir: "/tmp",
 		EditLockFn: func(ids ...string) func() { return func() {} },
@@ -268,8 +268,8 @@ func TestRescrapeParkFailureAbortsGeneration(t *testing.T) {
 // old family's siblings while the target lives elsewhere.
 func TestUpdateMovieFamilyRejectsMovedFamilyInKey(t *testing.T) {
 	store := flipStore(t)
-	lk := &flipFMLookup{ResultReadFacade: store, byCall: map[int]string{1: "NEWB-1"}, vanish: map[int]bool{}}
-	pe := NewPosterEditor(lk, store, nil)
+	lk := &flipFMLookup{Store: store, byCall: map[int]string{1: "NEWB-1"}, vanish: map[int]bool{}}
+	pe := NewPosterEditor(lk, nil)
 	pe.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-MV"})
 	err := pe.UpdateMovieFamily(context.Background(), "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "moved"}, FamilySaveOptions{})
 	require.Error(t, err)
@@ -284,20 +284,20 @@ func TestUpdateMovieFamilyRejectsMovedFamilyInKey(t *testing.T) {
 // familyGrowLookup simulates a concurrent rescrape joining a new result into
 // the family between the client's snapshot and the keyed save.
 type familyGrowLookup struct {
-	resultstore.ResultReadFacade
+	resultstore.Store
 	extraPath   string
 	extraResult *resultstore.MovieResult
 }
 
 func (l *familyGrowLookup) FindFilePathsForMovieID(id string) []string {
-	return append(l.ResultReadFacade.FindFilePathsForMovieID(id), l.extraPath)
+	return append(l.Store.FindFilePathsForMovieID(id), l.extraPath)
 }
 
 func (l *familyGrowLookup) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
 	if fp == l.extraPath {
 		return l.extraResult, nil
 	}
-	return l.ResultReadFacade.GetMovieResult(fp)
+	return l.Store.GetMovieResult(fp)
 }
 
 // codex cloud P1: with revision context supplied, a member that joined the
@@ -309,11 +309,11 @@ func TestUpdateMovieFamilyConflictsWhenFamilyGrows(t *testing.T) {
 	require.True(t, ok)
 	rev := cur.Revision
 	lk := &familyGrowLookup{
-		ResultReadFacade: base,
-		extraPath:        "/f/ghost.mp4",
-		extraResult:      &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}},
+		Store:       base,
+		extraPath:   "/f/ghost.mp4",
+		extraResult: &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}},
 	}
-	pe := NewPosterEditor(lk, base, nil)
+	pe := NewPosterEditor(lk, nil)
 	pe.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-GW"})
 	err := pe.UpdateMovieFamily(context.Background(), "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "save"}, FamilySaveOptions{ExpectedResultRevision: &rev})
 	require.Error(t, err)
@@ -332,11 +332,11 @@ func TestUpdateMovieFamilyMultipartMapConflictsOnGrownFamily(t *testing.T) {
 	cur, _, ok := base.GetFileResultByResultID("res-flip")
 	require.True(t, ok)
 	lk := &familyGrowLookup{
-		ResultReadFacade: base,
-		extraPath:        "/f/ghost.mp4",
-		extraResult:      &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}},
+		Store:       base,
+		extraPath:   "/f/ghost.mp4",
+		extraResult: &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}},
 	}
-	pe := NewPosterEditor(lk, base, nil)
+	pe := NewPosterEditor(lk, nil)
 	pe.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-GM"})
 	err := pe.UpdateMovieFamily(context.Background(), "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "save"}, FamilySaveOptions{ExpectedResultRevisions: map[string]uint64{"res-flip": cur.Revision}})
 	require.Error(t, err)
@@ -353,11 +353,11 @@ func TestUpdateMovieFamilyMembershipSkipsIDlessRows(t *testing.T) {
 	require.True(t, ok)
 	rev := cur.Revision
 	lk := &familyGrowLookup{
-		ResultReadFacade: base,
-		extraPath:        "/f/idlest.mp4",
-		extraResult:      &resultstore.MovieResult{},
+		Store:       base,
+		extraPath:   "/f/idlest.mp4",
+		extraResult: &resultstore.MovieResult{},
 	}
-	pe := NewPosterEditor(lk, base, nil)
+	pe := NewPosterEditor(lk, nil)
 	pe.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-IDL"})
 	err := pe.UpdateMovieFamily(context.Background(), "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "save"}, FamilySaveOptions{ExpectedResultRevision: &rev})
 	require.NoError(t, err)
@@ -385,12 +385,12 @@ func TestUpdateMovieFamilyNoCASAllowsMembershipDrift(t *testing.T) {
 // the echo-capture fallback arm is observable — post-commit results normally
 // carry a normalized MovieID, making the fallback defensive.
 type famIDClearedLookup struct {
-	resultstore.ResultReadFacade
+	resultstore.Store
 	clearID string
 }
 
 func (l famIDClearedLookup) GetFileResultByResultID(id string) (*resultstore.MovieResult, string, bool) {
-	r, fp, ok := l.ResultReadFacade.GetFileResultByResultID(id)
+	r, fp, ok := l.Store.GetFileResultByResultID(id)
 	if !ok || r == nil || id != l.clearID {
 		return r, fp, ok
 	}
@@ -404,7 +404,7 @@ func (l famIDClearedLookup) GetFileResultByResultID(id string) (*resultstore.Mov
 func TestUpdateMovieFamilyWithEchoFamIDFallsBackToMovieID(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/e.mp4"})
 	seedFamilyResult(store, "/f/e.mp4", "res-e2", "FALL-2", "")
-	pe := NewPosterEditor(famIDClearedLookup{ResultReadFacade: store, clearID: "res-e2"}, store, nil)
+	pe := NewPosterEditor(famIDClearedLookup{Store: store, clearID: "res-e2"}, nil)
 	pe.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-F2"})
 	rev, fam, err := pe.UpdateMovieFamilyWithEcho(context.Background(), "FALL-2", "res-e2", &models.Movie{ID: "FALL-2", Title: "fallback"}, FamilySaveOptions{})
 	require.NoError(t, err)

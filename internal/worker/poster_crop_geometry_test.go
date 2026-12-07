@@ -207,7 +207,7 @@ func TestJobEditorUpdateMovie_SourceChangeClearsGeometry(t *testing.T) {
 		Movie:         existing,
 		Status:        models.JobStatusCompleted,
 	})
-	je := &jobEditorImpl{store: tracker}
+	je := &BatchJob{results: tracker, posterEditor: NewPosterEditor(tracker, nil)}
 
 	t.Run("source change clears", func(t *testing.T) {
 		next := existing.Clone()
@@ -269,7 +269,6 @@ func TestRescrape_ClearsPosterCropGeometry(t *testing.T) {
 	inputs := rescrapePhaseInputs{
 		WF:        wf,
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 

@@ -23,7 +23,7 @@ func TestExcludeFamilyLegacyCancelsWhenAllExcluded(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-a", "FC-L1", "")
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	pe.attachEnv(&posterEditEnv{lifecycle: lc, persistFn: func() error { return nil }})
 	m := &LockedMovieOps{pe: pe, movieID: "FC-L1"}
 	require.NoError(t, m.ExcludeFamily(context.Background()))
@@ -40,7 +40,7 @@ func TestExcludeFamilyEnvelopeCapturesRacingExclusion(t *testing.T) {
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 	committer := NewEditCommitter(racingMarkTransactor{store: store}, newKeyedMutexRegistry(), "JOB-X", newKeyedMutexRegistry())
 	var captured map[string]bool
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	pe.attachEnv(&posterEditEnv{
 		committer: committer,
 		envelope: func(_ map[string]*resultstore.MovieResult, _ map[string]*resultstore.ProvenanceData, excluded map[string]bool) (*models.Job, error) {
@@ -59,7 +59,7 @@ func TestExcludeFamilyEnvelopeCapturesRacingExclusion(t *testing.T) {
 // window (after any pre-commit capture would run) so the regression test pins
 // the in-lock recompute.
 type racingMarkTransactor struct {
-	store resultstore.ResultUpdater
+	store resultstore.Store
 }
 
 func (tr racingMarkTransactor) WithEditTx(_ context.Context, fn func(database.EditUnit) error) error {
@@ -75,7 +75,7 @@ func TestExcludeFamilyCommitterShareCancelCompletesLifecycle(t *testing.T) {
 	seedFamilyResult(store, "/f/a.mp4", "res-a", "FC-MARK", "")
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 	committer := NewEditCommitter(&okTransactor{}, newKeyedMutexRegistry(), "JOB-FCM", newKeyedMutexRegistry())
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	pe.attachEnv(&posterEditEnv{
 		committer: committer,
 		envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
@@ -103,7 +103,7 @@ func TestExcludeFamilyCommitterTxnFailureLeavesLiveStatus(t *testing.T) {
 	seedFamilyResult(store, "/f/a.mp4", "res-x", "FC-T1", "")
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 	committer := NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-FCX", newKeyedMutexRegistry())
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	pe.attachEnv(&posterEditEnv{
 		committer: committer,
 		envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
@@ -162,7 +162,7 @@ func TestExcludeFamilyEncodesCancelledInCandidateOnly(t *testing.T) {
 	jobs.EXPECT().Upsert(mock.Anything, mock.AnythingOfType("*models.Job")).
 		Run(func(_ context.Context, j *models.Job) { persisted = j }).Return(nil)
 	committer := NewEditCommitter(&execTransactor{unit: database.EditUnit{Jobs: jobs}}, newKeyedMutexRegistry(), "JOB-CC", newKeyedMutexRegistry())
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	var liveAtEncode models.JobStatus
 	pe.attachEnv(&posterEditEnv{
 		committer: committer,

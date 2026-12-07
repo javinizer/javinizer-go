@@ -59,7 +59,7 @@ func TestApplyFieldOverrideWrapperKeyFallbackAndRetry(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: movie.ID},
 	})
 	store.SetProvenance("/f/a.mp4", prov)
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	_, _, err := pe.ApplyFieldOverride(context.Background(), "res-flip", "", "maker", "dmm")
 	require.NoError(t, err)
 }
@@ -72,7 +72,7 @@ func TestFileFirstMovieResultNilWhenNoMovieRows(t *testing.T) {
 }
 
 type errGetMovieLookup struct {
-	resultstore.ResultReadFacade
+	resultstore.Store
 	errPaths map[string]bool
 }
 
@@ -80,7 +80,7 @@ func (l *errGetMovieLookup) GetMovieResult(fp string) (*resultstore.MovieResult,
 	if l.errPaths[fp] {
 		return nil, assert.AnError
 	}
-	return l.ResultReadFacade.GetMovieResult(fp)
+	return l.Store.GetMovieResult(fp)
 }
 
 // The identity walk cannot treat an unreadable row as foreign; it is skipped.
@@ -88,8 +88,8 @@ func TestForeignFamilyCheckToleratesUnreadableRows(t *testing.T) {
 	inner := resultstore.New(2, []string{"/f/a.mp4", "/f/x.mp4"})
 	seedFamilyResult(inner, "/f/a.mp4", "res-1", "FW-2", "")
 	seedFamilyResult(inner, "/f/x.mp4", "res-2", "TGT-2", "")
-	l := &errGetMovieLookup{ResultReadFacade: inner, errPaths: map[string]bool{"/f/x.mp4": true}}
-	pe := NewPosterEditor(l, inner, nil)
+	l := &errGetMovieLookup{Store: inner, errPaths: map[string]bool{"/f/x.mp4": true}}
+	pe := NewPosterEditor(l, nil)
 	m := &LockedMovieOps{pe: pe, movieID: "FW-2"}
 	// Payload rekeys to an existing ID whose owning row is unreadable
 	// mid-check: the walk skips it (fail-open for the self-check).
@@ -97,7 +97,7 @@ func TestForeignFamilyCheckToleratesUnreadableRows(t *testing.T) {
 }
 
 type flipFMLookup struct {
-	resultstore.ResultReadFacade
+	resultstore.Store
 	calls  int
 	byCall map[int]string
 	vanish map[int]bool
@@ -108,7 +108,7 @@ func (f *flipFMLookup) GetFileResultByResultID(id string) (*resultstore.MovieRes
 	if f.vanish[f.calls] {
 		return nil, "", false
 	}
-	r, fp, ok := f.ResultReadFacade.GetFileResultByResultID(id)
+	r, fp, ok := f.Store.GetFileResultByResultID(id)
 	if !ok || r == nil {
 		return r, fp, ok
 	}
@@ -129,8 +129,8 @@ func flipStore(t *testing.T) resultstore.Store {
 // A family whose apparent identity changes between every resolution exhausts
 // the 3-attempt retry budget before any write happens.
 func TestApplyFieldOverrideWrapperExhaustsRetryBudget(t *testing.T) {
-	fl := &flipFMLookup{ResultReadFacade: flipStore(t), byCall: map[int]string{2: "A", 3: "A", 5: "B", 6: "B", 8: "C"}}
-	pe := NewPosterEditor(fl, nil, nil)
+	fl := &flipFMLookup{Store: flipStore(t), byCall: map[int]string{2: "A", 3: "A", 5: "B", 6: "B", 8: "C"}}
+	pe := NewPosterEditor(fl, nil)
 	_, _, err := pe.ApplyFieldOverride(context.Background(), "res-flip", "PING-1", "maker", "dmm")
 	assert.ErrorContains(t, err, "retry budget exhausted")
 	assert.ErrorIs(t, err, ErrFamilyRekeyed)
@@ -139,15 +139,15 @@ func TestApplyFieldOverrideWrapperExhaustsRetryBudget(t *testing.T) {
 // A rekey whose re-resolution finds the result gone converts to the typed
 // empty-family error.
 func TestApplyFieldOverrideWrapperReresolutionVanished(t *testing.T) {
-	fl := &flipFMLookup{ResultReadFacade: flipStore(t), byCall: map[int]string{2: "A"}, vanish: map[int]bool{3: true}}
-	pe := NewPosterEditor(fl, nil, nil)
+	fl := &flipFMLookup{Store: flipStore(t), byCall: map[int]string{2: "A"}, vanish: map[int]bool{3: true}}
+	pe := NewPosterEditor(fl, nil)
 	_, _, err := pe.ApplyFieldOverride(context.Background(), "res-flip", "PING-1", "maker", "dmm")
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }
 
 // Unknown resultID passes the empty-family error straight through.
 func TestApplyFieldOverrideWrapperUnknownResult(t *testing.T) {
-	pe := NewPosterEditor(flipStore(t), nil, nil)
+	pe := NewPosterEditor(flipStore(t), nil)
 	_, _, err := pe.ApplyFieldOverride(context.Background(), "res-ghost", "PING-1", "maker", "dmm")
 	require.ErrorIs(t, err, ErrMovieFamilyEmpty)
 }

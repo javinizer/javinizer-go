@@ -25,7 +25,7 @@ func TestLegacyFamilySaveRendersDisplayTitle(t *testing.T) {
 				require.NoError(t, db.RunMigrationsOnStartup(t.Context()))
 				repo = database.NewMovieRepository(db)
 			}
-			pe := NewPosterEditor(store, store, repo)
+			pe := NewPosterEditor(store, repo)
 			movie := &models.Movie{ID: "TITLE-005", ContentID: "title005", Title: "After", DisplayTitle: "Stale"}
 			_, _, err := pe.UpdateMovieFamilyWithEcho(t.Context(), movie.ID, "title-result", movie, FamilySaveOptions{
 				RenderDisplayTitle: func(_ context.Context, loaded *models.Movie) string { return loaded.ID + " " + loaded.Title },

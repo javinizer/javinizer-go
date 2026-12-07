@@ -14,7 +14,7 @@ func TestPR260ResidualCachedCastFallback(t *testing.T) {
 	store := resultstore.New(1, []string{path})
 	old := &models.Movie{ID: "CACHE-1", ContentID: "cache-1", Title: "baseline", Actresses: []models.Actress{{ID: 7, FirstName: "Persisted"}}}
 	store.UpdateFileResult(path, &resultstore.MovieResult{ResultID: "cached-result", Status: models.JobStatusCompleted, Movie: old, FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: old.ID}})
-	pe := NewPosterEditor(store, store, nil) // valid legacy in-memory editor with no repository
+	pe := NewPosterEditor(store, nil) // valid legacy in-memory editor with no repository
 	incoming := &models.Movie{ID: old.ID, ContentID: old.ContentID, Title: "review", Actresses: []models.Actress{{ID: 8, FirstName: "Stale"}}}
 	_, _, err := pe.UpdateMovieFamilyWithEcho(context.Background(), old.ID, "cached-result", incoming, FamilySaveOptions{PreserveCachedActresses: true})
 	require.NoError(t, err)

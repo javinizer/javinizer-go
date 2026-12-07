@@ -180,7 +180,7 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 			Movie:         saved.Clone(),
 			FileMatchInfo: models.FileMatchInfo{Path: filePath, Name: "URL-001.mp4", MovieID: "URL-001"},
 		})
-		pe := NewPosterEditor(store, store, repos.MovieRepo)
+		pe := NewPosterEditor(store, repos.MovieRepo)
 		require.NoError(t, pe.WithMovieEditLock("URL-001", func(m *LockedMovieOps) error {
 			return m.UpdatePosterFromURL(ctx, "https://example.invalid/custom.jpg", "/api/v1/temp/posters/job1/URL-001.jpg?v=3")
 		}))
@@ -228,7 +228,6 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 		rescrapeInputs := rescrapePhaseInputs{
 			WF:        rescrapeWF,
 			ResultMap: store,
-			Finder:    store,
 			JobID:     models.NewJobID(),
 			MovieRepo: repos.MovieRepo,
 		}
@@ -318,12 +317,11 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 					FileMatchInfo: models.FileMatchInfo{Path: filePath, Name: "RSF-001.mp4", MovieID: "RSF-001"},
 				})
 
-				var rm resultstore.ResultMapAccessor = store
+				var rm resultstore.Store = store
 				if tc.wrapFamily {
 					rm = &familyKeyedResultMap{
-						ResultMapAccessor: store,
-						updater:           store,
-						registry:          newKeyedMutexRegistry(),
+						Store:    store,
+						registry: newKeyedMutexRegistry(),
 					}
 				}
 
@@ -345,7 +343,6 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 				outcome, err := NewRescrapePhase().Rescrape(ctx, rescrapePhaseInputs{
 					WF:        wf,
 					ResultMap: rm,
-					Finder:    store,
 					JobID:     models.NewJobID(),
 					MovieRepo: repos.MovieRepo,
 				}, RescrapeCmd{

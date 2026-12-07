@@ -37,7 +37,6 @@ func TestRescrapeFencedByWitnessPreGenerate(t *testing.T) {
 	inputs := rescrapePhaseInputs{
 		WF:        wf,
 		ResultMap: store,
-		Finder:    store,
 		JobID:     jobID,
 		Fs:        fs,
 		TempDir:   "/tmp",
@@ -62,7 +61,7 @@ func TestRescrapeCommitLegFencedByWitness(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-RS")
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-CAN-1.json"), []byte("{}"), 0o644))
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "INC-1"}}
@@ -83,7 +82,7 @@ func TestRescrapeCommitLegDedupeAndEmptyIDs(t *testing.T) {
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "CAN-1", "")
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JOB-RS", 0o755))
-	wrapped := &familyKeyedResultMap{ResultMapAccessor: store, updater: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
+	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	same := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "CAN-1", Title: "fresh"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "CAN-1"}}
@@ -965,7 +964,7 @@ func TestRescrapeGenerationFingerprintCapture(t *testing.T) {
 	}}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "GEN-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return func() {} },
 		Fs:         fs, TempDir: "/tmp",
@@ -1085,7 +1084,7 @@ func TestRescrapeCancelledPostGenerationCtxError(t *testing.T) {
 	ctx := &flipErrCtx{Context: context.Background(), when: 2, err: context.Canceled} // 1st Err() = ScrapeSingle's funnel; 2nd = the fn-level guard
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CX-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return func() {} },
 		Fs:         fs, TempDir: "/tmp",
@@ -1293,7 +1292,7 @@ func TestRescrapeFingerprintReadFailAbortsAndRestores(t *testing.T) {
 	fs := readWedgeFS{Fs: base, suffix: "FPR-1.jpg"}
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FPR-1"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return func() {} },
 		Fs:         fs, TempDir: "/tmp",
@@ -1366,7 +1365,7 @@ func TestRescrapeSentinelBindsPostScrapeRevision(t *testing.T) {
 		},
 	}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: jobID,
+		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return func() {} },
 		Fs:         fs, TempDir: "/tmp",
@@ -1390,7 +1389,7 @@ func TestRescrapeHoldsFamilyKeyThroughParkAndGenerate(t *testing.T) {
 		},
 	}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: models.NewJobID(),
+		WF: wf, ResultMap: store, JobID: models.NewJobID(),
 		PosterGen: gen,
 		EditLockFn: func(ids ...string) func() {
 			rhoacquiredAt = time.Now()
@@ -1427,7 +1426,7 @@ func TestRescrapePanicInHeldSectionReleasesFamilyKey(t *testing.T) {
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "PAN-1"}, Status: scrape.StatusCompleted}}
 	gen := &panicPosterGen{}
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, Finder: store, JobID: models.NewJobID(),
+		WF: wf, ResultMap: store, JobID: models.NewJobID(),
 		PosterGen:  gen,
 		EditLockFn: func(ids ...string) func() { return reg.AcquireMany(ids) },
 		Fs:         afero.NewMemMapFs(), TempDir: "/tmp",
@@ -1589,10 +1588,10 @@ func TestCleanupOwnedPosterLegsNilMovie(t *testing.T) {
 }
 
 // Nil entry in a snapshot must not crash the usage scan.
-type nilEntryAccessor struct{ resultstore.ResultMapAccessor }
+type nilEntryAccessor struct{ resultstore.Store }
 
 func (n nilEntryAccessor) SnapshotData() resultstore.ResultSnapshot {
-	sd := n.ResultMapAccessor.SnapshotData()
+	sd := n.Store.SnapshotData()
 	sd.Results["/f/nil.mp4"] = nil
 	return sd
 }

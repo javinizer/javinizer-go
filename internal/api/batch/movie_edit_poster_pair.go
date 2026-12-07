@@ -378,11 +378,11 @@ func cleanupStagedPosterPair(fs afero.Fs, tempDir, jobID, stageID string) {
 	}
 }
 
-// resolvePosterID resolves the effective poster identifier for a movie within a
-// batch job. It starts with the URL parameter movieID, then looks up the movie
-// result to use the canonical Movie.ID if available. Returns an error if the
-// resolved ID fails safe-filename validation (path traversal check).
-func resolvePosterID(lookup resultstore.MovieLookup, movieID string) (string, error) {
+type movieResultFinder interface {
+	FindMovieResultForMovieID(movieID string) (*resultstore.MovieResult, error)
+}
+
+func resolvePosterID(lookup movieResultFinder, movieID string) (string, error) {
 	posterID := movieID
 	movieResult, _ := lookup.FindMovieResultForMovieID(movieID)
 	if movieResult != nil && movieResult.Movie != nil && movieResult.Movie.ID != "" {

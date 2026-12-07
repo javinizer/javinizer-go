@@ -253,6 +253,24 @@ func (s *stubControlledJob) GetID() string                     { return "stub-jo
 func (s *stubControlledJob) GetProfileID() string              { return "" }
 func (s *stubControlledJob) GetJobStatus() models.JobStatus    { return models.JobStatusCompleted }
 func (s *stubControlledJob) GetStatus() *worker.BatchJobStatus { return s.status }
+func (s *stubControlledJob) GetProgressCounts() worker.JobProgressCounts {
+	if s.status == nil {
+		return worker.JobProgressCounts{}
+	}
+	return worker.JobProgressCounts{
+		TotalFiles:      s.status.TotalFiles,
+		Completed:       s.status.Completed,
+		Failed:          s.status.Failed,
+		ApplyGeneration: s.status.ApplyGeneration,
+	}
+}
+func (s *stubControlledJob) GetTempDir() string {
+	if s.status != nil {
+		return s.status.TempDir
+	}
+	return ""
+}
+func (s *stubControlledJob) MarkPersistedMovie(string, string, uint64) {}
 func (s *stubControlledJob) GetMovieResult(fp string) (*resultstore.MovieResult, error) {
 	if s.status != nil {
 		return s.status.Results[fp], nil

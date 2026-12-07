@@ -201,7 +201,7 @@ func TestCommitResultKeySets(t *testing.T) {
 
 	t.Run("alias-key commit folds stored content-id", func(t *testing.T) {
 		store := makeStore()
-		wrapped := &familyKeyedResultMap{ResultMapAccessor: store, registry: newKeyedMutexRegistry()}
+		wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
 		cur, err := store.GetMovieResult("/f/a.mp4")
 		require.NoError(t, err)
 		incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "AL-9"}}
@@ -446,7 +446,7 @@ func TestExcludeFamilyCommitterFoldCancelIntoTx(t *testing.T) {
 	lc := &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})}
 	capturedInTx := make(chan models.JobStatus, 1)
 	committer := NewEditCommitter(&okTransactor{}, newKeyedMutexRegistry(), "JOB-FC", newKeyedMutexRegistry())
-	pe := NewPosterEditor(store, store, nil)
+	pe := NewPosterEditor(store, nil)
 	pe.attachEnv(&posterEditEnv{
 		committer: committer,
 		envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {

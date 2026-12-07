@@ -22,7 +22,7 @@ import (
 // Construction: created in newBatchJob alongside the BatchJob. The controller
 // holds a back-reference to *BatchJob for state access (lifecycle, results, cfg,
 // deps). Callers that need phase execution should use the PhaseController
-// interface obtained via BatchJob.Controller() or buildAdapters.
+// interface obtained via BatchJob.Controller() or BatchJobInterface.
 type jobController struct {
 	job *BatchJob
 }
@@ -614,19 +614,16 @@ func (c *jobController) buildRescrapeInputs(wf workflow.WorkflowInterface, batch
 		PosterGen:   pg,
 		MovieRepo:   movieRepo,
 		HistoryRepo: histRepo,
-		// Commit leg wraps through the family lock (codex r20): the scrape's network section stays unlocked; CommitResult serializes with concurrent family edits on the process-wide registry.
 		ResultMap: &familyKeyedResultMap{
-			ResultMapAccessor: c.job.results,
-			updater:           c.job.results,
-			registry:          c.job.posterEditor.lockRegistry(),
-			fs:                c.job.fs,
-			tempDir:           c.job.cfg.tempDir,
-			jobID:             c.job.ID.String(),
+			Store:    c.job.results,
+			registry: c.job.posterEditor.lockRegistry(),
+			fs:       c.job.fs,
+			tempDir:  c.job.cfg.tempDir,
+			jobID:    c.job.ID.String(),
 		},
 		EditLockFn:  func(ids ...string) func() { return c.job.posterEditor.lockRegistry().AcquireMany(ids) },
 		Lifecycle:   c.job.lifecycle,
 		persister:   persistFunc(pfn),
-		Finder:      c.job.results,
 		Fs:          c.job.fs,
 		TempDir:     tempDir,
 		FsCaseCache: c.job.fsCaseCache,

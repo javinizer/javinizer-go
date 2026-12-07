@@ -45,8 +45,8 @@ func (m *mockRescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseIn
 	var filePath string
 	if cmd.FilePath != "" {
 		filePath = cmd.FilePath
-	} else if inputs.Finder != nil {
-		lookup, err := inputs.Finder.FindFileForMovieID(cmd.MovieID)
+	} else if inputs.ResultMap != nil {
+		lookup, err := inputs.ResultMap.FindFileForMovieID(cmd.MovieID)
 		if err != nil {
 			return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: err.Error()}, nil
 		}

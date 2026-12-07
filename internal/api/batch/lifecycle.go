@@ -244,12 +244,8 @@ func refreshBatchJobMovies(c *gin.Context, deps *core.APIDeps, job *worker.Batch
 	if !ok {
 		return fmt.Errorf("job %s vanished during authoritative movie refresh", job.ID)
 	}
-	marker, ok := live.(interface{ MarkPersistedMovie(string, string, uint64) })
-	if !ok {
-		return fmt.Errorf("job %s cannot record authoritative movie refresh", job.ID)
-	}
 	for _, item := range refreshed {
-		marker.MarkPersistedMovie(item.filePath, item.result.ResultID, item.result.Revision)
+		live.MarkPersistedMovie(item.filePath, item.result.ResultID, item.result.Revision)
 	}
 	for _, item := range refreshed {
 		job.Results[item.filePath] = item.result

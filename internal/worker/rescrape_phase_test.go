@@ -46,20 +46,21 @@ func (s *stubRescrapeWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAn
 	return nil, nil
 }
 
-// stubResultMap implements resultstore.ResultMapAccessor for testing CompleteRescrape.
 type stubResultMap struct {
+	resultstore.Store
 	results   map[string]*resultstore.MovieResult
 	matchInfo map[string]models.FileMatchInfo
 	gone      bool
 	commitErr error
 	mu        sync.Mutex
-	committed []string // tracks CommitResult calls
+	committed []string
 }
 
-var _ resultstore.ResultMapAccessor = (*stubResultMap)(nil)
+var _ resultstore.Store = (*stubResultMap)(nil)
 
 func newStubResultMap() *stubResultMap {
 	return &stubResultMap{
+		Store:     resultstore.New(0, nil),
 		results:   make(map[string]*resultstore.MovieResult),
 		matchInfo: make(map[string]models.FileMatchInfo),
 	}
@@ -114,6 +115,10 @@ func (s *stubResultMap) CommitResult(filePath string, result *resultstore.MovieR
 	s.results[filePath] = result
 	s.committed = append(s.committed, filePath)
 	return nil
+}
+
+func (s *stubResultMap) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, _ *resultstore.ProvenanceData) error {
+	return s.CommitResult(filePath, result, expectedRevision)
 }
 
 func (s *stubResultMap) OtherResultUsesMovieID(excludePath string, movieID string) bool {
@@ -220,7 +225,6 @@ func TestRescrapePhase_Rescrape_FailedStatusPropagatesVerboseError(t *testing.T)
 	inputs := rescrapePhaseInputs{
 		WF:        wf,
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 
@@ -258,7 +262,6 @@ func TestRescrapePhase_Rescrape_BackfillsNameAndExtensionOnMapMiss(t *testing.T)
 	inputs := rescrapePhaseInputs{
 		WF:        wf,
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 
@@ -472,7 +475,6 @@ func TestRescrapePhase_Rescrape_MergeEnabledNoExistingEstablishesBaseline(t *tes
 	inputs := rescrapePhaseInputs{
 		WF:        wf,
 		ResultMap: rt,
-		Finder:    rt,
 		JobID:     models.NewJobID(),
 	}
 
