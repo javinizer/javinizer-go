@@ -79,4 +79,20 @@ describe('real Paraglide runtime locale retention when localStorage is denied', 
 		expect(getLocale()).toBe('zh-Hans');
 		expect(document.documentElement.lang).toBe('zh-Hans');
 	});
+
+	it('prefers the in-memory fallback when localStorage reads succeed but writes fail', async () => {
+		localStorage.setItem('javinizer-locale', 'en');
+		localStorage.setItem('javinizer-locale-choice', 'auto');
+		const englishLabel = m.auth_login_required();
+
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new Error('QuotaExceededError');
+		});
+
+		await selectLocale('ja');
+		expect(getLocale()).toBe('ja');
+		expect(currentLocaleChoice()).toBe('ja');
+		expect(m.auth_login_required()).not.toBe(englishLabel);
+		expect(document.documentElement.lang).toBe('ja');
+	});
 });

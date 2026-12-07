@@ -46,10 +46,13 @@ function notifyLocaleChange(): void {
 }
 
 function readStorage(key: string): string | null {
+	if (memoryStorage.has(key)) {
+		return memoryStorage.get(key) ?? null;
+	}
 	try {
 		return localStorage.getItem(key);
 	} catch {
-		return memoryStorage.get(key) ?? null;
+		return null;
 	}
 }
 
