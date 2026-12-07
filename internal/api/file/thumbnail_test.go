@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -343,4 +344,43 @@ func TestServeThumbnail_RealFFmpeg(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 128, cfg.Width)
 	assert.Equal(t, 72, cfg.Height)
+}
+
+func TestFFmpegFrameArgs_PlaylistCannotReadOutsideFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns ffmpeg")
+	}
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	outside := filepath.Join(dir, "outside.ts")
+	gen := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+		"-i", "testsrc=duration=2:size=160x90:rate=10", "-pix_fmt", "yuv420p", "-f", "mpegts", outside)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Skipf("cannot synthesize test video: %v: %s", err, out)
+	}
+	playlist := filepath.Join(dir, "disguised.mp4")
+	require.NoError(t, os.WriteFile(playlist, []byte(
+		"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n"+outside+"\n#EXT-X-ENDLIST\n"), 0o644))
+
+	// Older ffmpeg builds detect HLS from file contents; forcing the demuxer
+	// reproduces that on any build.
+	asPlaylist := func(args []string) []string {
+		i := slices.Index(args, "-i")
+		return slices.Concat(args[:i], []string{"-f", "hls"}, args[i:])
+	}
+	args := ffmpegFrameArgs(playlist, 0, 128)
+
+	w := slices.Index(args, "-format_whitelist")
+	require.GreaterOrEqual(t, w, 0)
+	unguarded := slices.Delete(slices.Clone(args), w, w+2)
+	frame, err := runFFmpegProcess(context.Background(), ffmpeg, asPlaylist(unguarded), nil)
+	require.NoError(t, err, "without the whitelist the playlist should reach the outside file")
+	require.NotEmpty(t, frame)
+
+	frame, err = runFFmpegProcess(context.Background(), ffmpeg, asPlaylist(args), nil)
+	assert.Error(t, err)
+	assert.Empty(t, frame)
 }

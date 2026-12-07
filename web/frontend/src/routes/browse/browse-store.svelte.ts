@@ -573,6 +573,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 
 	async function handleProfileChange(nextId: string) {
 		const seq = ++profileChangeSeq;
+		folderSelection.clear();
 		const trimmedId = nextId.trim();
 		if (!trimmedId) {
 			selectedProfileId = '';
@@ -602,7 +603,6 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				initialPath = nextSource;
 				currentBrowserPath = '';
 				browserReset++;
-				folderSelection.clear();
 				pathInitialized = true;
 			}
 

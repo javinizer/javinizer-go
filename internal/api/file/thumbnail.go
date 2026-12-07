@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,11 +49,16 @@ const (
 )
 
 var (
-	thumbnailImageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true}
-	thumbnailVideoExts = map[string]bool{
-		".mp4": true, ".mkv": true, ".avi": true, ".wmv": true, ".flv": true, ".mov": true,
-		".m4v": true, ".webm": true, ".mpg": true, ".mpeg": true, ".m2ts": true, ".ts": true,
+	thumbnailImageExts     = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true}
+	thumbnailVideoDemuxers = map[string]string{
+		".mp4": "mov", ".mov": "mov", ".m4v": "mov",
+		".mkv": "matroska", ".webm": "matroska",
+		".avi": "avi", ".wmv": "asf", ".flv": "flv",
+		".mpg": "mpeg", ".mpeg": "mpeg", ".m2ts": "mpegts", ".ts": "mpegts",
 	}
+	// ffmpegFormatWhitelist keeps ffmpeg off demuxers such as hls, concat and dash,
+	// which open further files that the allowed-directory check never saw.
+	ffmpegFormatWhitelist = strings.Join(slices.Compact(slices.Sorted(maps.Values(thumbnailVideoDemuxers))), ",")
 
 	errThumbnailUnavailable = errors.New("thumbnail unavailable")
 	errFFmpegNotFound       = errors.New("ffmpeg not found")
@@ -147,7 +154,7 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 			return
 		}
 		ext := strings.ToLower(filepath.Ext(name))
-		isImage, isVideo := thumbnailImageExts[ext], thumbnailVideoExts[ext]
+		isImage, isVideo := thumbnailImageExts[ext], thumbnailVideoDemuxers[ext] != ""
 		if !isImage && !isVideo {
 			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
 			return
@@ -306,8 +313,10 @@ func ffmpegFrameArgs(input string, seek float64, size int) []string {
 	return []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",
 		// ffmpeg picks the demuxer from file contents, so a playlist disguised as a
-		// video could otherwise make the server fetch URLs.
+		// video could otherwise make the server fetch URLs or read files outside the
+		// allowed directories.
 		"-protocol_whitelist", "file,pipe",
+		"-format_whitelist", ffmpegFormatWhitelist,
 		"-ss", strconv.FormatFloat(seek, 'f', 2, 64),
 		"-i", input,
 		"-frames:v", "1", "-an", "-sn", "-dn",
