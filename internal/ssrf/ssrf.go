@@ -368,6 +368,8 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 	}
 	proxyReq.URL.Host = pinnedAddr
 	proxyReq.URL.Opaque = proxyReq.URL.Scheme + "://" + pinnedAddr + req.URL.RequestURI()
+	proxyReq.URL.RawQuery = ""
+	proxyReq.URL.ForceQuery = false
 	proxyReq.Close = true
 	if proxyURL.User != nil {
 		pw, _ := proxyURL.User.Password()
@@ -379,11 +381,20 @@ func roundTripHTTPViaProxy(req *http.Request, base *http.Transport, proxyURL *ur
 		_ = conn.Close()
 		return nil, err
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), proxyReq)
-	if err != nil {
-		stopClose()
-		_ = conn.Close()
-		return nil, err
+	br := bufio.NewReader(conn)
+	var resp *http.Response
+	for {
+		resp, err = http.ReadResponse(br, proxyReq)
+		if err != nil {
+			stopClose()
+			_ = conn.Close()
+			return nil, err
+		}
+		if resp.StatusCode >= 100 && resp.StatusCode <= 199 && resp.StatusCode != http.StatusSwitchingProtocols {
+			_ = resp.Body.Close()
+			continue
+		}
+		break
 	}
 	resp.Body = &connFirstClosingBody{
 		ReadCloser: resp.Body,

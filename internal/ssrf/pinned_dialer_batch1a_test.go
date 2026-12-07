@@ -539,4 +539,43 @@ func TestPinnedProxyRoundTripper_PinsHTTPAndHTTPSTargets(t *testing.T) {
 			t.Fatal("resp.Body.Close blocked waiting to drain stalled chunked HTTP proxy response")
 		}
 	})
+
+	t.Run("HTTP proxy preserves query string once and skips 1xx informational responses", func(t *testing.T) {
+		t.Cleanup(SetLookupIPForTest(func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}))
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = ln.Close() }()
+
+		seenURI := make(chan string, 1)
+		go func() {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			req, rerr := http.ReadRequest(bufio.NewReader(conn))
+			if rerr == nil {
+				seenURI <- req.RequestURI
+			}
+			_, _ = conn.Write([]byte("HTTP/1.1 103 Early Hints\r\nLink: </preload.jpg>; rel=preload\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone"))
+		}()
+
+		proxyURL, err := url.Parse("http://" + ln.Addr().String())
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://public.example/img.jpg?token=abc&sig=1", nil)
+		require.NoError(t, err)
+
+		resp, err := NewPinnedProxyRoundTripper(&http.Transport{Proxy: http.ProxyURL(proxyURL)}, nil).RoundTrip(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "done", string(body))
+		assert.Equal(t, "http://93.184.216.34:80/img.jpg?token=abc&sig=1", <-seenURI)
+	})
 }
