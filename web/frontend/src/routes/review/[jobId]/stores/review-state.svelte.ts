@@ -1,27 +1,14 @@
-import { getCreditGuidance } from '../logic/credit-guidance';
 import { onDestroy, onMount, untrack } from 'svelte';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { browser } from '$app/environment';
 import { beforeNavigate, goto } from '$app/navigation';
-import {
-	VIEW_URL_PARAM,
-	viewModeToUrlParam as sharedViewModeToUrlParam,
-	type ReviewViewMode,
-} from '$lib/utils/review-tab-sync';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
-import { BaseClient } from '$lib/api/clients/common';
-import { createConfigQuery } from '$lib/query/queries';
 import type {
 	BatchJobResponse,
 	FileResult,
 	Movie,
-	ProfileResponse,
-	Scraper,
 	UpdateRequest,
-	CompletenessConfig,
-	ExistingNFOResponse,
-	FieldDifference,
 	ScalarMergeStrategy,
 	ArrayMergeStrategy,
 	ReviewApplyOverrides,
@@ -42,19 +29,11 @@ import {
 	revokeCropAssetURL,
 } from './review-poster-crop-store.svelte';
 import { createReviewCollisionsStore } from './review-collisions-store.svelte';
-import {
-	normalizeCropBox,
-	resolvePosterUrl as resolvePosterUrlPure,
-	type PosterPreviewOverride,
-} from '../review-utils';
-import equal from 'fast-deep-equal';
-import type { BeginCreditMutation } from '$lib/utils/credit-mutation';
 import { createReviewSelectionModel } from './review-selection.svelte';
 import { nextOrganizeProgress } from '$lib/utils/job-progress';
 import { createReviewMutations } from './review-mutations.svelte';
-import { buildMovieOverride, rebaseOverlayOntoMovie } from './save-helpers';
-import { acceptsResultSnapshot, reconcileJobSnapshot } from './reconcile-job-snapshot';
-import { clearCropGeometry, siblingResultFilePaths } from './poster-crop-sync';
+import { buildMovieOverride } from './save-helpers';
+import { reconcileJobSnapshot } from './reconcile-job-snapshot';
 import { getReviewDetailTimeoutMs } from '../review-config';
 import { deriveReviewLoadPhase, validateReviewJobResponse } from './review-load-state';
 import {
@@ -71,6 +50,11 @@ import {
 	type ReviewMergePreset,
 } from './review-apply-controls';
 import { collectFailedApplyPaths, createApplyRecoveryStore } from './review-apply-recovery';
+import { createReviewProfileStore } from './review-profile-store.svelte';
+import { createReviewCreditSync } from './review-credit-sync.svelte';
+import { createReviewMediaActions } from './review-media-actions.svelte';
+import { createReviewOverlayStorage } from './review-overlay-storage.svelte';
+import { createReviewViewPrefs } from './review-view-prefs.svelte';
 import * as m from '$lib/paraglide/messages';
 
 export {
@@ -96,14 +80,12 @@ export function createReviewState(
 	returnToJobSource: () => boolean = () => false,
 ) {
 	const teardownJobId = getJobId();
-	let jobId = $derived(getJobId());
+	const jobId = $derived(getJobId());
 	let routeGeneration = 0;
 	let disposed = false;
 	let returnNavigationEpoch = 0;
 	let leavingReview = false;
 	beforeNavigate((navigation) => {
-		// Navigation intent precedes unmount when the destination is still loading.
-		// Same-page tab/view query synchronization must not cancel completion.
 		if (!navigation.to || navigation.to.url.pathname !== navigation.from?.url.pathname) {
 			returnNavigationEpoch += 1;
 			leavingReview = true;
@@ -112,6 +94,20 @@ export function createReviewState(
 	let operationScope: { jobId: string; generation: number } | null = null;
 	const activeJobId = () => operationScope?.jobId ?? jobId;
 	const activeGeneration = () => operationScope?.generation ?? routeGeneration;
+	const isCurrentOperation = (candidateJobId: string, candidateGeneration: number) =>
+		candidateJobId === jobId && candidateGeneration === routeGeneration;
+	const setJobIfCurrent = (
+		nextJob: BatchJobResponse,
+		expectedJobId = nextJob.id,
+		expectedGeneration = routeGeneration,
+	) => {
+		if (expectedJobId === jobId && expectedGeneration === routeGeneration && nextJob.id === jobId) {
+			acceptJobSnapshot(nextJob);
+		}
+	};
+	const toastSuccess = (message: string, duration?: number) =>
+		toastStore.success(message, duration);
+	const toastError = (message: string, duration?: number) => toastStore.error(message, duration);
 
 	async function runForJob<T>(targetJobId: string, operation: () => Promise<T>): Promise<T> {
 		const previous = operationScope;
@@ -179,9 +175,9 @@ export function createReviewState(
 		});
 	});
 
-	let hasUsableJob = $derived(job?.id === jobId);
-	let currentLoadError = $derived(formatReviewLoadError(jobQuery.error, m.review_load_error()));
-	let loadPhase = $derived(
+	const hasUsableJob = $derived(job?.id === jobId);
+	const currentLoadError = $derived(formatReviewLoadError(jobQuery.error, m.review_load_error()));
+	const loadPhase = $derived(
 		deriveReviewLoadPhase({
 			hasUsableJob,
 			isPending: jobQuery.isPending,
@@ -189,132 +185,83 @@ export function createReviewState(
 			hasError: currentLoadError !== null,
 		}),
 	);
-	let loading = $derived(loadPhase === 'loading');
-	let error = $derived(loadPhase === 'error' ? currentLoadError : null);
-	let refreshLoadError = $derived(formatReviewLoadError(jobQuery.error, m.review_refresh_error()));
-	let collisionRefreshError = $state<string | null>(null);
+	const loading = $derived(loadPhase === 'loading');
+	const error = $derived(loadPhase === 'error' ? currentLoadError : null);
+	const refreshLoadError = $derived(
+		formatReviewLoadError(jobQuery.error, m.review_refresh_error()),
+	);
 	let recoveryStorageError = $state<string | null>(null);
-	let collisionRefreshPending = $state(false);
-	let collisionRefreshToken = 0;
-	const pendingCreditMutations = new SvelteSet<symbol>();
-	const creditMutationErrors = new SvelteMap<string, string>();
-	const creditMutationError = $derived(Array.from(creditMutationErrors.values())[0] ?? null);
-	const creditWritesBlocked = $derived(
-		pendingCreditMutations.size > 0 ||
-			collisionRefreshPending ||
-			!!collisionRefreshError ||
-			!!creditMutationError,
-	);
-	let refreshError = $derived(
-		collisionRefreshError ??
-			recoveryStorageError ??
-			creditMutationError ??
-			(loadPhase === 'refresh-error' ? refreshLoadError : null),
-	);
-
-	const configQuery = createConfigQuery();
-	const profilesQuery = createQuery(() => ({
-		queryKey: ['profiles'],
-		queryFn: () => {
-			if (typeof apiClient.listProfiles !== 'function') {
-				return Promise.resolve({ profiles: [], total: 0 });
-			}
-			return apiClient.listProfiles();
-		},
-		staleTime: 30_000,
-		retry: false,
-	}));
-	let profiles = $derived<ProfileResponse[]>(profilesQuery.data?.profiles ?? []);
-	const profileEffectiveQuery = createQuery(() => {
-		const profileId = job?.profile_id?.trim() ?? '';
-		return {
-			queryKey: ['profile-effective', profileId],
-			queryFn: () => {
-				if (!profileId || typeof apiClient.getProfile !== 'function') {
-					return Promise.resolve(null);
-				}
-				return apiClient.getProfile(profileId, true);
-			},
-			enabled: Boolean(profileId && !job?.profile_missing),
-			staleTime: 30_000,
-			retry: false,
-		};
-	});
-	let config = $derived(
-		job?.profile_id && !job?.profile_missing
-			? (profileEffectiveQuery.data?.effective_config ?? configQuery.data ?? null)
-			: (configQuery.data ?? null),
-	);
-
-	let completenessConfig = $derived<CompletenessConfig | undefined>(
-		config?.metadata?.completeness?.enabled ? config.metadata.completeness : undefined,
-	);
 
 	let currentMovieIndex = $state(0);
-	let editedMovies = new SvelteMap<string, Movie>();
 	let organizing = $state(false);
-	let swappingProfile = $state(false);
-	let suggestedProfileDestination = $state<string | null>(null);
-	let profileSwapDisabled = $derived(
-		!job ||
-			job.status === 'running' ||
-			job.status === 'organized' ||
-			job.status === 'reverted' ||
-			organizing ||
-			swappingProfile,
-	);
 	let pendingMovieSave = $state<symbol | null>(null);
 	let destinationPath = $state('');
 	let organizeOperation = $state<OrganizeOperation>('move');
 	let showDestinationBrowser = $state(false);
 	let tempDestinationPath = $state('');
 	let showTrailerModal = $state(false);
-
-	let isUpdateMode = $derived(job?.update ?? false);
-	let showFieldScraperSources = $state(false);
-	const SHOW_FIELD_SCRAPER_SOURCES_KEY = 'javinizer.review.showFieldScraperSources';
-	const VIEW_MODE_KEY = 'javinizer.review.viewMode';
-	const VIEW_MODE_URL_PARAM = VIEW_URL_PARAM;
-	type ViewMode = ReviewViewMode;
-	const viewModeToUrlParam = sharedViewModeToUrlParam;
-	function urlParamToViewMode(param: string | null): ViewMode | null {
-		if (param === 'detail') return 'detail';
-		if (param === 'poster') return 'grid-poster';
-		if (param === 'cover') return 'grid-cover';
-		return null;
-	}
-	let viewMode = $state<ViewMode>('detail');
-	let viewModeInitialized = $state(false);
-	let posterCropStatesStorageKey = $derived(`javinizer.review.posterCropStates.${jobId}`);
-	let editedMoviesStorageKey = $derived(`javinizer.review.editedMovies.${jobId}`);
-	let posterPreviewOverridesStorageKey = $derived(
-		`javinizer.review.posterPreviewOverrides.${jobId}`,
-	);
+	const isUpdateMode = $derived(job?.update ?? false);
+	const posterCropStatesStorageKey = $derived(`javinizer.review.posterCropStates.${jobId}`);
 
 	let organizeProgress = $state(0);
 	let organizeStatus = $state<'idle' | 'organizing' | 'completed' | 'failed'>('idle');
-	let fileStatuses = new SvelteMap<string, FileStatus>();
+	const fileStatuses = new SvelteMap<string, FileStatus>();
 	let expectedOrganizeFilePaths = $state<string[]>([]);
-
-	const showCoverPanel = $derived(config?.output?.download_cover ?? true);
-	const showPosterPanel = $derived(config?.output?.download_poster ?? true);
-	const showTrailerPanel = $derived(config?.output?.download_trailer ?? true);
-	const showScreenshotsPanel = $derived(config?.output?.download_extrafanart ?? true);
-
-	let showImageViewer = $state(false);
-	let imageViewerImages = $state<string[]>([]);
-	let imageViewerIndex = $state(0);
-	let imageViewerTitle = $state<string | undefined>(undefined);
 
 	let showAllSidebarScreenshots = $state(false);
 	let showFullSourcePath = $state(false);
+	let showImagePanelContent = $state(true);
+	let showAllPreviewScreenshots = $state(false);
+	let showSourceViewerModal = $state(false);
+	let showOutputPreviewModal = $state(false);
+	let showImageManagerModal = $state(false);
+
+	let forceOverwrite = $state(false);
+	let preserveNfo = $state(false);
+	let skipNfo = $state(false);
+	let skipDownload = $state(false);
+	let overwriteExistingMedia = $state(false);
+	let applyScalarStrategy = $state<ScalarMergeStrategy>('prefer-nfo');
+	let applyArrayStrategy = $state<ArrayMergeStrategy>('merge');
+	let applyPreset = $state<'conservative' | 'gap-fill' | 'aggressive' | undefined>(undefined);
+	let hydratedApplyPlanJobId: string | null = null;
+	let activeApplyJobId: string | null = null;
+	const applyInvalid = $derived(
+		(isUpdateMode || getEffectiveOperationMode() === 'metadata-artwork') && skipNfo && skipDownload,
+	);
+
+	const profileStore = createReviewProfileStore({
+		getJobId: () => jobId,
+		getRouteGeneration: () => routeGeneration,
+		getJob: () => job,
+		getOrganizing: () => organizing,
+		getDestinationPath: () => destinationPath,
+		setDestinationPath: (nextPath) => {
+			destinationPath = nextPath;
+		},
+		acceptJobSnapshot: (nextJob) => acceptJobSnapshot(nextJob),
+		invalidateCollisions: (opts) => collisions.invalidate(opts),
+		queryClient,
+	});
+
+	const showCoverPanel = $derived(profileStore.config?.output?.download_cover ?? true);
+	const showPosterPanel = $derived(profileStore.config?.output?.download_poster ?? true);
+	const showTrailerPanel = $derived(profileStore.config?.output?.download_trailer ?? true);
+	const showScreenshotsPanel = $derived(profileStore.config?.output?.download_extrafanart ?? true);
+
+	const viewPrefs = createReviewViewPrefs();
+	const overlayStorage = createReviewOverlayStorage({
+		getJobId: () => jobId,
+		getCurrentResult: () => currentResult,
+	});
+	const { editedMovies, posterPreviewOverrides } = overlayStorage;
 
 	function failedApplyPaths(recovery?: ApplyRecoveryState | null) {
 		return collectFailedApplyPaths({
 			job,
 			fileStatuses,
 			recovery,
-			currentCommittedWarning,
+			currentCommittedWarning: creditSync.currentCommittedWarning,
 		});
 	}
 
@@ -322,7 +269,7 @@ export function createReviewState(
 		getBrowser: () => browser,
 		getJobId: () => jobId,
 		getJob: () => job,
-		getConfig: () => config,
+		getConfig: () => profileStore.config,
 		getCanOrganize: () => canOrganize,
 		getEditedMoviesSize: () => editedMovies.size,
 		getIsUpdateMode: () => isUpdateMode,
@@ -343,28 +290,6 @@ export function createReviewState(
 		}
 		organizing = next;
 	}
-
-	let forceOverwrite = $state(false);
-	let preserveNfo = $state(false);
-	let skipNfo = $state(false);
-	let skipDownload = $state(false);
-	let overwriteExistingMedia = $state(false);
-	let applyScalarStrategy = $state<ScalarMergeStrategy>('prefer-nfo');
-	let applyArrayStrategy = $state<ArrayMergeStrategy>('merge');
-	let applyPreset = $state<'conservative' | 'gap-fill' | 'aggressive' | undefined>(undefined);
-	let hydratedApplyPlanJobId: string | null = null;
-	let activeApplyJobId: string | null = null;
-	let applyInvalid = $derived(
-		(isUpdateMode || getEffectiveOperationMode() === 'metadata-artwork') && skipNfo && skipDownload,
-	);
-
-	let showImagePanelContent = $state(true);
-	let showAllPreviewScreenshots = $state(false);
-
-	let showSourceViewerModal = $state(false);
-	let showOutputPreviewModal = $state(false);
-	let showImageManagerModal = $state(false);
-	let posterPreviewOverrides = new SvelteMap<string, PosterPreviewOverride>();
 
 	$effect(() => {
 		const currentJobId = jobId;
@@ -403,97 +328,6 @@ export function createReviewState(
 			hydratedApplyPlanJobId = jobData.id;
 		});
 	});
-
-	let availableScrapers: Scraper[] = $state([]);
-	let scrapersProfileId: string | null = null;
-
-	function activeScraperProfileId(targetJob: BatchJobResponse | null = job): string {
-		return targetJob?.profile_id && !targetJob?.profile_missing ? targetJob.profile_id : '';
-	}
-
-	function invalidateScrapersIfProfileChanged(nextJob: BatchJobResponse | null) {
-		const nextProfileId = activeScraperProfileId(nextJob);
-		if (scrapersProfileId !== null && scrapersProfileId !== nextProfileId) {
-			availableScrapers = [];
-			scrapersProfileId = null;
-		}
-	}
-
-	async function ensureScrapersForActiveProfile(): Promise<Scraper[]> {
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		const activeProfileId = activeScraperProfileId();
-		if (availableScrapers.length > 0 && scrapersProfileId === activeProfileId) {
-			return availableScrapers;
-		}
-		const loaded = activeProfileId
-			? await apiClient.getScrapers(activeProfileId)
-			: await apiClient.getScrapers();
-		if (jobId !== targetJobId || routeGeneration !== targetGeneration) {
-			return availableScrapers;
-		}
-		availableScrapers = loaded;
-		scrapersProfileId = activeProfileId;
-		return loaded;
-	}
-
-	async function swapProfile(newProfileId: string) {
-		if (!job || profileSwapDisabled) return;
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		swappingProfile = true;
-		try {
-			const resp = await apiClient.updateBatchJobProfile(targetJobId, newProfileId);
-			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
-			if (job && job.id === targetJobId) {
-				acceptJobSnapshot({
-					...job,
-					profile_id: resp.profile_id || undefined,
-					profile_name: resp.profile_name || undefined,
-					profile_missing: false,
-				});
-			}
-			availableScrapers = [];
-			scrapersProfileId = null;
-			collisions.invalidate({ clearReport: true });
-			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
-			void queryClient.invalidateQueries({ queryKey: ['batch-jobs'] });
-			void queryClient.invalidateQueries({ queryKey: ['organize-preview', targetJobId] });
-			void queryClient.invalidateQueries({ queryKey: ['profile-effective'] });
-			toastStore.success(
-				m.review_profile_swapped_toast({
-					name: resp.profile_name || m.profile_default_option(),
-				}),
-			);
-			const nextDest = resp.destination_dir?.trim() ?? '';
-			if (nextDest && nextDest !== destinationPath.trim()) {
-				suggestedProfileDestination = nextDest;
-			} else {
-				suggestedProfileDestination = null;
-			}
-		} catch (err) {
-			if (jobId !== targetJobId || routeGeneration !== targetGeneration) return;
-			toastStore.error(
-				m.review_profile_swap_failed({
-					error: err instanceof Error ? err.message : String(err),
-				}),
-			);
-		} finally {
-			if (jobId === targetJobId && routeGeneration === targetGeneration) {
-				swappingProfile = false;
-			}
-		}
-	}
-
-	function useSuggestedProfileDestination() {
-		if (!suggestedProfileDestination) return;
-		destinationPath = suggestedProfileDestination;
-		suggestedProfileDestination = null;
-	}
-
-	function dismissSuggestedProfileDestination() {
-		suggestedProfileDestination = null;
-	}
 
 	const movieGroups = $derived<MovieGroup[]>(
 		job
@@ -601,41 +435,46 @@ export function createReviewState(
 		);
 	});
 
-	const creditGuidance = $derived(
-		new Map(
-			Array.from(fileStatuses.size > 0 ? fileStatuses : recoveredCreditStatuses).flatMap(
-				([path, status]) => {
-					const guidance = getCreditGuidance(path, status, job, movieGroups);
-					return guidance ? [[path, guidance] as const] : [];
-				},
-			),
-		),
+	const creditSync = createReviewCreditSync({
+		getJobId: () => jobId,
+		getRouteGeneration: () => routeGeneration,
+		isDisposed: () => disposed,
+		getJob: () => job,
+		getMovieGroups: () => movieGroups,
+		getFileStatuses: () => fileStatuses,
+		getRecoveredCreditStatuses: () => recoveredCreditStatuses,
+		getExpectedOrganizeFilePaths: () => expectedOrganizeFilePaths,
+		getAcceptedApplyGeneration: () => organizeController.retryOptions?.acceptedApplyGeneration,
+		getOrganizing: () => organizing,
+		hasPendingMovieSave: () => pendingMovieSave !== null,
+		getEditedMovies: () => editedMovies,
+		refetchJob: () => jobQuery.refetch({ cancelRefetch: true }),
+		onAcceptRefreshedJob: (nextJob) => {
+			skipJobSync = true;
+			acceptJobSnapshot(nextJob);
+		},
+		onSelectMovieForGuidance: (movieIndex) => {
+			currentMovieIndex = movieIndex;
+			viewPrefs.viewMode = 'detail';
+		},
+	});
+
+	const refreshError = $derived(
+		creditSync.collisionRefreshError ??
+			recoveryStorageError ??
+			creditSync.creditMutationError ??
+			(loadPhase === 'refresh-error' ? refreshLoadError : null),
 	);
-	let creditGuidanceFilePath = $state<string | null>(null);
-	let creditGuidanceRequest = $state(0);
-	function openCreditGuidance(filePath: string): boolean {
-		if (creditWritesBlocked || pendingMovieSave !== null || organizing) return false;
-		const guidance = creditGuidance.get(filePath);
-		if (!guidance || guidance.movieIndex === null) return false;
-		currentMovieIndex = guidance.movieIndex;
-		viewMode = 'detail';
-		creditGuidanceFilePath = filePath;
-		creditGuidanceRequest += 1;
-		return true;
-	}
 
 	const selection = createReviewSelectionModel({
 		getMovieGroups: () => movieGroups,
-		getEffectiveMovie,
-		getCompletenessConfig: () => completenessConfig,
+		getEffectiveMovie: overlayStorage.getEffectiveMovie,
+		getCompletenessConfig: () => profileStore.completenessConfig,
 	});
 	const { selectedMovieIds } = selection;
 	const filteredMovieGroups = $derived(selection.filteredMovieGroups);
-
 	const movieResults = $derived<FileResult[]>(movieGroups.map((g) => g.primaryResult));
 
-	// Polling and reload can move a credit failure out of Movies. Preserve the
-	// selected group when it remains, otherwise select a valid neighbour.
 	let previousMovieGroups: MovieGroup[] = [];
 	let previousMovieIndex = 0;
 	let previousSelectionJobId: string | null = null;
@@ -665,25 +504,14 @@ export function createReviewState(
 			: null,
 	);
 
-	function getEffectiveMovie(filePath: string, original: Movie | null | undefined): Movie | null {
-		if (!original) return null;
-		return editedMovies.get(filePath) || original;
-	}
-
-	function resolvePosterUrl(movie: Movie, filePath: string): string | undefined {
-		return resolvePosterUrlPure(movie, filePath, posterPreviewOverrides, () =>
-			BaseClient.getSessionID(),
-		);
-	}
-
 	const displayPosterUrl = $derived<string | undefined>(
 		(() => {
 			if (!currentMovie || !currentResult) return undefined;
-			return resolvePosterUrl(currentMovie, currentResult.file_path);
+			return overlayStorage.resolvePosterUrl(currentMovie, currentResult.file_path);
 		})(),
 	);
 
-	let editedMovieKey = $derived.by(() => {
+	const editedMovieKey = $derived.by(() => {
 		const fp = currentResult?.file_path;
 		if (!fp || !editedMovies.has(fp)) return '';
 		return JSON.stringify(editedMovies.get(fp));
@@ -695,7 +523,8 @@ export function createReviewState(
 		if (planned === 'rename-in-place') return 'in-place';
 		if (planned === 'rename-file') return 'in-place-norenamefolder';
 		if (planned === 'leave-in-place' || planned === 'metadata-artwork') return 'metadata-artwork';
-		const configured = job?.operation_mode_override || config?.output?.operation_mode || 'organize';
+		const cfg = profileStore.config;
+		const configured = job?.operation_mode_override || cfg?.output?.operation_mode || 'organize';
 		if (configured === 'organize') {
 			const srcDir = currentResult?.file_path
 				? currentResult.file_path.substring(
@@ -705,9 +534,9 @@ export function createReviewState(
 				: '';
 			const destMatchesSrc =
 				destinationPath.trim() !== '' && destinationPath.trim() === srcDir.trim();
-			const noFolderFormat = !config?.output?.folder_format;
+			const noFolderFormat = !cfg?.output?.folder_format;
 			const noSubfolderFormat =
-				!config?.output?.subfolder_format || config.output.subfolder_format.length === 0;
+				!cfg?.output?.subfolder_format || cfg.output.subfolder_format.length === 0;
 			if (destMatchesSrc && noFolderFormat && noSubfolderFormat) {
 				return 'in-place-norenamefolder';
 			}
@@ -717,7 +546,7 @@ export function createReviewState(
 
 	function getCanOrganize(): boolean {
 		if (isUpdateMode) return false;
-		if (!config) return false;
+		if (!profileStore.config) return false;
 		const mode = getEffectiveOperationMode();
 		return (
 			mode === 'organize' ||
@@ -730,7 +559,7 @@ export function createReviewState(
 	const canOrganize = $derived(getCanOrganize());
 	const canPreviewOutput = $derived(canOrganize || !!job?.apply_plan);
 
-	let previewEnabled = $derived.by(() => {
+	const previewEnabled = $derived.by(() => {
 		if (!currentMovie) return false;
 		if (organizeStatus === 'organizing') return false;
 		const operationMode = getEffectiveOperationMode();
@@ -739,12 +568,6 @@ export function createReviewState(
 	});
 
 	const previewQuery = createQuery(() => {
-		// Resolve the effective operation mode ONCE in this reactive callback so it
-		// participates in the queryKey. getEffectiveOperationMode reads reactive
-		// state not otherwise covered by the key (job.operation_mode_override,
-		// config.output.operation_mode, folder/subfolder format); without it here a
-		// config/override mode change with the other key parts unchanged would
-		// reuse a stale preview. queryFn captures the same value as the key.
 		const operationMode = getEffectiveOperationMode();
 		return {
 			queryKey: [
@@ -803,21 +626,17 @@ export function createReviewState(
 		};
 	});
 
-	let preview = $derived(previewQuery.data ?? null);
-	let previewNeedsDestination = $derived(
+	const preview = $derived(previewQuery.data ?? null);
+	const previewNeedsDestination = $derived(
 		!!currentMovie && getEffectiveOperationMode() === 'organize' && !destinationPath.trim(),
 	);
 
 	const mutations = createReviewMutations({
 		getJobId: activeJobId,
-		isCurrentOperation: (candidateJobId, candidateGeneration) =>
-			candidateJobId === jobId && candidateGeneration === routeGeneration,
+		isCurrentOperation,
 		getRouteGeneration: () => activeGeneration(),
 		getJob: () => job,
-		setJob: (nextJob, expectedJobId = nextJob.id, expectedGeneration = routeGeneration) => {
-			if (expectedJobId === jobId && expectedGeneration === routeGeneration && nextJob.id === jobId)
-				acceptJobSnapshot(nextJob);
-		},
+		setJob: setJobIfCurrent,
 		skipJobSync: () => {
 			skipJobSync = true;
 		},
@@ -828,11 +647,12 @@ export function createReviewState(
 		getCropMetrics: () => posterCropController.cropMetrics,
 		getCropBox: () => posterCropController.cropBox,
 		getQueryClient: () => queryClient,
-		onRefreshFailure: (error) => {
-			collisionRefreshError = error instanceof Error ? error.message : m.review_refresh_error();
+		onRefreshFailure: (refreshErr) => {
+			creditSync.collisionRefreshError =
+				refreshErr instanceof Error ? refreshErr.message : m.review_refresh_error();
 		},
 		onRefreshSuccess: () => {
-			collisionRefreshError = null;
+			creditSync.collisionRefreshError = null;
 		},
 		getCurrentMovieIndex: () => currentMovieIndex,
 		setCurrentMovieIndex: (index) => {
@@ -858,8 +678,6 @@ export function createReviewState(
 		updateBatchMoviePosterCrop: (mutationJobId, resultId, crop, maxPosterHeight, identity) =>
 			apiClient.updateBatchMoviePosterCrop(mutationJobId, resultId, {
 				...crop,
-				// Omit max_poster_height when null OR undefined so a nullable crop
-				// height is never serialized as `max_poster_height: null`.
 				...(maxPosterHeight != null ? { max_poster_height: maxPosterHeight } : {}),
 				...(identity
 					? {
@@ -875,40 +693,23 @@ export function createReviewState(
 		getSelectedMovieIds: () => selectedMovieIds,
 		clearSelectedMovieIds: selection.deselectAllMovies,
 		deleteSelectedMovieId: selection.deleteSelectedMovieId,
-		toastSuccess: (message, duration) => toastStore.success(message, duration),
-		toastError: (message, duration) => toastStore.error(message, duration),
-		clearEditStorage,
-		clearEditedMovies,
-		clearPosterPreviewOverrides,
+		toastSuccess,
+		toastError,
+		clearEditStorage: overlayStorage.clearEditStorage,
+		clearEditedMovies: overlayStorage.clearEditedMovies,
+		clearPosterPreviewOverrides: overlayStorage.clearPosterPreviewOverrides,
 	});
 
-	function updateCurrentMovie(movie: Movie) {
-		if (!currentResult?.movie) return;
-
-		const isActuallyModified = !equal(movie, currentResult.movie);
-
-		if (isActuallyModified) {
-			// Post-HARDENING: delete-then-set re-inserts the entry at the tail,
-			// so editedMovies iteration order reflects real edit recency —
-			// multipart save dedupe picks the freshest sibling overlay (codex r11).
-			editedMovies.delete(currentResult.file_path);
-			editedMovies.set(currentResult.file_path, movie);
-
-			if (
-				movie.poster_url !== currentResult.movie?.poster_url ||
-				movie.cropped_poster_url !== currentResult.movie?.cropped_poster_url
-			) {
-				posterPreviewOverrides.delete(currentResult.file_path);
-			}
-		} else {
-			editedMovies.delete(currentResult.file_path);
-		}
-	}
-
-	function resetCurrentMovie() {
-		if (!currentResult?.movie) return;
-		editedMovies.delete(currentResult.file_path);
-	}
+	const mediaActions = createReviewMediaActions({
+		getJobId: () => jobId,
+		getJob: () => job,
+		getCurrentResult: () => currentResult,
+		getCurrentMovie: () => currentMovie,
+		getEditedMovies: () => editedMovies,
+		updateCurrentMovie: overlayStorage.updateCurrentMovie,
+		clearPosterPreviewOverride: overlayStorage.clearPosterPreviewOverride,
+		applyPosterFromUrl: (resultId, url) => mutations.applyPosterFromUrl(resultId, url),
+	});
 
 	async function bulkExcludeMovies() {
 		if (selectedMovieIds.size === 0) return;
@@ -944,180 +745,8 @@ export function createReviewState(
 		await rescrapeController.executeBulkRescrape(mode);
 	}
 
-	function clearPosterPreviewOverride() {
-		if (!currentResult) return;
-		posterPreviewOverrides.delete(currentResult.file_path);
-	}
-
-	// The scraped-image revert baseline. The backend populates the
-	// poster-original group (OriginalPosterURL/OriginalCroppedPosterURL/
-	// OriginalShouldCropPoster/OriginalCoverURL) at scrape + rescrape time, so
-	// the authoritative baseline lives on the movie itself — reading it from
-	// the movie (not a one-shot snapshot map) means it stays correct across an
-	// in-review rescrape, where the snapshot maps would go stale and Reset
-	// would restore the *prior* content's image. The `|| current` fallback
-	// covers older movies persisted before the baseline was eagerly set.
-	//
-	// The fallback reads from the unedited loaded movie (`currentResult.movie`)
-	// — NOT `currentMovie`, which may already be an `editedMovies` override.
-	// Anchoring the fallback to the edited movie would make the baseline drift
-	// with the edit, so Reset (which compares the edited `currentMovie` against
-	// this baseline) would no-op incorrectly for legacy rows.
-	const posterBaseline = $derived.by(() => {
-		if (!currentResult || !currentResult.movie) return undefined;
-		const loaded = currentResult.movie;
-		return {
-			poster_url: loaded.original_poster_url || loaded.poster_url || '',
-			cropped_poster_url: loaded.original_cropped_poster_url || loaded.cropped_poster_url || '',
-			should_crop_poster: loaded.original_should_crop_poster ?? loaded.should_crop_poster ?? false,
-		};
-	});
-
-	const coverBaseline = $derived.by(() => {
-		if (!currentResult || !currentResult.movie) return undefined;
-		const loaded = currentResult.movie;
-		return loaded.original_cover_url || loaded.cover_url || '';
-	});
-
-	// Whether the current movie has drifted from its scraped baseline — mirrors
-	// resetPoster/resetCover's no-op guards so the Reset button is disabled
-	// exactly when Reset would do nothing (UX: no "reset" when already at baseline).
-	const canResetPoster = $derived.by(() => {
-		if (!currentResult || !currentMovie) return false;
-		const original = posterBaseline;
-		if (!original) return false;
-		// No scraped poster baseline AND no pending crop: nothing to restore.
-		// Pending geometry alone makes Reset meaningful even for cover-fallback
-		// movies (empty baseline poster_url) — it restores the scraped intent
-		// and clears the crop.
-		if (!original.poster_url && currentMovie.poster_crop_bounds == null) return false;
-		return (
-			currentMovie.poster_url !== original.poster_url ||
-			currentMovie.cropped_poster_url !== original.cropped_poster_url ||
-			currentMovie.should_crop_poster !== original.should_crop_poster ||
-			// pending manual crop geometry is drift from the baseline even when
-			// URL/intent fields happen to match it
-			currentMovie.poster_crop_bounds != null
-		);
-	});
-
-	const canResetCover = $derived.by(() => {
-		if (!currentResult || !currentMovie) return false;
-		const original = coverBaseline;
-		if (original === undefined || original === '') return false;
-		return currentMovie.cover_url !== original;
-	});
-
-	function resetPoster() {
-		if (!currentResult || !currentMovie) return;
-
-		const original = posterBaseline;
-		if (!original) return;
-		// see canResetPoster: pending geometry alone makes Reset meaningful
-		if (!original.poster_url && currentMovie.poster_crop_bounds == null) return;
-
-		const posterChanged =
-			currentMovie.poster_url !== original.poster_url ||
-			currentMovie.cropped_poster_url !== original.cropped_poster_url ||
-			currentMovie.should_crop_poster !== original.should_crop_poster ||
-			currentMovie.poster_crop_bounds != null;
-		if (!posterChanged) return;
-
-		// No restorable URL when the baseline is empty (cover-only fallback).
-		if (original.poster_url !== '' && original.poster_url !== currentMovie.poster_url) {
-			mutations.applyPosterFromUrl(currentResult!.result_id, original.poster_url);
-		} else {
-			updateCurrentMovie(
-				// explicit null: the next save clears stored crop geometry on the
-				// server (an omitted key would preserve it)
-				clearCropGeometry({
-					...currentMovie,
-					cropped_poster_url: original.cropped_poster_url,
-					should_crop_poster: original.should_crop_poster,
-				}),
-			);
-			// Multipart: poster state is movie-wide and each part's save PATCHes
-			// all parts — propagate the reset into sibling overlays too, or a
-			// sibling's pending edit can out-race this part's save and restore
-			// the geometry that was just cleared.
-			if (job) {
-				for (const fp of siblingResultFilePaths(
-					job.results as Record<string, FileResult>,
-					currentResult!.result_id,
-				)) {
-					if (fp === currentResult!.file_path) continue;
-					const sibling = editedMovies.get(fp);
-					if (sibling) {
-						editedMovies.set(
-							fp,
-							clearCropGeometry({
-								...sibling,
-								poster_url: original.poster_url,
-								cropped_poster_url: original.cropped_poster_url,
-								should_crop_poster: original.should_crop_poster,
-							}),
-						);
-					}
-				}
-			}
-			clearPosterPreviewOverride();
-		}
-	}
-
-	function resetCover() {
-		if (!currentResult || !currentMovie) return;
-
-		const original = coverBaseline;
-		if (original === undefined || original === '') return;
-
-		if (currentMovie.cover_url === original) return;
-
-		updateCurrentMovie({ ...currentMovie, cover_url: original });
-	}
-
-	async function useScreenshotAsPoster(url: string) {
-		if (!currentMovie || !currentResult) return;
-
-		const confirmed = await confirmDialog(
-			m.review_set_as_poster_title(),
-			m.review_set_as_poster_confirm(),
-		);
-
-		if (!confirmed) return;
-
-		clearPosterPreviewOverride();
-		mutations.applyPosterFromUrl(currentResult!.result_id, url);
-	}
-
-	async function useScreenshotAsCover(url: string) {
-		if (!currentMovie || !currentResult) return;
-
-		const confirmed = await confirmDialog(
-			m.review_set_as_cover_title(),
-			m.review_set_as_cover_confirm(),
-		);
-
-		if (!confirmed) return;
-
-		updateCurrentMovie({ ...currentMovie, cover_url: url });
-	}
-
-	function clearEditStorage() {
-		if (!browser) return;
-		sessionStorage.removeItem(editedMoviesStorageKey);
-		sessionStorage.removeItem(posterPreviewOverridesStorageKey);
-	}
-
-	function clearEditedMovies() {
-		editedMovies.clear();
-	}
-
-	function clearPosterPreviewOverrides() {
-		posterPreviewOverrides.clear();
-	}
-
 	async function saveAllEdits() {
-		if (pendingMovieSave || reviewRefreshBlocked()) return;
+		if (pendingMovieSave || creditSync.reviewRefreshBlocked()) return;
 		const targetJobId = activeJobId();
 		const targetGeneration = activeGeneration();
 		const token = Symbol('movie-save');
@@ -1129,9 +758,6 @@ export function createReviewState(
 					generation: targetGeneration,
 				}),
 			);
-			// allSettled lets the mutation reconcile successful and rejected families.
-			// A fresh baseline does not mean every edit was saved: callers must stop
-			// before Apply when any family still needs an explicit save retry.
 			const rejected = result.rows.filter((row) => row.status === 'rejected');
 			if (rejected.length > 0) {
 				throw Object.assign(
@@ -1148,21 +774,20 @@ export function createReviewState(
 		getJobId: activeJobId,
 		getIsUpdateMode: () => isUpdateMode,
 		getJob: () => job,
-		setJob: (nextJob, expectedJobId = nextJob.id, expectedGeneration = routeGeneration) => {
-			if (expectedJobId === jobId && expectedGeneration === routeGeneration && nextJob.id === jobId)
-				acceptJobSnapshot(nextJob);
-		},
+		setJob: setJobIfCurrent,
 		getDestinationPath: () => destinationPath,
 		getOrganizeOperation: () => organizeOperation,
 		getOperationMode: () => getEffectiveOperationMode(),
 		getEditedMovies: () => editedMovies,
 		saveAllEdits: async () => {
 			await saveAllEdits();
-			// A catalog refresh can fail while the pre-Apply save is in flight.
-			// Reject inside the controller's handled path before it starts Apply.
-			if (creditWritesBlocked) {
+			if (creditSync.creditWritesBlocked) {
 				throw Object.assign(
-					new Error(creditMutationError ?? collisionRefreshError ?? m.common_loading()),
+					new Error(
+						creditSync.creditMutationError ??
+							creditSync.collisionRefreshError ??
+							m.common_loading(),
+					),
 					{
 						code: 'APPLY_NOT_STARTED',
 					},
@@ -1177,12 +802,6 @@ export function createReviewState(
 			setOrganizing(nextOrganizing);
 		},
 		setOrganizeProgress: (nextProgress) => {
-			// Monotonic high-water guard: the organize bar must never move backward
-			// during a run. Aggregate progress-stream messages are already monotonic
-			// (backend high-water mutex); this guards against any per-file message
-			// that slips through the controller's bar-drive filter and out-of-order
-			// delivery. An explicit 0 resets the bar for a fresh run
-			// (prepareOrganizeRun -> setOrganizeProgress(0)); allow it through.
 			const next = nextOrganizeProgress(organizeProgress, nextProgress);
 			if (next !== null) {
 				organizeProgress = next;
@@ -1194,24 +813,24 @@ export function createReviewState(
 			expectedOrganizeFilePaths = nextPaths;
 		},
 		clearWebSocketMessages: websocketStore.clearMessages,
-		toastSuccess: (message, duration) => toastStore.success(message, duration),
-		toastError: (message, duration) => toastStore.error(message, duration),
+		toastSuccess,
+		toastError,
 		toastInfo: (message, duration) => toastStore.info(message, duration),
 		recordApplyAccepted: (generation) => {
-			committedWarningViews.clear();
+			creditSync.clearCommittedWarnings();
 			if (!currentApplyRecovery || currentApplyRecovery.jobId !== jobId) return;
 			currentApplyRecovery.acceptedApplyGeneration = generation;
 			writeOwnedApplyRecovery(currentApplyRecovery);
 		},
-		recordApplyFailure: (filePath, error) => {
+		recordApplyFailure: (filePath, applyErr) => {
 			const recovery = currentApplyRecovery ?? readApplyRecovery(jobId);
 			if (recovery) {
-				recovery.failed[filePath] = error ?? 'Operation failed';
+				recovery.failed[filePath] = applyErr ?? 'Operation failed';
 				writeOwnedApplyRecovery(recovery);
 			}
 		},
 		recordApplySuccess: (filePath) => {
-			rememberCommittedWarnings();
+			creditSync.rememberCommittedWarnings();
 			const recovery = currentApplyRecovery ?? readApplyRecovery(jobId);
 			if (recovery) {
 				delete recovery.failed[filePath];
@@ -1227,15 +846,13 @@ export function createReviewState(
 			applyRecoveryStore.clearOwned(jobId);
 		},
 		navigateBrowse: async (completedApplyGeneration) => {
-			// Cleanup warnings may arrive after the controller scheduled its timer,
-			// or while source validation awaits I/O. Keep either live or REST warning visible.
 			const hasRecoveryWarning = () =>
 				expectedOrganizeFilePaths.some(
 					(path) =>
 						!job?.excluded?.[path] &&
 						(!!fileStatuses.get(path)?.recovery_warning ||
 							!!job?.results?.[path]?.recovery_warning ||
-							!!currentCommittedWarning(path)),
+							!!creditSync.currentCommittedWarning(path)),
 				);
 			if (
 				leavingReview ||
@@ -1245,8 +862,6 @@ export function createReviewState(
 				hasRecoveryWarning()
 			)
 				return;
-			// Only successful automatic completion from Jobs requests this job's
-			// source. Validate at return time, never by doing filesystem I/O on polls.
 			const targetJobId = jobId;
 			const targetGeneration = routeGeneration;
 			const targetApplyGeneration = completedApplyGeneration;
@@ -1261,11 +876,9 @@ export function createReviewState(
 					);
 					source = listing.current_path || undefined;
 				} catch {
-					// Missing/moved, inaccessible, or legacy sources retain last Browse.
 					source = undefined;
 				}
 			}
-			// The user may leave Review or switch jobs while validation is in flight.
 			if (
 				disposed ||
 				jobId !== targetJobId ||
@@ -1280,8 +893,7 @@ export function createReviewState(
 			if (source) void goto('/browse', { state: { browseReturnPath: source } });
 			else void goto('/browse');
 		},
-		isCurrentOperation: (candidateJobId, candidateGeneration) =>
-			candidateJobId === jobId && candidateGeneration === routeGeneration,
+		isCurrentOperation,
 		getRouteGeneration: () => activeGeneration(),
 		api: {
 			getBatchJob: (nextJobId) => apiClient.getBatchJob(nextJobId, true),
@@ -1290,82 +902,25 @@ export function createReviewState(
 		},
 	});
 
-	// View-only committed warnings are sticky within their admitted operation.
-	// A same-generation warningless/Failed snapshot is not a cleanup receipt.
-	const committedWarningViews = new SvelteMap<string, { generation: number; warning: string }>();
-	function rememberCommittedWarnings() {
-		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
-		if (generation === undefined || job?.id !== jobId || job.apply_generation !== generation)
-			return;
-		for (const path of expectedOrganizeFilePaths) {
-			if (job.excluded?.[path]) continue;
-			// A running N+1 snapshot can still contain N's unprocessed result.
-			// Only terminal REST reconciliation or validated live success proves publication.
-			const terminal = ['completed', 'organized', 'reverted', 'failed', 'cancelled'].includes(
-				job.status,
-			);
-			const warning =
-				fileStatuses.get(path)?.recovery_warning ||
-				(terminal ? job.results?.[path]?.recovery_warning : undefined);
-			if (!warning) continue;
-			const previous = committedWarningViews.get(path);
-			if (previous?.generation !== generation || previous.warning !== warning) {
-				committedWarningViews.set(path, { generation, warning });
-			}
-		}
-	}
 	function acceptJobSnapshot(nextJob: BatchJobResponse | null) {
-		invalidateScrapersIfProfileChanged(nextJob);
+		profileStore.invalidateScrapersIfProfileChanged(nextJob);
 		job = reconcileJobSnapshot(job, nextJob);
-		// Capture positive evidence at validated state ingress, even if another
-		// same-generation snapshot replaces it before a render/effect flush.
-		rememberCommittedWarnings();
-	}
-	$effect(() => {
-		const jobGeneration = job?.apply_generation;
-		const paths = expectedOrganizeFilePaths;
-		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
-		untrack(() => {
-			for (const [path, previous] of committedWarningViews) {
-				if (
-					!paths.includes(path) ||
-					(generation !== undefined && previous.generation !== generation) ||
-					(jobGeneration !== undefined && jobGeneration > previous.generation)
-				)
-					committedWarningViews.delete(path);
-			}
-		});
-	});
-	function currentCommittedWarning(path: string): string | undefined {
-		const observation = committedWarningViews.get(path);
-		const generation = organizeController.retryOptions?.acceptedApplyGeneration;
-		return generation !== undefined &&
-			observation?.generation === generation &&
-			job?.id === jobId &&
-			job?.apply_generation === generation &&
-			expectedOrganizeFilePaths.includes(path) &&
-			!job?.excluded?.[path]
-			? observation.warning
-			: undefined;
+		creditSync.rememberCommittedWarnings();
 	}
 
 	const rescrapeController = createReviewRescrapeStore({
 		getJobId: activeJobId,
-		isCurrentOperation: (candidateJobId, candidateGeneration) =>
-			candidateJobId === jobId && candidateGeneration === routeGeneration,
+		isCurrentOperation,
 		getRouteGeneration: () => activeGeneration(),
 		getCurrentResult: () => currentResult,
 		getJob: () => job,
-		setJob: (nextJob, expectedJobId = nextJob.id, expectedGeneration = routeGeneration) => {
-			if (expectedJobId === jobId && expectedGeneration === routeGeneration && nextJob.id === jobId)
-				acceptJobSnapshot(nextJob);
-		},
+		setJob: setJobIfCurrent,
 		getEditedMovies: () => editedMovies,
-		getAvailableScrapers: () => availableScrapers,
+		getAvailableScrapers: () => profileStore.availableScrapers,
 		setAvailableScrapers: (scrapers) => {
-			availableScrapers = scrapers;
+			profileStore.availableScrapers = scrapers;
 		},
-		prepareScrapers: () => invalidateScrapersIfProfileChanged(job),
+		prepareScrapers: () => profileStore.invalidateScrapersIfProfileChanged(job),
 		executeBulkRescrapeRequest: (params) =>
 			runForJob(params.jobId, () => mutations.bulkRescrapeMutation.mutateAsync(params)),
 		onBulkRescrapeComplete: (result, targetJobId) => {
@@ -1384,10 +939,10 @@ export function createReviewState(
 			void queryClient.invalidateQueries({ queryKey: ['batch-job', targetJobId] });
 			void queryClient.invalidateQueries({ queryKey: ['batch-job-slim', targetJobId] });
 		},
-		toastSuccess: (message, duration) => toastStore.success(message, duration),
-		toastError: (message, duration) => toastStore.error(message, duration),
+		toastSuccess,
+		toastError,
 		api: {
-			getScrapers: () => ensureScrapersForActiveProfile(),
+			getScrapers: () => profileStore.ensureScrapersForActiveProfile(),
 			rescrapeBatchMovie: (nextJobId, resultId, req) =>
 				apiClient.rescrapeBatchMovie(nextJobId, resultId, req),
 		},
@@ -1396,8 +951,7 @@ export function createReviewState(
 	const posterCropController = createReviewPosterCropStore({
 		getBrowser: () => browser,
 		getJobId: activeJobId,
-		isCurrentOperation: (candidateJobId, candidateGeneration) =>
-			candidateJobId === jobId && candidateGeneration === routeGeneration,
+		isCurrentOperation,
 		getRouteGeneration: () => activeGeneration(),
 		getCurrentMovie: () => currentMovie,
 		getCurrentResult: () => currentResult,
@@ -1407,10 +961,6 @@ export function createReviewState(
 		mutatePosterCropAsync: (mutationJobId, resultId, crop, maxPosterHeightArg, identity) =>
 			mutations.applyPosterCropAsync(mutationJobId, resultId, crop, maxPosterHeightArg, identity),
 	});
-
-	function hasChanges(filePath: string): boolean {
-		return editedMovies.has(filePath);
-	}
 
 	function openDestinationBrowser() {
 		tempDestinationPath = destinationPath;
@@ -1424,32 +974,6 @@ export function createReviewState(
 
 	function cancelDestination() {
 		showDestinationBrowser = false;
-	}
-
-	function previewImageURL(url: string | undefined): string {
-		if (!url) return '';
-		if (url.startsWith('/api/v1/') || url.startsWith('/')) return url;
-		return apiClient.getPreviewImageURL(url);
-	}
-
-	function openScreenshotViewer(index: number) {
-		if (!currentMovie?.screenshot_urls) return;
-		imageViewerImages = currentMovie.screenshot_urls.map((url) => previewImageURL(url));
-		imageViewerIndex = index;
-		imageViewerTitle = undefined;
-		showImageViewer = true;
-	}
-
-	function openCoverViewer() {
-		if (!currentMovie?.cover_url) return;
-		imageViewerImages = [previewImageURL(currentMovie.cover_url)];
-		imageViewerIndex = 0;
-		imageViewerTitle = 'Cover/Fanart';
-		showImageViewer = true;
-	}
-
-	function closeImageViewer() {
-		showImageViewer = false;
 	}
 
 	function excludeCurrentMovie() {
@@ -1529,8 +1053,6 @@ export function createReviewState(
 	}
 
 	function defaultApplyPaths(): string[] {
-		// A retry list is a server-side subset. The main Apply action must still
-		// include every reviewable file; Retry Failed supplies only failed paths.
 		return creditBlockedResults.length > 0
 			? [
 					...getApplyEligibleFilePaths(job),
@@ -1562,7 +1084,7 @@ export function createReviewState(
 		modeArg = getEffectiveOperationMode(),
 		expectedApplyGeneration?: number,
 	) {
-		if (organizing || pendingMovieSave !== null || reviewRefreshBlocked()) return;
+		if (organizing || pendingMovieSave !== null || creditSync.reviewRefreshBlocked()) return;
 		const targetJobId = jobId;
 		if (
 			!prepareApplyRecovery({
@@ -1600,7 +1122,7 @@ export function createReviewState(
 		retryPaths: string[] = defaultApplyPaths(),
 		expectedApplyGeneration?: number,
 	) {
-		if (organizing || pendingMovieSave !== null || reviewRefreshBlocked()) return;
+		if (organizing || pendingMovieSave !== null || creditSync.reviewRefreshBlocked()) return;
 		const targetJobId = jobId;
 		const request: UpdateRequest = options ?? { overrides: buildReviewOverrides() };
 		if (
@@ -1625,14 +1147,17 @@ export function createReviewState(
 	}
 
 	async function retryFailed() {
-		if (recoveryStorageError || organizing || pendingMovieSave !== null || reviewRefreshBlocked())
+		if (
+			recoveryStorageError ||
+			organizing ||
+			pendingMovieSave !== null ||
+			creditSync.reviewRefreshBlocked()
+		)
 			return;
 		const targetJobId = jobId;
 		const currentOptions = organizeController.retryOptions;
 		const recovery = organizeController.hasApplyContext ? null : readApplyRecovery(targetJobId);
 		const options = currentOptions ?? recovery;
-		// A failed row or apply_plan does not contain the original copy/link mode.
-		// Only an exact accepted-generation receipt and its original options authorize retry.
 		if (!options) return;
 		const paths = failedApplyPaths(recovery);
 		if (paths.length === 0) return;
@@ -1663,10 +1188,6 @@ export function createReviewState(
 		}
 	}
 
-	let existingNfo = $state<ExistingNFOResponse | null>(null);
-	let nfoDifferences = $state<FieldDifference[] | undefined>(undefined);
-	let existingNfoTimer: ReturnType<typeof setTimeout> | undefined;
-	let existingNfoGen = 0;
 	let lastRouteJobId = teardownJobId;
 
 	$effect(() => {
@@ -1675,17 +1196,10 @@ export function createReviewState(
 		const previousJobId = lastRouteJobId;
 		lastRouteJobId = currentJobId;
 		leavingReview = false;
-		committedWarningViews.clear();
 		if (previousJobId) cancelJobDetailQuery(previousJobId);
 		routeGeneration += 1;
 		pendingMovieSave = null;
-		pendingCreditMutations.clear();
-		creditMutationErrors.clear();
-		collisionRefreshToken += 1;
-		creditGuidanceFilePath = null;
-		creditGuidanceRequest += 1;
-		collisionRefreshPending = false;
-		collisionRefreshError = null;
+		creditSync.resetForJob();
 		recoveryStorageError = null;
 		currentApplyRecovery = null;
 		operationScope = null;
@@ -1698,8 +1212,6 @@ export function createReviewState(
 		mutations.fieldOverrideMutation.reset();
 		organizeController.cleanup();
 		posterCropController.cleanup();
-		if (existingNfoTimer) clearTimeout(existingNfoTimer);
-		existingNfoGen += 1;
 
 		untrack(() => {
 			skipJobSync = false;
@@ -1715,10 +1227,6 @@ export function createReviewState(
 			showDestinationBrowser = false;
 			tempDestinationPath = '';
 			showTrailerModal = false;
-			showImageViewer = false;
-			imageViewerImages = [];
-			imageViewerIndex = 0;
-			imageViewerTitle = undefined;
 			showAllSidebarScreenshots = false;
 			showFullSourcePath = false;
 			showImagePanelContent = true;
@@ -1727,13 +1235,9 @@ export function createReviewState(
 			showOutputPreviewModal = false;
 			showImageManagerModal = false;
 			posterCropController.resetForJob();
-			availableScrapers = [];
-			scrapersProfileId = null;
-			swappingProfile = false;
-			suggestedProfileDestination = null;
+			profileStore.resetForJob();
 			rescrapeController.resetForJob();
-			existingNfo = null;
-			nfoDifferences = undefined;
+			mediaActions.resetForJob();
 		});
 
 		untrack(() => {
@@ -1743,8 +1247,6 @@ export function createReviewState(
 
 	$effect(() => {
 		const loadedJob = job;
-		// A local pending, rejected, or acknowledged attempt must not adopt disk
-		// authority belonging to another tab or clear it using a cached snapshot.
 		if (!loadedJob || loadedJob.id !== jobId || organizing || organizeController.hasApplyContext)
 			return;
 		const recovery = readApplyRecovery(loadedJob.id);
@@ -1757,199 +1259,27 @@ export function createReviewState(
 	});
 
 	$effect(() => {
-		const jid = jobId;
-		const rid = currentResult?.result_id;
-		const gen = ++existingNfoGen;
-		if (existingNfoTimer) clearTimeout(existingNfoTimer);
-		if (!jid || !rid) {
-			existingNfo = null;
-			nfoDifferences = undefined;
-			return;
-		}
-		existingNfo = null;
-		nfoDifferences = undefined;
-		existingNfoTimer = setTimeout(async () => {
-			try {
-				const resp = await apiClient.getExistingNFO(jid, rid);
-				if (gen !== existingNfoGen) return;
-				existingNfo = resp;
-				nfoDifferences = resp.nfo_differences;
-			} catch {
-				if (gen !== existingNfoGen) return;
-				existingNfo = null;
-				nfoDifferences = undefined;
-			}
-		}, 200);
-		return () => {
-			if (existingNfoTimer) clearTimeout(existingNfoTimer);
-		};
-	});
-
-	$effect(() => {
 		currentMovieIndex;
 		showFullSourcePath = false;
-	});
-
-	$effect(() => {
-		if (!browser) return;
-		localStorage.setItem(
-			SHOW_FIELD_SCRAPER_SOURCES_KEY,
-			showFieldScraperSources ? 'true' : 'false',
-		);
-	});
-
-	$effect(() => {
-		if (!browser) return;
-		if (!viewModeInitialized) return;
-		localStorage.setItem(VIEW_MODE_KEY, viewMode);
 	});
 
 	$effect(() => {
 		posterCropController.persistToStorage(posterCropStatesStorageKey);
 	});
 
-	/**
-	 * Restore editedMovies + posterPreviewOverrides from sessionStorage.
-	 *
-	 * MUST be declared BEFORE the persistence $effects (below) so it runs
-	 * first on mount — otherwise the persistence effect's removeItem-
-	 * when-empty branch (which fires its initial-mount run before this
-	 * restore completes) destroys the sessionStorage entry before this
-	 * restore reads it (the original 683b4a1e bug: every reload wiped
-	 * in-progress edits because persistence's initial-mount run raced
-	 * ahead of restore). $effect effects run in declaration order on
-	 * the initial flush, so declaring this first guarantees the restore
-	 * populates editedMovies before persistence's removeItem branch
-	 * observes (the now-stale) size===0.
-	 */
-	$effect(() => {
-		if (!browser) return;
-		// Clear job-scoped state before restoring so edits/overrides from a
-		// PREVIOUS jobId cannot leak into the new job. This effect's only reactive
-		// dependencies are the jobId-derived storage keys, so it re-runs exactly
-		// on mount (maps already empty — clear is a no-op) and on jobId change
-		// (clears the prior job's in-memory entries before merging the new job's
-		// saved ones). Untracked so the clear does not trip the persistence
-		// effects' removeItem-when-empty branch mid-restore. Prior-job edits are
-		// already safe in sessionStorage under the prior job's key (the
-		// persistence effects wrote them on every edit).
-		untrack(() => {
-			editedMovies.clear();
-			posterPreviewOverrides.clear();
-		});
-		const savedEditedMovies = sessionStorage.getItem(editedMoviesStorageKey);
-		if (savedEditedMovies) {
-			try {
-				const parsed = JSON.parse(savedEditedMovies) as Record<string, Movie>;
-				untrack(() => {
-					for (const [k, v] of Object.entries(parsed)) {
-						editedMovies.set(k, v);
-					}
-				});
-			} catch {
-				sessionStorage.removeItem(editedMoviesStorageKey);
-			}
-		}
-		const savedOverrides = sessionStorage.getItem(posterPreviewOverridesStorageKey);
-		if (savedOverrides) {
-			try {
-				const parsed = JSON.parse(savedOverrides) as Record<string, PosterPreviewOverride>;
-				untrack(() => {
-					for (const [k, v] of Object.entries(parsed)) {
-						posterPreviewOverrides.set(k, v);
-					}
-				});
-			} catch {
-				sessionStorage.removeItem(posterPreviewOverridesStorageKey);
-			}
-		}
-	});
-
-	$effect(() => {
-		if (!browser) return;
-		if (editedMovies.size === 0) {
-			sessionStorage.removeItem(editedMoviesStorageKey);
-			return;
-		}
-		const entries: Record<string, Movie> = {};
-		editedMovies.forEach((v, k) => {
-			entries[k] = v;
-		});
-		sessionStorage.setItem(editedMoviesStorageKey, JSON.stringify(entries));
-	});
-
-	$effect(() => {
-		if (!browser) return;
-		if (posterPreviewOverrides.size === 0) {
-			sessionStorage.removeItem(posterPreviewOverridesStorageKey);
-			return;
-		}
-		const entries: Record<string, PosterPreviewOverride> = {};
-		posterPreviewOverrides.forEach((v, k) => {
-			entries[k] = v;
-		});
-		sessionStorage.setItem(posterPreviewOverridesStorageKey, JSON.stringify(entries));
-	});
-
 	$effect(() => {
 		const unsubscribe = websocketStore.subscribe((ws) => {
 			organizeController.handleWebSocketMessage(ws.messages.at(-1));
 		});
-
 		return unsubscribe;
 	});
 
 	onMount(() => {
 		if (browser) {
-			showFieldScraperSources = localStorage.getItem(SHOW_FIELD_SCRAPER_SOURCES_KEY) === 'true';
-			const savedViewMode = localStorage.getItem(VIEW_MODE_KEY);
-			const urlViewMode = urlParamToViewMode(
-				new URL(window.location.href).searchParams.get(VIEW_MODE_URL_PARAM),
-			);
-			if (urlViewMode) {
-				// An explicit ?view= param wins over storage and config: the URL is
-				// user-authored state (shared link, refresh), so 'detail' IS restored
-				// here even though it is not restored from localStorage below.
-				viewMode = urlViewMode;
-			} else if (
-				savedViewMode === 'grid-cover' ||
-				savedViewMode === 'grid-poster' ||
-				savedViewMode === 'grid'
-			) {
-				viewMode = savedViewMode === 'grid' ? 'grid-poster' : savedViewMode;
-			} else {
-				// 'detail' is intentionally NOT restored from storage here, even
-				// though it is a valid view mode. 'detail' is a transient drill-in
-				// state reached by clicking a grid card (+page.svelte), not a list-
-				// view preference. Restoring it would make the review list open in
-				// detail view after a user drilled into one movie and navigated
-				// away — the configured default (cfgDefault below) should govern
-				// the initial list view instead. Only the grid variants persist as
-				// genuine view-mode preferences.
-				const cfgDefault = config?.webui?.default_review_view ?? 'grid-poster';
-				if (
-					cfgDefault === 'grid-cover' ||
-					cfgDefault === 'grid-poster' ||
-					cfgDefault === 'detail'
-				) {
-					viewMode = cfgDefault;
-				} else {
-					console.warn(
-						`Invalid webui.default_review_view value "${cfgDefault}", falling back to "grid-poster"`,
-					);
-					viewMode = 'grid-poster';
-				}
-			}
-			viewModeInitialized = true;
+			viewPrefs.initFromStorage(profileStore.config?.webui?.default_review_view);
 			untrack(() => {
 				posterCropController.loadFromStorage(posterCropStatesStorageKey);
 			});
-
-			// editedMovies + posterPreviewOverrides restore moved to a $effect
-			// declared before the persistence $effects above — restore-on-mount
-			// now runs as an $effect (in declaration order, before persistence)
-			// so the persistence effect's initial-mount removeItem-when-empty
-			// branch no longer destroys the entries before restore reads them.
 		}
 
 		window.addEventListener('resize', posterCropController.handleWindowResize);
@@ -1966,129 +1296,6 @@ export function createReviewState(
 		posterCropController.cleanup();
 	});
 
-	function reviewRefreshBlocked(): boolean {
-		if (!creditWritesBlocked) return false;
-		toastStore.warning(creditMutationError ?? collisionRefreshError ?? m.common_loading());
-		return true;
-	}
-
-	const beginCreditMutation: BeginCreditMutation = (key, movieContentId) => {
-		if (
-			disposed ||
-			organizing ||
-			pendingMovieSave !== null ||
-			pendingCreditMutations.size > 0 ||
-			collisionRefreshPending
-		)
-			return null;
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		const token = Symbol(key);
-		let finished = false;
-		const isCurrent = () =>
-			!disposed && jobId === targetJobId && routeGeneration === targetGeneration;
-		pendingCreditMutations.add(token);
-		return {
-			isCurrent,
-			async finish(error) {
-				if (finished || !isCurrent() || !pendingCreditMutations.has(token)) return;
-				finished = true;
-				try {
-					if (error != null) {
-						creditMutationErrors.set(
-							key,
-							error instanceof Error && error.message
-								? error.message
-								: m.editor_movie_name_update_failed(),
-						);
-					} else {
-						creditMutationErrors.delete(key);
-						await refreshAfterCollision(movieContentId);
-					}
-				} finally {
-					if (isCurrent()) pendingCreditMutations.delete(token);
-				}
-			},
-		};
-	};
-
-	async function refreshAfterCollision(movieContentId: string): Promise<void> {
-		const targetJobId = jobId;
-		const targetGeneration = routeGeneration;
-		const refreshToken = ++collisionRefreshToken;
-		const targetMovieKey = movieContentId.trim().toLowerCase();
-		const baselineJob = job;
-		const targetFilePaths = Object.entries(baselineJob?.results ?? {})
-			.filter(([, result]) =>
-				[result.movie_id, result.movie?.id, result.movie?.code, result.movie?.content_id].some(
-					(value) => typeof value === 'string' && value.trim().toLowerCase() === targetMovieKey,
-				),
-			)
-			.map(([filePath]) => filePath);
-		collisionRefreshError = null;
-		collisionRefreshPending = true;
-
-		try {
-			const refreshed = await jobQuery.refetch({ cancelRefetch: true });
-			if (
-				jobId !== targetJobId ||
-				routeGeneration !== targetGeneration ||
-				refreshToken !== collisionRefreshToken
-			)
-				return;
-			if (refreshed.error) {
-				collisionRefreshError =
-					refreshed.error instanceof Error ? refreshed.error.message : m.review_refresh_error();
-				return;
-			}
-			if (!refreshed.data || refreshed.data.id !== targetJobId) {
-				collisionRefreshError = m.review_refresh_error();
-				return;
-			}
-
-			const nextJob = JSON.parse(JSON.stringify(refreshed.data)) as BatchJobResponse;
-			if (
-				targetFilePaths.length > 0 &&
-				!targetFilePaths.some((filePath) => nextJob.results[filePath])
-			) {
-				collisionRefreshError = m.review_refresh_error();
-				return;
-			}
-			if (baselineJob) {
-				// Rebase the latest local edits, including input received while this
-				// request was pending, so stale credit snapshots cannot hide the
-				// catalog change that this refresh has just confirmed.
-				for (const [filePath, overlay] of editedMovies) {
-					const nextResult = nextJob.results[filePath];
-					if (!nextResult || !acceptsResultSnapshot(job?.results[filePath], nextResult)) continue;
-					const baselineMovie = baselineJob.results[filePath]?.movie;
-					const freshMovie = nextJob.results[filePath]?.movie;
-					if (baselineMovie && freshMovie) {
-						editedMovies.set(filePath, rebaseOverlayOntoMovie(baselineMovie, overlay, freshMovie));
-					}
-				}
-			}
-			if (
-				jobId !== targetJobId ||
-				routeGeneration !== targetGeneration ||
-				refreshToken !== collisionRefreshToken
-			)
-				return;
-			collisionRefreshError = null;
-			skipJobSync = true;
-			acceptJobSnapshot(nextJob);
-		} catch (error) {
-			if (
-				jobId !== targetJobId ||
-				routeGeneration !== targetGeneration ||
-				refreshToken !== collisionRefreshToken
-			)
-				return;
-			collisionRefreshError = error instanceof Error ? error.message : m.review_refresh_error();
-		} finally {
-			if (refreshToken === collisionRefreshToken) collisionRefreshPending = false;
-		}
-	}
 	return {
 		get videoCollisionReport() {
 			return collisions.report;
@@ -2120,30 +1327,32 @@ export function createReviewState(
 			return refreshError;
 		},
 		async retryLoad() {
-			if (pendingCreditMutations.size > 0) return;
+			if (creditSync.pendingCreditMutationCount > 0) return;
 			const targetJobId = jobId;
 			const targetGeneration = routeGeneration;
 			if (recoveryStorageError && clearApplyRecovery(targetJobId)) recoveryStorageError = null;
-			await refreshAfterCollision('');
-			// An explicit reload accepts the authoritative saved state after an
-			// ambiguous write failure, without discarding local movie drafts.
-			if (jobId === targetJobId && routeGeneration === targetGeneration && !collisionRefreshError) {
-				creditMutationErrors.clear();
+			await creditSync.refreshAfterCollision('');
+			if (
+				jobId === targetJobId &&
+				routeGeneration === targetGeneration &&
+				!creditSync.collisionRefreshError
+			) {
+				creditSync.clearCreditMutationErrors();
 			}
 		},
-		refreshAfterCollision,
-		beginCreditMutation,
+		refreshAfterCollision: creditSync.refreshAfterCollision,
+		beginCreditMutation: creditSync.beginCreditMutation,
 		get creditMutationError() {
-			return creditMutationError;
+			return creditSync.creditMutationError;
 		},
 		get creditWritesBlocked() {
-			return creditWritesBlocked;
+			return creditSync.creditWritesBlocked;
 		},
 		get config() {
-			return config;
+			return profileStore.config;
 		},
 		get completenessConfig() {
-			return completenessConfig;
+			return profileStore.completenessConfig;
 		},
 		get currentMovieIndex() {
 			return currentMovieIndex;
@@ -2194,19 +1403,19 @@ export function createReviewState(
 			return isUpdateMode;
 		},
 		get showFieldScraperSources() {
-			return showFieldScraperSources;
+			return viewPrefs.showFieldScraperSources;
 		},
 		set showFieldScraperSources(v) {
-			showFieldScraperSources = v;
+			viewPrefs.showFieldScraperSources = v;
 		},
 		get viewMode() {
-			return viewMode;
+			return viewPrefs.viewMode;
 		},
 		set viewMode(v) {
-			viewMode = v;
+			viewPrefs.viewMode = v;
 		},
 		get viewModeInitialized() {
-			return viewModeInitialized;
+			return viewPrefs.viewModeInitialized;
 		},
 		get organizeProgress() {
 			return organizeProgress;
@@ -2225,21 +1434,21 @@ export function createReviewState(
 		set organizeStatus(v) {
 			organizeStatus = v;
 		},
-		openCreditGuidance,
+		openCreditGuidance: creditSync.openCreditGuidance,
 		get creditGuidance() {
-			return creditGuidance;
+			return creditSync.creditGuidance;
 		},
 		get creditGuidanceFilePath() {
-			return creditGuidanceFilePath;
+			return creditSync.creditGuidanceFilePath;
 		},
 		get creditGuidanceRequest() {
-			return creditGuidanceRequest;
+			return creditSync.creditGuidanceRequest;
 		},
 		get displayedFileStatuses() {
 			if (fileStatuses.size === 0) return organizing ? fileStatuses : recoveredApplyStatuses;
 			let displayed: Map<string, FileStatus> | undefined;
 			for (const path of expectedOrganizeFilePaths) {
-				const warning = currentCommittedWarning(path);
+				const warning = creditSync.currentCommittedWarning(path);
 				if (!warning) continue;
 				const live = fileStatuses.get(path);
 				displayed ??= new Map(fileStatuses);
@@ -2272,28 +1481,28 @@ export function createReviewState(
 			return showScreenshotsPanel;
 		},
 		get showImageViewer() {
-			return showImageViewer;
+			return mediaActions.showImageViewer;
 		},
 		set showImageViewer(v) {
-			showImageViewer = v;
+			mediaActions.showImageViewer = v;
 		},
 		get imageViewerImages() {
-			return imageViewerImages;
+			return mediaActions.imageViewerImages;
 		},
 		set imageViewerImages(v) {
-			imageViewerImages = v;
+			mediaActions.imageViewerImages = v;
 		},
 		get imageViewerIndex() {
-			return imageViewerIndex;
+			return mediaActions.imageViewerIndex;
 		},
 		set imageViewerIndex(v) {
-			imageViewerIndex = v;
+			mediaActions.imageViewerIndex = v;
 		},
 		get imageViewerTitle() {
-			return imageViewerTitle;
+			return mediaActions.imageViewerTitle;
 		},
 		set imageViewerTitle(v) {
-			imageViewerTitle = v;
+			mediaActions.imageViewerTitle = v;
 		},
 		get showAllSidebarScreenshots() {
 			return showAllSidebarScreenshots;
@@ -2455,10 +1664,10 @@ export function createReviewState(
 			return posterCropController.posterCropStates;
 		},
 		get availableScrapers() {
-			return availableScrapers;
+			return profileStore.availableScrapers;
 		},
 		set availableScrapers(v) {
-			availableScrapers = v;
+			profileStore.availableScrapers = v;
 		},
 		get showRescrapeModal() {
 			return rescrapeController.showRescrapeModal;
@@ -2533,16 +1742,16 @@ export function createReviewState(
 			return currentResult;
 		},
 		get existingNfo() {
-			return existingNfo;
+			return mediaActions.existingNfo;
 		},
 		get nfoDifferences() {
-			return nfoDifferences;
+			return mediaActions.nfoDifferences;
 		},
 		get canResetPoster() {
-			return canResetPoster;
+			return mediaActions.canResetPoster;
 		},
 		get canResetCover() {
-			return canResetCover;
+			return mediaActions.canResetCover;
 		},
 		get currentMovie() {
 			return currentMovie;
@@ -2572,19 +1781,21 @@ export function createReviewState(
 		},
 		bulkExcludeMutation: mutations.bulkExcludeMutation,
 		bulkRescrapeMutation: mutations.bulkRescrapeMutation,
-		resolvePosterUrl,
-		getEffectiveMovie,
+		resolvePosterUrl: overlayStorage.resolvePosterUrl,
+		getEffectiveMovie: overlayStorage.getEffectiveMovie,
 		getEffectiveOperationMode,
-		updateCurrentMovie,
-		resetCurrentMovie,
-		resetPoster,
-		resetCover,
-		useScreenshotAsPoster,
-		useScreenshotAsCover,
+		updateCurrentMovie: overlayStorage.updateCurrentMovie,
+		resetCurrentMovie: overlayStorage.resetCurrentMovie,
+		resetPoster: mediaActions.resetPoster,
+		resetCover: mediaActions.resetCover,
+		useScreenshotAsPoster: mediaActions.useScreenshotAsPoster,
+		useScreenshotAsCover: mediaActions.useScreenshotAsCover,
 		saveAllEdits,
 		get isSavingEdits() {
 			return (
-				pendingMovieSave !== null || pendingCreditMutations.size > 0 || collisionRefreshPending
+				pendingMovieSave !== null ||
+				creditSync.pendingCreditMutationCount > 0 ||
+				creditSync.collisionRefreshPending
 			);
 		},
 		get editedMovieCount() {
@@ -2633,14 +1844,14 @@ export function createReviewState(
 		organizeController,
 		rescrapeController,
 		posterCropController,
-		hasChanges,
+		hasChanges: overlayStorage.hasChanges,
 		openDestinationBrowser,
 		confirmDestination,
 		cancelDestination,
-		previewImageURL,
-		openScreenshotViewer,
-		openCoverViewer,
-		closeImageViewer,
+		previewImageURL: mediaActions.previewImageURL,
+		openScreenshotViewer: mediaActions.openScreenshotViewer,
+		openCoverViewer: mediaActions.openCoverViewer,
+		closeImageViewer: mediaActions.closeImageViewer,
 		excludeCurrentMovie,
 		applyRescrapePreset,
 		openRescrapeModal,
@@ -2650,19 +1861,19 @@ export function createReviewState(
 		updateAll,
 		retryFailed,
 		get profiles() {
-			return profiles;
+			return profileStore.profiles;
 		},
 		get swappingProfile() {
-			return swappingProfile;
+			return profileStore.swappingProfile;
 		},
 		get profileSwapDisabled() {
-			return profileSwapDisabled;
+			return profileStore.profileSwapDisabled;
 		},
 		get suggestedProfileDestination() {
-			return suggestedProfileDestination;
+			return profileStore.suggestedProfileDestination;
 		},
-		swapProfile,
-		useSuggestedProfileDestination,
-		dismissSuggestedProfileDestination,
+		swapProfile: profileStore.swapProfile,
+		useSuggestedProfileDestination: profileStore.useSuggestedProfileDestination,
+		dismissSuggestedProfileDestination: profileStore.dismissSuggestedProfileDestination,
 	};
 }
