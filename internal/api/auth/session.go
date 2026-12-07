@@ -337,20 +337,41 @@ func isSecureRequest(r *http.Request, cfg *core.SecurityNarrowConfig) bool {
 		return true
 	}
 	if cfg != nil && len(cfg.TrustedProxies) > 0 {
-		forwarded := r.Header.Get("X-Forwarded-Proto")
-		if forwarded == "https" {
+		forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+		if strings.EqualFold(forwarded, "https") {
 			clientIP := r.RemoteAddr
 			if host, _, err := net.SplitHostPort(clientIP); err == nil {
 				clientIP = host
 			}
+			parsedClientIP := net.ParseIP(clientIP)
 			for _, trusted := range cfg.TrustedProxies {
-				if clientIP == trusted {
+				if isTrustedProxyIP(clientIP, parsedClientIP, trusted) {
 					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+func isTrustedProxyIP(rawClientIP string, parsedClientIP net.IP, trusted string) bool {
+	trusted = strings.TrimSpace(trusted)
+	if trusted == "" {
+		return false
+	}
+	if strings.Contains(trusted, "/") {
+		if parsedClientIP == nil {
+			return false
+		}
+		_, cidr, err := net.ParseCIDR(trusted)
+		return err == nil && cidr.Contains(parsedClientIP)
+	}
+	if parsedClientIP != nil {
+		if trustedIP := net.ParseIP(trusted); trustedIP != nil {
+			return parsedClientIP.Equal(trustedIP)
+		}
+	}
+	return rawClientIP == trusted
 }
 
 func peerIP(remoteAddr string) string {

@@ -193,7 +193,7 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 
 	client := resty.New()
 	client.SetTimeout(30 * time.Second)
-	client.SetTransport(transport)
+	client.SetTransport(ssrf.NewPinnedProxyRoundTripper(transport, nil))
 	client.SetRedirectPolicy(resty.NoRedirectPolicy())
 
 	if userAgent == "" {

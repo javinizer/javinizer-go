@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
@@ -107,7 +108,15 @@ type provenanceSetter interface {
 // commitResultWithProvenanceAndRevisions commits the rescrape result and
 // publishes its provenance, returning the family revisions captured at the
 // same commit boundary.
-func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, filePath string, result *resultstore.MovieResult, rev uint64, prov *resultstore.ProvenanceData) (map[string]uint64, error) {
+type provenanceRevisionHookCommitter interface {
+	CommitResultWithProvenanceAndRevisionsHook(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error)
+}
+
+func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, filePath string, result *resultstore.MovieResult, rev uint64, prov *resultstore.ProvenanceData, beforeCommit ...func()) (map[string]uint64, error) {
+	var hook func()
+	if len(beforeCommit) > 0 {
+		hook = beforeCommit[0]
+	}
 	// Legacy provenance committers promise only edit-lock ordering, not a
 	// coherent reader snapshot. Only the concrete family wrapper may delegate
 	// the evidence capability check to its underlying result store.
@@ -115,6 +124,19 @@ func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, fi
 		if _, atomic := rm.(resultstore.AtomicResultCommitter); !atomic && requiresAtomicEvidence(rm, filePath, prov) {
 			return nil, fmt.Errorf("offline evidence unavailable: result store does not support atomic publication")
 		}
+	}
+	if pc, ok := rm.(provenanceRevisionHookCommitter); ok {
+		return pc.CommitResultWithProvenanceAndRevisionsHook(filePath, result, rev, prov, hook)
+	}
+	if hook != nil && result != nil {
+		curRev := uint64(0)
+		if cur, err := rm.GetMovieResult(filePath); err == nil && cur != nil {
+			curRev = cur.Revision
+		}
+		if curRev != rev {
+			return nil, fmt.Errorf("conflict: expected revision %d, got %d", rev, curRev)
+		}
+		hook()
 	}
 	if pc, ok := rm.(provenanceRevisionLockedCommitter); ok {
 		return pc.CommitResultWithProvenanceAndRevisions(filePath, result, rev, prov)
@@ -146,7 +168,11 @@ func commitResultWithProvenanceAndRevisions(rm resultstore.ResultMapAccessor, fi
 	return familyRevisionSnapshotFromResultMap(rm, filePath), nil
 }
 
-func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, _ string, prov *resultstore.ProvenanceData) (*RescrapeResult, error) {
+func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error) {
+	return p.completeRescrapeWithHook(inputs, filePath, result, capturedRevision, movieID, oldMovieID, prov, nil)
+}
+
+func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, _ string, prov *resultstore.ProvenanceData, onAuthorizedCommit func()) (*RescrapeResult, error) {
 	if inputs.ResultMap.IsGone() {
 		return &RescrapeResult{Status: models.RescrapeStatusGone}, nil
 	}
@@ -159,13 +185,7 @@ func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath st
 		result.FileMatchInfo = info
 	}
 
-	// Atomically commit the result (handles locking, revision increment, progress recalculation).
-	// CommitResult performs an atomic revision check to guard against races.
-	// Revision conflicts (TOCTOU race or stale capturedRevision) are handled via
-	// models.RescrapeStatusConflict — no error is returned. Real system errors are propagated.
-	// Result + provenance commit as one keyed leg where the seam supports it
-	// (codex r36 P1) — see commitResultWithProvenance.
-	revisions, commitErr := commitResultWithProvenanceAndRevisions(inputs.ResultMap, filePath, result, capturedRevision, prov)
+	revisions, commitErr := commitResultWithProvenanceAndRevisions(inputs.ResultMap, filePath, result, capturedRevision, prov, onAuthorizedCommit)
 	if commitErr != nil {
 		if strings.HasPrefix(commitErr.Error(), "conflict:") {
 			return &RescrapeResult{Status: models.RescrapeStatusConflict}, nil
@@ -760,8 +780,12 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		// with existing) or in the unified establishScrapedBaseline call below
 		// (non-merge, or merge-enabled with no prior result).
 		baselineFromScraped := true
+		var scrapedActresses []models.Actress
+		var scrapedCredits []models.MovieCredit
 		if cmd.MergeEnabled && movieResult.Movie != nil && inputs.ResultMap != nil {
 			if existing, getErr := inputs.ResultMap.GetMovieResult(lookup.FilePath); getErr == nil && existing != nil && existing.Movie != nil {
+				scrapedActresses = append([]models.Actress(nil), movieResult.Movie.Actresses...)
+				scrapedCredits = append([]models.MovieCredit(nil), movieResult.Movie.Credits...)
 				movieResult.Movie = mergeRescrapeMovie(existing.Movie, movieResult.Movie, cmd.Merge, lookup.FilePath)
 				baselineFromScraped = false // mergeRescrapeMovie already established it
 			}
@@ -781,8 +805,15 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		// engine incidentally dropping the runtime-only field.
 		clearPosterCropGeometry(movieResult.Movie)
 
+		var persistMerged func()
+		if !baselineFromScraped && inputs.MovieRepo != nil && movieResult.Movie != nil && strings.TrimSpace(movieResult.Movie.ContentID) != "" {
+			persistMerged = func() {
+				persistMergedRescrapeMovie(ctx, inputs.MovieRepo, movieResult.Movie, scrapedActresses, scrapedCredits)
+			}
+		}
+
 		// Commit result (provenance rides the same keyed section via prov).
-		outcome, commitErr := p.CompleteRescrape(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, newMovieID, lookup.OldMovieID, prov)
+		outcome, commitErr := p.completeRescrapeWithHook(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, newMovieID, lookup.OldMovieID, prov, persistMerged)
 		if commitErr != nil {
 			return nil, movieResult, commitErr
 		}
@@ -800,6 +831,27 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 	}
 
 	return outcome, nil
+}
+
+func persistMergedRescrapeMovie(ctx context.Context, repo database.MovieRepositoryInterface, movie *models.Movie, scrapedActresses []models.Actress, scrapedCredits []models.MovieCredit) {
+	renderCredits, hasRenderCredits := movie.RenderingCredits()
+	toPersist := movie.Clone()
+	toPersist.Actresses = scrapedActresses
+	toPersist.Credits = scrapedCredits
+	toPersist.SkipCreditReconcile = len(scrapedCredits) > 0
+	saved, err := repo.Upsert(ctx, toPersist)
+	if err != nil {
+		logging.Warnf("[Rescrape] failed to persist merged movie %s: %v", movie.ContentID, err)
+		return
+	}
+	if saved == nil {
+		return
+	}
+	movie.RenderGeneration = saved.RenderGeneration
+	movie.Credits = append([]models.MovieCredit(nil), saved.Credits...)
+	if hasRenderCredits {
+		movie.SetRenderCredits(renderCredits)
+	}
 }
 
 // mergeRescrapeMovie merges a freshly scraped Movie into the existing one for

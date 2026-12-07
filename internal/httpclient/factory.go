@@ -114,7 +114,7 @@ func newTransport(proxyProfile *models.ProxyProfile, forward proxy.Dialer) (*htt
 			parsedProxyURL.User = url.UserPassword(proxyProfile.Username, proxyProfile.Password)
 		}
 
-		if strings.EqualFold(parsedProxyURL.Scheme, "socks5") {
+		if strings.EqualFold(parsedProxyURL.Scheme, "socks5") || strings.EqualFold(parsedProxyURL.Scheme, "socks5h") {
 			var auth *proxy.Auth
 			if hasAuth {
 				auth = &proxy.Auth{

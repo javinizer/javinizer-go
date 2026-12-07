@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -449,6 +450,13 @@ func startTestForwardProxy(t *testing.T) *httptest.Server {
 		targetURL := r.RequestURI
 		if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
 			targetURL = r.URL.String()
+		}
+		if parsed, parseErr := url.Parse(targetURL); parseErr == nil && parsed.Port() != "" {
+			switch parsed.Hostname() {
+			case "8.8.8.8", "93.184.216.34":
+				parsed.Host = "127.0.0.1:" + parsed.Port()
+				targetURL = parsed.String()
+			}
 		}
 
 		req, err := http.NewRequest(r.Method, targetURL, r.Body)

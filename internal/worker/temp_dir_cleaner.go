@@ -536,7 +536,11 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 		case strings.HasPrefix(name, promoteWitnessPrefix) || strings.HasPrefix(name, rekeyWitnessPrefix) || strings.HasPrefix(name, cropWitnessPrefix) || strings.HasPrefix(name, evictWitnessPrefix):
 			continue // witness files are never parked backups (F-R5-3 belt)
 		case strings.HasSuffix(name, ".dlbak"):
-			canon = strings.TrimSuffix(name, ".dlbak") // legacy + manager park
+			var ok bool
+			canon, ok = parseDLBakCanonical(name)
+			if !ok {
+				continue
+			}
 		default:
 			// codex cloud P2: ONLY jpg-adjacent ".rsbak." names are parked
 			// legs — anything with the token deeper in the name (e.g. inside a
@@ -876,6 +880,36 @@ func isParkedBackupName(name string) bool {
 	}
 	pre := name[:i]
 	return strings.HasSuffix(pre, fullImageSuffix) || strings.HasSuffix(pre, jpgExtension)
+}
+
+func parseDLBakCanonical(name string) (string, bool) {
+	trimmed := strings.TrimSuffix(name, ".dlbak")
+	if idx := strings.LastIndex(trimmed, jpgExtension+"."); idx >= 0 {
+		tag := trimmed[idx+len(jpgExtension)+1:]
+		if isStagedDLBakTag(tag) {
+			return trimmed[:idx+len(jpgExtension)], true
+		}
+	}
+	if strings.HasSuffix(trimmed, jpgExtension) {
+		return trimmed, true
+	}
+	return "", false
+}
+
+func isStagedDLBakTag(tag string) bool {
+	dash := strings.IndexByte(tag, '-')
+	if dash <= 0 || dash >= len(tag)-1 {
+		return false
+	}
+	for i := 0; i < len(tag); i++ {
+		if i == dash {
+			continue
+		}
+		if tag[i] < '0' || tag[i] > '9' {
+			return false
+		}
+	}
+	return true
 } // commitToken couples an op-attributed commit payload with its filename parts.
 type commitToken struct {
 	name  string
