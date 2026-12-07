@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -269,18 +270,21 @@ func TestServeThumbnail_VideoSeekFallbacks(t *testing.T) {
 
 func TestVideoThumbnail_CanceledContext(t *testing.T) {
 	f := newThumbFixture(t)
-	f.thumb.runFFmpeg = func(ctx context.Context, _ string, _ []string, _ *os.File) ([]byte, error) {
-		return nil, ctx.Err()
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+	f.thumb.runFFmpeg = func(context.Context, string, []string, *os.File) ([]byte, error) {
+		attempts++
+		cancel()
+		return nil, errors.New("killed")
 	}
 	src := filepath.Join(f.library, "f.mp4")
 	require.NoError(t, os.WriteFile(src, []byte("video"), 0o644))
 	file, err := os.Open(src)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
 	_, err = f.thumb.videoThumbnail(ctx, file, src, 128)
 	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, attempts, "a canceled request does not retry")
 }
 
 func TestThumbnailSlots_RespectCancellation(t *testing.T) {
@@ -389,23 +393,51 @@ func TestFFmpegFrameArgs_PlaylistCannotReadOutsideFiles(t *testing.T) {
 	assert.Empty(t, frame)
 }
 
+func TestLookupFFmpeg_PrefersPath(t *testing.T) {
+	dir := t.TempDir()
+	name := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	fakeFFmpeg := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(fakeFFmpeg, []byte("bin"), 0o755))
+	t.Setenv("PATH", dir)
+
+	got, err := lookupFFmpeg(nil)()
+	require.NoError(t, err)
+	assert.Equal(t, fakeFFmpeg, got)
+}
+
 func TestLookupFFmpeg_FallsBackToKnownLocations(t *testing.T) {
 	t.Setenv("PATH", "")
 	dir := t.TempDir()
 	asDir := filepath.Join(dir, "dir")
 	require.NoError(t, os.Mkdir(asDir, 0o755))
-	binary := filepath.Join(dir, "ffmpeg")
-	require.NoError(t, os.WriteFile(binary, []byte("bin"), 0o755))
+	fakeFFmpeg := filepath.Join(dir, "ffmpeg")
+	require.NoError(t, os.WriteFile(fakeFFmpeg, []byte("bin"), 0o755))
 
-	got, err := lookupFFmpeg([]string{filepath.Join(dir, "missing"), asDir, binary})()
+	got, err := lookupFFmpeg([]string{filepath.Join(dir, "missing"), asDir, fakeFFmpeg})()
 	require.NoError(t, err)
-	assert.Equal(t, binary, got)
+	assert.Equal(t, fakeFFmpeg, got)
 
 	_, err = lookupFFmpeg([]string{filepath.Join(dir, "missing"), asDir})()
 	assert.ErrorIs(t, err, errFFmpegNotFound)
 }
 
-func TestProbeVideoDuration_UnreadableFileIsUnknown(t *testing.T) {
+func TestProbeVideoDuration(t *testing.T) {
+	le := binary.LittleEndian
+	avih := make([]byte, 56)
+	le.PutUint32(avih[0:], 40000) // microseconds per frame: 25 fps
+	le.PutUint32(avih[16:], 250)  // total frames: 10 s
+	le.PutUint32(avih[24:], 1)
+	le.PutUint32(avih[32:], 320)
+	le.PutUint32(avih[36:], 180)
+	hdrl := slices.Concat([]byte("hdrlavih"), le.AppendUint32(nil, 56), avih)
+	body := slices.Concat([]byte("AVI LIST"), le.AppendUint32(nil, uint32(len(hdrl))), hdrl)
+	avi := filepath.Join(t.TempDir(), "clip.avi")
+	require.NoError(t, os.WriteFile(avi, slices.Concat([]byte("RIFF"), le.AppendUint32(nil, uint32(len(body))), body), 0o644))
+
+	assert.InDelta(t, 10.0, probeVideoDuration(context.Background(), avi), 0.01)
 	assert.Zero(t, probeVideoDuration(context.Background(), filepath.Join(t.TempDir(), "missing.mp4")))
 }
 
