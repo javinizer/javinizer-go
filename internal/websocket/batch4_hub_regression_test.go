@@ -114,4 +114,26 @@ func TestHub_RegisterShutdownDrainsBufferedClientsAndClosesRejected(t *testing.T
 		hub2.closeDone()
 		<-unregDone
 	})
+
+	t.Run("register closes send channel when done closes immediately after handoff", func(t *testing.T) {
+		for range 500 {
+			hub := NewHub()
+			hub.register = make(chan *Client)
+			client := NewClient(nil)
+			recvDone := make(chan struct{})
+			go func() {
+				<-hub.register
+				hub.closeDone()
+				close(recvDone)
+			}()
+			accepted := hub.Register(client)
+			<-recvDone
+			if !accepted {
+				_, open := <-client.send
+				assert.False(t, open)
+				return
+			}
+		}
+		t.Fatal("expected post-handoff done check to trigger")
+	})
 }

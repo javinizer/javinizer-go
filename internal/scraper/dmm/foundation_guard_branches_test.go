@@ -2,6 +2,8 @@ package dmm
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -41,21 +43,33 @@ func TestFoundationSearchRejectsConflictingDisplay(t *testing.T) {
 	require.Nil(t, result)
 }
 
+type staticSearchTransport struct{}
+
+func (t *staticSearchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	body := `<a href="https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=abc/">candidate</a>`
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
+}
+
 func TestSearch_RateLimitWaitCanceledReturnsError(t *testing.T) {
 	s, repo := newRemasterTestScraper(t)
 	s.useBrowser = false
 	s.rateLimiter = ratelimit.NewLimiter(time.Hour)
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
 	require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{
-		SearchID: "IPX-535", ContentID: "ipx00535", Source: s.Name(),
+		SearchID: "ABC", ContentID: "abc", Source: s.Name(),
 	}))
+	s.client.SetTransport(&staticSearchTransport{})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
 
-	result, err := s.Search(ctx, "IPX-535")
+	result, err := s.Search(ctx, "abc")
 	require.Error(t, err)
 	require.Nil(t, result)
-	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Contains(t, err.Error(), "rate limit wait failed")
 }
