@@ -1,5 +1,6 @@
 import * as m from '$lib/paraglide/messages';
 import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
@@ -27,6 +28,8 @@ import type {
 	ScalarMergeStrategy,
 	VideoOperation,
 } from '$lib/api/types';
+import type { AutoSelectRequest } from '$lib/components/file-browser/file-browser-utils';
+import { createFolderSelection } from './folder-selection.svelte';
 import {
 	applyPlanSummary,
 	applyPreset as applyPlanPreset,
@@ -123,8 +126,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	let operationMode: BrowseMode = $state('scrape');
 	let scanning = $state(false);
 	let recursiveScan = $state(false);
-	let selectedFolders: string[] = $state([]);
-	let triggerScan = $state(0);
+	const movieIds = new SvelteMap<string, string>();
 	let initialPath = $state(
 		returnPath ||
 			serverInitialBrowse?.current_path ||
@@ -247,7 +249,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	let planInitialized = $state(browseBootstrap !== null);
 	let planMigrationWarning: string | undefined = $state(browseBootstrap?.planMigrationWarning);
 	let planExpanded = $state(browseBootstrap?.planExpanded ?? true);
-	let planErrors = $derived(validateApplyPlan(applyPlan));
+	let planErrors = $derived(planInitialized ? validateApplyPlan(applyPlan) : []);
 	let planSummary = $derived(applyPlan ? applyPlanSummary(applyPlan) : []);
 	let planDigest = $derived(
 		planSummary.length > 0 ? planSummary.join(' · ') : m.browse_plan_digest_empty(),
@@ -363,6 +365,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	});
 
 	function clearSelection() {
+		folderSelection.clear();
 		selectedFiles = [];
 		clearPendingScrape();
 		clearManualInputs();
@@ -598,9 +601,8 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			if (nextSource) {
 				initialPath = nextSource;
 				currentBrowserPath = '';
-				selectedFolders = [];
-				triggerScan = 0;
 				browserReset++;
+				folderSelection.clear();
 				pathInitialized = true;
 			}
 
@@ -654,124 +656,99 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		} catch {}
 	}
 
-	async function handleScan(
-		path: string,
-		recursive: boolean,
-		visibleFiles: FileInfo[],
-		filter: string = '',
-		folders: string[] = [],
-	) {
-		if (!path.trim()) return;
+	function rememberMovieIds(items: FileInfo[]) {
+		for (const item of items) {
+			if (!item.is_dir && item.movie_id) movieIds.set(item.path, item.movie_id);
+		}
+	}
 
+	function scanRequest(path: string, recursive: boolean, filter?: string) {
 		const activeProfileId = selectedProfileId.trim();
+		return apiClient.scan({
+			path,
+			recursive,
+			filter: filter || undefined,
+			...(activeProfileId ? { profile_id: activeProfileId } : {}),
+		});
+	}
+
+	const folderSelection = createFolderSelection({
+		getSelected: () => selectedFiles,
+		setSelected: (files) => {
+			selectedFiles = files;
+		},
+		scan: (folder) => scanRequest(folder, true),
+		onResolved: (folder, result) => {
+			if ('error' in result) {
+				toastStore.error(
+					result.error instanceof Error ? result.error.message : m.browse_scan_dir_failed(),
+					5000,
+				);
+				return;
+			}
+			rememberMovieIds(result.matched);
+			if (result.matched.length === 0) {
+				toastStore.warning(m.browse_folder_none({ folder: folder.name }), 4000);
+			} else if (result.added > 0) {
+				toastStore.success(
+					m.browse_folder_added({ count: result.added, folder: folder.name }),
+					2500,
+				);
+			}
+		},
+	});
+
+	async function autoSelect({ path, recursive, visibleFiles, filter }: AutoSelectRequest) {
+		if (!path.trim()) return;
 		scanning = true;
 		try {
-			if (recursive && folders.length > 0) {
-				const scanPromises = folders.map((folderPath) =>
-					apiClient.scan({
-						path: folderPath,
-						recursive: true,
-						filter: filter || undefined,
-						...(activeProfileId ? { profile_id: activeProfileId } : {}),
-					}),
+			const response = await scanRequest(path, recursive, recursive ? filter : undefined);
+			let matched = response.files.filter((f) => f.matched && !f.is_dir);
+			if (!recursive) {
+				const visibleFilePaths = new Set(visibleFiles.map((f) => f.path));
+				matched = matched.filter((f) => visibleFilePaths.has(f.path));
+			}
+			rememberMovieIds(matched);
+			const matchedFiles = matched.map((f) => f.path);
+
+			if (matchedFiles.length > 0) {
+				selectedFiles = [...new Set([...selectedFiles, ...matchedFiles])];
+				const scanType = recursive ? m.browse_scan_type_recursive() : m.browse_scan_type_current();
+				toastStore.success(
+					recursive && filter
+						? m.browse_added_files_filtered({ fileCount: matchedFiles.length, filter, scanType })
+						: m.browse_added_files_single_folder({ fileCount: matchedFiles.length, scanType }),
+					3000,
 				);
-				const settled = await Promise.allSettled(scanPromises);
-				const seenPaths = new Set<string>();
-				const allMatched: string[] = [];
-				const failedFolders: string[] = [];
-				let fulfilledCount = 0;
-				for (let i = 0; i < settled.length; i++) {
-					const result = settled[i];
-					if (result.status === 'fulfilled') {
-						fulfilledCount++;
-						for (const f of result.value.files) {
-							if (f.matched && !f.is_dir && !seenPaths.has(f.path)) {
-								seenPaths.add(f.path);
-								allMatched.push(f.path);
-							}
-						}
-					} else {
-						failedFolders.push(folders[i]);
-					}
-				}
-				if (allMatched.length > 0) {
-					selectedFiles = [...new Set([...selectedFiles, ...allMatched])];
-					toastStore.success(
-						failedFolders.length > 0
-							? m.browse_added_files_folders({
-									fileCount: allMatched.length,
-									folderCount: fulfilledCount,
-									failed: failedFolders.length,
-								})
-							: m.browse_added_files_folders_no_failed({
-									fileCount: allMatched.length,
-									folderCount: fulfilledCount,
-								}),
-						3000,
-					);
-				} else if (failedFolders.length === folders.length) {
-					toastStore.error(m.browse_scan_failed_all({ count: failedFolders.length }), 5000);
-				} else {
-					toastStore.warning(m.browse_no_files_folders(), 5000);
-				}
-			} else {
-				const response = await apiClient.scan({
-					path,
-					recursive,
-					filter: recursive ? filter : undefined,
-					...(activeProfileId ? { profile_id: activeProfileId } : {}),
-				});
-
-				let matchedFiles: string[];
-				if (recursive) {
-					matchedFiles = response.files.filter((f) => f.matched && !f.is_dir).map((f) => f.path);
-				} else {
-					const visibleFilePaths = new Set(visibleFiles.map((f) => f.path));
-					matchedFiles = response.files
-						.filter((f) => f.matched && !f.is_dir && visibleFilePaths.has(f.path))
-						.map((f) => f.path);
-				}
-
-				if (matchedFiles.length > 0) {
-					selectedFiles = [...new Set([...selectedFiles, ...matchedFiles])];
-					const scanType = recursive
-						? m.browse_scan_type_recursive()
-						: m.browse_scan_type_current();
-					toastStore.success(
-						recursive && filter
-							? m.browse_added_files_filtered({
-									fileCount: matchedFiles.length,
-									filter,
-									scanType,
-								})
-							: m.browse_added_files_single_folder({ fileCount: matchedFiles.length, scanType }),
-						3000,
-					);
-				} else {
-					if (!recursive) {
-						const totalMatched = response.files.filter((f) => f.matched && !f.is_dir).length;
-						if (totalMatched > 0) {
-							toastStore.warning(m.browse_no_files_filter_match({ count: totalMatched }), 5000);
-							return;
-						}
-					}
-					toastStore.warning(
-						recursive
-							? filter
-								? m.browse_no_files_recursive({ filter })
-								: m.browse_no_files_no_filter_subfolder()
-							: filter
-								? m.browse_no_files_current({ filter })
-								: m.browse_no_files_no_filter(),
-						5000,
-					);
+				return;
+			}
+			if (!recursive) {
+				const totalMatched = response.files.filter((f) => f.matched && !f.is_dir).length;
+				if (totalMatched > 0) {
+					toastStore.warning(m.browse_no_files_filter_match({ count: totalMatched }), 5000);
+					return;
 				}
 			}
+			toastStore.warning(
+				recursive
+					? filter
+						? m.browse_no_files_recursive({ filter })
+						: m.browse_no_files_no_filter_subfolder()
+					: filter
+						? m.browse_no_files_current({ filter })
+						: m.browse_no_files_no_filter(),
+				5000,
+			);
 		} catch (error) {
 			toastStore.error(error instanceof Error ? error.message : m.browse_scan_dir_failed(), 5000);
 		} finally {
 			scanning = false;
 		}
+	}
+
+	function removeFiles(paths: string[]) {
+		const remove = new Set(paths);
+		selectedFiles = selectedFiles.filter((f) => !remove.has(f));
 	}
 
 	function continueToManual() {
@@ -879,8 +856,6 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				localStorage.removeItem(STORAGE_KEY_OUTPUT);
 			} catch {}
 			currentBrowserPath = '';
-			triggerScan = 0;
-			selectedFolders = [];
 			browserReset++;
 			initialPath = response.path;
 			destinationPath = response.path;
@@ -914,18 +889,8 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		set recursiveScan(v: boolean) {
 			recursiveScan = v;
 		},
-		get selectedFolders() {
-			return selectedFolders;
-		},
-		set selectedFolders(v: string[]) {
-			selectedFolders = v;
-		},
-		get triggerScan() {
-			return triggerScan;
-		},
-		set triggerScan(v: number) {
-			triggerScan = v;
-		},
+		folderSelection,
+		movieIds,
 		get initialPath() {
 			return initialPath;
 		},
@@ -1013,6 +978,9 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		set planExpanded(v: boolean) {
 			planExpanded = v;
 		},
+		get planReady() {
+			return planInitialized;
+		},
 		get planErrors() {
 			return planErrors;
 		},
@@ -1037,7 +1005,9 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		handleBrowserPathChange,
 		profileSectionLabel,
 		handleProfileChange,
-		handleScan,
+		autoSelect,
+		rememberMovieIds,
+		removeFiles,
 		continueToManual,
 		startBatchScrape,
 		openDestinationBrowser,

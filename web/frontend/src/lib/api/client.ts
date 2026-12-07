@@ -122,6 +122,11 @@ class APIClient {
 	async browse(request: Parameters<FileClient['browse']>[0], options?: RequestOptions) {
 		return this.files.browse(request, options);
 	}
+
+	getThumbnailURL(path: string, size: number, modTime?: string) {
+		return this.files.getThumbnailURL(path, size, modTime);
+	}
+
 	async autocompletePath(request: Parameters<FileClient['autocompletePath']>[0]) {
 		return this.files.autocompletePath(request);
 	}

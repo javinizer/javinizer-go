@@ -4,6 +4,7 @@ import { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import BrowsePage from './+page.svelte';
 import pageSource from './+page.svelte?raw';
+import planSource from './OperationPlan.svelte?raw';
 import { readFileSync } from 'node:fs';
 
 const appStyles = readFileSync('src/app.css', 'utf8');
@@ -136,19 +137,35 @@ beforeEach(() => {
 });
 
 describe('/browse action plan — decision workflow structure', () => {
-	it('renders the plan as a numbered rail ending in a live tear-off brief', async () => {
-		const { container, findByRole, getByText } = renderPage();
+	it('renders a compact plan: one operation row, one settings row and a one-line brief', async () => {
+		const { container, findByRole, getByRole, getByLabelText, getByText } = renderPage();
 		await findByRole('radio', { name: /Organize into another location/ });
-		for (const step of ['01', '02', '03']) {
-			expect(getByText(step)).toBeTruthy();
-		}
-		expect(container.querySelectorAll('div[class*="sm:grid-cols"]').length).toBeGreaterThanOrEqual(
-			3,
+		expect(getByRole('region', { name: 'Operation plan' })).toBeTruthy();
+		expect(getByText(/Place files in a destination using configured naming templates/).id).toBe(
+			'video-operation-help',
 		);
+		const row = getByLabelText('Output Destination').closest('.flex-wrap')!;
+		expect(row.textContent).toContain('NFO output');
+		expect(row.textContent).toContain('Media downloads');
 		const brief = container.querySelector('[aria-live="polite"]');
-		expect(brief).toBeTruthy();
-		expect(brief?.className).toContain('border-dashed');
 		expect(brief?.querySelector('ul')?.className).toContain('font-mono');
+		expect(brief?.textContent).toContain('Organize videos into another location');
+	});
+
+	it('shows a same-size skeleton until the plan is ready instead of an empty plan', async () => {
+		client.clear();
+		const config = await apiClient.getConfig();
+		let resolveConfig!: (value: unknown) => void;
+		apiClient.getConfig.mockReturnValue(
+			new Promise((resolve) => (resolveConfig = resolve)) as never,
+		);
+		const { getByRole, queryByRole, findByRole } = renderPage();
+		const region = getByRole('region', { name: 'Operation plan' });
+		expect(region.querySelector('[aria-busy="true"]')).toBeTruthy();
+		expect(queryByRole('radio', { name: /Organize into another location/ })).toBeNull();
+		resolveConfig(config);
+		expect(await findByRole('radio', { name: /Organize into another location/ })).toBeTruthy();
+		expect(region.querySelector('[aria-busy="true"]')).toBeNull();
 	});
 
 	it('shows the destination step only for organize and the merge step only for leave-in-place', async () => {
@@ -268,22 +285,17 @@ describe('/browse action plan — decision workflow structure', () => {
 	});
 
 	it('keeps disclosure accessibility and motion contracts in source', () => {
-		expect(pageSource).toContain('aria-controls="apply-plan-body"');
-		expect(pageSource).toContain('role="region"');
-		expect(pageSource).toContain('transition:slide|local');
-		expect(pageSource).toContain('w-36 justify-between');
-		expect(pageSource).toContain('border-transparent');
-		expect(pageSource).toContain('in:fade|local');
+		expect(planSource).toContain('aria-controls="apply-plan-body"');
+		expect(planSource).toContain('role="region"');
+		expect(planSource).toContain('transition:slide');
+		expect(planSource).toContain('@media (prefers-reduced-motion: reduce)');
+		expect(pageSource).toContain('<OperationPlan {store} ready={mounted} />');
+		expect(pageSource).toContain('@media (prefers-reduced-motion: reduce)');
 		expect(appStyles).toContain('scrollbar-gutter: stable');
 	});
 
-	it('keeps responsive-critical classes for narrow and wide layouts', () => {
-		expect(pageSource).toContain(
-			'flex-col gap-1 rounded-lg border border-border bg-muted-soft p-1 sm:flex-row',
-		);
-		expect(pageSource).toContain('sm:grid-cols-[1.75rem_minmax(0,1fr)]');
-		expect(pageSource).toContain('flex flex-col gap-2 sm:flex-row');
-		expect(pageSource).toContain('grid gap-4 lg:grid-cols-2');
-		expect(pageSource).toContain('@media (prefers-reduced-motion: reduce)');
+	it('keeps the settings row wrapping on narrow screens', () => {
+		expect(planSource).toContain('flex flex-wrap items-end gap-x-5 gap-y-3');
+		expect(planSource).toContain('grid gap-3 sm:grid-cols-2');
 	});
 });

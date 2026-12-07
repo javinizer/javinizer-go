@@ -41,6 +41,7 @@ import type {
 	UpdateJobProfileResponse,
 } from '../types';
 import { BaseClient, type RequestOptions } from './common';
+import { isDesktopApp } from '$lib/utils/desktop';
 
 // JobClient handles batch job lifecycle: scrape, organize, update, rescrape, revert.
 export class JobClient extends BaseClient {
@@ -263,6 +264,12 @@ export class FileClient extends BaseClient {
 			method: 'POST',
 			body: JSON.stringify(request),
 		});
+	}
+
+	getThumbnailURL(path: string, size: number, modTime?: string): string {
+		let url = `${this.baseURL}/api/v1/browse/thumbnail?path=${encodeURIComponent(path)}&size=${size}`;
+		if (modTime) url += `&v=${encodeURIComponent(modTime)}`;
+		return isDesktopApp() ? BaseClient.appendSessionParam(url) : url;
 	}
 
 	async autocompletePath(request: PathAutocompleteRequest): Promise<PathAutocompleteResponse> {

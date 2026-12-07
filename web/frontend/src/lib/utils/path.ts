@@ -26,21 +26,9 @@ export function buildPathUp(currentPath: string, serverParentPath?: string): str
 	return sep + parts.join(sep);
 }
 
-export function buildBreadcrumbPath(currentPath: string, index: number): string {
-	const parts = splitPath(currentPath);
-	const selectedParts = parts.slice(0, index + 1);
-	const isWindows = /^[A-Za-z]:/.test(currentPath);
-	const sep = isWindows ? '\\' : '/';
-	if (isWindows) {
-		const drive = selectedParts[0];
-		const rest = selectedParts.slice(1);
-		return rest.length > 0 ? drive + sep + rest.join(sep) : drive + sep;
-	}
-	return sep + selectedParts.join(sep);
-}
-
 export function pathSeparator(path?: string): string {
-	if (path && (/^[A-Za-z]:/.test(path) || path.startsWith('\\\\') || path.startsWith('//'))) return '\\';
+	if (path && (/^[A-Za-z]:/.test(path) || path.startsWith('\\\\') || path.startsWith('//')))
+		return '\\';
 	return '/';
 }
 

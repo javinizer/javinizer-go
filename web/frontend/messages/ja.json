@@ -387,8 +387,6 @@
     }
   ],
   "browse_added_files_filtered": "「{filter}」に一致する JAV ファイルを {fileCount} 件追加しました ({scanType})",
-  "browse_added_files_folders": "{folderCount} フォルダーから JAV ファイルを {fileCount} 件追加しました ({failed} 件失敗)",
-  "browse_added_files_folders_no_failed": "{folderCount} フォルダーから JAV ファイルを {fileCount} 件追加しました",
   "browse_added_files_single_folder": "JAV ファイルを {fileCount} 件追加しました ({scanType})",
   "browse_array_fields": "配列フィールド (女優、ジャンル、スクリーンショット)",
   "browse_batch_failed_generic": "バッチ操作の開始に失敗しました",
@@ -427,8 +425,8 @@
   "browse_get_cwd_failed": "現在の作業ディレクトリの取得に失敗しました",
   "browse_how_to_use": "使い方:",
   "browse_howto_1": "1. 操作モードを選択: スクレープ & 整理 (レビュー中に移動/コピー/ハードリンク/ソフトリンクを選択) またはメタデータ更新 (ファイルはそのまま)",
-  "browse_howto_2": "2. ファイルブラウザーで動画ファイルの場所に移動 (パスを入力するかフォルダーをクリック)",
-  "browse_howto_3": "3. スキャンをクリックして JAV ファイルを検索 (サブフォルダーを含めるには再帰を有効化)",
+  "browse_howto_2": "2. ファイルブラウザーで動画ファイルに移動します（パスバーをクリックしてパスを入力するか、フォルダーをクリックして開きます）",
+  "browse_howto_3": "3. 動画にチェックを入れて選択するか、フォルダーにチェックを入れて中の JAV ファイルをすべて追加します。「JAV ファイルをすべて追加」は現在のフォルダー（必要に応じてサブフォルダーも）の内容を選択します。",
   "browse_howto_4": "4. 必要に応じて下部バーでオプション (強制リフレッシュ、スクレーパー選択) を設定",
   "browse_howto_5": "5. アクションボタンをクリックして操作を開始",
   "browse_in_place_implied_notice": "出力先がソースパスと一致し、フォルダー/サブフォルダーフォーマットがありません — 整理とその場での再整理は利用できません。",
@@ -447,7 +445,6 @@
   "browse_nfo_merge_strategy": "NFO マージ戦略",
   "browse_no_files_current": "「{filter}」に一致する JAV ファイルはありません",
   "browse_no_files_filter_match": "現在のフィルターに一致する JAV ファイルはありません (フォルダー内に {count} 件見つかりました)",
-  "browse_no_files_folders": "選択したフォルダーに JAV ファイルが見つかりません",
   "browse_no_files_no_filter": "JAV ファイルが見つかりません",
   "browse_no_files_no_filter_subfolder": "いずれのサブフォルダーにも JAV ファイルが見つかりません",
   "browse_no_files_recursive": "いずれのサブフォルダーにも「{filter}」に一致する JAV ファイルが見つかりません",
@@ -516,21 +513,15 @@
   "browse_profile_manage": "プロファイルを管理",
   "browse_profile_missing_fallback": "選択したプロファイルが見つからないため、デフォルト設定を使用します。",
   "browse_quick_presets": "クイックプリセット",
-  "browse_recursive": "再帰",
   "browse_remove_file": "削除",
   "browse_replace": "置換",
   "browse_replace_desc": "スクレープした配列のみ使用",
   "browse_reset_paths": "パスをリセット",
   "browse_reset_to_default": "デフォルトにリセット",
   "browse_scalar_fields": "スカラーフィールド (タイトル、スタジオ、レーベル等)",
-  "browse_scan_button": "スキャン",
   "browse_scan_dir_failed": "ディレクトリのスキャンに失敗しました",
-  "browse_scan_failed_all": "{count} 件すべてのフォルダースキャンが失敗しました",
-  "browse_scan_title_current": "現在のフォルダーのみスキャン",
-  "browse_scan_title_recursive": "すべてのサブフォルダーをスキャン",
   "browse_scan_type_current": "現在のフォルダー",
   "browse_scan_type_recursive": "再帰",
-  "browse_scanning": "スキャン中...",
   "browse_scrapers_count": "{count} スクレーパー",
   "browse_scraping_started": [
     {
@@ -548,25 +539,10 @@
     }
   ],
   "browse_select_destination": "出力先フォルダーを選択",
-  "browse_selected_for_scraping": [
-    {
-      "declarations": [
-        "input count",
-        "local count_plural = count: plural"
-      ],
-      "selectors": [
-        "count_plural"
-      ],
-      "match": {
-        "count_plural=one": "スクレープ対象 {count} ファイル",
-        "count_plural=other": "スクレープ対象 {count} ファイル"
-      }
-    }
-  ],
   "browse_selected_path": "選択したパス:",
   "browse_starting": "開始中...",
   "browse_subtitle": "動画ファイルを選択し、設定済みのソースからメタデータをスクレープ",
-  "browse_tip_filter": "ヒント: フィルターボックスでファイルを絞り込み、スキャンして一致した結果のみ選択できます。",
+  "browse_tip_filter": "ヒント: 先にリストを絞り込んでから「JAV ファイルをすべて追加」を使うと、一致する結果だけを選択できます。",
   "browse_title": "参照 & スクレープ",
   "browse_updating_started": [
     {
@@ -757,7 +733,6 @@
   "field_trailer": "予告編",
   "field_translations": "翻訳",
   "filebrowser_browse_failed": "ディレクトリの参照に失敗しました",
-  "filebrowser_clear_folders": "フォルダーの選択を解除",
   "filebrowser_empty_dir": "空のディレクトリ",
   "filebrowser_entry_all": "フォルダーとファイル",
   "filebrowser_entry_files": "ファイルのみ",
@@ -768,7 +743,6 @@
   "filebrowser_filter_summary": "「{filter}」に一致する {folders} と {files} を表示",
   "filebrowser_go_root": "ルートへ移動",
   "filebrowser_go_up": "上へ移動",
-  "filebrowser_hidden_folders": "選択したフォルダー {count} 個がフィルターで非表示になっていますが、再帰スキャンの対象として選択されたままです。",
   "filebrowser_items_count": [
     {
       "declarations": [
@@ -788,13 +762,32 @@
   "filebrowser_no_type_match": "選択した種類の項目はありません。",
   "filebrowser_page_of": "ページ {current} / {total} ({items} アイテム)",
   "filebrowser_select_all": "すべて選択",
-  "filebrowser_select_matched": "一致を選択",
   "filebrowser_selected_count": "{count} 件選択中",
   "filebrowser_sort_by": "並べ替え:",
   "filebrowser_sort_modified": "更新日時",
   "filebrowser_sort_name": "名前",
   "filebrowser_sort_size": "サイズ",
   "filebrowser_yesterday": "昨日",
+  "filebrowser_back": "戻る",
+  "filebrowser_forward": "進む",
+  "filebrowser_edit_path": "パスを編集",
+  "filebrowser_col_kind": "種類",
+  "filebrowser_kind_folder": "フォルダ",
+  "filebrowser_kind_video": "動画",
+  "filebrowser_kind_file": "ファイル",
+  "filebrowser_open_folder": "フォルダを開く",
+  "filebrowser_select_item": "{name} を選択",
+  "filebrowser_select_visible": "表示中の項目をすべて選択",
+  "filebrowser_list_label": "フォルダの内容",
+  "filebrowser_view_mode": "表示",
+  "filebrowser_view_list": "リスト",
+  "filebrowser_view_columns": "カラム",
+  "filebrowser_view_thumbnails": "サムネイル",
+  "filebrowser_thumbnail_size": "サムネイルのサイズ",
+  "filebrowser_movie_id": "作品ID",
+  "filebrowser_preview_select": "スクレイピング対象に選択",
+  "filebrowser_preview_selected": "選択済み",
+  "filebrowser_sort_direction": "並び順を切り替え",
   "form_available_template_tags": "利用可能なテンプレートタグ:",
   "form_hide_available_tags": "利用可能なタグを隠す",
   "form_show_available_tags": "利用可能なタグを表示",
@@ -2949,5 +2942,79 @@
   "words_title": "単語置換",
   "words_toggle_sort": "並べ替え順を切り替え",
   "words_update_failed": "単語置換の更新に失敗しました",
-  "words_updated": "単語置換を更新しました: 「{original}」→「{replacement}」"
+  "words_updated": "単語置換を更新しました: 「{original}」→「{replacement}」",
+  "filebrowser_auto_select": "JAV ファイルをすべて追加",
+  "filebrowser_auto_selecting": "JAV ファイルを検索中…",
+  "filebrowser_auto_select_title": "このフォルダー内の認識された JAV 動画をすべて選択（フィルターを適用）",
+  "filebrowser_auto_select_title_recursive": "このフォルダーとすべてのサブフォルダー内の認識された JAV 動画をすべて選択",
+  "filebrowser_include_subfolders": "サブフォルダーを含める",
+  "filebrowser_select_folder": "{name} 内の JAV ファイルをすべて選択",
+  "filebrowser_select_folder_hint": "このフォルダー内（サブフォルダーを含む）の JAV ファイルをすべて選択",
+  "browse_selection_title": "選択",
+  "browse_selection_count": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{count} 本",
+        "count_plural=other": "{count} 本"
+      }
+    }
+  ],
+  "browse_selection_searching": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{count} 個のフォルダーで JAV ファイルを検索中…",
+        "count_plural=other": "{count} 個のフォルダーで JAV ファイルを検索中…"
+      }
+    }
+  ],
+  "browse_selection_empty_title": "まだ動画が選択されていません",
+  "browse_selection_hint_files": "ブラウザーで動画にチェックを入れて個別に追加します。",
+  "browse_selection_hint_folders": "フォルダーにチェックを入れると、サブフォルダーを含む中の JAV ファイルがすべて追加されます。",
+  "browse_selection_hint_auto": "「JAV ファイルをすべて追加」で表示中のフォルダーの内容をまとめて追加できます。",
+  "browse_selection_remove_folder": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{folder} の {count} ファイルを削除",
+        "count_plural=other": "{folder} の {count} ファイルを削除"
+      }
+    }
+  ],
+  "browse_selection_remove_file": "{name} を削除",
+  "browse_folder_added": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{folder} から {count} 件の JAV ファイルを追加しました",
+        "count_plural=other": "{folder} から {count} 件の JAV ファイルを追加しました"
+      }
+    }
+  ],
+  "browse_folder_none": "{folder} に JAV ファイルが見つかりません"
 }

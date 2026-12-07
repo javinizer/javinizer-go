@@ -11,6 +11,12 @@ import {
 } from '$lib/browse-bootstrap';
 import type { ProfileResponse } from '$lib/api/types';
 
+function expectBrowserPath(view: { container: HTMLElement }, path: string) {
+	expect(
+		view.container.querySelector('[data-current-path]')?.getAttribute('data-current-path'),
+	).toBe(path);
+}
+
 const navigationPage = vi.hoisted(() => ({
 	state: {} as App.PageState,
 	url: new URL('http://localhost/browse'),
@@ -281,7 +287,7 @@ describe('/browse profile switcher & forwarding', () => {
 				scope: 'operation',
 			}),
 		);
-		await waitFor(() => expect(view.getByDisplayValue('/incoming/anime')).toBeTruthy());
+		await waitFor(() => expectBrowserPath(view, '/incoming/anime'));
 		expect((view.getByLabelText('Output Destination') as HTMLInputElement).value).toBe(
 			'/library/anime',
 		);
@@ -317,6 +323,39 @@ describe('/browse profile switcher & forwarding', () => {
 		await waitFor(() => expect(apiClient.batchScrape).toHaveBeenCalledTimes(2));
 		expect(apiClient.batchScrape.mock.calls[1][0]).not.toHaveProperty('profile_id');
 		expect(apiClient.batchScrape.mock.calls[1][0].selected_scrapers).toBeUndefined();
+	});
+
+	it('drops a folder search still running when the profile switches to another source', async () => {
+		apiClient.listProfiles.mockResolvedValue({ profiles: [makeProfile()], total: 1 } as never);
+		let finishScan!: (value: unknown) => void;
+		apiClient.scan.mockReturnValue(new Promise((resolve) => (finishScan = resolve)) as never);
+
+		const view = renderPage();
+		await view.findByRole('option', { name: 'Anime 4K' });
+		await fireEvent.click(
+			await view.findByRole('checkbox', { name: 'Select all JAV files in sub' }),
+		);
+		expect(apiClient.scan).toHaveBeenCalledWith(expect.objectContaining({ path: '/library/sub' }));
+
+		await fireEvent.change(view.getByLabelText('Profile'), { target: { value: 'prof-anime' } });
+		await waitFor(() => expectBrowserPath(view, '/incoming/anime'));
+
+		finishScan({
+			files: [
+				{
+					name: 'late.mp4',
+					path: '/library/sub/late.mp4',
+					is_dir: false,
+					size: 1,
+					mod_time: '',
+					matched: true,
+				},
+			],
+			count: 1,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(view.queryByText('late.mp4')).toBeNull();
+		expect(view.getByText('No videos selected yet')).toBeTruthy();
 	});
 
 	it('does not pre-write javinizer_input_path if source_dir browse fails on profile switch', async () => {
@@ -368,7 +407,7 @@ describe('/browse profile switcher & forwarding', () => {
 		const view = renderPage();
 		await view.findByText('a.mp4');
 
-		await fireEvent.click(view.getByRole('button', { name: 'Scan' }));
+		await fireEvent.click(view.getByRole('button', { name: 'Add all JAV files' }));
 		await waitFor(() => expect(apiClient.scan).toHaveBeenCalledTimes(1));
 		expect(apiClient.scan.mock.calls[0][0]).not.toHaveProperty('profile_id');
 
@@ -376,7 +415,7 @@ describe('/browse profile switcher & forwarding', () => {
 		await view.findByRole('option', { name: 'Anime 4K' });
 		await fireEvent.change(select, { target: { value: 'prof-anime' } });
 
-		await fireEvent.click(view.getByRole('button', { name: 'Scan' }));
+		await fireEvent.click(view.getByRole('button', { name: 'Add all JAV files' }));
 		await waitFor(() => expect(apiClient.scan).toHaveBeenCalledTimes(2));
 		expect(apiClient.scan.mock.calls[1][0]).toMatchObject({
 			path: '/library',

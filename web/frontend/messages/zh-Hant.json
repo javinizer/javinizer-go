@@ -387,8 +387,6 @@
     }
   ],
   "browse_added_files_filtered": "已新增 {fileCount} 個符合「{filter}」的 JAV 檔案（{scanType}）",
-  "browse_added_files_folders": "已從 {folderCount} 個資料夾新增 {fileCount} 個 JAV 檔案（{failed} 個失敗）",
-  "browse_added_files_folders_no_failed": "已從 {folderCount} 個資料夾新增 {fileCount} 個 JAV 檔案",
   "browse_added_files_single_folder": "已新增 {fileCount} 個 JAV 檔案（{scanType}）",
   "browse_array_fields": "陣列欄位（女優、類型、截圖）",
   "browse_batch_failed_generic": "批次操作啟動失敗",
@@ -427,8 +425,8 @@
   "browse_get_cwd_failed": "取得目前工作目錄失敗",
   "browse_how_to_use": "使用方式：",
   "browse_howto_1": "1. 選擇操作模式：刮削並整理（在檢閱時選擇移動/複製/硬連結/軟連結）或更新中繼資料（檔案留在原地）",
-  "browse_howto_2": "2. 使用檔案瀏覽器前往您的影片檔案（輸入路徑或點擊資料夾）",
-  "browse_howto_3": "3. 點擊掃描以尋找 JAV 檔案（啟用遞迴可包含子資料夾）",
+  "browse_howto_2": "2. 使用檔案瀏覽器前往影片檔案（點擊路徑列輸入路徑，或點擊資料夾將其開啟）",
+  "browse_howto_3": "3. 勾選影片進行選取，或勾選資料夾以加入其中的全部 JAV 檔案。「加入全部 JAV 檔案」會選取目前資料夾（可選擇包含子資料夾）中的內容。",
   "browse_howto_4": "4. 視需要在底部列設定選項（強制重新整理、刮削器選取）",
   "browse_howto_5": "5. 點擊操作按鈕以開始操作",
   "browse_in_place_implied_notice": "輸出目的地與來源路徑相同且無資料夾/子資料夾格式 — 原地整理與重新整理無法使用。",
@@ -447,7 +445,6 @@
   "browse_nfo_merge_strategy": "NFO 合併策略",
   "browse_no_files_current": "找不到符合「{filter}」的 JAV 檔案",
   "browse_no_files_filter_match": "目前的篩選條件沒有相符的 JAV 檔案（資料夾中找到 {count} 個）",
-  "browse_no_files_folders": "選取的資料夾中找不到 JAV 檔案",
   "browse_no_files_no_filter": "找不到 JAV 檔案",
   "browse_no_files_no_filter_subfolder": "任何子資料夾中都找不到 JAV 檔案",
   "browse_no_files_recursive": "任何子資料夾中都找不到符合「{filter}」的 JAV 檔案",
@@ -516,21 +513,15 @@
   "browse_profile_manage": "管理設定檔",
   "browse_profile_missing_fallback": "所選設定檔已無法使用，正在使用預設設定。",
   "browse_quick_presets": "快速預設",
-  "browse_recursive": "遞迴",
   "browse_remove_file": "移除",
   "browse_replace": "取代",
   "browse_replace_desc": "僅使用刮削的陣列",
   "browse_reset_paths": "重設路徑",
   "browse_reset_to_default": "重設為預設值",
   "browse_scalar_fields": "純量欄位（標題、製作商、發行商等）",
-  "browse_scan_button": "掃描",
   "browse_scan_dir_failed": "掃描目錄失敗",
-  "browse_scan_failed_all": "全部 {count} 個資料夾掃描皆失敗",
-  "browse_scan_title_current": "僅掃描目前資料夾",
-  "browse_scan_title_recursive": "掃描所有子資料夾",
   "browse_scan_type_current": "目前資料夾",
   "browse_scan_type_recursive": "遞迴",
-  "browse_scanning": "掃描中…",
   "browse_scrapers_count": "{count} 個刮削器",
   "browse_scraping_started": [
     {
@@ -548,25 +539,10 @@
     }
   ],
   "browse_select_destination": "選擇目的地資料夾",
-  "browse_selected_for_scraping": [
-    {
-      "declarations": [
-        "input count",
-        "local count_plural = count: plural"
-      ],
-      "selectors": [
-        "count_plural"
-      ],
-      "match": {
-        "count_plural=one": "已選取 {count} 個檔案待刮削",
-        "count_plural=other": "已選取 {count} 個檔案待刮削"
-      }
-    }
-  ],
   "browse_selected_path": "已選取路徑：",
   "browse_starting": "啟動中…",
   "browse_subtitle": "選取影片檔案並從設定的來源刮削中繼資料",
-  "browse_tip_filter": "提示：使用篩選框縮小檔案範圍，再掃描即可僅選取相符結果。",
+  "browse_tip_filter": "提示：先篩選清單，再使用「加入全部 JAV 檔案」即可只選取符合的結果。",
   "browse_title": "瀏覽與刮削",
   "browse_updating_started": [
     {
@@ -757,7 +733,6 @@
   "field_trailer": "預告片",
   "field_translations": "翻譯",
   "filebrowser_browse_failed": "瀏覽目錄失敗",
-  "filebrowser_clear_folders": "清除資料夾選取",
   "filebrowser_empty_dir": "空目錄",
   "filebrowser_entry_all": "資料夾和檔案",
   "filebrowser_entry_files": "僅檔案",
@@ -768,7 +743,6 @@
   "filebrowser_filter_summary": "顯示 {folders} 與 {files} 個符合「{filter}」的項目",
   "filebrowser_go_root": "前往根目錄",
   "filebrowser_go_up": "上一層",
-  "filebrowser_hidden_folders": "篩選器隱藏了 {count} 個已選資料夾，它們仍保持選取以供遞迴掃描。",
   "filebrowser_items_count": [
     {
       "declarations": [
@@ -788,13 +762,32 @@
   "filebrowser_no_type_match": "沒有符合所選類型的項目。",
   "filebrowser_page_of": "第 {current} 頁，共 {total} 頁（{items} 個項目）",
   "filebrowser_select_all": "全選",
-  "filebrowser_select_matched": "選取相符項目",
   "filebrowser_selected_count": "已選取 {count} 項",
   "filebrowser_sort_by": "排序方式：",
   "filebrowser_sort_modified": "修改時間",
   "filebrowser_sort_name": "名稱",
   "filebrowser_sort_size": "大小",
   "filebrowser_yesterday": "昨天",
+  "filebrowser_back": "返回",
+  "filebrowser_forward": "前進",
+  "filebrowser_edit_path": "編輯路徑",
+  "filebrowser_col_kind": "類型",
+  "filebrowser_kind_folder": "資料夾",
+  "filebrowser_kind_video": "影片",
+  "filebrowser_kind_file": "檔案",
+  "filebrowser_open_folder": "開啟資料夾",
+  "filebrowser_select_item": "選取 {name}",
+  "filebrowser_select_visible": "選取所有可見項目",
+  "filebrowser_list_label": "目錄內容",
+  "filebrowser_view_mode": "檢視",
+  "filebrowser_view_list": "列表",
+  "filebrowser_view_columns": "直欄",
+  "filebrowser_view_thumbnails": "縮圖",
+  "filebrowser_thumbnail_size": "縮圖大小",
+  "filebrowser_movie_id": "影片 ID",
+  "filebrowser_preview_select": "選取以擷取",
+  "filebrowser_preview_selected": "已選取",
+  "filebrowser_sort_direction": "切換排序方向",
   "form_available_template_tags": "可用的範本標籤：",
   "form_hide_available_tags": "隱藏可用標籤",
   "form_show_available_tags": "顯示可用標籤",
@@ -2949,5 +2942,79 @@
   "words_title": "字詞取代",
   "words_toggle_sort": "切換排序方向",
   "words_update_failed": "更新字詞取代規則失敗",
-  "words_updated": "字詞取代規則已更新：「{original}」→「{replacement}」"
+  "words_updated": "字詞取代規則已更新：「{original}」→「{replacement}」",
+  "filebrowser_auto_select": "加入全部 JAV 檔案",
+  "filebrowser_auto_selecting": "正在尋找 JAV 檔案…",
+  "filebrowser_auto_select_title": "選取此資料夾中所有已辨識的 JAV 影片（套用篩選條件）",
+  "filebrowser_auto_select_title_recursive": "選取此資料夾及其所有子資料夾中已辨識的 JAV 影片",
+  "filebrowser_include_subfolders": "包含子資料夾",
+  "filebrowser_select_folder": "選取 {name} 中的全部 JAV 檔案",
+  "filebrowser_select_folder_hint": "選取此資料夾（含子資料夾）中的全部 JAV 檔案",
+  "browse_selection_title": "已選內容",
+  "browse_selection_count": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{count} 部影片",
+        "count_plural=other": "{count} 部影片"
+      }
+    }
+  ],
+  "browse_selection_searching": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "正在 {count} 個資料夾中尋找 JAV 檔案…",
+        "count_plural=other": "正在 {count} 個資料夾中尋找 JAV 檔案…"
+      }
+    }
+  ],
+  "browse_selection_empty_title": "尚未選取影片",
+  "browse_selection_hint_files": "在瀏覽器中勾選影片以逐一加入。",
+  "browse_selection_hint_folders": "勾選資料夾即可加入其中（含子資料夾）的全部 JAV 檔案。",
+  "browse_selection_hint_auto": "使用「加入全部 JAV 檔案」一次加入目前資料夾中的內容。",
+  "browse_selection_remove_folder": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "移除 {folder} 中的 {count} 個檔案",
+        "count_plural=other": "移除 {folder} 中的 {count} 個檔案"
+      }
+    }
+  ],
+  "browse_selection_remove_file": "移除 {name}",
+  "browse_folder_added": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "已從 {folder} 加入 {count} 個 JAV 檔案",
+        "count_plural=other": "已從 {folder} 加入 {count} 個 JAV 檔案"
+      }
+    }
+  ],
+  "browse_folder_none": "在 {folder} 中找不到 JAV 檔案"
 }
