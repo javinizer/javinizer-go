@@ -40,6 +40,7 @@ import {
 	seedInputFiles,
 	waitForJobCompletion,
 } from '../helpers';
+import { browseTo, expectSelectedVideos } from '../../browse-location';
 
 /** Dedicated fixture — scrape-only, not moved by organize. */
 const REVERT_FIXTURE = 'GOOD-902.mp4';
@@ -47,8 +48,6 @@ const REVERT_SOURCE = `${DEFAULT_INPUT_DIR}/${REVERT_FIXTURE}`;
 /** Manual ID override — the scrape must use THIS ID, not the filename's. */
 const OVERRIDDEN_ID = 'GOOD-903';
 
-/** Placeholder on the FileBrowser's editable path input. */
-const SOURCE_PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
 /** Placeholder on the /manual override input (per file row). */
 const MANUAL_INPUT_PLACEHOLDER = 'Auto — type ID or URL to override';
 
@@ -87,22 +86,20 @@ test.describe('/manual scrape: manual ID override flows through to the scraped r
 		await expect(continueBtn).toBeVisible({ timeout: 5_000 });
 
 		// ── 2. Navigate FileBrowser to the input dir + select the fixture ──
-		const sourcePathInput = page.getByPlaceholder(SOURCE_PATH_PLACEHOLDER).first();
-		await sourcePathInput.fill(DEFAULT_INPUT_DIR);
-		await sourcePathInput.press('Enter');
+		await browseTo(page, DEFAULT_INPUT_DIR);
 
 		const fixtureRow = page.getByText(REVERT_FIXTURE, { exact: true }).first();
 		await expect(fixtureRow, 'fixture must render in the FileBrowser listing').toBeVisible({
 			timeout: 10_000,
 		});
 		await fixtureRow.click();
-		await expect(page.getByRole('heading', { name: '1 File Selected for Scraping' })).toBeVisible({
-			timeout: 5_000,
-		});
+		await expectSelectedVideos(page, 1);
 
 		// Set a valid destination (allowed dir) so the batch-scrape request
 		// doesn't 4xx on destination validation.
-		const destPathInput = page.getByPlaceholder('Enter destination path (e.g., /path/to/output)').first();
+		const destPathInput = page
+			.getByPlaceholder('Enter destination path (e.g., /path/to/output)')
+			.first();
 		await destPathInput.fill(DEFAULT_OUTPUT_DIR);
 		await destPathInput.press('Tab');
 

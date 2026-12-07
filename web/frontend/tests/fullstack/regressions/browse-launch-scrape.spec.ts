@@ -38,12 +38,7 @@ import {
 	loginAgainstRealBackend,
 	waitForJobCompletion,
 } from '../helpers';
-
-/**
- * Placeholder text on the FileBrowser's editable path input (PathInput
- * default placeholder — the browse page does not override it).
- */
-const SOURCE_PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
+import { browseTo } from '../../browse-location';
 
 /**
  * Placeholder text on the "Output Destination" PathInput (set explicitly
@@ -77,12 +72,7 @@ test.describe('/browse → launch scrape → /review/[jobId]', () => {
 		// when run via `go run ./cmd/javinizer-e2e`), which is NOT in the
 		// e2e backend's AllowedDirectories — so the initial listing is
 		// denied/empty. Type the allowed fixture dir + Enter to browse it.
-		const sourcePathInput = page.getByPlaceholder(SOURCE_PATH_PLACEHOLDER).first();
-		const editPathButton = page.getByRole('button', { name: 'Edit path' });
-		await expect(sourcePathInput.or(editPathButton)).toBeVisible({ timeout: 10_000 });
-		if (!(await sourcePathInput.isVisible())) await editPathButton.click();
-		await sourcePathInput.fill(DEFAULT_INPUT_DIR);
-		await sourcePathInput.press('Enter');
+		await browseTo(page, DEFAULT_INPUT_DIR);
 
 		// The browse endpoint returns the fixture files; GOOD-001.mp4 is the
 		// canonical scrape-success fixture. Wait for its row to render before

@@ -5,10 +5,10 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { browseTo, expectBrowserAt } from '../browse-location';
 
 const inputRoot = process.env.JAVINIZER_E2E_INPUT_DIR ?? '/tmp/javinizer-e2e-static-input';
 const outputRoot = process.env.JAVINIZER_E2E_OUTPUT_DIR ?? '/tmp/javinizer-e2e-static-output';
-const sourcePlaceholder = 'Enter path (e.g., /path/to/videos)';
 
 for (const navigation of ['sibling-typed'] as string[]) {
 	for (const operation of ['leave-in-place', 'organize'] as const) {
@@ -40,10 +40,8 @@ for (const navigation of ['sibling-typed'] as string[]) {
 			});
 			expect(login.ok()).toBe(true);
 			await page.goto('/browse');
-			const path = page.getByPlaceholder(sourcePlaceholder).first();
-			await path.fill(bootstrapPath);
-			await path.press('Enter');
-			await expect(path).toHaveValue(bootstrapPath);
+			await browseTo(page, bootstrapPath);
+			await expectBrowserAt(page, bootstrapPath);
 			await expect
 				.poll(
 					async () =>
@@ -55,7 +53,7 @@ for (const navigation of ['sibling-typed'] as string[]) {
 			// Create a genuinely stale retained root-layout bootstrap. A fresh
 			// context alone has no bootstrap and would miss the original bug.
 			await page.reload();
-			await expect(path).toHaveValue(bootstrapPath);
+			await expectBrowserAt(page, bootstrapPath);
 			expect(
 				await page.evaluate(
 					() =>
@@ -70,16 +68,15 @@ for (const navigation of ['sibling-typed'] as string[]) {
 				await expect(page.getByRole('button', { name: /OLD-001\.mp4/ })).toBeVisible();
 			}
 			if (navigation === 'sibling-typed') {
-				await path.fill(source);
-				await path.press('Enter');
+				await browseTo(page, source);
 			} else {
 				if (navigation === 'sibling-up') {
 					await page.getByTitle('Go up', { exact: true }).click();
-					await expect(path).toHaveValue(root);
+					await expectBrowserAt(page, root);
 				}
 				await page.getByRole('button', { name: new RegExp(sourceName) }).click();
 			}
-			await expect(path).toHaveValue(source);
+			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
 			await expect(page.getByText('OLD-001.mp4', { exact: true })).toHaveCount(0);
 			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(source);
@@ -133,17 +130,22 @@ for (const navigation of ['sibling-typed'] as string[]) {
 			// Leave this completed scrape unapplied, browse elsewhere, then reopen
 			// the original job using the actual Jobs button (not a direct Review URL).
 			await page.goto('/browse');
-			await path.fill(bootstrapPath);
-			await path.press('Enter');
+			await browseTo(page, bootstrapPath);
 			await expect(page.getByRole('button', { name: /OLD-001\.mp4/ })).toBeVisible();
-			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(bootstrapPath);
+			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(
+				bootstrapPath,
+			);
 			await page.goto('/jobs');
-			const jobCard = page.locator('.group').filter({ has: page.getByText(jobId.slice(0, 8), { exact: true }) });
+			const jobCard = page
+				.locator('.group')
+				.filter({ has: page.getByText(jobId.slice(0, 8), { exact: true }) });
 			await jobCard.getByRole('button', { name: /Review.*Organize/i }).click();
 			await page.waitForURL(new RegExp(`/review/${jobId}`));
 			await page.getByRole('button', { name: /^Detail$/i }).click();
 			// Still stale before Apply: merely reviewing must not mutate Browse.
-			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(bootstrapPath);
+			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(
+				bootstrapPath,
+			);
 			await page
 				.getByRole('button', {
 					name: operation === 'leave-in-place' ? /^Update 1 File$/i : /^Organize 1 File$/i,
@@ -153,7 +155,7 @@ for (const navigation of ['sibling-typed'] as string[]) {
 			// Do NOT click Continue/Back or call page.goto: exercise the real
 			// completion handler and its delayed goto('/browse') navigation.
 			await page.waitForURL(/\/browse$/, { timeout: 45_000 });
-			await expect(path).toHaveValue(source);
+			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
 			await expect(page.getByText('OLD-001.mp4', { exact: true })).toHaveCount(0);
 			expect(await page.evaluate(() => localStorage.getItem('javinizer_input_path'))).toBe(source);
@@ -170,13 +172,13 @@ for (const navigation of ['sibling-typed'] as string[]) {
 			await expect.poll(() => new URL(page.url()).pathname).toBe(reviewPath);
 			await page.goForward();
 			await expect(page).toHaveURL(/\/browse$/);
-			await expect(path).toHaveValue(source);
+			await expectBrowserAt(page, source);
 			await page.reload();
-			await expect(path).toHaveValue(source);
+			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
 			await expect(page.getByText('OLD-001.mp4', { exact: true })).toHaveCount(0);
 			await page.reload();
-			await expect(path).toHaveValue(source);
+			await expectBrowserAt(page, source);
 			await expect(page.getByText('fixture-marker.txt', { exact: true })).toBeVisible();
 			await expect(page.getByText('OLD-001.mp4', { exact: true })).toHaveCount(0);
 			// Retain only this test's fresh directories as diagnostic evidence.

@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR } from '../helpers';
+import { browseTo } from '../../browse-location';
 
 test('skipped duplicate remains actionable after review refresh and reload', async ({
 	page,
@@ -92,9 +93,7 @@ for (const operation of ['copy', 'move'] as const) {
 				writeFileSync(source, incoming);
 				await page.goto('/browse');
 				await page.waitForLoadState('networkidle');
-				const inputBox = page.getByPlaceholder('Enter path (e.g., /path/to/videos)').first();
-				await inputBox.fill(input);
-				await inputBox.press('Enter');
+				await browseTo(page, input);
 				await page.getByText(filename, { exact: true }).first().click();
 				const destination = page
 					.getByPlaceholder('Enter destination path (e.g., /path/to/output)')
