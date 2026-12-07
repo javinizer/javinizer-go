@@ -62,6 +62,10 @@ var (
 
 	errThumbnailUnavailable = errors.New("thumbnail unavailable")
 	errFFmpegNotFound       = errors.New("ffmpeg not found")
+
+	ffmpegFallbackPaths = []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"}
+	// Windows has no /dev/stdin, so ffmpeg reopens the validated path there.
+	videoInputFromStdin = runtime.GOOS != "windows"
 )
 
 type thumbnailer struct {
@@ -75,7 +79,7 @@ type thumbnailer struct {
 
 func newThumbnailer() *thumbnailer {
 	return &thumbnailer{
-		findFFmpeg:    lookupFFmpeg(),
+		findFFmpeg:    lookupFFmpeg(ffmpegFallbackPaths),
 		runFFmpeg:     runFFmpegProcess,
 		probeDuration: probeVideoDuration,
 		videoSlots:    make(chan struct{}, 2),
@@ -85,16 +89,14 @@ func newThumbnailer() *thumbnailer {
 
 // lookupFFmpeg resolves ffmpeg once. GUI launches (desktop app) often have a
 // minimal PATH, so common install locations are checked as a fallback.
-func lookupFFmpeg() func() (string, error) {
+func lookupFFmpeg(fallbacks []string) func() (string, error) {
 	return sync.OnceValues(func() (string, error) {
 		if p, err := exec.LookPath("ffmpeg"); err == nil {
 			return p, nil
 		}
-		if runtime.GOOS != "windows" {
-			for _, candidate := range []string{"/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"} {
-				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-					return candidate, nil
-				}
+		for _, candidate := range fallbacks {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, nil
 			}
 		}
 		return "", errFFmpegNotFound
@@ -281,32 +283,30 @@ func (t *thumbnailer) videoThumbnail(ctx context.Context, src *os.File, fullPath
 		offset = min(duration*thumbnailSeekFraction, max(duration-1, 0))
 	}
 
-	input, stdin := "/dev/stdin", src
-	if runtime.GOOS == "windows" {
-		input, stdin = fullPath, nil
+	input, stdin := fullPath, (*os.File)(nil)
+	if videoInputFromStdin {
+		input, stdin = "/dev/stdin", src
 	}
 
 	for _, seek := range []float64{offset, 0} {
 		if stdin != nil {
-			if _, err := stdin.Seek(0, io.SeekStart); err != nil {
+			if _, err = stdin.Seek(0, io.SeekStart); err != nil {
 				return nil, fmt.Errorf("rewind video: %w", err)
 			}
 		}
-		out, err := t.runFFmpeg(ctx, ffmpeg, ffmpegFrameArgs(input, seek, size), stdin)
+		var out []byte
+		out, err = t.runFFmpeg(ctx, ffmpeg, ffmpegFrameArgs(input, seek, size), stdin)
 		if err == nil && len(out) > 0 {
 			return out, nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if seek == 0 {
-			if err == nil {
-				err = errors.New("ffmpeg produced no frame")
-			}
-			return nil, err
-		}
 	}
-	return nil, errThumbnailUnavailable
+	if err == nil {
+		err = errors.New("ffmpeg produced no frame")
+	}
+	return nil, err
 }
 
 func ffmpegFrameArgs(input string, seek float64, size int) []string {

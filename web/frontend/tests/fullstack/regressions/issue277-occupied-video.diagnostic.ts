@@ -16,7 +16,6 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DEFAULT_INPUT_DIR, DEFAULT_OUTPUT_DIR } from '../helpers';
-import { browseTo } from '../../browse-location';
 
 // Abort external requests; never fulfill/mutate a successful API response.
 // Install on the context before the page exists, covering popups as well.
@@ -83,6 +82,7 @@ const snapshot = (path: string) => {
 		return { path, exists: false, regularFile: false, sha256: null, identity: null };
 	}
 };
+const sourcePlaceholder = 'Enter path (e.g., /path/to/videos)';
 const destinationPlaceholder = 'Enter destination path (e.g., /path/to/output)';
 
 for (const operation of ['move', 'copy'] as const) {
@@ -128,7 +128,9 @@ for (const operation of ['move', 'copy'] as const) {
 				await page.goto('/browse');
 				await page.waitForLoadState('networkidle');
 				await expect(page.locator('input[name="video-operation"][value="organize"]')).toBeChecked();
-				await browseTo(page, input);
+				const inputBox = page.getByPlaceholder(sourcePlaceholder).first();
+				await inputBox.fill(input);
+				await inputBox.press('Enter');
 				await page.getByText(filename, { exact: true }).first().click();
 				const destinationBox = page.getByPlaceholder(destinationPlaceholder).first();
 				await destinationBox.fill(output);
