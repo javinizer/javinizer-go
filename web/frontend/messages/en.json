@@ -416,8 +416,6 @@
     }
   ],
   "browse_added_files_filtered": "Added {fileCount} JAV files matching \"{filter}\" ({scanType})",
-  "browse_added_files_folders": "Added {fileCount} JAV files from {folderCount} folders ({failed} failed)",
-  "browse_added_files_folders_no_failed": "Added {fileCount} JAV files from {folderCount} folders",
   "browse_added_files_single_folder": "Added {fileCount} JAV files ({scanType})",
   "browse_array_fields": "Array Fields (Actresses, Genres, Screenshots)",
   "browse_batch_failed_generic": "Failed to start batch operation",
@@ -456,8 +454,8 @@
   "browse_get_cwd_failed": "Failed to get current working directory",
   "browse_how_to_use": "How to use:",
   "browse_howto_1": "1. Select operation mode: Scrape & Organize (choose move/copy/hard link/soft link during review) or Update Metadata (files stay in place)",
-  "browse_howto_2": "2. Navigate to your video files using the file browser (type a path or click folders)",
-  "browse_howto_3": "3. Click Scan to find JAV files (enable Recursive to include subfolders)",
+  "browse_howto_2": "2. Navigate to your video files using the file browser (click the path bar to type a path, or click folders to open them)",
+  "browse_howto_3": "3. Tick videos to select them, or tick a folder to add every JAV file inside it. “Add all JAV files” selects everything in the current folder (optionally including subfolders).",
   "browse_howto_4": "4. Configure options (force refresh, scraper selection) in the bottom bar as needed",
   "browse_howto_5": "5. Click the action button to start the operation",
   "browse_in_place_implied_notice": "Output destination matches source path with no folder/subfolder format — Organize and Reorganize in place are unavailable.",
@@ -476,7 +474,6 @@
   "browse_nfo_merge_strategy": "NFO Merge Strategy",
   "browse_no_files_current": "No JAV files found matching \"{filter}\"",
   "browse_no_files_filter_match": "No JAV files match current filter ({count} found in folder)",
-  "browse_no_files_folders": "No JAV files found in selected folders",
   "browse_no_files_no_filter": "No JAV files found",
   "browse_no_files_no_filter_subfolder": "No JAV files found in any subfolder",
   "browse_no_files_recursive": "No JAV files found matching \"{filter}\" in any subfolder",
@@ -545,21 +542,15 @@
   "browse_profile_manage": "Manage profiles",
   "browse_profile_missing_fallback": "Selected profile is no longer available; using default config.",
   "browse_quick_presets": "Quick Presets",
-  "browse_recursive": "Recursive",
   "browse_remove_file": "Remove",
   "browse_replace": "Replace",
   "browse_replace_desc": "Use scraped arrays only",
   "browse_reset_paths": "Reset Paths",
   "browse_reset_to_default": "Reset to default",
   "browse_scalar_fields": "Scalar Fields (Title, Studio, Label, etc.)",
-  "browse_scan_button": "Scan",
   "browse_scan_dir_failed": "Failed to scan directory",
-  "browse_scan_failed_all": "All {count} folder scans failed",
-  "browse_scan_title_current": "Scan current folder only",
-  "browse_scan_title_recursive": "Scan all subfolders",
   "browse_scan_type_current": "current folder",
   "browse_scan_type_recursive": "recursive",
-  "browse_scanning": "Scanning...",
   "browse_scrapers_count": "{count} scrapers",
   "browse_scraping_started": [
     {
@@ -577,25 +568,10 @@
     }
   ],
   "browse_select_destination": "Select Destination Folder",
-  "browse_selected_for_scraping": [
-    {
-      "declarations": [
-        "input count",
-        "local count_plural = count: plural"
-      ],
-      "selectors": [
-        "count_plural"
-      ],
-      "match": {
-        "count_plural=one": "{count} File Selected for Scraping",
-        "count_plural=other": "{count} Files Selected for Scraping"
-      }
-    }
-  ],
   "browse_selected_path": "Selected Path:",
   "browse_starting": "Starting...",
   "browse_subtitle": "Select video files and scrape metadata from configured sources",
-  "browse_tip_filter": "Tip: Use the filter box to narrow down files, then scan to select only matching results.",
+  "browse_tip_filter": "Tip: Filter the list first, then use “Add all JAV files” to select only the matching results.",
   "browse_title": "Browse & Scrape",
   "browse_updating_started": [
     {
@@ -786,7 +762,6 @@
   "field_trailer": "Trailer",
   "field_translations": "Translations",
   "filebrowser_browse_failed": "Failed to browse directory",
-  "filebrowser_clear_folders": "Clear folder selections",
   "filebrowser_empty_dir": "Empty directory",
   "filebrowser_entry_all": "Folders and files",
   "filebrowser_entry_files": "Files only",
@@ -797,7 +772,6 @@
   "filebrowser_filter_summary": "Showing {folders} and {files} matching \"{filter}\"",
   "filebrowser_go_root": "Go to root",
   "filebrowser_go_up": "Go up",
-  "filebrowser_hidden_folders": "{count} selected folders are hidden by the filters and remain selected for recursive scanning.",
   "filebrowser_items_count": [
     {
       "declarations": [
@@ -817,13 +791,32 @@
   "filebrowser_no_type_match": "No entries match the selected type.",
   "filebrowser_page_of": "Page {current} of {total} ({items} items)",
   "filebrowser_select_all": "Select All",
-  "filebrowser_select_matched": "Select Matched",
   "filebrowser_selected_count": "{count} selected",
   "filebrowser_sort_by": "Sort by:",
   "filebrowser_sort_modified": "Modified",
   "filebrowser_sort_name": "Name",
   "filebrowser_sort_size": "Size",
   "filebrowser_yesterday": "Yesterday",
+  "filebrowser_back": "Back",
+  "filebrowser_forward": "Forward",
+  "filebrowser_edit_path": "Edit path",
+  "filebrowser_col_kind": "Kind",
+  "filebrowser_kind_folder": "Folder",
+  "filebrowser_kind_video": "Video",
+  "filebrowser_kind_file": "File",
+  "filebrowser_open_folder": "Open folder",
+  "filebrowser_select_item": "Select {name}",
+  "filebrowser_select_visible": "Select all visible items",
+  "filebrowser_list_label": "Directory contents",
+  "filebrowser_view_mode": "View",
+  "filebrowser_view_list": "List",
+  "filebrowser_view_columns": "Columns",
+  "filebrowser_view_thumbnails": "Thumbnails",
+  "filebrowser_thumbnail_size": "Thumbnail size",
+  "filebrowser_movie_id": "Movie ID",
+  "filebrowser_preview_select": "Select for scraping",
+  "filebrowser_preview_selected": "Selected",
+  "filebrowser_sort_direction": "Toggle sort direction",
   "form_available_template_tags": "Available Template Tags:",
   "form_hide_available_tags": "Hide available tags",
   "form_show_available_tags": "Show available tags",
@@ -2984,5 +2977,79 @@
   "words_title": "Word Replacements",
   "words_toggle_sort": "Toggle sort order",
   "words_update_failed": "Failed to update word replacement",
-  "words_updated": "Word replacement updated: \"{original}\" → \"{replacement}\""
+  "words_updated": "Word replacement updated: \"{original}\" → \"{replacement}\"",
+  "filebrowser_auto_select": "Add all JAV files",
+  "filebrowser_auto_selecting": "Finding JAV files…",
+  "filebrowser_auto_select_title": "Select every recognised JAV video in this folder (respects the filter)",
+  "filebrowser_auto_select_title_recursive": "Select every recognised JAV video in this folder and all of its subfolders",
+  "filebrowser_include_subfolders": "Include subfolders",
+  "filebrowser_select_folder": "Select all JAV files in {name}",
+  "filebrowser_select_folder_hint": "Select every JAV file in this folder, including subfolders",
+  "browse_selection_title": "Selection",
+  "browse_selection_count": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{count} video",
+        "count_plural=other": "{count} videos"
+      }
+    }
+  ],
+  "browse_selection_searching": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "Finding JAV files in {count} folder…",
+        "count_plural=other": "Finding JAV files in {count} folders…"
+      }
+    }
+  ],
+  "browse_selection_empty_title": "No videos selected yet",
+  "browse_selection_hint_files": "Tick videos in the browser to add them one by one.",
+  "browse_selection_hint_folders": "Tick a folder to add every JAV file inside it, subfolders included.",
+  "browse_selection_hint_auto": "Use “Add all JAV files” to grab everything in the folder you are viewing.",
+  "browse_selection_remove_folder": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "Remove {count} file from {folder}",
+        "count_plural=other": "Remove {count} files from {folder}"
+      }
+    }
+  ],
+  "browse_selection_remove_file": "Remove {name}",
+  "browse_folder_added": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "Added {count} JAV file from {folder}",
+        "count_plural=other": "Added {count} JAV files from {folder}"
+      }
+    }
+  ],
+  "browse_folder_none": "No JAV files found in {folder}"
 }

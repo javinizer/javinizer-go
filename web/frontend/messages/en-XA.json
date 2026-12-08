@@ -121,8 +121,6 @@
   "bgjob_scraping_failed": "[ Šçråpíñg fåílëd ]",
   "bgjob_scraping_in_progress": "[ Šçråpíñg íñ prögrëss ]",
   "browse_added_files_filtered": "[ Åddëd {fileCount} JÅV fílës måtçhíñg \"{filter}\" ({scanType}) ]",
-  "browse_added_files_folders": "[ Åddëd {fileCount} JÅV fílës fröm {folderCount} földërs ({failed} fåílëd) ]",
-  "browse_added_files_folders_no_failed": "[ Åddëd {fileCount} JÅV fílës fröm {folderCount} földërs ]",
   "browse_added_files_single_folder": "[ Åddëd {fileCount} JÅV fílës ({scanType}) ]",
   "browse_batch_failed_generic": "[ Fåílëd tö stårt båtçh öpëråtíöñ ]",
   "browse_destination_placeholder": "[ Ëñtër dëstíñåtíöñ påth (ë.g., /påth/tö/öütpüt) ]",
@@ -130,13 +128,12 @@
   "browse_get_cwd_failed": "[ Fåílëd tö gët çürrëñt wörkíñg dírëçtöry ]",
   "browse_how_to_use": "[ Höw tö üsë: ]",
   "browse_howto_1": "[ 1. Šëlëçt öpëråtíöñ mödë: Šçråpë & Örgåñízë (çhöösë mövë/çöpy/hård líñk/söft líñk düríñg rëvíëw) ör Üpdåtë Mëtådåtå (fílës ståy íñ plåçë) ]",
-  "browse_howto_3": "[ 3. Çlíçk Šçåñ tö fíñd JÅV fílës (ëñåblë Rëçürsívë tö íñçlüdë sübföldërs) ]",
+  "browse_howto_3": "[ 3. Tíçk vídëöš tö šëlëçt thëm, ör tíçk å földër tö ådd ëvërý JÅV fílë íñšídë ít. “Ådd åll JÅV fílëš” šëlëçtš ëvërýthíñg íñ thë çürrëñt földër (öptíöñållý íñçlüdíñg šübföldërš). ]",
   "browse_mode_scrape_organize": "[ Šçråpë & Örgåñízë ]",
   "browse_mode_update_metadata": "[ Üpdåtë Mëtådåtå ]",
   "browse_nfo_merge_strategy": "[ ÑFÖ Mërgë Štråtëgy ]",
   "browse_no_files_current": "[ Ñö JÅV fílës föüñd måtçhíñg \"{filter}\" ]",
   "browse_no_files_filter_match": "[ Ñö JÅV fílës måtçh çürrëñt fíltër ({count} föüñd íñ földër) ]",
-  "browse_no_files_folders": "[ Ñö JÅV fílës föüñd íñ sëlëçtëd földërs ]",
   "browse_no_files_no_filter": "[ Ñö JÅV fílës föüñd ]",
   "browse_no_files_no_filter_subfolder": "[ Ñö JÅV fílës föüñd íñ åñy sübföldër ]",
   "browse_no_files_recursive": "[ Ñö JÅV fílës föüñd måtçhíñg \"{filter}\" íñ åñy sübföldër ]",
@@ -146,9 +143,7 @@
   "browse_output_destination": "[ Öütpüt Dëstíñåtíöñ ]",
   "browse_plan_metadata_artwork": "[ Mëtådåtå åñd årtwörk öñly ]",
   "browse_plan_metadata_artwork_desc": "[ Wrítë frësh sçråpër mëtådåtå åñd årtwörk wíthöüt mövíñg, rëñåmíñg, ör mërgíñg ëxístíñg ÑFÖ dåtå. ]",
-  "browse_recursive": "[ Rëçürsívë ]",
   "browse_scan_dir_failed": "[ Fåílëd tö sçåñ dírëçtöry ]",
-  "browse_scan_failed_all": "[ Åll {count} földër sçåñs fåílëd ]",
   "browse_scraping_started": "[ Båtçh sçråpíñg stårtëd för {count} fílës ]",
   "browse_select_destination": "[ Šëlëçt Dëstíñåtíöñ Földër ]",
   "browse_selected_path": "[ Šëlëçtëd Påth: ]",
@@ -340,7 +335,6 @@
   "filebrowser_no_match": "[ Ñö fílës ör földërs måtçh \"{filter}\" ]",
   "filebrowser_page_of": "[ Pågë {current} öf {total} ({items} ítëms) ]",
   "filebrowser_select_all": "[ Šëlëçt Åll ]",
-  "filebrowser_select_matched": "[ Šëlëçt Måtçhëd ]",
   "filebrowser_selected_count": "[ {count} sëlëçtëd ]",
   "filebrowser_sort_by": "[ Šört by: ]",
   "filebrowser_sort_modified": "[ Mödífíëd ]",
@@ -2217,13 +2211,31 @@
   "candidates_queue_updating": "[ Üpdåtíñg çåñdídåtë rëvíëw ståtüs ]",
   "candidates_restore": "[ Rëstörë ]",
   "candidates_restore_for": "[ Rëstörë {name} ]",
-  "filebrowser_clear_folders": "Clear folder selections",
   "filebrowser_entry_all": "Folders and files",
   "filebrowser_entry_files": "Files only",
   "filebrowser_entry_folders": "Folders only",
   "filebrowser_entry_type": "Show",
-  "filebrowser_hidden_folders": "{count} selected folders are hidden by the filters and remain selected for recursive scanning.",
   "filebrowser_no_type_match": "No entries match the selected type.",
+  "filebrowser_back": "[ Båçk ]",
+  "filebrowser_forward": "[ Förwård ]",
+  "filebrowser_edit_path": "[ Ëdít påth ]",
+  "filebrowser_col_kind": "[ Kínd ]",
+  "filebrowser_kind_folder": "[ Földër ]",
+  "filebrowser_kind_video": "[ Vídëö ]",
+  "filebrowser_kind_file": "[ Fílë ]",
+  "filebrowser_open_folder": "[ Öpën földër ]",
+  "filebrowser_select_item": "[ Sëlëçt {name} ]",
+  "filebrowser_select_visible": "[ Sëlëçt åll vísíblë ítëms ]",
+  "filebrowser_list_label": "[ Dírëçtöry çöntënts ]",
+  "filebrowser_view_mode": "[ Víëw ]",
+  "filebrowser_view_list": "[ Líst ]",
+  "filebrowser_view_columns": "[ Çölümns ]",
+  "filebrowser_view_thumbnails": "[ Thümbnåíls ]",
+  "filebrowser_thumbnail_size": "[ Thümbnåíl sízë ]",
+  "filebrowser_movie_id": "[ Mövíë ÍD ]",
+  "filebrowser_preview_select": "[ Sëlëçt för sçråpíng ]",
+  "filebrowser_preview_selected": "[ Sëlëçtëd ]",
+  "filebrowser_sort_direction": "[ Tögglë sört dírëçtíön ]",
   "jobs_profile_missing": "[ Pröfílë míssíñg ]",
   "profile_default_option": "[ Dëfåült (Glöbål Çöñfíg) ]",
   "profile_inherited_badge": "[ Íñhërítëd ]",
@@ -2293,5 +2305,80 @@
   "settings_profile_source_dir_label": "[ Dëfåült Šöürçë Dírëçtöry ]",
   "settings_profile_source_dir_placeholder": "[ ë.g. /íñçömíñg/åñímë ]",
   "settings_profile_translation_inherited_note": "[ Prövídër ÅPÍ këys, båsë ÜRLs, mödëls, åñd tímëöüts årë íñhërítëd fröm thë glöbål çöñfígüråtíöñ åñd çåññöt bë övërríddëñ për pröfílë. ]",
-  "settings_profile_yaml_required": "[ Pröfílë YÅML ís rëqüírëd ]"
+  "settings_profile_yaml_required": "[ Pröfílë YÅML ís rëqüírëd ]",
+  "filebrowser_auto_select": "[ Ådd åll JÅV fílëš ]",
+  "filebrowser_auto_selecting": "[ Fíñdíñg JÅV fílëš… ]",
+  "filebrowser_auto_select_title": "[ Sëlëçt ëvërý rëçögñíšëd JÅV vídëö íñ thíš földër (rëšpëçtš thë fíltër) ]",
+  "filebrowser_auto_select_title_recursive": "[ Sëlëçt ëvërý rëçögñíšëd JÅV vídëö íñ thíš földër åñd åll öf ítš šübföldërš ]",
+  "filebrowser_include_subfolders": "[ Íñçlüdë šübföldërš ]",
+  "filebrowser_select_folder": "[ Sëlëçt åll JÅV fílëš íñ {name} ]",
+  "filebrowser_select_folder_hint": "[ Sëlëçt ëvërý JÅV fílë íñ thíš földër, íñçlüdíñg šübföldërš ]",
+  "browse_selection_title": "[ Sëlëçtíöñ ]",
+  "browse_selection_count": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "[ {count} vídëö ]",
+        "count_plural=other": "[ {count} vídëöš ]"
+      }
+    }
+  ],
+  "browse_selection_searching": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "[ Fíñdíñg JÅV fílëš íñ {count} földër… ]",
+        "count_plural=other": "[ Fíñdíñg JÅV fílëš íñ {count} földërš… ]"
+      }
+    }
+  ],
+  "browse_selection_empty_title": "[ Ñö vídëöš šëlëçtëd ýët ]",
+  "browse_selection_hint_files": "[ Tíçk vídëöš íñ thë bröwšër tö ådd thëm öñë bý öñë. ]",
+  "browse_selection_hint_folders": "[ Tíçk å földër tö ådd ëvërý JÅV fílë íñšídë ít, šübföldërš íñçlüdëd. ]",
+  "browse_selection_hint_auto": "[ Üšë “Ådd åll JÅV fílëš” tö gråb ëvërýthíñg íñ thë földër ýöü årë víëwíñg. ]",
+  "browse_selection_remove_folder": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "[ Rëmövë {count} fílë fröm {folder} ]",
+        "count_plural=other": "[ Rëmövë {count} fílëš fröm {folder} ]"
+      }
+    }
+  ],
+  "browse_selection_remove_file": "[ Rëmövë {name} ]",
+  "browse_folder_added": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "[ Åddëd {count} JÅV fílë fröm {folder} ]",
+        "count_plural=other": "[ Åddëd {count} JÅV fílëš fröm {folder} ]"
+      }
+    }
+  ],
+  "browse_folder_none": "[ Ñö JÅV fílëš föüñd íñ {folder} ]",
+  "browse_tip_filter": "[ Típ: Fíltër thë líšt fíršt, thëñ üšë “Ådd åll JÅV fílëš” tö šëlëçt öñlý thë måtçhíñg rëšültš. ]"
 }

@@ -387,8 +387,6 @@
     }
   ],
   "browse_added_files_filtered": "已添加 {fileCount} 个匹配「{filter}」的 JAV 文件（{scanType}）",
-  "browse_added_files_folders": "已从 {folderCount} 个文件夹添加 {fileCount} 个 JAV 文件（{failed} 个失败）",
-  "browse_added_files_folders_no_failed": "已从 {folderCount} 个文件夹添加 {fileCount} 个 JAV 文件",
   "browse_added_files_single_folder": "已添加 {fileCount} 个 JAV 文件（{scanType}）",
   "browse_array_fields": "数组字段（女优、类型、截图）",
   "browse_batch_failed_generic": "启动批量操作失败",
@@ -427,8 +425,8 @@
   "browse_get_cwd_failed": "获取当前工作目录失败",
   "browse_how_to_use": "使用方法：",
   "browse_howto_1": "1. 选择操作模式：刮削并整理（在审查时选择移动/复制/硬链接/软链接）或更新元数据（文件保留在原位）",
-  "browse_howto_2": "2. 使用文件浏览器导航到您的视频文件（输入路径或点击文件夹）",
-  "browse_howto_3": "3. 点击扫描以查找 JAV 文件（启用递归可包含子文件夹）",
+  "browse_howto_2": "2. 使用文件浏览器导航到视频文件（点击路径栏输入路径，或点击文件夹将其打开）",
+  "browse_howto_3": "3. 勾选视频进行选择，或勾选文件夹以添加其中的全部 JAV 文件。“添加全部 JAV 文件”会选择当前文件夹（可选包含子文件夹）中的内容。",
   "browse_howto_4": "4. 根据需要在底部栏配置选项（强制刷新、刮削器选择）",
   "browse_howto_5": "5. 点击操作按钮开始执行",
   "browse_in_place_implied_notice": "输出目标与源路径相同且未设置文件夹/子文件夹格式 — 原地整理和重新整理不可用。",
@@ -447,7 +445,6 @@
   "browse_nfo_merge_strategy": "NFO 合并策略",
   "browse_no_files_current": "未找到匹配「{filter}」的 JAV 文件",
   "browse_no_files_filter_match": "当前筛选器无匹配的 JAV 文件（文件夹中找到 {count} 个）",
-  "browse_no_files_folders": "所选文件夹中未找到 JAV 文件",
   "browse_no_files_no_filter": "未找到 JAV 文件",
   "browse_no_files_no_filter_subfolder": "任何子文件夹中都未找到 JAV 文件",
   "browse_no_files_recursive": "任何子文件夹中都未找到匹配「{filter}」的 JAV 文件",
@@ -516,21 +513,15 @@
   "browse_profile_manage": "管理配置文件",
   "browse_profile_missing_fallback": "所选配置文件已不可用，正在使用默认配置。",
   "browse_quick_presets": "快速预设",
-  "browse_recursive": "递归",
   "browse_remove_file": "移除",
   "browse_replace": "替换",
   "browse_replace_desc": "仅使用刮削的数组",
   "browse_reset_paths": "重置路径",
   "browse_reset_to_default": "重置为默认",
   "browse_scalar_fields": "标量字段（标题、厂商、厂牌等）",
-  "browse_scan_button": "扫描",
   "browse_scan_dir_failed": "扫描目录失败",
-  "browse_scan_failed_all": "全部 {count} 个文件夹扫描失败",
-  "browse_scan_title_current": "仅扫描当前文件夹",
-  "browse_scan_title_recursive": "扫描所有子文件夹",
   "browse_scan_type_current": "当前文件夹",
   "browse_scan_type_recursive": "递归",
-  "browse_scanning": "扫描中…",
   "browse_scrapers_count": "{count} 个刮削器",
   "browse_scraping_started": [
     {
@@ -548,25 +539,10 @@
     }
   ],
   "browse_select_destination": "选择目标文件夹",
-  "browse_selected_for_scraping": [
-    {
-      "declarations": [
-        "input count",
-        "local count_plural = count: plural"
-      ],
-      "selectors": [
-        "count_plural"
-      ],
-      "match": {
-        "count_plural=one": "已选择 {count} 个文件进行刮削",
-        "count_plural=other": "已选择 {count} 个文件进行刮削"
-      }
-    }
-  ],
   "browse_selected_path": "所选路径：",
   "browse_starting": "启动中…",
   "browse_subtitle": "选择视频文件并从已配置的来源刮削元数据",
-  "browse_tip_filter": "提示：使用筛选框缩小文件范围，然后扫描以仅选择匹配的结果。",
+  "browse_tip_filter": "提示：先筛选列表，再使用“添加全部 JAV 文件”即可只选择匹配的结果。",
   "browse_title": "浏览并刮削",
   "browse_updating_started": [
     {
@@ -757,7 +733,6 @@
   "field_trailer": "预告片",
   "field_translations": "翻译",
   "filebrowser_browse_failed": "浏览目录失败",
-  "filebrowser_clear_folders": "清除文件夹选择",
   "filebrowser_empty_dir": "空目录",
   "filebrowser_entry_all": "文件夹和文件",
   "filebrowser_entry_files": "仅文件",
@@ -768,7 +743,6 @@
   "filebrowser_filter_summary": "显示与「{filter}」匹配的 {folders} 和 {files}",
   "filebrowser_go_root": "返回根目录",
   "filebrowser_go_up": "向上",
-  "filebrowser_hidden_folders": "筛选器隐藏了 {count} 个已选文件夹，它们仍保持选中以供递归扫描。",
   "filebrowser_items_count": [
     {
       "declarations": [
@@ -788,13 +762,32 @@
   "filebrowser_no_type_match": "没有符合所选类型的项目。",
   "filebrowser_page_of": "第 {current} 页，共 {total} 页（{items} 项）",
   "filebrowser_select_all": "全选",
-  "filebrowser_select_matched": "选择匹配项",
   "filebrowser_selected_count": "已选择 {count}",
   "filebrowser_sort_by": "排序方式：",
   "filebrowser_sort_modified": "修改时间",
   "filebrowser_sort_name": "名称",
   "filebrowser_sort_size": "大小",
   "filebrowser_yesterday": "昨天",
+  "filebrowser_back": "后退",
+  "filebrowser_forward": "前进",
+  "filebrowser_edit_path": "编辑路径",
+  "filebrowser_col_kind": "类型",
+  "filebrowser_kind_folder": "文件夹",
+  "filebrowser_kind_video": "视频",
+  "filebrowser_kind_file": "文件",
+  "filebrowser_open_folder": "打开文件夹",
+  "filebrowser_select_item": "选择 {name}",
+  "filebrowser_select_visible": "选择所有可见项目",
+  "filebrowser_list_label": "目录内容",
+  "filebrowser_view_mode": "视图",
+  "filebrowser_view_list": "列表",
+  "filebrowser_view_columns": "分栏",
+  "filebrowser_view_thumbnails": "缩略图",
+  "filebrowser_thumbnail_size": "缩略图大小",
+  "filebrowser_movie_id": "影片 ID",
+  "filebrowser_preview_select": "选择以抓取",
+  "filebrowser_preview_selected": "已选择",
+  "filebrowser_sort_direction": "切换排序方向",
   "form_available_template_tags": "可用的模板标签：",
   "form_hide_available_tags": "隐藏可用标签",
   "form_show_available_tags": "显示可用标签",
@@ -2949,5 +2942,79 @@
   "words_title": "词语替换",
   "words_toggle_sort": "切换排序方向",
   "words_update_failed": "更新词语替换失败",
-  "words_updated": "词语替换已更新：「{original}」→「{replacement}」"
+  "words_updated": "词语替换已更新：「{original}」→「{replacement}」",
+  "filebrowser_auto_select": "添加全部 JAV 文件",
+  "filebrowser_auto_selecting": "正在查找 JAV 文件…",
+  "filebrowser_auto_select_title": "选择此文件夹中所有已识别的 JAV 视频（遵循筛选条件）",
+  "filebrowser_auto_select_title_recursive": "选择此文件夹及其所有子文件夹中已识别的 JAV 视频",
+  "filebrowser_include_subfolders": "包含子文件夹",
+  "filebrowser_select_folder": "选择 {name} 中的全部 JAV 文件",
+  "filebrowser_select_folder_hint": "选择此文件夹（含子文件夹）中的全部 JAV 文件",
+  "browse_selection_title": "已选内容",
+  "browse_selection_count": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "{count} 个视频",
+        "count_plural=other": "{count} 个视频"
+      }
+    }
+  ],
+  "browse_selection_searching": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "正在 {count} 个文件夹中查找 JAV 文件…",
+        "count_plural=other": "正在 {count} 个文件夹中查找 JAV 文件…"
+      }
+    }
+  ],
+  "browse_selection_empty_title": "尚未选择视频",
+  "browse_selection_hint_files": "在浏览器中勾选视频以逐个添加。",
+  "browse_selection_hint_folders": "勾选文件夹即可添加其中（含子文件夹）的全部 JAV 文件。",
+  "browse_selection_hint_auto": "使用“添加全部 JAV 文件”一次性添加当前文件夹中的内容。",
+  "browse_selection_remove_folder": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "移除 {folder} 中的 {count} 个文件",
+        "count_plural=other": "移除 {folder} 中的 {count} 个文件"
+      }
+    }
+  ],
+  "browse_selection_remove_file": "移除 {name}",
+  "browse_folder_added": [
+    {
+      "declarations": [
+        "input count",
+        "local count_plural = count: plural"
+      ],
+      "selectors": [
+        "count_plural"
+      ],
+      "match": {
+        "count_plural=one": "已从 {folder} 添加 {count} 个 JAV 文件",
+        "count_plural=other": "已从 {folder} 添加 {count} 个 JAV 文件"
+      }
+    }
+  ],
+  "browse_folder_none": "在 {folder} 中未找到 JAV 文件"
 }

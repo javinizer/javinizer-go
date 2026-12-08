@@ -5,6 +5,26 @@ import FileBrowser from './FileBrowser.svelte';
 import { apiClient } from '$lib/api/client';
 import type { BrowseResponse } from '$lib/api/types';
 
+const BROWSER_PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
+
+function expectBrowserPath(view: { container: HTMLElement }, path: string) {
+	expect(
+		view.container.querySelector('[data-current-path]')?.getAttribute('data-current-path'),
+	).toBe(path);
+}
+
+async function openPathInput(view: {
+	queryByTitle: (title: string) => HTMLElement | null;
+	getByPlaceholderText: (text: string) => HTMLElement;
+}): Promise<HTMLInputElement> {
+	await waitFor(() => {
+		if (!view.queryByTitle('Edit path')) view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER);
+	});
+	const edit = view.queryByTitle('Edit path');
+	if (edit) await fireEvent.click(edit);
+	return view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER) as HTMLInputElement;
+}
+
 vi.mock('$lib/api/client', () => ({ apiClient: { browse: vi.fn() } }));
 
 beforeEach(() => vi.clearAllMocks());
@@ -89,29 +109,37 @@ describe('FileBrowser obsolete requests', () => {
 	function deferred<T>() {
 		let resolve!: (value: T) => void;
 		let reject!: (reason: Error) => void;
-		const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+		const promise = new Promise<T>((yes, no) => {
+			resolve = yes;
+			reject = no;
+		});
 		return { promise, resolve, reject };
 	}
 
-	it.each(['success', 'error'])('ignores an older %s after a newer path has loaded', async (outcome) => {
-		const old = deferred<BrowseResponse>();
-		const newer = deferred<BrowseResponse>();
-		vi.mocked(apiClient.browse).mockReturnValueOnce(old.promise).mockReturnValueOnce(newer.promise);
-		const onPathChange = vi.fn();
-		const view = render(FileBrowser, { initialPath: '/old', onPathChange });
-		await waitFor(() => expect(apiClient.browse).toHaveBeenCalledTimes(1));
-		await view.rerender({ initialPath: '/new', onPathChange });
-		await waitFor(() => expect(apiClient.browse).toHaveBeenCalledTimes(2));
-		newer.resolve({ current_path: '/new', parent_path: '/', items: [] });
-		await waitFor(() => expect(onPathChange).toHaveBeenCalledExactlyOnceWith('/new'));
-		if (outcome === 'success') old.resolve({ current_path: '/old', parent_path: '/', items: [] });
-		else old.reject(new Error('Obsolete browse failure'));
-		await old.promise.catch(() => {});
-		await tick();
-		expect(onPathChange).toHaveBeenCalledExactlyOnceWith('/new');
-		expect(view.getByDisplayValue('/new')).toBeTruthy();
-		expect(view.queryByText('Obsolete browse failure')).toBeNull();
-	});
+	it.each(['success', 'error'])(
+		'ignores an older %s after a newer path has loaded',
+		async (outcome) => {
+			const old = deferred<BrowseResponse>();
+			const newer = deferred<BrowseResponse>();
+			vi.mocked(apiClient.browse)
+				.mockReturnValueOnce(old.promise)
+				.mockReturnValueOnce(newer.promise);
+			const onPathChange = vi.fn();
+			const view = render(FileBrowser, { initialPath: '/old', onPathChange });
+			await waitFor(() => expect(apiClient.browse).toHaveBeenCalledTimes(1));
+			await view.rerender({ initialPath: '/new', onPathChange });
+			await waitFor(() => expect(apiClient.browse).toHaveBeenCalledTimes(2));
+			newer.resolve({ current_path: '/new', parent_path: '/', items: [] });
+			await waitFor(() => expect(onPathChange).toHaveBeenCalledExactlyOnceWith('/new'));
+			if (outcome === 'success') old.resolve({ current_path: '/old', parent_path: '/', items: [] });
+			else old.reject(new Error('Obsolete browse failure'));
+			await old.promise.catch(() => {});
+			await tick();
+			expect(onPathChange).toHaveBeenCalledExactlyOnceWith('/new');
+			expectBrowserPath(view, '/new');
+			expect(view.queryByText('Obsolete browse failure')).toBeNull();
+		},
+	);
 
 	it('keeps loading while a newer request is pending after an obsolete failure', async () => {
 		const old = deferred<BrowseResponse>();
@@ -127,6 +155,7 @@ describe('FileBrowser obsolete requests', () => {
 		await tick();
 		expect(onPathChange).not.toHaveBeenCalled();
 		expect(view.queryByText('Obsolete browse failure')).toBeNull();
+		await openPathInput(view);
 		expect((view.getByTitle('Navigate to path') as HTMLButtonElement).disabled).toBe(true);
 		newer.resolve({ current_path: '/new', parent_path: '/', items: [] });
 		await waitFor(() => expect(onPathChange).toHaveBeenCalledExactlyOnceWith('/new'));
@@ -149,9 +178,27 @@ describe('FileBrowser obsolete requests', () => {
 
 describe('FileBrowser entry filters', () => {
 	const items = [
-		{ name: 'alpha', path: '/library/alpha', is_dir: true, size: 0, mod_time: '2024-01-01T00:00:00Z' },
-		{ name: 'alpha.mp4', path: '/library/alpha.mp4', is_dir: false, size: 1, mod_time: '2024-01-01T00:00:00Z' },
-		{ name: 'beta.txt', path: '/library/beta.txt', is_dir: false, size: 1, mod_time: '2024-01-01T00:00:00Z' },
+		{
+			name: 'alpha',
+			path: '/library/alpha',
+			is_dir: true,
+			size: 0,
+			mod_time: '2024-01-01T00:00:00Z',
+		},
+		{
+			name: 'alpha.mp4',
+			path: '/library/alpha.mp4',
+			is_dir: false,
+			size: 1,
+			mod_time: '2024-01-01T00:00:00Z',
+		},
+		{
+			name: 'beta.txt',
+			path: '/library/beta.txt',
+			is_dir: false,
+			size: 1,
+			mod_time: '2024-01-01T00:00:00Z',
+		},
 	];
 	const initialData = { current_path: '/library', parent_path: '/', items };
 
@@ -171,16 +218,6 @@ describe('FileBrowser entry filters', () => {
 		expect(view.getByText('alpha.mp4')).toBeTruthy();
 	});
 
-	it('keeps hidden folder selections explicit and lets users clear them', async () => {
-		const onScan = vi.fn();
-		const props = { initialData, showEntryFilter: true, selectedFolders: ['/library/alpha'], onScan };
-		const view = render(FileBrowser, props);
-		await fireEvent.change(view.getByRole('combobox'), { target: { value: 'files' } });
-		expect(view.getByRole('status').textContent).toContain('remain selected for recursive scanning');
-		await fireEvent.click(view.getByText('Clear folder selections'));
-		expect(view.queryByRole('status')).toBeNull();
-	});
-
 	it('retains the type filter across refresh and navigation', async () => {
 		vi.mocked(apiClient.browse).mockResolvedValue({ ...initialData, current_path: '/other' });
 		const view = render(FileBrowser, { initialData, showEntryFilter: true });
@@ -198,18 +235,64 @@ describe('FileBrowser entry filters', () => {
 	});
 });
 
-
 describe('FileBrowser filter pagination', () => {
- it('returns to page one when changing type and selects only visible videos', async () => {
-  const items = Array.from({ length: 110 }, (_, i) => ({ name: `folder-${i}`, path: `/library/folder-${i}`, is_dir: true, size: 0, mod_time: '2024-01-01T00:00:00Z' }));
-  items.push({ name: 'video.mp4', path: '/library/video.mp4', is_dir: false, size: 1, mod_time: '2024-01-01T00:00:00Z' });
-  const onFileSelect = vi.fn();
-  const view = render(FileBrowser, { initialData: { current_path: '/library', parent_path: '/', items }, showEntryFilter: true, onFileSelect });
-  await fireEvent.click(view.getAllByRole('button', { name: '›' })[0]);
-  await fireEvent.change(view.getByRole('combobox'), { target: { value: 'files' } });
-  expect(view.getByText('video.mp4')).toBeTruthy();
-  expect(view.queryByText('folder-0')).toBeNull();
-  await fireEvent.click(view.getByText('Select All'));
-  expect(onFileSelect).toHaveBeenLastCalledWith(['/library/video.mp4']);
- });
+	it('returns to page one when changing type and selects only visible videos', async () => {
+		const items = Array.from({ length: 110 }, (_, i) => ({
+			name: `folder-${i}`,
+			path: `/library/folder-${i}`,
+			is_dir: true,
+			size: 0,
+			mod_time: '2024-01-01T00:00:00Z',
+		}));
+		items.push({
+			name: 'video.mp4',
+			path: '/library/video.mp4',
+			is_dir: false,
+			size: 1,
+			mod_time: '2024-01-01T00:00:00Z',
+		});
+		const onFileSelect = vi.fn();
+		const view = render(FileBrowser, {
+			initialData: { current_path: '/library', parent_path: '/', items },
+			showEntryFilter: true,
+			onFileSelect,
+		});
+		await fireEvent.click(view.getAllByRole('button', { name: '›' })[0]);
+		await fireEvent.change(view.getByRole('combobox'), { target: { value: 'files' } });
+		expect(view.getByText('video.mp4')).toBeTruthy();
+		expect(view.queryByText('folder-0')).toBeNull();
+		await fireEvent.click(view.getByText('Select All'));
+		expect(onFileSelect).toHaveBeenLastCalledWith(['/library/video.mp4']);
+	});
+});
+
+describe('FileBrowser address bar editing', () => {
+	const initialData = { current_path: '/library/movies', parent_path: '/library', items: [] };
+	const flushTimers = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+	it('stays in edit mode when the pencil button is removed while swapping in the input', async () => {
+		const view = render(FileBrowser, { initialData });
+		const pencil = view.getByTitle('Edit path');
+		pencil.focus();
+		const address = pencil.closest('[class*="order-last"]')!;
+		await fireEvent.click(pencil);
+		// Chrome fires focusout with relatedTarget=null when the focused pencil is removed.
+		await fireEvent.focusOut(address, { relatedTarget: null });
+		await flushTimers();
+		const input = view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER) as HTMLInputElement;
+		expect(document.activeElement).toBe(input);
+		expect(input.value).toBe('/library/movies');
+	});
+
+	it('returns to breadcrumbs when focus leaves the address bar', async () => {
+		const view = render(FileBrowser, { initialData });
+		const input = await openPathInput(view);
+		const outside = view.getByTitle('Refresh');
+		outside.focus();
+		await fireEvent.focusOut(input, { relatedTarget: outside });
+		await flushTimers();
+		await tick();
+		expect(view.queryByPlaceholderText(BROWSER_PATH_PLACEHOLDER)).toBeNull();
+		expect(view.getByRole('button', { name: 'movies' })).toBeTruthy();
+	});
 });

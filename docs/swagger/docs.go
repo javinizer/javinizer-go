@@ -2364,6 +2364,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/browse/thumbnail": {
+            "get": {
+                "description": "Returns a thumbnail for an image or video file inside the allowed directories. Video frames require ffmpeg; 404 when no thumbnail can be produced.",
+                "produces": [
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "file"
+                ],
+                "summary": "Get file thumbnail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Absolute file path",
+                        "name": "path",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Longest edge in pixels (64-512, default 256)",
+                        "name": "size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/config": {
             "get": {
                 "description": "Retrieve the current server configuration including all settings for scrapers, output, database, and API. Returns the active configuration with runtime file path.",

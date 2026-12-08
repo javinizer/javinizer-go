@@ -11,6 +11,26 @@ import {
 } from '../review/[jobId]/logic/organize-controller';
 import { decodeBrowseBootstrap, encodeBrowseBootstrap } from '$lib/browse-bootstrap';
 
+const BROWSER_PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
+
+function expectBrowserPath(view: { container: HTMLElement }, path: string) {
+	expect(
+		view.container.querySelector('[data-current-path]')?.getAttribute('data-current-path'),
+	).toBe(path);
+}
+
+async function openPathInput(view: {
+	queryByTitle: (title: string) => HTMLElement | null;
+	getByPlaceholderText: (text: string) => HTMLElement;
+}): Promise<HTMLInputElement> {
+	await waitFor(() => {
+		if (!view.queryByTitle('Edit path')) view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER);
+	});
+	const edit = view.queryByTitle('Edit path');
+	if (edit) await fireEvent.click(edit);
+	return view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER) as HTMLInputElement;
+}
+
 const navigationPage = vi.hoisted(() => ({
 	state: {} as App.PageState,
 	url: new URL('http://localhost/browse'),
@@ -219,8 +239,11 @@ describe('/browse D4 — sessionStorage hydrate + Manual Scrape checkbox', () =>
 				arrayStrategy: 'merge',
 			}),
 		);
-		const { findByText } = renderPage();
-		expect(await findByText('Leave video files in place', { exact: true })).toBeTruthy();
+		const { findByRole } = renderPage();
+		const leave = (await findByRole('radio', {
+			name: /Leave video files in place/,
+		})) as HTMLInputElement;
+		await waitFor(() => expect(leave.checked).toBe(true));
 	});
 
 	it('uses configured effective mode for an untouched legacy scrape snapshot', async () => {
@@ -345,11 +368,9 @@ describe('/browse D4 — sessionStorage hydrate + Manual Scrape checkbox', () =>
 			],
 		} as never);
 
-		const { findByText, getByText, getAllByText } = renderPage();
+		const { findAllByText, getByText, getAllByText } = renderPage();
 
-		// The hydrate $effect restores selectedFiles, so the "Selected Files"
-		// card renders the pre-seeded paths — a Back round-trip preserves them.
-		await findByText('2 Files Selected for Scraping');
+		await findAllByText('2 videos');
 		expect(getAllByText('kept-a.mp4').length).toBeGreaterThan(0);
 		expect(getAllByText('kept-b.mp4').length).toBeGreaterThan(0);
 
@@ -469,12 +490,12 @@ describe('/browse — phantom selection pruning on refresh', () => {
 			],
 		} as never);
 
-		const { findByText, getByText, getByTitle, getByRole } = renderPage();
+		const { findByText, findAllByText, getByText, getByTitle, getByRole } = renderPage();
 		await findByText('a.mp4');
 
 		// Select a.mp4 (only the file-list row renders it pre-selection).
 		await fireEvent.click(getByText('a.mp4'));
-		await findByText('1 File Selected for Scraping');
+		await findAllByText('1 video');
 
 		// Refresh the directory — a.mp4 is gone from disk.
 		await fireEvent.click(getByTitle('Refresh'));
@@ -632,7 +653,7 @@ describe('/browse — phantom selection pruning on refresh', () => {
 			}),
 		);
 
-		const { findAllByText, queryByText, getByText } = renderPage({
+		const { findAllByText, queryByText, getAllByText } = renderPage({
 			data: {
 				initialPath: '/library',
 				initialBrowse: {
@@ -654,7 +675,7 @@ describe('/browse — phantom selection pruning on refresh', () => {
 		await findAllByText('kept.mp4');
 		await waitFor(() => {
 			expect(queryByText('stale.mp4')).toBeNull();
-			expect(getByText('1 File Selected for Scraping')).toBeTruthy();
+			expect(getAllByText('1 video').length).toBeGreaterThan(0);
 		});
 		expect(apiClient.browse).not.toHaveBeenCalled();
 	});
@@ -682,7 +703,8 @@ describe('browse location restoration', () => {
 			apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 			const first = renderPage({ data });
 			await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/old'));
-			const input = first.getByDisplayValue('/old');
+			await waitFor(() => expectBrowserPath(first, '/old'));
+			const input = await openPathInput(first);
 			await fireEvent.input(input, { target: { value: '/last-scraped' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
 			await waitFor(() =>
@@ -742,7 +764,7 @@ describe('browse restore boundaries', () => {
 			},
 		});
 		await view.findByText('a.mp4');
-		expect(view.getByDisplayValue('/server')).toBeTruthy();
+		expectBrowserPath(view, '/server');
 		expect(apiClient.browse).not.toHaveBeenCalled();
 		expect(localStorage.getItem('javinizer_input_path')).toBe('/server');
 		await view.unmount();
@@ -792,7 +814,7 @@ describe('browse restore boundaries', () => {
 		await view.findByText('a.mp4');
 		expect(view.queryByText('storage denied')).toBeNull();
 		await fireEvent.click(view.getByRole('button', { name: 'Reset Paths' }));
-		await waitFor(() => expect(view.getByDisplayValue('/library')).toBeTruthy());
+		await waitFor(() => expectBrowserPath(view, '/library'));
 	});
 
 	it('does not persist an invalid saved location as a successful cookie or browse', async () => {
@@ -818,7 +840,7 @@ describe('browse restore boundaries', () => {
 		apiClient.getCurrentWorkingDirectory.mockRejectedValue(new Error('CWD unavailable'));
 		apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 		const view = renderPage();
-		const input = await view.findByPlaceholderText('Enter path (e.g., /path/to/videos)');
+		const input = await openPathInput(view);
 		await fireEvent.input(input, { target: { value: '/recovered' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/recovered'));
@@ -828,7 +850,7 @@ describe('browse restore boundaries', () => {
 		apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 		const view = renderPage();
 		await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/library'));
-		const input = view.getByPlaceholderText('Enter path (e.g., /path/to/videos)');
+		const input = await openPathInput(view);
 		await fireEvent.input(input, { target: { value: '/another' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/another'));
@@ -846,12 +868,12 @@ describe('browse restore boundaries', () => {
 		apiClient.scan.mockResolvedValue({ files: [] } as never);
 		const view = renderPage();
 		await view.findByText('a.mp4');
-		await fireEvent.click(view.getByRole('button', { name: 'Scan' }));
+		await fireEvent.click(view.getByRole('button', { name: 'Add all JAV files' }));
 		await waitFor(() => expect(apiClient.scan).toHaveBeenCalledTimes(1));
 		await waitFor(() =>
-			expect((view.getByRole('button', { name: 'Scan' }) as HTMLButtonElement).disabled).toBe(
-				false,
-			),
+			expect(
+				(view.getByRole('button', { name: 'Add all JAV files' }) as HTMLButtonElement).disabled,
+			).toBe(false),
 		);
 		await fireEvent.click(view.getByRole('button', { name: 'Reset Paths' }));
 		await waitFor(() => expect(apiClient.browse).toHaveBeenCalledTimes(2));
@@ -917,7 +939,7 @@ describe('reported Docker update return path investigation', () => {
 			} as never);
 			const first = renderPage({ data });
 			await fireEvent.click(await first.findByRole('button', { name: /nested/ }));
-			await waitFor(() => expect(first.getByDisplayValue(source)).toBeTruthy());
+			await waitFor(() => expectBrowserPath(first, source));
 			await fireEvent.click(first.getByRole('radio', { name: /Leave video files in place/ }));
 			await fireEvent.click(first.getByRole('button', { name: /a.mp4/ }));
 			await fireEvent.click(first.getByRole('button', { name: /^Update 1/ }));
@@ -930,7 +952,7 @@ describe('reported Docker update return path investigation', () => {
 				),
 			);
 			await waitFor(() => expect(apiClient.getBatchJob).toHaveBeenCalledWith('job-1'));
-			expect(first.getByDisplayValue(source)).toBeTruthy();
+			expectBrowserPath(first, source);
 			await first.unmount();
 			for (let i = 0; i < 2; i++) {
 				apiClient.browse.mockClear();
@@ -941,7 +963,7 @@ describe('reported Docker update return path investigation', () => {
 						scope: 'operation',
 					}),
 				);
-				expect(next.getByDisplayValue(source)).toBeTruthy();
+				expectBrowserPath(next, source);
 				await next.unmount();
 			}
 			const cookie = document.cookie
@@ -957,7 +979,7 @@ describe('reported Docker update return path investigation', () => {
 					scope: 'operation',
 				}),
 			);
-			expect(refreshed.getByDisplayValue(source)).toBeTruthy();
+			expectBrowserPath(refreshed, source);
 		},
 	);
 });
@@ -978,7 +1000,8 @@ it('restores the last source when the real organize controller fires its automat
 	};
 	apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 	const before = renderPage({ data });
-	const input = await before.findByDisplayValue('/old');
+	await waitFor(() => expectBrowserPath(before, '/old'));
+	const input = await openPathInput(before);
 	await fireEvent.input(input, { target: { value: '/last-updated' } });
 	await fireEvent.keyDown(input, { key: 'Enter' });
 	await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/last-updated'));
@@ -1086,10 +1109,11 @@ it('diagnostic: failed input-path writes leave stale local storage authoritative
 	});
 	apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 	const before = renderPage({ data });
-	const input = await before.findByDisplayValue('/old');
+	await waitFor(() => expectBrowserPath(before, '/old'));
+	const input = await openPathInput(before);
 	await fireEvent.input(input, { target: { value: '/new' } });
 	await fireEvent.keyDown(input, { key: 'Enter' });
-	await waitFor(() => expect(before.getByDisplayValue('/new')).toBeTruthy());
+	await waitFor(() => expectBrowserPath(before, '/new'));
 	const cookiePath = () => {
 		const raw = document.cookie
 			.split('; ')
@@ -1106,7 +1130,7 @@ it('diagnostic: failed input-path writes leave stale local storage authoritative
 	await waitFor(() =>
 		expect(apiClient.browse).toHaveBeenCalledExactlyOnceWith({ path: '/old', scope: 'operation' }),
 	);
-	expect(after.getByDisplayValue('/old')).toBeTruthy();
+	expectBrowserPath(after, '/old');
 });
 
 it.each(['before leaving Browse', 'after returning from Review'])(
@@ -1139,7 +1163,7 @@ it.each(['before leaving Browse', 'after returning from Review'])(
 			await waitFor(() =>
 				expect(apiClient.browse).toHaveBeenCalledWith({ path: '/old', scope: 'operation' }),
 			);
-			const input = first.getByPlaceholderText('Enter path (e.g., /path/to/videos)');
+			const input = await openPathInput(first);
 			await fireEvent.input(input, { target: { value: '/new' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
 			await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/new'));
@@ -1147,7 +1171,7 @@ it.each(['before leaving Browse', 'after returning from Review'])(
 				releaseOld(mockBrowseResponse('/old'));
 				await oldListing;
 				await tick();
-				expect(first.getByDisplayValue('/new')).toBeTruthy();
+				expectBrowserPath(first, '/new');
 			}
 			// This explicit unmount models leaving Browse; the static test owns
 			// real SvelteKit navigation proof. Retain the query client/layout seed.
@@ -1157,14 +1181,14 @@ it.each(['before leaving Browse', 'after returning from Review'])(
 			expect(
 				apiClient.browse.mock.calls.filter(([request]) => request.path === '/new'),
 			).toHaveLength(2);
-			await waitFor(() => expect(returned.getByDisplayValue('/new')).toBeTruthy());
+			await waitFor(() => expectBrowserPath(returned, '/new'));
 			if (releasePoint === 'after returning from Review') {
 				releaseOld(mockBrowseResponse('/old'));
 				await oldListing;
 				await tick();
 			}
 			expect(localStorage.getItem('javinizer_input_path')).toBe('/new');
-			expect(returned.getByDisplayValue('/new')).toBeTruthy();
+			expectBrowserPath(returned, '/new');
 			const raw = document.cookie
 				.split('; ')
 				.find((value) => value.startsWith('javinizer_browse_bootstrap='))
@@ -1189,21 +1213,11 @@ it('does not let an older shared CWD query replace the latest source on return',
 		localStorage.setItem('javinizer_input_path', '/new');
 		apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 		const first = renderPage();
-		await waitFor(() =>
-			expect(
-				(first.getByPlaceholderText('Enter path (e.g., /path/to/videos)') as HTMLInputElement)
-					.value,
-			).toBe('/new'),
-		);
+		await waitFor(() => expectBrowserPath(first, '/new'));
 		await first.unmount();
 		const returned = renderPage();
 		await returned.findByRole('button', { name: /a.mp4/ });
-		await waitFor(() =>
-			expect(
-				(returned.getByPlaceholderText('Enter path (e.g., /path/to/videos)') as HTMLInputElement)
-					.value,
-			).toBe('/new'),
-		);
+		await waitFor(() => expectBrowserPath(returned, '/new'));
 		releaseCwd({ path: '/old' });
 		await request;
 		// Queue a barrier behind TanStack's scheduled observer notifications.
@@ -1211,10 +1225,7 @@ it('does not let an older shared CWD query replace the latest source on return',
 		await tick();
 		expect(client.getQueryData(['cwd'])).toEqual({ path: '/old' });
 		expect(localStorage.getItem('javinizer_input_path')).toBe('/new');
-		expect(
-			(returned.getByPlaceholderText('Enter path (e.g., /path/to/videos)') as HTMLInputElement)
-				.value,
-		).toBe('/new');
+		expectBrowserPath(returned, '/new');
 		expect(apiClient.browse.mock.calls.map(([request]) => request.path)).toEqual(['/new', '/new']);
 	} finally {
 		releaseCwd({ path: '/old' });
@@ -1243,7 +1254,7 @@ it('does not let an unsuperseded refresh from an unmounted browser overwrite the
 		await first.unmount();
 		const returned = renderPage();
 		await returned.findByRole('button', { name: /a.mp4/ });
-		const input = returned.getByPlaceholderText('Enter path (e.g., /path/to/videos)');
+		const input = await openPathInput(returned);
 		await fireEvent.input(input, { target: { value: '/new' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(localStorage.getItem('javinizer_input_path')).toBe('/new'));
@@ -1290,7 +1301,7 @@ describe('Jobs completion source handoff', () => {
 		});
 		apiClient.browse.mockImplementation(async ({ path }) => mockBrowseResponse(path) as never);
 		const view = renderPage();
-		await view.findByDisplayValue('/job-source');
+		await waitFor(() => expectBrowserPath(view, '/job-source'));
 		await view.findByText('a.mp4', { exact: true });
 		expect(localStorage.getItem('javinizer_input_path')).toBe('/old');
 		expect(navigationPage.state.browseReturnPath).toBeUndefined();
@@ -1348,3 +1359,125 @@ it.each([false, true])(
 		);
 	},
 );
+
+describe('/browse folder selection and Selection panel', () => {
+	const folderListing = {
+		current_path: '/library',
+		parent_path: '',
+		items: [
+			{
+				name: 'Season',
+				path: '/library/Season',
+				is_dir: true,
+				size: 0,
+				mod_time: '2024-01-01T00:00:00Z',
+			},
+			{
+				name: 'a.mp4',
+				path: '/library/a.mp4',
+				is_dir: false,
+				size: 0,
+				mod_time: '2024-01-01T00:00:00Z',
+				movie_id: 'AAA-001',
+			},
+		],
+	};
+	const seasonScan = {
+		files: [
+			{
+				name: 'x.mp4',
+				path: '/library/Season/x.mp4',
+				is_dir: false,
+				size: 1,
+				mod_time: '',
+				matched: true,
+				movie_id: 'XXX-001',
+			},
+			{
+				name: 'y.mp4',
+				path: '/library/Season/disc2/y.mp4',
+				is_dir: false,
+				size: 1,
+				mod_time: '',
+				matched: true,
+			},
+			{
+				name: 'junk.mp4',
+				path: '/library/Season/junk.mp4',
+				is_dir: false,
+				size: 1,
+				mod_time: '',
+				matched: false,
+			},
+		],
+		count: 3,
+	};
+	const panel = () => within(document.querySelector<HTMLElement>('#browse-selection')!);
+
+	it('adds every JAV file in a ticked folder, groups them in the panel, and removes them on untick', async () => {
+		apiClient.browse.mockResolvedValue(folderListing as never);
+		apiClient.scan.mockResolvedValue(seasonScan as never);
+		const view = renderPage();
+		await view.findByText('a.mp4');
+		expect(panel().getByText('No videos selected yet')).toBeTruthy();
+
+		const folderBox = view.getByRole('checkbox', { name: 'Select all JAV files in Season' });
+		await fireEvent.click(folderBox);
+		expect(apiClient.scan).toHaveBeenCalledWith(
+			expect.objectContaining({ path: '/library/Season', recursive: true }),
+		);
+		await waitFor(() => expect(folderBox.getAttribute('aria-checked')).toBe('true'));
+
+		expect(panel().getByText('2 videos')).toBeTruthy();
+		expect(panel().getByText('XXX-001')).toBeTruthy();
+		expect(panel().getByTitle('/library/Season/disc2')).toBeTruthy();
+		expect(panel().queryByText('junk.mp4')).toBeNull();
+		expect(view.getByRole('button', { name: /^Scrape 2 Files/ })).toBeTruthy();
+
+		await fireEvent.click(panel().getByRole('button', { name: 'Remove x.mp4' }));
+		expect(folderBox.getAttribute('aria-checked')).toBe('mixed');
+
+		await fireEvent.click(folderBox);
+		await waitFor(() => expect(folderBox.getAttribute('aria-checked')).toBe('true'));
+		await fireEvent.click(folderBox);
+		expect(folderBox.getAttribute('aria-checked')).toBe('false');
+		expect(panel().getByText('No videos selected yet')).toBeTruthy();
+	});
+
+	it('shows movie IDs for videos ticked straight from the listing', async () => {
+		apiClient.browse.mockResolvedValue(folderListing as never);
+		const view = renderPage();
+		await fireEvent.click(await view.findByRole('checkbox', { name: 'Select a.mp4' }));
+		expect(panel().getByText('AAA-001')).toBeTruthy();
+		await fireEvent.click(panel().getByText('Clear All'));
+		expect(panel().getByText('No videos selected yet')).toBeTruthy();
+	});
+});
+
+describe('/browse apply plan loading', () => {
+	it('does not flash the "select an operation" error while the plan is still loading', async () => {
+		let resolveConfig!: (value: unknown) => void;
+		apiClient.getConfig.mockReturnValue(
+			new Promise((resolve) => (resolveConfig = resolve)) as never,
+		);
+		const view = renderPage();
+		await view.findByText('a.mp4');
+		expect(view.queryByText('Select a video file operation.')).toBeNull();
+		expect(view.queryByRole('alert')).toBeNull();
+
+		resolveConfig(mockConfig());
+		await waitFor(() =>
+			expect(view.getAllByText(/Organize videos into another location/).length).toBeGreaterThan(0),
+		);
+		expect(view.queryByText('Select a video file operation.')).toBeNull();
+	});
+
+	it('still reports a missing operation once a restored plan has none', async () => {
+		sessionStorage.setItem(
+			STORAGE_KEY_SCRAPE_STATE,
+			JSON.stringify({ version: 2, applyPlan: null, selectedFiles: [] }),
+		);
+		const view = renderPage();
+		expect(await view.findByText('Select a video file operation.')).toBeTruthy();
+	});
+});

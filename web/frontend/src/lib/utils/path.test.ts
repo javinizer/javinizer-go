@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { splitPath, buildPathUp, buildBreadcrumbPath, isRootPath, pathSeparator } from './path';
+import { splitPath, buildPathUp, isRootPath, pathSeparator } from './path';
 
 describe('splitPath', () => {
 	it('splits Unix paths', () => {
@@ -65,48 +65,6 @@ describe('buildPathUp', () => {
 	});
 });
 
-describe('buildBreadcrumbPath', () => {
-	it('builds Unix breadcrumb at index 0', () => {
-		expect(buildBreadcrumbPath('/media/videos/anime', 0)).toBe('/media');
-	});
-
-	it('builds Unix breadcrumb at index 1', () => {
-		expect(buildBreadcrumbPath('/media/videos/anime', 1)).toBe('/media/videos');
-	});
-
-	it('builds Unix breadcrumb at last index', () => {
-		expect(buildBreadcrumbPath('/media/videos/anime', 2)).toBe('/media/videos/anime');
-	});
-
-	it('builds Windows breadcrumb at index 0 (drive root)', () => {
-		expect(buildBreadcrumbPath('X:\\Videos\\Anime', 0)).toBe('X:\\');
-	});
-
-	it('builds Windows breadcrumb at index 1', () => {
-		expect(buildBreadcrumbPath('X:\\Videos\\Anime', 1)).toBe('X:\\Videos');
-	});
-
-	it('builds Windows breadcrumb at last index', () => {
-		expect(buildBreadcrumbPath('X:\\Videos\\Anime', 2)).toBe('X:\\Videos\\Anime');
-	});
-
-	it('builds Windows breadcrumb for deep path at index 2', () => {
-		expect(buildBreadcrumbPath('C:\\Users\\josep\\Videos', 2)).toBe('C:\\Users\\josep');
-	});
-
-	it('builds Windows breadcrumb for deep path at last index', () => {
-		expect(buildBreadcrumbPath('C:\\Users\\josep\\Videos', 3)).toBe('C:\\Users\\josep\\Videos');
-	});
-
-	it('builds single-component Unix path', () => {
-		expect(buildBreadcrumbPath('/media', 0)).toBe('/media');
-	});
-
-	it('builds single-component Windows path', () => {
-		expect(buildBreadcrumbPath('C:\\Users', 1)).toBe('C:\\Users');
-	});
-});
-
 describe('pathSeparator', () => {
 	const cases: Array<{ name: string; input: string | undefined; expected: string }> = [
 		{ name: 'Windows drive letter with backslash', input: 'C:\\Users\\foo', expected: '\\' },
@@ -118,7 +76,7 @@ describe('pathSeparator', () => {
 		{ name: 'POSIX absolute media', input: '/media/x', expected: '/' },
 		{ name: 'relative path defaults to POSIX', input: 'relative/path', expected: '/' },
 		{ name: 'undefined defaults to POSIX', input: undefined, expected: '/' },
-		{ name: 'empty string defaults to POSIX', input: '', expected: '/' }
+		{ name: 'empty string defaults to POSIX', input: '', expected: '/' },
 	];
 
 	for (const { name, input, expected } of cases) {

@@ -38,16 +38,11 @@ import {
 	loginAgainstRealBackend,
 	waitForJobCompletion,
 } from '../helpers';
-
-/**
- * Placeholder text on the FileBrowser's editable path input (PathInput
- * default placeholder — the browse page does not override it).
- */
-const SOURCE_PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
+import { browseTo } from '../../browse-location';
 
 /**
  * Placeholder text on the "Output Destination" PathInput (set explicitly
- * in browse/+page.svelte). Used to disambiguate from the FileBrowser's
+ * by the browse page's operation plan). Used to disambiguate from the FileBrowser's
  * path input — both are PathInput instances but only the destination
  * one carries this placeholder.
  */
@@ -77,9 +72,7 @@ test.describe('/browse → launch scrape → /review/[jobId]', () => {
 		// when run via `go run ./cmd/javinizer-e2e`), which is NOT in the
 		// e2e backend's AllowedDirectories — so the initial listing is
 		// denied/empty. Type the allowed fixture dir + Enter to browse it.
-		const sourcePathInput = page.getByPlaceholder(SOURCE_PATH_PLACEHOLDER).first();
-		await sourcePathInput.fill(DEFAULT_INPUT_DIR);
-		await sourcePathInput.press('Enter');
+		await browseTo(page, DEFAULT_INPUT_DIR);
 
 		// The browse endpoint returns the fixture files; GOOD-001.mp4 is the
 		// canonical scrape-success fixture. Wait for its row to render before
@@ -90,20 +83,11 @@ test.describe('/browse → launch scrape → /review/[jobId]', () => {
 		});
 
 		// ── 3. Select GOOD-001.mp4 ──────────────────────────────────────────
-		// Clicking the file-name text toggles the row's selected state (the
-		// text lives inside the row's <button>, so the click reaches the
-		// toggle handler). The sticky action bar + the "Selected Files" card
-		// both react to the selection.
 		await goodFileRow.click();
 
-		// The sticky bar shows "<N> file(s) selected"; for exactly one file
-		// the text is "1 file selected". The "Selected Files" card heading
-		// ("1 File Selected for Scraping") also contains the substring, so
-		// match exactly to disambiguate. Asserting this pins that the click
-		// actually toggled selection state (vs. e.g. a bubbling bug).
-		await expect(page.getByRole('heading', { name: '1 File Selected for Scraping' })).toBeVisible({
-			timeout: 5_000,
-		});
+		const selection = page.getByRole('region', { name: 'Selection' });
+		await expect(selection.getByText('1 video', { exact: true })).toBeVisible({ timeout: 5_000 });
+		await expect(selection.getByText('GOOD-001.mp4', { exact: true })).toBeVisible();
 
 		// ── 4. Set a valid output destination ───────────────────────────────
 		// The scrape phase itself doesn't write to the destination, but the
@@ -161,9 +145,8 @@ test.describe('/browse → launch scrape → /review/[jobId]', () => {
 		const results = Object.values(job.results);
 		expect(results.length, 'job must have exactly one result for GOOD-001.mp4').toBe(1);
 		expect(results[0].movie_id, 'scraped movie_id must be GOOD-001').toBe('GOOD-001');
-		expect(
-			results[0].movie?.title ?? '',
-			'scraped title must carry the e2emock marker',
-		).toContain('E2E Movie GOOD-001');
+		expect(results[0].movie?.title ?? '', 'scraped title must carry the e2emock marker').toContain(
+			'E2E Movie GOOD-001',
+		);
 	});
 });
