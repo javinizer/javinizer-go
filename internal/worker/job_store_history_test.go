@@ -8,7 +8,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,20 +81,6 @@ func TestOrganizeMetadata_NonNilResult(t *testing.T) {
 	meta := organizeMetadata("in-place", result)
 	assert.Contains(t, meta, "in-place")
 	assert.Contains(t, meta, "operation_mode")
-}
-
-func TestNilGuardOrganizeNewPath_NilResult(t *testing.T) {
-	assert.Equal(t, "", nilGuardOrganizeNewPath(nil))
-}
-
-func TestNilGuardOrganizeNewPath_NilOrganizeResult(t *testing.T) {
-	result := &workflow.ApplyResult{OrganizeResult: nil}
-	assert.Equal(t, "", nilGuardOrganizeNewPath(result))
-}
-
-func TestNilGuardOrganizeNewPath_WithNewPath(t *testing.T) {
-	result := &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{NewPath: "/dest/movie.mp4"}}
-	assert.Equal(t, "/dest/movie.mp4", nilGuardOrganizeNewPath(result))
 }
 
 func TestJobIDPtr_EmptyID(t *testing.T) {

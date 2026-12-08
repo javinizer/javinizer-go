@@ -33,7 +33,7 @@ func TestAuditOrganizeFailure_FailedResultWarningsRideHistoryMetadata(t *testing
 		},
 	}
 
-	auditOrganizeFailure(inputs, movie, "/in/w249b.mkv", result, assert.AnError, ApplyPhaseConfig{})
+	auditApply(inputs, ApplyPhaseConfig{}, movie, "/in/w249b.mkv", result, assert.AnError)
 
 	records, err := repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "W249B-001"}, 0, 0)
 	require.NoError(t, err)

@@ -31,6 +31,23 @@ type ApplyFileResult struct {
 	Err    error
 }
 
+// Warnings lists the organizer warnings, plus the recovery warning when the
+// apply succeeded. A failed apply supersedes its recovery warning. Entries are
+// raw; callers redact them for persistence.
+func (r *ApplyFileResult) Warnings() []string {
+	if r.Result == nil {
+		return nil
+	}
+	var out []string
+	if r.Result.OrganizeResult != nil {
+		out = append(out, r.Result.OrganizeResult.Warnings...)
+	}
+	if r.Err == nil && r.Result.RecoveryWarning != "" {
+		out = append(out, r.Result.RecoveryWarning)
+	}
+	return out
+}
+
 // BatchJobConfig holds the narrow configuration fields BatchJob actually consumes
 // from *config.Config. Instead of passing the full config monolith (200+ fields),
 // callers provide only the 4 fields BatchJob reads during scrape and apply phases.

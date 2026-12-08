@@ -17,7 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
@@ -97,7 +96,7 @@ func testStartScrape(ctx context.Context, job *worker.BatchJob, cfg *config.Conf
 	return job.Controller().Wait()
 }
 
-func testStartUpdateApply(ctx context.Context, job *worker.BatchJob, cfg *config.Config, db *database.DB, registry *scraperutil.ScraperRegistry, emitter eventlog.EventEmitter, opts *updateOptions) error {
+func testStartUpdateApply(ctx context.Context, job *worker.BatchJob, cfg *config.Config, db *database.DB, registry *scraperutil.ScraperRegistry, opts *updateOptions) error {
 	if opts == nil {
 		opts = &updateOptions{}
 	}
@@ -122,11 +121,6 @@ func testStartUpdateApply(ctx context.Context, job *worker.BatchJob, cfg *config
 		},
 		GenerateNFO: !opts.SkipNFO,
 		Download:    !opts.SkipDownload,
-		PostApplyFunc: func(ctx context.Context, afc *worker.ApplyFileContext, afr *worker.ApplyFileResult) {
-			if afr.Err != nil && emitter != nil {
-				_ = emitter.EmitOrganizeEvent(context.Background(), "nfo_gen", fmt.Sprintf("Update failed for %s", afc.Movie.ID), models.SeverityError, map[string]interface{}{"job_id": job.ID, "movie_id": afc.Movie.ID, "error": afr.Err.Error()})
-			}
-		},
 	}
 	// Per DEEP-6: WF and BatchCfg set on job.deps, not on phase config overrides
 	job.Controller().SetWorkflow(wf)
@@ -145,7 +139,7 @@ func testStartUpdateApply(ctx context.Context, job *worker.BatchJob, cfg *config
 	return job.Controller().Wait()
 }
 
-func testStartOrganizeApply(ctx context.Context, job *worker.BatchJob, jobStore worker.JobStoreInterface, destination string, copyOnly bool, linkModeRaw string, skipNFO bool, skipDownload bool, db *database.DB, cfg *config.Config, registry *scraperutil.ScraperRegistry, emitter eventlog.EventEmitter) error {
+func testStartOrganizeApply(ctx context.Context, job *worker.BatchJob, jobStore worker.JobStoreInterface, destination string, copyOnly bool, linkModeRaw string, skipNFO bool, skipDownload bool, db *database.DB, cfg *config.Config, registry *scraperutil.ScraperRegistry) error {
 	var opModeOverride *operationmode.OperationMode
 	if job.GetOperationModeOverride() != operationmode.OperationModeOrganize {
 		m := job.GetOperationModeOverride()

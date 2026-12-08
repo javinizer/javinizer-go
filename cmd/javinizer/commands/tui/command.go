@@ -156,7 +156,6 @@ func run(cmd *cobra.Command, args []string) error {
 	logging.Infof("Found %d video files", len(scanResult.Files))
 
 	actressRepo := database.NewActressRepository(bs.DB)
-	movieRepo := database.NewMovieRepository(bs.DB)
 
 	bgRunner := tui.NewSimpleRunner(ctx)
 
@@ -165,17 +164,13 @@ func run(cmd *cobra.Command, args []string) error {
 		DownloadExtrafanart: cfg.Output.Download.DownloadExtrafanart,
 	}
 
+	newJob := func(files []string, spec commandutil.BatchJobSpec) (worker.StandaloneJob, error) {
+		return bs.NewPersistentBatchJob(cfg, processorCfg.BatchJobConfig, files, spec)
+	}
+
 	sortSvc, sortEventCh, err := tui.NewSortService(
 		bgRunner,
-		worker.NewBatchJobFactory(
-			nil,
-			bs.Workflow,
-			bs.Matcher,
-			nil,
-			processorCfg.BatchJobConfig,
-			nil,
-			movieRepo,
-		),
+		newJob,
 		bs.ScraperRegistry,
 		processorCfg,
 		destPath,

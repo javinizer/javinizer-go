@@ -278,9 +278,9 @@ func TestRunBatchCommand_DryRun_WritesNoOperationalRows(t *testing.T) {
 func TestRunBatchCommand_RuntimeConstructionError(t *testing.T) {
 	configPath, src, dest, _ := setupDuplicateBatch(t)
 
-	orig := newCLIBatchRuntimeFn
-	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
-	newCLIBatchRuntimeFn = func(_ *bootstrapResult, _ *config.Config, _ BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (*cliBatchRuntime, error) {
+	orig := newCLIBatchJobFn
+	t.Cleanup(func() { newCLIBatchJobFn = orig })
+	newCLIBatchJobFn = func(_ *bootstrapResult, _ *config.Config, _ BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (worker.StandaloneJob, error) {
 		return nil, fmt.Errorf("simulated runtime failure")
 	}
 
@@ -300,10 +300,8 @@ func TestRunBatchCommand_RuntimeConstructionError(t *testing.T) {
 	assert.Contains(t, err.Error(), "simulated runtime failure")
 }
 
-// TestNewCLIBatchRuntime_NilWorkflowFactory covers the defensive error branch
-// for a bootstrapResult constructed without a workflow factory.
-func TestNewCLIBatchRuntime_NilWorkflowFactory(t *testing.T) {
-	rt, err := newCLIBatchRuntime(&bootstrapResult{}, config.DefaultConfig(nil, nil), BatchCommandOptions{BatchJobID: "job-x"}, BatchJobConfigFromAppConfig(config.DefaultConfig(nil, nil)), nil)
+func TestNewCLIBatchJob_NilWorkflowFactory(t *testing.T) {
+	rt, err := newCLIBatchJob(&bootstrapResult{}, config.DefaultConfig(nil, nil), BatchCommandOptions{BatchJobID: "job-x"}, BatchJobConfigFromAppConfig(config.DefaultConfig(nil, nil)), nil)
 	require.Error(t, err)
 	assert.Nil(t, rt)
 	assert.Contains(t, err.Error(), "workflow factory unavailable")
@@ -462,57 +460,12 @@ func TestDefaultSummaryPrinter_SkipAdjustedOrganizeTotals(t *testing.T) {
 	assert.Contains(t, out, "Skipped (authorized duplicates): 1")
 }
 
-// ---------------------------------------------------------------------------
-// cliBatchPostApply unit pins
-// ---------------------------------------------------------------------------
-
-// recordingEmitter captures emitted organize events without a database.
-type recordingEmitter struct {
-	mu     sync.Mutex
-	events []models.Event
-}
-
-func (e *recordingEmitter) record(source string, sev models.EventSeverity, message string, ctx map[string]any) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.events = append(e.events, models.Event{EventType: models.EventCategoryOrganize, Source: source, Severity: sev, Message: message})
-}
-
-func (e *recordingEmitter) EmitScraperEvent(_ context.Context, source string, message string, severity models.EventSeverity, eventCtx map[string]any) error {
-	e.record(source, severity, message, eventCtx)
-	return nil
-}
-
-func (e *recordingEmitter) EmitOrganizeEvent(_ context.Context, source string, message string, severity models.EventSeverity, eventCtx map[string]any) error {
-	e.record(source, severity, message, eventCtx)
-	return nil
-}
-
-func (e *recordingEmitter) EmitSystemEvent(_ context.Context, source string, message string, severity models.EventSeverity, eventCtx map[string]any) error {
-	e.record(source, severity, message, eventCtx)
-	return nil
-}
-
-func (e *recordingEmitter) Stats() (int64, int64) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return int64(len(e.events)), 0
-}
-
-func (e *recordingEmitter) snapshot() []models.Event {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]models.Event(nil), e.events...)
-}
-
 func TestCliBatchPostApply_SuccessWithDuplicateSkipWarning(t *testing.T) {
 	var (
-		emitter   = &recordingEmitter{}
 		buf       bytes.Buffer
 		skipCount = &atomic.Int64{}
-		printMu   = &sync.Mutex{}
 	)
-	hook := cliBatchPostApply(emitter, &buf, "job-1", false, false, skipCount, printMu)
+	hook := cliBatchPostApply(&buf, skipCount, &sync.Mutex{})
 
 	hook(context.Background(),
 		&worker.ApplyFileContext{FilePath: filepath.Join("src", "GOOD-700.mp4"), Movie: &models.Movie{ID: "GOOD-700"}},
@@ -525,52 +478,60 @@ func TestCliBatchPostApply_SuccessWithDuplicateSkipWarning(t *testing.T) {
 		}},
 	)
 
-	events := emitter.snapshot()
-	require.Len(t, events, 2, "info event + warning event")
-	assert.Equal(t, models.SeverityInfo, events[0].Severity)
-	assert.Equal(t, "file_move", events[0].Source, "organize mode keeps the file_move taxonomy")
-	assert.Equal(t, "Organized GOOD-700", events[0].Message)
-	assert.Equal(t, models.SeverityWarn, events[1].Severity)
-	assert.Equal(t, "file_move", events[1].Source)
-	assert.Contains(t, events[1].Message, "duplicate destination within batch")
 	assert.Equal(t, int64(1), skipCount.Load(), "skip counted for the summary")
 	assert.Contains(t, buf.String(), "⚠️")
+	assert.Contains(t, buf.String(), "GOOD-700.mp4")
 	assert.Contains(t, buf.String(), "duplicate destination within batch")
 }
 
-func TestCliBatchPostApply_ApplyError_EmitsErrorEvent(t *testing.T) {
-	var (
-		emitter   = &recordingEmitter{}
-		buf       bytes.Buffer
-		skipCount = &atomic.Int64{}
-	)
-	hook := cliBatchPostApply(emitter, &buf, "job-1", false, false, skipCount, &sync.Mutex{})
+func TestCliBatchPostApply_ApplyErrorWithoutWarningsPrintsNothing(t *testing.T) {
+	var buf bytes.Buffer
+	skipCount := &atomic.Int64{}
+	hook := cliBatchPostApply(&buf, skipCount, &sync.Mutex{})
 
 	hook(context.Background(),
 		&worker.ApplyFileContext{FilePath: "x", Movie: &models.Movie{ID: "GOOD-700"}},
-		&worker.ApplyFileResult{Err: fmt.Errorf("disk full")},
+		&worker.ApplyFileResult{Err: fmt.Errorf("disk full"), Result: &workflow.ApplyResult{}},
 	)
 
-	events := emitter.snapshot()
-	require.Len(t, events, 1)
-	assert.Equal(t, models.SeverityError, events[0].Severity)
-	assert.Equal(t, "file_move", events[0].Source)
-	assert.Contains(t, events[0].Message, "Organize failed for GOOD-700")
 	assert.Empty(t, buf.String(), "failures surface via the event handler, not warning prints")
+	assert.Zero(t, skipCount.Load())
 }
 
-// TestCliBatchPostApply_DryRunCountsSkipsAndWarnsWithoutAuditing pins the
-// #248 codex P2 dry-run leg: a preview persists NOTHING (no eventlog audit)
-// but must still account the authorized duplicate skip and print its warning
-// — pre-fix both vanished behind the dry-run gate, so a dry-run summary
-// silently counted the loser as organized and never showed the warning.
-func TestCliBatchPostApply_DryRunCountsSkipsAndWarnsWithoutAuditing(t *testing.T) {
-	var (
-		emitter   = &recordingEmitter{}
-		buf       bytes.Buffer
-		skipCount = &atomic.Int64{}
-	)
-	hook := cliBatchPostApply(emitter, &buf, "job-1", true, false, skipCount, &sync.Mutex{})
+func TestCliBatchPostApply_FailedAndCanceledLanesPrintWarningsButNeverCountSkips(t *testing.T) {
+	warning := "overwrite authorized: replaced existing destination /dest/GOOD-700/GOOD-700.mp4"
+	for name, applyErr := range map[string]error{
+		"failed":   fmt.Errorf("organization failed: failed to create hard link: cross-device"),
+		"canceled": fmt.Errorf("organization aborted: %w", context.Canceled),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			skipCount := &atomic.Int64{}
+			hook := cliBatchPostApply(&buf, skipCount, &sync.Mutex{})
+
+			hook(context.Background(),
+				&worker.ApplyFileContext{FilePath: filepath.Join("src", "GOOD-700.mp4"), Movie: &models.Movie{ID: "GOOD-700"}},
+				&worker.ApplyFileResult{
+					Err: applyErr,
+					Result: &workflow.ApplyResult{OrganizeResult: &organizer.OrganizeResult{
+						NewPath:          filepath.Join("dest", "GOOD-700", "GOOD-700.mp4"),
+						Warnings:         []string{warning},
+						DuplicateSkipped: true,
+					}},
+				},
+			)
+
+			assert.Contains(t, buf.String(), "⚠️")
+			assert.Contains(t, buf.String(), warning)
+			assert.Zero(t, skipCount.Load(), "a lane that did not succeed never claims the duplicate-skip accounting")
+		})
+	}
+}
+
+func TestCliBatchPostApply_DryRunCountsSkipsAndWarns(t *testing.T) {
+	var buf bytes.Buffer
+	skipCount := &atomic.Int64{}
+	hook := cliBatchPostApply(&buf, skipCount, &sync.Mutex{})
 
 	hook(context.Background(),
 		&worker.ApplyFileContext{FilePath: filepath.Join("src", "GOOD-700.mp4"), Movie: &models.Movie{ID: "GOOD-700"}},
@@ -580,90 +541,7 @@ func TestCliBatchPostApply_DryRunCountsSkipsAndWarnsWithoutAuditing(t *testing.T
 		}}},
 	)
 
-	assert.Empty(t, emitter.snapshot(), "previews are not operations — no eventlog audit in dry-run")
 	assert.Equal(t, int64(1), skipCount.Load(), "the dry-run skip counts identically to live")
 	assert.Contains(t, buf.String(), "⚠️")
 	assert.Contains(t, buf.String(), "w", "the dry-run warning prints to the console identically to live")
-}
-
-func TestCliBatchPostApply_NilPayloads(t *testing.T) {
-	hook := cliBatchPostApply(&recordingEmitter{}, &bytes.Buffer{}, "job-1", false, false, &atomic.Int64{}, &sync.Mutex{})
-	movie := &models.Movie{ID: "GOOD-700"}
-	afc := &worker.ApplyFileContext{FilePath: "x", Movie: movie}
-	afr := &worker.ApplyFileResult{}
-
-	hook(context.Background(), nil, afr)                                     // nil context
-	hook(context.Background(), &worker.ApplyFileContext{FilePath: "x"}, afr) // nil movie
-	hook(context.Background(), afc, nil)                                     // nil result
-
-	// Success with NO OrganizeResult (result nil) still emits the info event.
-	emitter := &recordingEmitter{}
-	hook = cliBatchPostApply(emitter, &bytes.Buffer{}, "job-1", false, false, &atomic.Int64{}, &sync.Mutex{})
-	hook(context.Background(), afc, &worker.ApplyFileResult{})
-	events := emitter.snapshot()
-	require.Len(t, events, 1)
-	assert.Equal(t, models.SeverityInfo, events[0].Severity)
-}
-
-// ---------------------------------------------------------------------------
-// Update-mode event taxonomy pins (#248 codex P2, F3): javinizer update runs
-// (SkipOrganize) must speak the API update resolver's nfo_gen vocabulary and
-// emit NO file_move success events — an in-place metadata refresh is not a
-// file move.
-// ---------------------------------------------------------------------------
-
-// updateModeEvents runs the hook in update mode against the given result and
-// returns the recorded events.
-func updateModeEvents(t *testing.T, emitter *recordingEmitter, afr *worker.ApplyFileResult) []models.Event {
-	t.Helper()
-	var buf bytes.Buffer
-	hook := cliBatchPostApply(emitter, &buf, "job-1", false, true, &atomic.Int64{}, &sync.Mutex{})
-	hook(context.Background(),
-		&worker.ApplyFileContext{FilePath: filepath.Join("src", "GOOD-700.mp4"), Movie: &models.Movie{ID: "GOOD-700"}},
-		afr,
-	)
-	return emitter.snapshot()
-}
-
-// assertNoFileMoveEvents fails when any recorded event uses the organize-mode
-// file_move source.
-func assertNoFileMoveEvents(t *testing.T, events []models.Event) {
-	t.Helper()
-	for _, ev := range events {
-		assert.NotEqual(t, "file_move", ev.Source, "update mode must never emit file_move events: %q", ev.Message)
-	}
-}
-
-func TestCliBatchPostApply_UpdateMode_Success_NfoGenTaxonomy(t *testing.T) {
-	emitter := &recordingEmitter{}
-	events := updateModeEvents(t, emitter, &worker.ApplyFileResult{Result: &workflow.ApplyResult{}})
-	require.Len(t, events, 1)
-	assert.Equal(t, models.SeverityInfo, events[0].Severity)
-	assert.Equal(t, "nfo_gen", events[0].Source, "update-mode success rides the API update path's nfo_gen taxonomy")
-	assert.Equal(t, "Updated GOOD-700", events[0].Message)
-	assertNoFileMoveEvents(t, events)
-}
-
-func TestCliBatchPostApply_UpdateMode_SuccessWithWarning(t *testing.T) {
-	emitter := &recordingEmitter{}
-	events := updateModeEvents(t, emitter, &worker.ApplyFileResult{Result: &workflow.ApplyResult{
-		OrganizeResult: &organizer.OrganizeResult{Warnings: []string{"nfo merged partial"}},
-	}})
-	require.Len(t, events, 2)
-	assert.Equal(t, "nfo_gen", events[0].Source)
-	assert.Equal(t, "Updated GOOD-700", events[0].Message)
-	assert.Equal(t, models.SeverityWarn, events[1].Severity)
-	assert.Equal(t, "nfo_gen", events[1].Source)
-	assert.Equal(t, "Update warning for GOOD-700: nfo merged partial", events[1].Message)
-	assertNoFileMoveEvents(t, events)
-}
-
-func TestCliBatchPostApply_UpdateMode_ApplyError(t *testing.T) {
-	emitter := &recordingEmitter{}
-	events := updateModeEvents(t, emitter, &worker.ApplyFileResult{Err: fmt.Errorf("read only")})
-	require.Len(t, events, 1)
-	assert.Equal(t, models.SeverityError, events[0].Severity)
-	assert.Equal(t, "nfo_gen", events[0].Source, "update-mode failure parity with the API update resolver")
-	assert.Equal(t, "Update failed for GOOD-700", events[0].Message)
-	assertNoFileMoveEvents(t, events)
 }

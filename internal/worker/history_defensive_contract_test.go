@@ -24,12 +24,10 @@ func TestAuditOrganizeFailureSuppressesWrappedCancellation(t *testing.T) {
 	repo := &defensiveHistoryRecorder{}
 	inputs := applyPhaseInputs{HistoryRepo: repo, JobID: "defensive-audit", OperationMode: "organize"}
 	movie := &models.Movie{ID: "TEST-001"}
-	// The normal caller already excludes cancellation. This directly specifies
-	// the helper's own defensive boundary, not another runtime cancellation path.
-	auditOrganizeFailure(inputs, movie, "file.mp4", nil, fmt.Errorf("interrupted: %w", context.Canceled), ApplyPhaseConfig{})
+	auditApply(inputs, ApplyPhaseConfig{}, movie, "file.mp4", nil, fmt.Errorf("interrupted: %w", context.Canceled))
 	require.Empty(t, repo.rows)
 	// Positive control: the recorder is live and deadline failures still audit.
-	auditOrganizeFailure(inputs, movie, "file.mp4", nil, context.DeadlineExceeded, ApplyPhaseConfig{})
+	auditApply(inputs, ApplyPhaseConfig{}, movie, "file.mp4", nil, context.DeadlineExceeded)
 	require.Len(t, repo.rows, 1)
 	require.Equal(t, models.HistoryStatusFailed, repo.rows[0].Status)
 	require.Equal(t, models.HistoryOpOrganize, repo.rows[0].Operation)

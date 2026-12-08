@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/matcher"
@@ -30,12 +31,16 @@ func testWorkflowComponents(t *testing.T, cfg *config.Config, registry *scraperu
 	return wf, factory.Matcher(), factory.PosterGen()
 }
 
-// testBatchJobFactory constructs a BatchJobFactoryInterface from a config +
-// registry + repos, for use in test setups.
-func testBatchJobFactory(t *testing.T, cfg *config.Config, registry *scraperutil.ScraperRegistry, repos database.Repositories) worker.BatchJobFactoryInterface {
+func factoryJobBuilder(f worker.BatchJobFactoryInterface) BatchJobBuilder {
+	return func(files []string, _ commandutil.BatchJobSpec) (worker.StandaloneJob, error) {
+		return f.CreateStandaloneJob(files, worker.BatchJobOptions{}), nil
+	}
+}
+
+func testJobBuilder(t *testing.T, cfg *config.Config, registry *scraperutil.ScraperRegistry, repos database.Repositories) BatchJobBuilder {
 	t.Helper()
 	wf, m, pg := testWorkflowComponents(t, cfg, registry, repos)
-	return worker.NewBatchJobFactory(nil, wf, m, pg, worker.BatchJobConfig{}, nil)
+	return factoryJobBuilder(worker.NewBatchJobFactory(nil, wf, m, pg, worker.BatchJobConfig{}, nil))
 }
 
 // TestSetGetCustomScrapers_DefensiveCopy verifies defensive copying behavior
@@ -250,7 +255,7 @@ func TestSetOptionsFromConfig_ZeroValue(t *testing.T) {
 
 	registry := scraperutil.NewScraperRegistry()
 	wf, matchr, posterGen := testWorkflowComponents(t, cfg, registry, db.Repositories())
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 	_ = wf
 	_ = matchr
 	_ = posterGen
@@ -614,7 +619,7 @@ func TestNewProcessingCoordinator(t *testing.T) {
 
 	registry := scraperutil.NewScraperRegistry()
 	wf, matchr, posterGen := testWorkflowComponents(t, cfg, registry, db.Repositories())
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 	_ = wf
 	_ = matchr
 	_ = posterGen
@@ -656,7 +661,7 @@ func TestNewProcessingCoordinator_NilRepos(t *testing.T) {
 
 	// Construct coordinator with repos from real DB
 	registry := scraperutil.NewScraperRegistry()
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
 	assert.NotPanics(t, func() {
 		NewProcessingCoordinator(
@@ -831,12 +836,12 @@ func createMinimalCoordinator(t *testing.T, mockR *mockRunner) *processingCoordi
 	t.Cleanup(func() { _ = db.Close() })
 
 	registry := scraperutil.NewScraperRegistry()
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
 	return &processingCoordinator{
 		runner:    mockR,
 		forwardCh: nil,
-		factory:   factory,
+		newJob:    factory,
 		registry:  registry,
 	}
 }
@@ -918,7 +923,7 @@ func TestProcessFiles_SubmitError_Propagates(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	registry := scraperutil.NewScraperRegistry()
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
 	goErr := errors.New("runner go failed")
 	mockR := &mockRunner{goErr: goErr}
@@ -926,7 +931,7 @@ func TestProcessFiles_SubmitError_Propagates(t *testing.T) {
 	pc := &processingCoordinator{
 		runner:    mockR,
 		forwardCh: nil,
-		factory:   factory,
+		newJob:    factory,
 		registry:  registry,
 	}
 	pc.opts.Store(ProcessorOptions{})
@@ -957,14 +962,14 @@ func TestProcessFiles_ValidFiles_SubmitsTask(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	registry := scraperutil.NewScraperRegistry()
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
 	mockR := &mockRunner{goErr: nil} // success case
 
 	pc := &processingCoordinator{
 		runner:    mockR,
 		forwardCh: nil,
-		factory:   factory,
+		newJob:    factory,
 		registry:  registry,
 	}
 	pc.opts.Store(ProcessorOptions{})
@@ -1005,9 +1010,9 @@ func TestProcessFiles_NilDependencies(t *testing.T) {
 			expectedErr: "scraper registry is nil",
 		},
 		{
-			name:        "nil factory",
-			pc:          &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry(), factory: nil},
-			expectedErr: "batch job factory is nil",
+			name:        "nil builder",
+			pc:          &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry(), newJob: nil},
+			expectedErr: "batch job builder is nil",
 		},
 		{
 			name:        "nil registry (duplicate check)",
@@ -1015,9 +1020,9 @@ func TestProcessFiles_NilDependencies(t *testing.T) {
 			expectedErr: "scraper registry is nil",
 		},
 		{
-			name:        "nil factory (duplicate check)",
-			pc:          &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry(), factory: nil},
-			expectedErr: "batch job factory is nil",
+			name:        "nil builder (duplicate check)",
+			pc:          &processingCoordinator{runner: &mockRunner{}, registry: scraperutil.NewScraperRegistry(), newJob: nil},
+			expectedErr: "batch job builder is nil",
 		},
 	}
 
@@ -1077,14 +1082,14 @@ func TestProcessFiles_CustomScrapers_DefensiveCopy(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	registry := scraperutil.NewScraperRegistry()
-	factory := testBatchJobFactory(t, cfg, registry, db.Repositories())
+	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
 	mockR := &mockRunner{goErr: nil}
 
 	pc := &processingCoordinator{
 		runner:    mockR,
 		forwardCh: nil,
-		factory:   factory,
+		newJob:    factory,
 		registry:  registry,
 	}
 	pc.opts.Store(ProcessorOptions{})

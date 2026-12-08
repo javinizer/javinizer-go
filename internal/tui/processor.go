@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/panicutil"
@@ -119,11 +120,14 @@ type ProcessorOptions struct {
 	ScraperPriority []string
 }
 
+// BatchJobBuilder creates the persisted batch job for one processing run.
+type BatchJobBuilder func(files []string, spec commandutil.BatchJobSpec) (worker.StandaloneJob, error)
+
 type processingCoordinator struct {
 	runner    backgroundRunner
 	forwardCh chan SortEvent
 	closeOnce sync.Once
-	factory   worker.BatchJobFactoryInterface
+	newJob    BatchJobBuilder
 	registry  scrape.ScraperInstanceResolver
 	opts      atomic.Value
 }
@@ -132,14 +136,14 @@ type processingCoordinator struct {
 func NewProcessingCoordinator(
 	runner backgroundRunner,
 	forwardCh chan SortEvent,
-	factory worker.BatchJobFactoryInterface,
+	newJob BatchJobBuilder,
 	registry scrape.ScraperInstanceResolver,
 	processorCfg TUIProcessorConfig,
 	destPath string,
 	moveFiles bool,
 ) (*processingCoordinator, error) {
-	if factory == nil {
-		return nil, fmt.Errorf("batch job factory must not be nil")
+	if newJob == nil {
+		return nil, fmt.Errorf("batch job builder must not be nil")
 	}
 	if runner == nil {
 		return nil, fmt.Errorf("runner must not be nil")
@@ -151,7 +155,7 @@ func NewProcessingCoordinator(
 	pc := &processingCoordinator{
 		runner:    runner,
 		forwardCh: forwardCh,
-		factory:   factory,
+		newJob:    newJob,
 		registry:  registry,
 	}
 
@@ -264,8 +268,8 @@ func (pc *processingCoordinator) ProcessFiles(
 	if pc.registry == nil {
 		return fmt.Errorf("scraper registry is nil")
 	}
-	if pc.factory == nil {
-		return fmt.Errorf("batch job factory is nil")
+	if pc.newJob == nil {
+		return fmt.Errorf("batch job builder is nil")
 	}
 
 	logging.Debugf("ProcessFiles called with %d files", len(files))
@@ -340,8 +344,15 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		}
 	}()
 
-	factory := pc.factory
-	job := factory.CreateStandaloneJob(filePaths, worker.BatchJobOptions{})
+	skipOrganize := opts.UpdateMode || !opts.OrganizeEnabled
+	job, err := pc.newJob(filePaths, commandutil.BatchJobSpec{
+		Destination:  opts.DestPath,
+		SkipOrganize: skipOrganize,
+		DryRun:       opts.DryRun,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create batch job: %w", err)
+	}
 
 	scrapersCopy := []string(nil)
 	if opts.CustomScraperPriority != nil {
@@ -385,9 +396,7 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 	applyOpts.Download = opts.DownloadEnabled
 
 	applyOpts.DownloadExtrafanart = &opts.DownloadExtrafanartOverride
-	if opts.UpdateMode || !opts.OrganizeEnabled {
-		applyOpts.OrganizeOptions.Skip = true
-	}
+	applyOpts.OrganizeOptions.Skip = skipOrganize
 
 	job.SetRunOptions(
 		worker.ScrapePhaseConfig{
@@ -415,7 +424,7 @@ func (pc *processingCoordinator) runBatchJob(ctx context.Context, filePaths []st
 		}()
 	}
 
-	err := job.Run(jobCtx)
+	err = job.Run(jobCtx)
 	if jobSub != nil {
 		jobSub.Close()
 		fwdWg.Wait()

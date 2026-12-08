@@ -1,15 +1,11 @@
 package commandutil
 
-// Regression pins for #248 codex P2 (F1 + F2):
+// Regression pins for #248 codex P2 (F1):
 //
 // F1 — persisted CLI update jobs misclassified as organize: a non-dry-run
 // `update` run must persist the API's update identity on the jobs row
 // (update=true + operation_mode=metadata-artwork, the same projection the
 // API's leave-in-place plan commits) instead of update=false + empty mode.
-// F2 — audit writes with an expired per-file ctx dropped silently: the
-// post-apply hook must emit to the eventlog with a context detached from the
-// WorkerTimeout deadline so timeout failures still land, and log (not
-// discard) if emission still fails.
 //
 // Fixtures follow batch_history_w244_test.go conventions: the
 // loopback LibreDMM fixture supplies synthetic metadata, and
@@ -19,21 +15,15 @@ package commandutil
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/eventlog"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/testutil"
-	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -189,159 +179,4 @@ func TestRunBatchCommand_OrganizeMode_PersistsUpdateFalseJobIdentity(t *testing.
 	assert.Empty(t, string(job.OperationModeOverride),
 		"sort persists no mode override — consumers read it as organize, unchanged")
 	assert.Equal(t, models.JobStatusOrganized, job.Status)
-}
-
-// ---------------------------------------------------------------------------
-// F2: detached-ctx audit emission pins
-// ---------------------------------------------------------------------------
-
-// newMigratedEventDB opens a fresh sqlite database and runs startup
-// migrations so the eventlog repos tables exist (unlike openAssertionDB,
-// which re-opens a DB Bootstrap already migrated).
-func newMigratedEventDB(t *testing.T) *database.DB {
-	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "javinizer.db")
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath, LogLevel: "silent"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	return db
-}
-
-// TestCliBatchPostApply_TimeoutExpiredCtx_StillAudits reproduces the F2 drop:
-// a WorkerTimeout-exhausted apply hands the post-apply hook an ALREADY
-// canceled task ctx together with the deadline-exceeded error, and the
-// eventlog emitter refuses canceled contexts — pre-fix the timeout failure
-// event vanished from the CLI eventlog while the history writer (fresh ctx)
-// still recorded it. The hook must detach from the worker deadline so the
-// audit lands: real emitter + real sqlite readback.
-func TestCliBatchPostApply_TimeoutExpiredCtx_StillAudits(t *testing.T) {
-	db := newMigratedEventDB(t)
-	repos := db.Repositories()
-	emitter := eventlog.NewEmitter(repos.EventRepo)
-
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()                                // the WorkerTimeout-exhausted per-file task ctx
-	deadlineErr := context.DeadlineExceeded // what wf.Apply returns on timeout
-
-	afc := &worker.ApplyFileContext{
-		FilePath: filepath.Join("src", "GOOD-703.mp4"),
-		Movie:    &models.Movie{ID: "GOOD-703"},
-	}
-	afr := &worker.ApplyFileResult{Err: deadlineErr}
-
-	// Pre-fix sanity: emitting with the expired ctx IS dropped by the real
-	// emitter, proving this test pins the hook's detached-ctx behavior and
-	// not the emitter's.
-	preFixCount, err := repos.EventRepo.Count(context.Background())
-	require.NoError(t, err)
-	require.Error(t, emitter.EmitOrganizeEvent(expired, "file_move", "probe", models.SeverityError, nil))
-	postProbeCount, err := repos.EventRepo.Count(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, preFixCount, postProbeCount, "the emitter drops canceled-ctx events — this is the F2 mechanism")
-
-	// The hook as interpretApplyResult invokes it at timeout: detached
-	// emission must land the timeout failure with valid severity/message.
-	hook := cliBatchPostApply(emitter, nopWriter{}, "job-timeout-248", false, false, &atomic.Int64{}, &sync.Mutex{})
-	hook(expired, afc, afr)
-
-	events, err := repos.EventRepo.FindFiltered(context.Background(), database.EventFilter{
-		EventType: models.EventCategoryOrganize,
-		Severity:  models.SeverityError,
-	}, 50, 0)
-	require.NoError(t, err)
-	require.Len(t, events, 1, "the timeout failure event must land in the CLI eventlog — no silent drop")
-	assert.Equal(t, "file_move", events[0].Source)
-	assert.Equal(t, "Organize failed for GOOD-703", events[0].Message)
-	assert.Contains(t, events[0].Context, `"error":"context deadline exceeded"`, "audit context carries the timeout cause")
-	assert.Contains(t, events[0].Context, `"job_id":"job-timeout-248"`)
-
-	// The update taxonomy also survives the expired ctx — same detached budget.
-	hookUpdate := cliBatchPostApply(emitter, nopWriter{}, "job-timeout-248", false, true, &atomic.Int64{}, &sync.Mutex{})
-	hookUpdate(expired, afc, afr)
-
-	updateEvents, err := repos.EventRepo.FindFiltered(context.Background(), database.EventFilter{
-		EventType: models.EventCategoryOrganize,
-		Source:    "nfo_gen",
-	}, 50, 0)
-	require.NoError(t, err)
-	require.Len(t, updateEvents, 1)
-	assert.Equal(t, "Update failed for GOOD-703", updateEvents[0].Message)
-	assert.Equal(t, models.SeverityError, updateEvents[0].Severity)
-}
-
-// nopWriter discards console side output without pulling in io.Discard's
-// wrapper import surface — the hook's console prints are orthogonal here.
-type nopWriter struct{}
-
-func (nopWriter) Write(p []byte) (int, error) { return len(p), nil }
-
-// TestCliBatchPostApply_SuccessWithExpiredCtx_StillAudits pins the symmetric
-// case: an organized-success audit emitted after the task ctx expired (the
-// runner's final accounting window) still reaches the eventlog.
-func TestCliBatchPostApply_SuccessWithExpiredCtx_StillAudits(t *testing.T) {
-	db := newMigratedEventDB(t)
-	repos := db.Repositories()
-	emitter := eventlog.NewEmitter(repos.EventRepo)
-
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	hook := cliBatchPostApply(emitter, nopWriter{}, "job-success-248", false, false, &atomic.Int64{}, &sync.Mutex{})
-	hook(expired,
-		&worker.ApplyFileContext{
-			FilePath: filepath.Join("src", "GOOD-704.mp4"),
-			Movie:    &models.Movie{ID: "GOOD-704"},
-		},
-		&worker.ApplyFileResult{Result: &workflow.ApplyResult{}},
-	)
-
-	events, err := repos.EventRepo.FindFiltered(context.Background(), database.EventFilter{
-		EventType: models.EventCategoryOrganize,
-		Severity:  models.SeverityInfo,
-	}, 50, 0)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	assert.Equal(t, "Organized GOOD-704", events[0].Message)
-}
-
-// failingEmitter always fails emission so the hook's log-and-continue path
-// (F2: log, not discard) is exercised.
-type failingEmitter struct{}
-
-func (failingEmitter) EmitScraperEvent(context.Context, string, string, models.EventSeverity, map[string]any) error {
-	return fmt.Errorf("simulated eventlog outage")
-}
-func (failingEmitter) EmitOrganizeEvent(context.Context, string, string, models.EventSeverity, map[string]any) error {
-	return fmt.Errorf("simulated eventlog outage")
-}
-func (failingEmitter) EmitSystemEvent(context.Context, string, string, models.EventSeverity, map[string]any) error {
-	return fmt.Errorf("simulated eventlog outage")
-}
-func (failingEmitter) Stats() (int64, int64) { return 0, 0 }
-
-// TestCliBatchPostApply_EmissionFailure_LogsNotDiscards pins the F2 contract
-// that an emission error is never silently discarded: the warning lands in
-// the log carrying the batch identity, event detail, and underlying error.
-func TestCliBatchPostApply_EmissionFailure_LogsNotDiscards(t *testing.T) {
-	logPath := filepath.Join(t.TempDir(), "cli.log")
-	require.NoError(t, logging.InitLogger(&logging.Config{Level: "debug", Format: "text", Output: logPath}))
-	t.Cleanup(func() { _ = logging.InitLogger(nil) })
-
-	hook := cliBatchPostApply(failingEmitter{}, nopWriter{}, "job-log-248", false, false, &atomic.Int64{}, &sync.Mutex{})
-	hook(context.Background(),
-		&worker.ApplyFileContext{
-			FilePath: filepath.Join("src", "GOOD-705.mp4"),
-			Movie:    &models.Movie{ID: "GOOD-705"},
-		},
-		&worker.ApplyFileResult{Result: &workflow.ApplyResult{}},
-	)
-
-	content, err := os.ReadFile(logPath)
-	require.NoError(t, err)
-	logged := string(content)
-	assert.Contains(t, logged, "eventlog audit emission failed")
-	assert.Contains(t, logged, "job-log-248")
-	assert.Contains(t, logged, "Organized GOOD-705")
-	assert.Contains(t, logged, "simulated eventlog outage")
 }

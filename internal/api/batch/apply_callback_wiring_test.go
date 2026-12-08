@@ -1,16 +1,13 @@
 package batch
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/javinizer/javinizer-go/internal/worker"
@@ -34,16 +31,15 @@ func TestWireApplyProgressCallbacks_ReturnsConfigGenerationReference(t *testing.
 
 func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 	for _, tc := range []struct {
-		name, start, done, fileStatus, auditSource string
-		complete                                   websocket.ProgressStatus
-		update                                     bool
+		name, start, done, fileStatus string
+		complete                      websocket.ProgressStatus
+		update                        bool
 	}{
-		{"organize", "Organizing", "Organized", "organized", "file_move", websocket.ProgressStatusOrganizeCompleted, false},
-		{"update", "Updating", "Updated", "updated", "nfo_gen", websocket.ProgressStatusUpdateCompleted, true},
+		{"organize", "Organizing", "Organized", "organized", websocket.ProgressStatusOrganizeCompleted, false},
+		{"update", "Updating", "Updated", "updated", websocket.ProgressStatusUpdateCompleted, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			emitter := &applyConfigEventEmitter{}
-			rt := core.NewAPIRuntime(&core.APIDeps{EventEmitter: emitter})
+			rt := core.NewAPIRuntime(&core.APIDeps{})
 			rt.Runtime = core.NewRuntimeState()
 			hub := rt.Runtime.ResetWebSocketHub()
 			connections, err := newTestWSConn()
@@ -88,8 +84,6 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 			atomic.StoreUint64(first.ApplyGenerationRef, 7)
 			atomic.StoreUint64(second.ApplyGenerationRef, 11)
 
-			// Exercise both configs after both have been built. All callbacks and audit
-			// must retain their own live reference, not job status or the newest config.
 			for i, cfg := range []worker.ApplyPhaseConfig{first, second} {
 				generation := []uint64{7, 11}[i]
 				require.NotNil(t, cfg.OnFileOrganizeStart)
@@ -97,7 +91,6 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 				require.NotNil(t, cfg.OnFileOrganized)
 				require.NotNil(t, cfg.OnFileFailed)
 				require.NotNil(t, cfg.OnPhaseComplete)
-				require.NotNil(t, cfg.PostApplyFunc)
 				cfg.OnFileOrganizeStart("/source/movie.mp4")
 				cfg.OnFileProgress(3, 5)
 				cfg.OnFileOrganized("/source/movie.mp4")
@@ -129,10 +122,6 @@ func TestResolveApplyConfig_CallbackWiring(t *testing.T) {
 					assert.Equal(t, 2, msg.Completed)
 					assert.Equal(t, 1, msg.Failed)
 				}
-				cfg.PostApplyFunc(context.Background(), &worker.ApplyFileContext{FilePath: "/source/movie.mp4", Movie: &models.Movie{ID: "MOV-1"}}, &worker.ApplyFileResult{Err: errors.New("audit failure")})
-				require.Len(t, emitter.calls, i+1)
-				assert.Equal(t, tc.auditSource, emitter.calls[i].source)
-				assert.Equal(t, generation, emitter.calls[i].context["apply_generation"])
 			}
 		})
 	}

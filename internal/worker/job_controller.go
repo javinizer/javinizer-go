@@ -298,6 +298,7 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 		}()
 		defer cancel()
 		inputs := c.buildApplyInputs(wf, batchCfg, cfg, persistFn)
+		inputs.ApplyGeneration = applyGeneration
 		c.job.applyPhase.Run(ctx, inputs, cfg)
 	}()
 
@@ -561,6 +562,7 @@ func (c *jobController) buildApplyInputs(wf workflow.WorkflowInterface, batchCfg
 	upd := c.job.cfg.update
 	opMode := string(c.job.cfg.operationMode)
 	histRepo := c.job.deps.HistoryRepo
+	emitter := c.job.deps.Emitter
 	movieRepo := c.job.deps.MovieRepo
 	publicationFence := c.job.deps.PublicationFence
 	c.job.mu.RUnlock()
@@ -584,6 +586,7 @@ func (c *jobController) buildApplyInputs(wf workflow.WorkflowInterface, batchCfg
 		Destination:              cfg.Destination,
 		Update:                   upd,
 		HistoryRepo:              histRepo,
+		Emitter:                  emitter,
 		MovieRepo:                movieRepo,
 		PublicationFence:         publicationFence,
 		CollisionRepo:            c.job.deps.CollisionRepo,

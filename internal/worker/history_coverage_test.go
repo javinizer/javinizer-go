@@ -16,7 +16,7 @@ func TestAuditCoverage_OrganizeFailureWithURLInError(t *testing.T) {
 	inputs := applyPhaseInputs{JobID: "cov-job", HistoryRepo: repos.HistoryRepo, OperationMode: "organize"}
 	movie := &models.Movie{ID: "COV-001"}
 	result := &workflow.ApplyResult{}
-	auditOrganizeFailure(inputs, movie, "/in/cov.mp4", result, context.DeadlineExceeded, ApplyPhaseConfig{})
+	auditApply(inputs, ApplyPhaseConfig{}, movie, "/in/cov.mp4", result, context.DeadlineExceeded)
 	records, err := repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "COV-001"}, 0, 0)
 	assert.NoError(t, err)
 	assert.NotEmpty(t, records)
@@ -28,7 +28,7 @@ func TestAuditCoverage_OrganizeFailureWithURLErrorMessage(t *testing.T) {
 	inputs := applyPhaseInputs{JobID: "cov-url-job", HistoryRepo: repos.HistoryRepo, OperationMode: "organize"}
 	movie := &models.Movie{ID: "COV-002"}
 	result := &workflow.ApplyResult{}
-	auditOrganizeFailure(inputs, movie, "/in/cov.mp4", result, newURLError("https://alice:secret@example.com/path"), ApplyPhaseConfig{})
+	auditApply(inputs, ApplyPhaseConfig{}, movie, "/in/cov.mp4", result, newURLError("https://alice:secret@example.com/path"))
 	records, err := repos.HistoryRepo.ListFiltered(context.Background(), database.HistoryFilter{MovieID: "COV-002"}, 0, 0)
 	assert.NoError(t, err)
 	if len(records) > 0 {

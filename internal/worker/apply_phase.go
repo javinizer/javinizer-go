@@ -1082,9 +1082,7 @@ func interpretApplyResult(
 		}
 
 		if isCancelled {
-			if result != nil && result.OrganizeResult != nil {
-				auditOrganizeSuccess(inputs, movie, filePath, result, cfg)
-			}
+			auditApply(inputs, cfg, movie, filePath, result, applyErr)
 			// and do NOT invoke OnFileFailed, otherwise the review page records
 			// the file as failed and offers a Retry path despite the persisted
 			// result being Cancelled.
@@ -1116,9 +1114,7 @@ func interpretApplyResult(
 		}
 		outcome.Failed = true
 		outcome.ErrorMsg = errMsg
-		if !cfg.OrganizeOptions.Skip || (result != nil && result.OrganizeResult != nil) {
-			auditOrganizeFailure(inputs, movie, filePath, result, applyErr, cfg)
-		}
+		auditApply(inputs, cfg, movie, filePath, result, applyErr)
 		return outcome
 	}
 
@@ -1157,9 +1153,7 @@ func interpretApplyResult(
 		if cfg.OnFileSkipped != nil {
 			cfg.OnFileSkipped(filePath)
 		}
-		auditCtx, cancel := historyAuditContext()
-		defer cancel()
-		recordHistory(auditCtx, inputs.HistoryRepo, models.History{MovieID: movie.ID, BatchJobID: jobIDPtr(inputs.JobID), Operation: models.HistoryOpOrganize, OriginalPath: filePath, Status: models.HistoryStatusSkipped, Metadata: organizeMetadata(inputs.OperationMode, result)})
+		auditApply(inputs, cfg, movie, filePath, result, applyErr)
 		outcome.Success = true
 		return outcome
 	}
@@ -1261,7 +1255,7 @@ func interpretApplyResult(
 		cfg.OnFileOrganized(filePath)
 	}
 	outcome.Success = true
-	auditOrganizeSuccess(inputs, movie, filePath, result, cfg)
+	auditApply(inputs, cfg, movie, filePath, result, applyErr)
 	return outcome
 }
 

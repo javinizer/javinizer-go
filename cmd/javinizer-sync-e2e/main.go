@@ -176,7 +176,8 @@ func run() error {
 	repos.ActressRepo = &gatedRepository{ActressRepository: database.NewActressRepository(db), root: root, pauseAfter: pause}
 	fs := afero.NewOsFs()
 	engine := template.NewEngine()
-	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{DB: db, ScraperRegistry: scraperutil.NewScraperRegistry()}, ConfigFile: configPath, Repos: repos, Auth: auth, Fs: fs, EventEmitter: eventlog.NewEmitter(repos.EventRepo), Reverter: history.NewReverter(fs, repos.BatchFileOpRepo), TokenStore: core.NewTokenStore(), JobStore: worker.NewJobStore(repos.JobRepo, repos.BatchFileOpRepo, repos.MovieRepo, cfg.System.TempDir, engine, fs, worker.WithActressRepo(repos.ActressRepo), worker.WithHistoryRepo(repos.HistoryRepo), worker.WithEditTransactor(db), worker.WithCollisionRepo(repos.CreditCollisionRepo))}
+	emitter := eventlog.NewEmitter(repos.EventRepo)
+	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{DB: db, ScraperRegistry: scraperutil.NewScraperRegistry()}, ConfigFile: configPath, Repos: repos, Auth: auth, Fs: fs, EventEmitter: emitter, Reverter: history.NewReverter(fs, repos.BatchFileOpRepo), TokenStore: core.NewTokenStore(), JobStore: worker.NewJobStore(repos.JobRepo, repos.BatchFileOpRepo, repos.MovieRepo, cfg.System.TempDir, engine, fs, worker.WithActressRepo(repos.ActressRepo), worker.WithHistoryRepo(repos.HistoryRepo), worker.WithEventEmitter(emitter), worker.WithEditTransactor(db), worker.WithCollisionRepo(repos.CreditCollisionRepo))}
 	rt := core.NewAPIRuntime(deps)
 	rt.SetConfig(cfg)
 	defer rt.Shutdown()

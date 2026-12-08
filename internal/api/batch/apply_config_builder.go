@@ -161,7 +161,6 @@ func resolveOrganizeApplyConfig(
 		skippedCount.Add(1)
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatus("skipped"), Progress: 100}, job, applyGenerationRef))
 	}
-	applyOpts.PostApplyFunc = makeOrganizePostApplyAuditHook(deps, job, applyGenerationRef)
 
 	return applyOpts, nil
 }
@@ -174,7 +173,6 @@ func resolveUpdateApplyConfig(
 	job worker.BatchJobInterface,
 	req contracts.UpdateRequest,
 ) (worker.ApplyPhaseConfig, error) {
-	deps := snap.RT().Deps()
 	var applyOpts worker.ApplyPhaseConfig
 	status := job.GetStatus()
 	if status != nil && status.ApplyPlan != nil {
@@ -265,15 +263,13 @@ func resolveUpdateApplyConfig(
 	}
 	applyOpts.RetryFilePaths = append([]string(nil), req.RetryFilePaths...)
 	applyOpts.ExpectedApplyGeneration = req.ExpectedApplyGeneration
-	applyGenerationRef := wireApplyProgressCallbacks(&applyOpts, job, true /* isUpdate */, newOrganizeBroadcastSink(snap.RT()))
-	applyOpts.PostApplyFunc = makeUpdatePostApplyAuditHook(deps, job, applyGenerationRef)
+	wireApplyProgressCallbacks(&applyOpts, job, true /* isUpdate */, newOrganizeBroadcastSink(snap.RT()))
 
 	return applyOpts, nil
 }
 
 // wireApplyProgressCallbacks gives each config its own generation reference and
-// shares it with every progress callback. Callers use the returned reference for
-// their endpoint-specific audit hook so both paths retain the same generation.
+// shares it with every progress callback.
 func wireApplyProgressCallbacks(applyOpts *worker.ApplyPhaseConfig, job worker.BatchJobInterface, isUpdate bool, sink progressSink) *uint64 {
 	generationRef := new(uint64)
 	applyOpts.ApplyGenerationRef = generationRef

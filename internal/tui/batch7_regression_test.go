@@ -163,7 +163,7 @@ func TestManualSearch_PreservesPerRunOptionsAndFileMatchInfo(t *testing.T) {
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	pc, err := NewProcessingCoordinator(runner, nil, &captureBatchFactory{job: job}, registry, TUIProcessorConfig{
+	pc, err := NewProcessingCoordinator(runner, nil, factoryJobBuilder(&captureBatchFactory{job: job}), registry, TUIProcessorConfig{
 		BatchJobConfig: worker.BatchJobConfig{
 			ScraperPriority: []string{"dmm", "r18dev"},
 			NFOEnabled:      true,
@@ -211,7 +211,7 @@ func TestProcessFiles_PreservesMultipartFileMatchInfo(t *testing.T) {
 	registry := scraperutil.NewScraperRegistry()
 	runner := NewSimpleRunner(context.Background())
 	job := &captureBatchJob{}
-	pc, err := NewProcessingCoordinator(runner, nil, &captureBatchFactory{job: job}, registry, TUIProcessorConfig{}, "/dest", false)
+	pc, err := NewProcessingCoordinator(runner, nil, factoryJobBuilder(&captureBatchFactory{job: job}), registry, TUIProcessorConfig{}, "/dest", false)
 	require.NoError(t, err)
 	defer pc.Stop()
 

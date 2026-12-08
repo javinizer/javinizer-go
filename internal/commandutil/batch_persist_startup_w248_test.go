@@ -42,9 +42,9 @@ func TestRunBatchCommand_InitialPersistFailure_NotPersistedBranchAndSetupFailure
 	// triggers), and captures the pre-generated batch id for the history
 	// consistency assertions below.
 	var seededID string
-	orig := newCLIBatchRuntimeFn
-	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
-	newCLIBatchRuntimeFn = func(_ *bootstrapResult, _ *config.Config, o BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (*cliBatchRuntime, error) {
+	orig := newCLIBatchJobFn
+	t.Cleanup(func() { newCLIBatchJobFn = orig })
+	newCLIBatchJobFn = func(_ *bootstrapResult, _ *config.Config, o BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (worker.StandaloneJob, error) {
 		seededID = o.BatchJobID
 		return nil, fmt.Errorf("%w: upsert failed: simulated disk full", ErrJobPersistenceFailed)
 	}
@@ -100,9 +100,9 @@ func TestRunBatchCommand_InitialPersistFailure_NotPersistedBranchAndSetupFailure
 func TestRunBatchCommand_InitialPersistFailure_DryRunSkipsAuditLine(t *testing.T) {
 	configPath, src, dest, _ := setupDuplicateBatch(t)
 
-	orig := newCLIBatchRuntimeFn
-	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
-	newCLIBatchRuntimeFn = func(_ *bootstrapResult, _ *config.Config, _ BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (*cliBatchRuntime, error) {
+	orig := newCLIBatchJobFn
+	t.Cleanup(func() { newCLIBatchJobFn = orig })
+	newCLIBatchJobFn = func(_ *bootstrapResult, _ *config.Config, _ BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (worker.StandaloneJob, error) {
 		return nil, fmt.Errorf("%w: upsert failed: simulated disk full", ErrJobPersistenceFailed)
 	}
 
@@ -151,7 +151,7 @@ func TestNewCLIBatchRuntime_InitialPersistFailure_ReturnsSentinel(t *testing.T) 
 	require.NoError(t, bs.Close())
 
 	files := []string{filepath.Join("src", "GOOD-700.mp4")}
-	rt, err := newCLIBatchRuntime(bs, cfg,
+	rt, err := newCLIBatchJob(bs, cfg,
 		BatchCommandOptions{BatchJobID: models.NewJobID().String()},
 		BatchJobConfigFromAppConfig(cfg), files)
 	require.Error(t, err, "a failed initial jobs-row persist must become a startup error")
@@ -161,7 +161,7 @@ func TestNewCLIBatchRuntime_InitialPersistFailure_ReturnsSentinel(t *testing.T) 
 	// Dry-run parity: NoopJobPersistence previews persist nothing by design,
 	// so the dead database handle produces NO sentinel and the runtime still
 	// constructs — the good dry path is byte-identical to pre-fix behavior.
-	rt, err = newCLIBatchRuntime(bs, cfg,
+	rt, err = newCLIBatchJob(bs, cfg,
 		BatchCommandOptions{BatchJobID: models.NewJobID().String(), DryRun: true},
 		BatchJobConfigFromAppConfig(cfg), files)
 	assert.NoError(t, err, "dry-run previews never persist, so a dead DB cannot fail them")
@@ -176,9 +176,9 @@ func TestRunBatchCommand_UnrelatedRuntimeError_UnchangedSurface(t *testing.T) {
 	configPath, src, dest, _ := setupDuplicateBatch(t)
 
 	var seededID string
-	orig := newCLIBatchRuntimeFn
-	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
-	newCLIBatchRuntimeFn = func(_ *bootstrapResult, _ *config.Config, o BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (*cliBatchRuntime, error) {
+	orig := newCLIBatchJobFn
+	t.Cleanup(func() { newCLIBatchJobFn = orig })
+	newCLIBatchJobFn = func(_ *bootstrapResult, _ *config.Config, o BatchCommandOptions, _ worker.BatchJobConfig, _ []string) (worker.StandaloneJob, error) {
 		seededID = o.BatchJobID
 		return nil, fmt.Errorf("simulated runtime failure")
 	}

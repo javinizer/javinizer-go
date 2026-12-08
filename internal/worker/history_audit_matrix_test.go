@@ -131,7 +131,7 @@ func TestAuditMatrix_Organize(t *testing.T) {
 			outcome:  applyFileOutcome{FilePath: "/in/c.mp4", MovieID: "C-001", Failed: true, ErrorMsg: "apply failed"},
 			result:   organizeResult,
 			applyErr: errors.New("apply failed"),
-			wantRows: 1, wantStatus: models.HistoryStatusFailed,
+			wantRows: 1, wantStatus: models.HistoryStatusFailed, wantNewPath: "/out/movie.mp4",
 		},
 		{
 			name:         "failure without organize result (organize skipped): no row",
@@ -185,22 +185,14 @@ func TestAuditMatrix_Organize(t *testing.T) {
 				OperationMode:   "organize",
 			}
 			movie := &models.Movie{ID: tc.outcome.MovieID, Title: "Test"}
-			cfg := ApplyPhaseConfig{}
+			cfg := ApplyPhaseConfig{OrganizeOptions: workflow.OrganizeOptions{Skip: tc.skipOrganize}}
 
-			// Simulate interpretApplyResult's history decision
-			if tc.outcome.Success {
-				auditOrganizeSuccess(inputs, movie, tc.outcome.FilePath, tc.result, cfg)
-			} else if tc.outcome.Failed && !tc.outcome.Cancelled && !tc.outcome.Panic {
-				if !tc.skipOrganize || (tc.result != nil && tc.result.OrganizeResult != nil) {
-					auditOrganizeFailure(inputs, movie, tc.outcome.FilePath, tc.result, tc.applyErr, cfg)
+			if tc.outcome.Panic {
+				if !tc.outcome.Cancelled && !tc.skipOrganize {
+					auditOrganizePanic(inputs, tc.outcome)
 				}
-			} else if tc.outcome.Cancelled && tc.result != nil && tc.result.OrganizeResult != nil {
-				auditOrganizeSuccess(inputs, movie, tc.outcome.FilePath, tc.result, cfg)
-			}
-
-			// Simulate trackApplyResults panic decision
-			if tc.outcome.Panic && !tc.outcome.Cancelled && !tc.skipOrganize {
-				auditOrganizePanic(inputs, tc.outcome)
+			} else {
+				auditApply(inputs, cfg, movie, tc.outcome.FilePath, tc.result, tc.applyErr)
 			}
 
 			records, err := repos.HistoryRepo.FindByBatchJobID(context.Background(), "matrix-org-job")

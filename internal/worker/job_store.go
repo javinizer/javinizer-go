@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -37,6 +38,7 @@ type JobStore struct {
 	movieRepo        database.MovieRepositoryInterface
 	actressRepo      database.ActressRepositoryInterface
 	historyRepo      database.HistoryRepositoryInterface
+	emitter          eventlog.EventEmitter
 	collisionRepo    database.CreditCollisionRepositoryInterface
 	persistence      JobPersistencer
 	envLocks         *keyedMutexRegistry // POSTER-WRITE-HARDENING D2: per-job envelope persist lock
@@ -123,6 +125,14 @@ func WithActressRepo(r database.ActressRepositoryInterface) JobStoreOption {
 func WithHistoryRepo(r database.HistoryRepositoryInterface) JobStoreOption {
 	return func(s *JobStore) {
 		s.historyRepo = r
+	}
+}
+
+// WithEventEmitter sets the eventlog emitter for jobs whose JobConfig carries
+// none, including jobs reconstructed from the database.
+func WithEventEmitter(e eventlog.EventEmitter) JobStoreOption {
+	return func(s *JobStore) {
+		s.emitter = e
 	}
 }
 
@@ -582,6 +592,9 @@ func (s *JobStore) createJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 	}
 	if job.deps.CollisionRepo == nil {
 		job.deps.CollisionRepo = s.collisionRepo
+	}
+	if job.deps.Emitter == nil {
+		job.deps.Emitter = s.emitter
 	}
 
 	s.tombstones.Unmark(job.ID.String())

@@ -77,7 +77,7 @@ func TestProcessUpdateMode_PerFileLegacyNFOAndHistoryFailures(t *testing.T) {
 	// Force history logging branches to exercise warning paths.
 	require.NoError(t, deps.CoreDeps.DB.Exec("DROP TABLE history").Error)
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)
@@ -111,7 +111,7 @@ func TestProcessUpdateMode_MetadataFallbackFilename(t *testing.T) {
 		},
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)
@@ -144,7 +144,7 @@ func TestProcessUpdateMode_InvalidConditionalTemplateFallsBackToMovieID(t *testi
 		},
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)

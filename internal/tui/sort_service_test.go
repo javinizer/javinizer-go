@@ -119,7 +119,7 @@ func TestNewSortService_ForwardsTranslatedEventsAndStopsIdempotently(t *testing.
 
 	svc, ch, err := NewSortService(
 		runner,
-		&fakeBatchJobFactory{job: job},
+		factoryJobBuilder(&fakeBatchJobFactory{job: job}),
 		registry,
 		TUIProcessorConfig{},
 		"/dest",
@@ -175,7 +175,7 @@ func TestProcessingCoordinator_FullForwardChannelDropsWithoutBlocking(t *testing
 		},
 	}
 
-	pc, err := NewProcessingCoordinator(runner, forwardCh, &fakeBatchJobFactory{job: job}, registry, TUIProcessorConfig{}, "/dest", false)
+	pc, err := NewProcessingCoordinator(runner, forwardCh, factoryJobBuilder(&fakeBatchJobFactory{job: job}), registry, TUIProcessorConfig{}, "/dest", false)
 	require.NoError(t, err)
 	defer pc.Stop()
 
@@ -214,7 +214,7 @@ func TestModel_ConfigureAndModalRouting(t *testing.T) {
 	registry := scraperutil.NewScraperRegistry()
 	runner := NewSimpleRunner(context.Background())
 	job := &fakeStandaloneJob{sub: &fakeJobEventSub{ch: make(chan worker.JobEvent, 1)}}
-	svc, ch, err := NewSortService(runner, &fakeBatchJobFactory{job: job}, registry, TUIProcessorConfig{}, "", false)
+	svc, ch, err := NewSortService(runner, factoryJobBuilder(&fakeBatchJobFactory{job: job}), registry, TUIProcessorConfig{}, "", false)
 	require.NoError(t, err)
 	defer svc.Stop()
 
