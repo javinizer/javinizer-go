@@ -120,9 +120,9 @@ func TestRunBatchCommand_OrganizeProfileWorkflowCreationError(t *testing.T) {
 		DestinationDir: dstDir,
 	})
 
-	orig := newCLIBatchRuntimeFn
-	t.Cleanup(func() { newCLIBatchRuntimeFn = orig })
-	newCLIBatchRuntimeFn = func(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (*cliBatchRuntime, error) {
+	orig := newCLIBatchJobFn
+	t.Cleanup(func() { newCLIBatchJobFn = orig })
+	newCLIBatchJobFn = func(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (worker.StandaloneJob, error) {
 		rt, err := orig(bs, cfg, opts, batchCfg, filePaths)
 		bs.ScraperRegistry = nil
 		return rt, err

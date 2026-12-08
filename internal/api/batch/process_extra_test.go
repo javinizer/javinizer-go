@@ -57,7 +57,7 @@ func TestProcessOrganizeJob_HandlesExcludedInvalidAndUnmatchedFiles(t *testing.T
 	})
 	excludeFile(job, excludedPath)
 
-	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry, nil)
+	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry)
 
 	status := job.GetStatus()
 	// With typed Movie field: nil Movie is skipped (not failed), valid Movie structs get organized.
@@ -105,7 +105,7 @@ func TestProcessUpdateMode_SkipsExcludedAndInvalidResults(t *testing.T) {
 	})
 	excludeFile(job, excludedPath)
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusCompleted {
@@ -143,7 +143,7 @@ func TestProcessUpdateMode_RespectsNFOEnabledConfig(t *testing.T) {
 		Movie:         &models.Movie{ID: "IPX-666", Title: "NFO Disabled Test"},
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusCompleted {
@@ -183,7 +183,7 @@ func TestProcessOrganizeJob_SkipsNFOWhenDisabled(t *testing.T) {
 
 	// copyOnly=true copies files to destDir without moving original
 	// NFO generation should be skipped since cfg.Metadata.NFO.Feature.Enabled = false
-	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry, nil)
+	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry)
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusOrganized {

@@ -11,11 +11,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
@@ -511,7 +508,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	// Per NEW-1: the factory owns infrastructure deps (WF, Matcher, PosterGen, BatchCfg)
 	// so the CLI only provides per-call varying fields.
 	batchCfg := BatchJobConfigFromAppConfig(cfg)
-	rt, err := newCLIBatchRuntimeFn(bs, cfg, opts, batchCfg, filePaths)
+	job, err := newCLIBatchJobFn(bs, cfg, opts, batchCfg, filePaths)
 	if err != nil {
 		if errors.Is(err, ErrJobPersistenceFailed) {
 			// #248 codex P2: the initial jobs-row persist failed, so the
@@ -528,7 +525,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		}
 		return fmt.Errorf("failed to create batch job runtime: %w", err)
 	}
-	job := rt.job
 
 	if organizeProfile != nil {
 		ApplyE2EScraperConfigIfEnabled(applyAppCfg)
@@ -589,14 +585,9 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	applyCfg.OnPhaseComplete = func(_, failed int) {
 		applyFailureCount.Store(int64(failed))
 	}
-	// Audit hook (#244): persist per-file organize/update events (incl.
-	// authorized duplicate-skip warnings) to the eventlog and print skip
-	// warnings to the console, keeping CLI output in sync with the persisted
-	// audit truth. opts.SkipOrganize selects the update-mode event taxonomy
-	// (#248 codex P2, F3).
 	skipCount := &atomic.Int64{}
 	printMu := &sync.Mutex{}
-	applyCfg.PostApplyFunc = cliBatchPostApply(rt.emitter, w, opts.BatchJobID, opts.DryRun, opts.SkipOrganize, skipCount, printMu)
+	applyCfg.PostApplyFunc = cliBatchPostApply(w, skipCount, printMu)
 	job.SetRunOptions(scrapeCfg, applyCfg)
 
 	// Subscribe to events for progress printing
@@ -683,146 +674,25 @@ func newApplyPhaseWorkflow(cfg *config.Config, bs *bootstrapResult, jobID string
 	return factory.NewWorkflow(jobID)
 }
 
-// cliBatchRuntime bundles the per-run batch infrastructure for sort/update:
-// the DB-backed job store (jobs row + phase envelope persists), the eventlog
-// emitter (audit entries), the shared BatchJobFactory seam, and the runnable
-// job itself.
-type cliBatchRuntime struct {
-	job     worker.StandaloneJob
-	factory worker.BatchJobFactoryInterface
-	emitter eventlog.EventEmitter
-}
+var newCLIBatchJobFn = newCLIBatchJob
 
-// newCLIBatchRuntimeFn is the seam RunBatchCommand uses to build the batch
-// runtime; tests replace it to exercise the runtime-construction error branch.
-var newCLIBatchRuntimeFn = newCLIBatchRuntime
-
-// newCLIBatchRuntime constructs the CLI batch runtime with API-parity audit
-// persistence (#244): a real JobStore over the app database (startup recovery
-// skipped — a one-shot CLI process must not reconcile jobs a live server may
-// own), the eventlog emitter, a per-job workflow whose revert ledger binds
-// the pre-generated batch job ID, and the runnable job built through the
-// shared factory seam.
-func newCLIBatchRuntime(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (*cliBatchRuntime, error) {
-	jobWF, err := bs.NewJobWorkflow(opts.BatchJobID)
-	if err != nil {
-		return nil, err
-	}
-	repos := bs.DB.Repositories()
-	// #248 codex P2: observe the create-time jobs-row persist failure the
-	// store otherwise only LOGS (its best-effort semantics stand for the API
-	// path — in-flight jobs must not die on a transient persist failure), so
-	// the post-create check below converts it into an ErrJobPersistenceFailed
-	// startup error rather than advertising an unqueryable batch id.
-	var initialPersistErr error
-	storeOpts := []worker.JobStoreOption{
-		worker.WithHistoryRepo(repos.HistoryRepo),
-		worker.WithCollisionRepo(repos.CreditCollisionRepo),
-		worker.WithSkipStartupRecovery(),
-		worker.WithInitialPersistErrorReporter(func(err error) { initialPersistErr = err }),
-	}
-	if opts.DryRun {
-		// A dry run previews work: no jobs row and no envelope persists (the
-		// apply ledger already skips dry run) — while history rows still land
-		// with their dry_run flag so previews remain visible in the audit.
-		storeOpts = append(storeOpts, worker.WithPersistence(worker.NewNoopJobPersistence()))
-	}
-	jobStore := worker.NewJobStore(repos.JobRepo, repos.BatchFileOpRepo, repos.MovieRepo, cfg.System.TempDir, nil, nil, storeOpts...)
-	emitter := eventlog.NewEmitter(repos.EventRepo)
-	publicationFence, _ := repos.MovieRepo.(database.ApplyPublicationFencer)
-	factory := worker.NewBatchJobFactory(jobStore, jobWF, bs.Matcher, nil, batchCfg, emitter, publicationFence)
-	// Persisted job identity at creation (#248 codex P2, F1): mirror the API
-	// StartScrapeUseCase wiring so a CLI update batch's jobs row classifies as
-	// update (update=true + metadata-artwork) instead of organize. StartApply
-	// re-commits the same mapping from ApplyPhaseConfig — persistedJobMode is
-	// the single mapping source.
-	persistUpdate, persistMode := persistedJobMode(opts.SkipOrganize)
-	job := factory.CreatePersistentStandaloneJob(filePaths, worker.BatchJobOptions{
-		ID:                    opts.BatchJobID,
-		ProfileID:             opts.ProfileID,
-		Destination:           opts.Destination,
-		OperationModeOverride: persistMode,
-		Update:                persistUpdate,
-		WF:                    jobWF,
+func newCLIBatchJob(bs *bootstrapResult, cfg *config.Config, opts BatchCommandOptions, batchCfg worker.BatchJobConfig, filePaths []string) (worker.StandaloneJob, error) {
+	return bs.NewPersistentBatchJob(cfg, batchCfg, filePaths, BatchJobSpec{
+		ID:           opts.BatchJobID,
+		ProfileID:    opts.ProfileID,
+		Destination:  opts.Destination,
+		SkipOrganize: opts.SkipOrganize,
+		DryRun:       opts.DryRun,
 	})
-	// #248 codex P2: fail startup on the initial jobs-row persist failure —
-	// pre-fix, the store only logged it while OnAuditID(..., true) advertised
-	// the never-persisted id and the batch pressed into phases whose audit
-	// trail could never land. A dry run's NoopJobPersistence never fails, so
-	// previews keep their not-persisted-BY-DESIGN handling.
-	if initialPersistErr != nil {
-		return nil, fmt.Errorf("%w: %w", ErrJobPersistenceFailed, initialPersistErr)
-	}
-	return &cliBatchRuntime{job: job, factory: factory, emitter: emitter}, nil
 }
 
-// cliBatchPostApply returns the apply-phase per-file hook for CLI batches. It
-// mirrors the API resolvers' audit emission
-// (internal/api/batch/apply_config_builder.go): organize flows persist an
-// "Organized"/"Organize failed" event (source file_move) plus one warning
-// event per OrganizeResult.Warnings entry — authorized duplicate skips land
-// there and were previously invisible from the CLI because no emitter
-// existed (#244). updateMode (javinizer update: files stay in place) takes
-// the API update resolver's taxonomy instead (#248 codex P2, F3): the
-// nfo_gen source with "Updated"/"Update failed" vocabulary, and NO file_move
-// events — an in-place metadata refresh is not a file move, and the previous
-// file_move/"Organized <id>" success event carried an empty new_path that
-// misrepresented the audit trail.
-// Warning text is also printed to the console so CLI output tells the same
-// truth as the persisted audit rows. Skip accounting + that console warning
-// surface run for DRY RUNS identically to live (#248 codex P2 dry-run leg):
-// the organizer's dry-run skip result carries DuplicateSkipped exactly like
-// the live leg, so the summary's organized totals reuse the live arithmetic
-// (completed minus SkippedDuplicates) and the authorized duplicate warning is
-// the ONLY place a preview tells the operator a file would be skipped —
-// previews persist nothing, but they must SAY it. Eventlog emission stays
-// skipped for dry runs: previews are not operations.
-//
-// Audit emission is deliberately DETACHED from the per-file task ctx
-// (#248 codex P2, F2): when apply exhausts WorkerTimeout, interpretApplyResult
-// invokes this hook with the task ctx ALREADY canceled, and the eventlog
-// emitter drops events on a canceled ctx (eventlog.emit checks ctx.Err()) —
-// the timeout failure previously never landed in the CLI eventlog, while the
-// worker's history writer still recorded it because it audits with a fresh
-// bounded ctx (worker/history_writer.go historyAuditContext). Mirror that
-// pattern here, and log loudly if emission STILL fails instead of discarding
-// the error.
-//
-// Cancellation is NOT a failure (PR #249 codex P2, canceled-error lane): the
-// worker classifies a canceled apply as Cancelled, not failed
-// (worker/apply_phase.go interpretApplyResult), so the failure event is
-// suppressed when errors.Is(err, context.Canceled) — mirroring
-// auditOrganizeFailure's canceled skip (worker/history_writer.go) and the API
-// resolvers' PostApplyFunc. Buffered warning events still emit on the canceled
-// lane: they are truthful evidence of work done before cancellation landed.
-func cliBatchPostApply(emitter eventlog.EventEmitter, w io.Writer, jobID string, dryRun, updateMode bool, skipCount *atomic.Int64, printMu *sync.Mutex) func(context.Context, *worker.ApplyFileContext, *worker.ApplyFileResult) {
+// cliBatchPostApply returns the apply-phase per-file hook for CLI batches.
+func cliBatchPostApply(w io.Writer, skipCount *atomic.Int64, printMu *sync.Mutex) func(context.Context, *worker.ApplyFileContext, *worker.ApplyFileResult) {
 	return func(_ context.Context, afc *worker.ApplyFileContext, afr *worker.ApplyFileResult) {
-		// Guard matches the API resolver: never deref a nil payload; the hook
-		// must not mask the original apply outcome with a panic.
-		if afc == nil || afc.Movie == nil || afr == nil {
-			return
+		if afr.Err == nil && afr.Result != nil && afr.Result.OrganizeResult != nil && afr.Result.OrganizeResult.DuplicateSkipped {
+			skipCount.Add(1)
 		}
-		// Warning collection + console print run for BOTH outcomes before the
-		// dry-run gate (see the doc comment): a failed lane's result still
-		// carries the displacement crumbs — the link lane binds the
-		// force-overwrite crumb at the destruction (PR #249 codex follow-up
-		// F2), and the failed OrganizeResult flows through the publish-
-		// completed partial lineage — so the crumb must surface on Err!=nil
-		// lanes too (F4): console print here, per-warning eventlog entries on
-		// the failure branch below, and the worker history metadata (the
-		// failure row's organizeMetadata reads the same Warnings slice). Only
-		// skip ACCOUNTING stays success-gated — a failed lane never claimed a
-		// duplicate skip.
-		var warnings []string
-		if afr.Result != nil && afr.Result.OrganizeResult != nil {
-			warnings = afr.Result.OrganizeResult.Warnings
-			if afr.Err == nil && afr.Result.OrganizeResult.DuplicateSkipped {
-				skipCount.Add(1)
-			}
-		}
-		if afr.Err == nil && afr.Result != nil && afr.Result.RecoveryWarning != "" {
-			warnings = append(append([]string(nil), warnings...), afr.Result.RecoveryWarning)
-		}
+		warnings := afr.Warnings()
 		if len(warnings) > 0 {
 			// Serialize with the event-handler prints (worker goroutines) so
 			// console lines never interleave mid-line.
@@ -831,66 +701,6 @@ func cliBatchPostApply(emitter eventlog.EventEmitter, w io.Writer, jobID string,
 				fmt.Fprintf(w, "   ⚠️  %s: %s\n", filepath.Base(afc.FilePath), warning)
 			}
 			printMu.Unlock()
-		}
-		if dryRun {
-			return
-		}
-		auditCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		emit := func(source, message string, severity models.EventSeverity, eventCtx map[string]any) {
-			if err := emitter.EmitOrganizeEvent(auditCtx, source, message, severity, eventCtx); err != nil {
-				logging.Warnf("[cli batch %s] eventlog audit emission failed (source=%s, severity=%s, message=%q): %v", jobID, source, severity, message, err)
-			}
-		}
-		// Event taxonomy by operation mode (see the doc comment): file_move
-		// organize vocabulary vs nfo_gen update vocabulary.
-		source := "file_move"
-		failureVerb := "Organize failed"
-		successVerb := "Organized"
-		warningVerb := "Organize warning"
-		if updateMode {
-			source = "nfo_gen"
-			failureVerb = "Update failed"
-			successVerb = "Updated"
-			warningVerb = "Update warning"
-		}
-		if afr.Err != nil {
-			// Suppress the failure event on cancellation (see the doc
-			// comment) — the canceled check must run BEFORE the failure emit;
-			// the per-warning events below still land because the crumbs are
-			// truthful evidence regardless of whether the apply was completed,
-			// failed, or canceled.
-			if !errors.Is(afr.Err, context.Canceled) {
-				failCtx := map[string]any{jobIDKey: jobID, movieIDKey: afc.Movie.ID, "error": afr.Err.Error()}
-				if len(warnings) > 0 {
-					// The failed lane's crumbs ride the failure event's context
-					// too — the eventlog consumer sees the displacement disclosure
-					// without having to correlate the warning events that follow.
-					failCtx["warnings"] = warnings
-				}
-				emit(source, fmt.Sprintf("%s for %s", failureVerb, afc.Movie.ID), models.SeverityError, failCtx)
-			}
-			for _, warning := range warnings {
-				warnCtx := map[string]any{jobIDKey: jobID, movieIDKey: afc.Movie.ID, "file": afc.FilePath, "warning": warning, "error": afr.Err.Error()}
-				emit(source, fmt.Sprintf("%s for %s: %s", warningVerb, afc.Movie.ID, warning), models.SeverityWarn, warnCtx)
-			}
-			return
-		}
-		var newPath string
-		if afr.Result != nil && afr.Result.OrganizeResult != nil {
-			newPath = afr.Result.OrganizeResult.NewPath
-		}
-		eventCtx := map[string]any{jobIDKey: jobID, movieIDKey: afc.Movie.ID, "file": afc.FilePath}
-		if !updateMode {
-			eventCtx["new_path"] = newPath
-		}
-		emit(source, fmt.Sprintf("%s %s", successVerb, afc.Movie.ID), models.SeverityInfo, eventCtx)
-		for _, warning := range warnings {
-			warnCtx := map[string]any{jobIDKey: jobID, movieIDKey: afc.Movie.ID, "file": afc.FilePath, "warning": warning}
-			if !updateMode {
-				warnCtx["new_path"] = newPath
-			}
-			emit(source, fmt.Sprintf("%s for %s: %s", warningVerb, afc.Movie.ID, warning), models.SeverityWarn, warnCtx)
 		}
 	}
 }

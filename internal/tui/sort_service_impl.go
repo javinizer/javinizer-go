@@ -13,7 +13,7 @@ import (
 // returns the SortEvent channel for the Model to consume.
 func NewSortService(
 	runner backgroundRunner,
-	factory worker.BatchJobFactoryInterface,
+	newJob BatchJobBuilder,
 	registry scrape.ScraperInstanceResolver,
 	processorCfg TUIProcessorConfig,
 	destPath string,
@@ -24,7 +24,7 @@ func NewSortService(
 	processor, err := NewProcessingCoordinator(
 		runner,
 		forwardCh,
-		factory,
+		newJob,
 		registry,
 		processorCfg,
 		destPath,

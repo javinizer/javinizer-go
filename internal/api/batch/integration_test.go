@@ -206,7 +206,6 @@ func TestResolveOrganizeApplyConfig_WiresProgressHooks(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, applyOpts.OnFileProgress, "OnFileProgress must be wired so the bar advances per file")
 	assert.NotNil(t, applyOpts.OnPhaseComplete, "OnPhaseComplete must be wired for the terminal 100% signal")
-	assert.NotNil(t, applyOpts.PostApplyFunc, "PostApplyFunc must be wired for per-file event emission")
 
 	// Invoking the hooks must not panic with the nil-hub runtime (broadcastProgress
 	// no-ops on a nil hub) — proves the wired closures are well-formed end-to-end.
@@ -227,7 +226,6 @@ func TestResolveUpdateApplyConfig_WiresProgressHooks(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, applyOpts.OnFileProgress, "OnFileProgress must be wired on the update path too")
 	assert.NotNil(t, applyOpts.OnPhaseComplete, "OnPhaseComplete must be wired on the update path too")
-	assert.NotNil(t, applyOpts.PostApplyFunc, "PostApplyFunc must be wired for per-file event emission")
 
 	assert.NotPanics(t, func() {
 		applyOpts.OnFileProgress(1, 1)

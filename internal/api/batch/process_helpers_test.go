@@ -144,7 +144,7 @@ func TestProcessUpdateMode_NoCompletedResults(t *testing.T) {
 		Error:         "scrape failed",
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)
@@ -158,7 +158,7 @@ func TestProcessOrganizeJob_InvalidLinkModeMarksFailed(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch(nil)
 
-	testStartOrganizeApply(context.Background(), job, deps.JobStore, t.TempDir(), false, "not-a-valid-link-mode", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry, nil)
+	testStartOrganizeApply(context.Background(), job, deps.JobStore, t.TempDir(), false, "not-a-valid-link-mode", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry)
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusFailed, status.Status)
@@ -186,7 +186,7 @@ func TestProcessUpdateMode_SuccessfulResults(t *testing.T) {
 	cfg.Output.Download.DownloadCover = false
 	cfg.Output.Download.DownloadPoster = false
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)
@@ -222,7 +222,7 @@ func TestProcessUpdateMode_MixedResults(t *testing.T) {
 	cfg.Output.Download.DownloadCover = false
 	cfg.Output.Download.DownloadPoster = false
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	assert.Equal(t, models.JobStatusCompleted, status.Status)

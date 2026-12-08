@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -159,6 +160,9 @@ type applyPhaseInputs struct {
 	Update          bool // Update mode (in-place, no file organization)
 
 	HistoryRepo database.HistoryRepositoryInterface
+
+	Emitter         eventlog.EventEmitter
+	ApplyGeneration uint64
 
 	// CollisionRepo gates organize on unresolved scrape-vs-truth collisions.
 	// nil (tests, scan-only) disables the gate.

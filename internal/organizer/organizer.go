@@ -305,7 +305,7 @@ type OrganizeResult struct {
 	InstalledIdentity *fsutil.BoundInstallIdentity
 	// Warnings carries non-fatal per-file advisories an authorized run must
 	// not silently drop (#224 phase E): authorized intra-batch duplicates land
-	// here so the worker history rows and the API eventlog can persist them.
+	// here.
 	Warnings []string
 	// DuplicateSkipped is true when an authorized intra-batch duplicate was
 	// demoted to a warning and execution skipped (codex P1, PR #241): nothing

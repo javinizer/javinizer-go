@@ -148,6 +148,9 @@ func (s *JobStore) reconstructBatchJob(dbJob *models.Job) *BatchJob {
 	if s.reconBatchCfg.MaxWorkers > 0 || s.reconBatchCfg.WorkerTimeout > 0 || len(s.reconBatchCfg.ScraperPriority) > 0 || s.reconBatchCfg.NFOEnabled {
 		batchJob.deps.BatchCfg = s.reconBatchCfg
 	}
+	if s.emitter != nil {
+		batchJob.deps.Emitter = s.emitter
+	}
 	batchJob.mu.Unlock()
 
 	if snapshot.OperationModeOverride != "" && !snapshot.OperationModeOverride.IsValid() {

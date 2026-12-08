@@ -53,7 +53,7 @@ func TestProcessUpdateMode_GeneratesMergedNFO(t *testing.T) {
 		},
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusCompleted {
@@ -100,7 +100,7 @@ func TestProcessUpdateMode_TemplatedTitleNotDoubleApplied(t *testing.T) {
 		},
 	})
 
-	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(context.Background(), job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusCompleted {
@@ -146,7 +146,7 @@ func TestProcessUpdateMode_CancelledContextMarksJobCancelled(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	testStartUpdateApply(ctx, job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, nil, &updateOptions{})
+	testStartUpdateApply(ctx, job, cfg, deps.CoreDeps.DB, deps.CoreDeps.ScraperRegistry, &updateOptions{})
 
 	if status := job.GetStatus(); status.Status != models.JobStatusCancelled {
 		t.Fatalf("job status = %q, want cancelled", status.Status)
@@ -187,7 +187,7 @@ func TestProcessOrganizeJob_CopiesFileAndGeneratesNFO(t *testing.T) {
 		},
 	})
 
-	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry, nil)
+	testStartOrganizeApply(context.Background(), job, deps.JobStore, destDir, true, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry)
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusOrganized {
@@ -235,7 +235,7 @@ func TestProcessOrganizeJob_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	testStartOrganizeApply(ctx, job, deps.JobStore, t.TempDir(), false, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry, nil)
+	testStartOrganizeApply(ctx, job, deps.JobStore, t.TempDir(), false, "", false, false, deps.CoreDeps.DB, cfg, deps.CoreDeps.ScraperRegistry)
 
 	status := job.GetStatus()
 	if status.Status != models.JobStatusCancelled {

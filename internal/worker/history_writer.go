@@ -31,13 +31,6 @@ func jobIDPtr(id models.JobID) *string {
 	return &s
 }
 
-func nilGuardOrganizeNewPath(result *workflow.ApplyResult) string {
-	if result == nil || result.OrganizeResult == nil {
-		return ""
-	}
-	return result.OrganizeResult.NewPath
-}
-
 func organizeMetadata(mode string, result *workflow.ApplyResult) string {
 	steps := "{}"
 	if result != nil {
@@ -108,77 +101,6 @@ func auditScrapeSuccess(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 		Operation:    models.HistoryOpScrape,
 		OriginalPath: o.FilePath,
 		Status:       models.HistoryStatusSuccess,
-	})
-}
-
-// auditOrganizeSuccess writes a success organize history row.
-// Only called when organize actually ran (result.OrganizeResult != nil) or when organizing
-// was cancelled after a partial move (OrganizeResult exists despite context.Canceled).
-func auditOrganizeSuccess(inputs applyPhaseInputs, movie *models.Movie, filePath string, result *workflow.ApplyResult, cfg ApplyPhaseConfig) {
-	if inputs.HistoryRepo == nil || result == nil || result.OrganizeResult == nil {
-		return
-	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
-		MovieID:      movie.ID,
-		BatchJobID:   jobIDPtr(inputs.JobID),
-		Operation:    models.HistoryOpOrganize,
-		OriginalPath: filePath,
-		NewPath:      result.OrganizeResult.NewPath,
-		Status:       models.HistoryStatusSuccess,
-		DryRun:       cfg.DryRun,
-		Metadata:     organizeMetadata(inputs.OperationMode, result),
-	})
-}
-
-// auditOrganizeFailure writes a failed organize history row for non-cancellation failures.
-// Called from interpretApplyResult when applyErr is non-nil and not context.Canceled.
-// Writes regardless of whether OrganizeResult exists — organize was requested and failed.
-func auditOrganizeFailure(inputs applyPhaseInputs, movie *models.Movie, filePath string, result *workflow.ApplyResult, applyErr error, cfg ApplyPhaseConfig) {
-	if inputs.HistoryRepo == nil {
-		return
-	}
-	if applyErr != nil && errors.Is(applyErr, context.Canceled) {
-		return
-	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
-	errMsg := ""
-	if applyErr != nil {
-		errMsg = applyErr.Error()
-	}
-	// Redact any URLs that may contain credentials in the error message
-	errMsg = scrape.RedactEmbeddedURLs(errMsg)
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
-		MovieID:      movie.ID,
-		BatchJobID:   jobIDPtr(inputs.JobID),
-		Operation:    models.HistoryOpOrganize,
-		OriginalPath: filePath,
-		NewPath:      nilGuardOrganizeNewPath(result),
-		Status:       models.HistoryStatusFailed,
-		ErrorMessage: errMsg,
-		DryRun:       cfg.DryRun,
-		Metadata:     organizeMetadata(inputs.OperationMode, result),
-	})
-}
-
-// auditOrganizePanic writes a failed organize history row for panics recovered outside interpretApplyResult.
-// Called from trackApplyResults for o.Panic outcomes only (not o.Failed, to avoid double-write).
-func auditOrganizePanic(inputs applyPhaseInputs, o applyFileOutcome) {
-	if inputs.HistoryRepo == nil || o.Cancelled || !o.Panic {
-		return
-	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
-		MovieID:      o.MovieID,
-		BatchJobID:   jobIDPtr(inputs.JobID),
-		Operation:    models.HistoryOpOrganize,
-		OriginalPath: o.FilePath,
-		Status:       models.HistoryStatusFailed,
-		ErrorMessage: o.PanicMsg,
-		DryRun:       o.DryRun,
 	})
 }
 

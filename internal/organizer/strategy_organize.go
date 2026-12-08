@@ -866,9 +866,7 @@ func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) 
 		// The crumb binds at the destruction, not the install success (F2):
 		// an authorized Remove displaced the resident even when the link
 		// install then refused — the failed result still carries the
-		// displacement disclosure for the console/eventlog/history consumers
-		// (cliBatchPostApply + the API PostApplyFunc read Warnings on Err!=nil
-		// lanes too — F4).
+		// displacement disclosure for the console/eventlog/history consumers.
 		if overwroteOccupiedDest {
 			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 		}

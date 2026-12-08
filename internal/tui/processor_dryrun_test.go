@@ -2,8 +2,10 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/stretchr/testify/assert"
@@ -22,15 +24,6 @@ func (j *captureOptionsJob) SetRunOptions(scrapeCfg worker.ScrapePhaseConfig, ap
 }
 
 func (j *captureOptionsJob) Run(context.Context) error { return nil }
-
-type captureOptionsFactory struct {
-	worker.BatchJobFactoryInterface
-	job *captureOptionsJob
-}
-
-func (f *captureOptionsFactory) CreateStandaloneJob([]string, worker.BatchJobOptions) worker.StandaloneJob {
-	return f.job
-}
 
 func TestRunBatchJob_PropagatesDryRunAndOrganizeEnabled(t *testing.T) {
 	t.Parallel()
@@ -79,9 +72,14 @@ func TestRunBatchJob_PropagatesDryRunAndOrganizeEnabled(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			job := &captureOptionsJob{}
+			var gotFiles []string
+			var gotSpec commandutil.BatchJobSpec
 			pc := &processingCoordinator{
-				runner:   &mockRunner{},
-				factory:  &captureOptionsFactory{job: job},
+				runner: &mockRunner{},
+				newJob: func(files []string, spec commandutil.BatchJobSpec) (worker.StandaloneJob, error) {
+					gotFiles, gotSpec = files, spec
+					return job, nil
+				},
 				registry: scraperutil.NewScraperRegistry(),
 			}
 			pc.opts.Store(tc.opts)
@@ -90,6 +88,24 @@ func TestRunBatchJob_PropagatesDryRunAndOrganizeEnabled(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantDryRun, job.applyCfg.DryRun)
 			assert.Equal(t, tc.wantSkipOrg, job.applyCfg.OrganizeOptions.Skip)
+
+			assert.Equal(t, []string{"/in/IPX-123.mp4"}, gotFiles)
+			assert.Equal(t, commandutil.BatchJobSpec{Destination: "/dest", SkipOrganize: tc.wantSkipOrg, DryRun: tc.wantDryRun}, gotSpec)
 		})
 	}
+}
+
+func TestRunBatchJob_BuilderFailureAbortsRun(t *testing.T) {
+	t.Parallel()
+
+	buildErr := errors.New("persist jobs row failed")
+	pc := &processingCoordinator{
+		runner:   &mockRunner{},
+		newJob:   func([]string, commandutil.BatchJobSpec) (worker.StandaloneJob, error) { return nil, buildErr },
+		registry: scraperutil.NewScraperRegistry(),
+	}
+	pc.opts.Store(ProcessorOptions{DestPath: "/dest", OrganizeEnabled: true})
+
+	err := pc.runBatchJob(context.Background(), []string{"/in/IPX-123.mp4"}, nil, pc.loadOptions())
+	require.ErrorIs(t, err, buildErr)
 }

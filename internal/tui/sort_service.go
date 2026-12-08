@@ -9,8 +9,7 @@ import (
 
 // SortService is the narrow seam between the TUI and the worker/workflow layer.
 // The TUI depends only on this interface — it never imports worker, workflow,
-// or database types directly. Construction of worker.BatchJobFactory,
-// workflow.ResolveSeamStrings, etc. lives inside the concrete implementation.
+// or database types directly.
 //
 // This follows the project's interface-near-consumer convention: the TUI
 // package defines the interface it needs, and the implementation wraps the
