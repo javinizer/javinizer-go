@@ -1644,6 +1644,7 @@
   "review_error_credit_conflict": "演员署名冲突尚未解决",
   "review_error_credit_status_unavailable": "无法确认演员署名状态",
   "review_error_not_found": "未找到影片",
+  "review_error_no_metadata_source": "未选择元数据刮削器，仅有封面图刮削器",
   "review_error_rate_limited": "请求频率受限，请稍后重试",
   "review_error_title": "错误",
   "review_error_unavailable": "来源暂时不可用",
