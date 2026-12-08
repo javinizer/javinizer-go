@@ -36,6 +36,8 @@
 				return withScrapers(m.review_error_rate_limited(), result);
 			case 'blocked':
 				return withScrapers(m.review_error_blocked(), result);
+			case 'no_metadata_source':
+				return withScrapers(m.review_error_no_metadata_source(), result);
 			default:
 				return result.error ?? '';
 		}

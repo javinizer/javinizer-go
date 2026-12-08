@@ -3,6 +3,7 @@ import {
 	review_error_blocked,
 	review_error_credit_conflict,
 	review_error_credit_status_unavailable,
+	review_error_no_metadata_source,
 	review_error_not_found,
 	review_error_rate_limited,
 	review_error_unavailable,
@@ -72,6 +73,7 @@ describe('review_error_* localized messages across all locales', () => {
 			expect(review_error_not_found({}, { locale })).toBeTruthy();
 			expect(review_error_rate_limited({}, { locale })).toBeTruthy();
 			expect(review_error_blocked({}, { locale })).toBeTruthy();
+			expect(review_error_no_metadata_source({}, { locale })).toBeTruthy();
 		}
 	});
 });

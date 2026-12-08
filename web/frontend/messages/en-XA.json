@@ -1142,6 +1142,7 @@
   "review_error_credit_conflict": "[ Üñrësölvëd åçtrëss çrëdít çöñflíçt ]",
   "review_error_credit_status_unavailable": "[ Åçtrëss çrëdít ståtüs üñåvåílåblë ]",
   "review_error_not_found": "[ Mövíë ñöt föüñd ]",
+  "review_error_no_metadata_source": "[ Ñö mëtådåtå sçråpër sëlëçtëd, öñly årtwörk sçråpërs ]",
   "review_error_rate_limited": "[ Råtë límítëd, try ågåíñ låtër ]",
   "review_error_unavailable": "[ Šöürcë tëmpöråríly üñåvåílåblë ]",
   "review_fields_will_change": "[ {count} fíëlds wíll çhåñgë ]",
