@@ -205,10 +205,6 @@ func TestProfileCommand_ValidationAndErrorPaths(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal profile YAML")
 
-	badPriorityYAML := "slug: bad-priority\nname: Bad Priority\noverrides:\n  scrapers:\n    priority: []\n"
-	_, err = execProfileCmd(t, configPath, badPriorityYAML, "import", "-")
-	require.Error(t, err)
-
 	badOpModeYAML := "slug: bad-op-mode\nname: Bad Op Mode\noverrides:\n  output:\n    operation_mode: bogus-mode\n"
 	_, err = execProfileCmd(t, configPath, badOpModeYAML, "import", "-")
 	require.Error(t, err)

@@ -133,7 +133,8 @@ func (s *RuntimeSnapshot) ProfileDestinationDir() string {
 	return s.profileDestDir
 }
 
-// EffectiveProfileConfig computes the merged and validated config for a profile.
+// EffectiveProfileConfig computes the Effective Config for a profile against
+// the live base config.
 func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config, error) {
 	if r == nil || r.deps == nil || r.deps.CoreDeps == nil || !r.deps.CoreDeps.HasConfig() {
 		return nil, fmt.Errorf("base config is not initialized")
@@ -142,20 +143,15 @@ func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config,
 	baseCfg := r.deps.CoreDeps.GetConfig()
 	r.reloadMu.RUnlock()
 
-	mergedCfg, _, err := mergeAndValidateProfileConfig(baseCfg, p)
+	mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, profileMergeContext(p))
 	return mergedCfg, err
 }
 
-func mergeAndValidateProfileConfig(baseCfg *config.Config, p *profile.Profile) (*config.Config, *scraperutil.ScraperRegistry, error) {
-	mergedCfg, err := profile.ApplyProfile(baseCfg, p)
-	if err != nil {
-		return nil, nil, err
+func profileMergeContext(p *profile.Profile) string {
+	if p == nil {
+		return "invalid merged config"
 	}
-	reg := commandutil.NewRegisteredScraperRegistry(nil)
-	if err := commandutil.FinalizeAndValidateScrapers(mergedCfg, reg); err != nil {
-		return nil, nil, err
-	}
-	return mergedCfg, reg, nil
+	return fmt.Sprintf("invalid merged config for profile %q", p.Slug)
 }
 
 // InvalidateProfileCache clears cached runtime snapshots for a profile or all profiles.
@@ -228,7 +224,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	r.profileCacheMu.RUnlock()
 	r.reloadMu.RUnlock()
 
-	mergedCfg, reg, err := mergeAndValidateProfileConfig(baseCfg, p)
+	mergedCfg, reg, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, profileMergeContext(p))
 	if err != nil {
 		return nil, err
 	}

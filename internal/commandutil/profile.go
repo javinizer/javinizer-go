@@ -11,6 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/profile"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // ErrProfileNotFound is returned when a requested profile cannot be found.
@@ -121,16 +122,18 @@ func LoadProfileByKey(ctx context.Context, cfg *config.Config, key string) (*pro
 	return LoadProfileByKeyWithDB(ctx, db, key)
 }
 
-// ApplyProfileToConfig applies a profile and flag overrides to a base config.
-func ApplyProfileToConfig(base *config.Config, p *profile.Profile, applyFlags func(*config.Config), prepareContext string) (*config.Config, error) {
+// ResolveEffectiveConfig turns a base config, an optional profile and optional
+// flag overrides into the config that runs, plus the registry it was
+// finalized against.
+func ResolveEffectiveConfig(base *config.Config, p *profile.Profile, applyFlags func(*config.Config), prepareContext string) (*config.Config, *scraperutil.ScraperRegistry, error) {
 	if base == nil {
-		return nil, fmt.Errorf("config cannot be nil")
+		return nil, nil, fmt.Errorf("config cannot be nil")
 	}
 	var target *config.Config
 	if p != nil {
 		merged, err := profile.ApplyProfile(base, p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		target = merged
 	} else {
@@ -140,9 +143,13 @@ func ApplyProfileToConfig(base *config.Config, p *profile.Profile, applyFlags fu
 		applyFlags(target)
 	}
 	if _, err := config.Prepare(target); err != nil {
-		return nil, fmt.Errorf("%s: %w", prepareContext, err)
+		return nil, nil, fmt.Errorf("%s: %w", prepareContext, err)
 	}
-	return target, nil
+	reg := NewRegisteredScraperRegistry(nil)
+	if err := FinalizeAndValidateScrapers(target, reg); err != nil {
+		return nil, nil, err
+	}
+	return target, reg, nil
 }
 
 // ResolveCLIConfigWithProfile loads config, applies an optional profile and flags, and prepares it.
@@ -154,21 +161,15 @@ func ResolveCLIConfigWithProfile(ctx context.Context, path, prepareContext, prof
 	config.ApplyEnvironmentOverrides(cfg)
 
 	trimmedKey := strings.TrimSpace(profileKey)
-	if trimmedKey == "" {
-		if applyFlags != nil {
-			applyFlags(cfg)
+	var p *profile.Profile
+	if trimmedKey != "" {
+		loaded, err := LoadProfileByKey(ctx, cfg, trimmedKey)
+		if err != nil {
+			return nil, nil, err
 		}
-		if _, err := config.Prepare(cfg); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", prepareContext, err)
-		}
-		return cfg, nil, nil
+		p = loaded
 	}
-
-	p, err := LoadProfileByKey(ctx, cfg, trimmedKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	mergedCfg, err := ApplyProfileToConfig(cfg, p, applyFlags, prepareContext)
+	mergedCfg, _, err := ResolveEffectiveConfig(cfg, p, applyFlags, prepareContext)
 	if err != nil {
 		return nil, nil, err
 	}

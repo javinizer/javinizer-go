@@ -54,7 +54,7 @@ func applyScrapersOverride(dst *config.ScrapersConfig, src *ScrapersOverride) er
 	if src == nil {
 		return nil
 	}
-	if src.Priority != nil {
+	if src.Priority != nil && len(*src.Priority) > 0 {
 		dst.Priority = cloneStringSlice(*src.Priority)
 	}
 	if src.ScrapeActress != nil {
