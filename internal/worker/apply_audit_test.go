@@ -370,7 +370,7 @@ func TestApplyAudit_RecoveryWarningIsSupersededByFailure(t *testing.T) {
 	assert.Equal(t, []string{"Organize failed for IPX-777"}, run.emitter.messages())
 }
 
-func TestApplyAudit_OneDetachedBoundedCtxPerFile(t *testing.T) {
+func TestApplyAudit_EventRowsShareOneBoundedCtxAndHistoryHasItsOwn(t *testing.T) {
 	run := runAudit(t, &stubApplyWorkflow{applyResult: organizedResult("w1", "w2")}, organizeCfg(), nil)
 
 	events := run.emitter.recorded()
@@ -383,7 +383,31 @@ func TestApplyAudit_OneDetachedBoundedCtxPerFile(t *testing.T) {
 	for _, ev := range events {
 		assert.Same(t, shared, ev.ctx, "every eventlog row of a file shares one ctx")
 	}
-	assert.Same(t, shared, run.history.ctxs[0], "the history row rides the same ctx as the eventlog rows")
+	historyCtx := run.history.ctxs[0]
+	assert.NotSame(t, shared, historyCtx, "the history row has its own budget")
+	_, ok = historyCtx.Deadline()
+	assert.True(t, ok, "the history ctx must be bounded")
+}
+
+type stallingEmitter struct{ recordingEmitter }
+
+func (e *stallingEmitter) EmitOrganizeEvent(ctx context.Context, _, _ string, _ models.EventSeverity, _ map[string]any) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestApplyAudit_StalledEventlogDoesNotCostTheFailureHistoryRow(t *testing.T) {
+	prev := applyAuditTimeout
+	applyAuditTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { applyAuditTimeout = prev })
+
+	run := runAudit(t, &stubApplyWorkflow{applyResult: organizedResult("w1"), applyErr: errors.New("disk full")}, organizeCfg(), func(in *applyPhaseInputs) {
+		in.Emitter = &stallingEmitter{}
+	})
+
+	require.Len(t, run.rows, 1)
+	assert.Equal(t, models.HistoryStatusFailed, run.rows[0].Status)
+	assert.Equal(t, "disk full", run.rows[0].ErrorMessage)
 }
 
 type blockingApplyWorkflow struct{ stubApplyWorkflow }

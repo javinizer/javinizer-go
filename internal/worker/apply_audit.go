@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-const applyAuditTimeout = 5 * time.Second
+var applyAuditTimeout = 5 * time.Second
 
 type applyAuditLane struct {
 	source         string
@@ -32,31 +33,51 @@ func applyAuditCtx() (context.Context, context.CancelFunc) {
 }
 
 func auditApply(inputs applyPhaseInputs, cfg ApplyPhaseConfig, movie *models.Movie, filePath string, result *workflow.ApplyResult, applyErr error) {
+	a := applyAudit{inputs: inputs, cfg: cfg, movie: movie, filePath: filePath, result: result, err: applyErr}
+	a.writeHistory()
+
 	ctx, cancel := applyAuditCtx()
 	defer cancel()
-	a := applyAudit{ctx: ctx, inputs: inputs, cfg: cfg, movie: movie, filePath: filePath, result: result, err: applyErr}
+	a.ctx = ctx
+	a.writeEvents()
+}
 
+func (a applyAudit) canceled() bool {
+	return a.err != nil && errors.Is(a.err, context.Canceled)
+}
+
+func (a applyAudit) collisionSkipped() bool {
+	return a.err == nil && a.result != nil && a.result.VideoOutcome == "skipped"
+}
+
+func (a applyAudit) writeHistory() {
 	switch {
-	case applyErr != nil && errors.Is(applyErr, context.Canceled):
+	case a.canceled():
 		if a.organized() {
 			a.history(models.HistoryStatusSuccess, "")
 		}
-		a.eventWarnings()
-	case applyErr != nil:
-		a.eventFailure()
-		a.eventWarnings()
-		if !cfg.OrganizeOptions.Skip || a.organized() {
-			a.history(models.HistoryStatusFailed, applyErr.Error())
+	case a.err != nil:
+		if !a.cfg.OrganizeOptions.Skip || a.organized() {
+			a.history(models.HistoryStatusFailed, a.err.Error())
 		}
-	case result != nil && result.VideoOutcome == "skipped":
+	case a.collisionSkipped():
 		a.skippedHistory()
-	default:
-		if a.organized() {
-			a.history(models.HistoryStatusSuccess, "")
-		}
-		a.eventSuccess()
-		a.eventWarnings()
+	case a.organized():
+		a.history(models.HistoryStatusSuccess, "")
 	}
+}
+
+func (a applyAudit) writeEvents() {
+	switch {
+	case a.canceled():
+	case a.err != nil:
+		a.eventFailure()
+	case a.collisionSkipped():
+		return
+	default:
+		a.eventSuccess()
+	}
+	a.eventWarnings()
 }
 
 type applyAudit struct {
@@ -95,8 +116,16 @@ func (a applyAudit) warnings() []string {
 	return out
 }
 
+// recordFileHistory gives the history row its own detached budget, separate
+// from the one the file's eventlog rows share, so neither sink can starve the other.
+func recordFileHistory(h models.History, repo database.HistoryRepositoryInterface) {
+	ctx, cancel := applyAuditCtx()
+	defer cancel()
+	recordHistory(ctx, repo, h)
+}
+
 func (a applyAudit) history(status models.HistoryStatus, errMsg string) {
-	recordHistory(a.ctx, a.inputs.HistoryRepo, models.History{
+	recordFileHistory(models.History{
 		MovieID:      a.movie.ID,
 		BatchJobID:   jobIDPtr(a.inputs.JobID),
 		Operation:    models.HistoryOpOrganize,
@@ -106,18 +135,18 @@ func (a applyAudit) history(status models.HistoryStatus, errMsg string) {
 		ErrorMessage: errMsg,
 		DryRun:       a.cfg.DryRun,
 		Metadata:     organizeMetadata(a.inputs.OperationMode, a.result),
-	})
+	}, a.inputs.HistoryRepo)
 }
 
 func (a applyAudit) skippedHistory() {
-	recordHistory(a.ctx, a.inputs.HistoryRepo, models.History{
+	recordFileHistory(models.History{
 		MovieID:      a.movie.ID,
 		BatchJobID:   jobIDPtr(a.inputs.JobID),
 		Operation:    models.HistoryOpOrganize,
 		OriginalPath: a.filePath,
 		Status:       models.HistoryStatusSkipped,
 		Metadata:     organizeMetadata(a.inputs.OperationMode, a.result),
-	})
+	}, a.inputs.HistoryRepo)
 }
 
 func (a applyAudit) eventCtx() map[string]any {
