@@ -27,7 +27,10 @@ async function openPathInput(view: {
 
 vi.mock('$lib/api/client', () => ({ apiClient: { browse: vi.fn() } }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+	vi.clearAllMocks();
+	localStorage.clear();
+});
 afterEach(cleanup);
 
 describe.each(['hydration', 'browse'] as const)(

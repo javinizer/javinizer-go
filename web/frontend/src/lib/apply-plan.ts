@@ -3,9 +3,11 @@ import type {
 	ArrayMergeStrategy,
 	BatchApplyPlan,
 	BatchScrapeRequest,
+	Config,
 	MediaPolicy,
 	MergePreset,
 	OperationMode,
+	ProfileOverrides,
 	ScalarMergeStrategy,
 	VideoOperation,
 } from '$lib/api/types';
@@ -46,9 +48,32 @@ export function defaultApplyPlan(operation: VideoOperation, destination = ''): B
 	return plan;
 }
 
-export function initialApplyPlan(mode?: OperationMode, destination = ''): BatchApplyPlan | null {
-	const operation = operationFromMode(mode);
-	return operation ? defaultApplyPlan(operation, destination) : null;
+const mediaDownloads = [
+	'download_cover',
+	'download_poster',
+	'download_extrafanart',
+	'download_trailer',
+	'download_actress',
+] as const;
+
+export function planFromSettings(
+	config: Config | null | undefined,
+	overrides: ProfileOverrides | undefined,
+	destination: string,
+): BatchApplyPlan | null {
+	const operation = operationFromMode(
+		overrides?.output?.operation_mode ?? config?.output?.operation_mode,
+	);
+	if (!operation) return null;
+	const plan = defaultApplyPlan(operation, destination);
+	if ((overrides?.metadata?.nfo?.enabled ?? config?.metadata?.nfo?.enabled) === false)
+		plan.nfo_output = 'skip';
+	const downloadsOff = mediaDownloads.every(
+		(key) => (overrides?.output?.[key] ?? config?.output?.[key]) === false,
+	);
+	if (downloadsOff && !(operation === 'metadata-artwork' && plan.nfo_output === 'skip'))
+		plan.media_policy = 'skip';
+	return plan;
 }
 
 export function normalizeApplyPlan(input: BatchApplyPlan): BatchApplyPlan {

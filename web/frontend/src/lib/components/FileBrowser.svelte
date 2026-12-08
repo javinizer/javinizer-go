@@ -91,7 +91,22 @@
 	let loading = $state(untrack(() => initialData === undefined && initialPath !== ''));
 	let error = $state<string | null>(null);
 	let filterText = $state('');
-	let entryFilter = $state<'all' | 'files' | 'folders'>('all');
+	const ENTRY_FILTER_STORAGE_KEY = 'javinizer_filebrowser_entry_filter';
+	let entryFilter = $state<'all' | 'files' | 'folders'>(untrack(() => loadEntryFilter()));
+
+	function loadEntryFilter(): 'all' | 'files' | 'folders' {
+		if (!showEntryFilter) return 'all';
+		try {
+			const stored = localStorage.getItem(ENTRY_FILTER_STORAGE_KEY);
+			if (stored === 'files' || stored === 'folders') return stored;
+		} catch {}
+		return 'all';
+	}
+
+	$effect(() => {
+		if (!showEntryFilter) return;
+		try { localStorage.setItem(ENTRY_FILTER_STORAGE_KEY, entryFilter); } catch {}
+	});
 
 	let pathInputValue = $state(untrack(() => initialData?.current_path ?? initialPath));
 	let skipInitialBrowse = untrack(() => initialData !== undefined);
