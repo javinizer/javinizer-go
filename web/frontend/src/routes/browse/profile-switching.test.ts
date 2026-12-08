@@ -606,6 +606,25 @@ describe('/browse plan follows the profile and survives sessions', () => {
 		expect(radio(view, 'Skip media').checked).toBe(true);
 	});
 
+	it('starts a restored organize profile at its own destination', async () => {
+		const anime = makeProfile({ source_dir: '', destination_dir: '/library/anime' });
+		localStorage.setItem(STORAGE_KEY_PROFILE, 'prof-anime');
+		localStorage.setItem('javinizer_output_path', '/library/elsewhere');
+		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);
+
+		const view = renderPage();
+		await waitFor(() => expect(radio(view, 'Organize into another location').checked).toBe(true));
+		expect((view.getByLabelText('Output Destination') as HTMLInputElement).value).toBe(
+			'/library/anime',
+		);
+		await waitFor(() =>
+			expect(
+				JSON.parse(localStorage.getItem('javinizer_browse_plans') ?? '{}')['prof-anime']
+					?.destination,
+			).toBe('/library/anime'),
+		);
+	});
+
 	it('remembers plan choices per profile, across a new browser session', async () => {
 		const anime = makeProfile({ source_dir: '', destination_dir: '' });
 		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);

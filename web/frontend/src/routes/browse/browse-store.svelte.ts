@@ -472,7 +472,11 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				});
 			} catch {}
 		}
-		return planFromSettings(config, profile?.overrides, destinationPath);
+		return planFromSettings(
+			config,
+			profile?.overrides,
+			profile?.destination_dir?.trim() || destinationPath,
+		);
 	}
 
 	function adoptPlan(plan: BatchApplyPlan | null) {
