@@ -133,14 +133,8 @@ func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config
 
 func persistNewProfile(ctx context.Context, baseCfg *config.Config, repo database.ProfileRepositoryInterface, p *profile.Profile) error {
 	return profile.Create(ctx, repo, p, func(p *profile.Profile) error {
-		merged, err := profile.ApplyProfile(baseCfg, p)
-		if err != nil {
-			return err
-		}
-		if _, err := config.PrepareForPersistence(merged); err != nil {
-			return fmt.Errorf("invalid merged config for profile %q: %w", p.Slug, err)
-		}
-		return nil
+		_, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
+		return err
 	})
 }
 
@@ -219,11 +213,11 @@ func runShow(cmd *cobra.Command, key, configFile string) error {
 	effective, _ := cmd.Flags().GetBool("effective")
 	w := cmd.OutOrStdout()
 	if effective {
-		mergedCfg, err := profile.ApplyProfile(baseCfg, p)
+		mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
 		if err != nil {
 			return err
 		}
-		yamlBytes, _ := yaml.Marshal(mergedCfg.Redact())
+		yamlBytes, _ := yaml.Marshal(mergedCfg.WithScraperDefaults().Redact())
 		_, err = w.Write(yamlBytes)
 		return err
 	}

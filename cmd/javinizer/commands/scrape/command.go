@@ -251,7 +251,7 @@ func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile stri
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		cfg, err = commandutil.ApplyProfileToConfig(baseCfg, prof, applyFlags, "invalid configuration after CLI overrides")
+		cfg, _, err = commandutil.ResolveEffectiveConfig(baseCfg, prof, applyFlags, "invalid configuration after CLI overrides")
 	} else {
 		cfg, prof, err = commandutil.ResolveCLIConfigWithProfile(ctx, configFile, "invalid configuration after CLI overrides", profileKey, applyFlags)
 	}
