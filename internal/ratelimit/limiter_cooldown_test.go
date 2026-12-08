@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -12,39 +13,38 @@ import (
 )
 
 func TestLimiter_CooldownDelaysAndStaggersConcurrentCallers(t *testing.T) {
-	var nilLimiter *Limiter
-	nilLimiter.Cooldown(10*time.Millisecond, 5*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		var nilLimiter *Limiter
+		nilLimiter.Cooldown(10*time.Millisecond, 5*time.Millisecond)
 
-	limiter := NewLimiter(0)
-	limiter.Cooldown(0, 5*time.Millisecond)
-	require.NoError(t, limiter.Wait(context.Background()))
+		limiter := NewLimiter(0)
+		limiter.Cooldown(0, 5*time.Millisecond)
+		require.NoError(t, limiter.Wait(context.Background()))
 
-	wait := 40 * time.Millisecond
-	stagger := 20 * time.Millisecond
-	start := time.Now()
-	limiter.Cooldown(wait, stagger)
+		wait := 40 * time.Millisecond
+		stagger := 20 * time.Millisecond
+		start := time.Now()
+		limiter.Cooldown(wait, stagger)
 
-	const callers = 3
-	completions := make([]time.Duration, callers)
-	var wg sync.WaitGroup
-	wg.Add(callers)
-	for i := range callers {
-		go func(idx int) {
-			defer wg.Done()
-			require.NoError(t, limiter.Wait(context.Background()))
-			completions[idx] = time.Since(start)
-		}(i)
-	}
-	wg.Wait()
+		const callers = 3
+		completions := make([]time.Duration, callers)
+		var wg sync.WaitGroup
+		for i := range callers {
+			wg.Go(func() {
+				require.NoError(t, limiter.Wait(context.Background()))
+				completions[i] = time.Since(start)
+			})
+		}
+		wg.Wait()
 
-	sort.Slice(completions, func(i, j int) bool { return completions[i] < completions[j] })
-	assert.GreaterOrEqual(t, completions[0], wait-5*time.Millisecond)
-	assert.GreaterOrEqual(t, completions[callers-1]-completions[0], time.Duration(callers-1)*stagger-10*time.Millisecond)
+		sort.Slice(completions, func(i, j int) bool { return completions[i] < completions[j] })
+		assert.Equal(t, []time.Duration{wait, wait + stagger, wait + 2*stagger}, completions)
 
-	limiter.Cooldown(5*time.Millisecond, 5*time.Millisecond)
-	limiter.mu.Lock()
-	assert.Equal(t, stagger, limiter.delay)
-	limiter.mu.Unlock()
+		limiter.Cooldown(5*time.Millisecond, 5*time.Millisecond)
+		limiter.mu.Lock()
+		assert.Equal(t, stagger, limiter.delay)
+		limiter.mu.Unlock()
+	})
 }
 
 func TestLimiter_CooldownPostponesAlreadyQueuedWaiters(t *testing.T) {
