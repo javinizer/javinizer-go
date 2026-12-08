@@ -125,7 +125,7 @@ func TestProfileHelpers_LoadAndResolve(t *testing.T) {
 	_, err = LoadProfileByKey(ctx, nil, "any")
 	require.Error(t, err)
 
-	_, err = ApplyProfileToConfig(nil, nil, nil, "ctx")
+	_, _, err = ResolveEffectiveConfig(nil, nil, nil, "ctx")
 	require.Error(t, err)
 
 	configPath, cfg, db, _ := setupProfileBatchEnv(t, false, nil)
@@ -229,25 +229,25 @@ func TestProfileHelpers_LoadAndResolve(t *testing.T) {
 			},
 		},
 	}
-	_, err = ApplyProfileToConfig(cfg, badOpProf, nil, "invalid cfg")
+	_, _, err = ResolveEffectiveConfig(cfg, badOpProf, nil, "invalid cfg")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid merged config")
 
-	badPriorityProf := &profile.Profile{
-		ID:   "bad-prio",
-		Slug: "bad-prio",
-		Name: "Bad Prio",
+	emptyPriorityProf := &profile.Profile{
+		ID:   "empty-prio",
+		Slug: "empty-prio",
+		Name: "Empty Prio",
 		Overrides: profile.ProfileOverrides{
 			Scrapers: &profile.ScrapersOverride{
 				Priority: strSliceTest(),
 			},
 		},
 	}
-	_, err = ApplyProfileToConfig(cfg, badPriorityProf, nil, "invalid cfg")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid cfg")
+	inherited, _, err := ResolveEffectiveConfig(cfg, emptyPriorityProf, nil, "invalid cfg")
+	require.NoError(t, err)
+	assert.Equal(t, cfg.Scrapers.Priority, inherited.Scrapers.Priority, "an empty profile priority inherits the base order")
 
-	_, err = ApplyProfileToConfig(cfg, seeded, func(c *config.Config) {
+	_, _, err = ResolveEffectiveConfig(cfg, seeded, func(c *config.Config) {
 		c.Scrapers.Priority = []string{}
 	}, "invalid cfg")
 	require.Error(t, err)
@@ -726,7 +726,7 @@ func TestRunBatchCommand_ProfileOverridePrecedenceAndEdgeCases(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to create database directory")
 	})
 
-	t.Run("invalid scrape profile overrides fail ApplyProfileToConfig", func(t *testing.T) {
+	t.Run("invalid scrape profile overrides fail ResolveEffectiveConfig", func(t *testing.T) {
 		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
 		seedCLIProfile(t, db, &profile.Profile{
 			ID:   "prof-bad-scrape",
@@ -751,7 +751,7 @@ func TestRunBatchCommand_ProfileOverridePrecedenceAndEdgeCases(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid merged config")
 	})
 
-	t.Run("invalid organize-profile overrides fail ApplyProfileToConfig", func(t *testing.T) {
+	t.Run("invalid organize-profile overrides fail ResolveEffectiveConfig", func(t *testing.T) {
 		configPath, _, db, _ := setupProfileBatchEnv(t, false, nil)
 		seedCLIProfile(t, db, &profile.Profile{
 			ID:   "prof-bad-org",

@@ -343,14 +343,14 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		}
 	}
 
-	cfg, err := ApplyProfileToConfig(baseCfg, scrapeProfile, applyFlagOverrides, "invalid configuration")
+	cfg, _, err := ResolveEffectiveConfig(baseCfg, scrapeProfile, applyFlagOverrides, "invalid configuration")
 	if err != nil {
 		return err
 	}
 
 	applyAppCfg := cfg
 	if organizeProfile != nil {
-		applyAppCfg, err = ApplyProfileToConfig(baseCfg, organizeProfile, applyFlagOverrides, "invalid configuration")
+		applyAppCfg, _, err = ResolveEffectiveConfig(baseCfg, organizeProfile, applyFlagOverrides, "invalid configuration")
 		if err != nil {
 			return err
 		}

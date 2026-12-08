@@ -175,7 +175,7 @@ func TestCatalogNamesCLIRealSourceFixture(t *testing.T) {
 <span class="star"><a href="vl_star.php?s=native">&#x5c71;&#x7530; &#x82b1;&#x5b50;</a></span></body></html>`))
 	}))
 	defer server.Close()
-	t.Setenv("JAVINIZER_E2E_SCRAPERS", "")
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	configText := "config_version: 3\nlogging:\n  output: stderr\nscrapers:\n  priority: [javlibrary]\n  javlibrary:\n    enabled: true\n    language: en\n    base_url: " + server.URL + "\n"
 	require.NoError(t, os.WriteFile(configPath, []byte(configText), 0600))
