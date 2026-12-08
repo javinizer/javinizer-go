@@ -568,3 +568,99 @@ describe('/browse profile switcher & forwarding', () => {
 		});
 	});
 });
+
+describe('/browse plan follows the profile and survives sessions', () => {
+	function radio(view: ReturnType<typeof renderPage>, name: string) {
+		return view.getByRole('radio', { name }) as HTMLInputElement;
+	}
+
+	function endSession() {
+		cleanup();
+		client.clear();
+		sessionStorage.clear();
+		document.cookie = `${BrowseBootstrapCookie}=; Max-Age=0; Path=/`;
+	}
+
+	it('starts from the restored profile operation mode, NFO and media settings', async () => {
+		const anime = makeProfile({
+			source_dir: '',
+			destination_dir: '',
+			overrides: {
+				output: {
+					operation_mode: 'in-place',
+					download_cover: false,
+					download_poster: false,
+					download_extrafanart: false,
+					download_trailer: false,
+					download_actress: false,
+				},
+				metadata: { nfo: { enabled: false } },
+			} as never,
+		});
+		localStorage.setItem(STORAGE_KEY_PROFILE, 'prof-anime');
+		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);
+
+		const view = renderPage();
+		await waitFor(() => expect(radio(view, 'Rename in place').checked).toBe(true));
+		expect(radio(view, 'Skip NFO').checked).toBe(true);
+		expect(radio(view, 'Skip media').checked).toBe(true);
+	});
+
+	it('starts a restored organize profile at its own destination', async () => {
+		const anime = makeProfile({ source_dir: '', destination_dir: '/library/anime' });
+		localStorage.setItem(STORAGE_KEY_PROFILE, 'prof-anime');
+		localStorage.setItem('javinizer_output_path', '/library/elsewhere');
+		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);
+
+		const view = renderPage();
+		await waitFor(() => expect(radio(view, 'Organize into another location').checked).toBe(true));
+		expect((view.getByLabelText('Output Destination') as HTMLInputElement).value).toBe(
+			'/library/anime',
+		);
+		await waitFor(() =>
+			expect(
+				JSON.parse(localStorage.getItem('javinizer_browse_plans') ?? '{}')['prof-anime']
+					?.destination,
+			).toBe('/library/anime'),
+		);
+	});
+
+	it('remembers plan choices per profile, across a new browser session', async () => {
+		const anime = makeProfile({ source_dir: '', destination_dir: '' });
+		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);
+
+		let view = renderPage();
+		await view.findByRole('option', { name: 'Anime 4K' });
+		await waitFor(() => expect(radio(view, 'Write NFO').checked).toBe(true));
+		await fireEvent.click(radio(view, 'Skip NFO'));
+
+		const select = view.getByLabelText('Profile') as HTMLSelectElement;
+		await fireEvent.change(select, { target: { value: 'prof-anime' } });
+		await waitFor(() => expect(radio(view, 'Write NFO').checked).toBe(true));
+		await fireEvent.click(radio(view, 'Skip media'));
+
+		await fireEvent.change(select, { target: { value: '' } });
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		expect(radio(view, 'Download missing').checked).toBe(true);
+
+		endSession();
+		view = renderPage();
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+
+		await fireEvent.change(view.getByLabelText('Profile'), { target: { value: 'prof-anime' } });
+		await waitFor(() => expect(radio(view, 'Skip media').checked).toBe(true));
+		expect(radio(view, 'Write NFO').checked).toBe(true);
+	});
+
+	it('keeps the Show filter across a new browser session', async () => {
+		let view = renderPage();
+		await view.findByText('a.mp4');
+		await fireEvent.change(view.getByLabelText('Show'), { target: { value: 'files' } });
+
+		endSession();
+		view = renderPage();
+		await view.findByText('a.mp4');
+		expect((view.getByLabelText('Show') as HTMLSelectElement).value).toBe('files');
+		expect(view.queryByText('sub')).toBeNull();
+	});
+});

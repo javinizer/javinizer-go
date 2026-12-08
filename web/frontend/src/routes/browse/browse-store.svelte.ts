@@ -34,9 +34,9 @@ import {
 	applyPlanSummary,
 	applyPreset as applyPlanPreset,
 	defaultApplyPlan,
-	initialApplyPlan,
 	migrateLegacyPlan,
 	normalizeApplyPlan,
+	planFromSettings,
 	projectLegacyPlan,
 	setMergeStrategies,
 	validateApplyPlan,
@@ -53,7 +53,9 @@ import {
 	STORAGE_KEY_SCRAPE_STATE,
 	isBrowseInPlaceImplied,
 	readInitialSelectedProfileId,
+	readRememberedPlan,
 	readStoredPath,
+	rememberPlan,
 	sameSelection,
 	saveStoredPath,
 	saveStoredProfile,
@@ -459,8 +461,38 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		return () => stopCompletionPoll();
 	});
 
+	function startingPlan(profileId: string, profile: ProfileResponse | null): BatchApplyPlan | null {
+		const remembered = readRememberedPlan(profileId);
+		if (remembered) return remembered;
+		if (profile?.default_apply_plan) {
+			try {
+				return normalizeApplyPlan({
+					...profile.default_apply_plan,
+					destination: profile.destination_dir?.trim() || profile.default_apply_plan.destination,
+				});
+			} catch {}
+		}
+		return planFromSettings(
+			config,
+			profile?.overrides,
+			profile?.destination_dir?.trim() || destinationPath,
+		);
+	}
+
+	function adoptPlan(plan: BatchApplyPlan | null) {
+		if (plan?.video_operation === 'organize') {
+			if (plan.destination) destinationPath = plan.destination;
+			else plan = normalizeApplyPlan({ ...plan, destination: destinationPath });
+		}
+		applyPlan = plan;
+		selectedVideoOperation = plan?.video_operation ?? null;
+		planMigrationWarning = undefined;
+		planInitialized = true;
+	}
+
 	$effect(() => {
 		if (!config || !pathInitialized || planInitialized) return;
+		if (selectedProfileId && (profilesQuery.isPending || profilesQuery.isFetching)) return;
 		if (pendingLegacyState) {
 			const saved = pendingLegacyState;
 			const impliedInPlace = isBrowseInPlaceImplied(destinationPath, initialPath, config);
@@ -486,14 +518,14 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			selectedVideoOperation = migrated.plan?.video_operation ?? null;
 			planMigrationWarning = migrated.warning;
 			pendingLegacyState = null;
+			planInitialized = true;
 		} else {
-			applyPlan = initialApplyPlan(
-				config.output?.operation_mode as OperationMode | undefined,
-				destinationPath,
-			);
-			selectedVideoOperation = applyPlan?.video_operation ?? null;
+			adoptPlan(startingPlan(selectedProfileId, selectedProfile));
 		}
-		planInitialized = true;
+	});
+
+	$effect(() => {
+		if (planInitialized && applyPlan) rememberPlan(selectedProfileId.trim(), applyPlan);
 	});
 
 	$effect(() => {
@@ -578,6 +610,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		if (!trimmedId) {
 			selectedProfileId = '';
 			saveStoredProfile('');
+			adoptPlan(startingPlan('', null));
 			showScraperSelector = false;
 			scrapersInitialized = true;
 			try {
@@ -606,30 +639,10 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				pathInitialized = true;
 			}
 
-			const nextDest = profile.destination_dir?.trim() ?? '';
-			if (nextDest) {
-				destinationPath = nextDest;
-			}
-
-			if (profile.default_apply_plan) {
-				try {
-					let nextPlan = normalizeApplyPlan(profile.default_apply_plan);
-					if (nextPlan.video_operation === 'organize') {
-						if (nextDest && nextPlan.destination !== nextDest) {
-							nextPlan = normalizeApplyPlan({ ...nextPlan, destination: nextDest });
-						} else if (!nextDest && nextPlan.destination) {
-							destinationPath = nextPlan.destination;
-						}
-					}
-					selectedVideoOperation = nextPlan.video_operation;
-					applyPlan = nextPlan;
-					planMigrationWarning = undefined;
-					planInitialized = true;
-				} catch {}
-			} else if (nextDest && applyPlan?.video_operation === 'organize') {
-				applyPlan = normalizeApplyPlan({ ...applyPlan, destination: nextDest });
-			}
+			const nextDest = profile.destination_dir?.trim();
+			if (nextDest) destinationPath = nextDest;
 		}
+		adoptPlan(startingPlan(resolvedId, profile));
 
 		const hasProfileScrapers = Boolean(
 			profile?.selected_scrapers && profile.selected_scrapers.length > 0,

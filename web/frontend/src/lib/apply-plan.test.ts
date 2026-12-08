@@ -4,9 +4,9 @@ import {
 	applyPreset,
 	compactApplyPlanSummary,
 	defaultApplyPlan,
-	initialApplyPlan,
 	migrateLegacyPlan,
 	normalizeApplyPlan,
+	planFromSettings,
 	projectLegacyPlan,
 	scalarStrategyLabel,
 	setMergeStrategies,
@@ -44,8 +44,44 @@ describe('apply plan', () => {
 	});
 
 	it('preserves metadata-artwork while rejecting preview', () => {
-		expect(initialApplyPlan('metadata-artwork')?.video_operation).toBe('metadata-artwork');
-		expect(initialApplyPlan('preview')).toBeNull();
+		const settings = (operation_mode: string) => ({ output: { operation_mode } }) as never;
+		expect(planFromSettings(settings('metadata-artwork'), undefined, '')?.video_operation).toBe(
+			'metadata-artwork',
+		);
+		expect(planFromSettings(settings('preview'), undefined, '')).toBeNull();
+	});
+
+	it('starts from the effective profile or global output settings', () => {
+		const config = {
+			output: {
+				operation_mode: 'organize',
+				download_cover: false,
+				download_poster: false,
+				download_extrafanart: false,
+				download_trailer: false,
+				download_actress: false,
+			},
+			metadata: { nfo: { enabled: true } },
+		} as never;
+		expect(planFromSettings(config, undefined, '/dest')).toMatchObject({
+			video_operation: 'organize',
+			destination: '/dest',
+			nfo_output: 'write',
+			media_policy: 'skip',
+		});
+		expect(
+			planFromSettings(config, { output: { download_trailer: true } }, '/dest')?.media_policy,
+		).toBe('missing');
+		const artworkOnly = planFromSettings(
+			config,
+			{ output: { operation_mode: 'metadata-artwork' }, metadata: { nfo: { enabled: false } } },
+			'',
+		);
+		expect(artworkOnly).toMatchObject({ nfo_output: 'skip', media_policy: 'missing' });
+		expect(validateApplyPlan(artworkOnly)).toEqual([]);
+		expect(
+			planFromSettings({ output: { operation_mode: 'organize' } } as never, undefined, '/d'),
+		).toMatchObject({ nfo_output: 'write', media_policy: 'missing' });
 	});
 
 	it('maps presets and clears provenance after custom edits', () => {

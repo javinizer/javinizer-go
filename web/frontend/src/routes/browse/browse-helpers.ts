@@ -1,4 +1,5 @@
-import type { Config, OperationMode } from '$lib/api/types';
+import type { BatchApplyPlan, Config, OperationMode } from '$lib/api/types';
+import { normalizePersistedApplyPlan } from '$lib/apply-plan';
 import type { BrowseBootstrap } from '$lib/browse-bootstrap';
 
 export const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
@@ -6,6 +7,34 @@ export const STORAGE_KEY_PROFILE = 'javinizer_selected_profile';
 export const STORAGE_KEY_INPUT = 'javinizer_input_path';
 export const STORAGE_KEY_OUTPUT = 'javinizer_output_path';
 export const STORAGE_KEY_RECURSIVE = 'javinizer_filebrowser_recursive';
+export const STORAGE_KEY_PLANS = 'javinizer_browse_plans';
+
+function readRememberedPlans(): Record<string, BatchApplyPlan> {
+	try {
+		const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY_PLANS) ?? '{}');
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+			return parsed as Record<string, BatchApplyPlan>;
+	} catch {}
+	return {};
+}
+
+export function readRememberedPlan(profileId: string): BatchApplyPlan | null {
+	try {
+		const plan = readRememberedPlans()[profileId];
+		return plan ? normalizePersistedApplyPlan(plan) : null;
+	} catch {
+		return null;
+	}
+}
+
+export function rememberPlan(profileId: string, plan: BatchApplyPlan): void {
+	try {
+		localStorage.setItem(
+			STORAGE_KEY_PLANS,
+			JSON.stringify({ ...readRememberedPlans(), [profileId]: plan }),
+		);
+	} catch {}
+}
 
 export function readStoredProfile(): string {
 	try {
