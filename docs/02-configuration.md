@@ -95,6 +95,8 @@ edits and save/reload:
 
 - `rate_limit: 0` disables the configured delay between requests.
 - `retry_count: 0` disables configured retries, including R18.dev's rate-limit retry loop.
+  The HTTP client retries a request only when its connection fails before a
+  response arrives. A request that times out fails once and is not retried.
 - `timeout: 0` bypasses the per-scraper module timeout and retains the client's
   existing fallback behavior. DMM uses the global `scrapers.timeout_seconds`;
   the shared HTTP client otherwise defaults to 30 seconds. Zero does not mean
