@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -46,11 +45,10 @@ func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
 	for _, mode := range []string{"timeout", "workflow error", "failed scraper", "cancelled error"} {
 		t.Run(mode, func(t *testing.T) {
 			d := createTestDeps(t, &config.Config{}, "")
-			wf := auditWorkflow{run: func(ctx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			wf := auditWorkflow{run: func(context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 				switch mode {
 				case "timeout":
-					<-ctx.Done()
-					return nil, nil, ctx.Err()
+					return &scrape.ScrapeResult{Status: scrape.StatusFailed, FailureKind: models.ScraperErrorKindUnavailable, Message: "scrape timed out: " + input}, nil, nil
 				case "workflow error":
 					return nil, nil, errors.New("fetch failed: " + input)
 				case "cancelled error":
@@ -60,9 +58,6 @@ func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
 				}
 			}}
 			deps := MovieDeps{HistoryRepo: d.Repos.HistoryRepo, WorkflowFn: func() workflow.WorkflowInterface { return wf }}
-			if mode == "timeout" {
-				deps.RequestTimeoutFn = func() time.Duration { return time.Millisecond }
-			}
 			router := gin.New()
 			router.POST("/scrape", scrapeMovie(deps))
 			req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(`{"id":"`+input+`"}`))
@@ -94,7 +89,7 @@ func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
 			require.Equal(t, wantID, row.MovieID)
 			wantError := "fetch failed: " + safe
 			if mode == "timeout" {
-				wantError = "scrape timed out"
+				wantError = "scrape timed out: " + safe
 			}
 			require.Equal(t, wantError, row.ErrorMessage)
 		})

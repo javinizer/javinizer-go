@@ -91,7 +91,6 @@ type BatchNarrowConfig struct {
 	OperationMode      string        // resolved operation mode for batch execution
 	MaxWorkers         int           // worker pool concurrency
 	WorkerTimeout      time.Duration // worker execution timeout
-	RequestTimeout     time.Duration // overall scrape operation timeout
 	ScraperPriority    []string      // scraper source ordering
 	NFOEnabled         bool          // whether NFO generation is active
 	DownloadPoster     bool          // whether poster media downloads are active
@@ -150,7 +149,6 @@ func (c APIConfig) BatchConfig() *BatchNarrowConfig {
 		OperationMode:      c.OperationMode,
 		MaxWorkers:         c.MaxWorkers,
 		WorkerTimeout:      c.WorkerTimeout,
-		RequestTimeout:     c.RequestTimeout,
 		ScraperPriority:    c.ScraperPriority,
 		NFOEnabled:         c.NFOEnabled,
 		DownloadPoster:     c.DownloadPoster,

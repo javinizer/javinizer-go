@@ -33,6 +33,25 @@ func (m *mockScraperInterface) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*s
 	return m.result, m.err
 }
 
+func TestCompareOrchestrator_UnavailableScrapeIsDistinctFromNoResult(t *testing.T) {
+	for _, tc := range []struct {
+		kind models.ScraperErrorKind
+		want error
+	}{
+		{models.ScraperErrorKindUnavailable, ErrScrapeUnavailable},
+		{models.ScraperErrorKindNotFound, ErrScrapeNoResult},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			failed := &scrape.ScrapeResult{Status: scrape.StatusFailed, FailureKind: tc.kind}
+			orch := newCompareOrchestrator(afero.NewMemMapFs(), &mockScraperInterface{result: failed}, nil)
+
+			_, err := orch.Execute(context.Background(), CompareCmd{MovieID: "TEST-001", NFOPath: "/source/missing.nfo"})
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
 // --- Compare orchestrator preset integration tests ---
 
 func TestCompareOrchestrator_PresetConservative(t *testing.T) {

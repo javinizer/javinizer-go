@@ -36,6 +36,13 @@ func redactURLCredentials(input string) string {
 	return u.String()
 }
 
+func failedScrapeStatus(result *scrape.ScrapeResult) int {
+	if result.FailureKind == models.ScraperErrorKindUnavailable {
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusNotFound
+}
+
 // scrapeMovie godoc
 // @Summary Scrape movie metadata
 // @Description Scrape metadata from configured sources and cache in database
@@ -99,13 +106,6 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
 			return
 		}
-		if !req.ShowOfflineEvidence && deps.RequestTimeoutFn != nil {
-			if rt := deps.RequestTimeoutFn(); rt > 0 {
-				var cancel context.CancelFunc
-				scrapeCtx, cancel = context.WithTimeout(scrapeCtx, rt)
-				defer cancel()
-			}
-		}
 		result, meta, err := wf.Scrape(scrapeCtx, cmd)
 		if scrapeCtx.Err() != nil {
 			if deps.HistoryRepo != nil && !errors.Is(scrapeCtx.Err(), context.Canceled) {
@@ -164,7 +164,7 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 					ErrorMessage: errMsg,
 				})
 			}
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errMsg})
+			c.JSON(failedScrapeStatus(result), contracts.ErrorResponse{Error: errMsg})
 			return
 		}
 

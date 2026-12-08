@@ -206,7 +206,7 @@ func Run(ctx context.Context, cmd *cobra.Command, args []string, configFile stri
 	}()
 
 	id := args[0]
-	cfg, prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
+	prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -214,7 +214,7 @@ func Run(ctx context.Context, cmd *cobra.Command, args []string, configFile stri
 
 	forceRefresh, _ := cmd.Flags().GetBool("force")
 	scrapersFlag := effectiveScrapeScrapers(cmd, prof)
-	return scrapeSingleID(ctx, wf, cfg, id, forceRefresh, scrapersFlag)
+	return scrapeSingleID(ctx, wf, id, forceRefresh, scrapersFlag)
 }
 
 // RunBatch executes the scrape command for multiple movie IDs sharing a single
@@ -231,7 +231,7 @@ func effectiveScrapeScrapers(cmd *cobra.Command, prof *profile.Profile) []string
 	return scrapersFlag
 }
 
-func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*config.Config, *profile.Profile, workflow.WorkflowInterface, func(), error) {
+func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*profile.Profile, workflow.WorkflowInterface, func(), error) {
 	configFile = commandutil.ResolveConfigFile(cmd, configFile)
 	profileKey, _ := cmd.Flags().GetString("profile")
 	applyFlags := func(cfg *config.Config) {
@@ -244,52 +244,42 @@ func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile stri
 	if deps != nil && deps.DB != nil && strings.TrimSpace(profileKey) != "" {
 		baseCfg, loadErr := config.LoadOrCreate(configFile)
 		if loadErr != nil {
-			return nil, nil, nil, nil, fmt.Errorf("failed to load config: %w", loadErr)
+			return nil, nil, nil, fmt.Errorf("failed to load config: %w", loadErr)
 		}
 		config.ApplyEnvironmentOverrides(baseCfg)
 		prof, err = commandutil.LoadProfileByKeyWithDB(ctx, deps.DB, profileKey)
 		if err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, err
 		}
 		cfg, _, err = commandutil.ResolveEffectiveConfig(baseCfg, prof, applyFlags, "invalid configuration after CLI overrides")
 	} else {
 		cfg, prof, err = commandutil.ResolveCLIConfigWithProfile(ctx, configFile, "invalid configuration after CLI overrides", profileKey, applyFlags)
 	}
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	if deps == nil {
 		bs, bootstrapErr := commandutil.BootstrapScrapeOnly(cfg)
 		if bootstrapErr != nil {
-			return nil, nil, nil, nil, fmt.Errorf("failed to bootstrap: %w", bootstrapErr)
+			return nil, nil, nil, fmt.Errorf("failed to bootstrap: %w", bootstrapErr)
 		}
-		return cfg, prof, bs.Workflow, func() { _ = bs.Close() }, nil
+		return prof, bs.Workflow, func() { _ = bs.Close() }, nil
 	}
 
 	_, wf, err := workflow.NewScrapeOnlyWorkflowFromRepos(cfg, deps.ScraperRegistry, deps.DB.Repositories())
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("failed to create factory config: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to create factory config: %w", err)
 	}
-	return cfg, prof, wf, func() {}, nil
+	return prof, wf, func() {}, nil
 }
 
-func scrapeSingleID(ctx context.Context, wf workflow.WorkflowInterface, cfg *config.Config, id string, forceRefresh bool, scrapersFlag []string) (*models.Movie, []*models.ScraperResult, error) {
-	scrapeCtx := ctx
-	if cfg.Scrapers.RequestTimeoutSeconds > 0 {
-		resolved := timeout.FromConfig("scrapers.request_timeout_seconds", cfg.Scrapers.RequestTimeoutSeconds, 0)
-		var cancel context.CancelFunc
-		scrapeCtx, cancel = context.WithTimeout(ctx, resolved.Duration)
-		defer cancel()
-	}
-	result, _, err := wf.Scrape(scrapeCtx, scrape.ScrapeCmd{
+func scrapeSingleID(ctx context.Context, wf workflow.WorkflowInterface, id string, forceRefresh bool, scrapersFlag []string) (*models.Movie, []*models.ScraperResult, error) {
+	result, _, err := wf.Scrape(ctx, scrape.ScrapeCmd{
 		MovieID:          id,
 		ForceRefresh:     forceRefresh,
 		SelectedScrapers: scrapersFlag,
 	})
-	if scrapeCtx.Err() != nil {
-		return nil, nil, fmt.Errorf("scrape timed out")
-	}
 	if err != nil {
 		if result != nil && result.Movie != nil {
 			return result.Movie, result.ScraperResults, err
@@ -313,7 +303,7 @@ func runScrapeBatch(ctx context.Context, cmd *cobra.Command, ids []string, confi
 		}
 	}()
 
-	cfg, prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
+	prof, wf, cleanup, err := openScrapeWorkflow(ctx, cmd, configFile, deps)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +316,7 @@ func runScrapeBatch(ctx context.Context, cmd *cobra.Command, ids []string, confi
 		if ctx.Err() != nil {
 			return items, fmt.Errorf("scrape canceled: %w", ctx.Err())
 		}
-		movie, results, scrapeErr := scrapeSingleID(ctx, wf, cfg, id, forceRefresh, scrapersFlag)
+		movie, results, scrapeErr := scrapeSingleID(ctx, wf, id, forceRefresh, scrapersFlag)
 		if ctx.Err() != nil {
 			return items, fmt.Errorf("scrape canceled: %w", ctx.Err())
 		}

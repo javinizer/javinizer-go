@@ -50,7 +50,7 @@ func TestRescrapeSingleConvertsLateSuccessToTimeoutPR260(t *testing.T) {
 	for _, result := range []*scrape.ScrapeResult{nil, {Movie: &models.Movie{ID: "late"}}} {
 		wf := &timeoutSuccessWorkflowPR260{result: result}
 		inputs := makeRescrapeInputs(wf)
-		inputs.Concurrency.RequestTimeout = time.Millisecond
+		inputs.Concurrency.WorkerTimeout = time.Millisecond
 		got, _, err := NewRescrapePhase().ScrapeSingle(context.Background(), inputs, "movie.mp4", scrape.ScrapeCmd{MovieID: "MOVIE"})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.NotNil(t, got)
@@ -62,7 +62,7 @@ func TestRescrapeSingleConvertsLateSuccessToTimeoutPR260(t *testing.T) {
 func TestScrapePhaseConvertsNilLateSuccessToTimeoutPR260(t *testing.T) {
 	inputs := makeInputs(nil)
 	inputs.WF = &timeoutSuccessWorkflowPR260{}
-	inputs.Concurrency.RequestTimeout = time.Millisecond
+	inputs.Concurrency.WorkerTimeout = time.Millisecond
 	NewScrapePhase().Run(context.Background(), inputs, []string{"movie.mp4"}, ScrapePhaseConfig{})
 	result := inputs.Updater.(*stubUpdater).getResult("movie.mp4")
 	require.NotNil(t, result)

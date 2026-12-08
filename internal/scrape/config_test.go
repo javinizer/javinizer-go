@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -16,10 +17,11 @@ func TestConfigFromAppConfig_Scrape(t *testing.T) {
 	t.Run("extracts scrape config", func(t *testing.T) {
 		cfg := &config.Config{
 			Scrapers: config.ScrapersConfig{
-				Priority:      []string{"r18dev", "javdb"},
-				UserAgent:     "test-agent",
-				Referer:       "https://example.com",
-				ScrapeActress: true,
+				Priority:              []string{"r18dev", "javdb"},
+				UserAgent:             "test-agent",
+				Referer:               "https://example.com",
+				ScrapeActress:         true,
+				RequestTimeoutSeconds: 60,
 			},
 			Metadata: config.MetadataConfig{
 				Priority: config.PriorityConfig{
@@ -43,6 +45,7 @@ func TestConfigFromAppConfig_Scrape(t *testing.T) {
 		assert.True(t, result.TranslationEnabled)
 		assert.Equal(t, "ja", result.TranslationTargetLang)
 		assert.True(t, result.ScrapeActress)
+		assert.Equal(t, 60*time.Second, result.QueryTimeout)
 	})
 
 	t.Run("translation disabled omits hash", func(t *testing.T) {

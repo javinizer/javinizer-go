@@ -193,10 +193,9 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 		i, scraper := i, scraper
 		g.Go(func() error {
 			// Respect cancellation: don't start new scrapers if context is already done.
-			select {
-			case <-gCtx.Done():
-				return gCtx.Err()
-			default:
+			if err := gCtx.Err(); err != nil {
+				outcomes[i] = queryOutcome{failure: classifyContextError(scraper.Name(), err)}
+				return nil
 			}
 			outcomes[i] = s.queryWithBreaker(gCtx, resolvedMovieID, rawInput, scraper)
 			return nil // errors are captured in outcomes[i].failure
@@ -211,20 +210,12 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 	results := make([]*models.ScraperResult, 0, len(scrapers))
 	failures := make([]models.ScraperError, 0)
 	for _, outcome := range outcomes {
-		if outcome.result != nil {
+		switch {
+		case outcome.result != nil:
 			results = append(results, outcome.result)
-			continue
-		}
-		if outcome.failure != nil {
+		case outcome.failure != nil:
 			failures = append(failures, *outcome.failure)
 		}
-	}
-
-	// If the parent context was cancelled, append a classified context error
-	// so its message is friendly ("scrape timed out"/"scrape canceled") and
-	// its Kind is unavailable, rather than a raw sentinel.
-	if ctx.Err() != nil {
-		failures = append(failures, *classifyContextError("context", ctx.Err()))
 	}
 
 	return results, failures

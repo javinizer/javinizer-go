@@ -15,7 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/panicutil"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
-	timeoutPkg "github.com/javinizer/javinizer-go/internal/timeout"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/spf13/afero"
@@ -64,25 +63,15 @@ func (p *rescrapePhase) ScrapeSingle(ctx context.Context, inputs rescrapePhaseIn
 				err = panicErr
 			}
 		}()
-		// Nest the overall scrape operation timeout (scrapers.request_timeout_seconds)
-		// inside the worker_timeout task context. The sooner deadline wins.
-		scrapeCtx := taskCtx
-		if inputs.Concurrency.RequestTimeout > 0 {
-			resolved := timeoutPkg.FromDuration(inputs.Concurrency.RequestTimeout, "config:scrapers.request_timeout_seconds")
-			logging.Debugf("Rescrape: applying request timeout %s (nested within worker_timeout)", resolved)
-			var scrapeCancel context.CancelFunc
-			scrapeCtx, scrapeCancel = context.WithTimeout(taskCtx, resolved.Duration)
-			defer scrapeCancel()
-		}
-		result, meta, err := wf.Scrape(scrapeCtx, cmd)
-		if scrapeCtx.Err() != nil && err == nil {
+		result, meta, err := wf.Scrape(taskCtx, cmd)
+		if taskCtx.Err() != nil && err == nil {
 			if result == nil {
 				result = &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: scrapeTimeoutMessage}
 			} else {
 				result.Status = scrape.StatusFailed
 				result.Message = scrapeTimeoutMessage
 			}
-			err = scrapeCtx.Err()
+			err = taskCtx.Err()
 		}
 		return result, meta, err
 	}()

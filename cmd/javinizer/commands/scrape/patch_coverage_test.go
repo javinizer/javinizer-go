@@ -200,10 +200,22 @@ func TestOpenScrapeWorkflow_FactoryConfigError(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0o600))
 
 	cmd := NewCommand()
-	_, _, _, _, err = openScrapeWorkflow(context.Background(), cmd, cfgPath, &commandutil.CoreDeps{
+	_, _, _, err = openScrapeWorkflow(context.Background(), cmd, cfgPath, &commandutil.CoreDeps{
 		DB:              db,
 		ScraperRegistry: nil,
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create factory config")
+}
+
+func TestOpenScrapeWorkflow_BootstrapError(t *testing.T) {
+	tmpDir := t.TempDir()
+	blocker := filepath.Join(tmpDir, "not-a-dir")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	cfgPath := filepath.Join(tmpDir, "config.yaml")
+	cfgContent := "config_version: 3\ndatabase:\n  dsn: " + filepath.ToSlash(filepath.Join(blocker, "javinizer.db")) + "\n  type: sqlite\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(cfgContent), 0o600))
+
+	_, _, _, err := openScrapeWorkflow(context.Background(), NewCommand(), cfgPath, nil)
+	require.ErrorContains(t, err, "failed to bootstrap")
 }

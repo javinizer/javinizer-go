@@ -1451,7 +1451,7 @@ scrapers:
   user_agent: ""  # Default: Chrome-like UA. r18dev uses the Javinizer UA automatically.
   referer: "https://www.dmm.co.jp/"
   timeout_seconds: 30          # per-HTTP-request timeout (1–300, default 30)
-  request_timeout_seconds: 180 # overall scrape operation timeout (1–600, default 180); wraps each scraper Search()/Scrape() call as a nested context within performance.worker_timeout
+  request_timeout_seconds: 180 # time allowed for all scrapers to answer for one movie (1–600, default 180); a scraper still running then fails as timed out and the other scrapers' results are kept
   priority:
     - r18dev
     - libredmm

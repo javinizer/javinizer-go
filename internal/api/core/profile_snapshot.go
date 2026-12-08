@@ -94,7 +94,6 @@ func workerBatchConfigFromAPIConfig(apiCfg APIConfig) worker.BatchJobConfig {
 	return worker.BatchJobConfig{
 		MaxWorkers:      batchCfg.MaxWorkers,
 		WorkerTimeout:   batchCfg.WorkerTimeout,
-		RequestTimeout:  batchCfg.RequestTimeout,
 		ScraperPriority: batchCfg.ScraperPriority,
 		NFOEnabled:      batchCfg.NFOEnabled,
 		PosterDisabled:  !batchCfg.DownloadPoster,
