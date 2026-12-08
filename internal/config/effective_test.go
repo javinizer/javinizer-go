@@ -27,6 +27,20 @@ func TestWithScraperDefaults(t *testing.T) {
 		assert.Equal(t, cfg.Scrapers.Overrides, got.Scrapers.Overrides)
 	})
 
+	t.Run("a finalized config with no user overrides gets every registered scraper", func(t *testing.T) {
+		cfg := DefaultConfig(nil, nil)
+		cfg.Scrapers.Overrides = nil
+		require.NoError(t, cfg.Scrapers.Finalize(stubResolver{defaults: map[string]models.ScraperSettings{
+			"alpha": {Enabled: true, Language: "en"},
+		}}))
+
+		got := cfg.WithScraperDefaults()
+
+		require.NotNil(t, got.Scrapers.Overrides["alpha"])
+		assert.Equal(t, "en", got.Scrapers.Overrides["alpha"].Language)
+		assert.Empty(t, cfg.Scrapers.Overrides, "the original stays untouched")
+	})
+
 	t.Run("fills every registered scraper without touching the original", func(t *testing.T) {
 		cfg := DefaultConfig(nil, nil)
 		cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"alpha": {Language: "ja"}}

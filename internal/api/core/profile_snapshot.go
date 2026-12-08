@@ -148,9 +148,6 @@ func (r *APIRuntime) EffectiveProfileConfig(p *profile.Profile) (*config.Config,
 }
 
 func profileMergeContext(p *profile.Profile) string {
-	if p == nil {
-		return "invalid merged config"
-	}
 	return fmt.Sprintf("invalid merged config for profile %q", p.Slug)
 }
 
