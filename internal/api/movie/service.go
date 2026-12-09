@@ -2,7 +2,6 @@ package movie
 
 import (
 	"context"
-	"time"
 
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -29,7 +28,6 @@ type MovieDeps struct {
 	AllowedDirsFn        func() []string
 	SecurityCfg          *core.SecurityNarrowConfig
 	SecurityCfgFn        func() *core.SecurityNarrowConfig
-	RequestTimeoutFn     func() time.Duration
 	BeginOfflineEvidence func(context.Context, bool) (context.Context, func(), error)
 }
 
@@ -83,12 +81,6 @@ func WithPosterGen(pg poster.PosterGenerator) MovieDepsOption {
 // WithPosterGenFn sets a live getter for the poster generator so config reloads take effect immediately.
 func WithPosterGenFn(fn func() poster.PosterGenerator) MovieDepsOption {
 	return func(d *MovieDeps) { d.PosterGenFn = fn }
-}
-
-// WithRequestTimeoutFn sets a getter that returns the live request timeout,
-// so config reloads are reflected without re-registering routes.
-func WithRequestTimeoutFn(fn func() time.Duration) MovieDepsOption {
-	return func(d *MovieDeps) { d.RequestTimeoutFn = fn }
 }
 
 // getWorkflow returns a workflow instance or nil if unavailable.

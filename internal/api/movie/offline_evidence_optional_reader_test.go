@@ -76,7 +76,7 @@ func TestOfflineEvidenceMovieTimeoutAuditKeepsOperationDeadline(t *testing.T) {
 			<-ctx.Done()
 			return nil, nil, ctx.Err()
 		}}
-		router, request := evidenceMovieRouter(MovieDeps{HistoryRepo: history, WorkflowFn: func() workflow.WorkflowInterface { return wf }, RequestTimeoutFn: func() time.Duration { return time.Hour }}, false)
+		router, request := evidenceMovieRouter(MovieDeps{HistoryRepo: history, WorkflowFn: func() workflow.WorkflowInterface { return wf }}, false)
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request.WithContext(ctx))
 		require.Equal(t, http.StatusGatewayTimeout, response.Code)

@@ -50,9 +50,8 @@ type APIConfig struct {
 	AllowRevert   bool   // cfg.Output.Operation.AllowRevert
 
 	// Performance
-	MaxWorkers     int           // cfg.Performance.MaxWorkers
-	WorkerTimeout  time.Duration // cfg.Performance.WorkerTimeout converted to time.Duration
-	RequestTimeout time.Duration // cfg.Scrapers.RequestTimeoutSeconds converted to time.Duration
+	MaxWorkers    int           // cfg.Performance.MaxWorkers
+	WorkerTimeout time.Duration // cfg.Performance.WorkerTimeout converted to time.Duration
 
 	// Matching
 	RegexEnabled bool   // cfg.Matching.RegexEnabled
@@ -214,7 +213,6 @@ func (c APIConfig) MatcherConfig() *MatcherNarrowConfig {
 // cfg.Output.Download, cfg.Output.Download.DownloadProxy,
 // cfg.Output.Download.DownloadPoster,
 // cfg.Performance.MaxWorkers, cfg.Performance.WorkerTimeout,
-// cfg.Scrapers.RequestTimeoutSeconds,
 // cfg.Matching.RegexEnabled, cfg.Matching.RegexPattern,
 // cfg.System.TempDir, cfg.System.VersionCheckEnabled,
 // cfg.System.ImageCacheEnabled, cfg.System.ImageCacheTTLHours,
@@ -254,7 +252,6 @@ func ConfigFromAppConfig(cfg *config.Config) APIConfig {
 		AllowRevert:         cfg.Output.Operation.AllowRevert,
 		MaxWorkers:          cfg.Performance.MaxWorkers,
 		WorkerTimeout:       time.Duration(cfg.Performance.WorkerTimeout) * time.Second,
-		RequestTimeout:      time.Duration(cfg.Scrapers.RequestTimeoutSeconds) * time.Second,
 		RegexEnabled:        cfg.Matching.RegexEnabled,
 		RegexPattern:        cfg.Matching.RegexPattern,
 		TempDir:             cfg.System.TempDir,

@@ -64,8 +64,8 @@ func scrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Admit before workflow/dependency access. The configured deadline also
-		// covers artifact loading; an earlier caller deadline is never extended.
+		// Admit before workflow/dependency access. The scraper query budget
+		// bounds the scrape; artifact loading runs under the request context.
 		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
 		if admissionErr != nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})

@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,4 +79,34 @@ func TestScrapeFailsAsTimedOutWhenEveryScraperExceedsQueryBudget(t *testing.T) {
 	require.Equal(t, models.ScraperErrorKindUnavailable, result.FailureKind)
 	require.Equal(t, []string{"r18dev", "libredmm"}, result.FailureScrapers)
 	require.Equal(t, "No results from any scraper: r18dev: scrape timed out; libredmm: scrape timed out", result.Message)
+}
+
+type hangingFallbackScraper struct{ hangingScraper }
+
+func (h *hangingFallbackScraper) Config() *models.ScraperSettings {
+	return &models.ScraperSettings{Enabled: true, FallbackOnly: true}
+}
+
+func (h *hangingFallbackScraper) ResolveContentIDCtx(ctx context.Context, _ string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestScrapeNamesFallbackScrapersWhenContentIDResolutionExhaustsQueryBudget(t *testing.T) {
+	for _, names := range [][]string{{"javstash"}, {"javstash", "javbus"}} {
+		t.Run(strings.Join(names, "+"), func(t *testing.T) {
+			scrapers := make([]models.Scraper, 0, len(names))
+			for _, name := range names {
+				scrapers = append(scrapers, &hangingFallbackScraper{hangingScraper{mockScraper{name: name, enabled: true}}})
+			}
+			engine := newBudgetEngine(t, nil, scrapers...)
+
+			result, err := engine.Scrape(callerContext(t), ScrapeCmd{MovieID: "ABC-123", ForceRefresh: true})
+
+			require.NoError(t, err)
+			require.Equal(t, StatusFailed, result.Status)
+			require.Equal(t, models.ScraperErrorKindUnavailable, result.FailureKind)
+			require.Equal(t, names, result.FailureScrapers)
+		})
+	}
 }

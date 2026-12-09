@@ -80,12 +80,13 @@ func TestMovieRoutesSucceedWhenScrapeOutlastsRequestTimeout(t *testing.T) {
 		{"scrape", "/scrape", "/scrape", `{"id":"TEST-001"}`},
 		{"rescrape", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"]}`},
 		{"compare", "/movies/:id/compare-nfo", "/movies/TEST-001/compare-nfo", string(compareBody)},
+		{"scrape with offline evidence", "/scrape", "/scrape", `{"id":"TEST-001","show_offline_evidence":true}`},
+		{"rescrape with offline evidence", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"],"show_offline_evidence":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := MovieDeps{
-				WorkflowFn:       func() workflow.WorkflowInterface { return slowWorkflow{delay: 50 * time.Millisecond} },
-				RequestTimeoutFn: func() time.Duration { return 10 * time.Millisecond },
-				AllowedDirs:      []string{tmpDir},
+				WorkflowFn:  func() workflow.WorkflowInterface { return slowWorkflow{delay: 50 * time.Millisecond} },
+				AllowedDirs: []string{tmpDir},
 			}
 			w := serveMovieRoute(t, deps, http.MethodPost, tc.route, tc.target, tc.body)
 			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
