@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.0] - 2026-12-10
+
+### Added
+
+- Add Finder-style file browser views, folder selection, video thumbnail support, and a compact operation plan in the Web UI (#802).
+
+### Fixed
+
+- Start the browse operation plan from the active profile and persist it across sessions (#803).
+- Update every part of a multi-part movie when rescraping, propagating merged credits/render generation and preserving each sibling's original filename (#817).
+- Extract catalog IDs accurately from leading release-site prefixes, bare and studio-prefixed date IDs, digit-bearing labels, and S-numbered IDs while anchoring explicit multipart markers with release tags and bracketed IDs (#814).
+- Stop DMM, JavDB, JavLibrary, R18.dev, AVEntertainment, and DLgetchu from returning unrelated titles on search misses, while preserving digit-bearing, single-letter, studio-date, and ST/DL AVEntertainment IDs (#816, #821).
+- Accept FC2 IDs without `PPV`, scale LibreDMM 5-star ratings to the 10-point NFO scale, and report JAVStash rejected API keys as blocked instead of not found (#818).
+- Ignore votes-only ratings during aggregation when another source provides a score, and omit score-less votes when no source has a score (#812).
+- Always fetch pasted source URLs instead of returning stale cached rows (#811).
+- Apply `scrapers.timeout_seconds` uniformly to every scraper, stop retrying timed-out scraper requests, and preserve finished scrapers' results when another scraper hits the request timeout (#808, #809, #813).
+- Let the per-scraper circuit breaker recover non-resolver scrapers after cooldown and trip dead hosts whose content IDs resolve offline (#819).
+- Propagate scrape cancellation and deadlines into FlareSolverr solves and send a failed solve once instead of retrying three times (#810).
+- Explain failed scrapes when enabled scrapers only provide artwork (#807).
+
+### Changed
+
+- Consolidate internal worker/resultstore, apply-audit, profile effective-config, httpclient, r18dev, poster staging, `fsutil`, API request, and frontend review-state seams (#794–#800, #805, #806).
+- Close remaining Go coverage gaps and run the rate-limit cooldown stagger test on `synctest`'s fake clock (#801, #804).
+
 ## [v1.7.0] - 2026-12-07
 
 ### Added
