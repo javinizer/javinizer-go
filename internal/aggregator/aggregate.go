@@ -310,7 +310,11 @@ func (a *Aggregator) getRatingByPriorityWithSource(
 	var skipped []string
 	for _, source := range priority {
 		if result, exists := results[source]; exists {
-			if result.Rating != nil && (result.Rating.Score > 0 || result.Rating.Votes > 0) {
+			// A rating is a score. Votes alone (dmm, libredmm and mgstage can
+			// report a count with no average) must not stop the scan before a
+			// source that has a score, and are never paired with another
+			// source's score.
+			if result.Rating != nil && result.Rating.Score > 0 {
 				score := result.Rating.Score
 				// Skip corrupt/out-of-range scores and keep scanning for the
 				// first *valid* priority source. The old getRatingByPriority
@@ -318,7 +322,7 @@ func (a *Aggregator) getRatingByPriorityWithSource(
 				// without this, a scraper returning a 0–100 percentage or
 				// garbage is persisted into movie/DB/NFO instead of being
 				// defensively discarded and replaced by the next source.
-				if score > 0 && (score < ratingMinValid || score > ratingMaxValid) {
+				if score < ratingMinValid || score > ratingMaxValid {
 					skipped = append(skipped, fmt.Sprintf("%s(%.2f)", source, score))
 					continue
 				}
