@@ -8,12 +8,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// FC2 IDs are commonly written without "PPV" (FC2-1234567); they name the
-// same article as FC2-PPV-1234567.
 func TestFC2IDWithoutPPVResolvesToArticle(t *testing.T) {
-	for _, input := range []string{"FC2-1234567", "FC2_1234567", "fc2 1234567", "FC21234567"} {
+	for _, input := range []string{
+		"FC2-1234567",
+		"FC2_1234567",
+		"fc2 1234567",
+		"FC21234567",
+		"FC2-1234567.mp4",
+		"FC2-1234567-C",
+		"FC2-1234567_1",
+		"FC2-1234567 日本語",
+	} {
 		t.Run(input, func(t *testing.T) {
 			var requestedPath string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,16 +50,17 @@ func TestFC2TitleWithoutPPVHasIDPrefixStripped(t *testing.T) {
 	assert.Equal(t, "Test Movie", result.Title)
 }
 
-// Making PPV optional must not let FC2 claim inputs that only contain "fc2"
-// inside another token, or cut an over-long number down to an article ID.
 func TestFC2DoesNotClaimFC2InsideOtherTokens(t *testing.T) {
-	s := newFC2HTTPTScraper(httptest.NewServer(http.NotFoundHandler()), true)
+	s := newScraper(testSettings(), nil, models.FlareSolverrConfig{})
 	for _, input := range []string{
 		"ABCFC2-12345",
 		"HEYFC2 123456",
 		"https://javdb.com/v/abcfc212345",
 		"FC2-12345678901",
 		"FC2-PPV-12345678901",
+		"FC2-12345abc",
+		"https://javdb.com/v/fc212345abc",
+		"FC2-PPV-12345abc",
 	} {
 		t.Run(input, func(t *testing.T) {
 			_, ok := s.ResolveSearchQuery(input)
