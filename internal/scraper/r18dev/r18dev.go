@@ -558,6 +558,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if err != nil {
 		return nil, err
 	}
+	// The resolver checked identity; the normalized URL is a guess that
+	// r18.dev may answer with another title.
+	if !ok && scraperutil.MovieIDsConflict(res.ID, id) {
+		return nil, models.NewScraperNotFoundError("R18.dev", fmt.Sprintf("movie %s not found on R18.dev", id))
+	}
 	return guardRemasterResult(id, res)
 }
 

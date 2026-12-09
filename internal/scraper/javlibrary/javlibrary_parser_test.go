@@ -287,8 +287,8 @@ func TestHelpers(t *testing.T) {
 	if got := s.extractMovieURLFromHTML(
 		`<div class="video" id="vid_javliat76u"><a href="./javliat76u.html"><div class="id">ONED-025</div></a></div>`,
 		"IPX-999",
-	); got != "?v=javliat76u" {
-		t.Fatalf("extractMovieURLFromHTML no match returns first = %q", got)
+	); got != "" {
+		t.Fatalf("extractMovieURLFromHTML no match = %q", got)
 	}
 	if got := s.extractReleaseDate(`Release Date: 2026-02-18`); got == nil || !got.Equal(time.Date(2026, 2, 18, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("extractReleaseDate fallback = %v", got)

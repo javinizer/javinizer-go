@@ -13,8 +13,9 @@ import (
 )
 
 func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
-	const fixture = `<title>Fixture entry - JAVLibrary</title><div id="video_info"></div>
-<div id="video_id"><table><tr><td class="text">FIX-123</td></tr></table></div>`
+	// The landed page names no catalog ID, so a keyword that is not one still
+	// matches it.
+	const fixture = `<title>Fixture entry - JAVLibrary</title><div id="video_info"></div>`
 	for _, tc := range []struct {
 		name, base, lang, input, wantURL, html string
 	}{
@@ -71,7 +72,7 @@ func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			require.Equal(t, tc.wantURL, result.SourceURL)
-			require.Equal(t, "FIX-123", result.ID)
+			require.Equal(t, tc.input, result.ID)
 			require.Equal(t, "Fixture entry", result.Title)
 			require.Equal(t, tc.lang, result.Language)
 		})

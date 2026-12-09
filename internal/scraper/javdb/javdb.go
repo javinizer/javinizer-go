@@ -249,7 +249,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 			doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 			if err == nil {
 				result := s.parseDetailPage(doc, directURL, cleanID)
-				if hasDetailMetadata(result, cleanID) && detailIdentityMatchesQuery(result, cleanID) {
+				if hasDetailMetadata(result, cleanID) {
 					logging.Debugf("JavDB: Found movie via direct URL: %s", directURL)
 					return result, nil
 				}
@@ -444,17 +444,25 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	}
 
 	// Fallback: if only one detail link exists, use it.
-	detailLinks := make([]string, 0, 1)
+	type fallbackDetailLink struct {
+		url string
+		uid string
+	}
+	detailLinks := make([]fallbackDetailLink, 0, 1)
 	doc.Find(".movie-list .item a[href]").Each(func(_ int, sel *goquery.Selection) {
 		if href, ok := sel.Attr("href"); ok && strings.Contains(href, "/v/") {
-			detailLinks = append(detailLinks, scraperutil.ResolveURL(s.baseURL, href))
+			uid := strings.TrimSpace(sel.Closest(".item").Find(".uid").First().Text())
+			detailLinks = append(detailLinks, fallbackDetailLink{
+				url: scraperutil.ResolveURL(s.baseURL, href),
+				uid: uid,
+			})
 		}
 	})
 	// Marker queries skip the fallback too: a lone listed item cannot be
 	// assumed to be the requested remaster (DV-818 must not stand in for
 	// DV-818AI).
-	if len(detailLinks) == 1 && !markerQuery {
-		return detailLinks[0], id, nil
+	if len(detailLinks) == 1 && !markerQuery && (detailLinks[0].uid == "" || !scraperutil.MovieIDsConflict(detailLinks[0].uid, id)) {
+		return detailLinks[0].url, id, nil
 	}
 
 	return "", "", models.NewScraperNotFoundError("JavDB", fmt.Sprintf("movie %s not found on JavDB", id))
@@ -720,16 +728,16 @@ func hasDetailMetadata(result *models.ScraperResult, fallbackID string) bool {
 // exemption rides the same rank function rather than a stricter literal
 // comparison: a raw AI cid query (dv00899ai) accepts the display listing
 // it resolved to (DV-818AI) through the number-free rung, while raw H/HD
-// cids and display queries keep binding the number. Non-marker queries
-// carry no remaster identity to validate and keep the existing behavior,
-// as do results that publish no ID of their own: the page-served fallback
-// spelling (the query itself) ranks exact.
+// cids and display queries keep binding the number. A non-marker query
+// only rejects a page naming another title (ABC-123 for ABC-12), the
+// single-result fallback included. Results that publish no ID of their own
+// pass: the page-served fallback spelling is the query itself.
 func detailIdentityMatchesQuery(result *models.ScraperResult, query string) bool {
-	if remasterMarkerSuffix(query) == "" {
-		return true
-	}
 	if result == nil || strings.TrimSpace(result.ID) == "" {
 		return true
+	}
+	if remasterMarkerSuffix(query) == "" {
+		return !scraperutil.MovieIDsConflict(result.ID, query)
 	}
 	rank := remasterFoldMatchRank(result.ID, foldRemasterMarkerKey(query))
 	return rank == idMatchExact || rank == idMatchNormalized

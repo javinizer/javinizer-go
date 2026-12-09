@@ -131,7 +131,7 @@ func TestJavDBHealthNoFalseGreen(t *testing.T) {
 		truncated                  bool
 	}{
 		{name: "metadata success", search: search, detail: detail, want: "healthy", status: 200},
-		{name: "different release", search: search, detail: strings.ReplaceAll(detail, "EYAN-172", "EYAN-173"), want: "incomplete_metadata", status: 200},
+		{name: "different release", search: search, detail: strings.ReplaceAll(detail, "EYAN-172", "EYAN-173"), want: "scrape_failure", status: 200},
 		{name: "different variant", search: search, detail: strings.ReplaceAll(detail, "EYAN-172", "EYAN-172Z"), want: "incomplete_metadata", status: 200},
 		{name: "truncated response", want: "transport_failure", status: 200, truncated: true},
 		{name: "empty search", search: `<html></html>`, want: "scrape_failure", status: 200},
