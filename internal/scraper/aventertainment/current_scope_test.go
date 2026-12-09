@@ -97,8 +97,10 @@ func TestCurrentScopeAVECandidateInspectionBound(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}))}
 			found, err := s.GetURL(context.Background(), "ABC-123")
-			require.NoError(t, err)
-			require.Equal(t, s.applyLanguage(s.baseURL+"/ppv/detail/10000/"), found)
+			require.Empty(t, found, "no inspected candidate names ABC-123")
+			classified, ok := models.AsScraperError(err)
+			require.True(t, ok)
+			require.Equal(t, models.ScraperErrorKindNotFound, classified.Kind)
 			require.Equal(t, 2, searches)
 			require.Equal(t, min(candidateCount, 12), details, "candidate inspection deduplicates the two search result sets and caps work")
 		})

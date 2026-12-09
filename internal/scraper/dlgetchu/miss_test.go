@@ -47,7 +47,7 @@ func TestSearch_MissTest_NotFound(t *testing.T) {
 func TestSearch_MissTest_Non200Status(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.RawQuery, "search_keyword") {
-			_, _ = fmt.Fprint(w, `<html><body><a href="/i/item12345">Result</a></body></html>`)
+			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "Result")))
 			return
 		}
 		if strings.Contains(r.URL.Path, "/i/item") {
@@ -102,7 +102,7 @@ func TestGetURL_MissTest_SearchFallback(t *testing.T) {
 		}
 		// Search returns a result
 		if strings.Contains(r.URL.RawQuery, "search_keyword") {
-			_, _ = fmt.Fprint(w, `<html><body><a href="/i/item54321">Result</a></body></html>`)
+			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("54321", "ABC-123 Result")))
 			return
 		}
 		http.NotFound(w, r)
@@ -189,7 +189,7 @@ func TestExtractIDFromURL_MissTest_URLPath(t *testing.T) {
 func TestSearch_MissTest_SuccessWithFullDetail(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.RawQuery, "search_keyword") {
-			_, _ = fmt.Fprint(w, `<html><body><a href="/i/item12345">Result</a></body></html>`)
+			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "ABC-123 Result")))
 			return
 		}
 		if strings.Contains(r.URL.Path, "/i/item12345") {
