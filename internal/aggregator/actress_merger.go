@@ -91,14 +91,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 				if existing == nil {
 					existing = actressByName[nameKey]
 				}
-
-				if existing == nil {
-					existing = findRomajiMatch(ordered, info)
-					if existing != nil {
-						// Later credits keyed like this one (e.g. Japanese-only) must find it too.
-						actressByName[nameKey] = existing
-					}
-				}
 			}
 
 			// If actress exists, merge fields
@@ -192,37 +184,6 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 	}
 
 	return []models.Actress{}
-}
-
-// findRomajiMatch returns the entry crediting the same full romaji name as
-// info, in either name order, when at least one of the two has no Japanese
-// name. Romaji-only sources (JavLibrary in English) carry no Japanese name, so
-// their name key never equals the Japanese-name key of the same actress.
-// Both name parts must match: a single name is too weak to merge on.
-func findRomajiMatch(ordered []*models.Actress, info models.ActressInfo) *models.Actress {
-	key := romajiNameKey(info.FirstName, info.LastName)
-	if key == "" {
-		return nil
-	}
-	for _, actress := range ordered {
-		if actress.JapaneseName != "" && info.JapaneseName != "" {
-			continue
-		}
-		if key == romajiNameKey(actress.FirstName, actress.LastName) || key == romajiNameKey(actress.LastName, actress.FirstName) {
-			return actress
-		}
-	}
-	return nil
-}
-
-// romajiNameKey is the normalized "first last" name, or "" unless both parts
-// are present.
-func romajiNameKey(first, last string) string {
-	first, last = models.NormalizeActressNameKey(first), models.NormalizeActressNameKey(last)
-	if first == "" || last == "" {
-		return ""
-	}
-	return first + " " + last
 }
 
 // Compile-time interface check
