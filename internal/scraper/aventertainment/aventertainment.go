@@ -25,8 +25,9 @@ const defaultBaseURL = "https://www.aventertainments.com"
 
 var (
 	tokenSplitRegex  = regexp.MustCompile(`[^\w-]+`)
-	standardIDRegex  = regexp.MustCompile(`(?i)^([a-z]{2,12}[-_]\d{2,8}[a-z]?)$`)
-	compactIDRegex   = regexp.MustCompile(`(?i)^([a-z]{2,12}\d{2,8}[a-z]?)$`)
+	standardIDRegex  = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	multiPartIDRegex = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_][a-z0-9]{1,8}[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	compactIDRegex   = regexp.MustCompile(`(?i)^(\d{0,4}[a-z]{2,12}\d{2,8}[a-z]{0,3}|[a-z]\d{3,8})$`)
 	onePondoRegex    = regexp.MustCompile(`(?i)^1pon[_-](\d{6})[_-](\d{3})$`)
 	onePondoDateIDRe = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{6})[_-](\d{3})(?:[^0-9]|$)`)
 	caribRegex       = regexp.MustCompile(`(?i)^carib(?:bean)?[_-](\d{6})[_-](\d{3})$`)
@@ -873,6 +874,33 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, i
 	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "AVEntertainment", true)
 }
 
+func matchIDToken(token string) string {
+	if m := onePondoRegex.FindStringSubmatch(token); len(m) == 3 {
+		return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
+	}
+	if m := caribRegex.FindStringSubmatch(token); len(m) == 3 {
+		return strings.ToUpper("carib-" + m[1] + "-" + m[2])
+	}
+	if m := standardIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	}
+	if m := multiPartIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	}
+	if m := compactIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	if m := onePondoDateIDRe.FindStringSubmatch(token); len(m) == 3 {
+		if strings.Contains(token, "carib") {
+			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
+		}
+		if strings.Contains(token, "1pon") {
+			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
+		}
+	}
+	return ""
+}
+
 func extractID(v string) string {
 	normalizeToken := func(token string) string {
 		token = strings.TrimSpace(strings.ToLower(token))
@@ -893,19 +921,9 @@ func extractID(v string) string {
 		return token
 	}
 
-	raw := normalizeToken(v)
-	if raw != "" {
-		if m := onePondoRegex.FindStringSubmatch(raw); len(m) == 3 {
-			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
-		}
-		if m := caribRegex.FindStringSubmatch(raw); len(m) == 3 {
-			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
-		}
-		if m := standardIDRegex.FindStringSubmatch(raw); len(m) > 1 {
-			return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
-		}
-		if m := compactIDRegex.FindStringSubmatch(raw); len(m) > 1 {
-			return strings.ToUpper(m[1])
+	if raw := normalizeToken(v); raw != "" {
+		if id := matchIDToken(raw); id != "" {
+			return id
 		}
 	}
 
@@ -914,17 +932,8 @@ func extractID(v string) string {
 		if token == "" {
 			continue
 		}
-		if m := onePondoRegex.FindStringSubmatch(token); len(m) == 3 {
-			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
-		}
-		if m := caribRegex.FindStringSubmatch(token); len(m) == 3 {
-			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
-		}
-		if m := standardIDRegex.FindStringSubmatch(token); len(m) > 1 {
-			return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
-		}
-		if m := compactIDRegex.FindStringSubmatch(token); len(m) > 1 {
-			return strings.ToUpper(m[1])
+		if id := matchIDToken(token); id != "" {
+			return id
 		}
 	}
 	return ""
