@@ -31,7 +31,8 @@ var (
 	genreRegex       = regexp.MustCompile(`(?is)genre_id=\d+[^>]*>([^<]+)</a>`)
 	coverRegex       = regexp.MustCompile(`(?i)(/data/item_img/[^\"']+/\d+top\.jpg)`)
 	screenshotRegex  = regexp.MustCompile(`(?i)"(/data/item_img/[^\"']+\.(?:jpg|jpeg|webp))"\s+class="highslide"`)
-	titleTokenRegex  = regexp.MustCompile(`[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*`)
+	detailLinkRegex  = regexp.MustCompile(`https?://dl\.getchu\.com/i/item\d+`)
+	detailPathLinkRe = regexp.MustCompile(`(?i)/i/item\d+`)
 	stripTagsRegex   = regexp.MustCompile(`(?s)<[^>]*>`)
 )
 
@@ -168,6 +169,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return id, nil
 	}
 
+	hadOK := false
 	var lastErr error
 
 	if numericID := extractNumericID(id); numericID != "" {
@@ -188,28 +190,34 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		}
 	}
 
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", ctxErr
+	for _, searchURL := range []string{
+		fmt.Sprintf("%s/?search_keyword=%s", s.baseURL, url.QueryEscape(id)),
+		fmt.Sprintf("%s/gcosin/?search_keyword=%s", s.baseURL, url.QueryEscape(id)),
+		fmt.Sprintf("%s/gcosl/?search_keyword=%s", s.baseURL, url.QueryEscape(id)),
+	} {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		html, status, err := s.fetchPageCtx(ctx, searchURL)
+		if err != nil || status != http.StatusOK {
+			abort, probeErr := classifyDLGetchuProbeError(ctx, status, err)
+			if abort {
+				return "", probeErr
+			}
+			if probeErr != nil {
+				lastErr = probeErr
+			}
+			continue
+		}
+		hadOK = true
+
+		if link := findFirstDetailLink(html, s.baseURL); link != "" {
+			return link, nil
+		}
 	}
-	// The section pages (/, /gcosin/, /gcosl/) ignore search_keyword and
-	// list new arrivals, so only search_list.php searches.
-	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.baseURL, url.QueryEscape(id))
-	html, status, err := s.fetchPageCtx(ctx, searchURL)
-	if err != nil || status != http.StatusOK {
-		if _, probeErr := classifyDLGetchuProbeError(ctx, status, err); probeErr != nil {
-			return "", probeErr
-		}
-		if lastErr != nil {
-			return "", lastErr
-		}
-	} else {
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-		if err != nil {
-			return "", fmt.Errorf("failed to parse DLgetchu search page: %w", err)
-		}
-		if itemID, ok := pickSearchResult(doc, id); ok {
-			return fmt.Sprintf("%s/i/item%s", s.baseURL, itemID), nil
-		}
+
+	if !hadOK && lastErr != nil {
+		return "", lastErr
 	}
 
 	return "", models.NewScraperNotFoundError(
@@ -349,21 +357,14 @@ func extractScreenshots(html, base string) []string {
 	return out
 }
 
-// pickSearchResult returns the item ID of the search result that names id,
-// by its item ID or by an ID in its title. Only the 検索結果 box is read: the
-// page also links rankings and pickups for other titles.
-func pickSearchResult(doc *goquery.Document, id string) (string, bool) {
-	picker := scraperutil.NewMovieIDPicker(id)
-	doc.Find("td.waku_title_pro").FilterFunction(func(_ int, title *goquery.Selection) bool {
-		return strings.Contains(title.Text(), "検索結果")
-	}).Closest("table").Find("td.waku_main a[href*='/i/item']").Each(func(_ int, a *goquery.Selection) {
-		itemID := extractNumericID(a.AttrOr("href", ""))
-		if itemID == "" {
-			return
-		}
-		picker.Offer(itemID, append(titleTokenRegex.FindAllString(a.Text(), -1), itemID)...)
-	})
-	return picker.Pick()
+func findFirstDetailLink(html, base string) string {
+	if m := detailLinkRegex.FindStringSubmatch(html); len(m) > 0 {
+		return m[0]
+	}
+	if m := detailPathLinkRe.FindStringSubmatch(html); len(m) > 0 {
+		return scraperutil.ResolveURL(base, m[0])
+	}
+	return ""
 }
 
 func extractNumericID(v string) string {
