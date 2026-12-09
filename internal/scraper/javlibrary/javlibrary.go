@@ -411,6 +411,9 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 			s.storeCookies(cookies)
 			return html, nil
 		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		logging.Warnf("JavLibrary: FlareSolverr failed, falling back to direct request result: %v", fsErr)
 	}
 

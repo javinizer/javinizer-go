@@ -602,6 +602,9 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, e
 			}
 			return html, nil
 		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		logging.Warnf("JavDB: FlareSolverr failed, falling back to direct request result: %v", fsErr)
 	}
 
