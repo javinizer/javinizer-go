@@ -57,9 +57,8 @@ type ScraperDeps struct {
 	// ActressLookup reads stored actresses; nil when no database is open.
 	ActressLookup models.ActressDMMIDLookup
 
-	TimeoutSeconds int
-	ScrapeActress  bool
-	Browser        models.BrowserConfig
+	ScrapeActress bool
+	Browser       models.BrowserConfig
 }
 
 // ScraperConstructor creates a Scraper from typed dependencies.

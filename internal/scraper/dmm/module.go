@@ -52,12 +52,11 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Priority: 90,
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
 			opts := dmmOptions{
-				TimeoutSeconds: deps.TimeoutSeconds,
-				ScrapeActress:  deps.ScrapeActress,
-				Browser:        deps.Browser,
-				ContentIDRepo:  deps.ContentIDRepo,
-				ActressLookup:  deps.ActressLookup,
-				DownloadProxy:  deps.DownloadProxy,
+				ScrapeActress: deps.ScrapeActress,
+				Browser:       deps.Browser,
+				ContentIDRepo: deps.ContentIDRepo,
+				ActressLookup: deps.ActressLookup,
+				DownloadProxy: deps.DownloadProxy,
 			}
 			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr, opts), nil
 		},

@@ -24,7 +24,7 @@ func TestScraperRegistryConfigFromApp_V5_Basic(t *testing.T) {
 	assert.Equal(t, cfg.Scrapers.Proxy, result.GlobalProxy)
 	assert.Equal(t, cfg.Scrapers.FlareSolverr, result.FlareSolverr)
 	assert.Equal(t, cfg.Scrapers.Browser, result.Browser)
-	assert.Equal(t, cfg.Scrapers.TimeoutSeconds, result.TimeoutSeconds)
+	assert.Equal(t, cfg.Scrapers.TimeoutSeconds, result.Overrides["r18dev"].Timeout)
 	assert.Equal(t, cfg.Scrapers.ScrapeActress, result.ScrapeActress)
 }
 

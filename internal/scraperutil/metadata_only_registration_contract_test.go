@@ -38,7 +38,7 @@ func TestMetadataOnlyRegistrationIsDiscoverableButNotExecutable(t *testing.T) {
 
 	require.NoError(t, registry.InitInstances(map[string]scraperutil.ScraperDeps{
 		"metadata-only": {Settings: models.ScraperSettings{Enabled: true}},
-		"dmm":           {Settings: models.ScraperSettings{Enabled: true}, TimeoutSeconds: 30},
+		"dmm":           {Settings: models.ScraperSettings{Enabled: true}},
 	}))
 	instances := registry.GetAllInstances()
 	require.Len(t, instances, 1, "metadata-only entries do not produce a nil or phantom runtime scraper")

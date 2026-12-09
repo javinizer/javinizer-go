@@ -97,10 +97,9 @@ edits and save/reload:
 - `retry_count: 0` disables configured retries, including R18.dev's rate-limit retry loop.
   The HTTP client retries a request only when its connection fails before a
   response arrives. A request that times out fails once and is not retried.
-- `timeout: 0` bypasses the per-scraper module timeout and retains the client's
-  existing fallback behavior. DMM uses the global `scrapers.timeout_seconds`;
-  the shared HTTP client otherwise defaults to 30 seconds. Zero does not mean
-  an unlimited request timeout.
+- `timeout: 0` makes the scraper use the global `scrapers.timeout_seconds`
+  (default 30 seconds), the same as a scraper with no module timeout. Zero does
+  not mean an unlimited request timeout.
 
 A numeric `null` clears the override and inherits the module default. Deprecated
 `request_delay` and `max_retries` remain accepted as aliases for `rate_limit` and
@@ -1452,7 +1451,7 @@ api:
 scrapers:
   user_agent: ""  # Default: Chrome-like UA. r18dev uses the Javinizer UA automatically.
   referer: "https://www.dmm.co.jp/"
-  timeout_seconds: 30          # per-HTTP-request timeout (1–300, default 30)
+  timeout_seconds: 30          # per-HTTP-request timeout for every scraper without its own `timeout` (1–300, default 30)
   request_timeout_seconds: 180 # time allowed for all scrapers to answer for one movie (1–600, default 180); a scraper still running then fails as timed out and the other scrapers' results are kept
   priority:
     - r18dev

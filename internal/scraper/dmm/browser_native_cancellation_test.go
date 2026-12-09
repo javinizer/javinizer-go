@@ -82,10 +82,9 @@ func TestNativeBrowserCancellationAfterNavigation(t *testing.T) {
 				constructor, ok := registry.GetScraperConstructor("dmm")
 				require.True(t, ok)
 				scraper, err := constructor(scraperutil.ScraperDeps{
-					Settings:       models.ScraperSettings{Enabled: true, UseBrowser: true, UserAgent: "fixture-ordinary-http-client"},
-					Browser:        models.BrowserConfig{Enabled: true, Timeout: 30},
-					GlobalProxy:    &models.ProxyConfig{Enabled: true, DefaultProfile: "fixture", Profiles: map[string]models.ProxyProfile{"fixture": *profile}},
-					TimeoutSeconds: 30,
+					Settings:    models.ScraperSettings{Enabled: true, UseBrowser: true, UserAgent: "fixture-ordinary-http-client"},
+					Browser:     models.BrowserConfig{Enabled: true, Timeout: 30},
+					GlobalProxy: &models.ProxyConfig{Enabled: true, DefaultProfile: "fixture", Profiles: map[string]models.ProxyProfile{"fixture": *profile}},
 				})
 				require.NoError(t, err)
 				defer func() { require.NoError(t, scraper.Close()) }()

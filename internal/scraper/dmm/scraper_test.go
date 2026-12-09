@@ -2,6 +2,7 @@ package dmm
 
 import (
 	"testing"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -188,7 +189,6 @@ func TestNewSettingsPassthrough(t *testing.T) {
 	tests := []struct {
 		name           string
 		settings       models.ScraperSettings
-		globalTimeout  int
 		wantRetryCount int
 		wantRateLimit  int
 		wantTimeout    int
@@ -199,7 +199,6 @@ func TestNewSettingsPassthrough(t *testing.T) {
 				Enabled:    true,
 				RetryCount: 5,
 			},
-			globalTimeout:  0,
 			wantRetryCount: 5,
 			wantRateLimit:  0,
 			wantTimeout:    30,
@@ -210,7 +209,6 @@ func TestNewSettingsPassthrough(t *testing.T) {
 				Enabled:   true,
 				RateLimit: 100,
 			},
-			globalTimeout:  0,
 			wantRetryCount: 0,
 			wantRateLimit:  100,
 			wantTimeout:    30,
@@ -221,36 +219,21 @@ func TestNewSettingsPassthrough(t *testing.T) {
 				Enabled: true,
 				Timeout: 60,
 			},
-			globalTimeout:  0,
 			wantRetryCount: 0,
 			wantRateLimit:  0,
 			wantTimeout:    60,
-		},
-		{
-			name: "timeout fallback to global config",
-			settings: models.ScraperSettings{
-				Enabled: true,
-				Timeout: 0,
-			},
-			globalTimeout:  45,
-			wantRetryCount: 0,
-			wantRateLimit:  0,
-			wantTimeout:    45,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts := createTestDMMOptions(false, false)
-			opts.TimeoutSeconds = tt.globalTimeout
-
-			scraper := newScraper(&tt.settings, &models.ProxyConfig{}, models.FlareSolverrConfig{}, opts)
+			scraper := newScraper(&tt.settings, &models.ProxyConfig{}, models.FlareSolverrConfig{}, createTestDMMOptions(false, false))
 			require.NotNil(t, scraper, "New should return a non-nil scraper")
 
 			cfg := scraper.Config()
 			assert.Equal(t, tt.wantRetryCount, cfg.RetryCount, "RetryCount should match expected value")
 			assert.Equal(t, tt.wantRateLimit, cfg.RateLimit, "RateLimit should match expected value")
-			assert.Equal(t, tt.wantTimeout, cfg.Timeout, "Timeout should match expected value")
+			assert.Equal(t, time.Duration(tt.wantTimeout)*time.Second, scraper.client.GetClient().Timeout, "client timeout should match expected value")
 		})
 	}
 }

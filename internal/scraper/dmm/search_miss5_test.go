@@ -189,14 +189,6 @@ func TestMiss5_BuildResolveContentIDSearchQueries(t *testing.T) {
 	}
 }
 
-// --- resolveTimeout ---
-
-func TestMiss5_ResolveTimeout(t *testing.T) {
-	assert.Equal(t, 10, resolveTimeout(10, 5))
-	assert.Equal(t, 5, resolveTimeout(0, 5))
-	assert.Equal(t, 30, resolveTimeout(0, 0))
-}
-
 // --- extractCoverURL: fallback to ps.jpg regex ---
 
 func TestMiss5_ExtractCoverURL_FallbackRegex(t *testing.T) {
