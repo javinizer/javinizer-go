@@ -576,9 +576,9 @@ func TestFindDetailURLCtxV5(t *testing.T) {
 	assert.Contains(t, url, "/v/xyz123")
 }
 
-// TestFindDetailURLCtxV5_SingleFallback tests single result fallback
 func TestFindDetailURLCtxV5_SingleFallback(t *testing.T) {
-	searchHTML := `<html><body>
+	t.Run("conflicting uid rejected", func(t *testing.T) {
+		searchHTML := `<html><body>
 <div class="movie-list">
 	<div class="item">
 		<a href="/v/single1">
@@ -589,24 +589,55 @@ func TestFindDetailURLCtxV5_SingleFallback(t *testing.T) {
 </div>
 </body></html>`
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
-		fmt.Fprint(w, searchHTML)
-	}))
-	defer ts.Close()
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			fmt.Fprint(w, searchHTML)
+		}))
+		defer ts.Close()
 
-	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
-	}
+		s := &scraper{
+			client:      resty.New().SetBaseURL(ts.URL),
+			enabled:     true,
+			baseURL:     ts.URL,
+			rateLimiter: ratelimit.NewLimiter(0),
+			settings:    models.ScraperSettings{Enabled: true},
+		}
 
-	// When there's only one result but it doesn't match, it should still return the single candidate
-	url, _, err := s.findDetailSelectionCtx(context.Background(), "TARGET-999")
-	require.NoError(t, err)
-	assert.Contains(t, url, "/v/single1")
+		_, _, err := s.findDetailSelectionCtx(context.Background(), "TARGET-999")
+		var notFound *models.ScraperError
+		require.ErrorAs(t, err, &notFound)
+		assert.Equal(t, models.ScraperErrorKindNotFound, notFound.Kind)
+	})
+
+	t.Run("empty uid falls back", func(t *testing.T) {
+		searchHTML := `<html><body>
+<div class="movie-list">
+	<div class="item">
+		<a href="/v/single1">
+			<div class="video-title">Untitled Release</div>
+		</a>
+	</div>
+</div>
+</body></html>`
+
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			fmt.Fprint(w, searchHTML)
+		}))
+		defer ts.Close()
+
+		s := &scraper{
+			client:      resty.New().SetBaseURL(ts.URL),
+			enabled:     true,
+			baseURL:     ts.URL,
+			rateLimiter: ratelimit.NewLimiter(0),
+			settings:    models.ScraperSettings{Enabled: true},
+		}
+
+		url, _, err := s.findDetailSelectionCtx(context.Background(), "TARGET-999")
+		require.NoError(t, err)
+		assert.Contains(t, url, "/v/single1")
+	})
 }
 
 // TestResolveDownloadProxyForHostV5 tests proxy resolution

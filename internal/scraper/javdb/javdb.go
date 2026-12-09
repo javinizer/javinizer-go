@@ -444,17 +444,25 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	}
 
 	// Fallback: if only one detail link exists, use it.
-	detailLinks := make([]string, 0, 1)
+	type fallbackDetailLink struct {
+		url string
+		uid string
+	}
+	detailLinks := make([]fallbackDetailLink, 0, 1)
 	doc.Find(".movie-list .item a[href]").Each(func(_ int, sel *goquery.Selection) {
 		if href, ok := sel.Attr("href"); ok && strings.Contains(href, "/v/") {
-			detailLinks = append(detailLinks, scraperutil.ResolveURL(s.baseURL, href))
+			uid := strings.TrimSpace(sel.Closest(".item").Find(".uid").First().Text())
+			detailLinks = append(detailLinks, fallbackDetailLink{
+				url: scraperutil.ResolveURL(s.baseURL, href),
+				uid: uid,
+			})
 		}
 	})
 	// Marker queries skip the fallback too: a lone listed item cannot be
 	// assumed to be the requested remaster (DV-818 must not stand in for
 	// DV-818AI).
-	if len(detailLinks) == 1 && !markerQuery {
-		return detailLinks[0], id, nil
+	if len(detailLinks) == 1 && !markerQuery && (detailLinks[0].uid == "" || !scraperutil.MovieIDsConflict(detailLinks[0].uid, id)) {
+		return detailLinks[0].url, id, nil
 	}
 
 	return "", "", models.NewScraperNotFoundError("JavDB", fmt.Sprintf("movie %s not found on JavDB", id))
