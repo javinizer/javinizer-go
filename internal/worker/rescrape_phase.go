@@ -140,6 +140,7 @@ func commitRescrapeFamily(rm resultstore.Store, filePath string, result *results
 		for fp, sibRev := range siblings {
 			expected[fp] = sibRev
 		}
+		siblingFMI := make(map[string]models.FileMatchInfo, len(siblings))
 		for fp, want := range expected {
 			curRev := uint64(0)
 			cur, err := rm.GetMovieResult(fp)
@@ -150,15 +151,16 @@ func commitRescrapeFamily(rm resultstore.Store, filePath string, result *results
 				return fmt.Errorf("conflict: expected revision %d for %s, got %d", want, fp, curRev)
 			}
 			if fp != filePath {
-				// Cloned before the target commit, which stamps its own
-				// revision and result ID onto result.
-				part := result.Clone()
-				part.FileMatchInfo = cur.FileMatchInfo
-				parts[fp] = part
+				siblingFMI[fp] = cur.FileMatchInfo
 			}
 		}
 		if beforeCommit != nil {
 			beforeCommit()
+		}
+		for fp, fmi := range siblingFMI {
+			part := result.Clone()
+			part.FileMatchInfo = fmi
+			parts[fp] = part
 		}
 	}
 	if err := rm.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {

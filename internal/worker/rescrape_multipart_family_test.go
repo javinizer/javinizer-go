@@ -2,10 +2,12 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -135,4 +137,196 @@ func TestRescrape_MultipartFamily_SiblingChangedDuringScrapeConflicts(t *testing
 	assert.Equal(t, models.RescrapeStatusConflict, out.Status)
 	assert.Equal(t, "OLD TITLE", requirePart(t, job, familyCD1).Movie.Title)
 	assert.Equal(t, "CONCURRENT EDIT", requirePart(t, job, familyCD2).Movie.Title)
+}
+
+func TestRescrape_MultipartFamily_BeforeCommitUpdatesReachSiblings(t *testing.T) {
+	savedCredits := []models.MovieCredit{
+		{
+			MovieContentID:       "abc001",
+			ActressID:            7,
+			CreditedJapaneseName: "女優A",
+			OrderIndex:           0,
+			Scraped:              models.Actress{JapaneseName: "女優A"},
+		},
+	}
+
+	t.Run("merge-enabled rescrape propagates persisted RenderGeneration and Credits to siblings", func(t *testing.T) {
+		fmi := map[string]models.FileMatchInfo{
+			familyCD1: {Path: familyCD1, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 1, PartSuffix: "-cd1", Name: "ABC-001-cd1.mp4", Extension: ".mp4"},
+			familyCD2: {Path: familyCD2, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 2, PartSuffix: "-cd2", Name: "ABC-001-cd2.mp4", Extension: ".mp4"},
+		}
+		results := map[string]*resultstore.MovieResult{}
+		for fp, info := range fmi {
+			results[fp] = &resultstore.MovieResult{
+				ResultID:      "rid-" + info.Name,
+				FileMatchInfo: info,
+				Status:        models.JobStatusCompleted,
+				Revision:      3,
+				Movie: &models.Movie{
+					ID:               "ABC-001",
+					ContentID:        "abc001",
+					Title:            "OLD TITLE",
+					RenderGeneration: 1,
+				},
+			}
+		}
+
+		upsertCalled := false
+		movieRepo := rescrapeUpsertStubRepo{
+			upsert: func(_ context.Context, m *models.Movie) (*models.Movie, error) {
+				upsertCalled = true
+				persisted := m.Clone()
+				persisted.RenderGeneration = 42
+				persisted.Credits = append([]models.MovieCredit(nil), savedCredits...)
+				return persisted, nil
+			},
+		}
+
+		jq := NewJobStore(nil, nil, movieRepo, os.TempDir(), nil, nil)
+		job := jq.CreateJobBatch([]string{familyCD1, familyCD2})
+		job.results.LoadResultsRaw(results, fmi)
+		job.results.RebuildIndexes()
+		job.SetWorkflow(&fixedMovieRescrapeWF{
+			movie: &models.Movie{
+				ID:        "ABC-001",
+				ContentID: "abc001",
+				Title:     "NEW TITLE",
+				Credits:   savedCredits,
+			},
+		})
+
+		out, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
+			MovieID:          "ABC-001",
+			FilePath:         familyCD1,
+			SelectedScrapers: []string{"x"},
+			MergeEnabled:     true,
+			Merge:            workflow.MergeOptions{ScalarStrategy: nfo.PreferScraper, ArrayStrategy: false},
+		})
+		require.NoError(t, err)
+		require.Equal(t, models.RescrapeStatusSuccess, out.Status, out.Error)
+		require.True(t, upsertCalled)
+
+		for _, fp := range []string{familyCD1, familyCD2} {
+			part := requirePart(t, job, fp)
+			assert.Equal(t, "NEW TITLE", part.Movie.Title, fp)
+			assert.Equal(t, int64(42), part.Movie.RenderGeneration, fp)
+			assert.Equal(t, savedCredits, part.Movie.Credits, fp)
+		}
+	})
+
+	t.Run("sibling revision conflict prevents beforeCommit side effect", func(t *testing.T) {
+		fmi := map[string]models.FileMatchInfo{
+			familyCD1: {Path: familyCD1, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 1, PartSuffix: "-cd1", Name: "ABC-001-cd1.mp4", Extension: ".mp4"},
+			familyCD2: {Path: familyCD2, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 2, PartSuffix: "-cd2", Name: "ABC-001-cd2.mp4", Extension: ".mp4"},
+		}
+		results := map[string]*resultstore.MovieResult{}
+		for fp, info := range fmi {
+			results[fp] = &resultstore.MovieResult{
+				ResultID:      "rid-" + info.Name,
+				FileMatchInfo: info,
+				Status:        models.JobStatusCompleted,
+				Revision:      3,
+				Movie: &models.Movie{
+					ID:               "ABC-001",
+					ContentID:        "abc001",
+					Title:            "OLD TITLE",
+					RenderGeneration: 1,
+				},
+			}
+		}
+
+		upsertCalled := false
+		movieRepo := rescrapeUpsertStubRepo{
+			upsert: func(_ context.Context, m *models.Movie) (*models.Movie, error) {
+				upsertCalled = true
+				return m.Clone(), nil
+			},
+		}
+
+		jq := NewJobStore(nil, nil, movieRepo, os.TempDir(), nil, nil)
+		job := jq.CreateJobBatch([]string{familyCD1, familyCD2})
+		job.results.LoadResultsRaw(results, fmi)
+		job.results.RebuildIndexes()
+		job.SetWorkflow(&fixedMovieRescrapeWF{
+			movie: &models.Movie{ID: "ABC-001", ContentID: "abc001", Title: "NEW TITLE"},
+			duringFn: func() {
+				require.NoError(t, job.results.AtomicUpdateFileResult(familyCD2, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
+					next := cur.Clone()
+					next.Movie.Title = "CONCURRENT EDIT"
+					return next, nil
+				}))
+			},
+		})
+
+		out, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
+			MovieID:          "ABC-001",
+			FilePath:         familyCD1,
+			SelectedScrapers: []string{"x"},
+			MergeEnabled:     true,
+			Merge:            workflow.MergeOptions{ScalarStrategy: nfo.PreferScraper, ArrayStrategy: false},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, models.RescrapeStatusConflict, out.Status)
+		assert.False(t, upsertCalled)
+	})
+}
+
+func TestFamilySiblingRevisions_EdgeCases(t *testing.T) {
+	assert.Nil(t, familySiblingRevisions(nil, familyCD1, "ABC-001"))
+
+	const familyCD3 = "/videos/ABC-001-cd3.mp4"
+	store := resultstore.New(3, []string{familyCD1, familyCD2, familyCD3})
+	fmi := map[string]models.FileMatchInfo{
+		familyCD1: {Path: familyCD1, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 1, PartSuffix: "-cd1", Name: "ABC-001-cd1.mp4", Extension: ".mp4"},
+		familyCD2: {Path: familyCD2, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 2, PartSuffix: "-cd2", Name: "ABC-001-cd2.mp4", Extension: ".mp4"},
+		familyCD3: {Path: familyCD3, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 3, PartSuffix: "-cd3", Name: "ABC-001-cd3.mp4", Extension: ".mp4"},
+	}
+	results := map[string]*resultstore.MovieResult{
+		familyCD1: {ResultID: "rid-1", FileMatchInfo: fmi[familyCD1], Status: models.JobStatusCompleted, Revision: 3, Movie: &models.Movie{ID: "ABC-001", Title: "T1"}},
+		familyCD2: {ResultID: "rid-2", FileMatchInfo: fmi[familyCD2], Status: models.JobStatusCompleted, Revision: 5, Movie: &models.Movie{ID: "ABC-001", Title: "T2"}},
+		familyCD3: {ResultID: "rid-3", FileMatchInfo: fmi[familyCD3], Status: models.JobStatusFailed, Revision: 2, Movie: nil},
+	}
+	store.LoadResultsRaw(results, fmi)
+	store.RebuildIndexes()
+
+	got := familySiblingRevisions(store, familyCD1, "ABC-001")
+	assert.Equal(t, map[string]uint64{familyCD2: 5}, got)
+}
+
+type failOnPathProvenanceCommitter struct {
+	resultstore.Store
+	failPath string
+	err      error
+}
+
+func (f *failOnPathProvenanceCommitter) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
+	if filePath == f.failPath {
+		return f.err
+	}
+	return f.Store.CommitResultAndProvenance(filePath, result, expectedRevision, prov)
+}
+
+func TestCommitRescrapeFamily_SiblingCommitError(t *testing.T) {
+	store := resultstore.New(2, []string{familyCD1, familyCD2})
+	fmi := map[string]models.FileMatchInfo{
+		familyCD1: {Path: familyCD1, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 1, PartSuffix: "-cd1", Name: "ABC-001-cd1.mp4", Extension: ".mp4"},
+		familyCD2: {Path: familyCD2, MovieID: "ABC-001", IsMultiPart: true, PartNumber: 2, PartSuffix: "-cd2", Name: "ABC-001-cd2.mp4", Extension: ".mp4"},
+	}
+	results := map[string]*resultstore.MovieResult{
+		familyCD1: {ResultID: "rid-1", FileMatchInfo: fmi[familyCD1], Status: models.JobStatusCompleted, Revision: 3, Movie: &models.Movie{ID: "ABC-001", Title: "OLD"}},
+		familyCD2: {ResultID: "rid-2", FileMatchInfo: fmi[familyCD2], Status: models.JobStatusCompleted, Revision: 3, Movie: &models.Movie{ID: "ABC-001", Title: "OLD"}},
+	}
+	store.LoadResultsRaw(results, fmi)
+	store.RebuildIndexes()
+
+	wantErr := errors.New("sibling commit failed")
+	committer := &failOnPathProvenanceCommitter{Store: store, failPath: familyCD2, err: wantErr}
+	incoming := &resultstore.MovieResult{
+		FileMatchInfo: fmi[familyCD1],
+		Status:        models.JobStatusCompleted,
+		Movie:         &models.Movie{ID: "ABC-001", Title: "NEW"},
+	}
+
+	err := commitRescrapeFamily(committer, familyCD1, incoming, 3, map[string]uint64{familyCD2: 3}, nil, nil)
+	require.ErrorIs(t, err, wantErr)
 }
