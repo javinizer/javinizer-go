@@ -1,12 +1,14 @@
 package httpclient
 
 import (
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"context"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func requireFlareSolverrIntegration(t *testing.T) {
@@ -47,7 +49,7 @@ func TestFlareSolverr_RealConnection(t *testing.T) {
 	t.Run("ResolveSimpleURL", func(t *testing.T) {
 		targetURL := "https://httpbin.org/get"
 
-		html, cookies, err := fs.ResolveURL(targetURL)
+		html, cookies, err := fs.ResolveURLCtx(context.Background(), targetURL)
 
 		t.Logf("Target URL: %s", targetURL)
 		t.Logf("Error: %v", err)
@@ -139,7 +141,7 @@ func TestFlareSolverr_JavLibraryConnection(t *testing.T) {
 
 	t.Log("Target URL:", targetURL)
 
-	html, cookies, err := fs.ResolveURL(targetURL)
+	html, cookies, err := fs.ResolveURLCtx(context.Background(), targetURL)
 
 	t.Logf("Error: %v", err)
 	t.Logf("HTML length: %d", len(html))

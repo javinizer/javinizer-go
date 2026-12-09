@@ -400,7 +400,7 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 	// which happens when useFlareSolverr=true (based on scraper/global FlareSolverr config).
 	if s.flaresolverr != nil {
 		logging.Infof("JavLibrary: Using FlareSolverr for %s", logURL)
-		html, cookies, fsErr := s.flaresolverr.ResolveURL(url)
+		html, cookies, fsErr := s.flaresolverr.ResolveURLCtx(ctx, url)
 		if fsErr == nil {
 			if challengedetect.IsCloudflareChallengePage(html) {
 				return "", models.NewScraperChallengeError(
@@ -410,6 +410,9 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 			}
 			s.storeCookies(cookies)
 			return html, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		logging.Warnf("JavLibrary: FlareSolverr failed, falling back to direct request result: %v", fsErr)
 	}

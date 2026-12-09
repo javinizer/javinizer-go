@@ -170,11 +170,6 @@ func (fs *FlareSolverr) SetTransport(rt http.RoundTripper) {
 	}
 }
 
-// ResolveURL resolves a URL through FlareSolverr, returning HTML content and cookies.
-func (fs *FlareSolverr) ResolveURL(targetURL string) (string, []http.Cookie, error) {
-	return fs.ResolveURLCtx(context.Background(), targetURL)
-}
-
 // ResolveURLCtx resolves a URL through FlareSolverr using ctx for cancellation.
 func (fs *FlareSolverr) ResolveURLCtx(ctx context.Context, targetURL string) (string, []http.Cookie, error) {
 	if !fs.beginOperation() {
@@ -186,31 +181,29 @@ func (fs *FlareSolverr) ResolveURLCtx(ctx context.Context, targetURL string) (st
 		return "", nil, err
 	}
 
-	for attempt := 0; attempt < 2; attempt++ {
-		sessionID, err := fs.getOrCreatePersistentSession(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return "", nil, ctx.Err()
-			}
-			logging.Warnf("FlareSolverr: failed to create persistent session, using one-off request: %v", err)
-			return fs.resolveURLRequest(ctx, targetURL, "")
-		}
-
-		html, cookies, err := fs.resolveURLWithSession(ctx, targetURL, sessionID)
-		if err == nil {
-			return html, cookies, nil
-		}
+	sessionID, err := fs.getOrCreatePersistentSession(ctx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return "", nil, ctx.Err()
 		}
-		if attempt == 0 {
-			logging.Warnf("FlareSolverr: persistent session %s failed, recreating: %v", sessionID, err)
-			fs.resetPersistentSession(sessionID)
-		} else {
-			logging.Warnf("FlareSolverr: recreated session %s failed, using one-off request: %v", sessionID, err)
-		}
+		logging.Warnf("FlareSolverr: failed to create persistent session, using one-off request: %v", err)
+		return fs.resolveURLRequest(ctx, targetURL, "")
 	}
-	return fs.resolveURLRequest(ctx, targetURL, "")
+
+	html, cookies, err := fs.resolveURLWithSession(ctx, targetURL, sessionID)
+	if err == nil {
+		return html, cookies, nil
+	}
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	// FlareSolverr recreates unknown and expired sessions itself, and reports a
+	// session whose browser died as an ordinary failed solve. Drop the session
+	// so the next page starts a fresh browser, but do not resend this page: a
+	// failed solve can take the whole maxTimeout every time it is sent.
+	logging.Warnf("FlareSolverr: request with session %s failed, discarding the session: %v", sessionID, err)
+	fs.resetPersistentSession(sessionID)
+	return "", nil, err
 }
 
 func (fs *FlareSolverr) getOrCreatePersistentSession(ctx context.Context) (string, error) {

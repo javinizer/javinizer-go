@@ -85,7 +85,7 @@ func TestMiss_FlareSolverr_ResolveURL_SessionCreateFailFallback(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	html, cookies, err := fs.ResolveURL("https://example.com")
+	html, cookies, err := fs.ResolveURLCtx(context.Background(), "https://example.com")
 	require.NoError(t, err)
 	assert.Equal(t, "<html>one-off</html>", html)
 	assert.Len(t, cookies, 1)
@@ -235,53 +235,6 @@ func TestMiss_FlareSolverr_ResolveURLWithSession_CachedCookies(t *testing.T) {
 	// Should return cached cookies since response had none
 	assert.Len(t, cookies, 1)
 	assert.Equal(t, "cached", cookies[0].Name)
-}
-
-// --- FlareSolverr: ResolveURL persistent session retry then one-off success ---
-
-func TestMiss_FlareSolverr_ResolveURL_PersistentSessionRetryOneOff(t *testing.T) {
-	callCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		var reqBody map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		cmd, _ := reqBody["cmd"].(string)
-		switch cmd {
-		case "sessions.create":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok","session":"retry-session"}`))
-		case "request.get":
-			// All session requests fail; one-off succeeds
-			sid, _ := reqBody["session"].(string)
-			if sid != "" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"error","message":"session expired"}`))
-			} else {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>one-off-fallback</html>","cookies":[]}}`))
-			}
-		case "sessions.destroy":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		default:
-			w.WriteHeader(400)
-		}
-	}))
-	defer server.Close()
-
-	fs, err := newFlareSolverr(&models.FlareSolverrConfig{
-		URL:        server.URL,
-		Timeout:    30,
-		MaxRetries: 3,
-	})
-	require.NoError(t, err)
-
-	html, _, err := fs.ResolveURL("https://example.com")
-	require.NoError(t, err)
-	assert.Equal(t, "<html>one-off-fallback</html>", html)
 }
 
 type plainDialer struct {
