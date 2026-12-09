@@ -516,14 +516,14 @@ func builtinMatchConflictsWithContentID(s string, pattern *regexp.Regexp) bool {
 	if !ok {
 		return false
 	}
-	match := pattern.FindStringSubmatchIndex(s)
-	if len(match) <= 3 || (match[2] <= start && match[3] >= end) {
+	matchStart, matchEnd := builtinCaptureRange(pattern.FindStringSubmatchIndex(s))
+	if matchStart <= start && matchEnd >= end {
 		return false
 	}
-	if match[2] < end && match[3] > start {
+	if matchStart < end && matchEnd > start {
 		return true
 	}
-	return !strings.ContainsAny(s[match[2]:match[3]], "-_")
+	return !strings.ContainsAny(s[matchStart:matchEnd], "-_")
 }
 
 // builtinQualityShadowsContentID reports whether the builtin-captured id is
@@ -549,7 +549,11 @@ var builtinQualitySpanRegex = regexp.MustCompile(`^(?:` + trailingQualityTagRege
 // quality metadata. Returning the selected suffix preserves marker/part offsets.
 func preferBuiltinAfterQuality(name string, pattern *regexp.Regexp) string {
 	first := pattern.FindStringSubmatchIndex(name)
-	if first == nil || !builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, first[2:4])) {
+	if first == nil {
+		return name
+	}
+	firstStart, firstEnd := builtinCaptureRange(first)
+	if !builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, []int{firstStart, firstEnd})) {
 		return name
 	}
 	if start, end, ok := contentIDCandidate(name); ok &&
@@ -557,8 +561,9 @@ func preferBuiltinAfterQuality(name string, pattern *regexp.Regexp) string {
 		return name
 	}
 	for _, candidate := range pattern.FindAllStringSubmatchIndex(name, -1)[1:] {
-		if !builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, candidate[2:4])) {
-			return name[candidate[2]:]
+		candStart, candEnd := builtinCaptureRange(candidate)
+		if !builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, []int{candStart, candEnd})) {
+			return name[candStart:]
 		}
 	}
 	return name

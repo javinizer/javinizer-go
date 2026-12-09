@@ -28,7 +28,7 @@ const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com
 // releaseSitePrefixRegex matches a leading download-site tag such as
 // "hhd800.com@" or "[jav101.com]-". Its digits would otherwise match the
 // no-hyphen ID shape before the real ID.
-var releaseSitePrefixRegex = regexp.MustCompile(`(?i)^[^a-z0-9]*(?:[a-z0-9]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club)[^a-z0-9]+`)
+var releaseSitePrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club)[^a-z0-9]+)+`)
 
 // Matcher identifies JAV IDs from filenames
 type Matcher struct {
@@ -84,10 +84,11 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 	//   5. Hyphen format: label + hyphen + digits (standard JAV). Labels may carry
 	//      leading digits (3DSVR, 300MIUM) or one inner digit (S2M) when they start
 	//      on a word boundary; the number may carry an S prefix (MKBD-S123).
-	builtinPattern := `(?i)((?:` + channelContentIDPattern + `)|` +
-		`(?:\b(?:` + uncensoredStudioPattern + `[-_])?\d{6}[-_]\d{2,3}(?:-(?:1PON|10MU|CARIB))?\b)|` +
-		`(?:\b[A-Za-z]{1,2}\d{3,5}\b)|(?:\b[A-Za-z]{3,6}\d{3,4}\b)|` +
-		`(?:(?:\b\d{1,4}[A-Za-z]+|\b[A-Za-z]\d[A-Za-z]+|[A-Za-z]+|T28)-S?\d+(?:[ZE])?))`
+	builtinPattern := `(?i)(` + channelContentIDPattern + `)` +
+		`|(?:^|[^A-Za-z0-9])((?:` + uncensoredStudioPattern + `[-_])?\d{6}[-_]\d{2,3}(?:-(?:1PON|10MU|CARIB))?)(?:$|[^A-Za-z0-9])` +
+		`|(\b[A-Za-z]{1,2}\d{3,5}\b|\b[A-Za-z]{3,6}\d{3,4}\b)` +
+		`|((?:\b\d{1,4}[A-Za-z]+|\b[A-Za-z]\d[A-Za-z]+|[A-Za-z]+|T28)-S\d{2,}(?:[ZE])?)(?:$|[^A-Za-z0-9])` +
+		`|((?:\b\d{1,4}[A-Za-z]+|\b[A-Za-z]\d[A-Za-z]+|[A-Za-z]+|T28)-\d+(?:[ZE])?)`
 	m.builtinPattern = regexp.MustCompile(builtinPattern)
 
 	// Compile custom regex if enabled
@@ -135,14 +136,20 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 			}
 		}
 	}
-	nameWithoutExt = releaseSitePrefixRegex.ReplaceAllString(stem, "")
+	if stripped := releaseSitePrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
+		if result := m.matchBuiltinOrContentID(file, stripped); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
+			return result
+		}
+	}
+	return m.matchBuiltinOrContentID(file, stem)
+}
 
+func (m *Matcher) matchBuiltinOrContentID(file models.FileMatchInfo, nameWithoutExt string) *MatchResult {
 	if normalized := normalizeFusedRemasterFilename(nameWithoutExt, m.builtinPattern); normalized != "" {
 		nameWithoutExt = normalized
 	}
 	nameWithoutExt = preferBuiltinAfterQuality(nameWithoutExt, m.builtinPattern)
 
-	// Fall back to built-in pattern
 	if result := m.matchWithRegex(file, nameWithoutExt, m.builtinPattern, "builtin"); result != nil && !builtinMatchConflictsWithContentID(nameWithoutExt, m.builtinPattern) && !builtinQualityShadowsContentID(nameWithoutExt, result.ID) {
 		return result
 	}
@@ -162,22 +169,32 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 	return nil
 }
 
+func builtinCaptureRange(loc []int) (int, int) {
+	for i := 2; i+1 < len(loc)-2; i += 2 {
+		if loc[i] >= 0 {
+			return loc[i], loc[i+1]
+		}
+	}
+	return loc[len(loc)-2], loc[len(loc)-1]
+}
+
 // matchWithRegex attempts to match a filename with a specific regex pattern
 func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pattern *regexp.Regexp, matchType string) *MatchResult {
 	loc := pattern.FindStringSubmatchIndex(filename)
 	if len(loc) == 0 {
 		return nil
 	}
-	if len(loc) <= 2 {
-		// No capture group means no usable ID for matcher output.
-		return nil
+	var start, end int
+	if matchType == "builtin" {
+		start, end = builtinCaptureRange(loc)
+	} else {
+		if len(loc) <= 2 || loc[2] < 0 || loc[3] < 0 {
+			return nil
+		}
+		start, end = loc[2], loc[3]
 	}
-	if loc[2] < 0 || loc[3] < 0 {
-		return nil
-	}
-	id := strings.TrimSpace(filename[loc[2]:loc[3]])
+	id := strings.TrimSpace(filename[start:end])
 	if id == "" {
-		// Empty capture should be treated as no match to allow fallback behavior.
 		return nil
 	}
 
@@ -186,14 +203,10 @@ func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pat
 		MatchedBy: matchType,
 	}
 
-	// First capture group is the ID.
 	result.ID = strings.ToUpper(id)
 
-	if matchType == "builtin" {
-		// The suffix comes after the actual match location: the id text may
-		// also occur earlier inside an ineligible token, and remainderAfterID
-		// would inspect the wrong occurrence.
-		if spelling, catalogSuffix, suffix := splitRemasterMarker(strings.TrimSpace(filename[loc[3]:])); spelling != "" {
+	if matchType == "builtin" && loc[4] < 0 {
+		if spelling, catalogSuffix, suffix := splitRemasterMarker(strings.TrimSpace(filename[end:])); spelling != "" {
 			result.ID += catalogSuffix + foldRemasterMarker(spelling)
 			result.RemasterMarker = spelling
 			num, partSuffix, patternType, trailingPrefix := DetectPartSuffix(suffix, "")
@@ -270,35 +283,39 @@ func (m *Matcher) MatchString(s string) string {
 		}
 	}
 
-	s = releaseSitePrefixRegex.ReplaceAllString(s, "")
+	if stripped := releaseSitePrefixRegex.ReplaceAllString(s, ""); stripped != s {
+		if id := m.matchStringBuiltinOrContentID(stripped); id != "" && !builtinQualitySpanRegex.MatchString(id) {
+			return id
+		}
+	}
+	return m.matchStringBuiltinOrContentID(s)
+}
+
+func (m *Matcher) matchStringBuiltinOrContentID(s string) string {
 	if normalized := normalizeFusedRemasterFilename(s, m.builtinPattern); normalized != "" {
 		s = normalized
 	}
 	s = preferBuiltinAfterQuality(s, m.builtinPattern)
 
-	// Try built-in pattern
 	loc := m.builtinPattern.FindStringSubmatchIndex(s)
-	if loc != nil && !builtinMatchConflictsWithContentID(s, m.builtinPattern) && !builtinQualityShadowsContentID(s, strings.ToUpper(s[loc[2]:loc[3]])) {
-		id := strings.ToUpper(s[loc[2]:loc[3]])
-		// The suffix comes after the actual match location: the id text may
-		// also occur earlier inside an ineligible token. The E/Z catalog
-		// suffix letter rides onto the id ahead of the folded marker, exactly
-		// as matchWithRegex appends it for MatchFile parity.
-		if spelling, catalogSuffix := remasterMarkerSpelling(strings.TrimSpace(s[loc[1]:])); spelling != "" {
-			return id + catalogSuffix + foldRemasterMarker(spelling)
-		}
-		// Apply the same E/Z catalog-suffix stripping as matchWithRegex so MatchString
-		// stays consistent with MatchFile for downstream re-match callers (e.g. the
-		// scrape phase re-deriving a movie ID from a filename). A bare E/Z without a
-		// trailing digit-first quality tag is a legitimate catalog suffix and preserved.
-		if n := len(id); n > 1 && (id[n-1] == 'E' || id[n-1] == 'Z') {
-			baseID := id[:n-1]
-			_, _, patternType, trailingPrefix := DetectPartSuffix(s, baseID)
-			if patternType == PatternLetter && trailingPrefix != "" {
-				return baseID
+	if loc != nil {
+		start, end := builtinCaptureRange(loc)
+		id := strings.ToUpper(s[start:end])
+		if !builtinMatchConflictsWithContentID(s, m.builtinPattern) && !builtinQualityShadowsContentID(s, id) {
+			if loc[4] < 0 {
+				if spelling, catalogSuffix := remasterMarkerSpelling(strings.TrimSpace(s[end:])); spelling != "" {
+					return id + catalogSuffix + foldRemasterMarker(spelling)
+				}
 			}
+			if n := len(id); n > 1 && (id[n-1] == 'E' || id[n-1] == 'Z') {
+				baseID := id[:n-1]
+				_, _, patternType, trailingPrefix := DetectPartSuffix(s, baseID)
+				if patternType == PatternLetter && trailingPrefix != "" {
+					return baseID
+				}
+			}
+			return id
 		}
-		return id
 	}
 
 	return matchContentIDShape(s)
