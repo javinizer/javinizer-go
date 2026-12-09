@@ -131,6 +131,8 @@ Force a cache refresh:
 javinizer scrape IPX-535 --force
 ```
 
+A source URL argument always fetches that page, even when the database already holds the movie. Use it to replace bad metadata from an earlier scrape.
+
 Scrape multiple IDs from a comma-separated list or separate arguments:
 ```bash
 javinizer scrape "IPZZ-123, SSIS-123, ABW-123"

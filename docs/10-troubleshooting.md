@@ -504,7 +504,7 @@ output:
 **Problem**: Metadata fetching takes too long
 
 **Solutions**:
-- Reuse the database cache — already-scraped IDs are not re-fetched unless you pass `--force` (`scrape`) or `--force-refresh` (`sort`)
+- Reuse the database cache — already-scraped IDs are not re-fetched unless you pass `--force` (`scrape`) or `--force-refresh` (`sort`). A source URL is always fetched, because it names the page you want.
 - Enable only the scrapers you need: trim `scrapers.priority` in `config.yaml`, or pass a subset per run with `--scrapers r18dev,dmm`
 - Check your network connection and proxy/FlareSolverr setup (Cloudflare-protected sites require FlareSolverr)
 - Consider scraper reliability (R18.dev is usually faster than browser-driven scrapers)
