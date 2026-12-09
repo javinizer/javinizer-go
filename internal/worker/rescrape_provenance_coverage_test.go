@@ -24,7 +24,7 @@ func TestCommitResultWithProvenanceReturnsCommitError(t *testing.T) {
 	committer := &failingProvenanceCommitter{Store: store, err: wantErr}
 	result := &resultstore.MovieResult{ResultID: "res-a", Movie: &models.Movie{ID: "FAM-1"}}
 
-	_, err := commitResultWithProvenanceAndRevisions(committer, "/f/a.mp4", result, 0, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "test"}})
+	_, err := commitResultWithProvenanceAndRevisions(committer, "/f/a.mp4", result, 0, nil, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "test"}})
 	require.ErrorIs(t, err, wantErr)
 }
 
@@ -42,7 +42,7 @@ func TestCommitResultWithProvenanceReturnsFamilySnapshot(t *testing.T) {
 	committer := successfulProvenanceCommitter{Store: store}
 	result := &resultstore.MovieResult{ResultID: "res-a", Movie: &models.Movie{ID: "FAM-1"}}
 
-	revisions, err := commitResultWithProvenanceAndRevisions(committer, "/f/a.mp4", result, 0, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "test"}})
+	revisions, err := commitResultWithProvenanceAndRevisions(committer, "/f/a.mp4", result, 0, nil, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "test"}})
 	require.NoError(t, err)
 	require.Equal(t, map[string]uint64{"res-a": 1}, revisions)
 }

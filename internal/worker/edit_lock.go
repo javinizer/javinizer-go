@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -128,17 +127,21 @@ func (w *familyKeyedResultMap) commitKeys(filePath string, result *resultstore.M
 }
 
 func (w *familyKeyedResultMap) CommitResult(filePath string, result *resultstore.MovieResult, expectedRevision uint64) error {
-	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, nil)
+	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, nil, nil)
 	return err
 }
 
 func (w *familyKeyedResultMap) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
-	_, err := w.CommitRescrape(filePath, result, expectedRevision, prov, nil)
+	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, prov, nil)
 	return err
 }
 
-func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
-	release := w.registry.AcquireMany(w.commitKeys(filePath, result))
+func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
+	keys := w.commitKeys(filePath, result)
+	for fp := range siblings {
+		keys = append(keys, w.commitKeys(fp, nil)...)
+	}
+	release := w.registry.AcquireMany(keys)
 	defer release()
 	if w.fs != nil {
 		seen := map[string]struct{}{}
@@ -163,17 +166,7 @@ func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultsto
 			}
 		}
 	}
-	if beforeCommit != nil && result != nil {
-		curRev := uint64(0)
-		if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil {
-			curRev = cur.Revision
-		}
-		if curRev != expectedRevision {
-			return nil, fmt.Errorf("conflict: expected revision %d, got %d", expectedRevision, curRev)
-		}
-		beforeCommit()
-	}
-	if err := w.Store.CommitResultAndProvenance(filePath, result, expectedRevision, prov); err != nil {
+	if err := commitRescrapeFamily(w.Store, filePath, result, expectedRevision, siblings, prov, beforeCommit); err != nil {
 		return nil, err
 	}
 	return familyRevisionSnapshotFromResultMap(w.Store, filePath), nil
