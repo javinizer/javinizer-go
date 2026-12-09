@@ -25,8 +25,9 @@ const defaultBaseURL = "https://www.aventertainments.com"
 
 var (
 	tokenSplitRegex  = regexp.MustCompile(`[^\w-]+`)
-	standardIDRegex  = regexp.MustCompile(`(?i)^([a-z]{2,12}[-_]\d{2,8}[a-z]?)$`)
-	compactIDRegex   = regexp.MustCompile(`(?i)^([a-z]{2,12}\d{2,8}[a-z]?)$`)
+	standardIDRegex  = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	multiPartIDRegex = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_][a-z0-9]{1,8}[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
+	compactIDRegex   = regexp.MustCompile(`(?i)^(\d{0,4}[a-z]{2,12}\d{2,8}[a-z]{0,3}|[a-z]\d{3,8})$`)
 	onePondoRegex    = regexp.MustCompile(`(?i)^1pon[_-](\d{6})[_-](\d{3})$`)
 	onePondoDateIDRe = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{6})[_-](\d{3})(?:[^0-9]|$)`)
 	caribRegex       = regexp.MustCompile(`(?i)^carib(?:bean)?[_-](\d{6})[_-](\d{3})$`)
@@ -162,16 +163,18 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 
 	// Flexible 1Pondo/Caribbean style date IDs embedded in filenames
 	// (examples: 050419_844-1pon-1080p, 021226_001-carib-720p).
-	if m := onePondoDateIDRe.FindStringSubmatch(norm); len(m) == 3 {
+	if idx := onePondoDateIDRe.FindStringSubmatchIndex(norm); len(idx) == 6 {
+		datePart := norm[idx[2]:idx[3]]
+		seqPart := norm[idx[4]:idx[5]]
 		if strings.Contains(norm, "carib") {
-			return "carib_" + m[1] + "_" + m[2], true
+			return "carib_" + datePart + "_" + seqPart, true
 		}
 		if strings.Contains(norm, "1pon") || strings.Contains(norm, "1pondo") {
-			return "1pon_" + m[1] + "_" + m[2], true
+			return "1pon_" + datePart + "_" + seqPart, true
 		}
-		// Default to 1Pondo for bare YYMMDD_NNN tokens so files like
-		// "050419_844.mp4" can still be resolved by AVEntertainment.
-		return "1pon_" + m[1] + "_" + m[2], true
+		if idx[2] == 0 {
+			return "1pon_" + datePart + "_" + seqPart, true
+		}
 	}
 
 	return "", false
@@ -253,11 +256,13 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 	}
 
-	target := normalizeComparableID(id)
-	maxInspect := len(candidateOrder)
-	if maxInspect > 12 {
-		maxInspect = 12
+	// Compare in extractID's spelling so 1pon_020326_001 meets 1PON-020326-001.
+	want := extractID(id)
+	if want == "" {
+		want = id
 	}
+	picker := scraperutil.NewMovieIDPicker(want)
+	maxInspect := min(len(candidateOrder), 12)
 
 	inspectedOK := false
 	var inspectErr error
@@ -282,18 +287,19 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if candidateID == "" {
 			candidateID = extractID(candidate)
 		}
-		candidateNorm := normalizeComparableID(candidateID)
-		if candidateNorm != "" && (candidateNorm == target || strings.HasSuffix(candidateNorm, target) || strings.HasSuffix(target, candidateNorm)) {
+		if scraperutil.MatchMovieID(candidateID, want) == scraperutil.MovieIDExact {
 			return s.applyLanguage(candidate), nil
 		}
+		picker.Offer(candidate, candidateID)
 	}
 
+	if found, ok := picker.Pick(); ok {
+		return s.applyLanguage(found), nil
+	}
 	if !inspectedOK && inspectErr != nil {
 		return "", inspectErr
 	}
-
-	// Fallback: choose first candidate if exact ID wasn't parsed.
-	return s.applyLanguage(candidateOrder[0]), nil
+	return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 }
 
 // Search scrapes metadata for an ID.
@@ -870,15 +876,31 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, i
 	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "AVEntertainment", true)
 }
 
-func normalizeComparableID(v string) string {
-	v = scraperutil.NormalizeID(v)
-	for _, prefix := range []string{"dl", "st"} {
-		if strings.HasPrefix(v, prefix) {
-			v = strings.TrimPrefix(v, prefix)
-			break
+func matchIDToken(token string) string {
+	if m := onePondoRegex.FindStringSubmatch(token); len(m) == 3 {
+		return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
+	}
+	if m := caribRegex.FindStringSubmatch(token); len(m) == 3 {
+		return strings.ToUpper("carib-" + m[1] + "-" + m[2])
+	}
+	if m := standardIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	}
+	if m := multiPartIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
+	}
+	if m := compactIDRegex.FindStringSubmatch(token); len(m) > 1 {
+		return strings.ToUpper(m[1])
+	}
+	if m := onePondoDateIDRe.FindStringSubmatch(token); len(m) == 3 {
+		if strings.Contains(token, "carib") {
+			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
+		}
+		if strings.Contains(token, "1pon") {
+			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
 		}
 	}
-	return v
+	return ""
 }
 
 func extractID(v string) string {
@@ -892,7 +914,7 @@ func extractID(v string) string {
 		for _, prefix := range []string{"dl-", "dl_", "st-", "st_"} {
 			if strings.HasPrefix(token, prefix) {
 				tail := strings.Trim(token[len(prefix):], "_-")
-				if tail != "" {
+				if matchIDToken(tail) != "" {
 					token = tail
 				}
 				break
@@ -901,19 +923,9 @@ func extractID(v string) string {
 		return token
 	}
 
-	raw := normalizeToken(v)
-	if raw != "" {
-		if m := onePondoRegex.FindStringSubmatch(raw); len(m) == 3 {
-			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
-		}
-		if m := caribRegex.FindStringSubmatch(raw); len(m) == 3 {
-			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
-		}
-		if m := standardIDRegex.FindStringSubmatch(raw); len(m) > 1 {
-			return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
-		}
-		if m := compactIDRegex.FindStringSubmatch(raw); len(m) > 1 {
-			return strings.ToUpper(m[1])
+	if raw := normalizeToken(v); raw != "" {
+		if id := matchIDToken(raw); id != "" {
+			return id
 		}
 	}
 
@@ -922,17 +934,8 @@ func extractID(v string) string {
 		if token == "" {
 			continue
 		}
-		if m := onePondoRegex.FindStringSubmatch(token); len(m) == 3 {
-			return strings.ToUpper("1pon-" + m[1] + "-" + m[2])
-		}
-		if m := caribRegex.FindStringSubmatch(token); len(m) == 3 {
-			return strings.ToUpper("carib-" + m[1] + "-" + m[2])
-		}
-		if m := standardIDRegex.FindStringSubmatch(token); len(m) > 1 {
-			return strings.ToUpper(strings.ReplaceAll(m[1], "_", "-"))
-		}
-		if m := compactIDRegex.FindStringSubmatch(token); len(m) > 1 {
-			return strings.ToUpper(m[1])
+		if id := matchIDToken(token); id != "" {
+			return id
 		}
 	}
 	return ""

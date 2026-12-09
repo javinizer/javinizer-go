@@ -24,6 +24,15 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	require.NoError(t, err)
 	_, err = goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 511)))
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+	t.Run("keyword search page", func(t *testing.T) {
+		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+		s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
+		}))
+		result, err := s.Search(context.Background(), "ABP-123")
+		require.Nil(t, result)
+		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
+	})
 	for _, search := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
