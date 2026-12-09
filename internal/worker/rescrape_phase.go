@@ -80,38 +80,108 @@ func (p *rescrapePhase) ScrapeSingle(ctx context.Context, inputs rescrapePhaseIn
 }
 
 type rescrapeCommitter interface {
-	CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error)
+	CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error)
 }
 
-func commitResultWithProvenanceAndRevisions(rm resultstore.Store, filePath string, result *resultstore.MovieResult, rev uint64, prov *resultstore.ProvenanceData, beforeCommit ...func()) (map[string]uint64, error) {
+func commitResultWithProvenanceAndRevisions(rm resultstore.Store, filePath string, result *resultstore.MovieResult, rev uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit ...func()) (map[string]uint64, error) {
 	var hook func()
 	if len(beforeCommit) > 0 {
 		hook = beforeCommit[0]
 	}
 	if rc, ok := rm.(rescrapeCommitter); ok {
-		return rc.CommitRescrape(filePath, result, rev, prov, hook)
+		return rc.CommitRescrape(filePath, result, rev, siblings, prov, hook)
 	}
-	if hook != nil && result != nil {
-		curRev := uint64(0)
-		if cur, err := rm.GetMovieResult(filePath); err == nil && cur != nil {
-			curRev = cur.Revision
-		}
-		if curRev != rev {
-			return nil, fmt.Errorf("conflict: expected revision %d, got %d", rev, curRev)
-		}
-		hook()
-	}
-	if err := rm.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {
+	if err := commitRescrapeFamily(rm, filePath, result, rev, siblings, prov, hook); err != nil {
 		return nil, err
 	}
 	return familyRevisionSnapshotFromResultMap(rm, filePath), nil
 }
 
-func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error) {
-	return p.completeRescrapeWithHook(inputs, filePath, result, capturedRevision, movieID, oldMovieID, prov, nil)
+// familySiblingRevisions returns the other parts of filePath's movie, keyed by
+// path, at their current revisions. Membership matches a manual family save:
+// every result indexed under the file's matched movie ID that holds a movie.
+func familySiblingRevisions(rm resultstore.Store, filePath, fallbackMovieID string) map[string]uint64 {
+	if rm == nil {
+		return nil
+	}
+	familyID := fallbackMovieID
+	if cur, err := rm.GetMovieResult(filePath); err == nil && cur != nil && cur.FileMatchInfo.MovieID != "" {
+		familyID = cur.FileMatchInfo.MovieID
+	}
+	if strings.TrimSpace(familyID) == "" {
+		return nil
+	}
+	var siblings map[string]uint64
+	for _, fp := range rm.FindFilePathsForMovieID(familyID) {
+		if fp == filePath {
+			continue
+		}
+		cur, err := rm.GetMovieResult(fp)
+		if err != nil || cur == nil || cur.Movie == nil {
+			continue
+		}
+		if siblings == nil {
+			siblings = make(map[string]uint64)
+		}
+		siblings[fp] = cur.Revision
+	}
+	return siblings
 }
 
-func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, _ string, prov *resultstore.ProvenanceData, onAuthorizedCommit func()) (*RescrapeResult, error) {
+// commitRescrapeFamily commits result to filePath and the same movie to each
+// sibling part. Apply organizes every part from its own result, so a part left
+// behind would be filed with stale metadata. With siblings or a hook, every
+// revision is checked before the first write, so the family lands whole or not
+// at all; otherwise the store's own revision check decides.
+func commitRescrapeFamily(rm resultstore.Store, filePath string, result *resultstore.MovieResult, rev uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) error {
+	parts := make(map[string]*resultstore.MovieResult, len(siblings))
+	if result != nil && (beforeCommit != nil || len(siblings) > 0) {
+		expected := map[string]uint64{filePath: rev}
+		for fp, sibRev := range siblings {
+			expected[fp] = sibRev
+		}
+		siblingFMI := make(map[string]models.FileMatchInfo, len(siblings))
+		for fp, want := range expected {
+			curRev := uint64(0)
+			cur, err := rm.GetMovieResult(fp)
+			if err == nil && cur != nil {
+				curRev = cur.Revision
+			}
+			if curRev != want || (fp != filePath && cur == nil) {
+				return fmt.Errorf("conflict: expected revision %d for %s, got %d", want, fp, curRev)
+			}
+			if fp != filePath {
+				siblingFMI[fp] = cur.FileMatchInfo
+			}
+		}
+		if beforeCommit != nil {
+			beforeCommit()
+		}
+		for fp, fmi := range siblingFMI {
+			part := result.Clone()
+			part.FileMatchInfo = fmi
+			if part.Movie != nil && fmi.Name != "" {
+				part.Movie.OriginalFileName = fmi.Name
+			}
+			parts[fp] = part
+		}
+	}
+	if err := rm.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {
+		return err
+	}
+	for fp, part := range parts {
+		if err := rm.CommitResultAndProvenance(fp, part, siblings[fp], prov); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error) {
+	return p.completeRescrapeWithHook(inputs, filePath, result, capturedRevision, nil, movieID, oldMovieID, prov, nil)
+}
+
+func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, siblings map[string]uint64, movieID string, _ string, prov *resultstore.ProvenanceData, onAuthorizedCommit func()) (*RescrapeResult, error) {
 	if inputs.ResultMap.IsGone() {
 		return &RescrapeResult{Status: models.RescrapeStatusGone}, nil
 	}
@@ -124,7 +194,7 @@ func (p *rescrapePhase) completeRescrapeWithHook(inputs rescrapePhaseInputs, fil
 		result.FileMatchInfo = info
 	}
 
-	revisions, commitErr := commitResultWithProvenanceAndRevisions(inputs.ResultMap, filePath, result, capturedRevision, prov, onAuthorizedCommit)
+	revisions, commitErr := commitResultWithProvenanceAndRevisions(inputs.ResultMap, filePath, result, capturedRevision, siblings, prov, onAuthorizedCommit)
 	if commitErr != nil {
 		if strings.HasPrefix(commitErr.Error(), "conflict:") {
 			return &RescrapeResult{Status: models.RescrapeStatusConflict}, nil
@@ -488,6 +558,7 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 			return nil, err
 		}
 	}
+	siblings := familySiblingRevisions(inputs.ResultMap, lookup.FilePath, lookup.OldMovieID)
 
 	var prov *resultstore.ProvenanceData
 	var movieResult *resultstore.MovieResult
@@ -752,7 +823,7 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		}
 
 		// Commit result (provenance rides the same keyed section via prov).
-		outcome, commitErr := p.completeRescrapeWithHook(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, newMovieID, lookup.OldMovieID, prov, persistMerged)
+		outcome, commitErr := p.completeRescrapeWithHook(inputs, lookup.FilePath, movieResult, lookup.CapturedRevision, siblings, newMovieID, lookup.OldMovieID, prov, persistMerged)
 		if commitErr != nil {
 			return nil, movieResult, commitErr
 		}

@@ -91,7 +91,7 @@ func TestFamilyProvenanceEmptyAttributionPreservesHistory(t *testing.T) {
 			require.NoError(t, err)
 			incoming := before.Clone()
 			incoming.Movie.Title = "updated"
-			revisions, err := wrapped.CommitRescrape(path, incoming, before.Revision, test.prov, nil)
+			revisions, err := wrapped.CommitRescrape(path, incoming, before.Revision, nil, test.prov, nil)
 			require.NoError(t, err)
 			require.Equal(t, prior, store.GetProvenance(path))
 			got, err := store.GetMovieResult(path)
