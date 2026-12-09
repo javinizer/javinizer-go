@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	partPrefixSep        = `[-_.\s\]})】]+`
 	partPrefixBracketTag = `(?:\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|【[^】]*】)`
 	partPrefixReleaseTag = `(?:` +
 		`c|uc|u|ch|chs|cht|sub|subs|subbed|nosub|engsub|chsub|cnsub|jpsub|hardsub|softsub|` +
@@ -15,7 +16,7 @@ const (
 		`[hx]\.?26[456]|hevc|avc|av1|vp9|xvid|divx|aac|ac3|eac3|dts|flac|mp4|mkv|avi|wmv|mov|` +
 		`web(?:[-_.]?(?:dl|rip))?|(?:bd|br|dvd)rip|bluray|remux|hdtv|(?:8|10|12)bit` +
 		`)`
-	partPrefixPattern = `(?:[-_.\s]+|` + partPrefixBracketTag + `|` + partPrefixReleaseTag + `(?:[-_.\s]+|` + partPrefixBracketTag + `))*`
+	partPrefixPattern = `(?:` + partPrefixSep + `|` + partPrefixBracketTag + `|` + partPrefixReleaseTag + `(?:` + partPrefixSep + `|` + partPrefixBracketTag + `))*`
 )
 
 var (
