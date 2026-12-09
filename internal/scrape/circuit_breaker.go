@@ -34,6 +34,11 @@ const circuitBreakerCooldown = 60 * time.Second
 // the breaker safe regardless of whether the Scraper is per-batch (CLI) or
 // process-global (API/TUI): a transient outage never permanently disables a
 // scraper.
+//
+// Only a scraper's Search (queryWithBreaker) claims the probe and clears the
+// breaker. Content-ID resolution runs before Search for the same file and can
+// succeed from DMM's content-ID cache without touching the host, so it only
+// reads isTripped and only reports Unavailable failures.
 type scraperCircuitBreaker struct {
 	mu        sync.Mutex
 	failures  map[string]int
@@ -79,6 +84,14 @@ func (b *scraperCircuitBreaker) skipFailure(name string) *models.ScraperError {
 	// concurrent callers continue to skip while the probe is in flight.
 	b.trippedAt[name] = time.Now()
 	return nil
+}
+
+// isTripped reports whether the breaker for name is tripped, without claiming
+// the half-open probe.
+func (b *scraperCircuitBreaker) isTripped(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.tripped[name]
 }
 
 // recordOutcome updates the breaker state for the named scraper after a query.

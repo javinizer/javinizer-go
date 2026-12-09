@@ -234,26 +234,24 @@ func TestQueryWithBreaker_RecordsSuccessAndResets(t *testing.T) {
 	assert.Nil(t, s.breaker.skipFailure(name), "success must leave the breaker untripped")
 }
 
-func TestScraper_ResolveContentID_ProbeClearsBreakerOnSuccess(t *testing.T) {
+func TestScraper_ResolveContentID_HalfOpenLeavesProbeForSearch(t *testing.T) {
 	reg := &stubRegistry{instances: map[string]models.Scraper{
-		"dmm": &successContentIDResolver{name: "dmm"},
+		"dmm": &blockingContentIDResolver{name: "dmm"},
 	}}
 	s := &Scraper{
 		registry: reg,
 		breaker:  newScraperCircuitBreaker(1),
 	}
-	s.breaker.cooldown = 10 * time.Millisecond
-	// Trip the breaker.
 	s.breaker.recordOutcome("dmm", &models.ScraperError{Kind: models.ScraperErrorKindUnavailable, Scraper: "dmm"})
-	require.NotNil(t, s.breaker.skipFailure("dmm"))
+	s.breaker.trippedAt["dmm"] = time.Now().Add(-2 * s.breaker.cooldown)
 
-	// Let cooldown elapse so the half-open probe is allowed.
-	time.Sleep(20 * time.Millisecond)
-
-	// Resolver succeeds (consumes the probe via skipFailure, records success → clears).
 	got := s.resolveContentID(context.Background(), "MOVIE-001", []string{"dmm"})
-	assert.Equal(t, "RESOLVED-001", got)
-	assert.Nil(t, s.breaker.skipFailure("dmm"), "successful resolver probe must clear the breaker so the query can run")
+	assert.Equal(t, "MOVIE-001", got, "a half-open resolver must be skipped so workers do not block on a dead host")
+
+	call := &countingScraper{name: "dmm", result: &models.ScraperResult{Source: "dmm", ID: "MOVIE-001"}}
+	outcome := s.queryWithBreaker(context.Background(), "MOVIE-001", "", call)
+	require.NotNil(t, outcome.result, "Search must still get the half-open probe")
+	assert.False(t, s.breaker.isTripped("dmm"), "a successful Search probe clears the breaker")
 }
 
 func TestScraper_ResolveContentID_SkipsTrippedResolver(t *testing.T) {
@@ -330,7 +328,7 @@ func (b *blockingContentIDResolver) ResolveContentIDCtx(_ context.Context, _ str
 	panic("ResolveContentIDCtx must not be called when the breaker is tripped")
 }
 
-func TestScraper_ResolveContentID_FailureReTripsBreaker(t *testing.T) {
+func TestScraper_ResolveContentID_TransportFailureCountsTowardTrip(t *testing.T) {
 	reg := &stubRegistry{instances: map[string]models.Scraper{
 		"dmm": &failingContentIDResolver{name: "dmm"},
 	}}
@@ -338,18 +336,10 @@ func TestScraper_ResolveContentID_FailureReTripsBreaker(t *testing.T) {
 		registry: reg,
 		breaker:  newScraperCircuitBreaker(1),
 	}
-	s.breaker.cooldown = 10 * time.Millisecond
-	// Trip the breaker.
-	s.breaker.recordOutcome("dmm", &models.ScraperError{Kind: models.ScraperErrorKindUnavailable, Scraper: "dmm"})
-	require.NotNil(t, s.breaker.skipFailure("dmm"))
 
-	// Let cooldown elapse so the half-open probe is allowed.
-	time.Sleep(20 * time.Millisecond)
-
-	// Resolver fails (transport error), consumes the probe, records failure → re-trips.
 	got := s.resolveContentID(context.Background(), "MOVIE-001", []string{"dmm"})
 	assert.Equal(t, "MOVIE-001", got, "failed resolver must fall back to original movieID")
-	require.NotNil(t, s.breaker.skipFailure("dmm"), "failed resolver probe must re-trip the breaker")
+	require.NotNil(t, s.breaker.skipFailure("dmm"), "a resolver transport failure must count toward tripping the breaker")
 }
 
 // failingContentIDResolver is a ContentIDResolverCtx that always returns a transport error.
@@ -395,27 +385,6 @@ func TestClassifyScraperError_TypedUnknownTransportReclassified(t *testing.T) {
 	se2 := classifyScraperError("javdb", opErr, "")
 	require.NotNil(t, se2)
 	assert.Equal(t, models.ScraperErrorKindUnavailable, se2.Kind, "raw transport error must be Unavailable")
-}
-
-// successContentIDResolver is a ContentIDResolverCtx that always succeeds.
-type successContentIDResolver struct {
-	name string
-}
-
-func (s *successContentIDResolver) Name() string    { return s.name }
-func (s *successContentIDResolver) IsEnabled() bool { return true }
-func (s *successContentIDResolver) Search(_ context.Context, _ string) (*models.ScraperResult, error) {
-	return nil, errors.New("must not be called")
-}
-func (s *successContentIDResolver) GetURL(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-func (s *successContentIDResolver) Config() *models.ScraperSettings {
-	return &models.ScraperSettings{Enabled: true}
-}
-func (s *successContentIDResolver) Close() error { return nil }
-func (s *successContentIDResolver) ResolveContentIDCtx(_ context.Context, _ string) (string, error) {
-	return "RESOLVED-001", nil
 }
 
 // countingScraper is a minimal models.Scraper stub for breaker integration tests.
