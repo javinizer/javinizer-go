@@ -43,7 +43,7 @@ func TestPayloadToResultDeep2_FullPayload(t *testing.T) {
 	assert.Equal(t, "Label A", result.Label)
 	assert.Equal(t, []string{"Genre1", "Genre2"}, result.Genres)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 9.0, result.Rating.Score)
 	assert.Equal(t, 8, result.Rating.Votes)
 	assert.Len(t, result.Actresses, 2)
 	assert.Equal(t, "田中麻美", result.Actresses[0].JapaneseName)

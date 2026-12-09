@@ -83,7 +83,7 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	assert.Len(t, result.Genres, 2)
 	assert.Len(t, result.Actresses, 1)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 9.0, result.Rating.Score)
 	assert.Equal(t, movie.SampleImages, result.ScreenshotURL)
 	assert.Equal(t, int32(2), screenshotRequests.Load())
 }

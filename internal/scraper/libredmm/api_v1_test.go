@@ -146,7 +146,7 @@ func TestSearch_APIv1_FullResponse(t *testing.T) {
 	assert.Equal(t, "桜空もも", result.Actresses[0].JapaneseName)
 	assert.Equal(t, "https://pics.dmm.co.jp/mono/actjpgs/sakura_momo4.jpg", result.Actresses[0].ThumbURL)
 	require.NotNil(t, result.Rating)
-	assert.Equal(t, 4.75, result.Rating.Score)
+	assert.Equal(t, 9.5, result.Rating.Score, "DMM 4.75/5 stars on the 10-point scale the NFO declares")
 	assert.Equal(t, 60, result.Rating.Votes)
 	assert.Equal(t, []string{
 		"https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535jp-1.jpg",

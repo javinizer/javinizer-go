@@ -57,7 +57,7 @@ func TestPayloadToResult_FullPayload(t *testing.T) {
 	assert.Equal(t, "A test description", result.Description)
 	assert.NotNil(t, result.ReleaseDate)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 9.0, result.Rating.Score)
 	assert.Equal(t, 25, result.Rating.Votes)
 	assert.Len(t, result.Actresses, 2)
 }

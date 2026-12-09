@@ -546,7 +546,8 @@ func payloadToResult(payload *moviePayload, sourceURL, fallbackID string, client
 
 	if payload.Review != nil && (payload.Review.Average > 0 || payload.Review.Count > 0) {
 		result.Rating = &models.Rating{
-			Score: payload.Review.Average,
+			// DMM reviews average 1-5 stars; ratings are stored on a 10-point scale.
+			Score: payload.Review.Average * 2,
 			Votes: payload.Review.Count,
 		}
 	}
