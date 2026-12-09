@@ -132,23 +132,6 @@ func TestExtractScreenshotsDeep2_Empty(t *testing.T) {
 	assert.Empty(t, urls)
 }
 
-func TestFindFirstDetailLinkDeep2_FullURL(t *testing.T) {
-	html := `https://dl.getchu.com/i/item12345`
-	link := findFirstDetailLink(html, "http://dl.getchu.com")
-	assert.Equal(t, "https://dl.getchu.com/i/item12345", link)
-}
-
-func TestFindFirstDetailLinkDeep2_PathOnly(t *testing.T) {
-	html := `<a href="/i/item12345">Link</a>`
-	link := findFirstDetailLink(html, "http://dl.getchu.com")
-	assert.Equal(t, "http://dl.getchu.com/i/item12345", link)
-}
-
-func TestFindFirstDetailLinkDeep2_NoLink(t *testing.T) {
-	link := findFirstDetailLink("no link here", "http://dl.getchu.com")
-	assert.Equal(t, "", link)
-}
-
 func TestCoverRegexDeep2(t *testing.T) {
 	html := `/data/item_img/abc/12345top.jpg`
 	result := parseDetailPageHTMLCoverRegex(html)

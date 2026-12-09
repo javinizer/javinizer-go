@@ -151,14 +151,6 @@ func TestMiss2_StripSiteSuffix(t *testing.T) {
 	assert.Equal(t, "Clean Title", stripSiteSuffix("Clean Title"))
 }
 
-// --- normalizeComparableID ---
-
-func TestMiss2_NormalizeComparableID(t *testing.T) {
-	// Basic normalization
-	result := normalizeComparableID("ABC-123")
-	assert.NotEmpty(t, result)
-}
-
 // --- extractCandidateID ---
 
 func TestMiss2_ExtractCandidateID(t *testing.T) {

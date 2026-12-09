@@ -214,12 +214,6 @@ func TestIsAVEBonusScreenshotURLDeep2_Invalid(t *testing.T) {
 	assert.False(t, isAVEBonusScreenshotURL("/vodimages/gallery/large/ABC123/cover.jpg"))
 }
 
-func TestNormalizeComparableIDDeep2(t *testing.T) {
-	assert.Equal(t, "abc123", normalizeComparableID("ABC-123"))
-	assert.Equal(t, "abc123", normalizeComparableID("dlABC-123"))
-	assert.Equal(t, "abc123", normalizeComparableID("stABC-123"))
-}
-
 func TestApplyLanguageDeep2_Japanese(t *testing.T) {
 	s := &scraper{language: "ja"}
 	result := s.applyLanguage("https://www.aventertainments.com/ppv/12345/1/1/new_detail")

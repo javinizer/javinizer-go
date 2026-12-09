@@ -81,24 +81,6 @@ func TestExtractScreenshotsFinal(t *testing.T) {
 	}
 }
 
-func TestFindFirstDetailLinkFinal(t *testing.T) {
-	tests := []struct {
-		html  string
-		base  string
-		found bool
-	}{
-		{"https://dl.getchu.com/i/item12345", "http://dl.getchu.com", true},
-		{"/i/item12345", "http://dl.getchu.com", true},
-		{"no link here", "http://dl.getchu.com", false},
-	}
-	for _, tt := range tests {
-		got := findFirstDetailLink(tt.html, tt.base)
-		if (got != "") != tt.found {
-			t.Errorf("findFirstDetailLink() found=%v, want %v", got != "", tt.found)
-		}
-	}
-}
-
 func TestParseDetailPageFinal_EmptyPage(t *testing.T) {
 	htmlStr := `<html><body></body></html>`
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlStr))

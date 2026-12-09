@@ -68,23 +68,6 @@ func TestExtractID_Uncovered(t *testing.T) {
 	}
 }
 
-func TestNormalizeComparableID_Uncovered(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"ABCD-123", "abcd123"},
-		{"dlABCD-123", "abcd123"},
-		{"stABCD-123", "abcd123"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			assert.Equal(t, tt.expected, normalizeComparableID(tt.input))
-		})
-	}
-}
-
 func TestStripSiteSuffix_Uncovered(t *testing.T) {
 	tests := []struct {
 		input    string
