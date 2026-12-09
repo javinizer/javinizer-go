@@ -103,6 +103,8 @@ func TestSearchMatchesValidIDFormats(t *testing.T) {
 		{name: "IPX-535HD exact", requested: "IPX-535HD", listed: []string{"IPX-535", "IPX-535HD"}, wantID: "IPX-535HD", wantIndex: 1},
 		{name: "IPX-535H matches IPX-535HD page", requested: "IPX-535H", listed: []string{"IPX-535HD"}, wantID: "IPX-535HD", wantIndex: 0},
 		{name: "PBD-123 over earlier CWPBD-123", requested: "PBD-123", listed: []string{"CWPBD-123", "PBD-123"}, wantID: "PBD-123", wantIndex: 1},
+		{name: "ST-001 studio series", requested: "ST-001", listed: []string{"ST-001"}, wantID: "ST-001", wantIndex: 0},
+		{name: "DL-123 studio series", requested: "DL-123", listed: []string{"DL-123"}, wantID: "DL-123", wantIndex: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAVEHTTPTScraper(aveIDGuardServer(t, tc.listed...), true)
@@ -112,5 +114,16 @@ func TestSearchMatchesValidIDFormats(t *testing.T) {
 			wantPath := fmt.Sprintf("/ppv/detail/%d/", 1000+tc.wantIndex)
 			require.True(t, strings.Contains(result.SourceURL, wantPath), "got %s, want %s", result.SourceURL, wantPath)
 		})
+	}
+}
+
+func TestResolveSearchQueryDoesNotRewriteOtherStudiosToOnePondo(t *testing.T) {
+	settings := testSettings(true)
+	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
+
+	for _, input := range []string{"pacopa_020326_123", "10mu_020326_123", "muramura_020326_123"} {
+		got, ok := s.ResolveSearchQuery(input)
+		require.False(t, ok, "input %s should not rewrite to 1pon, got %q", input, got)
+		require.Empty(t, got)
 	}
 }

@@ -163,16 +163,18 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 
 	// Flexible 1Pondo/Caribbean style date IDs embedded in filenames
 	// (examples: 050419_844-1pon-1080p, 021226_001-carib-720p).
-	if m := onePondoDateIDRe.FindStringSubmatch(norm); len(m) == 3 {
+	if idx := onePondoDateIDRe.FindStringSubmatchIndex(norm); len(idx) == 6 {
+		datePart := norm[idx[2]:idx[3]]
+		seqPart := norm[idx[4]:idx[5]]
 		if strings.Contains(norm, "carib") {
-			return "carib_" + m[1] + "_" + m[2], true
+			return "carib_" + datePart + "_" + seqPart, true
 		}
 		if strings.Contains(norm, "1pon") || strings.Contains(norm, "1pondo") {
-			return "1pon_" + m[1] + "_" + m[2], true
+			return "1pon_" + datePart + "_" + seqPart, true
 		}
-		// Default to 1Pondo for bare YYMMDD_NNN tokens so files like
-		// "050419_844.mp4" can still be resolved by AVEntertainment.
-		return "1pon_" + m[1] + "_" + m[2], true
+		if idx[2] == 0 {
+			return "1pon_" + datePart + "_" + seqPart, true
+		}
 	}
 
 	return "", false
@@ -912,7 +914,7 @@ func extractID(v string) string {
 		for _, prefix := range []string{"dl-", "dl_", "st-", "st_"} {
 			if strings.HasPrefix(token, prefix) {
 				tail := strings.Trim(token[len(prefix):], "_-")
-				if tail != "" {
+				if matchIDToken(tail) != "" {
 					token = tail
 				}
 				break
