@@ -1,6 +1,7 @@
 package httpclient_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -49,7 +50,7 @@ func NewExampleScraper(cfg *config.Config) (*ExampleScraper, error) {
 func (s *ExampleScraper) fetchPage(url string) (string, error) {
 	// Try FlareSolverr if available and enabled
 	if s.flaresolverr != nil {
-		html, cookies, err := s.flaresolverr.ResolveURL(url)
+		html, cookies, err := s.flaresolverr.ResolveURLCtx(context.Background(), url)
 		if err == nil {
 			// Apply cookies to the client for subsequent requests
 			for _, c := range cookies {

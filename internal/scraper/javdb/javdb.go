@@ -588,7 +588,7 @@ func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, e
 
 	if s.settings.UseFlareSolverr && s.flaresolverr != nil {
 		logging.Debugf("JavDB: Resolving via FlareSolverr: %s", targetURL)
-		html, cookies, fsErr := s.flaresolverr.ResolveURL(targetURL)
+		html, cookies, fsErr := s.flaresolverr.ResolveURLCtx(ctx, targetURL)
 		if fsErr == nil {
 			if isCountryRestrictionPage(html) {
 				return "", countryRestrictionError()

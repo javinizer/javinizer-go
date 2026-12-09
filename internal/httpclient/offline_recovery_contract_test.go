@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -96,7 +97,7 @@ func TestOfflineRecoveryBuilderPreservesPresetCookies(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-func TestOfflineRecoveryFlareSolverrDiscardsStaleSessionAfterFailedRecreation(t *testing.T) {
+func TestOfflineRecoveryFlareSolverrDiscardsSessionAfterFailedRequest(t *testing.T) {
 	for _, destroyFailure := range []string{"http", "envelope", "transport"} {
 		t.Run(destroyFailure, func(t *testing.T) {
 			fs, err := newFlareSolverr(&models.FlareSolverrConfig{
@@ -104,7 +105,7 @@ func TestOfflineRecoveryFlareSolverrDiscardsStaleSessionAfterFailedRecreation(t 
 			})
 			require.NoError(t, err)
 			const firstURL = "https://metadata.invalid/first"
-			const recoveredURL = "https://metadata.invalid/recovered"
+			const failedURL = "https://metadata.invalid/failed"
 			const nextURL = "https://metadata.invalid/next"
 			type exchange struct {
 				request flareSolverrRequest
@@ -115,10 +116,8 @@ func TestOfflineRecoveryFlareSolverrDiscardsStaleSessionAfterFailedRecreation(t 
 			steps := []exchange{
 				{request: flareSolverrRequest{Cmd: "sessions.create"}, body: `{"status":"ok","session":"stale-session"}`},
 				{request: flareSolverrRequest{Cmd: "request.get", URL: firstURL, MaxTimeout: 3000, Session: "stale-session", SessionTTLMinutes: 2}, body: `{"status":"ok","solution":{"response":"first","cookies":[{"name":"auth","value":"stale-cookie"}]}}`},
-				{request: flareSolverrRequest{Cmd: "request.get", URL: recoveredURL, MaxTimeout: 3000, Session: "stale-session", SessionTTLMinutes: 2}, body: `{"status":"error","message":"session expired"}`},
+				{request: flareSolverrRequest{Cmd: "request.get", URL: failedURL, MaxTimeout: 3000, Session: "stale-session", SessionTTLMinutes: 2}, status: http.StatusInternalServerError, body: `{"status":"error","message":"Error: Error solving the challenge. Timeout after 3.0 seconds."}`},
 				{request: flareSolverrRequest{Cmd: "sessions.destroy", Session: "stale-session"}, body: `{"status":"error","message":"session unavailable"}`},
-				{request: flareSolverrRequest{Cmd: "sessions.create"}, status: http.StatusServiceUnavailable, body: `{"status":"error","message":"session creation unavailable"}`},
-				{request: flareSolverrRequest{Cmd: "request.get", URL: recoveredURL, MaxTimeout: 3000}, body: `{"status":"ok","solution":{"response":"one-off recovery","cookies":[{"name":"auth","value":"one-off-cookie"}]}}`},
 				{request: flareSolverrRequest{Cmd: "sessions.create"}, body: `{"status":"ok","session":"fresh-session"}`},
 				{request: flareSolverrRequest{Cmd: "request.get", URL: nextURL, MaxTimeout: 3000, Session: "fresh-session", SessionTTLMinutes: 2}, body: `{"status":"ok","solution":{"response":"fresh session"}}`},
 			}
@@ -161,28 +160,24 @@ func TestOfflineRecoveryFlareSolverrDiscardsStaleSessionAfterFailedRecreation(t 
 				}, nil
 			}))
 
-			html, cookies, err := fs.ResolveURL(firstURL)
+			html, cookies, err := fs.ResolveURLCtx(context.Background(), firstURL)
 			require.NoError(t, err)
 			assert.Equal(t, "first", html)
 			require.Len(t, cookies, 1)
 			assert.Equal(t, "stale-cookie", cookies[0].Value)
 			require.Equal(t, 2, calls)
 
-			html, cookies, err = fs.ResolveURL(recoveredURL)
-			require.NoError(t, err)
-			assert.Equal(t, "one-off recovery", html)
-			require.Len(t, cookies, 1)
-			assert.Equal(t, "auth", cookies[0].Name)
-			assert.Equal(t, "one-off-cookie", cookies[0].Value)
-			require.Equal(t, 6, calls, "one recreation attempt must precede the session-free fallback")
+			_, _, err = fs.ResolveURLCtx(context.Background(), failedURL)
+			require.Error(t, err)
+			require.Equal(t, 4, calls, "a failed solve must not be resent")
 			assert.Empty(t, fs.persistentSessionID)
 			_, cached := fs.sessions.Load("stale-session")
 			assert.False(t, cached, "remote destroy failure must not preserve stale local cookies")
 
-			html, cookies, err = fs.ResolveURL(nextURL)
+			html, cookies, err = fs.ResolveURLCtx(context.Background(), nextURL)
 			require.NoError(t, err)
 			assert.Equal(t, "fresh session", html)
-			assert.Empty(t, cookies, "neither stale-session nor one-off cookies may leak into a new session")
+			assert.Empty(t, cookies, "stale-session cookies must not leak into a new session")
 			assert.Equal(t, "fresh-session", fs.persistentSessionID)
 			cachedSession, cached := fs.sessions.Load("fresh-session")
 			require.True(t, cached)

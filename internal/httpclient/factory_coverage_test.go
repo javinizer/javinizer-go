@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -138,51 +137,6 @@ func TestInitScraperClient_InvalidProxyFallback(t *testing.T) {
 	result := InitScraperClient(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, result)
 	require.NotNil(t, result.Client)
-}
-
-func TestFlareSolverr_ResolveURL_PersistentSessionRetry(t *testing.T) {
-	callCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		callCount++
-		var reqBody map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		cmd, _ := reqBody["cmd"].(string)
-		switch cmd {
-		case "sessions.create":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok","session":"test-session"}`))
-		case "request.get":
-			if callCount <= 2 {
-				// First request with session fails
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"error","message":"session expired"}`))
-			} else {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>content</html>","cookies":[]}}`))
-			}
-		case "sessions.destroy":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		default:
-			w.WriteHeader(400)
-		}
-	}))
-	defer server.Close()
-
-	fs, err := newFlareSolverr(&models.FlareSolverrConfig{
-		URL:        server.URL,
-		Timeout:    30,
-		MaxRetries: 3,
-	})
-	require.NoError(t, err)
-
-	html, cookies, err := fs.ResolveURL("https://example.com")
-	require.NoError(t, err)
-	assert.Equal(t, "<html>content</html>", html)
-	assert.Empty(t, cookies)
 }
 
 func TestFlareSolverr_DestroySession_APIError(t *testing.T) {

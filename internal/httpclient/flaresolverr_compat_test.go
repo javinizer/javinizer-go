@@ -81,7 +81,7 @@ func TestFlareSolverr_TrawlSessionCompatibility(t *testing.T) {
 			fs := newFlareSolverrCompatClient(t, server.URL+path)
 			fs.requestProxy = &flareSolverrProxy{URL: "http://proxy.invalid:8080", Username: "fixture-user", Password: "fixture-password"}
 			for i := 0; i < 2; i++ {
-				html, cookies, err := fs.ResolveURL("http://fixture.invalid/page")
+				html, cookies, err := fs.ResolveURLCtx(context.Background(), "http://fixture.invalid/page")
 				require.NoError(t, err)
 				assert.Equal(t, "<html>fixture</html>", html)
 				require.Len(t, cookies, 1)
@@ -117,7 +117,7 @@ func TestFlareSolverr_TrawlOneOffFallback(t *testing.T) {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			server, requests := newFlareSolverrCompatFixture(t, "/v1", status)
 			fs := newFlareSolverrCompatClient(t, server.URL+"/v1")
-			html, _, err := fs.ResolveURL("http://fixture.invalid/page")
+			html, _, err := fs.ResolveURLCtx(context.Background(), "http://fixture.invalid/page")
 			require.NoError(t, err)
 			assert.Equal(t, "<html>fixture</html>", html)
 			require.Len(t, requests, 2)
