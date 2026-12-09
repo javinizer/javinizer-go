@@ -158,7 +158,6 @@ func registerAPIV1Routes(router *gin.Engine, rt *core.APIRuntime) {
 		movie.WithOfflineEvidence(rt.BeginOfflineScrapeEvidence),
 		movie.WithSecurityConfigFn(func() *core.SecurityNarrowConfig { return rt.GetAPIConfig().SecurityConfig() }),
 		movie.WithPosterGenFn(rt.GetPosterGen),
-		movie.WithRequestTimeoutFn(func() time.Duration { return rt.GetAPIConfig().RequestTimeout }),
 		movie.WithHistoryRepo(deps.Repos.HistoryRepo),
 	)
 	tokenSvc := token.NewTokenService(deps.Repos.ApiTokenRepo)

@@ -104,7 +104,7 @@ func TestRunCanceledContextPreservesBorrowedDependencies(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set("scrapers", e2emock.Name))
 
 	movie, results, err := scrape.Run(ctx, cmd, []string{"GOOD-702"}, configPath, deps)
-	require.EqualError(t, err, "scrape timed out")
+	require.EqualError(t, err, "No results from any scraper: "+e2emock.Name+": scrape canceled")
 	assert.Nil(t, movie)
 	assert.Nil(t, results)
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)

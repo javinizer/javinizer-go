@@ -447,3 +447,21 @@ type netTimeoutError struct{}
 func (netTimeoutError) Error() string   { return "i/o timeout" }
 func (netTimeoutError) Timeout() bool   { return true }
 func (netTimeoutError) Temporary() bool { return true }
+
+func TestQueryWithBreaker_DeadContextKeepsHalfOpenProbe(t *testing.T) {
+	s := &Scraper{breaker: newScraperCircuitBreaker(1)}
+	name := "recovering"
+	s.breaker.recordOutcome(name, &models.ScraperError{Kind: models.ScraperErrorKindUnavailable, Scraper: name})
+	s.breaker.trippedAt[name] = time.Now().Add(-2 * s.breaker.cooldown)
+	dead, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	call := &countingScraper{name: name, result: &models.ScraperResult{Source: name, ID: "MOVIE-001"}}
+	outcome := s.queryWithBreaker(dead, "MOVIE-001", "", call)
+	require.NotNil(t, outcome.failure)
+	assert.Equal(t, "scrape canceled", outcome.failure.Message)
+
+	outcome = s.queryWithBreaker(context.Background(), "MOVIE-001", "", call)
+	require.NotNil(t, outcome.result, "a query on a dead context must not spend the half-open probe")
+	assert.Equal(t, 1, call.searchCalls)
+}

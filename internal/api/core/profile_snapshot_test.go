@@ -348,7 +348,6 @@ func TestSnapshotForProfile_WorkerBatchConfigAndErrorPaths(t *testing.T) {
 	cfg.Output.Download.DownloadPoster = false
 	cfg.Performance.MaxWorkers = 3
 	cfg.Performance.WorkerTimeout = 20
-	cfg.Scrapers.RequestTimeoutSeconds = 12
 	rt, repo, _ := setupProfileRuntime(t, cfg)
 	ctx := context.Background()
 
@@ -382,7 +381,6 @@ func TestSnapshotForProfile_WorkerBatchConfigAndErrorPaths(t *testing.T) {
 	assert.False(t, batchCfg.PosterDisabled)
 	assert.Equal(t, 3, batchCfg.MaxWorkers)
 	assert.Equal(t, 20*time.Second, batchCfg.WorkerTimeout)
-	assert.Equal(t, 12*time.Second, batchCfg.RequestTimeout)
 	assert.Equal(t, []string{"dmm"}, batchCfg.ScraperPriority)
 
 	rt.InvalidateWorkflowCaches()

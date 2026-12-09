@@ -3,6 +3,7 @@ package movie
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,223 +21,111 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type deadlineCapturingWorkflow struct {
-	gotDeadline      bool
-	deadline         time.Time
-	blockUntilCancel bool
+type slowWorkflow struct {
+	workflow.WorkflowInterface
+	delay  time.Duration
+	failed *scrape.ScrapeResult
 }
 
-func (w *deadlineCapturingWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	dl, ok := ctx.Deadline()
-	w.gotDeadline = ok
-	w.deadline = dl
-	if w.blockUntilCancel {
-		<-ctx.Done()
-		return &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: ctx.Err().Error()}, nil, nil
+func (w slowWorkflow) Scrape(_ context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+	time.Sleep(w.delay)
+	if w.failed != nil {
+		return w.failed, &workflow.OrchestrationMeta{}, nil
 	}
-	return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: cmd.MovieID}}, &workflow.OrchestrationMeta{}, nil
-}
-
-func (w *deadlineCapturingWorkflow) Apply(ctx context.Context, cmd workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-
-func (w *deadlineCapturingWorkflow) Preview(ctx context.Context, cmd workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-
-func (w *deadlineCapturingWorkflow) Compare(ctx context.Context, cmd workflow.CompareCmd) (*workflow.CompareResult, error) {
-	dl, ok := ctx.Deadline()
-	w.gotDeadline = ok
-	w.deadline = dl
-	if w.blockUntilCancel {
-		<-ctx.Done()
-		return nil, ctx.Err()
+	id := cmd.MovieID
+	if id == "" {
+		id = cmd.RawInput
 	}
+	return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: id}}, &workflow.OrchestrationMeta{}, nil
+}
+
+func (w slowWorkflow) Compare(context.Context, workflow.CompareCmd) (*workflow.CompareResult, error) {
+	time.Sleep(w.delay)
 	return &workflow.CompareResult{}, nil
 }
 
-func (w *deadlineCapturingWorkflow) ScanAndMatch(ctx context.Context, cmd workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
+var timedOutScrape = &scrape.ScrapeResult{
+	Status:          scrape.StatusFailed,
+	Message:         "No results from any scraper: r18dev: scrape timed out",
+	FailureKind:     models.ScraperErrorKindUnavailable,
+	FailureScrapers: []string{"r18dev"},
 }
 
-func TestScrapeMovie_RequestTimeoutApplied(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 5 * time.Second },
-	}
-
+func serveMovieRoute(t *testing.T, deps MovieDeps, method, route, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	router := gin.New()
-	router.POST("/scrape", scrapeMovie(deps))
-
-	body := `{"id":"TEST-001"}`
-	req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(body))
+	switch {
+	case strings.HasSuffix(route, "/rescrape"):
+		router.POST(route, rescrapeMovie(deps))
+	case strings.HasSuffix(route, "/compare-nfo"):
+		router.POST(route, compareNFO(deps))
+	default:
+		router.POST(route, scrapeMovie(deps))
+	}
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, wf.gotDeadline, "scrape context should have a deadline")
-	if wf.gotDeadline {
-		remaining := time.Until(wf.deadline)
-		assert.LessOrEqual(t, remaining, 5*time.Second, "deadline should be <= 5s")
-		assert.Greater(t, remaining, 3*time.Second, "deadline should not have expired")
-	}
+	return w
 }
 
-func TestScrapeMovie_RequestTimeoutZeroSkipsDeadline(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 0 },
-	}
-
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(deps))
-
-	body := `{"id":"TEST-001"}`
-	req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.False(t, wf.gotDeadline, "scrape context should NOT have a deadline when timeout is zero")
-}
-
-func TestScrapeMovie_RequestTimeoutNilSkipsDeadline(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{}
-	deps := MovieDeps{
-		WorkflowFn: func() workflow.WorkflowInterface { return wf },
-	}
-
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(deps))
-
-	body := `{"id":"TEST-001"}`
-	req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.False(t, wf.gotDeadline, "scrape context should NOT have a deadline when RequestTimeoutFn is nil")
-}
-
-func TestRescrapeMovie_RequestTimeoutApplied(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 5 * time.Second },
-	}
-
-	router := gin.New()
-	router.POST("/movies/:id/rescrape", rescrapeMovie(deps))
-
-	body := `{"selected_scrapers":["r18dev"],"force":false}`
-	req := httptest.NewRequest(http.MethodPost, "/movies/TEST-001/rescrape", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.True(t, wf.gotDeadline, "rescrape context should have a deadline")
-}
-
-func TestCompareNFO_RequestTimeoutApplied(t *testing.T) {
+func TestMovieRoutesSucceedWhenScrapeOutlastsRequestTimeout(t *testing.T) {
 	tmpDir := t.TempDir()
 	nfoPath := filepath.Join(tmpDir, "test.nfo")
-	err := os.WriteFile(nfoPath, []byte("<movie></movie>"), 0644)
+	require.NoError(t, os.WriteFile(nfoPath, []byte("<movie></movie>"), 0644))
+	compareBody, err := json.Marshal(map[string]any{"nfo_path": nfoPath, "selected_scrapers": []string{"r18dev"}})
 	require.NoError(t, err)
 
-	wf := &deadlineCapturingWorkflow{}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 5 * time.Second },
-		AllowedDirs:      []string{tmpDir},
+	for _, tc := range []struct{ name, route, target, body string }{
+		{"scrape", "/scrape", "/scrape", `{"id":"TEST-001"}`},
+		{"rescrape", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"]}`},
+		{"compare", "/movies/:id/compare-nfo", "/movies/TEST-001/compare-nfo", string(compareBody)},
+		{"scrape with offline evidence", "/scrape", "/scrape", `{"id":"TEST-001","show_offline_evidence":true}`},
+		{"rescrape with offline evidence", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"],"show_offline_evidence":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := MovieDeps{
+				WorkflowFn:  func() workflow.WorkflowInterface { return slowWorkflow{delay: 50 * time.Millisecond} },
+				AllowedDirs: []string{tmpDir},
+			}
+			w := serveMovieRoute(t, deps, http.MethodPost, tc.route, tc.target, tc.body)
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		})
 	}
-
-	router := gin.New()
-	router.POST("/movies/:id/compare-nfo", compareNFO(deps))
-
-	bodyBytes, err := json.Marshal(map[string]interface{}{
-		"nfo_path":          nfoPath,
-		"selected_scrapers": []string{"r18dev"},
-	})
-	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/movies/TEST-001/compare-nfo", strings.NewReader(string(bodyBytes)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.True(t, wf.gotDeadline, "compare context should have a deadline")
 }
 
-func TestScrapeMovie_RequestTimeoutExpired(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{blockUntilCancel: true}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 50 * time.Millisecond },
+func TestMovieRoutesReturnGatewayTimeoutWhenScrapersAreUnavailable(t *testing.T) {
+	for _, tc := range []struct{ name, route, target, body string }{
+		{"scrape", "/scrape", "/scrape", `{"id":"TEST-001"}`},
+		{"rescrape", "/movies/:id/rescrape", "/movies/TEST-001/rescrape", `{"selected_scrapers":["r18dev"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return slowWorkflow{failed: timedOutScrape} }}
+			w := serveMovieRoute(t, deps, http.MethodPost, tc.route, tc.target, tc.body)
+			assert.Equal(t, http.StatusGatewayTimeout, w.Code)
+			assert.JSONEq(t, `{"error":"No results from any scraper: r18dev: scrape timed out"}`, w.Body.String())
+		})
 	}
-
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(deps))
-
-	body := `{"id":"TEST-001"}`
-	req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusGatewayTimeout, w.Code)
 }
 
-func TestRescrapeMovie_RequestTimeoutExpired(t *testing.T) {
-	wf := &deadlineCapturingWorkflow{blockUntilCancel: true}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 50 * time.Millisecond },
-	}
+type unavailableCompareWorkflow struct{ workflow.WorkflowInterface }
 
-	router := gin.New()
-	router.POST("/movies/:id/rescrape", rescrapeMovie(deps))
-
-	body := `{"selected_scrapers":["r18dev"],"force":false}`
-	req := httptest.NewRequest(http.MethodPost, "/movies/TEST-001/rescrape", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusGatewayTimeout, w.Code)
+func (unavailableCompareWorkflow) Compare(context.Context, workflow.CompareCmd) (*workflow.CompareResult, error) {
+	return nil, fmt.Errorf("%w for TEST-001", workflow.ErrScrapeUnavailable)
 }
 
-func TestCompareNFO_RequestTimeoutExpired(t *testing.T) {
+func TestCompareReturnsGatewayTimeoutWhenScrapersAreUnavailable(t *testing.T) {
 	tmpDir := t.TempDir()
 	nfoPath := filepath.Join(tmpDir, "test.nfo")
-	err := os.WriteFile(nfoPath, []byte("<movie></movie>"), 0644)
+	require.NoError(t, os.WriteFile(nfoPath, []byte("<movie></movie>"), 0644))
+	body, err := json.Marshal(map[string]any{"nfo_path": nfoPath, "selected_scrapers": []string{"r18dev"}})
 	require.NoError(t, err)
+	deps := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return unavailableCompareWorkflow{} }, AllowedDirs: []string{tmpDir}}
 
-	wf := &deadlineCapturingWorkflow{blockUntilCancel: true}
-	deps := MovieDeps{
-		WorkflowFn:       func() workflow.WorkflowInterface { return wf },
-		RequestTimeoutFn: func() time.Duration { return 50 * time.Millisecond },
-		AllowedDirs:      []string{tmpDir},
-	}
-
-	router := gin.New()
-	router.POST("/movies/:id/compare-nfo", compareNFO(deps))
-
-	bodyBytes, err := json.Marshal(map[string]interface{}{
-		"nfo_path":          nfoPath,
-		"selected_scrapers": []string{"r18dev"},
-	})
-	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/movies/TEST-001/compare-nfo", strings.NewReader(string(bodyBytes)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := serveMovieRoute(t, deps, http.MethodPost, "/movies/:id/compare-nfo", "/movies/TEST-001/compare-nfo", string(body))
 
 	assert.Equal(t, http.StatusGatewayTimeout, w.Code)
+	assert.JSONEq(t, `{"error":"No scraped data available for comparison: scrapers timed out or were unreachable"}`, w.Body.String())
 }
 
 func TestStallServer_Requests(t *testing.T) {

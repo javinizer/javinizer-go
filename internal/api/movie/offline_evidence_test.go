@@ -44,25 +44,21 @@ func (p evidenceCancelPoster) GeneratePoster(ctx context.Context, _ string, _ *m
 	return ctx.Err()
 }
 
-func TestOfflineEvidenceMovieDeadlineCoversAdmission(t *testing.T) {
+func TestOfflineEvidenceMovieCancelledAdmissionSkipsWorkflow(t *testing.T) {
 	for _, rescrape := range []bool{false, true} {
 		t.Run(map[bool]string{false: "scrape", true: "rescrape"}[rescrape], func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				released, called := false, false
-				deps := MovieDeps{RequestTimeoutFn: func() time.Duration { return time.Second }, WorkflowFn: func() workflow.WorkflowInterface { called = true; return nil }, BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
-					deadline, ok := ctx.Deadline()
-					require.True(t, ok)
-					require.Equal(t, time.Second, time.Until(deadline))
-					<-ctx.Done()
-					return ctx, func() { released = true }, nil
-				}}
-				r, req := evidenceMovieRouter(deps, rescrape)
-				response := httptest.NewRecorder()
-				r.ServeHTTP(response, req)
-				require.Equal(t, http.StatusGatewayTimeout, response.Code)
-				require.True(t, released)
-				require.False(t, called)
-			})
+			released, called := false, false
+			deps := MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { called = true; return nil }, BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				return cancelled, func() { released = true }, nil
+			}}
+			r, req := evidenceMovieRouter(deps, rescrape)
+			response := httptest.NewRecorder()
+			r.ServeHTTP(response, req)
+			require.Equal(t, http.StatusGatewayTimeout, response.Code)
+			require.True(t, released)
+			require.False(t, called)
 		})
 	}
 }
@@ -102,17 +98,11 @@ func TestOfflineEvidenceMovieShutdownReachesPosterAndJoins(t *testing.T) {
 	}
 }
 
-func TestOfflineEvidenceMovieEarlyDeadlineFailureAndPanicRelease(t *testing.T) {
-	earlier := time.Now().Add(time.Second)
-	ctx, cancel := context.WithDeadline(t.Context(), earlier)
-	defer cancel()
-	deps := MovieDeps{RequestTimeoutFn: func() time.Duration { return time.Hour }, BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
-		got, ok := ctx.Deadline()
-		require.True(t, ok)
-		require.Equal(t, earlier, got)
+func TestOfflineEvidenceMovieAdmissionFailureAndPanicRelease(t *testing.T) {
+	deps := MovieDeps{BeginOfflineEvidence: func(ctx context.Context, _ bool) (context.Context, func(), error) {
 		return ctx, nil, errors.New("admission refused")
 	}}
-	_, release, err := deps.beginEvidence(ctx, true)
+	_, release, err := deps.beginEvidence(t.Context(), true)
 	require.Error(t, err)
 	require.Nil(t, release)
 	rt := core.NewAPIRuntime(nil)

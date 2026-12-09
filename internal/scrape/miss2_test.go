@@ -114,8 +114,6 @@ func TestScrapeMiss2_QueryAll_MultipleScrapers(t *testing.T) {
 	assert.Len(t, failures, 1)
 }
 
-// --- queryAll: context cancelled adds context error ---
-
 func TestScrapeMiss2_QueryAll_ContextCancelled(t *testing.T) {
 	s := &Scraper{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -125,20 +123,14 @@ func TestScrapeMiss2_QueryAll_ContextCancelled(t *testing.T) {
 		&mockScraper{name: "test1", enabled: true, result: &models.ScraperResult{ID: "TEST-001"}},
 		&mockScraper{name: "test2", enabled: true, result: &models.ScraperResult{ID: "TEST-001"}},
 	}
-	_, failures := s.queryAll(ctx, "TEST-001", "test-001", "", scrapers, time.Now())
-	// The appended parent-context failure must be friendly and typed, never
-	// the raw "context canceled" sentinel leaking into buildNoResultsError.
-	var contextFailure *models.ScraperError
-	for i := range failures {
-		if failures[i].Scraper == "context" {
-			contextFailure = &failures[i]
-			break
-		}
+	results, failures := s.queryAll(ctx, "TEST-001", "test-001", "", scrapers, time.Now())
+	assert.Empty(t, results)
+	require.Len(t, failures, 2)
+	for i, name := range []string{"test1", "test2"} {
+		assert.Equal(t, name, failures[i].Scraper)
+		assert.Equal(t, models.ScraperErrorKindUnavailable, failures[i].Kind)
+		assert.Equal(t, "scrape canceled", failures[i].Message)
 	}
-	require.NotNil(t, contextFailure, "expected a classified parent-context failure")
-	assert.Equal(t, models.ScraperErrorKindUnavailable, contextFailure.Kind)
-	assert.Equal(t, "scrape canceled", contextFailure.Message)
-	assert.NotContains(t, contextFailure.Message, "context canceled")
 }
 
 // --- querySingle: panic in Search recovered by safeSearch ---

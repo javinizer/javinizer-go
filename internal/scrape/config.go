@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"context"
+	"time"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -22,6 +23,7 @@ type Config struct {
 	TempDir                 string
 	CollisionPolicy         string
 	TrustedCollisionSources []string
+	QueryTimeout            time.Duration
 }
 
 // Translator is the interface for applying metadata translation to a scraped Movie.
@@ -105,7 +107,8 @@ func (a *translationAdapter) Translate(ctx context.Context, movie *models.Movie)
 // cfg.Metadata.Translation.Enabled, cfg.Metadata.Translation.TargetLanguage,
 // cfg.Metadata.Translation.SettingsHash(), cfg.Metadata.ActressDatabase.Enabled,
 // cfg.Metadata.ActressDatabase.CollisionPolicy, cfg.Metadata.ActressDatabase.TrustedCollisionSources,
-// cfg.Scrapers.ScrapeActress, cfg.Scrapers.UserAgent, cfg.Scrapers.Referer, cfg.System.TempDir
+// cfg.Scrapers.ScrapeActress, cfg.Scrapers.UserAgent, cfg.Scrapers.Referer, cfg.System.TempDir,
+// cfg.Scrapers.RequestTimeoutSeconds
 func ConfigFromAppConfig(cfg *config.Config) *Config {
 	if cfg == nil {
 		return nil
@@ -122,6 +125,7 @@ func ConfigFromAppConfig(cfg *config.Config) *Config {
 		TempDir:                 cfg.System.TempDir,
 		CollisionPolicy:         cfg.Metadata.ActressDatabase.CollisionPolicy,
 		TrustedCollisionSources: cfg.Metadata.ActressDatabase.TrustedCollisionSources,
+		QueryTimeout:            time.Duration(cfg.Scrapers.RequestTimeoutSeconds) * time.Second,
 	}
 	if c.TranslationEnabled {
 		c.TranslationSettingsHash = cfg.Metadata.Translation.SettingsHash()

@@ -83,8 +83,10 @@ diagnostics. They never turn a failed movie scrape into success. Stale/future
 observations and failed providers do not disclose candidate names as usable data.
 
 Opted-in server-task admission precedes resource/DB access. Shutdown closes that
-admission, cancels and joins all admitted work before dependencies close. The
-synchronous API request deadline covers artifact loading and post-scrape stages.
+admission, cancels and joins all admitted work before dependencies close. In a
+synchronous API request, the scraper query budget (`scrapers.request_timeout_seconds`)
+bounds only the scraper queries. Artifact loading and post-scrape stages run under
+the request context, so client disconnect and server shutdown still end them.
 Async batch ownership is server-linked, not tied to the initiating HTTP request.
 
 ## Validation boundary

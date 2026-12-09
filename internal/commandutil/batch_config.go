@@ -16,7 +16,6 @@ func BatchJobConfigFromAppConfig(cfg *config.Config) worker.BatchJobConfig {
 	return worker.BatchJobConfig{
 		MaxWorkers:      cfg.Performance.MaxWorkers,
 		WorkerTimeout:   time.Duration(cfg.Performance.WorkerTimeout) * time.Second,
-		RequestTimeout:  time.Duration(cfg.Scrapers.RequestTimeoutSeconds) * time.Second,
 		ScraperPriority: cfg.Scrapers.Priority,
 		NFOEnabled:      cfg.Metadata.NFO.Feature.Enabled,
 		PosterDisabled:  !cfg.Output.Download.DownloadPoster,

@@ -138,7 +138,7 @@ func (s *Scraper) queryWithFallback(ctx context.Context, movieID, resolvedMovieI
 	}
 
 	results, failures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, primary, startTime)
-	if len(fallback) == 0 || ctx.Err() != nil || hasMetadataResult(results, primary) {
+	if len(fallback) == 0 || hasMetadataResult(results, primary) {
 		return results, failures
 	}
 	fallbackResults, fallbackFailures := s.queryAll(ctx, movieID, resolvedMovieID, rawInput, fallback, startTime)
@@ -192,12 +192,6 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 	for i, scraper := range scrapers {
 		i, scraper := i, scraper
 		g.Go(func() error {
-			// Respect cancellation: don't start new scrapers if context is already done.
-			select {
-			case <-gCtx.Done():
-				return gCtx.Err()
-			default:
-			}
 			outcomes[i] = s.queryWithBreaker(gCtx, resolvedMovieID, rawInput, scraper)
 			return nil // errors are captured in outcomes[i].failure
 		})
@@ -211,20 +205,12 @@ func (s *Scraper) queryAll(ctx context.Context, movieID, resolvedMovieID, rawInp
 	results := make([]*models.ScraperResult, 0, len(scrapers))
 	failures := make([]models.ScraperError, 0)
 	for _, outcome := range outcomes {
-		if outcome.result != nil {
+		switch {
+		case outcome.result != nil:
 			results = append(results, outcome.result)
-			continue
-		}
-		if outcome.failure != nil {
+		case outcome.failure != nil:
 			failures = append(failures, *outcome.failure)
 		}
-	}
-
-	// If the parent context was cancelled, append a classified context error
-	// so its message is friendly ("scrape timed out"/"scrape canceled") and
-	// its Kind is unavailable, rather than a raw sentinel.
-	if ctx.Err() != nil {
-		failures = append(failures, *classifyContextError("context", ctx.Err()))
 	}
 
 	return results, failures
@@ -453,6 +439,11 @@ func (s *Scraper) shouldSkipPlaceholderFilter(scraperName string) bool {
 }
 
 func (s *Scraper) queryWithBreaker(ctx context.Context, movieID, rawInput string, scraper models.Scraper) queryOutcome {
+	// A dead context must not reach the breaker: skipFailure would spend the
+	// half-open probe on a query that cannot run.
+	if err := ctx.Err(); err != nil {
+		return queryOutcome{failure: classifyContextError(scraper.Name(), err)}
+	}
 	if s.breaker != nil {
 		if skip := s.breaker.skipFailure(scraper.Name()); skip != nil {
 			return queryOutcome{failure: skip}

@@ -392,10 +392,16 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 	if candidates := s.registry.GetInstancesByPriorityForInput(scraperNames, cmd.MovieID); allImageOnly(candidates) {
 		return noMetadataSourceResult(cmd.MovieID, candidates, startTime), nil
 	}
-	resolvedID := s.resolveContentID(ctx, cmd.MovieID, scraperNames)
+	queryCtx := ctx
+	if s.cfg.QueryTimeout > 0 {
+		var cancel context.CancelFunc
+		queryCtx, cancel = context.WithTimeout(ctx, s.cfg.QueryTimeout)
+		defer cancel()
+	}
+	resolvedID := s.resolveContentID(queryCtx, cmd.MovieID, scraperNames)
 	scrapers := s.registry.GetInstancesByPriorityForInput(scraperNames, resolvedID)
 
-	results, failures := s.queryWithFallback(ctx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
+	results, failures := s.queryWithFallback(queryCtx, cmd.MovieID, resolvedID, cmd.RawInput, scrapers, startTime)
 	if len(results) == 0 {
 		kind := classifyFailures(failures)
 		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil

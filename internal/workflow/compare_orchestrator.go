@@ -93,6 +93,9 @@ func (o *compareOrchImpl) Execute(ctx context.Context, cmd CompareCmd) (*Compare
 		return nil, fmt.Errorf("%w for %s: %s", ErrScrapeFailed, cmd.MovieID, scrapeErr.Error())
 	}
 	if scrapeResult == nil || scrapeResult.Movie == nil {
+		if scrapeResult != nil && scrapeResult.FailureKind == models.ScraperErrorKindUnavailable {
+			return nil, fmt.Errorf("%w for %s", ErrScrapeUnavailable, cmd.MovieID)
+		}
 		return nil, fmt.Errorf("%w for %s", ErrScrapeNoResult, cmd.MovieID)
 	}
 	result.ScrapedData = scrapeResult.Movie

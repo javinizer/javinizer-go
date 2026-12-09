@@ -1,7 +1,6 @@
 package movie
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -35,8 +34,8 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			return
 		}
 
-		// Admit before workflow/dependency access. The configured deadline also
-		// covers artifact loading; an earlier caller deadline is never extended.
+		// Admit before workflow/dependency access. The scraper query budget
+		// bounds the scrape; artifact loading runs under the request context.
 		scrapeCtx, releaseEvidence, admissionErr := deps.beginEvidence(c.Request.Context(), req.ShowOfflineEvidence)
 		if admissionErr != nil {
 			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
@@ -67,13 +66,6 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "workflow not available"})
 			return
 		}
-		if !req.ShowOfflineEvidence && deps.RequestTimeoutFn != nil {
-			if rt := deps.RequestTimeoutFn(); rt > 0 {
-				var cancel context.CancelFunc
-				scrapeCtx, cancel = context.WithTimeout(scrapeCtx, rt)
-				defer cancel()
-			}
-		}
 		result, meta, err := wf.Scrape(scrapeCtx, cmd)
 		if scrapeCtx.Err() != nil {
 			c.JSON(http.StatusGatewayTimeout, contracts.ErrorResponse{Error: "scrape timed out"})
@@ -89,7 +81,7 @@ func rescrapeMovie(deps MovieDeps) gin.HandlerFunc {
 			if result.Message != "" {
 				errMsg = result.Message
 			}
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errMsg})
+			c.JSON(failedScrapeStatus(result), contracts.ErrorResponse{Error: errMsg})
 			return
 		}
 

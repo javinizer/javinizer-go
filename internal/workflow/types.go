@@ -21,6 +21,8 @@ var (
 	// but returns no data.
 	ErrScrapeNoResult = errors.New("scrape returned no result")
 
+	ErrScrapeUnavailable = errors.New("scrape sources unavailable")
+
 	// ErrMergeFailed is returned when the NFO/scraper merge step fails.
 	ErrMergeFailed = errors.New("merge failed")
 )

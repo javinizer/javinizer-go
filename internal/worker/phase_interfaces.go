@@ -29,19 +29,17 @@ const defaultWorkerTimeout = 5 * time.Minute
 // Construct via newConcurrencyConfig to apply defaults — zero-value fields
 // are replaced with the provided defaults.
 type concurrencyConfig struct {
-	MaxWorkers     int
-	WorkerTimeout  time.Duration
-	RequestTimeout time.Duration
+	MaxWorkers    int
+	WorkerTimeout time.Duration
 }
 
 // newConcurrencyConfig constructs a concurrencyConfig, applying defaults for
 // any zero or negative values. This is the single source of truth for default
 // resolution — callers should not duplicate the if/else logic.
-func newConcurrencyConfig(maxWorkers int, workerTimeout, requestTimeout time.Duration, defaultMaxWorkers int, defaultWorkerTimeout time.Duration) concurrencyConfig {
+func newConcurrencyConfig(maxWorkers int, workerTimeout time.Duration, defaultMaxWorkers int, defaultWorkerTimeout time.Duration) concurrencyConfig {
 	cc := concurrencyConfig{
-		MaxWorkers:     maxWorkers,
-		WorkerTimeout:  workerTimeout,
-		RequestTimeout: requestTimeout,
+		MaxWorkers:    maxWorkers,
+		WorkerTimeout: workerTimeout,
 	}
 	if cc.MaxWorkers <= 0 {
 		cc.MaxWorkers = defaultMaxWorkers
@@ -53,7 +51,7 @@ func newConcurrencyConfig(maxWorkers int, workerTimeout, requestTimeout time.Dur
 	} else {
 		resolved = timeout.FromDuration(cc.WorkerTimeout, "config:performance.worker_timeout")
 	}
-	logging.Debugf("Worker concurrency: maxWorkers=%d workerTimeout=%s requestTimeout=%s", cc.MaxWorkers, resolved, cc.RequestTimeout)
+	logging.Debugf("Worker concurrency: maxWorkers=%d workerTimeout=%s", cc.MaxWorkers, resolved)
 	return cc
 }
 
