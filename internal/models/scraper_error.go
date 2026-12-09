@@ -11,11 +11,12 @@ type ScraperErrorKind string
 
 // ScraperErrorKind values classifying categories of scraper failures.
 const (
-	ScraperErrorKindUnknown     ScraperErrorKind = "unknown"
-	ScraperErrorKindNotFound    ScraperErrorKind = "not_found"
-	ScraperErrorKindUnavailable ScraperErrorKind = "unavailable"
-	ScraperErrorKindRateLimited ScraperErrorKind = "rate_limited"
-	ScraperErrorKindBlocked     ScraperErrorKind = "blocked"
+	ScraperErrorKindUnknown          ScraperErrorKind = "unknown"
+	ScraperErrorKindNotFound         ScraperErrorKind = "not_found"
+	ScraperErrorKindUnavailable      ScraperErrorKind = "unavailable"
+	ScraperErrorKindRateLimited      ScraperErrorKind = "rate_limited"
+	ScraperErrorKindBlocked          ScraperErrorKind = "blocked"
+	ScraperErrorKindNoMetadataSource ScraperErrorKind = "no_metadata_source"
 )
 
 // ScraperError is a typed scraper failure that worker/UI layers can classify

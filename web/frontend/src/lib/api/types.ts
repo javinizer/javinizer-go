@@ -485,7 +485,13 @@ export interface BatchScrapeResponse {
 	job_id: string;
 }
 
-export type ScraperErrorKind = 'not_found' | 'unavailable' | 'rate_limited' | 'blocked' | 'unknown';
+export type ScraperErrorKind =
+	| 'not_found'
+	| 'unavailable'
+	| 'rate_limited'
+	| 'blocked'
+	| 'no_metadata_source'
+	| 'unknown';
 
 export type FileResultErrorCode =
 	| ScraperErrorKind

@@ -389,6 +389,9 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 
 	// Phase 2: Query + aggregate
 	scraperNames := resolveScraperNames(cmd.SelectedScrapers, cmd.PriorityOverride, s.cfg)
+	if candidates := s.registry.GetInstancesByPriorityForInput(scraperNames, cmd.MovieID); allImageOnly(candidates) {
+		return noMetadataSourceResult(cmd.MovieID, candidates, startTime), nil
+	}
 	queryCtx := ctx
 	if s.cfg.QueryTimeout > 0 {
 		var cancel context.CancelFunc
@@ -404,8 +407,7 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 		return failedResult(cmd.MovieID, buildNoResultsError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil
 	}
 	if onlyImageResults(results, scrapers) {
-		kind := classifyImageOnlyFailures(failures)
-		return failedResult(cmd.MovieID, buildImageOnlyError(failures), kind, failingScrapersForKind(failures, kind), startTime), nil
+		return imageOnlyFailedResult(cmd.MovieID, failures, scrapers, startTime), nil
 	}
 
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 0.7, "Aggregating metadata...")

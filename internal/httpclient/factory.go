@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -171,6 +172,7 @@ func NewRestyClient(proxyProfile *models.ProxyProfile, timeout time.Duration, re
 	client := resty.New()
 	client.SetTimeout(timeout)
 	client.SetRetryCount(retries)
+	client.AddRetryCondition(retryFailedBeforeResponse)
 	client.SetTransport(transport)
 
 	return client, nil
@@ -182,10 +184,22 @@ func NewRestyClientNoProxy(timeout time.Duration, retries int) *resty.Client {
 	client := resty.New()
 	client.SetTimeout(timeout)
 	client.SetRetryCount(retries)
+	client.AddRetryCondition(retryFailedBeforeResponse)
 
 	logging.Debugf("HTTPClient: Creating transport without proxy")
 	client.SetTransport(newDirectTransport())
 	return client
+}
+
+// retryFailedBeforeResponse retries a request whose connection failed before
+// any response arrived, unless it timed out: a timed-out attempt already used
+// the whole timeout, so retrying would multiply the wait. Resty passes a nil
+// response for its own pre-request errors and a response with RawResponse set
+// when response middleware such as SetResult parsing fails; neither is retried.
+func retryFailedBeforeResponse(resp *resty.Response, err error) bool {
+	var netErr net.Error
+	timedOut := errors.As(err, &netErr) && netErr.Timeout()
+	return err != nil && resp != nil && resp.RawResponse == nil && !timedOut
 }
 
 // NewRestyClientWithFlareSolverr creates a resty.Client with optional FlareSolverr support
