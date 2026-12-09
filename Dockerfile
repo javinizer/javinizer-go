@@ -32,7 +32,6 @@ FROM golang:1.27-alpine AS go-builder
 WORKDIR /build
 
 # Install build dependencies
-# Install runtime dependencies including Chromium for browser automation
 RUN apk add --no-cache \
     git \
     ca-certificates \
