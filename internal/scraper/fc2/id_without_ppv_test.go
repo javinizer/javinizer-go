@@ -40,3 +40,21 @@ func TestFC2TitleWithoutPPVHasIDPrefixStripped(t *testing.T) {
 	result := ParseHTML(mustDoc(t, html), html, "https://adult.contents.fc2.com/article/1234567/")
 	assert.Equal(t, "Test Movie", result.Title)
 }
+
+// Making PPV optional must not let FC2 claim inputs that only contain "fc2"
+// inside another token, or cut an over-long number down to an article ID.
+func TestFC2DoesNotClaimFC2InsideOtherTokens(t *testing.T) {
+	s := newFC2HTTPTScraper(httptest.NewServer(http.NotFoundHandler()), true)
+	for _, input := range []string{
+		"ABCFC2-12345",
+		"HEYFC2 123456",
+		"https://javdb.com/v/abcfc212345",
+		"FC2-12345678901",
+		"FC2-PPV-12345678901",
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, ok := s.ResolveSearchQuery(input)
+			assert.False(t, ok)
+		})
+	}
+}
