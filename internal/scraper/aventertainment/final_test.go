@@ -251,15 +251,6 @@ func TestIsAVEBonusScreenshotURLFinal(t *testing.T) {
 	}
 }
 
-func TestNormalizeComparableIDFinal(t *testing.T) {
-	if normalizeComparableID("dlABC-123") != "abc123" {
-		t.Errorf("expected dl prefix stripped")
-	}
-	if normalizeComparableID("stXYZ-456") != "xyz456" {
-		t.Errorf("expected st prefix stripped")
-	}
-}
-
 func TestExtractDescriptionFinal(t *testing.T) {
 	htmlStr := `<html><body>
 <div class="product-description">This is a test description of the movie content.</div>

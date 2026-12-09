@@ -28,8 +28,8 @@ func testSettings(baseURL string) *models.ScraperSettings {
 func TestSearch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/") && r.URL.RawQuery == "search_keyword=ABC-123":
-			_, _ = fmt.Fprint(w, `<html><body><a href="/i/item12345">Result</a></body></html>`)
+		case r.URL.Query().Get("search_keyword") == "ABC-123":
+			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "ABC-123 Result")))
 		case r.URL.Path == "/i/item12345":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = fmt.Fprint(w, `<html><head>
@@ -122,9 +122,6 @@ func TestParseDetailPage_Fallbacks(t *testing.T) {
 }
 
 func TestHelpers(t *testing.T) {
-	if got := findFirstDetailLink(`<a href="/i/item12345">x</a>`, "https://dl.getchu.com"); got != "https://dl.getchu.com/i/item12345" {
-		t.Fatalf("findFirstDetailLink = %q", got)
-	}
 	if got := normalizeFullWidthDigits("１２３ ４５"); got != "123 45" {
 		t.Fatalf("normalizeFullWidthDigits = %q", got)
 	}
@@ -464,7 +461,7 @@ func TestScraper_GetURL_Search(t *testing.T) {
 		// Search keyword responses
 		if strings.Contains(query, "search_keyword") {
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = fmt.Fprint(w, `<html><body><a href="/i/item12345">Result</a></body></html>`)
+			_, _ = fmt.Fprint(w, dlgetchuSearchPage(dlgetchuResult("12345", "ABC-123 Result")))
 			return
 		}
 
@@ -493,48 +490,6 @@ func TestScraper_GetURL_Search(t *testing.T) {
 	url, err := s.GetURL(context.Background(), "ABC-123")
 	assert.NoError(t, err, "GetURL should succeed with search fallback")
 	assert.Contains(t, url, "/i/item12345")
-}
-
-// TestFindFirstDetailLink tests findFirstDetailLink utility
-func TestFindFirstDetailLink(t *testing.T) {
-	tests := []struct {
-		name     string
-		html     string
-		baseURL  string
-		expected string
-	}{
-		{
-			name:     "Basic link",
-			html:     `<a href="/i/item12345">Result</a>`,
-			baseURL:  "https://dl.getchu.com",
-			expected: "https://dl.getchu.com/i/item12345",
-		},
-		{
-			name:     "Multiple links",
-			html:     `<a href="/i/item12345">Result 1</a><a href="/i/item67890">Result 2</a>`,
-			baseURL:  "https://dl.getchu.com",
-			expected: "https://dl.getchu.com/i/item12345",
-		},
-		{
-			name:     "No links",
-			html:     `<html><body>no links</body></html>`,
-			baseURL:  "https://dl.getchu.com",
-			expected: "",
-		},
-		{
-			name:     "External link",
-			html:     `<a href="https://other.com/item">External</a>`,
-			baseURL:  "https://dl.getchu.com",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := findFirstDetailLink(tt.html, tt.baseURL)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
 }
 
 // TestExtractNumericID tests extractNumericID utility

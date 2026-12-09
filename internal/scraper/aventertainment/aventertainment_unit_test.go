@@ -1088,48 +1088,6 @@ func TestExtractID(t *testing.T) {
 	}
 }
 
-// TestNormalizeComparableID tests ID comparison normalization
-func TestNormalizeComparableID(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "standard ID",
-			input: "IPX-123",
-			want:  "ipx123",
-		},
-		{
-			name:  "DL prefix stripped",
-			input: "DL-IPX123",
-			want:  "ipx123",
-		},
-		{
-			name:  "ST prefix stripped",
-			input: "ST-IPX123",
-			want:  "ipx123",
-		},
-		{
-			name:  "underscore removed",
-			input: "IPX_123",
-			want:  "ipx123",
-		},
-		{
-			name:  "dash removed",
-			input: "IPX-123",
-			want:  "ipx123",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeComparableID(tt.input)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
 // TestResolveURL tests URL resolution
 func TestResolveURL(t *testing.T) {
 	tests := []struct {
