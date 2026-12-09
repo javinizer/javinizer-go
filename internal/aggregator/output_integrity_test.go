@@ -75,6 +75,15 @@ func TestAggregateRatingDiagnosticSurvivesFallback(t *testing.T) {
 				preferred: models.Rating{Score: 6, Votes: 100}, fallback: models.Rating{Score: 7.5, Votes: 200},
 				wantScore: 6, wantVotes: 100, wantSource: "r18dev",
 			},
+			{
+				name:      "votes-only preferred uses scored fallback",
+				preferred: models.Rating{Score: 0, Votes: 12}, fallback: models.Rating{Score: 8.4, Votes: 200},
+				wantScore: 8.4, wantVotes: 200, wantSource: "dmm",
+			},
+			{
+				name:      "votes without any score leaves rating absent",
+				preferred: models.Rating{Score: 0, Votes: 12}, fallback: models.Rating{Score: 0, Votes: 30},
+			},
 		} {
 			t.Run(entrypoint+"/"+tc.name, func(t *testing.T) {
 				priority := []string{"r18dev", "dmm"}
