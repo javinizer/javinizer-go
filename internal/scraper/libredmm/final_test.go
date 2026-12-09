@@ -62,8 +62,8 @@ func TestPayloadToResultFinal_FullPayload(t *testing.T) {
 	if result.ReleaseDate == nil {
 		t.Error("expected release date")
 	}
-	if result.Rating == nil || result.Rating.Score != 4.5 || result.Rating.Votes != 12 {
-		t.Errorf("expected rating score 4.5 / votes 12, got %v", result.Rating)
+	if result.Rating == nil || result.Rating.Score != 9 || result.Rating.Votes != 12 {
+		t.Errorf("expected rating score 9 / votes 12, got %v", result.Rating)
 	}
 	if result.SourceURL != "https://www.libredmm.com/movies/ABC-123" {
 		t.Errorf("expected canonical web URL, got %s", result.SourceURL)

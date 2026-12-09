@@ -277,7 +277,7 @@ func TestScraper_Search_Unauthorized(t *testing.T) {
 
 	_, err := s.Search(context.Background(), "IPX-535")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "API key required")
+	assert.Contains(t, err.Error(), "API key not authorized")
 }
 
 func TestNormalizeLanguage(t *testing.T) {

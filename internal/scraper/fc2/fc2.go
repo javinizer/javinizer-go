@@ -23,10 +23,10 @@ const defaultBaseURL = "https://adult.contents.fc2.com"
 
 var (
 	articleURLRegex   = regexp.MustCompile(`(?i)contents\.fc2\.com/article/(\d{5,10})`)
-	fc2IDRegex        = regexp.MustCompile(`(?i)fc2[\s_-]*ppv[\s_-]*(\d{5,10})`)
+	fc2IDRegex        = regexp.MustCompile(`(?i)fc2[\s_-]*(?:ppv[\s_-]*)?(\d{5,10})`)
 	ppvIDRegex        = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])ppv[\s_-]*(\d{5,10})(?:$|[^a-z0-9])`)
 	digitsOnlyRegex   = regexp.MustCompile(`^\d{5,10}$`)
-	idPrefixRegex     = regexp.MustCompile(`(?i)^fc2[\s_-]*ppv[\s_-]*\d+\s*[-:：]?\s*`)
+	idPrefixRegex     = regexp.MustCompile(`(?i)^fc2[\s_-]*(?:ppv[\s_-]*)?\d+\s*[-:：]?\s*`)
 	runtimeClockRegex = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?$`)
 	runtimeMinRegex   = regexp.MustCompile(`(\d{1,4})\s*(?:minutes|min|分)?`)
 	releaseDateRegex  = regexp.MustCompile(`(\d{4})[/-](\d{1,2})[/-](\d{1,2})`)

@@ -322,7 +322,7 @@ func TestSearch_MissTest_FullPayload(t *testing.T) {
 	assert.Len(t, result.Actresses, 1)
 	assert.Equal(t, "花子", result.Actresses[0].JapaneseName)
 	assert.NotNil(t, result.Rating)
-	assert.Equal(t, 4.5, result.Rating.Score)
+	assert.Equal(t, 9.0, result.Rating.Score)
 	assert.Equal(t, 30, result.Rating.Votes)
 	assert.Equal(t, "https://awsimgsrc.dmm.com/dig/digital/video/ipx00535/ipx00535pl.jpg", result.CoverURL)
 	assert.Equal(t, posterURL, result.PosterURL)

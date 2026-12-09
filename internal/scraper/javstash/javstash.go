@@ -226,7 +226,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	if resp.StatusCode() == http.StatusUnauthorized {
-		return nil, models.NewScraperNotFoundError("JAVStash", "invalid API key")
+		return nil, models.NewScraperStatusError("JAVStash", http.StatusUnauthorized, "invalid API key")
 	}
 
 	if resp.StatusCode() != http.StatusOK {
@@ -241,7 +241,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 
 	if len(graphQLResp.Errors) > 0 {
 		if strings.Contains(graphQLResp.Errors[0].Message, "Not authorized") {
-			return nil, models.NewScraperNotFoundError("JAVStash", "API key required for search")
+			return nil, models.NewScraperStatusError("JAVStash", http.StatusUnauthorized, "API key not authorized for search")
 		}
 		return nil, fmt.Errorf("javstash: GraphQL error: %s", graphQLResp.Errors[0].Message)
 	}
