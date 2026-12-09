@@ -21,6 +21,15 @@ type demotion struct {
 // Shared by the built-in tier and raw fallback spelling restoration.
 const channelContentIDPattern = `[hn]_\d+[a-z]+\d+(?:[ez](?:hd|ai|h)|[ez]|(?:hd|ai|h))?`
 
+// Studios that number releases by date (MMDDYY-NNN). The same digits name
+// different titles at each studio, so a studio prefix stays in the ID.
+const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com)?)?(?:pr)?|paco(?:pacomama)?|muramura)`
+
+// releaseSitePrefixRegex matches a leading download-site tag such as
+// "hhd800.com@" or "[jav101.com]-". Its digits would otherwise match the
+// no-hyphen ID shape before the real ID.
+var releaseSitePrefixRegex = regexp.MustCompile(`(?i)^[^a-z0-9]*(?:[a-z0-9]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club)[^a-z0-9]+`)
+
 // Matcher identifies JAV IDs from filenames
 type Matcher struct {
 	config         *Config
@@ -51,8 +60,10 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 	// Compile built-in pattern (covers most JAV IDs)
 	// Matches:
 	//   - DMM h_<digits> prefix format: h_1472smkcx003 (DMM content-ID format)
-	//   - Date-based uncensored IDs: 020326_001-1PON, 020326_01-10MU, 123025-001-CARIB
-	//   - Standard JAV: ABC-123, ABC-123Z, ABC-123E, T28-123, etc.
+	//   - Date-based uncensored IDs: 120419-001, 020326_001-1PON, 020326_01-10MU,
+	//     123025-001-CARIB, Carib-120419-001, 1pondo-120419_001
+	//   - Standard JAV: ABC-123, ABC-123Z, ABC-123E, T28-123, S2M-012,
+	//     3DSVR-0123, 300MIUM-123, MKBD-S123, etc.
 	//   - Short-prefix no-hyphen: N1234, AB567 (TokyoHot-style IDs)
 	//   - Potential amateur: 3-6 letters + 3-4 digits (no hyphen, word boundary)
 	//
@@ -63,12 +74,20 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 	//
 	// Pattern combines formats with OR (|) operator:
 	//   1. h_ prefix format: h_<digits><letters><digits> (e.g., h_1472smkcx003)
-	//   2. Date-based uncensored: word boundary + 6 digits + separator + 2-3 digits + known source suffix
+	//   2. Date-based uncensored: word boundary + optional studio prefix + 6 digits +
+	//      separator + 2-3 digits + optional studio suffix. The prefix is part of
+	//      the alternative so "Carib-120419-001" is not read as label "CARIB",
+	//      and it stays in the ID so scrapers can tell the studios apart.
 	//   3. Short-prefix no-hyphen: word boundary + 1-2 letters + 3-5 digits (e.g., N1234, AB567)
 	//   4. No-hyphen format: word boundary + 3-6 letters + 3-4 digits + word boundary
 	//      (prevents partial matches like "PPV1234" from "FC2PPV123456")
-	//   5. Hyphen format: letters + hyphen + digits (standard JAV)
-	builtinPattern := `(?i)((?:` + channelContentIDPattern + `)|(?:\b\d{6}[-_]\d{2,3}-(?:1PON|10MU|CARIB)\b)|(?:\b[A-Za-z]{1,2}\d{3,5}\b)|(?:\b[A-Za-z]{3,6}\d{3,4}\b)|(?:(?:[A-Za-z]+|T28)-\d+(?:[ZE])?))`
+	//   5. Hyphen format: label + hyphen + digits (standard JAV). Labels may carry
+	//      leading digits (3DSVR, 300MIUM) or one inner digit (S2M) when they start
+	//      on a word boundary; the number may carry an S prefix (MKBD-S123).
+	builtinPattern := `(?i)((?:` + channelContentIDPattern + `)|` +
+		`(?:\b(?:` + uncensoredStudioPattern + `[-_])?\d{6}[-_]\d{2,3}(?:-(?:1PON|10MU|CARIB))?\b)|` +
+		`(?:\b[A-Za-z]{1,2}\d{3,5}\b)|(?:\b[A-Za-z]{3,6}\d{3,4}\b)|` +
+		`(?:(?:\b\d{1,4}[A-Za-z]+|\b[A-Za-z]\d[A-Za-z]+|[A-Za-z]+|T28)-S?\d+(?:[ZE])?))`
 	m.builtinPattern = regexp.MustCompile(builtinPattern)
 
 	// Compile custom regex if enabled
@@ -116,7 +135,7 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 			}
 		}
 	}
-	nameWithoutExt = stem
+	nameWithoutExt = releaseSitePrefixRegex.ReplaceAllString(stem, "")
 
 	if normalized := normalizeFusedRemasterFilename(nameWithoutExt, m.builtinPattern); normalized != "" {
 		nameWithoutExt = normalized
@@ -251,6 +270,7 @@ func (m *Matcher) MatchString(s string) string {
 		}
 	}
 
+	s = releaseSitePrefixRegex.ReplaceAllString(s, "")
 	if normalized := normalizeFusedRemasterFilename(s, m.builtinPattern); normalized != "" {
 		s = normalized
 	}
