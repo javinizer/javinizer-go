@@ -110,6 +110,8 @@ func TestRescrape_MultipartFamily_UpdatesEveryPart(t *testing.T) {
 			assert.Equal(t, 2, cd2.FileMatchInfo.PartNumber)
 			assert.Equal(t, familyCD2, cd2.FileMatchInfo.Path)
 			assert.Equal(t, "rid-ABC-001-cd2.mp4", cd2.ResultID)
+			assert.Equal(t, "ABC-001-cd1.mp4", cd1.Movie.OriginalFileName)
+			assert.Equal(t, "ABC-001-cd2.mp4", cd2.Movie.OriginalFileName)
 
 			other := requirePart(t, job, familyXYZ)
 			assert.Equal(t, "UNRELATED", other.Movie.Title)

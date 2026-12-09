@@ -160,6 +160,9 @@ func commitRescrapeFamily(rm resultstore.Store, filePath string, result *results
 		for fp, fmi := range siblingFMI {
 			part := result.Clone()
 			part.FileMatchInfo = fmi
+			if part.Movie != nil && fmi.Name != "" {
+				part.Movie.OriginalFileName = fmi.Name
+			}
 			parts[fp] = part
 		}
 	}
