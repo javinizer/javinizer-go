@@ -185,7 +185,7 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 	}
 
 	if len(allCandidates) == 0 {
-		return "", fromCache, fmt.Errorf("no scrapable URL found for movie on DMM")
+		return "", fromCache, models.NewScraperNotFoundError("DMM", "no scrapable URL found for movie on DMM")
 	}
 
 	sortCandidates(allCandidates)

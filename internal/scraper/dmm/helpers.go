@@ -6,6 +6,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // contentIDCandidate represents a candidate content ID found during search
@@ -215,7 +216,10 @@ func (s *scraper) extractCandidateURLs(doc *goquery.Document, contentID string) 
 			// content-id queries keep their exact substring semantics.
 			containsID = hrefPaddingEquivalentCID(href, contentIDLower) || hrefPaddingEquivalentCID(href, baseID)
 		}
-		if !containsID {
+		// A substring also hits another title's cid: bf00342 (BF-342) is
+		// inside 118abf00342 (ABF-342).
+		hrefCID := cleanPrefixRegex.ReplaceAllString(strings.ToLower(extractContentIDFromURL(href)), "$1")
+		if !containsID || scraperutil.MovieIDsConflict(hrefCID, baseID) {
 			return
 		}
 

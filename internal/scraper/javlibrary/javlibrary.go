@@ -310,7 +310,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	// Check if search landed directly on a detail page (contains video_info div)
 	if strings.Contains(html, `id="video_info"`) {
 		logging.Debugf("JavLibrary: Search landed directly on detail page for %s", id)
-		return s.parseDetailPage(html, id, searchURL, s.language)
+		return s.parseSearchedPage(html, id, searchURL)
 	}
 
 	// Otherwise, look for a movie link in search results
@@ -336,7 +336,18 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("failed to fetch detail page: %w", err)
 	}
 
-	return s.parseDetailPage(detailHTML, id, detailURL, s.language)
+	return s.parseSearchedPage(detailHTML, id, detailURL)
+}
+
+// parseSearchedPage parses a detail page reached by searching for id. A
+// landed page or a legacy link carries no ID until parsed, so a page naming
+// another title means the search did not find id.
+func (s *scraper) parseSearchedPage(html, id, pageURL string) (*models.ScraperResult, error) {
+	result, err := s.parseDetailPage(html, id, pageURL, s.language)
+	if err == nil && scraperutil.MovieIDsConflict(result.ID, id) {
+		return nil, models.NewScraperNotFoundError("JavLibrary", fmt.Sprintf("movie %s not found on JavLibrary", id))
+	}
+	return result, err
 }
 
 func (s *scraper) storeCookies(cookies []http.Cookie) {
@@ -1010,31 +1021,19 @@ func (s *scraper) extractMovieURLFromHTML(html string, searchID string) string {
 	// Pattern 1: Current JavLibrary format uses relative HTML links
 	// e.g., <div class="video" id="vid_javliat76u"> with <div class="id">ONED-025</div>
 	matches := reVideoThumbDiv.FindAllStringSubmatch(html, -1)
-	normalizedSearch := strings.ToUpper(strings.ReplaceAll(searchID, "-", ""))
-
-	firstVidID := ""
+	picker := scraperutil.NewMovieIDPicker(searchID)
+	offered := false
 	for _, m := range matches {
-		// reVideoThumbDiv captures the displayed catalog ID in group 1.
-		displayID := strings.ToUpper(strings.ReplaceAll(m[1], "-", ""))
-
 		// Extract vid_ ID from the full match (order-independent)
-		vidMatch := reVideoThumbID.FindStringSubmatch(m[0])
-		if len(vidMatch) < 2 {
-			continue
-		}
-		vidID := vidMatch[1]
-
-		if displayID == normalizedSearch {
-			return "?v=" + vidID
-		}
-		if firstVidID == "" {
-			firstVidID = vidID
+		if vidMatch := reVideoThumbID.FindStringSubmatch(m[0]); len(vidMatch) > 1 {
+			// reVideoThumbDiv captures the displayed catalog ID in group 1.
+			picker.Offer("?v="+vidMatch[1], m[1])
+			offered = true
 		}
 	}
-
-	if firstVidID != "" {
-		logging.Debugf("JavLibrary: No exact match for %s, using first result vid=%s", searchID, firstVidID)
-		return "?v=" + firstVidID
+	if offered {
+		detailPath, _ := picker.Pick()
+		return detailPath
 	}
 
 	// Pattern 2: Legacy format with ?v= query parameter

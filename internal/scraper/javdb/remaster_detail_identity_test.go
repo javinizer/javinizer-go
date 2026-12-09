@@ -48,7 +48,9 @@ func TestDetailIdentityMatchesQuery(t *testing.T) {
 		{"ez suffix rides the fold", "IPX-535ZH", "IPX-535-Z-HD", false, true},
 		{"missing ez suffix is another release", "IPX-535ZH", "IPX-535H", false, false},
 		{"pinned boundary keeps t identities apart", "T-28123H", "T28-123H", false, false},
-		{"non-marker query accepts any detail", "RCT-156", "RCT-157", false, true},
+		{"non-marker query rejects another title", "RCT-156", "RCT-157", false, false},
+		{"non-marker query rejects a longer number", "ABC-12", "ABC-123", false, false},
+		{"non-marker query accepts padded number", "ABC-12", "ABC-012", false, true},
 		{"non-marker query accepts base of remaster", "RCT-156", "RCT-156H", false, true},
 		{"marker query without published id", "RCT-156H", "", false, true},
 		{"nil result publishes nothing to validate", "RCT-156H", "", true, true},
@@ -147,19 +149,32 @@ func TestSearchRawAICIDQueryDetailPageKeepsExemption(t *testing.T) {
 	}
 }
 
-// Non-marker queries carry no remaster identity to validate: their
-// behavior is unchanged by the guard, whatever the detail page serves.
-func TestSearchNonMarkerQueryUnchangedByDetailGuard(t *testing.T) {
-	for _, detailID := range []string{"RCT-157", "RCT-156H", "IPX-999"} {
-		t.Run("detail serves "+detailID, func(t *testing.T) {
+// Non-marker queries carry no remaster identity to validate, so the guard
+// accepts a remaster of the queried release and rejects only another title.
+func TestSearchNonMarkerQueryDetailGuard(t *testing.T) {
+	for _, tc := range []struct {
+		detailID string
+		accepted bool
+	}{
+		{"RCT-156H", true},
+		{"RCT-157", false},
+		{"IPX-999", false},
+	} {
+		t.Run("detail serves "+tc.detailID, func(t *testing.T) {
 			s := newMarkerTestScraper(map[string]string{
 				"https://javdb.test/search?q=RCT-156&f=all": remasterSearchPage("RCT-156"),
-				"https://javdb.test/v/rct156":               remasterDetailPage(detailID),
+				"https://javdb.test/v/rct156":               remasterDetailPage(tc.detailID),
 			})
 			res, err := s.Search(context.Background(), "RCT-156")
-			require.NoError(t, err, "non-marker queries keep the existing behavior")
+			if !tc.accepted {
+				var notFound *models.ScraperError
+				require.ErrorAs(t, err, &notFound)
+				assert.Equal(t, models.ScraperErrorKindNotFound, notFound.Kind)
+				return
+			}
+			require.NoError(t, err)
 			require.NotNil(t, res)
-			assert.Equal(t, detailID, res.ID)
+			assert.Equal(t, tc.detailID, res.ID)
 		})
 	}
 }

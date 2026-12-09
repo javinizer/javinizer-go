@@ -663,10 +663,10 @@ func TestMiss_ExtractMovieURLFromHTML(t *testing.T) {
 		assert.Empty(t, result)
 	})
 
-	t.Run("first result fallback", func(t *testing.T) {
+	t.Run("other titles only", func(t *testing.T) {
 		html := buildJLSearchHTML("javliabc1", "OTHER-999")
 		result := s.extractMovieURLFromHTML(html, "IPX-535")
-		assert.Contains(t, result, "v=javliabc1")
+		assert.Empty(t, result)
 	})
 }
 
