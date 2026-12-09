@@ -110,7 +110,7 @@ sqlite3 data/javinizer.db ".recover" | sqlite3 data/javinizer-recovered.db
 
 ```yaml
 scrapers:
-  timeout_seconds: 60          # HTTP client timeout per request (1–300, default 30)
+  timeout_seconds: 60          # HTTP client timeout per request for every scraper (1–300, default 30); a scraper's own `timeout` overrides it
   request_timeout_seconds: 300 # Time allowed for all scrapers to answer for one movie (1–600, default 180); raise above the default for slow multi-scraper chains
   browser:
     timeout: 60                # Browser-mode page timeout (default 30)

@@ -77,3 +77,21 @@ func TestReloadRegistryPartialConstructionRetainsDumpUntilShutdown(t *testing.T)
 		require.ErrorContains(t, err, "database is closed")
 	}
 }
+
+func TestReloadAppliesGlobalScraperTimeout(t *testing.T) {
+	rt := newHotReloadRaceRuntime(t, newHotReloadRaceConfig("old", 1000, 10))
+	t.Cleanup(func() { require.NoError(t, rt.deps.CoreDeps.Close()) })
+	cfg := newHotReloadRaceConfig("new", 2000, 20)
+	cfg.Scrapers.TimeoutSeconds = 90
+	reg := scraperutil.NewScraperRegistry()
+	var timeout int
+	reg.Register(scraperutil.ScraperRegistration{
+		Name: "lifecycle",
+		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
+			timeout = deps.Settings.Timeout
+			return &lifecycleCountingScraper{}, nil
+		},
+	})
+	require.NoError(t, rt.WithReloadLock(func() error { return rt.reloadConfigLocked(cfg, reg) }))
+	require.Equal(t, 90, timeout)
+}

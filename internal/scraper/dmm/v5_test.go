@@ -119,14 +119,6 @@ func TestNewScraperV5(t *testing.T) {
 	assert.True(t, s.enabled)
 }
 
-// TestResolveTimeoutV5 tests timeout resolution
-func TestResolveTimeoutV5(t *testing.T) {
-	assert.Equal(t, 10, resolveTimeout(10, 30))
-	assert.Equal(t, 30, resolveTimeout(0, 30))
-	assert.Equal(t, 30, resolveTimeout(0, 0))
-	assert.Equal(t, 5, resolveTimeout(5, 0))
-}
-
 // TestExtractContentIDFromURLV5 tests URL content ID extraction
 func TestExtractContentIDFromURLV5(t *testing.T) {
 	tests := []struct {

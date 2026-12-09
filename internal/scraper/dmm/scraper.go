@@ -105,32 +105,18 @@ func (s *scraper) imageClient(c *resty.Client) *resty.Client {
 	return s.client
 }
 
-func resolveTimeout(scraperTimeout, globalTimeout int) int {
-	if scraperTimeout > 0 {
-		return scraperTimeout
-	}
-	if globalTimeout > 0 {
-		return globalTimeout
-	}
-	return 30
-}
-
 // dmmOptions holds DMM-specific construction parameters that differ from
 // the standard (settings, proxy, flaresolverr) pattern used by other scrapers.
 type dmmOptions struct {
-	TimeoutSeconds int
-	ScrapeActress  bool
-	Browser        models.BrowserConfig
-	ContentIDRepo  models.ContentIDMappingRepositoryInterface
-	ActressLookup  models.ActressDMMIDLookup
-	DownloadProxy  *models.ProxyConfig
+	ScrapeActress bool
+	Browser       models.BrowserConfig
+	ContentIDRepo models.ContentIDMappingRepositoryInterface
+	ActressLookup models.ActressDMMIDLookup
+	DownloadProxy *models.ProxyConfig
 }
 
 // newScraper creates a new DMM scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, opts dmmOptions) *scraper {
-	resolvedTimeout := resolveTimeout(settings.Timeout, opts.TimeoutSeconds)
-	settings.Timeout = resolvedTimeout
-
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithHeaders(httpclient.CombineHeaders(
 			httpclient.DMMHeaders(),

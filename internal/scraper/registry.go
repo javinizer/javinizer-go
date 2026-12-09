@@ -27,11 +27,10 @@ type ScraperRegistryConfig struct {
 	GlobalProxy models.ProxyConfig
 	// DownloadProxy is the global download proxy, set only when it routes
 	// every download.
-	DownloadProxy  *models.ProxyConfig
-	FlareSolverr   models.FlareSolverrConfig
-	Browser        models.BrowserConfig
-	TimeoutSeconds int
-	ScrapeActress  bool
+	DownloadProxy *models.ProxyConfig
+	FlareSolverr  models.FlareSolverrConfig
+	Browser       models.BrowserConfig
+	ScrapeActress bool
 }
 
 // PopulateScraperRegistry populates a scraperutil.ScraperRegistry with scraper instances
@@ -41,13 +40,12 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 	depsMap := make(map[string]scraperutil.ScraperDeps, len(cfg.Overrides))
 	for name, settings := range cfg.Overrides {
 		deps := scraperutil.ScraperDeps{
-			Settings:       settings,
-			GlobalProxy:    &cfg.GlobalProxy,
-			DownloadProxy:  cfg.DownloadProxy,
-			FlareSolverr:   cfg.FlareSolverr,
-			TimeoutSeconds: cfg.TimeoutSeconds,
-			ScrapeActress:  cfg.ScrapeActress,
-			Browser:        cfg.Browser,
+			Settings:      settings,
+			GlobalProxy:   &cfg.GlobalProxy,
+			DownloadProxy: cfg.DownloadProxy,
+			FlareSolverr:  cfg.FlareSolverr,
+			ScrapeActress: cfg.ScrapeActress,
+			Browser:       cfg.Browser,
 		}
 		if contentIDRepo != nil {
 			deps.ContentIDRepo = contentIDRepo

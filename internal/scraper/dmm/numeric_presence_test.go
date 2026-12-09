@@ -10,11 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestExplicitZeroTimeoutUsesGlobalAndRetriesStayDisabled(t *testing.T) {
+func TestExplicitZeroTimeoutIgnoresDefaultAndRetriesStayDisabled(t *testing.T) {
 	var settings models.ScraperSettings
 	require.NoError(t, json.Unmarshal([]byte(`{"timeout":0,"retry_count":0}`), &settings))
-	settings.MergeDefaultsFrom(models.ScraperSettings{Timeout: 30, RetryCount: 3})
-	s := newScraper(&settings, nil, models.FlareSolverrConfig{}, dmmOptions{TimeoutSeconds: 47})
-	assert.Equal(t, 47*time.Second, s.client.GetClient().Timeout)
+	settings.MergeDefaultsFrom(models.ScraperSettings{Timeout: 45, RetryCount: 3})
+	s := newScraper(&settings, nil, models.FlareSolverrConfig{}, dmmOptions{})
+	assert.Equal(t, 30*time.Second, s.client.GetClient().Timeout)
 	assert.Zero(t, s.client.RetryCount)
 }

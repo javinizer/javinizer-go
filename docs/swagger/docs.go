@@ -8416,7 +8416,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "timeout_seconds": {
-                    "description": "HTTP client timeout in seconds (default: 30)",
+                    "description": "HTTP client timeout in seconds for scrapers without their own timeout (default: 30)",
                     "type": "integer"
                 },
                 "user_agent": {

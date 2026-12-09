@@ -14,5 +14,5 @@ func TestScraperRegistryConfigFromApp_V5_UnknownNameNoDefault(t *testing.T) {
 	defaults := map[string]models.ScraperSettings{}
 	result := ScraperRegistryConfigFromApp(cfg, names, defaults)
 	assert.Len(t, result.Overrides, 1)
-	assert.Equal(t, models.ScraperSettings{}, result.Overrides["ghost_scraper"])
+	assert.Equal(t, models.ScraperSettings{Timeout: cfg.Scrapers.TimeoutSeconds}, result.Overrides["ghost_scraper"])
 }

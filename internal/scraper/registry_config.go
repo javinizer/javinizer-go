@@ -21,20 +21,21 @@ import (
 func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults map[string]models.ScraperSettings) ScraperRegistryConfig {
 	overrides := make(map[string]models.ScraperSettings, len(names))
 	for _, name := range names {
+		var resolved models.ScraperSettings
 		if override := cfg.Scrapers.Overrides[name]; override != nil {
-			resolved := override.Clone()
+			resolved = override.Clone()
 			if def, ok := defaults[name]; ok {
 				resolved.MergeDefaultsFrom(def)
 				resolved.MergeEnabledDefault(def)
 			}
-			overrides[name] = resolved
-		} else {
-			if def, ok := defaults[name]; ok {
-				overrides[name] = def.Clone()
-			} else {
-				overrides[name] = models.ScraperSettings{}
-			}
+		} else if def, ok := defaults[name]; ok {
+			resolved = def.Clone()
 		}
+		// A scraper without its own timeout uses the global one.
+		if resolved.Timeout == 0 {
+			resolved.Timeout = cfg.Scrapers.TimeoutSeconds
+		}
+		overrides[name] = resolved
 	}
 	// The downloader routes every download through the global download proxy
 	// when it resolves to one; scrapers that check media URLs follow it.
@@ -45,12 +46,11 @@ func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults m
 		}
 	}
 	return ScraperRegistryConfig{
-		Overrides:      overrides,
-		DownloadProxy:  downloadProxy,
-		GlobalProxy:    cfg.Scrapers.Proxy,
-		FlareSolverr:   cfg.Scrapers.FlareSolverr,
-		Browser:        cfg.Scrapers.Browser,
-		TimeoutSeconds: cfg.Scrapers.TimeoutSeconds,
-		ScrapeActress:  cfg.Scrapers.ScrapeActress,
+		Overrides:     overrides,
+		DownloadProxy: downloadProxy,
+		GlobalProxy:   cfg.Scrapers.Proxy,
+		FlareSolverr:  cfg.Scrapers.FlareSolverr,
+		Browser:       cfg.Scrapers.Browser,
+		ScrapeActress: cfg.Scrapers.ScrapeActress,
 	}
 }

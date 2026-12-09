@@ -51,9 +51,8 @@ func TestE2E_RegistryConstruction_DumpInjected(t *testing.T) {
 	}
 	depsMap := map[string]scraperutil.ScraperDeps{
 		"r18dev": {
-			Settings:       settings,
-			R18DevDump:     store,
-			TimeoutSeconds: 30,
+			Settings:   settings,
+			R18DevDump: store,
 		},
 	}
 	require.NoError(t, reg.InitInstances(depsMap))
@@ -95,9 +94,8 @@ func TestE2E_RegistryConstruction_NilDumpIsHTTPFallback(t *testing.T) {
 	settings := models.ScraperSettings{Enabled: true, Language: "en"}
 	depsMap := map[string]scraperutil.ScraperDeps{
 		"r18dev": {
-			Settings:       settings,
-			R18DevDump:     nil, // no dump downloaded
-			TimeoutSeconds: 30,
+			Settings:   settings,
+			R18DevDump: nil, // no dump downloaded
 		},
 	}
 	require.NoError(t, reg.InitInstances(depsMap))

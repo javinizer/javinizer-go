@@ -95,8 +95,7 @@ document.querySelector('h1').textContent = 'Native browser rendered fixture';
 			Enabled: true, DefaultProfile: "fixture",
 			Profiles: map[string]models.ProxyProfile{"fixture": {URL: proxy.URL}},
 		},
-		TimeoutSeconds: 30,
-		ScrapeActress:  false,
+		ScrapeActress: false,
 	})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, scraper.Close()) }()

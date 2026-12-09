@@ -27,7 +27,7 @@ func TestNumericPresenceAllRegisteredClients(t *testing.T) {
 					var settings models.ScraperSettings
 					require.NoError(t, json.Unmarshal([]byte(tc.input), &settings))
 					settings.MergeDefaultsFrom(module.Defaults)
-					instance, err := module.Constructor(scraperutil.ScraperDeps{Settings: settings, TimeoutSeconds: 47})
+					instance, err := module.Constructor(scraperutil.ScraperDeps{Settings: settings})
 					require.NoError(t, err)
 					if closer, ok := instance.(interface{ Close() error }); ok {
 						t.Cleanup(func() { require.NoError(t, closer.Close()) })
