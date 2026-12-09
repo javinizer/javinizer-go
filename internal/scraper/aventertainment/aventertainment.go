@@ -253,13 +253,11 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
 	}
 
-	// Compare in extractID's spelling so 1pon_020326_001 meets 1PON-020326-001.
-	want := extractID(id)
-	if want == "" {
-		want = id
+	target := normalizeComparableID(id)
+	maxInspect := len(candidateOrder)
+	if maxInspect > 12 {
+		maxInspect = 12
 	}
-	picker := scraperutil.NewMovieIDPicker(want)
-	maxInspect := min(len(candidateOrder), 12)
 
 	inspectedOK := false
 	var inspectErr error
@@ -284,19 +282,18 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 		if candidateID == "" {
 			candidateID = extractID(candidate)
 		}
-		if scraperutil.MatchMovieID(candidateID, want) == scraperutil.MovieIDExact {
+		candidateNorm := normalizeComparableID(candidateID)
+		if candidateNorm != "" && (candidateNorm == target || strings.HasSuffix(candidateNorm, target) || strings.HasSuffix(target, candidateNorm)) {
 			return s.applyLanguage(candidate), nil
 		}
-		picker.Offer(candidate, candidateID)
 	}
 
-	if found, ok := picker.Pick(); ok {
-		return s.applyLanguage(found), nil
-	}
 	if !inspectedOK && inspectErr != nil {
 		return "", inspectErr
 	}
-	return "", models.NewScraperNotFoundError("AVEntertainment", fmt.Sprintf("movie %s not found on AVEntertainment", id))
+
+	// Fallback: choose first candidate if exact ID wasn't parsed.
+	return s.applyLanguage(candidateOrder[0]), nil
 }
 
 // Search scrapes metadata for an ID.
@@ -871,6 +868,17 @@ func (s *scraper) applyLanguage(rawURL string) string {
 
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
 	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "AVEntertainment", true)
+}
+
+func normalizeComparableID(v string) string {
+	v = scraperutil.NormalizeID(v)
+	for _, prefix := range []string{"dl", "st"} {
+		if strings.HasPrefix(v, prefix) {
+			v = strings.TrimPrefix(v, prefix)
+			break
+		}
+	}
+	return v
 }
 
 func extractID(v string) string {
