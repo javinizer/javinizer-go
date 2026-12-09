@@ -6,17 +6,23 @@ import (
 	"strings"
 )
 
+const (
+	partPrefixSep        = `[-_.\s\]})】]+`
+	partPrefixBracketTag = `(?:\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|【[^】]*】)`
+	partPrefixReleaseTag = `(?:` +
+		`c|uc|u|ch|chs|cht|sub|subs|subbed|nosub|engsub|chsub|cnsub|jpsub|hardsub|softsub|` +
+		`un|uncen|uncensored|leaked|leak|decensored|hack|hacked|` +
+		`\d{3,4}[pi]|480|720|1080|1440|2160|[248]k|sd|hd|fhd|uhd|qhd|hdr\d*|sdr|vr|3d|sbs|\d{2,3}fps|hq|lq|` +
+		`[hx]\.?26[456]|hevc|avc|av1|vp9|xvid|divx|aac|ac3|eac3|dts|flac|mp4|mkv|avi|wmv|mov|` +
+		`web(?:[-_.]?(?:dl|rip))?|(?:bd|br|dvd)rip|bluray|remux|hdtv|(?:8|10|12)bit` +
+		`)`
+	partPrefixPattern = `(?:` + partPrefixSep + `|` + partPrefixBracketTag + `|` + partPrefixReleaseTag + `(?:` + partPrefixSep + `|` + partPrefixBracketTag + `))*`
+)
+
 var (
-	// Matches pt1, PT2, part1, PART2 with optional separators before/after
-	reNumericPart = regexp.MustCompile(`(?i)(?:^|[-_.\s])(?:(pt|part))[-_.\s]?(\d{1,2})(?:$|[-_.\s])`)
-	// Matches plain numbers: -1, -2, _3, .1, etc. (common multi-part pattern)
+	reNumericPart = regexp.MustCompile(`(?i)^` + partPrefixPattern + `(pt|part)[-_.\s]?(\d{1,2})(?:$|[-_.\s[\]({【])`)
 	rePlainNumber = regexp.MustCompile(`^[-_.\s]?(\d{1,2})$`)
-	// vol joins the disc family so marker-adjacent volume suffixes
-	// (RCT-156-HD-vol2, RCT156HDvol2) feed the same part detection as
-	// cd2: no bare vol series exists in the r18.dev content-id prefix
-	// lookup (evol/gvol/qvol/zvol/vola/vold keep their leading letters),
-	// so the label's leading boundary never eats a real series spelling.
-	reDiscPart = regexp.MustCompile(`(?i)(?:^|[-_.\s])(cd|disc|disk|vol)[-_.\s]?(\d{1,2})(?:$|[-_.\s])`)
+	reDiscPart    = regexp.MustCompile(`(?i)^` + partPrefixPattern + `(cd|disc|disk|vol)[-_.\s]?(\d{1,2})(?:$|[-_.\s[\]({【])`)
 	// Strict letter-only remainder: optional sep + [a-z] + optional sep
 	reLetterOnlyRemainder = regexp.MustCompile(`(?i)^\s*[-_.\s]?([a-z])\s*$`)
 	reLetterWithTrailing  = regexp.MustCompile(`(?i)^\s*[-_.\s]?([a-z])[-_.\s]+\[?(?:\d{3,}|\d[a-z0-9]*[a-z][a-z0-9]*)\]?[a-z0-9]*(?:[-_.\s]+\[?[a-z0-9]+\]?)*\s*$`)
