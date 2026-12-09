@@ -74,7 +74,7 @@ func TestResolveScrapeInput_URLSetsRawInput(t *testing.T) {
 		MovieID: "https://example.com/video/IPX-123",
 	}
 
-	resolved, err := resolveScrapeInput(context.Background(), cmd, registry, &Config{})
+	resolved, _, err := resolveScrapeInput(context.Background(), cmd, registry, &Config{})
 	require.NoError(t, err)
 	// When MovieID is a URL, it should be parsed and RawInput should be set
 	// to the trimmed source so the direct-page URL seam fires.
@@ -88,7 +88,7 @@ func TestResolveScrapeInput_RedactsQueryOnParseFailFallback(t *testing.T) {
 	}}
 	cmd := ScrapeCmd{RawInput: "https://example.com/v/123?token=secret"}
 
-	got, err := resolveScrapeInput(context.Background(), cmd, registry, &Config{})
+	got, _, err := resolveScrapeInput(context.Background(), cmd, registry, &Config{})
 
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/v/123", got.MovieID,
