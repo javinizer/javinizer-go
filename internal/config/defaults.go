@@ -331,6 +331,8 @@ func DefaultConfig(priorities []string, defaults map[string]*models.ScraperSetti
 			ExcludePatterns: []string{"*-trailer*", "*-sample*"},
 			RegexEnabled:    false,
 			RegexPattern:    `([a-zA-Z|tT28]+-\d+[zZ]?[eE]?)(?:-pt)?(\d{1,2})?`,
+			Strategy:        "regex",
+			CanineModelPath: "",
 		},
 		Output: defaultOutputConfig(),
 		Database: DatabaseConfig{

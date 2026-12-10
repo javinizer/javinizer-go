@@ -1,10 +1,12 @@
 package matcher
 
 import (
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/internal/matcher/canine"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -35,6 +37,7 @@ type Matcher struct {
 	config         *Config
 	regexPattern   *regexp.Regexp
 	builtinPattern *regexp.Regexp
+	canineModel    *canine.Model
 }
 
 // MatchResult represents a matched file with extracted ID
@@ -44,7 +47,7 @@ type MatchResult struct {
 	PartNumber       int    // 0 = single-part, 1..N = part index
 	PartSuffix       string // "-A", "-pt1", "-part2" (always with leading dash)
 	IsMultiPart      bool   // Whether this is a multi-part file
-	MatchedBy        string // "regex" or "builtin"
+	MatchedBy        string // "regex", "builtin", "contentid", or "canine"
 	MultipartPattern string // Pattern type: "explicit", "letter", "trailing", or "" (see PatternExplicit, PatternLetter, PatternTrailing, PatternNone)
 	TrailingPrefix   string // For PatternTrailing: noise portion before the part number (e.g., "-un-javgg.net")
 	strippedSuffix   string // E/Z catalog suffix stripped from the ID at match time; restored by ValidateMultipartInDirectory if the part does not confirm
@@ -92,12 +95,30 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 	m.builtinPattern = regexp.MustCompile(builtinPattern)
 
 	// Compile custom regex if enabled
-	if cfg.RegexEnabled && cfg.RegexPattern != "" {
+	if cfg != nil && cfg.RegexEnabled && cfg.RegexPattern != "" {
 		customPattern, err := regexp.Compile(cfg.RegexPattern)
 		if err != nil {
 			return nil, err
 		}
 		m.regexPattern = customPattern
+	}
+
+	// Load pure-Go CANINE-C INT8 model only when strategy explicitly selects "canine".
+	if cfg != nil {
+		switch strings.ToLower(strings.TrimSpace(cfg.Strategy)) {
+		case "", StrategyRegex:
+		case StrategyCanine:
+			if strings.TrimSpace(cfg.CanineModelPath) == "" {
+				return nil, fmt.Errorf("canine_model_path is required when strategy=%q", StrategyCanine)
+			}
+			cm, err := canine.LoadCached(cfg.CanineModelPath)
+			if err != nil {
+				return nil, fmt.Errorf("load canine model failed, %w", err)
+			}
+			m.canineModel = cm
+		default:
+			return nil, fmt.Errorf("unsupported matching strategy %q", cfg.Strategy)
+		}
 	}
 
 	return m, nil
@@ -126,7 +147,7 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 	// automated tier. If Extension was absent, retry the ASCII video stem
 	// before normalization; neither attempt folds filename characters.
 	stem := stripVideoExtension(nameWithoutExt)
-	if m.config.RegexEnabled && m.regexPattern != nil {
+	if m.config != nil && m.config.RegexEnabled && m.regexPattern != nil {
 		if result := m.matchWithRegex(file, nameWithoutExt, m.regexPattern, "regex"); result != nil {
 			return result
 		}
@@ -136,6 +157,11 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 			}
 		}
 	}
+	// Use CANINE-C INT8 model when configured; model abstention is authoritative and skips regex fallback.
+	if m.canineModel != nil {
+		return m.matchFileCanine(file, basename, stem)
+	}
+
 	if stripped := releaseSitePrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
 		if result := m.matchBuiltinOrContentID(file, stripped); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
 			return result
@@ -176,6 +202,84 @@ func builtinCaptureRange(loc []int) (int, int) {
 		}
 	}
 	return loc[len(loc)-2], loc[len(loc)-1]
+}
+
+func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, nameWithoutExt string) *MatchResult {
+	// Include immediate parent folder when available so collection-wrapped files keep context.
+	input := nameWithoutExt
+	if file.Path != "" {
+		dir := filepath.Base(filepath.Dir(file.Path))
+		if dir != "" && dir != "." && dir != string(filepath.Separator) {
+			input = dir + "/" + basename
+		}
+	}
+
+	pred := m.canineModel.Predict(input)
+	if pred.Code == "" {
+		return nil
+	}
+	id := formatCanineIDForScraper(pred.Code)
+
+	num, suffix, patternType, trailingPrefix := DetectPartSuffix(nameWithoutExt, id)
+	return &MatchResult{
+		File:             file,
+		ID:               id,
+		PartNumber:       num,
+		PartSuffix:       suffix,
+		IsMultiPart:      patternType == PatternExplicit,
+		MatchedBy:        StrategyCanine,
+		MultipartPattern: patternType,
+		TrailingPrefix:   trailingPrefix,
+	}
+}
+
+func formatCanineIDForScraper(id string) string {
+	parts := strings.SplitN(id, "-", 3)
+	if len(parts) != 3 {
+		return id
+	}
+
+	// Fold benchmark separator boundaries back into native scraper studio tokens.
+	switch {
+	case parts[0] == "FC" && parts[1] == "2":
+		return "FC2-" + parts[2]
+	case parts[0] == "1" && parts[1] == "PONDO":
+		return "1PONDO-" + parts[2]
+	case parts[0] == "10" && parts[1] == "MUSUME":
+		return "10MUSUME-" + parts[2]
+	case parts[0] == "1000" && parts[1] == "GIRI":
+		return "1000GIRI-" + parts[2]
+	case parts[0] == "T" && (parts[1] == "28" || parts[1] == "38"):
+		return "T" + parts[1] + "-" + parts[2]
+	case len(parts[0]) == 3 && isASCIIAllDigits(parts[0]) && isASCIIAllUpper(parts[1]):
+		return parts[0] + parts[1] + "-" + parts[2]
+	default:
+		return id
+	}
+}
+
+func isASCIIAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range s {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAllUpper(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range s {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 // matchWithRegex attempts to match a filename with a specific regex pattern
@@ -272,7 +376,7 @@ func (m *Matcher) MatchString(s string) string {
 	// characters remain unchanged; fullwidth folding is a separate feature.
 	raw := s
 	s = stripVideoExtension(filepath.Base(s))
-	if m.config.RegexEnabled && m.regexPattern != nil {
+	if m.config != nil && m.config.RegexEnabled && m.regexPattern != nil {
 		if id := m.matchStringCustomRegex(raw); id != "" {
 			return id
 		}
@@ -283,8 +387,12 @@ func (m *Matcher) MatchString(s string) string {
 		}
 	}
 
-	if stripped := releaseSitePrefixRegex.ReplaceAllString(s, ""); stripped != s {
-		if id := m.matchStringBuiltinOrContentID(stripped); id != "" && !builtinQualitySpanRegex.MatchString(id) {
+	if m.canineModel != nil {
+		return formatCanineIDForScraper(m.canineModel.Predict(raw).Code)
+	}
+
+	if normalized := releaseSitePrefixRegex.ReplaceAllString(s, ""); normalized != s {
+		if id := m.matchStringBuiltinOrContentID(normalized); id != "" && !builtinQualitySpanRegex.MatchString(id) {
 			return id
 		}
 	}

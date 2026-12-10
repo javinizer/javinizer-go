@@ -381,8 +381,10 @@ func (s *RuntimeSnapshot) Matcher() matcher.MatcherInterface {
 func newMatcherFromAPIConfig(apiCfg APIConfig) matcher.MatcherInterface {
 	matchCfg := apiCfg.MatcherConfig()
 	mat, err := matcher.NewMatcher(&matcher.Config{
-		RegexEnabled: matchCfg.RegexEnabled,
-		RegexPattern: matchCfg.RegexPattern,
+		RegexEnabled:    matchCfg.RegexEnabled,
+		RegexPattern:    matchCfg.RegexPattern,
+		Strategy:        matchCfg.Strategy,
+		CanineModelPath: matchCfg.CanineModelPath,
 	})
 	if err != nil {
 		logging.Warnf("Failed to create matcher from APIConfig: %v", err)

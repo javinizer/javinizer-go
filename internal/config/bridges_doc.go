@@ -55,11 +55,13 @@
 //	cfg.Database.LogLevel                   → api/core, database
 //	cfg.Database.Type                       → database
 //	cfg.Logging.Level                       → api/core
+//	cfg.Matching.CanineModelPath            → api/core, matcher
 //	cfg.Matching.ExcludePatterns            → scanner
 //	cfg.Matching.Extensions                 → scanner
 //	cfg.Matching.MinSizeMB                  → scanner
 //	cfg.Matching.RegexEnabled               → api/core, matcher
 //	cfg.Matching.RegexPattern               → api/core, matcher
+//	cfg.Matching.Strategy                   → api/core, matcher
 //	cfg.Metadata                             → aggregator
 //	cfg.Metadata.ActressDatabase.ConvertAlias → aggregator
 //	cfg.Metadata.ActressDatabase.Enabled    → aggregator, scrape

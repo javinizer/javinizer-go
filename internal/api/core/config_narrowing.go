@@ -54,8 +54,10 @@ type APIConfig struct {
 	WorkerTimeout time.Duration // cfg.Performance.WorkerTimeout converted to time.Duration
 
 	// Matching
-	RegexEnabled bool   // cfg.Matching.RegexEnabled
-	RegexPattern string // cfg.Matching.RegexPattern
+	RegexEnabled    bool   // cfg.Matching.RegexEnabled
+	RegexPattern    string // cfg.Matching.RegexPattern
+	Strategy        string // cfg.Matching.Strategy
+	CanineModelPath string // cfg.Matching.CanineModelPath
 
 	// System
 	TempDir             string // cfg.System.TempDir
@@ -125,8 +127,10 @@ type TempNarrowConfig struct {
 // MatcherNarrowConfig holds the fields consumed by the runtime manager
 // for constructing a matcher.MatcherInterface from the APIConfig snapshot.
 type MatcherNarrowConfig struct {
-	RegexEnabled bool
-	RegexPattern string
+	RegexEnabled    bool
+	RegexPattern    string
+	Strategy        string
+	CanineModelPath string
 }
 
 // SecurityConfig returns the narrow security config consumed by API-layer handlers.
@@ -189,8 +193,10 @@ func (c APIConfig) TempConfig() *TempNarrowConfig {
 // manager for constructing a matcher from the APIConfig snapshot.
 func (c APIConfig) MatcherConfig() *MatcherNarrowConfig {
 	return &MatcherNarrowConfig{
-		RegexEnabled: c.RegexEnabled,
-		RegexPattern: c.RegexPattern,
+		RegexEnabled:    c.RegexEnabled,
+		RegexPattern:    c.RegexPattern,
+		Strategy:        c.Strategy,
+		CanineModelPath: c.CanineModelPath,
 	}
 }
 
@@ -214,6 +220,7 @@ func (c APIConfig) MatcherConfig() *MatcherNarrowConfig {
 // cfg.Output.Download.DownloadPoster,
 // cfg.Performance.MaxWorkers, cfg.Performance.WorkerTimeout,
 // cfg.Matching.RegexEnabled, cfg.Matching.RegexPattern,
+// cfg.Matching.Strategy, cfg.Matching.CanineModelPath,
 // cfg.System.TempDir, cfg.System.VersionCheckEnabled,
 // cfg.System.ImageCacheEnabled, cfg.System.ImageCacheTTLHours,
 // cfg.System.ImageCacheMaxSizeMB,
@@ -254,6 +261,8 @@ func ConfigFromAppConfig(cfg *config.Config) APIConfig {
 		WorkerTimeout:       time.Duration(cfg.Performance.WorkerTimeout) * time.Second,
 		RegexEnabled:        cfg.Matching.RegexEnabled,
 		RegexPattern:        cfg.Matching.RegexPattern,
+		Strategy:            cfg.Matching.Strategy,
+		CanineModelPath:     cfg.Matching.CanineModelPath,
 		TempDir:             cfg.System.TempDir,
 		VersionCheckEnabled: cfg.System.VersionCheckEnabled,
 		ImageCacheEnabled:   cfg.System.ImageCacheEnabled,

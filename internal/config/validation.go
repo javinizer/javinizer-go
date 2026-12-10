@@ -460,6 +460,17 @@ func validateConfigStructure(cfg *Config) error {
 		}
 	}
 
+	// Validate file_matching strategy selection and model path requirements.
+	switch strings.ToLower(strings.TrimSpace(cfg.Matching.Strategy)) {
+	case "", "regex":
+	case "canine":
+		if strings.TrimSpace(cfg.Matching.CanineModelPath) == "" {
+			return fmt.Errorf("file_matching.canine_model_path is required when file_matching.strategy is %q", "canine")
+		}
+	default:
+		return fmt.Errorf("file_matching.strategy must be one of: regex, canine")
+	}
+
 	// ui.language: "auto" or a syntactically valid BCP 47 tag. An unsupported
 	// but valid tag must not be rejected — runtimes fall back to English.
 	if err := validateUILanguage(cfg.UI.Language); err != nil {

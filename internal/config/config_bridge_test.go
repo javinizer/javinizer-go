@@ -50,11 +50,15 @@ func TestMatcherConfigFromAppConfig_RoundTrip(t *testing.T) {
 
 	cfg.Matching.RegexEnabled = true
 	cfg.Matching.RegexPattern = `^([A-Z]+-\d+)`
+	cfg.Matching.Strategy = "canine"
+	cfg.Matching.CanineModelPath = "/models/canine_int8.safetensors"
 
 	got := matcher.ConfigFromAppConfig(cfg)
 	require.NotNil(t, got)
 	assert.True(t, got.RegexEnabled)
 	assert.Equal(t, `^([A-Z]+-\d+)`, got.RegexPattern)
+	assert.Equal(t, "canine", got.Strategy)
+	assert.Equal(t, "/models/canine_int8.safetensors", got.CanineModelPath)
 }
 
 func TestMatcherConfigFromAppConfig_NilConfig(t *testing.T) {

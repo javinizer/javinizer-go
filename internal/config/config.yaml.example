@@ -431,6 +431,8 @@ file_matching:
         - '*-sample*'
     regex_enabled: false
     regex_pattern: ([a-zA-Z|tT28]+-\d+[zZ]?[eE]?)(?:-pt)?(\d{1,2})?
+    strategy: regex
+    canine_model_path: ""
 output:
     folder_format: <ID> [<STUDIO>] - <TITLE> (<YEAR>)
     # Date tags: <YEAR> (4-digit year) or <RELEASEDATE> (full release date, e.g. 2020-09-13).

@@ -124,6 +124,8 @@ func TestDefaultConfigMatchesExample(t *testing.T) {
 		assert.Equal(t, exampleCfg.Matching.RegexEnabled, defaultCfg.Matching.RegexEnabled, "matching.regex_enabled mismatch")
 		assert.Equal(t, exampleCfg.Matching.ExcludePatterns, defaultCfg.Matching.ExcludePatterns, "matching.exclude_patterns mismatch")
 		assert.Equal(t, exampleCfg.Matching.RegexPattern, defaultCfg.Matching.RegexPattern, "matching.regex_pattern mismatch")
+		assert.Equal(t, exampleCfg.Matching.Strategy, defaultCfg.Matching.Strategy, "matching.strategy mismatch")
+		assert.Equal(t, exampleCfg.Matching.CanineModelPath, defaultCfg.Matching.CanineModelPath, "matching.canine_model_path mismatch")
 	})
 
 	t.Run("MetadataConfig_NFO_Extended", func(t *testing.T) {

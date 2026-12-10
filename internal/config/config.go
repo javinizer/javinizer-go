@@ -264,6 +264,8 @@ type MatchingConfig struct {
 	ExcludePatterns []string `yaml:"exclude_patterns" json:"exclude_patterns"`
 	RegexEnabled    bool     `yaml:"regex_enabled" json:"regex_enabled"`
 	RegexPattern    string   `yaml:"regex_pattern" json:"regex_pattern"`
+	Strategy        string   `yaml:"strategy" json:"strategy"`
+	CanineModelPath string   `yaml:"canine_model_path" json:"canine_model_path"`
 }
 
 // OutputTemplateConfig controls filename and folder formatting.
