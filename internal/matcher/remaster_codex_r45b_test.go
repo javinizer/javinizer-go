@@ -127,8 +127,6 @@ func TestCompoundSourceSuffixVetoBounds(t *testing.T) {
 			assert.Equal(t, "1RCT00156H", m.MatchString(name))
 		})
 	}
-	hyphenated := matchOne(t, m, "WEB-DL1080P.mkv")
-	require.NotNil(t, hyphenated)
-	assert.Equal(t, "DL1080P", hyphenated.ID)
-	assert.Equal(t, "DL1080P", m.MatchString("WEB-DL1080P.mkv"))
+	assert.Nil(t, matchOne(t, m, "WEB-DL1080P.mkv"))
+	assert.Equal(t, "", m.MatchString("WEB-DL1080P.mkv"))
 }

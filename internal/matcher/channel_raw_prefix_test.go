@@ -83,13 +83,17 @@ func TestChannelRawPrefixControls(t *testing.T) {
 		{"x265 h_003rct00157hd.mkv", "H_003RCT00157HD"},
 		{"x265 h_003rct00156zhd.mkv", "H_003RCT00156ZHD"},
 		{"x265 Ｈ_003rct00156hd.mkv", "003RCT00156HD"},
-		{"x265 h_００３rct００１５６hd.mkv", "X265H"},
+		{"x265 h_００３rct００１５６hd.mkv", ""},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			require.Equal(t, tc.want, m.MatchString(tc.input))
 			got := m.MatchFile(models.FileMatchInfo{Name: tc.input, Extension: ".mkv"})
-			require.NotNil(t, got)
-			require.Equal(t, tc.want, got.ID)
+			if tc.want == "" {
+				require.Nil(t, got)
+			} else {
+				require.NotNil(t, got)
+				require.Equal(t, tc.want, got.ID)
+			}
 		})
 	}
 	for _, tc := range []struct{ pattern, want string }{

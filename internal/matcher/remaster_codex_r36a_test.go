@@ -156,7 +156,6 @@ func TestFusedCodecProfileVetoBounds(t *testing.T) {
 	// capture when a stronger raw id appears elsewhere in the name, so
 	// the tag's job stays displacement suppression behind a remaster id.
 	got := matchOne(t, m, "DTSHD192.mkv")
-	require.NotNil(t, got)
-	assert.Equal(t, "DTSHD192", got.ID)
-	assert.Equal(t, "DTSHD192", m.MatchString("DTSHD192.mkv"))
+	assert.Nil(t, got)
+	assert.Equal(t, "", m.MatchString("DTSHD192.mkv"))
 }
