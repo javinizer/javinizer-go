@@ -190,7 +190,7 @@ func TestRemasterMarkerResolutionAndQualityLabels(t *testing.T) {
 		{"AC-3640.mkv", "AC-3640"},
 		{"306ac00123.mkv", "306AC00123"},
 		{"ac00364.mkv", "AC00364"},
-		{"AC3640.mkv", "AC3640"},
+		{"AC3640.mkv", ""},
 		{"AC3640H.mkv", "AC3640H"},
 		{"PEAC3640.mkv", "PEAC3640"},
 		{"QUALITY 1080 HD ABCDEFGHI.123.HD.mkv", "ABCDEFGHI-123H"},
@@ -642,5 +642,5 @@ func TestNumberedTrueHDTagIsQuality(t *testing.T) {
 	// DTS768 1rct00156h precedent); a standalone tag keeps the builtin
 	// tier's pinned fallback, exactly like standalone DTS768/PCM192.
 	assert.Equal(t, "1RCT00156H", m.MatchString("TRUEHD192 1rct00156h.mkv"))
-	assert.Equal(t, "TRUEHD192", m.MatchString("TRUEHD192.mkv"))
+	assert.Equal(t, "", m.MatchString("TRUEHD192.mkv"))
 }

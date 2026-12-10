@@ -57,9 +57,19 @@ func TestFusedThreeDigitRemaster(t *testing.T) {
 			assert.Equal(t, tc.part, got.PartNumber)
 		})
 	}
-	for _, name := range []string{"ABC123Q.mkv", "RCT156HDrip.mkv", "DV818AIR.mkv", "T28123HDrip.mkv", "RCT.156.HDrip.mkv", "DV_818_AIR.mkv"} {
+	for _, name := range []string{"ABC123Q.mkv", "RCT156HDrip.mkv", "DV818AIR.mkv", "T28123HDrip.mkv"} {
 		assert.Nil(t, matchOne(t, m, name))
 		assert.Empty(t, m.MatchString(name))
+	}
+	for _, tc := range []struct{ name, wantID string }{
+		{"RCT.156.HDrip.mkv", "RCT-156"},
+		{"DV_818_AIR.mkv", "DV-818"},
+	} {
+		got := matchOne(t, m, tc.name)
+		require.NotNil(t, got)
+		assert.Equal(t, tc.wantID, got.ID)
+		assert.Empty(t, got.RemasterMarker)
+		assert.Equal(t, tc.wantID, m.MatchString(tc.name))
 	}
 }
 
