@@ -4,6 +4,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"unsafe"
 )
 
 const geluInvSqrt2 = 0.7071067811865476
@@ -55,33 +56,17 @@ func matMulQ8Rows(x []float32, seq int, w q8Matrix, bias []float32, out []float3
 		o3 := out[(t+3)*outDim : (t+4)*outDim]
 		for oc := rowStart; oc < rowEnd; oc++ {
 			qRow := w.Q[oc*in : (oc+1)*in]
-			_ = qRow[in-1]
-			var s0, s1, s2, s3 float32
-			k := 0
-			for ; k+8 <= in; k += 8 {
-				q0, q1, q2, q3 := float32(qRow[k]), float32(qRow[k+1]), float32(qRow[k+2]), float32(qRow[k+3])
-				q4, q5, q6, q7 := float32(qRow[k+4]), float32(qRow[k+5]), float32(qRow[k+6]), float32(qRow[k+7])
-				s0 += x0[k]*q0 + x0[k+1]*q1 + x0[k+2]*q2 + x0[k+3]*q3 + x0[k+4]*q4 + x0[k+5]*q5 + x0[k+6]*q6 + x0[k+7]*q7
-				s1 += x1[k]*q0 + x1[k+1]*q1 + x1[k+2]*q2 + x1[k+3]*q3 + x1[k+4]*q4 + x1[k+5]*q5 + x1[k+6]*q6 + x1[k+7]*q7
-				s2 += x2[k]*q0 + x2[k+1]*q1 + x2[k+2]*q2 + x2[k+3]*q3 + x2[k+4]*q4 + x2[k+5]*q5 + x2[k+6]*q6 + x2[k+7]*q7
-				s3 += x3[k]*q0 + x3[k+1]*q1 + x3[k+2]*q2 + x3[k+3]*q3 + x3[k+4]*q4 + x3[k+5]*q5 + x3[k+6]*q6 + x3[k+7]*q7
-			}
-			for ; k < in; k++ {
-				qf := float32(qRow[k])
-				s0 += x0[k] * qf
-				s1 += x1[k] * qf
-				s2 += x2[k] * qf
-				s3 += x3[k] * qf
-			}
+			var sums [4]float32
+			dotQ8x4(&x0[0], &x1[0], &x2[0], &x3[0], &qRow[0], in, &sums)
 			sc := w.Scales[oc]
 			b := float32(0)
 			if bias != nil {
 				b = bias[oc]
 			}
-			o0[oc] = s0*sc + b
-			o1[oc] = s1*sc + b
-			o2[oc] = s2*sc + b
-			o3[oc] = s3*sc + b
+			o0[oc] = sums[0]*sc + b
+			o1[oc] = sums[1]*sc + b
+			o2[oc] = sums[2]*sc + b
+			o3[oc] = sums[3]*sc + b
 		}
 	}
 	for ; t < seq; t++ {
@@ -90,18 +75,7 @@ func matMulQ8Rows(x []float32, seq int, w q8Matrix, bias []float32, out []float3
 		ot := out[t*outDim : (t+1)*outDim]
 		for oc := rowStart; oc < rowEnd; oc++ {
 			qRow := w.Q[oc*in : (oc+1)*in]
-			_ = qRow[in-1]
-			var s float32
-			k := 0
-			for ; k+8 <= in; k += 8 {
-				s += xt[k]*float32(qRow[k]) + xt[k+1]*float32(qRow[k+1]) +
-					xt[k+2]*float32(qRow[k+2]) + xt[k+3]*float32(qRow[k+3]) +
-					xt[k+4]*float32(qRow[k+4]) + xt[k+5]*float32(qRow[k+5]) +
-					xt[k+6]*float32(qRow[k+6]) + xt[k+7]*float32(qRow[k+7])
-			}
-			for ; k < in; k++ {
-				s += xt[k] * float32(qRow[k])
-			}
+			s := dotQ8x1(&xt[0], &qRow[0], in)
 			b := float32(0)
 			if bias != nil {
 				b = bias[oc]
@@ -109,6 +83,59 @@ func matMulQ8Rows(x []float32, seq int, w q8Matrix, bias []float32, out []float3
 			ot[oc] = s*w.Scales[oc] + b
 		}
 	}
+}
+
+func dotQ8x1Scalar(xp *float32, qp *int8, n int) float32 {
+	if n <= 0 {
+		return 0
+	}
+	x := unsafe.Slice(xp, n)
+	q := unsafe.Slice(qp, n)
+	var s float32
+	k := 0
+	for ; k+8 <= n; k += 8 {
+		s += x[k]*float32(q[k]) + x[k+1]*float32(q[k+1]) +
+			x[k+2]*float32(q[k+2]) + x[k+3]*float32(q[k+3]) +
+			x[k+4]*float32(q[k+4]) + x[k+5]*float32(q[k+5]) +
+			x[k+6]*float32(q[k+6]) + x[k+7]*float32(q[k+7])
+	}
+	for ; k < n; k++ {
+		s += x[k] * float32(q[k])
+	}
+	return s
+}
+
+func dotQ8x4Scalar(x0p, x1p, x2p, x3p *float32, qp *int8, n int, out *[4]float32) {
+	if n <= 0 {
+		*out = [4]float32{}
+		return
+	}
+	x0 := unsafe.Slice(x0p, n)
+	x1 := unsafe.Slice(x1p, n)
+	x2 := unsafe.Slice(x2p, n)
+	x3 := unsafe.Slice(x3p, n)
+	q := unsafe.Slice(qp, n)
+	var s0, s1, s2, s3 float32
+	k := 0
+	for ; k+8 <= n; k += 8 {
+		q0, q1, q2, q3 := float32(q[k]), float32(q[k+1]), float32(q[k+2]), float32(q[k+3])
+		q4, q5, q6, q7 := float32(q[k+4]), float32(q[k+5]), float32(q[k+6]), float32(q[k+7])
+		s0 += x0[k]*q0 + x0[k+1]*q1 + x0[k+2]*q2 + x0[k+3]*q3 + x0[k+4]*q4 + x0[k+5]*q5 + x0[k+6]*q6 + x0[k+7]*q7
+		s1 += x1[k]*q0 + x1[k+1]*q1 + x1[k+2]*q2 + x1[k+3]*q3 + x1[k+4]*q4 + x1[k+5]*q5 + x1[k+6]*q6 + x1[k+7]*q7
+		s2 += x2[k]*q0 + x2[k+1]*q1 + x2[k+2]*q2 + x2[k+3]*q3 + x2[k+4]*q4 + x2[k+5]*q5 + x2[k+6]*q6 + x2[k+7]*q7
+		s3 += x3[k]*q0 + x3[k+1]*q1 + x3[k+2]*q2 + x3[k+3]*q3 + x3[k+4]*q4 + x3[k+5]*q5 + x3[k+6]*q6 + x3[k+7]*q7
+	}
+	for ; k < n; k++ {
+		qf := float32(q[k])
+		s0 += x0[k] * qf
+		s1 += x1[k] * qf
+		s2 += x2[k] * qf
+		s3 += x3[k] * qf
+	}
+	out[0] = s0
+	out[1] = s1
+	out[2] = s2
+	out[3] = s3
 }
 
 func matMulF32(x []float32, seq int, l f32Linear, out []float32) {

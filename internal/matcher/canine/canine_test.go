@@ -108,6 +108,63 @@ func TestGoldenVectorsParity(t *testing.T) {
 	}
 }
 
+func TestDotQ8Parity(t *testing.T) {
+	lengths := []int{0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 127, 256, 768, 3072}
+	maxN := lengths[len(lengths)-1]
+
+	x0 := make([]float32, maxN)
+	x1 := make([]float32, maxN)
+	x2 := make([]float32, maxN)
+	x3 := make([]float32, maxN)
+	q := make([]int8, maxN)
+
+	// Deterministic pseudo-random inputs covering full int8 range [-128, 127] and signed float32.
+	state := uint32(0x13579bdf)
+	nextF32 := func() float32 {
+		state = state*1664525 + 1013904223
+		v := int32(state>>16) - 32768
+		return float32(v) * 0.00125
+	}
+	for i := range maxN {
+		x0[i] = nextF32()
+		x1[i] = nextF32()
+		x2[i] = nextF32()
+		x3[i] = nextF32()
+		q[i] = int8(int32((i*37+int(state>>24))%256) - 128)
+	}
+	// Ensure exact boundary int8 extrema appear in short prefixes too.
+	q[0], q[1], q[7], q[15] = -128, 127, -128, 127
+
+	for _, n := range lengths {
+		var pX0, pX1, pX2, pX3 *float32
+		var pQ *int8
+		if n > 0 {
+			pX0, pX1, pX2, pX3, pQ = &x0[0], &x1[0], &x2[0], &x3[0], &q[0]
+		}
+
+		want1 := dotQ8x1Scalar(pX0, pQ, n)
+		got1 := dotQ8x1(pX0, pQ, n)
+		if n == 0 {
+			assert.Equal(t, float32(0), got1, "n=%d dotQ8x1", n)
+		} else {
+			tol := math.Max(1e-3, math.Abs(float64(want1))*1e-5)
+			assert.InDelta(t, want1, got1, tol, "n=%d dotQ8x1", n)
+		}
+
+		var want4, got4 [4]float32
+		dotQ8x4Scalar(pX0, pX1, pX2, pX3, pQ, n, &want4)
+		dotQ8x4(pX0, pX1, pX2, pX3, pQ, n, &got4)
+		for lane := range 4 {
+			if n == 0 {
+				assert.Equal(t, float32(0), got4[lane], "n=%d lane=%d dotQ8x4", n, lane)
+			} else {
+				tol := math.Max(1e-3, math.Abs(float64(want4[lane]))*1e-5)
+				assert.InDelta(t, want4[lane], got4[lane], tol, "n=%d lane=%d dotQ8x4", n, lane)
+			}
+		}
+	}
+}
+
 func BenchmarkPredict(b *testing.B) {
 	modelPath := os.Getenv("CANINE_MODEL_PATH")
 	if modelPath == "" {

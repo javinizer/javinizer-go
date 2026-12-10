@@ -1,0 +1,186 @@
+//go:build amd64 && !purego
+
+#include "textflag.h"
+
+// func dotQ8x4AVX2(x0, x1, x2, x3 *float32, q *int8, n int, out *[4]float32)
+TEXT ·dotQ8x4AVX2(SB), NOSPLIT, $0-56
+	MOVQ x0+0(FP), AX
+	MOVQ x1+8(FP), BX
+	MOVQ x2+16(FP), CX
+	MOVQ x3+24(FP), DX
+	MOVQ q+32(FP), SI
+	MOVQ n+40(FP), R8
+	MOVQ out+48(FP), DI
+
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+
+	CMPQ R8, $16
+	JL   tail8
+
+loop16:
+	VPMOVSXBD (SI), Y0
+	VCVTDQ2PS Y0, Y0
+	VPMOVSXBD 8(SI), Y1
+	VCVTDQ2PS Y1, Y1
+
+	VFMADD231PS (AX), Y0, Y4
+	VFMADD231PS (BX), Y0, Y5
+	VFMADD231PS (CX), Y0, Y6
+	VFMADD231PS (DX), Y0, Y7
+
+	VFMADD231PS 32(AX), Y1, Y4
+	VFMADD231PS 32(BX), Y1, Y5
+	VFMADD231PS 32(CX), Y1, Y6
+	VFMADD231PS 32(DX), Y1, Y7
+
+	ADDQ $16, SI
+	ADDQ $64, AX
+	ADDQ $64, BX
+	ADDQ $64, CX
+	ADDQ $64, DX
+	SUBQ $16, R8
+	CMPQ R8, $16
+	JGE  loop16
+
+tail8:
+	CMPQ R8, $8
+	JL   reduce
+
+	VPMOVSXBD (SI), Y0
+	VCVTDQ2PS Y0, Y0
+	VFMADD231PS (AX), Y0, Y4
+	VFMADD231PS (BX), Y0, Y5
+	VFMADD231PS (CX), Y0, Y6
+	VFMADD231PS (DX), Y0, Y7
+
+	ADDQ $8, SI
+	ADDQ $32, AX
+	ADDQ $32, BX
+	ADDQ $32, CX
+	ADDQ $32, DX
+	SUBQ $8, R8
+
+reduce:
+	VEXTRACTF128 $1, Y4, X0
+	VADDPS       X0, X4, X4
+	VMOVHLPS     X4, X4, X0
+	VADDPS       X0, X4, X4
+	VSHUFPS      $0x55, X4, X4, X0
+	VADDSS       X0, X4, X4
+
+	VEXTRACTF128 $1, Y5, X0
+	VADDPS       X0, X5, X5
+	VMOVHLPS     X5, X5, X0
+	VADDPS       X0, X5, X5
+	VSHUFPS      $0x55, X5, X5, X0
+	VADDSS       X0, X5, X5
+
+	VEXTRACTF128 $1, Y6, X0
+	VADDPS       X0, X6, X6
+	VMOVHLPS     X6, X6, X0
+	VADDPS       X0, X6, X6
+	VSHUFPS      $0x55, X6, X6, X0
+	VADDSS       X0, X6, X6
+
+	VEXTRACTF128 $1, Y7, X0
+	VADDPS       X0, X7, X7
+	VMOVHLPS     X7, X7, X0
+	VADDPS       X0, X7, X7
+	VSHUFPS      $0x55, X7, X7, X0
+	VADDSS       X0, X7, X7
+
+	TESTQ R8, R8
+	JLE   store
+
+tail1:
+	MOVBLSX     (SI), R9
+	VCVTSI2SSL  R9, X0, X0
+	VFMADD231SS (AX), X0, X4
+	VFMADD231SS (BX), X0, X5
+	VFMADD231SS (CX), X0, X6
+	VFMADD231SS (DX), X0, X7
+
+	ADDQ $1, SI
+	ADDQ $4, AX
+	ADDQ $4, BX
+	ADDQ $4, CX
+	ADDQ $4, DX
+	SUBQ $1, R8
+	JG   tail1
+
+store:
+	VMOVSS X4, 0(DI)
+	VMOVSS X5, 4(DI)
+	VMOVSS X6, 8(DI)
+	VMOVSS X7, 12(DI)
+	VZEROUPPER
+	RET
+
+// func dotQ8x1AVX2(x *float32, q *int8, n int) float32
+TEXT ·dotQ8x1AVX2(SB), NOSPLIT, $0-28
+	MOVQ x+0(FP), AX
+	MOVQ q+8(FP), SI
+	MOVQ n+16(FP), R8
+
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+
+	CMPQ R8, $16
+	JL   x1_tail8
+
+x1_loop16:
+	VPMOVSXBD   (SI), Y0
+	VCVTDQ2PS   Y0, Y0
+	VFMADD231PS (AX), Y0, Y4
+
+	VPMOVSXBD   8(SI), Y1
+	VCVTDQ2PS   Y1, Y1
+	VFMADD231PS 32(AX), Y1, Y5
+
+	ADDQ $16, SI
+	ADDQ $64, AX
+	SUBQ $16, R8
+	CMPQ R8, $16
+	JGE  x1_loop16
+
+x1_tail8:
+	VADDPS Y5, Y4, Y4
+	CMPQ   R8, $8
+	JL     x1_reduce
+
+	VPMOVSXBD   (SI), Y0
+	VCVTDQ2PS   Y0, Y0
+	VFMADD231PS (AX), Y0, Y4
+
+	ADDQ $8, SI
+	ADDQ $32, AX
+	SUBQ $8, R8
+
+x1_reduce:
+	VEXTRACTF128 $1, Y4, X0
+	VADDPS       X0, X4, X4
+	VMOVHLPS     X4, X4, X0
+	VADDPS       X0, X4, X4
+	VSHUFPS      $0x55, X4, X4, X0
+	VADDSS       X0, X4, X4
+
+	TESTQ R8, R8
+	JLE   x1_store
+
+x1_tail1:
+	MOVBLSX     (SI), R9
+	VCVTSI2SSL  R9, X0, X0
+	VFMADD231SS (AX), X0, X4
+
+	ADDQ $1, SI
+	ADDQ $4, AX
+	SUBQ $1, R8
+	JG   x1_tail1
+
+x1_store:
+	VMOVSS X4, ret+24(FP)
+	VZEROUPPER
+	RET

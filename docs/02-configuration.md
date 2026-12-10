@@ -729,7 +729,7 @@ file_matching:
 
 **strategy**: Matching engine used after optional custom regex checks (`regex` by default, or `canine` for the pure-Go per-channel INT8 CANINE-C character span extractor).
 
-**canine_model_path**: Path to the pruned per-channel INT8 `.safetensors` model file. Required when `strategy` is set to `canine`.
+**canine_model_path**: Path to the pruned per-channel INT8 `.safetensors` model file. Required when `strategy` is set to `canine`. See [CANINE-C JAV ID Matcher Architecture](./architecture/canine-id-matcher.md) for design details, weight loading, and CPU SIMD acceleration.
 
 ### Custom Regex Examples
 
