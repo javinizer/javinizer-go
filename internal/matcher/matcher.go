@@ -89,13 +89,13 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 		`|(?:^|[^A-Za-z0-9])(heyzo(?:[-_. ]+(?:hd|lt|sd|fhd|uhd|4k))?[-_. ]+\d{4})(?:$|[^A-Za-z0-9])` +
 		`|(?:^|[^A-Za-z0-9])(1000[-_. ]?giri[-_. ]\d{6}[-_. ][A-Za-z0-9]+|(?:` + uncensoredStudioPattern + `[-_. ])\d{6}[-_. ]\d{2,3}|\d{6}[-_. ]\d{2,3}[-_. ](?:` + uncensoredStudioPattern + `)|\d{6}[-_ ]\d{2,3})(?:$|[^A-Za-z0-9])` +
 		`|(?:^|[^A-Za-z0-9])(t[-_. ](?:28|38)[-_. ]\d{3,4}(?:` + dmmEditionSuffixPattern + `|[ez])?)(?:$|[^A-Za-z0-9])` +
-		`|(?:^|[^A-Za-z0-9])(\d{3}[-_. ][A-Za-z]{2,6}[-_. ]\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtvf])?|\d{3}[A-Za-z]{2,6}[_. ]\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtvf])?)(?:$|[^A-Za-z0-9])` +
+		`|(?:^|[^A-Za-z0-9])(\d{3}[-_. ][A-Za-z]{2,6}[-_. ]\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtv])?|\d{3}[A-Za-z]{2,6}[_. ]\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtv])?)(?:$|[^A-Za-z0-9])` +
 		`|(?:^|[^A-Za-z0-9])(\d{5,7}-\d{4,7}|\d-\d{6}|\d{2}-\d{3,4}|\d{3}_\d{4,5}|000_\d{3,5}|(?:dmmmg|kiray|scute)_\d{3,5})(?:$|[^A-Za-z0-9])` +
-		`|(?:^|[^A-Za-z0-9])([A-Za-z]-[A-Za-z]{2,6}\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtvf])?)(?:$|[^A-Za-z0-9])` +
-		`|((?:` + hyphenLabelPattern + `)-(?:[A-Za-z]{1,2}\d{2,}|[A-Za-z]{3}\d{3,})(?:` + dmmEditionSuffixPattern + `|[ezrsxtvf])?)(?:$|[^A-Za-z0-9])` +
-		`|((?:` + hyphenLabelPattern + `)-(?:\d+(?:` + dmmEditionSuffixPattern + `|[rsxtvf])|\d{5,}[abd]|\d{1,2}d))(?:$|[^A-Za-z0-9])` +
+		`|(?:^|[^A-Za-z0-9])([A-Za-z]-[A-Za-z]{2,6}\d{3,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtv])?)(?:$|[^A-Za-z0-9])` +
+		`|((?:` + hyphenLabelPattern + `)-(?:[A-Za-z]{1,2}\d{2,}|[A-Za-z]{3}\d{3,})(?:` + dmmEditionSuffixPattern + `|[ezrsxtv])?)(?:$|[^A-Za-z0-9])` +
+		`|((?:` + hyphenLabelPattern + `)-(?:\d+(?:` + dmmEditionSuffixPattern + `|[rsxtv])|\d{5,}[abd]|\d{1,2}d))(?:$|[^A-Za-z0-9])` +
 		`|((?:` + hyphenLabelPattern + `)-\d{1,4}[bd])[-_.\s](?:pt|part|cd|disc|disk|vol)\d{1,2}(?:$|[^A-Za-z0-9])` +
-		`|(?:^|[^A-Za-z0-9])([A-Za-z]{2,6}\d{1,2}-\d{1,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtvf])?)(?:$|[^A-Za-z0-9])` +
+		`|(?:^|[^A-Za-z0-9])([A-Za-z]{2,6}\d{1,2}-\d{1,5}(?:` + dmmEditionSuffixPattern + `|[ezrsxtv])?)(?:$|[^A-Za-z0-9])` +
 		`|((?:` + hyphenLabelPattern + `)-\d+(?:[ZE])?)` +
 		`|(?:^|[^A-Za-z0-9])([A-Za-z]\d{3,4}[A-Za-z]{2,}\d{4,6}[A-Za-z]{0,4}|[A-Za-z]\d[A-Za-z]{2,}\d{3,4}|[A-Za-z]{2}\d[A-Za-z]{2,}\d{3,4}|[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}\d{3,6}(?:` + dmmEditionSuffixPattern + `|[A-Za-z])?|\d{1,4}[A-Za-z]{2,}\d{1,3}[A-Za-z]\d{3,5}|\d{0,4}[A-Za-z]{2,8}\d{2,5}(?:(?:re|so|r|sp|t)?[db]od[r]?|(?:sp|br|b)?tk\d?))(?:$|[^A-Za-z0-9])` +
 		`|(?:^|[^A-Za-z0-9])([A-Za-z]{3,6}\d{3,4}[rstxz]|[A-Za-z]{2,5}\d{6}|[A-Za-z]\d{3,6}|[A-Za-z]{2}\d{3,5}|[A-Za-z]{3,6}\d{3,4})(?:$|[^A-Za-z0-9])`
@@ -307,7 +307,7 @@ func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pat
 	// authoritative and must not be overridden.
 	if matchType == matchedByBuiltin {
 		n := len(result.ID)
-		if n > 1 && strings.Contains(result.ID, "-") && (result.ID[n-1] == 'E' || result.ID[n-1] == 'Z') {
+		if n > 2 && strings.Contains(result.ID, "-") && result.ID[n-2] >= '0' && result.ID[n-2] <= '9' && isStrippableCatalogSuffix(result.ID[n-1]) {
 			baseID := result.ID[:n-1]
 			num, suffix, patternType, trailingPrefix := DetectPartSuffix(filename, baseID)
 			if patternType == PatternLetter && trailingPrefix != "" {
@@ -389,7 +389,7 @@ func (m *Matcher) matchStringBuiltinOrContentID(s string) string {
 						return id + catalogSuffix + foldRemasterMarker(spelling)
 					}
 				}
-				if n := len(id); n > 1 && strings.Contains(id, "-") && (id[n-1] == 'E' || id[n-1] == 'Z') {
+				if n := len(id); n > 2 && strings.Contains(id, "-") && id[n-2] >= '0' && id[n-2] <= '9' && isStrippableCatalogSuffix(id[n-1]) {
 					baseID := id[:n-1]
 					_, _, patternType, trailingPrefix := DetectPartSuffix(s, baseID)
 					if patternType == PatternLetter && trailingPrefix != "" {

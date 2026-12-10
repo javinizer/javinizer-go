@@ -41,7 +41,6 @@ func TestMatcher_R18CatalogShapesAndSuffixes(t *testing.T) {
 		{"SHIC-258S.mp4", "SHIC-258S", 0, false},
 		{"MKDV-002R.mp4", "MKDV-002R", 0, false},
 		{"YSN-576X.mp4", "YSN-576X", 0, false},
-		{"IDOL-008F.mp4", "IDOL-008F", 0, false},
 		{"BIW-2D.mp4", "BIW-2D", 0, false},
 		{"www.hjd2048.com@SLRO-001B-pt1.mov", "SLRO-001B", 1, true},
 		{"SIDO-D013.mp4", "SIDO-D013", 0, false},
@@ -154,6 +153,11 @@ func TestMatcher_R18CatalogShapesAndSuffixes(t *testing.T) {
 		{"ZXQV_412_uncensored.mp4", "ZXQV-412", 0, false},
 		{"ZXQV.412.mkv", "ZXQV-412", 0, false},
 		{"480-web-1080 IPX-535.mp4", "IPX-535", 0, false},
+		{"720 IPX-535.mp4", "IPX-535", 0, false},
+		{"720-IPX-535.mp4", "IPX-535", 0, false},
+		{"480_SSIS-001.mp4", "SSIS-001", 0, false},
+		{"576.MIDE-123.mp4", "MIDE-123", 0, false},
+		{"720 IPX 535.mp4", "IPX-535", 0, false},
 		{"100TV-641.avi", "100TV-641", 0, false},
 		{"FHD-1080p-60fps-MIDE-123.mp4", "MIDE-123", 0, false},
 		{"IPX-535 [AB123456].mkv", "IPX-535", 0, false},
@@ -253,4 +257,60 @@ func TestMatcher_HardNegativesNoFalsePositives(t *testing.T) {
 			assert.Empty(t, m.MatchString(fn))
 		})
 	}
+}
+
+func TestMatcher_DirectoryConfirmedMultipartSuffixes(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+
+	t.Run("tagged F and G siblings confirm as multipart", func(t *testing.T) {
+		files := []models.FileMatchInfo{
+			{Path: "/v/IPX-535F-4k.mp4", Name: "IPX-535F-4k.mp4", Extension: ".mp4"},
+			{Path: "/v/IPX-535G-4k.mp4", Name: "IPX-535G-4k.mp4", Extension: ".mp4"},
+		}
+		got := ValidateMultipartInDirectory(m.Match(files))
+		require.Len(t, got, 2)
+		assert.Equal(t, "IPX-535", got[0].ID)
+		assert.Equal(t, 6, got[0].PartNumber)
+		assert.True(t, got[0].IsMultiPart)
+		assert.Equal(t, "IPX-535", got[1].ID)
+		assert.Equal(t, 7, got[1].PartNumber)
+		assert.True(t, got[1].IsMultiPart)
+		assert.Equal(t, "IPX-535", m.MatchString("IPX-535F-4k.mp4"))
+		assert.Equal(t, "IPX-535", m.MatchString("IPX-535G-4k.mp4"))
+	})
+
+	t.Run("bare F and G siblings confirm as multipart", func(t *testing.T) {
+		files := []models.FileMatchInfo{
+			{Path: "/v/IPX-535F.mp4", Name: "IPX-535F.mp4", Extension: ".mp4"},
+			{Path: "/v/IPX-535G.mp4", Name: "IPX-535G.mp4", Extension: ".mp4"},
+		}
+		got := ValidateMultipartInDirectory(m.Match(files))
+		require.Len(t, got, 2)
+		assert.Equal(t, "IPX-535", got[0].ID)
+		assert.Equal(t, 6, got[0].PartNumber)
+		assert.True(t, got[0].IsMultiPart)
+		assert.Equal(t, "IPX-535", got[1].ID)
+		assert.Equal(t, 7, got[1].PartNumber)
+		assert.True(t, got[1].IsMultiPart)
+	})
+
+	t.Run("tagged R suffix confirms with non-stripped sibling and restores when lone", func(t *testing.T) {
+		paired := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/IPX-535Q-4k.mp4", Name: "IPX-535Q-4k.mp4", Extension: ".mp4"},
+			{Path: "/v/IPX-535R-4k.mp4", Name: "IPX-535R-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, paired, 2)
+		assert.Equal(t, "IPX-535", paired[1].ID)
+		assert.Equal(t, 18, paired[1].PartNumber)
+		assert.True(t, paired[1].IsMultiPart)
+		assert.Equal(t, "IPX-535", m.MatchString("IPX-535R-4k.mp4"))
+
+		lone := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/IPX-535R-4k.mp4", Name: "IPX-535R-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, lone, 1)
+		assert.Equal(t, "IPX-535R", lone[0].ID)
+		assert.False(t, lone[0].IsMultiPart)
+	})
 }

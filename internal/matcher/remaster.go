@@ -527,7 +527,11 @@ var (
 	bareSpaceDatedRegex            = regexp.MustCompile(`^(\d{6}) (\d{2,3})$`)
 	separatedLabelCandidateRegex   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(([a-z]{2,6})[ ._](\d{2,5}))(?:$|[^a-z0-9])`)
 	yearFourDigitRegex             = regexp.MustCompile(`^(?:19\d{2}|20[0-3]\d)$`)
-	separatedStopwords             = map[string]bool{
+	separatedResolutionPrefixes    = map[string]bool{
+		"144": true, "240": true, "288": true, "360": true, "432": true,
+		"480": true, "540": true, "576": true, "720": true,
+	}
+	separatedStopwords = map[string]bool{
 		"fhd": true, "uhd": true, "hd": true, "sd": true, "hdr": true, "sdr": true,
 		"web": true, "dl": true, "rip": true, "bdrip": true, "dvdrip": true,
 		"webrip": true, "remux": true, "bluray": true, "hdtv": true, "x264": true,
@@ -626,6 +630,14 @@ func builtinMatchConflictsWithContentID(s string, matchStart, matchEnd int) bool
 	return !strings.ContainsAny(s[matchStart:matchEnd], "-_")
 }
 
+func isStrippableCatalogSuffix(b byte) bool {
+	switch b {
+	case 'E', 'Z', 'R', 'S', 'T', 'V', 'X':
+		return true
+	}
+	return false
+}
+
 func isCameraWholeFilename(s string) bool {
 	return whatsappFilenameRegex.MatchString(strings.TrimSpace(s))
 }
@@ -694,8 +706,13 @@ func vetoBuiltinCandidate(s string, start, end int) (int, bool) {
 		}
 	}
 	if m := numPrefixSeparatedRegex.FindStringSubmatch(cand); m != nil {
-		if (cand[3] == '-' || cand[3] == '_' || cand[3] == '.' || cand[3] == ' ') && separatedStopwords[strings.ToLower(m[2])] {
-			return end, true
+		if cand[3] == '-' || cand[3] == '_' || cand[3] == '.' || cand[3] == ' ' {
+			if separatedStopwords[strings.ToLower(m[2])] {
+				return end, true
+			}
+			if separatedResolutionPrefixes[m[1]] {
+				return start + 4, true
+			}
 		}
 	}
 	if domainTLDPartRegex.MatchString(cand) && domainTLDParentPrefixRegex.MatchString(s[:start]) {
