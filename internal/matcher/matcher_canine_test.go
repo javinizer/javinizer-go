@@ -327,5 +327,10 @@ func TestMatcher_CanineStrategyRouting(t *testing.T) {
 
 		assert.Equal(t, "259LUXU-1683", realM.MatchString("259LUXU-1683-uncensored-HD"))
 		assert.Equal(t, "FC2-PPV-1178700", realM.MatchString("FC2-PPV-1178700.mp4"))
+		assert.Equal(t, "ABP-123Z", realM.MatchString("abp-123z"))
+		assert.Equal(t, "SDJS-223Z", realM.MatchString("SDJS-223Z.mp4"))
+		assert.Equal(t, "KTRA-303E", realM.MatchString("KTRA-303E.mp4"))
+		assert.Equal(t, "", realM.MatchString("random"))
+		assert.Equal(t, "", realM.MatchString("sample"))
 	}
 }

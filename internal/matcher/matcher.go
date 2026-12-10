@@ -248,26 +248,7 @@ func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine
 		remainder = string(inRunes[pred.SpanEnd:stemEnd])
 	}
 
-	// Preserve unseparated trailing catalog suffixes E/Z attached directly to digits (e.g. ABP-123Z).
-	if len(id) > 0 && '0' <= id[len(id)-1] && id[len(id)-1] <= '9' && len(remainder) > 0 {
-		first := remainder[0]
-		if first == 'e' || first == 'E' || first == 'z' || first == 'Z' {
-			remRunes := []rune(remainder)
-			isBoundary := len(remRunes) == 1 || !isAlphaNumRune(remRunes[1])
-			if isBoundary {
-				_, _, patType, trailingPref := DetectPartSuffix(remainder, "")
-				if !(patType == PatternLetter && trailingPref != "") {
-					id += strings.ToUpper(remainder[:1])
-					remainder = remainder[1:]
-				}
-			}
-		}
-	}
 	return id, remainder
-}
-
-func isAlphaNumRune(r rune) bool {
-	return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9')
 }
 
 var (
