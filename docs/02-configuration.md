@@ -705,6 +705,8 @@ file_matching:
     - '*-sample*'
   regex_enabled: false
   regex_pattern: ([a-zA-Z|tT28]+-\d+[zZ]?[eE]?)(?:-pt)?(\d{1,2})?
+  strategy: regex
+  canine_model_path: ""
 ```
 
 ### Field Details
@@ -724,6 +726,10 @@ file_matching:
 - With suffixes: `IPX-535Z`, `SSIS-123E`
 - Multi-part: `IPX-535-pt1`, `IPX-535-cd2`, `IPX-535-disc1`, `IPX-535-disk1`
 - Special formats: `T28-123`
+
+**strategy**: Matching engine used after optional custom regex checks (`regex` by default, or `canine` for the pure-Go per-channel INT8 CANINE-C character span extractor).
+
+**canine_model_path**: Path to the pruned per-channel INT8 `.safetensors` model file. Required when `strategy` is set to `canine`.
 
 ### Custom Regex Examples
 
@@ -1513,6 +1519,8 @@ file_matching:
     - '*-sample*'
   regex_enabled: false
   regex_pattern: '([a-zA-Z|tT28]+-\d+[zZ]?[eE]?)(?:-pt)?(\d{1,2})?'
+  strategy: regex
+  canine_model_path: ""
 ```
 
 ### Automatic poster fallback

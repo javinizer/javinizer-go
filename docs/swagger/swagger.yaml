@@ -2059,6 +2059,8 @@ definitions:
     type: object
   github_com_javinizer_javinizer-go_internal_config.MatchingConfig:
     properties:
+      canine_model_path:
+        type: string
       exclude_patterns:
         items:
           type: string
@@ -2072,6 +2074,8 @@ definitions:
       regex_enabled:
         type: boolean
       regex_pattern:
+        type: string
+      strategy:
         type: string
     type: object
   github_com_javinizer_javinizer-go_internal_config.MetadataConfig:

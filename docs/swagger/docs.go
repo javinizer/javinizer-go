@@ -7846,6 +7846,9 @@ const docTemplate = `{
         "github_com_javinizer_javinizer-go_internal_config.MatchingConfig": {
             "type": "object",
             "properties": {
+                "canine_model_path": {
+                    "type": "string"
+                },
                 "exclude_patterns": {
                     "type": "array",
                     "items": {
@@ -7865,6 +7868,9 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "regex_pattern": {
+                    "type": "string"
+                },
+                "strategy": {
                     "type": "string"
                 }
             }

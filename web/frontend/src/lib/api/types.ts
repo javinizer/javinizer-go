@@ -1328,6 +1328,8 @@ export interface MatchingConfig {
 	exclude_patterns: string[];
 	regex_enabled: boolean;
 	regex_pattern: string;
+	strategy?: string;
+	canine_model_path?: string;
 }
 
 export interface OutputConfig {
