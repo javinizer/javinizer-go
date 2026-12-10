@@ -788,10 +788,10 @@ func normalizeBuiltinID(loc []int, raw string) string {
 			}
 		}
 		return upper
-	case loc[10] >= 0:
+	case loc[10] >= 0 || loc[12] >= 0:
 		m := t2838SeparatedRegex.FindStringSubmatch(upper)
 		return "T" + m[1] + "-" + m[2]
-	case loc[12] >= 0:
+	case loc[14] >= 0 || loc[16] >= 0:
 		m := numPrefixSeparatedRegex.FindStringSubmatch(upper)
 		return m[1] + m[2] + "-" + m[3]
 	default:

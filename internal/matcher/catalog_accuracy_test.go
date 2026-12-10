@@ -313,4 +313,93 @@ func TestMatcher_DirectoryConfirmedMultipartSuffixes(t *testing.T) {
 		assert.Equal(t, "IPX-535R", lone[0].ID)
 		assert.False(t, lone[0].IsMultiPart)
 	})
+
+	t.Run("bounded catalog alternatives preserve full base ID before multipart F and G tails", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			first  string
+			second string
+			wantID string
+		}{
+			{"separated numeric prefix bare", "259-LUXU-1683F.mp4", "259-LUXU-1683G.mp4", "259LUXU-1683"},
+			{"separated numeric prefix tagged", "259-LUXU-1683F-4k.mp4", "259-LUXU-1683G-4k.mp4", "259LUXU-1683"},
+			{"separated numeric prefix space", "259LUXU 1683F.mp4", "259LUXU 1683G.mp4", "259LUXU-1683"},
+			{"single-letter hyphen series bare", "E-TAMM013F.mp4", "E-TAMM013G.mp4", "E-TAMM013"},
+			{"single-letter hyphen series tagged", "E-TAMM013F-4k.mp4", "E-TAMM013G-4k.mp4", "E-TAMM013"},
+			{"sub-prefix hyphen bare", "SIDO-D013F.mp4", "SIDO-D013G.mp4", "SIDO-D013"},
+			{"sub-prefix hyphen tagged", "SIDO-D013F-4k.mp4", "SIDO-D013G-4k.mp4", "SIDO-D013"},
+			{"digit-ending label bare", "RUNG1-001F.mp4", "RUNG1-001G.mp4", "RUNG1-001"},
+			{"digit-ending label tagged", "RUNG1-001F-4k.mp4", "RUNG1-001G-4k.mp4", "RUNG1-001"},
+			{"separated T-28 bare", "T-28-567F.mp4", "T-28-567G.mp4", "T28-567"},
+			{"separated T-28 tagged", "T-28-567F-4k.mp4", "T-28-567G-4k.mp4", "T28-567"},
+			{"FC2 bare", "FC2-PPV-1234567F.mp4", "FC2-PPV-1234567G.mp4", "FC2-PPV-1234567"},
+			{"HEYZO underscore bare", "HEYZO_1234F.mp4", "HEYZO_1234G.mp4", "HEYZO-1234"},
+			{"leading resolution prefix ignored before F", "720-IPX-535F-4k.mp4", "720-IPX-535G-4k.mp4", "IPX-535"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				files := []models.FileMatchInfo{
+					{Path: "/v/" + tc.first, Name: tc.first, Extension: ".mp4"},
+					{Path: "/v/" + tc.second, Name: tc.second, Extension: ".mp4"},
+				}
+				got := ValidateMultipartInDirectory(m.Match(files))
+				require.Len(t, got, 2)
+				assert.Equal(t, tc.wantID, got[0].ID)
+				assert.Equal(t, 6, got[0].PartNumber)
+				assert.True(t, got[0].IsMultiPart)
+				assert.Equal(t, tc.wantID, got[1].ID)
+				assert.Equal(t, 7, got[1].PartNumber)
+				assert.True(t, got[1].IsMultiPart)
+				assert.Equal(t, tc.wantID, m.MatchString(tc.first))
+				assert.Equal(t, tc.wantID, m.MatchString(tc.second))
+			})
+		}
+	})
+
+	t.Run("normalized IDs strip and restore catalog suffixes with tagged multipart siblings", func(t *testing.T) {
+		pairedNumPrefix := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/259-LUXU-1683Q-4k.mp4", Name: "259-LUXU-1683Q-4k.mp4", Extension: ".mp4"},
+			{Path: "/v/259-LUXU-1683R-4k.mp4", Name: "259-LUXU-1683R-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, pairedNumPrefix, 2)
+		assert.Equal(t, "259LUXU-1683", pairedNumPrefix[0].ID)
+		assert.Equal(t, 17, pairedNumPrefix[0].PartNumber)
+		assert.True(t, pairedNumPrefix[0].IsMultiPart)
+		assert.Equal(t, "259LUXU-1683", pairedNumPrefix[1].ID)
+		assert.Equal(t, 18, pairedNumPrefix[1].PartNumber)
+		assert.True(t, pairedNumPrefix[1].IsMultiPart)
+		assert.Equal(t, "259LUXU-1683", m.MatchString("259-LUXU-1683R-4k.mp4"))
+
+		loneNumPrefix := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/259-LUXU-1683R-4k.mp4", Name: "259-LUXU-1683R-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, loneNumPrefix, 1)
+		assert.Equal(t, "259LUXU-1683R", loneNumPrefix[0].ID)
+		assert.False(t, loneNumPrefix[0].IsMultiPart)
+
+		pairedT28 := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/T-28-567D-4k.mp4", Name: "T-28-567D-4k.mp4", Extension: ".mp4"},
+			{Path: "/v/T-28-567E-4k.mp4", Name: "T-28-567E-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, pairedT28, 2)
+		assert.Equal(t, "T28-567", pairedT28[1].ID)
+		assert.Equal(t, 5, pairedT28[1].PartNumber)
+		assert.True(t, pairedT28[1].IsMultiPart)
+
+		loneT28 := ValidateMultipartInDirectory(m.Match([]models.FileMatchInfo{
+			{Path: "/v/T-28-567E-4k.mp4", Name: "T-28-567E-4k.mp4", Extension: ".mp4"},
+		}))
+		require.Len(t, loneT28, 1)
+		assert.Equal(t, "T28-567E", loneT28[0].ID)
+		assert.False(t, loneT28[0].IsMultiPart)
+
+		assert.Equal(t, "259LUXU-1683SRA", m.MatchString("259-LUXU-1683sra.mp4"))
+		assert.Equal(t, "259LUXU-1683H", m.MatchString("259-LUXU-1683HD.mp4"))
+		fusedPart := m.MatchFile(models.FileMatchInfo{Path: "/v/259-LUXU-1683HDcd2.mp4", Name: "259-LUXU-1683HDcd2.mp4", Extension: ".mp4"})
+		require.NotNil(t, fusedPart)
+		assert.Equal(t, "259LUXU-1683H", fusedPart.ID)
+		assert.Equal(t, "HD", fusedPart.RemasterMarker)
+		assert.Equal(t, 2, fusedPart.PartNumber)
+		assert.True(t, fusedPart.IsMultiPart)
+	})
 }
