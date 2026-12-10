@@ -55,10 +55,11 @@ type safetensorsEntry struct {
 }
 
 type q8Matrix struct {
-	Rows   int
-	Cols   int
-	Q      []int8
-	Scales []float32
+	Rows    int
+	Cols    int
+	Q       []int8
+	Scales  []float32
+	RowSums []int32
 }
 
 type f32Tensor struct {
@@ -273,6 +274,9 @@ func validateMeta(m *Meta) error {
 	if m.HiddenSize <= 0 || m.NumHeads <= 0 || m.HiddenSize%m.NumHeads != 0 {
 		return fmt.Errorf("invalid hidden_size=%d num_heads=%d", m.HiddenSize, m.NumHeads)
 	}
+	if m.NumHashFunctions <= 0 || m.HiddenSize%m.NumHashFunctions != 0 {
+		return fmt.Errorf("invalid hidden_size=%d num_hash_functions=%d", m.HiddenSize, m.NumHashFunctions)
+	}
 	if m.NumLayers <= 0 || m.MaxLen < 4 {
 		return fmt.Errorf("invalid num_layers=%d max_len=%d", m.NumLayers, m.MaxLen)
 	}
@@ -304,15 +308,24 @@ func decodeSafetensorsQ8(we, se safetensorsEntry, buf []byte) (q8Matrix, error) 
 	}
 
 	q := make([]int8, rows*cols)
-	for i, b := range buf[wStart:wEnd] {
-		q[i] = int8(b)
+	rowSums := make([]int32, rows)
+	rawW := buf[wStart:wEnd]
+	for r := range rows {
+		rowOff := r * cols
+		var sum int32
+		for c := range cols {
+			v := int8(rawW[rowOff+c])
+			q[rowOff+c] = v
+			sum += int32(v)
+		}
+		rowSums[r] = sum
 	}
 	scales := make([]float32, rows)
 	sRaw := buf[sStart:sEnd]
 	for i := range rows {
 		scales[i] = math.Float32frombits(binary.LittleEndian.Uint32(sRaw[i*4 : i*4+4]))
 	}
-	return q8Matrix{Rows: rows, Cols: cols, Q: q, Scales: scales}, nil
+	return q8Matrix{Rows: rows, Cols: cols, Q: q, Scales: scales, RowSums: rowSums}, nil
 }
 
 func decodeSafetensorsF32(e safetensorsEntry, buf []byte) (f32Tensor, error) {
@@ -502,8 +515,16 @@ func (m *Model) bindWeights(q8Map map[string]q8Matrix, f32Map map[string]f32Tens
 	if m.prefixHead, err = getF32Linear("head.prefix.weight", "head.prefix.bias"); err != nil {
 		return err
 	}
+	if m.prefixHead.Rows != len(m.Meta.Prefixes) || m.prefixHead.Cols != h {
+		return fmt.Errorf("head.prefix.weight shape [%d,%d] mismatches prefixes=%d hidden=%d",
+			m.prefixHead.Rows, m.prefixHead.Cols, len(m.Meta.Prefixes), h)
+	}
 	if m.stripHead, err = getF32Linear("head.strip.weight", "head.strip.bias"); err != nil {
 		return err
+	}
+	if m.stripHead.Rows != len(m.Meta.StripValues) || m.stripHead.Cols != h {
+		return fmt.Errorf("head.strip.weight shape [%d,%d] mismatches strip_values=%d hidden=%d",
+			m.stripHead.Rows, m.stripHead.Cols, len(m.Meta.StripValues), h)
 	}
 	return nil
 }

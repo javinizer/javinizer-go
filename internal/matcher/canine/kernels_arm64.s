@@ -162,3 +162,136 @@ x1_tail1:
 x1_store:
 	FMOVS F4, ret+24(FP)
 	RET
+
+// func dotU7I8x4SDOT(u0, u1, u2, u3 *uint8, q *int8, n int, out *[4]int32)
+// Encoding for SDOT Vd.4S, Vn.16B, Vm.16B: 0x4e809400 | (m<<16) | (n<<5) | d.
+// Inputs u0..u3 stay within [0, 127], so int8 and uint8 values are identical.
+TEXT ·dotU7I8x4SDOT(SB), NOSPLIT, $0-56
+	MOVD u0+0(FP), R0
+	MOVD u1+8(FP), R1
+	MOVD u2+16(FP), R2
+	MOVD u3+24(FP), R3
+	MOVD q+32(FP), R4
+	MOVD n+40(FP), R5
+	MOVD out+48(FP), R6
+
+	VEOR V4.B16, V4.B16, V4.B16
+	VEOR V5.B16, V5.B16, V5.B16
+	VEOR V6.B16, V6.B16, V6.B16
+	VEOR V7.B16, V7.B16, V7.B16
+
+	CMP $16, R5
+	BLT sdot4_reduce
+
+sdot4_loop16:
+	VLD1.P 16(R4), [V0.B16]
+	VLD1.P 16(R0), [V16.B16]
+	VLD1.P 16(R1), [V17.B16]
+	VLD1.P 16(R2), [V18.B16]
+	VLD1.P 16(R3), [V19.B16]
+
+	WORD $0x4e809604 // SDOT V4.4S, V16.16B, V0.16B
+	WORD $0x4e809625 // SDOT V5.4S, V17.16B, V0.16B
+	WORD $0x4e809646 // SDOT V6.4S, V18.16B, V0.16B
+	WORD $0x4e809667 // SDOT V7.4S, V19.16B, V0.16B
+
+	SUB $16, R5
+	CMP $16, R5
+	BGE sdot4_loop16
+
+sdot4_reduce:
+	VADDV V4.S4, V4
+	VMOV  V4.S[0], R10
+	VADDV V5.S4, V5
+	VMOV  V5.S[0], R11
+	VADDV V6.S4, V6
+	VMOV  V6.S[0], R12
+	VADDV V7.S4, V7
+	VMOV  V7.S[0], R13
+
+	CMP $0, R5
+	BLE sdot4_store
+
+sdot4_tail1:
+	MOVB.P  1(R4), R7
+	MOVBU.P 1(R0), R8
+	MULW    R7, R8, R8
+	ADDW    R8, R10, R10
+
+	MOVBU.P 1(R1), R8
+	MULW    R7, R8, R8
+	ADDW    R8, R11, R11
+
+	MOVBU.P 1(R2), R8
+	MULW    R7, R8, R8
+	ADDW    R8, R12, R12
+
+	MOVBU.P 1(R3), R8
+	MULW    R7, R8, R8
+	ADDW    R8, R13, R13
+
+	SUB $1, R5
+	CMP $0, R5
+	BGT sdot4_tail1
+
+sdot4_store:
+	MOVW R10, 0(R6)
+	MOVW R11, 4(R6)
+	MOVW R12, 8(R6)
+	MOVW R13, 12(R6)
+	RET
+
+// func dotU7I8x1SDOT(u *uint8, q *int8, n int) int32
+TEXT ·dotU7I8x1SDOT(SB), NOSPLIT, $0-28
+	MOVD u+0(FP), R0
+	MOVD q+8(FP), R1
+	MOVD n+16(FP), R2
+
+	VEOR V4.B16, V4.B16, V4.B16
+	VEOR V5.B16, V5.B16, V5.B16
+
+	CMP $32, R2
+	BLT sdot1_tail16
+
+sdot1_loop32:
+	VLD1.P 32(R1), [V0.B16, V1.B16]
+	VLD1.P 32(R0), [V16.B16, V17.B16]
+
+	WORD $0x4e809604 // SDOT V4.4S, V16.16B, V0.16B
+	WORD $0x4e819625 // SDOT V5.4S, V17.16B, V1.16B
+
+	SUB $32, R2
+	CMP $32, R2
+	BGE sdot1_loop32
+
+sdot1_tail16:
+	VADD V5.S4, V4.S4, V4.S4
+	CMP  $16, R2
+	BLT  sdot1_reduce
+
+	VLD1.P 16(R1), [V0.B16]
+	VLD1.P 16(R0), [V16.B16]
+	WORD $0x4e809604 // SDOT V4.4S, V16.16B, V0.16B
+
+	SUB $16, R2
+
+sdot1_reduce:
+	VADDV V4.S4, V4
+	VMOV  V4.S[0], R10
+
+	CMP $0, R2
+	BLE sdot1_store
+
+sdot1_tail1:
+	MOVB.P  1(R1), R7
+	MOVBU.P 1(R0), R8
+	MULW    R7, R8, R8
+	ADDW    R8, R10, R10
+
+	SUB $1, R2
+	CMP $0, R2
+	BGT sdot1_tail1
+
+sdot1_store:
+	MOVW R10, ret+24(FP)
+	RET

@@ -4,15 +4,22 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync/atomic"
 )
 
 const maxSpanLen = 28
 
-var chunkRe = regexp.MustCompile(`[A-Za-z]+|\d+`)
+var (
+	chunkRe        = regexp.MustCompile(`[A-Za-z]+|\d+`)
+	activePredicts atomic.Int32
+)
 
 // Prediction holds the extracted JAV ID and supporting calibrated span confidence.
 type Prediction struct {
 	Code         string
+	RawSpan      string
+	Prefix       string
+	Strip        int
 	Confidence   float32
 	SpanStart    int
 	SpanEnd      int
@@ -24,6 +31,8 @@ type Prediction struct {
 
 // Predict extracts a canonical JAV ID from a filename or path snippet using CPU INT8 weights.
 func (m *Model) Predict(raw string) Prediction {
+	activePredicts.Add(1)
+	defer activePredicts.Add(-1)
 	// Trim input and map runes into CANINE codepoints ([CLS] + runes + [SEP]),
 	// padding sequences shorter than downsampling rate for Conv1d(k=4, s=4).
 	runes := []rune(raw)
@@ -299,9 +308,14 @@ func (m *Model) decodeHeads(runes []rune, charHidden []float32, charLen int, scr
 	stripIdx := argmaxF32(scratch.stLogits)
 
 	piece := string(runes[bestS-1 : bestE])
-	code := Assemble(piece, m.Meta.Prefixes[preIdx], m.Meta.StripValues[stripIdx])
+	preWord := m.Meta.Prefixes[preIdx]
+	stripVal := m.Meta.StripValues[stripIdx]
+	code := Assemble(piece, preWord, stripVal)
 	return Prediction{
 		Code:         code,
+		RawSpan:      piece,
+		Prefix:       preWord,
+		Strip:        stripVal,
 		Confidence:   conf,
 		SpanStart:    bestS,
 		SpanEnd:      bestE,

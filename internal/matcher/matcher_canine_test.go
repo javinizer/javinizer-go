@@ -183,25 +183,29 @@ func writeTinyTestModel(t *testing.T, abstainBias float32) string {
 
 func TestFormatCanineIDForScraper(t *testing.T) {
 	cases := []struct {
-		in   string
+		name string
+		pred canine.Prediction
 		want string
 	}{
-		{in: "FC-2-1178700", want: "FC2-1178700"},
-		{in: "1-PONDO-012345-678", want: "1PONDO-012345-678"},
-		{in: "10-MUSUME-103117-01", want: "10MUSUME-103117-01"},
-		{in: "1000-GIRI-130225-SAYA", want: "1000GIRI-130225-SAYA"},
-		{in: "T-28-567", want: "T28-567"},
-		{in: "T-38-065", want: "T38-065"},
-		{in: "259-LUXU-1683", want: "259LUXU-1683"},
-		{in: "300-MIUM-1387", want: "300MIUM-1387"},
-		{in: "IPX-535", want: "IPX-535"},
-		{in: "HEYZO-1140", want: "HEYZO-1140"},
-		{in: "CARIB-050317-423", want: "CARIB-050317-423"},
-		{in: "050317-423", want: "050317-423"},
-		{in: "", want: ""},
+		{name: "standard", pred: canine.Prediction{RawSpan: "ipx-535"}, want: "IPX-535"},
+		{name: "glued", pred: canine.Prediction{RawSpan: "ipx535"}, want: "IPX-535"},
+		{name: "underscore", pred: canine.Prediction{RawSpan: "ipx_535"}, want: "IPX-535"},
+		{name: "zero_padded", pred: canine.Prediction{RawSpan: "ipx00535"}, want: "IPX-00535"},
+		{name: "alnum_prefix_S2M", pred: canine.Prediction{RawSpan: "S2M-012"}, want: "S2M-012"},
+		{name: "alnum_suffix_MKBD", pred: canine.Prediction{RawSpan: "MKBD-S120"}, want: "MKBD-S120"},
+		{name: "num_alpha_3DSVR", pred: canine.Prediction{RawSpan: "3DSVR-0123"}, want: "3DSVR-0123"},
+		{name: "tokyohot_n1234", pred: canine.Prediction{RawSpan: "n1234"}, want: "N1234"},
+		{name: "1pondo_underscore", pred: canine.Prediction{RawSpan: "1pondo-120419_001", Prefix: "1-PONDO"}, want: "1PONDO-120419_001"},
+		{name: "1pondo_suffix", pred: canine.Prediction{RawSpan: "120419_001-1pon", Prefix: "1-PONDO"}, want: "120419_001-1PON"},
+		{name: "carib_missing_prefix", pred: canine.Prediction{RawSpan: "050317-423", Prefix: "CARIB"}, want: "CARIB-050317-423"},
+		{name: "catalog_suffix_z", pred: canine.Prediction{RawSpan: "abp-123z"}, want: "ABP-123Z"},
+		{name: "fc2_ppv", pred: canine.Prediction{RawSpan: "FC2-PPV-1178700", Prefix: "FC-2"}, want: "FC2-PPV-1178700"},
+		{name: "t28_glued", pred: canine.Prediction{RawSpan: "T28631"}, want: "T28-631"},
+		{name: "numprefix_259LUXU", pred: canine.Prediction{RawSpan: "259LUXU-1683"}, want: "259LUXU-1683"},
+		{name: "abstain", pred: canine.Prediction{}, want: ""},
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, formatCanineIDForScraper(tc.in), "input=%q", tc.in)
+		assert.Equal(t, tc.want, formatCanineIDForScraper(tc.pred), "case=%s", tc.name)
 	}
 }
 
@@ -259,18 +263,69 @@ func TestMatcher_CanineStrategyRouting(t *testing.T) {
 	if realPath := os.Getenv("CANINE_MODEL_PATH"); realPath != "" {
 		realM, err := NewMatcher(&Config{Strategy: StrategyCanine, CanineModelPath: realPath})
 		require.NoError(t, err)
-		got := realM.MatchFile(models.FileMatchInfo{
-			Path:      "/nas/AV/IPX-535-pt1.mp4",
-			Name:      "IPX-535-pt1.mp4",
-			Extension: ".mp4",
-		})
-		require.NotNil(t, got)
-		assert.Equal(t, canine.Canonical("IPX-535"), got.ID)
-		assert.Equal(t, StrategyCanine, got.MatchedBy)
-		assert.True(t, got.IsMultiPart)
-		assert.Equal(t, 1, got.PartNumber)
+
+		// Multipart consistency across formatted/glued/underscored/zero-padded/FC2 inputs.
+		mpCases := []struct {
+			path    string
+			name    string
+			wantID  string
+			wantNum int
+			wantSuf string
+		}{
+			{path: "/nas/AV/IPX-535-cd1.mp4", name: "IPX-535-cd1.mp4", wantID: "IPX-535", wantNum: 1, wantSuf: "-cd1"},
+			{path: "/nas/AV/ipx535-cd1.mp4", name: "ipx535-cd1.mp4", wantID: "IPX-535", wantNum: 1, wantSuf: "-cd1"},
+			{path: "/nas/AV/ipx_535_cd2.mp4", name: "ipx_535_cd2.mp4", wantID: "IPX-535", wantNum: 2, wantSuf: "-cd2"},
+			{path: "/nas/AV/ipx00535-pt1.mp4", name: "ipx00535-pt1.mp4", wantID: "IPX-00535", wantNum: 1, wantSuf: "-pt1"},
+			{path: "/nas/AV/FC2-PPV-1234567-1.mp4", name: "FC2-PPV-1234567-1.mp4", wantID: "FC2-PPV-1234567", wantNum: 1, wantSuf: "-1"},
+		}
+		for _, tc := range mpCases {
+			got := realM.MatchFile(models.FileMatchInfo{
+				Path:      tc.path,
+				Name:      tc.name,
+				Extension: ".mp4",
+			})
+			require.NotNil(t, got, "path=%s", tc.path)
+			assert.Equal(t, tc.wantID, got.ID, "path=%s", tc.path)
+			assert.Equal(t, StrategyCanine, got.MatchedBy, "path=%s", tc.path)
+			assert.True(t, got.IsMultiPart, "path=%s", tc.path)
+			assert.Equal(t, PatternExplicit, got.MultipartPattern, "path=%s", tc.path)
+			assert.Equal(t, tc.wantNum, got.PartNumber, "path=%s", tc.path)
+			assert.Equal(t, tc.wantSuf, got.PartSuffix, "path=%s", tc.path)
+		}
+
+		// Native scraper format preservation and filename-vs-parent-directory precedence.
+		fmtCases := []struct {
+			path   string
+			name   string
+			wantID string
+		}{
+			{path: "/lib/S2M-012.mp4", name: "S2M-012.mp4", wantID: "S2M-012"},
+			{path: "/lib/MKBD-S120.mp4", name: "MKBD-S120.mp4", wantID: "MKBD-S120"},
+			{path: "/lib/3DSVR-0123.mp4", name: "3DSVR-0123.mp4", wantID: "3DSVR-0123"},
+			{path: "/lib/n1234.mp4", name: "n1234.mp4", wantID: "N1234"},
+			{path: "/lib/Tokyo-Hot-n1234.mp4", name: "Tokyo-Hot-n1234.mp4", wantID: "N1234"},
+			{path: "/lib/1pondo-120419_001.mp4", name: "1pondo-120419_001.mp4", wantID: "1PONDO-120419_001"},
+			{path: "/lib/120419_001-1pon.mp4", name: "120419_001-1pon.mp4", wantID: "1PONDO-120419_001"},
+			{path: "/lib/abp-123z.mp4", name: "abp-123z.mp4", wantID: "ABP-123Z"},
+			{path: "/lib/SSIS-001/IPX-535.mp4", name: "IPX-535.mp4", wantID: "IPX-535"},
+			{path: "/lib/IPX-535/random.mp4", name: "random.mp4", wantID: "IPX-535"},
+		}
+		for _, tc := range fmtCases {
+			got := realM.MatchFile(models.FileMatchInfo{
+				Path:      tc.path,
+				Name:      tc.name,
+				Extension: ".mp4",
+			})
+			require.NotNil(t, got, "path=%s", tc.path)
+			assert.Equal(t, tc.wantID, got.ID, "path=%s", tc.path)
+			assert.Equal(t, tc.wantID, realM.MatchString(tc.path), "MatchString path=%s", tc.path)
+			if tc.name == "abp-123z.mp4" {
+				assert.Equal(t, 0, got.PartNumber, "abp-123z should keep Z as catalog suffix")
+				assert.Equal(t, PatternNone, got.MultipartPattern)
+			}
+		}
 
 		assert.Equal(t, "259LUXU-1683", realM.MatchString("259LUXU-1683-uncensored-HD"))
-		assert.Equal(t, "FC2-1178700", realM.MatchString("FC2-PPV-1178700.mp4"))
+		assert.Equal(t, "FC2-PPV-1178700", realM.MatchString("FC2-PPV-1178700.mp4"))
 	}
 }

@@ -238,7 +238,10 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	}
 	var batchJobFactory worker.BatchJobFactoryInterface
 	if wfFactory != nil && wfFactory.PosterGen() != nil {
-		matcherIface := newMatcherFromAPIConfig(apiCfg)
+		matcherIface, err := newMatcherFromAPIConfigStrict(apiCfg)
+		if err != nil {
+			return nil, fmt.Errorf("profile matcher initialization failed: %w", err)
+		}
 		workerBatchCfg := workerBatchConfigFromAPIConfig(apiCfg)
 		batchJobFactory = worker.NewBatchJobFactory(
 			r.deps.JobStore,

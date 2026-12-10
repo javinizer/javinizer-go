@@ -184,3 +184,201 @@ x1_store:
 	VMOVSS X4, ret+24(FP)
 	VZEROUPPER
 	RET
+
+// func dotU7I8x4AVX2(u0, u1, u2, u3 *uint8, q *int8, n int, out *[4]int32)
+// Inputs u0..u3 stay within [0, 127], so pairwise int16 sums in VPMADDUBSW never saturate.
+TEXT ·dotU7I8x4AVX2(SB), NOSPLIT, $0-56
+	MOVQ u0+0(FP), AX
+	MOVQ u1+8(FP), BX
+	MOVQ u2+16(FP), CX
+	MOVQ u3+24(FP), DX
+	MOVQ q+32(FP), SI
+	MOVQ n+40(FP), R8
+	MOVQ out+48(FP), DI
+
+	VPXOR    Y4, Y4, Y4
+	VPXOR    Y5, Y5, Y5
+	VPXOR    Y6, Y6, Y6
+	VPXOR    Y7, Y7, Y7
+	VPCMPEQW Y15, Y15, Y15
+	VPSRLW   $15, Y15, Y15
+
+	CMPQ R8, $32
+	JL   u4_reduce
+
+u4_loop32:
+	VMOVDQU    (SI), Y0
+	VMOVDQU    (AX), Y1
+	VPMADDUBSW Y0, Y1, Y1
+	VPMADDWD   Y15, Y1, Y1
+	VPADDD     Y1, Y4, Y4
+
+	VMOVDQU    (BX), Y2
+	VPMADDUBSW Y0, Y2, Y2
+	VPMADDWD   Y15, Y2, Y2
+	VPADDD     Y2, Y5, Y5
+
+	VMOVDQU    (CX), Y3
+	VPMADDUBSW Y0, Y3, Y3
+	VPMADDWD   Y15, Y3, Y3
+	VPADDD     Y3, Y6, Y6
+
+	VMOVDQU    (DX), Y1
+	VPMADDUBSW Y0, Y1, Y1
+	VPMADDWD   Y15, Y1, Y1
+	VPADDD     Y1, Y7, Y7
+
+	ADDQ $32, SI
+	ADDQ $32, AX
+	ADDQ $32, BX
+	ADDQ $32, CX
+	ADDQ $32, DX
+	SUBQ $32, R8
+	CMPQ R8, $32
+	JGE  u4_loop32
+
+u4_reduce:
+	VEXTRACTI128 $1, Y4, X0
+	VPADDD       X0, X4, X4
+	VPSHUFD      $0x4E, X4, X0
+	VPADDD       X0, X4, X4
+	VPSHUFD      $0x55, X4, X0
+	VPADDD       X0, X4, X4
+	VMOVD        X4, R11
+
+	VEXTRACTI128 $1, Y5, X0
+	VPADDD       X0, X5, X5
+	VPSHUFD      $0x4E, X5, X0
+	VPADDD       X0, X5, X5
+	VPSHUFD      $0x55, X5, X0
+	VPADDD       X0, X5, X5
+	VMOVD        X5, R12
+
+	VEXTRACTI128 $1, Y6, X0
+	VPADDD       X0, X6, X6
+	VPSHUFD      $0x4E, X6, X0
+	VPADDD       X0, X6, X6
+	VPSHUFD      $0x55, X6, X0
+	VPADDD       X0, X6, X6
+	VMOVD        X6, R13
+
+	VEXTRACTI128 $1, Y7, X0
+	VPADDD       X0, X7, X7
+	VPSHUFD      $0x4E, X7, X0
+	VPADDD       X0, X7, X7
+	VPSHUFD      $0x55, X7, X0
+	VPADDD       X0, X7, X7
+	VMOVD        X7, R15
+
+	TESTQ R8, R8
+	JLE   u4_store
+
+u4_tail1:
+	MOVBLSX (SI), R9
+	MOVBLZX (AX), R10
+	IMULL   R9, R10
+	ADDL    R10, R11
+
+	MOVBLZX (BX), R10
+	IMULL   R9, R10
+	ADDL    R10, R12
+
+	MOVBLZX (CX), R10
+	IMULL   R9, R10
+	ADDL    R10, R13
+
+	MOVBLZX (DX), R10
+	IMULL   R9, R10
+	ADDL    R10, R15
+
+	ADDQ $1, SI
+	ADDQ $1, AX
+	ADDQ $1, BX
+	ADDQ $1, CX
+	ADDQ $1, DX
+	SUBQ $1, R8
+	JG   u4_tail1
+
+u4_store:
+	MOVL R11, 0(DI)
+	MOVL R12, 4(DI)
+	MOVL R13, 8(DI)
+	MOVL R15, 12(DI)
+	VZEROUPPER
+	RET
+
+// func dotU7I8x1AVX2(u *uint8, q *int8, n int) int32
+TEXT ·dotU7I8x1AVX2(SB), NOSPLIT, $0-28
+	MOVQ u+0(FP), AX
+	MOVQ q+8(FP), SI
+	MOVQ n+16(FP), R8
+
+	VPXOR    Y4, Y4, Y4
+	VPXOR    Y5, Y5, Y5
+	VPCMPEQW Y15, Y15, Y15
+	VPSRLW   $15, Y15, Y15
+
+	CMPQ R8, $64
+	JL   u1_tail32
+
+u1_loop64:
+	VMOVDQU    (SI), Y0
+	VMOVDQU    (AX), Y1
+	VPMADDUBSW Y0, Y1, Y1
+	VPMADDWD   Y15, Y1, Y1
+	VPADDD     Y1, Y4, Y4
+
+	VMOVDQU    32(SI), Y2
+	VMOVDQU    32(AX), Y3
+	VPMADDUBSW Y2, Y3, Y3
+	VPMADDWD   Y15, Y3, Y3
+	VPADDD     Y3, Y5, Y5
+
+	ADDQ $64, SI
+	ADDQ $64, AX
+	SUBQ $64, R8
+	CMPQ R8, $64
+	JGE  u1_loop64
+
+u1_tail32:
+	VPADDD Y5, Y4, Y4
+	CMPQ   R8, $32
+	JL     u1_reduce
+
+	VMOVDQU    (SI), Y0
+	VMOVDQU    (AX), Y1
+	VPMADDUBSW Y0, Y1, Y1
+	VPMADDWD   Y15, Y1, Y1
+	VPADDD     Y1, Y4, Y4
+
+	ADDQ $32, SI
+	ADDQ $32, AX
+	SUBQ $32, R8
+
+u1_reduce:
+	VEXTRACTI128 $1, Y4, X0
+	VPADDD       X0, X4, X4
+	VPSHUFD      $0x4E, X4, X0
+	VPADDD       X0, X4, X4
+	VPSHUFD      $0x55, X4, X0
+	VPADDD       X0, X4, X4
+	VMOVD        X4, R11
+
+	TESTQ R8, R8
+	JLE   u1_store
+
+u1_tail1:
+	MOVBLSX (SI), R9
+	MOVBLZX (AX), R10
+	IMULL   R9, R10
+	ADDL    R10, R11
+
+	ADDQ $1, SI
+	ADDQ $1, AX
+	SUBQ $1, R8
+	JG   u1_tail1
+
+u1_store:
+	MOVL R11, ret+24(FP)
+	VZEROUPPER
+	RET

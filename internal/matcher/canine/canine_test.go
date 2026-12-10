@@ -1,6 +1,7 @@
 package canine
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"os"
@@ -48,6 +49,52 @@ func TestLoadErrors(t *testing.T) {
 	require.NoError(t, os.WriteFile(badHdrPath, []byte{0xff, 0xff, 0, 0, 0, 0, 0, 0, '{', '}'}, 0600))
 	_, err = Load(badHdrPath)
 	require.Error(t, err)
+}
+
+func TestLoadShapeInvariants(t *testing.T) {
+	writeInvalidMeta := func(hidden, nHash, heads int) string {
+		meta := map[string]any{
+			"model":                  "invalid",
+			"max_len":                16,
+			"hidden_size":            hidden,
+			"num_heads":              heads,
+			"intermediate_size":      32,
+			"num_layers":             1,
+			"num_hash_buckets":       32,
+			"num_hash_functions":     nHash,
+			"hash_primes":            []int{31, 43},
+			"downsampling_rate":      4,
+			"upsampling_kernel_size": 4,
+			"local_stride":           16,
+			"layer_norm_eps":         1e-12,
+			"char_dim":               4,
+			"type_dim":               2,
+			"biaff_dim":              4,
+			"itos":                   []string{"<pad>", "<cls>", "<cjk>", "<kana>", "<hangul>", "<other>"},
+			"prefixes":               []string{""},
+			"strip_values":           []int{0},
+		}
+		cfgJSON, err := json.Marshal(meta)
+		require.NoError(t, err)
+		hdr, err := json.Marshal(map[string]any{
+			"__metadata__": map[string]string{"config_json": string(cfgJSON)},
+		})
+		require.NoError(t, err)
+		var buf []byte
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(len(hdr)))
+		buf = append(buf, hdr...)
+		p := filepath.Join(t.TempDir(), "bad_meta.safetensors")
+		require.NoError(t, os.WriteFile(p, buf, 0600))
+		return p
+	}
+
+	_, err := Load(writeInvalidMeta(15, 2, 3))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "hidden_size")
+
+	_, err = Load(writeInvalidMeta(16, 2, 3))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "num_heads")
 }
 
 func TestLoadCached(t *testing.T) {
@@ -101,8 +148,12 @@ func TestGoldenVectorsParity(t *testing.T) {
 			assert.Equal(t, gv.PrefixIdx, got.PrefixIdx, "idx=%d raw=%q prefix mismatch", i, gv.Raw)
 			assert.Equal(t, gv.StripIdx, got.StripIdx, "idx=%d raw=%q strip mismatch", i, gv.Raw)
 		}
-		bestTol := math.Max(1e-2, math.Abs(float64(gv.BestScore))*1e-5)
-		absTol := math.Max(1e-2, math.Abs(float64(gv.AbstainScore))*1e-5)
+		baseTol := 1e-2
+		if useW8A8 {
+			baseTol = 0.25
+		}
+		bestTol := math.Max(baseTol, math.Abs(float64(gv.BestScore))*1e-5)
+		absTol := math.Max(baseTol, math.Abs(float64(gv.AbstainScore))*1e-5)
 		assert.InDelta(t, gv.BestScore, got.BestScore, bestTol, "idx=%d raw=%q best_score delta", i, gv.Raw)
 		assert.InDelta(t, gv.AbstainScore, got.AbstainScore, absTol, "idx=%d raw=%q abstain_score delta", i, gv.Raw)
 	}
@@ -162,6 +213,79 @@ func TestDotQ8Parity(t *testing.T) {
 				assert.InDelta(t, want4[lane], got4[lane], tol, "n=%d lane=%d dotQ8x4", n, lane)
 			}
 		}
+	}
+}
+
+func TestDotU7I8Parity(t *testing.T) {
+	lengths := []int{0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 256, 768, 3072}
+	maxN := lengths[len(lengths)-1]
+
+	u0 := make([]uint8, maxN)
+	u1 := make([]uint8, maxN)
+	u2 := make([]uint8, maxN)
+	u3 := make([]uint8, maxN)
+	q := make([]int8, maxN)
+
+	state := uint32(0x2468ace1)
+	nextByte := func() uint32 {
+		state = state*1664525 + 1013904223
+		return state >> 24
+	}
+	for i := range maxN {
+		u0[i] = uint8(nextByte() & 0x7f)
+		u1[i] = uint8(nextByte() & 0x7f)
+		u2[i] = uint8(nextByte() & 0x7f)
+		u3[i] = uint8(nextByte() & 0x7f)
+		q[i] = int8(int32(nextByte()) - 128)
+	}
+
+	// Cover saturation-boundary extrema across 64-byte SIMD prefixes.
+	for i := 0; i < 64 && i < maxN; i++ {
+		u0[i] = 127
+		u1[i] = 127
+		q[i] = 127
+		if i%2 == 1 {
+			u2[i] = 127
+		} else {
+			u2[i] = 0
+		}
+		if i < 32 {
+			u3[i] = 127
+		}
+	}
+	q[1] = -128
+	q[15] = -128
+	q[31] = -128
+	q[33] = -128
+
+	for _, n := range lengths {
+		var pU0, pU1, pU2, pU3 *uint8
+		var pQ *int8
+		if n > 0 {
+			pU0, pU1, pU2, pU3, pQ = &u0[0], &u1[0], &u2[0], &u3[0], &q[0]
+		}
+		want1 := dotU7I8x1Scalar(pU0, pQ, n)
+		got1 := dotU7I8x1(pU0, pQ, n)
+		assert.Equal(t, want1, got1, "n=%d dotU7I8x1", n)
+
+		var want4, got4 [4]int32
+		dotU7I8x4Scalar(pU0, pU1, pU2, pU3, pQ, n, &want4)
+		dotU7I8x4(pU0, pU1, pU2, pU3, pQ, n, &got4)
+		assert.Equal(t, want4, got4, "n=%d dotU7I8x4", n)
+	}
+}
+
+func TestFastGELUParity(t *testing.T) {
+	in := make([]float32, 321)
+	want := make([]float32, 321)
+	for i := range in {
+		v := float32(-8.0) + float32(i)*float32(0.05)
+		in[i] = v
+		want[i] = float32(0.5 * float64(v) * (1.0 + math.Erf(float64(v)/math.Sqrt2)))
+	}
+	applyGELU(in)
+	for i := range in {
+		assert.InDelta(t, want[i], in[i], 1e-5, "idx=%d", i)
 	}
 }
 

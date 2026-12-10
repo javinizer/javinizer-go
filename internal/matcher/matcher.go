@@ -204,23 +204,28 @@ func builtinCaptureRange(loc []int) (int, int) {
 	return loc[len(loc)-2], loc[len(loc)-1]
 }
 
-func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, nameWithoutExt string) *MatchResult {
-	// Include immediate parent folder when available so collection-wrapped files keep context.
-	input := nameWithoutExt
-	if file.Path != "" {
+func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, stem string) *MatchResult {
+	// Use basename (preserving extension) as primary input; retry with immediate parent dir on abstain.
+	input := basename
+	stemOffset := 0
+	pred := m.canineModel.Predict(input)
+	if pred.Code == "" && file.Path != "" {
 		dir := filepath.Base(filepath.Dir(file.Path))
 		if dir != "" && dir != "." && dir != string(filepath.Separator) {
-			input = dir + "/" + basename
+			dirInput := dir + "/" + basename
+			if retry := m.canineModel.Predict(dirInput); retry.Code != "" {
+				pred = retry
+				input = dirInput
+				stemOffset = len([]rune(dir)) + 1
+			}
 		}
 	}
-
-	pred := m.canineModel.Predict(input)
 	if pred.Code == "" {
 		return nil
 	}
-	id := formatCanineIDForScraper(pred.Code)
 
-	num, suffix, patternType, trailingPrefix := DetectPartSuffix(nameWithoutExt, id)
+	id, remainder := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
+	num, suffix, patternType, trailingPrefix := DetectPartSuffix(remainder, "")
 	return &MatchResult{
 		File:             file,
 		ID:               id,
@@ -233,29 +238,162 @@ func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, nameWitho
 	}
 }
 
-func formatCanineIDForScraper(id string) string {
-	parts := strings.SplitN(id, "-", 3)
-	if len(parts) != 3 {
-		return id
+func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine.Prediction) (string, string) {
+	id := formatCanineIDForScraper(pred)
+	inRunes := []rune(input)
+	stemEnd := min(stemOffset+len([]rune(stem)), len(inRunes))
+
+	remainder := stem
+	if pred.SpanEnd > stemOffset && pred.SpanEnd <= stemEnd {
+		remainder = string(inRunes[pred.SpanEnd:stemEnd])
 	}
 
-	// Fold benchmark separator boundaries back into native scraper studio tokens.
-	switch {
-	case parts[0] == "FC" && parts[1] == "2":
-		return "FC2-" + parts[2]
-	case parts[0] == "1" && parts[1] == "PONDO":
-		return "1PONDO-" + parts[2]
-	case parts[0] == "10" && parts[1] == "MUSUME":
-		return "10MUSUME-" + parts[2]
-	case parts[0] == "1000" && parts[1] == "GIRI":
-		return "1000GIRI-" + parts[2]
-	case parts[0] == "T" && (parts[1] == "28" || parts[1] == "38"):
-		return "T" + parts[1] + "-" + parts[2]
-	case len(parts[0]) == 3 && isASCIIAllDigits(parts[0]) && isASCIIAllUpper(parts[1]):
-		return parts[0] + parts[1] + "-" + parts[2]
-	default:
-		return id
+	// Preserve unseparated trailing catalog suffixes E/Z attached directly to digits (e.g. ABP-123Z).
+	if len(id) > 0 && '0' <= id[len(id)-1] && id[len(id)-1] <= '9' && len(remainder) > 0 {
+		first := remainder[0]
+		if first == 'e' || first == 'E' || first == 'z' || first == 'Z' {
+			remRunes := []rune(remainder)
+			isBoundary := len(remRunes) == 1 || !isAlphaNumRune(remRunes[1])
+			if isBoundary {
+				_, _, patType, trailingPref := DetectPartSuffix(remainder, "")
+				if !(patType == PatternLetter && trailingPref != "") {
+					id += strings.ToUpper(remainder[:1])
+					remainder = remainder[1:]
+				}
+			}
+		}
 	}
+	return id, remainder
+}
+
+func isAlphaNumRune(r rune) bool {
+	return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9')
+}
+
+var (
+	reGluedStudioID = regexp.MustCompile(`^([A-Z]{2,6})(\d{2,5}[A-Z]?)$`)
+	reGluedTSeries  = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+)
+
+func foldScraperStudioToken(s string) string {
+	switch s {
+	case "FC-2":
+		return "FC2"
+	case "1-PONDO":
+		return "1PONDO"
+	case "10-MUSUME":
+		return "10MUSUME"
+	case "1000-GIRI":
+		return "1000GIRI"
+	case "T-28":
+		return "T28"
+	case "T-38":
+		return "T38"
+	}
+	return s
+}
+
+func cleanCanineRawSpan(raw string) string {
+	s := strings.ToUpper(strings.Trim(strings.TrimSpace(raw), " \t-_.[]()【】（）/@"))
+	if s == "" {
+		return ""
+	}
+
+	// Preserve digit_digit separators (e.g. 120419_001) while converting letter/noise separators to '-'.
+	rs := []rune(s)
+	var b strings.Builder
+	b.Grow(len(rs) + 2)
+	prevDash := false
+	for i, r := range rs {
+		switch {
+		case ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9'):
+			b.WriteRune(r)
+			prevDash = false
+		case r == '_':
+			isDigitLeft := i > 0 && '0' <= rs[i-1] && rs[i-1] <= '9'
+			isDigitRight := i+1 < len(rs) && '0' <= rs[i+1] && rs[i+1] <= '9'
+			if isDigitLeft && isDigitRight {
+				b.WriteRune('_')
+				prevDash = false
+			} else if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		case r == '-' || r == ' ' || r == '.' || r == '/':
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-_")
+	if out == "" {
+		return ""
+	}
+
+	// Fold benchmark studio separators when already hyphenated (FC-2-, 1-PONDO-, T-28-, 259-LUXU-).
+	for _, pair := range [][2]string{
+		{"FC-2-", "FC2-"},
+		{"1-PONDO-", "1PONDO-"},
+		{"10-MUSUME-", "10MUSUME-"},
+		{"1000-GIRI-", "1000GIRI-"},
+		{"T-28-", "T28-"},
+		{"T-38-", "T38-"},
+	} {
+		if strings.HasPrefix(out, pair[0]) {
+			out = pair[1] + out[len(pair[0]):]
+			break
+		}
+	}
+	if parts := strings.SplitN(out, "-", 3); len(parts) == 3 &&
+		len(parts[0]) == 3 && isASCIIAllDigits(parts[0]) && isASCIIAllUpper(parts[1]) {
+		out = parts[0] + parts[1] + "-" + parts[2]
+	}
+
+	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / T28631.
+	if !strings.ContainsAny(out, "-_") {
+		if m := reGluedTSeries.FindStringSubmatch(out); len(m) == 3 {
+			return "T" + m[1] + "-" + m[2]
+		}
+		if m := reGluedStudioID.FindStringSubmatch(out); len(m) == 3 {
+			return m[1] + "-" + m[2]
+		}
+	}
+	return out
+}
+
+func compactAlphaNum(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		if ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func formatCanineIDForScraper(pred canine.Prediction) string {
+	out := cleanCanineRawSpan(pred.RawSpan)
+	if out == "" {
+		out = cleanCanineRawSpan(pred.Code)
+	}
+	if out == "" {
+		return ""
+	}
+
+	if prefix := foldScraperStudioToken(strings.ToUpper(strings.TrimSpace(pred.Prefix))); prefix != "" {
+		preKey := compactAlphaNum(prefix)
+		outKey := compactAlphaNum(out)
+		if preKey != "" && !strings.HasPrefix(outKey, preKey) && !strings.HasSuffix(outKey, preKey) {
+			// Avoid duplicating abbreviated aliases like trailing "-1PON" for 1PONDO.
+			if !(prefix == "1PONDO" && strings.Contains(outKey, "1PON")) {
+				out = prefix + "-" + out
+			}
+		}
+	}
+	return out
 }
 
 func isASCIIAllDigits(s string) bool {
@@ -388,7 +526,7 @@ func (m *Matcher) MatchString(s string) string {
 	}
 
 	if m.canineModel != nil {
-		return formatCanineIDForScraper(m.canineModel.Predict(raw).Code)
+		return m.matchStringCanine(raw, s)
 	}
 
 	if normalized := releaseSitePrefixRegex.ReplaceAllString(s, ""); normalized != s {
@@ -427,6 +565,29 @@ func (m *Matcher) matchStringBuiltinOrContentID(s string) string {
 	}
 
 	return matchContentIDShape(s)
+}
+
+func (m *Matcher) matchStringCanine(raw, stem string) string {
+	base := filepath.Base(raw)
+	input := base
+	stemOffset := 0
+	pred := m.canineModel.Predict(input)
+	if pred.Code == "" && strings.ContainsAny(raw, `/\`) {
+		dir := filepath.Base(filepath.Dir(raw))
+		if dir != "" && dir != "." && dir != string(filepath.Separator) {
+			dirInput := dir + "/" + base
+			if retry := m.canineModel.Predict(dirInput); retry.Code != "" {
+				pred = retry
+				input = dirInput
+				stemOffset = len([]rune(dir)) + 1
+			}
+		}
+	}
+	if pred.Code == "" {
+		return ""
+	}
+	id, _ := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
+	return id
 }
 
 // matchStringCustomRegex applies the user-specified custom regex to s and

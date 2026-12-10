@@ -379,18 +379,22 @@ func (s *RuntimeSnapshot) Matcher() matcher.MatcherInterface {
 }
 
 func newMatcherFromAPIConfig(apiCfg APIConfig) matcher.MatcherInterface {
-	matchCfg := apiCfg.MatcherConfig()
-	mat, err := matcher.NewMatcher(&matcher.Config{
-		RegexEnabled:    matchCfg.RegexEnabled,
-		RegexPattern:    matchCfg.RegexPattern,
-		Strategy:        matchCfg.Strategy,
-		CanineModelPath: matchCfg.CanineModelPath,
-	})
+	mat, err := newMatcherFromAPIConfigStrict(apiCfg)
 	if err != nil {
 		logging.Warnf("Failed to create matcher from APIConfig: %v", err)
 		return nil
 	}
 	return mat
+}
+
+func newMatcherFromAPIConfigStrict(apiCfg APIConfig) (matcher.MatcherInterface, error) {
+	matchCfg := apiCfg.MatcherConfig()
+	return matcher.NewMatcher(&matcher.Config{
+		RegexEnabled:    matchCfg.RegexEnabled,
+		RegexPattern:    matchCfg.RegexPattern,
+		Strategy:        matchCfg.Strategy,
+		CanineModelPath: matchCfg.CanineModelPath,
+	})
 }
 
 // BatchJobFactory constructs a BatchJobFactory consistent with this snapshot.

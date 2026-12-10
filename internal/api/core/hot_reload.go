@@ -8,6 +8,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraper"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -91,7 +92,13 @@ func (r *APIRuntime) prepareReload(cfg *config.Config, resolver models.ScraperCo
 		return fmt.Errorf("ReloadConfig: CoreDeps is not initialized")
 	}
 
-	return commandutil.FinalizeAndValidateScrapers(cfg, resolver)
+	if err := commandutil.FinalizeAndValidateScrapers(cfg, resolver); err != nil {
+		return err
+	}
+	if _, err := matcher.NewMatcher(matcher.ConfigFromAppConfig(cfg)); err != nil {
+		return fmt.Errorf("ReloadConfig: invalid matcher config: %w", err)
+	}
+	return nil
 }
 
 func (r *APIRuntime) reloadConfigLocked(cfg *config.Config, reg *scraperutil.ScraperRegistry) error {
