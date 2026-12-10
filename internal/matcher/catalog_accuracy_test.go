@@ -403,3 +403,80 @@ func TestMatcher_DirectoryConfirmedMultipartSuffixes(t *testing.T) {
 		assert.True(t, fusedPart.IsMultiPart)
 	})
 }
+
+func TestMatcher_ParentDirectoryFallback(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+
+	t.Run("matches parent directory when basename has no ID", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			path     string
+			fileName string
+			wantID   string
+			wantPart int
+			wantMul  bool
+		}{
+			{"unix standard", "/nas/library/IPX-535/movie.mp4", "movie.mp4", "IPX-535", 0, false},
+			{"windows path", `C:\nas\library\259-LUXU-1683\video.mkv`, "video.mkv", "259LUXU-1683", 0, false},
+			{"relative parent", "FC2-PPV-1178700/main.mp4", "main.mp4", "FC2-PPV-1178700", 0, false},
+			{"path empty falls back to Name", "", "HEYZO_1140/stream.mp4", "HEYZO-1140", 0, false},
+			{"site prefix in parent dir", "/nas/hhd800.com@SSIS-001 [1080p]/full.mp4", "full.mp4", "SSIS-001", 0, false},
+			{"preserves catalog suffix on parent dir", "/nas/library/IPX-535E-4k/movie.mp4", "movie.mp4", "IPX-535E", 0, false},
+			{"explicit part from filename stem", "/nas/library/IPX-535/cd1.mp4", "cd1.mp4", "IPX-535", 1, true},
+			{"basename ID beats parent dir ID", "/nas/library/IPX-535/SSIS-001.mp4", "SSIS-001.mp4", "SSIS-001", 0, false},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := m.MatchFile(models.FileMatchInfo{
+					Path:      tc.path,
+					Name:      tc.fileName,
+					Extension: ".mp4",
+				})
+				require.NotNil(t, got)
+				assert.Equal(t, tc.wantID, got.ID)
+				assert.Equal(t, tc.wantPart, got.PartNumber)
+				assert.Equal(t, tc.wantMul, got.IsMultiPart)
+				if tc.path != "" {
+					assert.Equal(t, tc.wantID, m.MatchString(tc.path))
+				}
+			})
+		}
+	})
+
+	t.Run("confirms directory letter multipart via filename stem", func(t *testing.T) {
+		files := []models.FileMatchInfo{
+			{Path: "/nas/library/IPX-535/A.mp4", Name: "A.mp4", Extension: ".mp4"},
+			{Path: "/nas/library/IPX-535/B.mp4", Name: "B.mp4", Extension: ".mp4"},
+		}
+		got := ValidateMultipartInDirectory(m.Match(files))
+		require.Len(t, got, 2)
+		assert.Equal(t, "IPX-535", got[0].ID)
+		assert.Equal(t, 1, got[0].PartNumber)
+		assert.True(t, got[0].IsMultiPart)
+		assert.Equal(t, "IPX-535", got[1].ID)
+		assert.Equal(t, 2, got[1].PartNumber)
+		assert.True(t, got[1].IsMultiPart)
+	})
+
+	t.Run("non-JAV parent directories and root paths do not match", func(t *testing.T) {
+		negatives := []struct {
+			path string
+			name string
+		}{
+			{"/nas/downloads/movie.mp4", "movie.mp4"},
+			{"/nas/The.Matrix.1999.1080p.BluRay.x264/movie.mp4", "movie.mp4"},
+			{"/movie.mp4", "movie.mp4"},
+			{"///movie.mp4", "movie.mp4"},
+			{"./movie.mp4", "movie.mp4"},
+			{"../movie.mp4", "movie.mp4"},
+			{`C:\movie.mp4`, "movie.mp4"},
+			{"movie.mp4", "movie.mp4"},
+		}
+		for _, tc := range negatives {
+			assert.Nil(t, m.MatchFile(models.FileMatchInfo{Path: tc.path, Name: tc.name, Extension: ".mp4"}), tc.path)
+			assert.Empty(t, m.MatchString(tc.path), tc.path)
+		}
+	})
+}

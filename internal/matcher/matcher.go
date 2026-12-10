@@ -143,24 +143,63 @@ func (m *Matcher) MatchFile(file models.FileMatchInfo) *MatchResult {
 	// before normalization; neither attempt folds filename characters.
 	stem := stripVideoExtension(nameWithoutExt)
 	if m.config.RegexEnabled && m.regexPattern != nil {
-		if result := m.matchWithRegex(file, nameWithoutExt, m.regexPattern, "regex"); result != nil {
+		if result := m.matchWithRegex(file, nameWithoutExt, m.regexPattern, "regex", true); result != nil {
 			return result
 		}
 		if stem != nameWithoutExt && isASCII(nameWithoutExt) {
-			if result := m.matchWithRegex(file, stem, m.regexPattern, "regex"); result != nil {
+			if result := m.matchWithRegex(file, stem, m.regexPattern, "regex", true); result != nil {
 				return result
 			}
 		}
 	}
-	if stripped := releaseSitePrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
-		if result := m.matchBuiltinOrContentID(file, stripped); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
+	if result := m.matchBuiltinStem(file, stem, true); result != nil {
+		return result
+	}
+	pathForDir := file.Path
+	if pathForDir == "" {
+		pathForDir = file.Name
+	}
+	if parentDir := parentDirName(pathForDir); parentDir != "" {
+		if result := m.matchBuiltinStem(file, parentDir, false); result != nil {
+			num, suffix, patternType, trailingPrefix := DetectPartSuffix(stem, "")
+			result.PartNumber = num
+			result.PartSuffix = suffix
+			result.MultipartPattern = patternType
+			result.TrailingPrefix = trailingPrefix
+			result.IsMultiPart = patternType == PatternExplicit
 			return result
 		}
 	}
-	return m.matchBuiltinOrContentID(file, stem)
+	return nil
 }
 
-func (m *Matcher) matchBuiltinOrContentID(file models.FileMatchInfo, nameWithoutExt string) *MatchResult {
+func parentDirName(p string) string {
+	idx := strings.LastIndexAny(p, `/\`)
+	if idx <= 0 {
+		return ""
+	}
+	dirPath := strings.TrimRight(p[:idx], `/\`)
+	if dirPath == "" {
+		return ""
+	}
+	prev := strings.LastIndexAny(dirPath, `/\`)
+	dir := dirPath[prev+1:]
+	if dir == "." || dir == ".." || strings.HasSuffix(dir, ":") {
+		return ""
+	}
+	return dir
+}
+
+func (m *Matcher) matchBuiltinStem(file models.FileMatchInfo, stem string, allowSuffixStrip bool) *MatchResult {
+	if stripped := releaseSitePrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
+		if result := m.matchBuiltinOrContentID(file, stripped, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
+			return result
+		}
+	}
+	return m.matchBuiltinOrContentID(file, stem, allowSuffixStrip)
+}
+
+func (m *Matcher) matchBuiltinOrContentID(file models.FileMatchInfo, nameWithoutExt string, allowSuffixStrip bool) *MatchResult {
 	if isCameraWholeFilename(nameWithoutExt) {
 		return nil
 	}
@@ -171,7 +210,7 @@ func (m *Matcher) matchBuiltinOrContentID(file models.FileMatchInfo, nameWithout
 	nameWithoutExt = preferBuiltinAfterQuality(nameWithoutExt, m.builtinPattern)
 
 	if !rawBuiltinQualityShadowsContentID(nameWithoutExt, m.builtinPattern) {
-		if result := m.matchWithRegex(file, nameWithoutExt, m.builtinPattern, matchedByBuiltin); result != nil && !builtinQualityShadowsContentID(nameWithoutExt, result.ID) {
+		if result := m.matchWithRegex(file, nameWithoutExt, m.builtinPattern, matchedByBuiltin, allowSuffixStrip); result != nil && !builtinQualityShadowsContentID(nameWithoutExt, result.ID) {
 			return result
 		}
 	}
@@ -249,7 +288,7 @@ func findValidBuiltinSubmatch(s string, pattern *regexp.Regexp) ([]int, int, int
 }
 
 // matchWithRegex attempts to match a filename with a specific regex pattern
-func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pattern *regexp.Regexp, matchType string) *MatchResult {
+func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pattern *regexp.Regexp, matchType string, allowSuffixStrip bool) *MatchResult {
 	var loc []int
 	var start, end int
 	if matchType == matchedByBuiltin {
@@ -311,7 +350,7 @@ func (m *Matcher) matchWithRegex(file models.FileMatchInfo, filename string, pat
 	// (e.g. IPX-535Z) and is preserved. Only the built-in pattern applies this
 	// heuristic; a custom regex that explicitly captures an E/Z-suffixed ID is
 	// authoritative and must not be overridden.
-	if matchType == matchedByBuiltin {
+	if matchType == matchedByBuiltin && allowSuffixStrip {
 		n := len(result.ID)
 		if n > 2 && strings.Contains(result.ID, "-") && result.ID[n-2] >= '0' && result.ID[n-2] <= '9' && isStrippableCatalogSuffix(result.ID[n-1]) {
 			baseID := result.ID[:n-1]
@@ -367,15 +406,25 @@ func (m *Matcher) MatchString(s string) string {
 		}
 	}
 
+	if id := m.matchStringBuiltinStem(s, true); id != "" {
+		return id
+	}
+	if parentDir := parentDirName(raw); parentDir != "" {
+		return m.matchStringBuiltinStem(parentDir, false)
+	}
+	return ""
+}
+
+func (m *Matcher) matchStringBuiltinStem(s string, allowSuffixStrip bool) string {
 	if stripped := releaseSitePrefixRegex.ReplaceAllString(s, ""); stripped != s {
-		if id := m.matchStringBuiltinOrContentID(stripped); id != "" && !builtinQualitySpanRegex.MatchString(id) {
+		if id := m.matchStringBuiltinOrContentID(stripped, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
 			return id
 		}
 	}
-	return m.matchStringBuiltinOrContentID(s)
+	return m.matchStringBuiltinOrContentID(s, allowSuffixStrip)
 }
 
-func (m *Matcher) matchStringBuiltinOrContentID(s string) string {
+func (m *Matcher) matchStringBuiltinOrContentID(s string, allowSuffixStrip bool) string {
 	if isCameraWholeFilename(s) {
 		return ""
 	}
@@ -395,11 +444,13 @@ func (m *Matcher) matchStringBuiltinOrContentID(s string) string {
 						return id + catalogSuffix + foldRemasterMarker(spelling)
 					}
 				}
-				if n := len(id); n > 2 && strings.Contains(id, "-") && id[n-2] >= '0' && id[n-2] <= '9' && isStrippableCatalogSuffix(id[n-1]) {
-					baseID := id[:n-1]
-					_, _, patternType, trailingPrefix := DetectPartSuffix(s[end-1:], "")
-					if patternType == PatternLetter && trailingPrefix != "" {
-						return baseID
+				if allowSuffixStrip {
+					if n := len(id); n > 2 && strings.Contains(id, "-") && id[n-2] >= '0' && id[n-2] <= '9' && isStrippableCatalogSuffix(id[n-1]) {
+						baseID := id[:n-1]
+						_, _, patternType, trailingPrefix := DetectPartSuffix(s[end-1:], "")
+						if patternType == PatternLetter && trailingPrefix != "" {
+							return baseID
+						}
 					}
 				}
 				return id
