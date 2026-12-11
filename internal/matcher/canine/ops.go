@@ -31,29 +31,22 @@ func matMulQ8(x []float32, seq int, w q8Matrix, bias []float32, out []float32) {
 		qs := acquireQuantScratch(seq, in)
 		defer releaseQuantScratch(qs)
 		quantizeRowsU7(x, seq, in, qs)
-		if workers <= 1 || work < 1_000_000 || outDim < workers*16 {
-			matMulQ8RowsW8A8(qs, seq, w, bias, out, 0, outDim)
-			return
-		}
-		var wg sync.WaitGroup
-		step := (outDim + workers - 1) / workers
-		for start := 0; start < outDim; start += step {
-			end := min(start+step, outDim)
-			wg.Add(1)
-			go func(r0, r1 int) {
-				defer wg.Done()
-				matMulQ8RowsW8A8(qs, seq, w, bias, out, r0, r1)
-			}(start, end)
-		}
-		wg.Wait()
+		dispatchQ8Rows(outDim, workers, work, func(r0, r1 int) {
+			matMulQ8RowsW8A8(qs, seq, w, bias, out, r0, r1)
+		})
 		return
 	}
 
+	dispatchQ8Rows(outDim, workers, work, func(r0, r1 int) {
+		matMulQ8Rows(x, seq, w, bias, out, r0, r1)
+	})
+}
+
+func dispatchQ8Rows(outDim, workers, work int, fn func(r0, r1 int)) {
 	if workers <= 1 || work < 1_000_000 || outDim < workers*16 {
-		matMulQ8Rows(x, seq, w, bias, out, 0, outDim)
+		fn(0, outDim)
 		return
 	}
-
 	var wg sync.WaitGroup
 	step := (outDim + workers - 1) / workers
 	for start := 0; start < outDim; start += step {
@@ -61,7 +54,7 @@ func matMulQ8(x []float32, seq int, w q8Matrix, bias []float32, out []float32) {
 		wg.Add(1)
 		go func(r0, r1 int) {
 			defer wg.Done()
-			matMulQ8Rows(x, seq, w, bias, out, r0, r1)
+			fn(r0, r1)
 		}(start, end)
 	}
 	wg.Wait()

@@ -200,7 +200,7 @@ func TestFormatCanineIDForScraper(t *testing.T) {
 		{name: "native_underscore_channel_h", pred: canine.Prediction{RawSpan: "h_244rsama340r"}, want: "H_244RSAMA340R"},
 		{name: "native_underscore_channel_n", pred: canine.Prediction{RawSpan: "n_1422ftbd018sp"}, want: "N_1422FTBD018SP"},
 		{name: "native_underscore_channel_a", pred: canine.Prediction{RawSpan: "a_hrkd02"}, want: "A_HRKD02"},
-		{name: "zero_padded", pred: canine.Prediction{RawSpan: "ipx00535"}, want: "IPX-00535"},
+		{name: "zero_padded", pred: canine.Prediction{RawSpan: "ipx00535"}, want: "IPX00535"},
 		{name: "alnum_prefix_S2M", pred: canine.Prediction{RawSpan: "S2M-012"}, want: "S2M-012"},
 		{name: "alnum_suffix_MKBD", pred: canine.Prediction{RawSpan: "MKBD-S120"}, want: "MKBD-S120"},
 		{name: "num_alpha_3DSVR", pred: canine.Prediction{RawSpan: "3DSVR-0123"}, want: "3DSVR-0123"},
@@ -221,6 +221,9 @@ func TestFormatCanineIDForScraper(t *testing.T) {
 		{name: "carib_missing_prefix", pred: canine.Prediction{RawSpan: "050317-423", Prefix: "CARIB"}, want: "CARIB-050317-423"},
 		{name: "catalog_suffix_z", pred: canine.Prediction{RawSpan: "abp-123z"}, want: "ABP-123Z"},
 		{name: "fc2_ppv", pred: canine.Prediction{RawSpan: "FC2-PPV-1178700", Prefix: "FC-2"}, want: "FC2-PPV-1178700"},
+		{name: "fc2ppv_hyphen", pred: canine.Prediction{RawSpan: "FC2PPV-1234567"}, want: "FC2-PPV-1234567"},
+		{name: "fc2ppv_underscore", pred: canine.Prediction{RawSpan: "fc2ppv_1234567"}, want: "FC2-PPV-1234567"},
+		{name: "fc2ppv_glued", pred: canine.Prediction{RawSpan: "FC2PPV1234567"}, want: "FC2-PPV-1234567"},
 		{name: "t28_glued", pred: canine.Prediction{RawSpan: "T28631"}, want: "T28-631"},
 		{name: "numprefix_259LUXU", pred: canine.Prediction{RawSpan: "259LUXU-1683"}, want: "259LUXU-1683"},
 		{name: "abstain", pred: canine.Prediction{}, want: ""},
@@ -296,7 +299,7 @@ func TestMatcher_CanineStrategyRouting(t *testing.T) {
 			{path: "/nas/AV/IPX-535-cd1.mp4", name: "IPX-535-cd1.mp4", wantID: "IPX-535", wantNum: 1, wantSuf: "-cd1"},
 			{path: "/nas/AV/ipx535-cd1.mp4", name: "ipx535-cd1.mp4", wantID: "IPX-535", wantNum: 1, wantSuf: "-cd1"},
 			{path: "/nas/AV/ipx_535_cd2.mp4", name: "ipx_535_cd2.mp4", wantID: "IPX-535", wantNum: 2, wantSuf: "-cd2"},
-			{path: "/nas/AV/ipx00535-pt1.mp4", name: "ipx00535-pt1.mp4", wantID: "IPX-00535", wantNum: 1, wantSuf: "-pt1"},
+			{path: "/nas/AV/ipx00535-pt1.mp4", name: "ipx00535-pt1.mp4", wantID: "IPX00535", wantNum: 1, wantSuf: "-pt1"},
 			{path: "/nas/AV/FC2-PPV-1234567-1.mp4", name: "FC2-PPV-1234567-1.mp4", wantID: "FC2-PPV-1234567", wantNum: 1, wantSuf: "-1"},
 		}
 		for _, tc := range mpCases {
@@ -348,12 +351,58 @@ func TestMatcher_CanineStrategyRouting(t *testing.T) {
 
 		assert.Equal(t, "259LUXU-1683", realM.MatchString("259LUXU-1683-uncensored-HD"))
 		assert.Equal(t, "FC2-PPV-1178700", realM.MatchString("FC2-PPV-1178700.mp4"))
+		assert.Equal(t, "FC2-PPV-1234567", realM.MatchString("fc2ppv_1234567_2.mp4"))
+		assert.Equal(t, "IPX00535", realM.MatchString("ipx00535.mp4"))
 		assert.Equal(t, "ABP-123Z", realM.MatchString("abp-123z"))
 		assert.Equal(t, "SDJS-223Z", realM.MatchString("SDJS-223Z.mp4"))
 		assert.Equal(t, "KTRA-303E", realM.MatchString("KTRA-303E.mp4"))
 		assert.Equal(t, "", realM.MatchString("random"))
 		assert.Equal(t, "", realM.MatchString("sample"))
+
+		remRes := realM.MatchFile(models.FileMatchInfo{
+			Path:      "/lib/IPX-535H.mp4",
+			Name:      "IPX-535H.mp4",
+			Extension: ".mp4",
+		})
+		require.NotNil(t, remRes)
+		assert.Equal(t, "IPX-535H", remRes.ID)
+		assert.Equal(t, "H", remRes.RemasterMarker)
+		assert.Equal(t, 0, remRes.PartNumber)
+		assert.Equal(t, "IPX-535H", realM.MatchString("IPX-535H.mp4"))
 	}
+}
+
+func TestResolveCanineIDAndRemainder_RemasterMarker(t *testing.T) {
+	id, rem, marker := resolveCanineIDAndRemainder("IPX-535H.mp4", "IPX-535H", 0, canine.Prediction{
+		Code:      "IPX-535",
+		RawSpan:   "IPX-535",
+		SpanStart: 1,
+		SpanEnd:   7,
+	})
+	assert.Equal(t, "IPX-535H", id)
+	assert.Equal(t, "", rem)
+	assert.Equal(t, "H", marker)
+
+	id, rem, marker = resolveCanineIDAndRemainder("IPX-535-Z-HD-60.mp4", "IPX-535-Z-HD-60", 0, canine.Prediction{
+		Code:      "IPX-535",
+		RawSpan:   "IPX-535",
+		SpanStart: 1,
+		SpanEnd:   7,
+	})
+	assert.Equal(t, "IPX-535ZH", id)
+	assert.Equal(t, "HD", marker)
+	num, suf, _, _ := DetectPartSuffix(rem, "")
+	assert.True(t, isFPSLikeBarePartNumber(num, suf))
+
+	id, rem, marker = resolveCanineIDAndRemainder("259LUXU-1683-uncensored-HD", "259LUXU-1683-uncensored-HD", 0, canine.Prediction{
+		Code:      "259-LUXU-1683",
+		RawSpan:   "259LUXU-1683",
+		SpanStart: 1,
+		SpanEnd:   12,
+	})
+	assert.Equal(t, "259LUXU-1683", id)
+	assert.Equal(t, "-uncensored-HD", rem)
+	assert.Equal(t, "", marker)
 }
 
 func TestCanineRemasterMarkerAndDirectoryDemotion(t *testing.T) {

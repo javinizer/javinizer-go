@@ -311,8 +311,11 @@ func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, stem stri
 		return nil
 	}
 
-	id, remainder := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
+	id, remainder, remasterMarker := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
 	num, suffix, patternType, trailingPrefix := DetectPartSuffix(remainder, "")
+	if remasterMarker != "" && isFPSLikeBarePartNumber(num, suffix) {
+		num, suffix, patternType, trailingPrefix = 0, "", PatternNone, ""
+	}
 	return &MatchResult{
 		File:             file,
 		ID:               id,
@@ -322,11 +325,11 @@ func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, stem stri
 		MatchedBy:        StrategyCanine,
 		MultipartPattern: patternType,
 		TrailingPrefix:   trailingPrefix,
-		RemasterMarker:   canineRemasterMarker(id),
+		RemasterMarker:   remasterMarker,
 	}
 }
 
-func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine.Prediction) (string, string) {
+func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine.Prediction) (string, string, string) {
 	id := formatCanineIDForScraper(pred)
 	inRunes := []rune(input)
 	stemEnd := min(stemOffset+len([]rune(stem)), len(inRunes))
@@ -336,14 +339,28 @@ func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine
 		remainder = string(inRunes[pred.SpanEnd:stemEnd])
 	}
 
-	return id, remainder
+	remasterMarker := canineRemasterMarker(id)
+	if remasterMarker == "" && pred.SpanEnd > stemOffset && remainder != "" && !reDatedUncensoredTail.MatchString(id) {
+		if spelling, catalogSuffix, postMarker := splitRemasterMarker(strings.TrimSpace(remainder)); spelling != "" {
+			if catalogSuffix != "" && !strings.HasSuffix(id, catalogSuffix) {
+				id += catalogSuffix
+			}
+			id += foldRemasterMarker(spelling)
+			remasterMarker = spelling
+			remainder = postMarker
+		}
+	}
+
+	return id, remainder, remasterMarker
 }
 
 var (
 	reGluedStudioID            = regexp.MustCompile(`^([A-Z]{3,6})(\d{2,5}[A-Z]?)$`)
 	reGluedHybridStudioID      = regexp.MustCompile(`^([A-Z]\d[A-Z]|\d{1,3}[A-Z]{2,6})(\d{3,5}[A-Z]?)$`)
 	reGluedTSeries             = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+	reGluedFC2PPV              = regexp.MustCompile(`^FC2PPV(\d{5,10})$`)
 	reGluedDatedStudio         = regexp.MustCompile(`^(1PONDO|10MUSUME|CARIBPR|CARIB|PACO|MURAMURA|1000GIRI)(\d{6}[-_](?:\d{2,3}|[A-Z]{2,6}))$`)
+	reDatedUncensoredTail      = regexp.MustCompile(`\d{6}[-_]\d{2,3}$`)
 	reCanineNativeUnderscoreID = regexp.MustCompile(`^(?:(?:DMMMG|KIRAY|SCUTE)_\d{3,5}|[HN]_\d+[A-Z0-9]*|A_[A-Z]{2,}\d{2,5}[A-Z]?)$`)
 	reCanineTrailingRemaster   = regexp.MustCompile(`\d[EZ]?(HD|AI|H)$`)
 )
@@ -414,9 +431,10 @@ func cleanCanineRawSpan(raw string) string {
 		return ""
 	}
 
-	// Fold benchmark studio separators when already hyphenated (FC-2-, 1-PONDO-, T-28-, 259-LUXU-).
+	// Fold benchmark studio separators when already hyphenated (FC-2-, FC2PPV-, 1-PONDO-, T-28-, 259-LUXU-).
 	for _, pair := range [][2]string{
 		{"FC-2-", "FC2-"},
+		{"FC2PPV-", "FC2-PPV-"},
 		{"1-PONDO-", "1PONDO-"},
 		{"10-MUSUME-", "10MUSUME-"},
 		{"1000-GIRI-", "1000GIRI-"},
@@ -437,15 +455,22 @@ func cleanCanineRawSpan(raw string) string {
 		return m[1] + "-" + m[2]
 	}
 
-	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / S2M012 / T28631, preserving 1-2 letter short prefixes (N1234, AB567).
+	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / S2M012 / T28631,
+	// preserving 1-2 letter short prefixes (N1234, AB567) and 5-digit zero-padded content-ID shapes (IPX00535).
 	if !strings.ContainsAny(out, "-_") {
 		if m := reGluedTSeries.FindStringSubmatch(out); len(m) == 3 {
 			return "T" + m[1] + "-" + m[2]
+		}
+		if m := reGluedFC2PPV.FindStringSubmatch(out); len(m) == 2 {
+			return "FC2-PPV-" + m[1]
 		}
 		if m := reGluedHybridStudioID.FindStringSubmatch(out); len(m) == 3 {
 			return m[1] + "-" + m[2]
 		}
 		if m := reGluedStudioID.FindStringSubmatch(out); len(m) == 3 {
+			if len(m[2]) == 5 && m[2][0] == '0' && isASCIIAllDigits(m[2]) {
+				return out
+			}
 			return m[1] + "-" + m[2]
 		}
 	}
@@ -738,7 +763,7 @@ func (m *Matcher) matchStringCanine(raw, stem string) string {
 	if pred.Code == "" {
 		return ""
 	}
-	id, _ := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
+	id, _, _ := resolveCanineIDAndRemainder(input, stem, stemOffset, pred)
 	return id
 }
 
