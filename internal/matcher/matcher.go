@@ -35,10 +35,13 @@ const hyphenLabelPattern = `(?:[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}|[A-Za-z]{2}\d[A-Za
 
 const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com)?)?(?:pr)?|paco(?:pacomama)?|muramura)`
 
+const releaseSiteTLDPattern = `(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru|live)`
+
 var (
+	leadingDomainAtPrefixRegex   = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z0-9-]+\.)+` + releaseSiteTLDPattern + `@)+`)
 	leadingAtPrefixRegex         = regexp.MustCompile(`^(?:[^a-zA-Z0-9]*[^\s/\\@]+@)+`)
-	releaseSiteDomainPrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)[^a-z0-9]+)+`)
-	trailingAtSiteTailRegex      = regexp.MustCompile(`^(?:(?i:(?:[a-z0-9-]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru|live))(?:$|([-_\s].*))|(?:(?:[a-z0-9-]+\.)+[a-z]{2,10}|(?:[A-Z0-9-]+\.)+[A-Z]{2,10})$)`)
+	releaseSiteDomainPrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.` + releaseSiteTLDPattern + `[^a-z0-9]+)+`)
+	trailingAtSiteTailRegex      = regexp.MustCompile(`^(?:(?i:(?:[a-z0-9-]+\.)+` + releaseSiteTLDPattern + `)(?:$|([-_\s].*))|(?:[a-z0-9-]+\.[a-z]{2,10}|[A-Z0-9-]+\.[A-Z]{2,10})$)`)
 )
 
 // Matcher identifies JAV IDs from filenames
@@ -196,6 +199,9 @@ func parentDirName(p string) string {
 }
 
 func peelTrailingAtSite(prefix, afterAt string) (string, bool) {
+	if strings.Count(prefix, "@") != 1 {
+		return "", false
+	}
 	trimmed := strings.TrimSpace(afterAt)
 	m := trailingAtSiteTailRegex.FindStringSubmatchIndex(trimmed)
 	if m == nil {
@@ -205,14 +211,11 @@ func peelTrailingAtSite(prefix, afterAt string) (string, bool) {
 	if m[2] >= 0 {
 		tail = trimmed[m[2]:m[3]]
 	}
-	candidate := prefix[:len(prefix)-1] + tail
-	if trailingAtSiteTailRegex.MatchString(strings.TrimSpace(candidate)) {
-		return "", false
-	}
-	return candidate, true
+	return prefix[:len(prefix)-1] + tail, true
 }
 
 func (m *Matcher) matchBuiltinStem(file models.FileMatchInfo, stem string, allowSuffixStrip bool) *MatchResult {
+	stem = leadingDomainAtPrefixRegex.ReplaceAllString(stem, "")
 	if loc := leadingAtPrefixRegex.FindStringIndex(stem); loc != nil {
 		prefix, afterAt := stem[:loc[1]], stem[loc[1]:]
 		if result := m.matchBuiltinStem(file, afterAt, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
@@ -448,6 +451,7 @@ func (m *Matcher) MatchString(s string) string {
 }
 
 func (m *Matcher) matchStringBuiltinStem(s string, allowSuffixStrip bool) string {
+	s = leadingDomainAtPrefixRegex.ReplaceAllString(s, "")
 	if loc := leadingAtPrefixRegex.FindStringIndex(s); loc != nil {
 		prefix, afterAt := s[:loc[1]], s[loc[1]:]
 		if id := m.matchStringBuiltinStem(afterAt, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
