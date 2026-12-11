@@ -499,6 +499,11 @@ func TestMatcher_RegexPrecisionAndPrefixFixes(t *testing.T) {
 		{"8842@novelgrp-77@XJPT-420.mp4", "XJPT-420"},
 		{"[site]@SIS001@050317-423.mp4", "050317-423"},
 		{"IPX-535@site.com.mp4", "IPX-535"},
+		{"IPX-535@site.live.mp4", "IPX-535"},
+		{"IPX-535@site.network.mp4", "IPX-535"},
+		{"hhd800.com@IPX-535@site.com.mp4", "IPX-535"},
+		{"hhd800.com@IPX-535@site.live.mp4", "IPX-535"},
+		{"hhd800.com@IPX-535@site.com-pt1.mp4", "IPX-535"},
 		{"100-TV-088.mp4", "100TV-088"},
 		{"100 TV 288_uncensored.mp4", "100TV-288"},
 		{"tag-118abp00123.mp4", "118ABP00123"},
@@ -514,13 +519,25 @@ func TestMatcher_RegexPrecisionAndPrefixFixes(t *testing.T) {
 		})
 	}
 
+	partGot := m.MatchFile(models.FileMatchInfo{
+		Path:      "/v/hhd800.com@IPX-535@site.com-pt1.mp4",
+		Name:      "hhd800.com@IPX-535@site.com-pt1.mp4",
+		Extension: ".mp4",
+	})
+	require.NotNil(t, partGot)
+	assert.Equal(t, "IPX-535", partGot.ID)
+	assert.Equal(t, 1, partGot.PartNumber)
+	assert.True(t, partGot.IsMultiPart)
+
 	negatives := []string{
 		"Movie.2024.1080p-WEB-X266.mkv",
 		"Movie.2024.1080p-WEB-X265.mkv",
 		"Show.S01E01.BD-H264.mkv",
 		"Film.DVD-X264.mkv",
 		"8842@novelgrp-77@Breaking.Bad.S01E01.mkv",
+		"8842@novelgrp-77@The.Dark.Knight.mkv",
 		"hhd800.com@Breaking.Bad.S01E01.mkv",
+		"hhd800.com@site.live.mkv",
 		"200-TV-088.mkv",
 	}
 

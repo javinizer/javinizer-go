@@ -36,8 +36,9 @@ const hyphenLabelPattern = `(?:[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}|[A-Za-z]{2}\d[A-Za
 const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com)?)?(?:pr)?|paco(?:pacomama)?|muramura)`
 
 var (
-	releaseSitePrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[^\s/\\@]+@|(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)[^a-z0-9]+))+`)
-	bareDomainRegex        = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)$`)
+	leadingAtPrefixRegex         = regexp.MustCompile(`^(?:[^a-zA-Z0-9]*[^\s/\\@]+@)+`)
+	releaseSiteDomainPrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)[^a-z0-9]+)+`)
+	trailingAtSiteTailRegex      = regexp.MustCompile(`^(?:(?i:(?:[a-z0-9-]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru|live))(?:$|([-_\s].*))|(?:(?:[a-z0-9-]+\.)+[a-z]{2,10}|(?:[A-Z0-9-]+\.)+[A-Z]{2,10})$)`)
 )
 
 // Matcher identifies JAV IDs from filenames
@@ -194,21 +195,37 @@ func parentDirName(p string) string {
 	return dir
 }
 
-func stripReleaseSitePrefix(stem string) (string, bool) {
-	stripped := releaseSitePrefixRegex.ReplaceAllString(stem, "")
-	if stripped == stem {
-		return stem, false
+func peelTrailingAtSite(prefix, afterAt string) (string, bool) {
+	trimmed := strings.TrimSpace(afterAt)
+	m := trailingAtSiteTailRegex.FindStringSubmatchIndex(trimmed)
+	if m == nil {
+		return "", false
 	}
-	return stripped, strings.HasSuffix(stem[:len(stem)-len(stripped)], "@")
+	tail := ""
+	if m[2] >= 0 {
+		tail = trimmed[m[2]:m[3]]
+	}
+	candidate := prefix[:len(prefix)-1] + tail
+	if trailingAtSiteTailRegex.MatchString(strings.TrimSpace(candidate)) {
+		return "", false
+	}
+	return candidate, true
 }
 
 func (m *Matcher) matchBuiltinStem(file models.FileMatchInfo, stem string, allowSuffixStrip bool) *MatchResult {
-	if stripped, atPrefix := stripReleaseSitePrefix(stem); stripped != stem {
-		if result := m.matchBuiltinOrContentID(file, stripped, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
+	if loc := leadingAtPrefixRegex.FindStringIndex(stem); loc != nil {
+		prefix, afterAt := stem[:loc[1]], stem[loc[1]:]
+		if result := m.matchBuiltinStem(file, afterAt, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
 			return result
 		}
-		if atPrefix && !bareDomainRegex.MatchString(strings.TrimSpace(stripped)) {
-			return nil
+		if candidate, ok := peelTrailingAtSite(prefix, afterAt); ok {
+			return m.matchBuiltinStem(file, candidate, allowSuffixStrip)
+		}
+		return nil
+	}
+	if stripped := releaseSiteDomainPrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
+		if result := m.matchBuiltinStem(file, stripped, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
+			return result
 		}
 	}
 	return m.matchBuiltinOrContentID(file, stem, allowSuffixStrip)
@@ -431,12 +448,19 @@ func (m *Matcher) MatchString(s string) string {
 }
 
 func (m *Matcher) matchStringBuiltinStem(s string, allowSuffixStrip bool) string {
-	if stripped, atPrefix := stripReleaseSitePrefix(s); stripped != s {
-		if id := m.matchStringBuiltinOrContentID(stripped, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
+	if loc := leadingAtPrefixRegex.FindStringIndex(s); loc != nil {
+		prefix, afterAt := s[:loc[1]], s[loc[1]:]
+		if id := m.matchStringBuiltinStem(afterAt, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
 			return id
 		}
-		if atPrefix && !bareDomainRegex.MatchString(strings.TrimSpace(stripped)) {
-			return ""
+		if candidate, ok := peelTrailingAtSite(prefix, afterAt); ok {
+			return m.matchStringBuiltinStem(candidate, allowSuffixStrip)
+		}
+		return ""
+	}
+	if stripped := releaseSiteDomainPrefixRegex.ReplaceAllString(s, ""); stripped != s {
+		if id := m.matchStringBuiltinStem(stripped, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
+			return id
 		}
 	}
 	return m.matchStringBuiltinOrContentID(s, allowSuffixStrip)
