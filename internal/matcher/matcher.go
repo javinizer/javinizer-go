@@ -469,7 +469,7 @@ func formatCanineIDForScraper(pred canine.Prediction) string {
 		outKey := compactAlphaNum(out)
 		if preKey != "" && !strings.HasPrefix(outKey, preKey) && !strings.HasSuffix(outKey, preKey) {
 			// Avoid duplicating abbreviated aliases like trailing "-1PON" for 1PONDO.
-			if !(prefix == "1PONDO" && strings.Contains(outKey, "1PON")) {
+			if prefix != "1PONDO" || !strings.Contains(outKey, "1PON") {
 				out = prefix + "-" + out
 			}
 		}

@@ -74,7 +74,7 @@ func (m *Model) Predict(raw string) Prediction {
 
 	molLen := tSeq / rate
 	scratch.molecules = growF32(scratch.molecules, molLen*h)
-	m.charsToMolecules(scratch.initChar, tSeq, molLen, scratch.molecules)
+	m.charsToMolecules(scratch.initChar, molLen, scratch.molecules)
 	if cap(scratch.molMask) < molLen {
 		scratch.molMask = make([]bool, molLen)
 	} else {
@@ -137,7 +137,7 @@ func (m *Model) embedTokens(tok []int, seqLen int, out []float32) {
 	layerNorm(out, seqLen, h, m.embLN, m.Meta.LayerNormEps, out)
 }
 
-func (m *Model) charsToMolecules(initChar []float32, tSeq, molLen int, out []float32) {
+func (m *Model) charsToMolecules(initChar []float32, molLen int, out []float32) {
 	h := m.Meta.HiddenSize
 	rate := m.Meta.DownsamplingRate
 

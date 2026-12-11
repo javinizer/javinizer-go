@@ -183,6 +183,7 @@ func matMulQ8RowsW8A8(qs *quantScratch, seq int, w q8Matrix, bias []float32, out
 	}
 }
 
+//nolint:gosec // G103: scalar fallback matches assembly kernel pointer ABI with caller-verified length n
 func dotU7I8x1Scalar(up *uint8, qp *int8, n int) int32 {
 	if n <= 0 {
 		return 0
@@ -203,6 +204,7 @@ func dotU7I8x1Scalar(up *uint8, qp *int8, n int) int32 {
 	return sum
 }
 
+//nolint:gosec // G103: scalar fallback matches assembly kernel pointer ABI with caller-verified length n
 func dotU7I8x4Scalar(u0p, u1p, u2p, u3p *uint8, qp *int8, n int, out *[4]int32) {
 	if n <= 0 {
 		*out = [4]int32{}
@@ -287,6 +289,7 @@ func matMulQ8Rows(x []float32, seq int, w q8Matrix, bias []float32, out []float3
 	}
 }
 
+//nolint:gosec // G103: scalar fallback matches assembly kernel pointer ABI with caller-verified length n
 func dotQ8x1Scalar(xp *float32, qp *int8, n int) float32 {
 	if n <= 0 {
 		return 0
@@ -307,6 +310,7 @@ func dotQ8x1Scalar(xp *float32, qp *int8, n int) float32 {
 	return s
 }
 
+//nolint:gosec // G103: scalar fallback matches assembly kernel pointer ABI with caller-verified length n
 func dotQ8x4Scalar(x0p, x1p, x2p, x3p *float32, qp *int8, n int, out *[4]float32) {
 	if n <= 0 {
 		*out = [4]float32{}
