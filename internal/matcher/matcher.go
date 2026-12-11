@@ -340,11 +340,12 @@ func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine
 }
 
 var (
-	reGluedStudioID          = regexp.MustCompile(`^([A-Z]{3,6})(\d{2,5}[A-Z]?)$`)
-	reGluedHybridStudioID    = regexp.MustCompile(`^([A-Z]\d[A-Z]|\d{1,3}[A-Z]{2,6})(\d{3,5}[A-Z]?)$`)
-	reGluedTSeries           = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
-	reGluedDatedStudio       = regexp.MustCompile(`^(1PONDO|10MUSUME|CARIBPR|CARIB|PACO|MURAMURA|1000GIRI)(\d{6}[-_](?:\d{2,3}|[A-Z]{2,6}))$`)
-	reCanineTrailingRemaster = regexp.MustCompile(`\d[EZ]?(HD|AI|H)$`)
+	reGluedStudioID            = regexp.MustCompile(`^([A-Z]{3,6})(\d{2,5}[A-Z]?)$`)
+	reGluedHybridStudioID      = regexp.MustCompile(`^([A-Z]\d[A-Z]|\d{1,3}[A-Z]{2,6})(\d{3,5}[A-Z]?)$`)
+	reGluedTSeries             = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+	reGluedDatedStudio         = regexp.MustCompile(`^(1PONDO|10MUSUME|CARIBPR|CARIB|PACO|MURAMURA|1000GIRI)(\d{6}[-_](?:\d{2,3}|[A-Z]{2,6}))$`)
+	reCanineNativeUnderscoreID = regexp.MustCompile(`^(?:(?:DMMMG|KIRAY|SCUTE)_\d{3,5}|[HN]_\d+[A-Z0-9]*|A_[A-Z]{2,}\d{2,5}[A-Z]?)$`)
+	reCanineTrailingRemaster   = regexp.MustCompile(`\d[EZ]?(HD|AI|H)$`)
 )
 
 func canineRemasterMarker(id string) string {
@@ -376,6 +377,9 @@ func cleanCanineRawSpan(raw string) string {
 	s := strings.ToUpper(strings.Trim(strings.TrimSpace(raw), " \t-_.[]()【】（）/@"))
 	if s == "" {
 		return ""
+	}
+	if reCanineNativeUnderscoreID.MatchString(s) {
+		return s
 	}
 
 	// Preserve digit_digit separators (e.g. 120419_001) while converting letter/noise separators to '-'.
