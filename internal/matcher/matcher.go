@@ -26,15 +26,19 @@ const dmmEditionSuffixPattern = `(?:(?:re|so|r|sp|t)?[db]od[r]?|(?:sp|br|b)?tk\d
 
 const idTailBoundary = `(?:$|[^A-Za-z0-9]|[A-Za-z](?:$|[^A-Za-z0-9])|(?:hd|ai)(?:$|[^A-Za-z0-9]|(?:cd|disc|disk|pt|part|vol)\d{1,2}(?:$|[^A-Za-z0-9])))`
 
-func suffixedOrPlainAlt(prefix, base, suffix string) string {
+func suffixedOrPlainAlt(base, suffix string) string {
+	const prefix = `(?:^|[^A-Za-z0-9])`
 	return prefix + `((?:` + base + `)(?:` + suffix + `))(?:$|[^A-Za-z0-9])|` + prefix + `(` + base + `)` + idTailBoundary
 }
 
-const hyphenLabelPattern = `(?:\b[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}|\b[A-Za-z]{2}\d[A-Za-z]{2,}|\b\d{1,4}[A-Za-z]+|\b[A-Za-z]\d[A-Za-z]+|\b[A-Za-z]\d{2}|[A-Za-z]+)`
+const hyphenLabelPattern = `(?:[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}|[A-Za-z]{2}\d[A-Za-z]{2,}|\d{1,4}[A-Za-z]+|[A-Za-z]\d[A-Za-z]+|[A-Za-z]\d{2}|[A-Za-z]+)`
 
 const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com)?)?(?:pr)?|paco(?:pacomama)?|muramura)`
 
-var releaseSitePrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:(?:[a-z0-9-]+\.)+[a-z]{2,6}@|(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)[^a-z0-9]+))+`)
+var (
+	releaseSitePrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[^\s/\\@]+@|(?:[a-z]+\.)*[a-z0-9]+\.(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)[^a-z0-9]+))+`)
+	bareDomainRegex        = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)+(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru)$`)
+)
 
 // Matcher identifies JAV IDs from filenames
 type Matcher struct {
@@ -94,15 +98,15 @@ func NewMatcher(cfg *Config) (*Matcher, error) {
 		`|(?:^|[^A-Za-z0-9])(fc2(?:[-_. ]*ppv)?[-_. ]*\d{5,10})` + idTailBoundary +
 		`|(?:^|[^A-Za-z0-9])(heyzo(?:[-_. ]+(?:hd|lt|sd|fhd|uhd|4k))?[-_. ]+\d{4})` + idTailBoundary +
 		`|(?:^|[^A-Za-z0-9])(1000[-_. ]?giri[-_. ]\d{6}[-_. ][A-Za-z0-9]+|(?:` + uncensoredStudioPattern + `[-_. ])\d{6}[-_. ]\d{2,3}|\d{6}[-_. ]\d{2,3}[-_. ](?:` + uncensoredStudioPattern + `)|\d{6}[-_ ]\d{2,3})(?:$|[^A-Za-z0-9])` +
-		`|` + suffixedOrPlainAlt(`(?:^|[^A-Za-z0-9])`, `t[-_. ](?:28|38)[-_. ]\d{3,4}`, dmmEditionSuffixPattern+`|[ez]`) +
-		`|` + suffixedOrPlainAlt(`(?:^|[^A-Za-z0-9])`, `\d{3}[-_. ][A-Za-z]{2,6}[-_. ]\d{3,5}|\d{3}[A-Za-z]{2,6}[_. ]\d{3,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
+		`|` + suffixedOrPlainAlt(`t[-_. ](?:28|38)[-_. ]\d{3,4}`, dmmEditionSuffixPattern+`|[ez]`) +
+		`|` + suffixedOrPlainAlt(`\d{3}[-_. ][A-Za-z]{2,6}[-_. ]\d{3,5}|\d{3}[A-Za-z]{2,6}[_. ]\d{3,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
 		`|(?:^|[^A-Za-z0-9])(\d{5,7}-\d{4,7}|\d-\d{6}|\d{2}-\d{3,4}|\d{3}_\d{4,5}|000_\d{3,5}|(?:dmmmg|kiray|scute)_\d{3,5})(?:$|[^A-Za-z0-9])` +
-		`|` + suffixedOrPlainAlt(`(?:^|[^A-Za-z0-9])`, `[A-Za-z]-[A-Za-z]{2,6}\d{3,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
-		`|` + suffixedOrPlainAlt(``, `(?:`+hyphenLabelPattern+`)-(?:[A-Za-z]{1,2}\d{2,}|[A-Za-z]{3}\d{3,})`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
-		`|((?:` + hyphenLabelPattern + `)-(?:\d+(?:` + dmmEditionSuffixPattern + `|[rsxtv])|\d{5,}[abd]|\d{1,2}d))(?:$|[^A-Za-z0-9])` +
-		`|((?:` + hyphenLabelPattern + `)-\d{1,4}[bd])[-_.\s](?:pt|part|cd|disc|disk|vol)\d{1,2}(?:$|[^A-Za-z0-9])` +
-		`|` + suffixedOrPlainAlt(`(?:^|[^A-Za-z0-9])`, `[A-Za-z]{2,6}\d{1,2}-\d{1,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
-		`|((?:` + hyphenLabelPattern + `)-\d+(?:[ZE])?)` +
+		`|` + suffixedOrPlainAlt(`[A-Za-z]-[A-Za-z]{2,6}\d{3,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
+		`|` + suffixedOrPlainAlt(`(?:`+hyphenLabelPattern+`)-(?:[A-Za-z]{1,2}\d{2,}|[A-Za-z]{3}\d{3,})`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
+		`|(?:^|[^A-Za-z0-9])((?:` + hyphenLabelPattern + `)-(?:\d+(?:` + dmmEditionSuffixPattern + `|[rsxtv])|\d{5,}[abd]|\d{1,2}d))(?:$|[^A-Za-z0-9])` +
+		`|(?:^|[^A-Za-z0-9])((?:` + hyphenLabelPattern + `)-\d{1,4}[bd])[-_.\s](?:pt|part|cd|disc|disk|vol)\d{1,2}(?:$|[^A-Za-z0-9])` +
+		`|` + suffixedOrPlainAlt(`[A-Za-z]{2,6}\d{1,2}-\d{1,5}`, dmmEditionSuffixPattern+`|[ezrsxtv]`) +
+		`|(?:^|[^A-Za-z0-9])((?:` + hyphenLabelPattern + `)-\d+(?:[ZE])?)` +
 		`|(?:^|[^A-Za-z0-9])([A-Za-z]\d{3,4}[A-Za-z]{2,}\d{4,6}[A-Za-z]{0,4}|[A-Za-z]\d[A-Za-z]{2,}\d{3,4}|[A-Za-z]{2}\d[A-Za-z]{2,}\d{3,4}|[A-Za-z]{2}\d{2,3}[A-Za-z]{2,}\d{3,6}(?:` + dmmEditionSuffixPattern + `|[A-Za-z])?|\d{1,4}[A-Za-z]{2,}\d{1,3}[A-Za-z]\d{3,5}|\d{0,4}[A-Za-z]{2,8}\d{2,5}(?:(?:re|so|r|sp|t)?[db]od[r]?|(?:sp|br|b)?tk\d?))(?:$|[^A-Za-z0-9])` +
 		`|(?:^|[^A-Za-z0-9])([A-Za-z]{3,6}\d{3,4}[rstxz]|[A-Za-z]{2,5}\d{6}|[A-Za-z]\d{3,6}|[A-Za-z]{2}\d{3,5}|[A-Za-z]{3,6}\d{3,4})(?:$|[^A-Za-z0-9])`
 	m.builtinPattern = regexp.MustCompile(builtinPattern)
@@ -190,10 +194,21 @@ func parentDirName(p string) string {
 	return dir
 }
 
+func stripReleaseSitePrefix(stem string) (string, bool) {
+	stripped := releaseSitePrefixRegex.ReplaceAllString(stem, "")
+	if stripped == stem {
+		return stem, false
+	}
+	return stripped, strings.HasSuffix(stem[:len(stem)-len(stripped)], "@")
+}
+
 func (m *Matcher) matchBuiltinStem(file models.FileMatchInfo, stem string, allowSuffixStrip bool) *MatchResult {
-	if stripped := releaseSitePrefixRegex.ReplaceAllString(stem, ""); stripped != stem {
+	if stripped, atPrefix := stripReleaseSitePrefix(stem); stripped != stem {
 		if result := m.matchBuiltinOrContentID(file, stripped, allowSuffixStrip); result != nil && !builtinQualitySpanRegex.MatchString(result.ID) {
 			return result
+		}
+		if atPrefix && !bareDomainRegex.MatchString(strings.TrimSpace(stripped)) {
+			return nil
 		}
 	}
 	return m.matchBuiltinOrContentID(file, stem, allowSuffixStrip)
@@ -416,9 +431,12 @@ func (m *Matcher) MatchString(s string) string {
 }
 
 func (m *Matcher) matchStringBuiltinStem(s string, allowSuffixStrip bool) string {
-	if stripped := releaseSitePrefixRegex.ReplaceAllString(s, ""); stripped != s {
+	if stripped, atPrefix := stripReleaseSitePrefix(s); stripped != s {
 		if id := m.matchStringBuiltinOrContentID(stripped, allowSuffixStrip); id != "" && !builtinQualitySpanRegex.MatchString(id) {
 			return id
+		}
+		if atPrefix && !bareDomainRegex.MatchString(strings.TrimSpace(stripped)) {
+			return ""
 		}
 	}
 	return m.matchStringBuiltinOrContentID(s, allowSuffixStrip)

@@ -707,7 +707,7 @@ func vetoBuiltinCandidate(s string, start, end int) (int, bool) {
 	}
 	if m := numPrefixSeparatedRegex.FindStringSubmatch(cand); m != nil {
 		if cand[3] == '-' || cand[3] == '_' || cand[3] == '.' || cand[3] == ' ' {
-			if separatedStopwords[strings.ToLower(m[2])] {
+			if separatedStopwords[strings.ToLower(m[2])] && !isKnownNumericPrefixSeries(m[1], m[2]) {
 				return end, true
 			}
 			if separatedResolutionPrefixes[m[1]] {
@@ -737,6 +737,15 @@ func vetoBuiltinCandidate(s string, start, end int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func isKnownNumericPrefixSeries(prefix, series string) bool {
+	for _, p := range r18devdump.ContentIDPrefixLookup[strings.ToLower(series)] {
+		if p == prefix {
+			return true
+		}
+	}
+	return false
 }
 
 func isValidMMDDYY(s string) bool {
@@ -895,11 +904,18 @@ func preferBuiltinAfterQuality(name string, pattern *regexp.Regexp) string {
 		!builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, []int{start, end})) {
 		return name
 	}
-	for _, candidate := range pattern.FindAllStringSubmatchIndex(name, -1)[1:] {
+	for offset := firstEnd; offset < len(name); {
+		candidate := pattern.FindStringSubmatchIndex(name[offset:])
+		if candidate == nil {
+			break
+		}
 		candStart, candEnd := builtinCaptureRange(candidate)
+		candStart += offset
+		candEnd += offset
 		if !builtinQualitySpanRegex.MatchString(trailingCandidateVetoSpan(name, []int{candStart, candEnd})) {
 			return name[candStart:]
 		}
+		offset = candEnd
 	}
 	return name
 }
@@ -926,6 +942,10 @@ func preferBuiltinAfterQuality(name string, pattern *regexp.Regexp) string {
 // the split — DTS-HD192 leaves HD192 standing, and DTS-HD MA768 leaves
 // MA768 standing the same way.
 func trailingCandidateVetoSpan(remainder string, candidateIndex []int) string {
+	cand := remainder[candidateIndex[0]:candidateIndex[1]]
+	if builtinQualitySpanRegex.MatchString(cand) {
+		return cand
+	}
 	spanStart := candidateIndex[0]
 	if prefix := compoundSourceTagPrefixRegex.FindStringSubmatchIndex(remainder[:spanStart]); prefix != nil {
 		spanStart = prefix[2]

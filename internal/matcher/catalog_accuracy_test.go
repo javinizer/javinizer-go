@@ -480,3 +480,54 @@ func TestMatcher_ParentDirectoryFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestMatcher_RegexPrecisionAndPrefixFixes(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+
+	positives := []struct {
+		filename string
+		wantID   string
+	}{
+		{"AV1_UHD_531XWUNT-575.mp4", "531XWUNT-575"},
+		{"4k_259LUXU-1683.mp4", "259LUXU-1683"},
+		{"hd_300MIUM-1387.mp4", "300MIUM-1387"},
+		{"uncensored_3DSVR-0123.mp4", "3DSVR-0123"},
+		{"1080p_S2M-012.mp4", "S2M-012"},
+		{"...@SIS001@IPX-535.mp4", "IPX-535"},
+		{"sis001@IPX-535.mp4", "IPX-535"},
+		{"8842@novelgrp-77@XJPT-420.mp4", "XJPT-420"},
+		{"[site]@SIS001@050317-423.mp4", "050317-423"},
+		{"IPX-535@site.com.mp4", "IPX-535"},
+		{"100-TV-088.mp4", "100TV-088"},
+		{"100 TV 288_uncensored.mp4", "100TV-288"},
+		{"tag-118abp00123.mp4", "118ABP00123"},
+		{"x265_300MIUM-1387.mp4", "300MIUM-1387"},
+	}
+
+	for _, tc := range positives {
+		t.Run("pos/"+tc.filename, func(t *testing.T) {
+			got := m.MatchFile(models.FileMatchInfo{Path: "/v/" + tc.filename, Name: tc.filename, Extension: ".mp4"})
+			require.NotNil(t, got)
+			assert.Equal(t, tc.wantID, got.ID)
+			assert.Equal(t, tc.wantID, m.MatchString(tc.filename))
+		})
+	}
+
+	negatives := []string{
+		"Movie.2024.1080p-WEB-X266.mkv",
+		"Movie.2024.1080p-WEB-X265.mkv",
+		"Show.S01E01.BD-H264.mkv",
+		"Film.DVD-X264.mkv",
+		"8842@novelgrp-77@Breaking.Bad.S01E01.mkv",
+		"hhd800.com@Breaking.Bad.S01E01.mkv",
+		"200-TV-088.mkv",
+	}
+
+	for _, fn := range negatives {
+		t.Run("neg/"+fn, func(t *testing.T) {
+			assert.Nil(t, m.MatchFile(models.FileMatchInfo{Path: "/v/" + fn, Name: fn, Extension: ".mkv"}))
+			assert.Empty(t, m.MatchString(fn))
+		})
+	}
+}
