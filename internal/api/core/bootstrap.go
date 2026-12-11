@@ -10,6 +10,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/javinizer/javinizer-go/internal/update"
@@ -27,6 +28,9 @@ func BootstrapAPI(cfg *config.Config, configFile string, auth commandutil.AuthPr
 	if cfg == nil {
 		return nil, nil, fmt.Errorf("config cannot be nil")
 	}
+	if err := validateBootstrapMatcher(cfg); err != nil {
+		return nil, nil, err
+	}
 
 	coreDeps, err := commandutil.NewDependencies(cfg)
 	if err != nil {
@@ -34,6 +38,13 @@ func BootstrapAPI(cfg *config.Config, configFile string, auth commandutil.AuthPr
 	}
 
 	return bootstrapAPIDeps(cfg, configFile, auth, coreDeps)
+}
+
+func validateBootstrapMatcher(cfg *config.Config) error {
+	if _, err := matcher.NewMatcher(matcher.ConfigFromAppConfig(cfg)); err != nil {
+		return fmt.Errorf("BootstrapAPI: invalid matcher config: %w", err)
+	}
+	return nil
 }
 
 // bootstrapAPIDeps performs the post-CoreDeps wiring (repos, jobStore,

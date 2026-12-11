@@ -189,6 +189,10 @@ func TestFormatCanineIDForScraper(t *testing.T) {
 	}{
 		{name: "standard", pred: canine.Prediction{RawSpan: "ipx-535"}, want: "IPX-535"},
 		{name: "glued", pred: canine.Prediction{RawSpan: "ipx535"}, want: "IPX-535"},
+		{name: "glued_short_ab", pred: canine.Prediction{RawSpan: "ab567"}, want: "AB567"},
+		{name: "glued_hybrid_s2m", pred: canine.Prediction{RawSpan: "s2m012"}, want: "S2M-012"},
+		{name: "glued_hybrid_3dsvr", pred: canine.Prediction{RawSpan: "3dsvr0123"}, want: "3DSVR-0123"},
+		{name: "glued_hybrid_259luxu", pred: canine.Prediction{RawSpan: "259luxu1683"}, want: "259LUXU-1683"},
 		{name: "underscore", pred: canine.Prediction{RawSpan: "ipx_535"}, want: "IPX-535"},
 		{name: "zero_padded", pred: canine.Prediction{RawSpan: "ipx00535"}, want: "IPX-00535"},
 		{name: "alnum_prefix_S2M", pred: canine.Prediction{RawSpan: "S2M-012"}, want: "S2M-012"},
@@ -197,6 +201,14 @@ func TestFormatCanineIDForScraper(t *testing.T) {
 		{name: "tokyohot_n1234", pred: canine.Prediction{RawSpan: "n1234"}, want: "N1234"},
 		{name: "1pondo_underscore", pred: canine.Prediction{RawSpan: "1pondo-120419_001", Prefix: "1-PONDO"}, want: "1PONDO-120419_001"},
 		{name: "1pondo_suffix", pred: canine.Prediction{RawSpan: "120419_001-1pon", Prefix: "1-PONDO"}, want: "120419_001-1PON"},
+		{name: "10musume_pref", pred: canine.Prediction{RawSpan: "010120_01", Prefix: "10-MUSUME"}, want: "10MUSUME-010120_01"},
+		{name: "1000giri_pref", pred: canine.Prediction{RawSpan: "130225_saya", Prefix: "1000-GIRI"}, want: "1000GIRI-130225-SAYA"},
+		{name: "t28_pref", pred: canine.Prediction{RawSpan: "631", Prefix: "T-28"}, want: "T28-631"},
+		{name: "t38_pref", pred: canine.Prediction{RawSpan: "065", Prefix: "T-38"}, want: "T38-065"},
+		{name: "hyphenated_studio_1pondo", pred: canine.Prediction{RawSpan: "1-PONDO-120419_001"}, want: "1PONDO-120419_001"},
+		{name: "hyphenated_259_luxu", pred: canine.Prediction{RawSpan: "259-LUXU-1683"}, want: "259LUXU-1683"},
+		{name: "fallback_to_code", pred: canine.Prediction{Code: "IPX-535"}, want: "IPX-535"},
+		{name: "punctuation_only", pred: canine.Prediction{RawSpan: "---", Code: "..."}, want: ""},
 		{name: "carib_missing_prefix", pred: canine.Prediction{RawSpan: "050317-423", Prefix: "CARIB"}, want: "CARIB-050317-423"},
 		{name: "catalog_suffix_z", pred: canine.Prediction{RawSpan: "abp-123z"}, want: "ABP-123Z"},
 		{name: "fc2_ppv", pred: canine.Prediction{RawSpan: "FC2-PPV-1178700", Prefix: "FC-2"}, want: "FC2-PPV-1178700"},
@@ -333,4 +345,84 @@ func TestMatcher_CanineStrategyRouting(t *testing.T) {
 		assert.Equal(t, "", realM.MatchString("random"))
 		assert.Equal(t, "", realM.MatchString("sample"))
 	}
+}
+
+func TestCanineRemasterMarkerAndDirectoryDemotion(t *testing.T) {
+	assert.Equal(t, "H", canineRemasterMarker("IPX-535H"))
+	assert.Equal(t, "HD", canineRemasterMarker("IPX-535HD"))
+	assert.Equal(t, "AI", canineRemasterMarker("IPX-535AI"))
+	assert.Equal(t, "H", canineRemasterMarker("IPX-535ZH"))
+	assert.Equal(t, "", canineRemasterMarker("ABP-123Z"))
+	assert.Equal(t, "", canineRemasterMarker("IPX-535"))
+
+	assert.False(t, isASCIIAllDigits(""))
+	assert.False(t, isASCIIAllDigits("12A"))
+	assert.True(t, isASCIIAllDigits("259"))
+	assert.False(t, isASCIIAllUpper(""))
+	assert.False(t, isASCIIAllUpper("Luxu"))
+	assert.True(t, isASCIIAllUpper("LUXU"))
+
+	dir := "/lib/IPX-535"
+	in := []MatchResult{
+		{
+			File:             models.FileMatchInfo{Path: filepath.Join(dir, "IPX-535-A.mp4"), Name: "IPX-535-A.mp4"},
+			ID:               "IPX-535",
+			PartNumber:       1,
+			PartSuffix:       "-A",
+			MultipartPattern: PatternLetter,
+			MatchedBy:        StrategyCanine,
+		},
+		{
+			File:             models.FileMatchInfo{Path: filepath.Join(dir, "IPX-535-B.mp4"), Name: "IPX-535-B.mp4"},
+			ID:               "IPX-535",
+			PartNumber:       2,
+			PartSuffix:       "-B",
+			MultipartPattern: PatternLetter,
+			MatchedBy:        StrategyCanine,
+		},
+		{
+			File:             models.FileMatchInfo{Path: filepath.Join(dir, "IPX-535H.mp4"), Name: "IPX-535H.mp4"},
+			ID:               "IPX-535H",
+			RemasterMarker:   canineRemasterMarker("IPX-535H"),
+			MultipartPattern: PatternNone,
+			MatchedBy:        StrategyCanine,
+		},
+	}
+	out := ValidateMultipartInDirectory(in)
+	require.Len(t, out, 3)
+	assert.Equal(t, "IPX-535", out[2].ID)
+	assert.True(t, out[2].IsMultiPart)
+	assert.Equal(t, 8, out[2].PartNumber)
+}
+
+func TestMatcher_CanineActiveAndParentDirFallback(t *testing.T) {
+	// With negative abstain_bias, tiny model predicts non-empty spans when alphanumeric chars exist,
+	// while punctuation-only basenames abstain and trigger immediate parent-directory fallback.
+	activePath := writeTinyTestModel(t, -10.0)
+	m, err := NewMatcher(&Config{
+		Strategy:        StrategyCanine,
+		CanineModelPath: activePath,
+	})
+	require.NoError(t, err)
+
+	res := m.MatchFile(models.FileMatchInfo{
+		Path:      "/lib/IPX-535.mp4",
+		Name:      "IPX-535.mp4",
+		Extension: ".mp4",
+	})
+	require.NotNil(t, res)
+	assert.Equal(t, StrategyCanine, res.MatchedBy)
+	assert.NotEmpty(t, res.ID)
+	assert.NotEmpty(t, m.MatchString("IPX-535.mp4"))
+
+	// Punctuation-only basename yields empty Assemble code -> retries with parent directory name.
+	fallbackRes := m.MatchFile(models.FileMatchInfo{
+		Path:      "/lib/IPX535/---.mp4",
+		Name:      "---.mp4",
+		Extension: ".mp4",
+	})
+	require.NotNil(t, fallbackRes)
+	assert.Equal(t, StrategyCanine, fallbackRes.MatchedBy)
+	assert.NotEmpty(t, fallbackRes.ID)
+	assert.NotEmpty(t, m.MatchString("/lib/IPX535/---.mp4"))
 }

@@ -17,7 +17,7 @@ ID extraction runs through `internal/matcher` (`MatchFile` / `MatchString` in `i
 
 Implemented in [`internal/matcher/canine`](../../internal/matcher/canine), inference mirrors the CANINE-C architecture down to exact float tolerances:
 
-1. **Character tokenization (`Predict`)**: Input filenames are converted to Unicode codepoints with `[CLS]` (`57344`) and `[SEP]` (`57345`) markers, padded up to a multiple of `DownsamplingRate` (`4`), and capped at `MaxLen`.
+1. **Character tokenization (`Predict`)**: Input filenames are converted to Unicode codepoints with `[CLS]` (`57344`) and `[SEP]` (`57345`) markers, padded to at least `DownsamplingRate` (`4`), and capped at `MaxLen`.
 2. **Hash embeddings (`embedTokens`)**: Each codepoint is mapped across `NumHashFunctions` (`8`) prime hash buckets, dequantized from INT8 hash tables, summed with positional and token-type embeddings, and normalized with LayerNorm.
 3. **Downsampled encoder stack (`runBertLayer`, `charsToMolecules`, `convProjection`)**:
    - An initial character-level local attention block encodes fine character context.

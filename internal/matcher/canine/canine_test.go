@@ -1,11 +1,13 @@
 package canine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -309,4 +311,390 @@ func BenchmarkPredict(b *testing.B) {
 			b.Fatalf("unexpected empty prediction for %q", inputs[i%len(inputs)])
 		}
 	}
+}
+
+func buildSyntheticSafetensors(t *testing.T, abstainBias float32, prefixes []string, stripValues []int) string {
+	t.Helper()
+
+	const (
+		hidden   = 16
+		heads    = 4
+		inter    = 32
+		buckets  = 32
+		nHash    = 2
+		maxLen   = 20
+		charDim  = 4
+		typeDim  = 2
+		biaffDim = 4
+		featDim  = hidden + charDim + typeDim
+		rate     = 4
+		upKernel = 4
+	)
+
+	itos := []string{"<pad>", "<cls>"}
+	for c := 32; c < 127; c++ {
+		itos = append(itos, string(rune(c)))
+	}
+	itos = append(itos, "<cjk>", "<kana>", "<hangul>", "<other>")
+
+	var dataBuf bytes.Buffer
+	header := make(map[string]any)
+
+	addQ8 := func(name string, rows, cols int) {
+		qStart := dataBuf.Len()
+		for r := range rows {
+			for c := range cols {
+				dataBuf.WriteByte(byte(int8(((r*7 + c*13) % 21) - 10)))
+			}
+		}
+		qEnd := dataBuf.Len()
+		header[name] = map[string]any{
+			"dtype":        "I8",
+			"shape":        []int{rows, cols},
+			"data_offsets": []int{qStart, qEnd},
+		}
+
+		sStart := dataBuf.Len()
+		for r := range rows {
+			var b [4]byte
+			scale := float32(0.01) + float32(r%5)*0.002
+			binary.LittleEndian.PutUint32(b[:], math.Float32bits(scale))
+			dataBuf.Write(b[:])
+		}
+		sEnd := dataBuf.Len()
+		header[name+".scale"] = map[string]any{
+			"dtype":        "F32",
+			"shape":        []int{rows},
+			"data_offsets": []int{sStart, sEnd},
+		}
+	}
+	addF32 := func(name string, shape []int, fillFn func(idx int) float32) {
+		elems := 1
+		for _, d := range shape {
+			elems *= d
+		}
+		start := dataBuf.Len()
+		for i := range elems {
+			var v float32
+			if fillFn != nil {
+				v = fillFn(i)
+			}
+			var b [4]byte
+			binary.LittleEndian.PutUint32(b[:], math.Float32bits(v))
+			dataBuf.Write(b[:])
+		}
+		end := dataBuf.Len()
+		header[name] = map[string]any{
+			"dtype":        "F32",
+			"shape":        shape,
+			"data_offsets": []int{start, end},
+		}
+	}
+	addBert := func(prefix string) {
+		for _, part := range []string{
+			"attention.self.query", "attention.self.key", "attention.self.value",
+			"attention.output.dense", "output.dense",
+		} {
+			cols := hidden
+			if part == "output.dense" {
+				cols = inter
+			}
+			addQ8(prefix+"."+part+".weight", hidden, cols)
+			addF32(prefix+"."+part+".bias", []int{hidden}, func(i int) float32 { return float32(i%3) * 0.01 })
+		}
+		addQ8(prefix+".intermediate.dense.weight", inter, hidden)
+		addF32(prefix+".intermediate.dense.bias", []int{inter}, func(i int) float32 { return float32(i%4) * 0.01 })
+		for _, ln := range []string{"attention.output.LayerNorm", "output.LayerNorm"} {
+			addF32(prefix+"."+ln+".weight", []int{hidden}, func(int) float32 { return 1 })
+			addF32(prefix+"."+ln+".bias", []int{hidden}, nil)
+		}
+	}
+
+	for i := range nHash {
+		addQ8("char_embeddings.hash_"+string(rune('0'+i))+".weight", buckets, hidden/nHash)
+	}
+	addF32("char_embeddings.pos_plus_type0", []int{maxLen, hidden}, func(i int) float32 {
+		return float32((i%11)-5) * 0.02
+	})
+	addF32("char_embeddings.LayerNorm.weight", []int{hidden}, func(int) float32 { return 1 })
+	addF32("char_embeddings.LayerNorm.bias", []int{hidden}, nil)
+	addBert("initial_char_encoder.layer.0")
+	addQ8("chars_to_molecules.conv.weight", hidden, rate*hidden)
+	addF32("chars_to_molecules.conv.bias", []int{hidden}, nil)
+	addF32("chars_to_molecules.LayerNorm.weight", []int{hidden}, func(int) float32 { return 1 })
+	addF32("chars_to_molecules.LayerNorm.bias", []int{hidden}, nil)
+	addBert("encoder.layer.0")
+	addQ8("projection.conv.weight", hidden, upKernel*2*hidden)
+	addF32("projection.conv.bias", []int{hidden}, nil)
+	addF32("projection.LayerNorm.weight", []int{hidden}, func(int) float32 { return 1 })
+	addF32("projection.LayerNorm.bias", []int{hidden}, nil)
+	addBert("final_char_encoder.layer.0")
+
+	addF32("head.ch.weight", []int{len(itos), charDim}, func(i int) float32 { return float32(i%7) * 0.01 })
+	addF32("head.ty.weight", []int{8, typeDim}, func(i int) float32 { return float32(i%5) * 0.01 })
+	addF32("head.span.0.weight", []int{8, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.02 })
+	addF32("head.span.0.bias", []int{8}, nil)
+	addF32("head.span.2.weight", []int{2, 8}, func(i int) float32 { return float32((i%3)-1) * 0.02 })
+	addF32("head.span.2.bias", []int{2}, nil)
+	addF32("head.start_proj.weight", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%7)-3) * 0.01 })
+	addF32("head.start_proj.bias", []int{biaffDim}, nil)
+	addF32("head.end_proj.weight", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.01 })
+	addF32("head.end_proj.bias", []int{biaffDim}, nil)
+	addF32("head.biaff_w", []int{biaffDim, biaffDim}, func(i int) float32 { return float32((i%3)-1) * 0.05 })
+	addF32("head.prefix.weight", []int{len(prefixes), hidden}, nil)
+	addF32("head.prefix.bias", []int{len(prefixes)}, func(i int) float32 {
+		if len(prefixes) > 1 && i == 1 {
+			return 2.0
+		}
+		return -float32(i)
+	})
+	addF32("head.strip.weight", []int{len(stripValues), hidden}, nil)
+	addF32("head.strip.bias", []int{len(stripValues)}, func(i int) float32 {
+		return float32(len(stripValues) - i)
+	})
+
+	meta := map[string]any{
+		"model":                  "synthetic-test",
+		"max_len":                maxLen,
+		"hidden_size":            hidden,
+		"num_heads":              heads,
+		"intermediate_size":      inter,
+		"num_layers":             1,
+		"num_hash_buckets":       buckets,
+		"num_hash_functions":     nHash,
+		"hash_primes":            []int{31, 43},
+		"downsampling_rate":      rate,
+		"upsampling_kernel_size": upKernel,
+		"local_stride":           6,
+		"layer_norm_eps":         1e-12,
+		"char_dim":               charDim,
+		"type_dim":               typeDim,
+		"biaff_dim":              biaffDim,
+		"abstain_bias":           abstainBias,
+		"itos":                   itos,
+		"prefixes":               prefixes,
+		"strip_values":           stripValues,
+	}
+	cfgJSON, err := json.Marshal(meta)
+	require.NoError(t, err)
+	header["__metadata__"] = map[string]string{"config_json": string(cfgJSON)}
+
+	hdrBytes, err := json.Marshal(header)
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	_ = binary.Write(&out, binary.LittleEndian, uint64(len(hdrBytes)))
+	out.Write(hdrBytes)
+	out.Write(dataBuf.Bytes())
+
+	p := filepath.Join(t.TempDir(), "synthetic_canine.safetensors")
+	require.NoError(t, os.WriteFile(p, out.Bytes(), 0600))
+	return p
+}
+
+func TestSyntheticModelEndToEndAndLoadCached(t *testing.T) {
+	_, err := LoadCached(filepath.Join(t.TempDir(), "missing.safetensors"))
+	require.Error(t, err)
+
+	// Positive abstain_bias abstains cleanly.
+	absPath := buildSyntheticSafetensors(t, 50.0, []string{"", "CARIB"}, []int{0, 1})
+	absModel, err := LoadCached(absPath)
+	require.NoError(t, err)
+	absModel2, err := LoadCached(filepath.Join(filepath.Dir(absPath), ".", filepath.Base(absPath)))
+	require.NoError(t, err)
+	assert.Same(t, absModel, absModel2)
+	absPred := absModel.Predict("IPX-535.mp4")
+	assert.Equal(t, "", absPred.Code)
+	assert.Equal(t, 0, absPred.SpanStart)
+
+	// Touch mtime to verify cache invalidation.
+	future := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(absPath, future, future))
+	absModel3, err := LoadCached(absPath)
+	require.NoError(t, err)
+	assert.NotSame(t, absModel, absModel3)
+
+	// Negative abstain_bias decodes non-empty span and exercises prefix/strip/char classes.
+	activePath := buildSyntheticSafetensors(t, -50.0, []string{"", "CARIB"}, []int{-1, 0, 1})
+	m, err := Load(activePath)
+	require.NoError(t, err)
+
+	shortPred := m.Predict("a")
+	assert.NotZero(t, shortPred.Confidence)
+
+	asciiPred := m.Predict("IPX-535.mp4")
+	assert.Greater(t, asciiPred.SpanStart, 0)
+	assert.GreaterOrEqual(t, asciiPred.SpanEnd, asciiPred.SpanStart)
+	assert.Equal(t, "CARIB", asciiPred.Prefix)
+	assert.Equal(t, -1, asciiPred.Strip)
+
+	// Cover CJK, katakana/hiragana, hangul, non-ASCII symbol fallback, and MaxLen truncation.
+	mixedPred := m.Predict("中文カナかな한글€ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789")
+	assert.NotZero(t, mixedPred.Confidence)
+}
+
+func TestOpsAndCanonicalCoverage(t *testing.T) {
+	// Zero-span quantization path + matMulQ8Rows W8A32 path + fastExpF32 clamping + matMulF32 no-bias path.
+	qs := acquireQuantScratch(5, 16)
+	zeros := make([]float32, 5*16)
+	quantizeRowsU7(zeros, 5, 16, qs)
+	assert.Equal(t, float32(0), qs.scales[0])
+
+	x := make([]float32, 5*16)
+	for i := range x {
+		x[i] = float32((i%9)-4) * 0.125
+	}
+	quantizeRowsU7(x, 5, 16, qs)
+	releaseQuantScratch(qs)
+
+	q := make([]int8, 4*16)
+	scales := []float32{0.5, 0.25, 0.75, 1.0}
+	rowSums := make([]int32, 4)
+	for r := range 4 {
+		for c := range 16 {
+			v := int8(((r + c) % 15) - 7)
+			q[r*16+c] = v
+			rowSums[r] += int32(v)
+		}
+	}
+	qm := q8Matrix{Rows: 4, Cols: 16, Q: q, Scales: scales, RowSums: rowSums}
+	outW8A32 := make([]float32, 5*4)
+	matMulQ8Rows(x, 5, qm, nil, outW8A32, 0, 4)
+	matMulQ8Rows(x, 0, qm, nil, outW8A32, 0, 4)
+	matMulQ8RowsW8A8(qs, 0, qm, nil, outW8A32, 0, 4)
+	matMulQ8(x, 0, qm, nil, outW8A32)
+
+	// Exercise parallel worker tiling path (work >= 1_000_000) and activePredicts > 1 throttling.
+	const pSeq, pIn, pOut = 128, 128, 128
+	bigX := make([]float32, pSeq*pIn)
+	for i := range bigX {
+		bigX[i] = float32(i%7) * 0.1
+	}
+	bigW := q8Matrix{
+		Rows:    pOut,
+		Cols:    pIn,
+		Q:       make([]int8, pOut*pIn),
+		Scales:  make([]float32, pOut),
+		RowSums: make([]int32, pOut),
+	}
+	for i := range bigW.Scales {
+		bigW.Scales[i] = 0.01
+	}
+	bigOut1 := make([]float32, pSeq*pOut)
+	matMulQ8(bigX, pSeq, bigW, nil, bigOut1)
+
+	activePredicts.Add(2)
+	bigOut2 := make([]float32, pSeq*pOut)
+	matMulQ8(bigX, pSeq, bigW, nil, bigOut2)
+	activePredicts.Add(-2)
+	assert.Equal(t, bigOut1, bigOut2)
+
+	// Cover parallel matMulQ8Rows W8A32 fallback workers with no RowSums.
+	noRowSumW := bigW
+	noRowSumW.RowSums = nil
+	bigOut3 := make([]float32, pSeq*pOut)
+	matMulQ8(bigX, pSeq, noRowSumW, nil, bigOut3)
+
+	// Scalar parity sanity with empty slice & parallel Predict concurrency smoke.
+	assert.Equal(t, int32(0), dotU7I8x1Scalar(nil, nil, 0))
+	var zero4 [4]int32
+	dotU7I8x4Scalar(nil, nil, nil, nil, nil, 0, &zero4)
+	assert.Equal(t, [4]int32{}, zero4)
+	assert.Equal(t, float32(0), fastExpF32(-100))
+	assert.Greater(t, fastExpF32(100), float32(1e30))
+
+	f32Out := make([]float32, 4)
+	matMulF32([]float32{1, 2, 3, 4, 5}, 1, f32Linear{Rows: 4, Cols: 5, Weight: make([]float32, 20)}, f32Out)
+
+	assert.Equal(t, "", Assemble("", "", 0))
+	assert.Equal(t, "", Canonical(""))
+	assert.Equal(t, "ABC-0001", Assemble("abc-01", "", -2))
+	assert.Equal(t, "ABC-1", Assemble("abc-001", "", 5))
+
+	// Smoke concurrent Predict under activePredicts > 1 throttling.
+	path := buildSyntheticSafetensors(t, 50.0, []string{""}, []int{0})
+	m, err := Load(path)
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = m.Predict("IPX-535.mp4")
+		}()
+	}
+	wg.Wait()
+}
+
+func TestModelErrorBranches(t *testing.T) {
+	writeRawHeader := func(hdr map[string]any, payload []byte) string {
+		hb, err := json.Marshal(hdr)
+		require.NoError(t, err)
+		var out bytes.Buffer
+		_ = binary.Write(&out, binary.LittleEndian, uint64(len(hb)))
+		out.Write(hb)
+		out.Write(payload)
+		p := filepath.Join(t.TempDir(), "err.safetensors")
+		require.NoError(t, os.WriteFile(p, out.Bytes(), 0600))
+		return p
+	}
+
+	_, err := Load(writeRawHeader(map[string]any{}, nil))
+	require.ErrorContains(t, err, "__metadata__")
+
+	_, err = parseMetadata(json.RawMessage(`"not-map"`))
+	require.Error(t, err)
+
+	_, err = parseMetadata(json.RawMessage(`{}`))
+	require.ErrorContains(t, err, "config_json")
+
+	_, err = parseMetadata(json.RawMessage(`{"config_json":"{bad"}`))
+	require.Error(t, err)
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"num_layers":0,"max_len":16}`},
+	}, nil))
+	require.Error(t, err)
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":0,"num_layers":1,"max_len":16}`},
+	}, nil))
+	require.Error(t, err)
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":0}`},
+	}, nil))
+	require.Error(t, err)
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4}`},
+	}, nil))
+	require.Error(t, err)
+
+	_, err = decodeSafetensorsQ8(safetensorsEntry{Shape: []int{4}}, safetensorsEntry{}, nil)
+	require.Error(t, err)
+	_, err = decodeSafetensorsQ8(safetensorsEntry{Shape: []int{2, 2}}, safetensorsEntry{Dtype: "F16"}, nil)
+	require.Error(t, err)
+	_, err = decodeSafetensorsQ8(safetensorsEntry{Shape: []int{2, 2}, DataOffsets: [2]int{0, 4}}, safetensorsEntry{Dtype: "F32", Shape: []int{2}, DataOffsets: [2]int{0, 8}}, make([]byte, 2))
+	require.Error(t, err)
+	_, err = decodeSafetensorsF32(safetensorsEntry{Shape: []int{2}, DataOffsets: [2]int{0, 8}}, make([]byte, 4))
+	require.Error(t, err)
+
+	validMeta := map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`}
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": validMeta,
+		"t":            map[string]any{"dtype": "I8", "shape": []int{1, 1}, "data_offsets": []int{0, 1}},
+	}, make([]byte, 4)))
+	require.ErrorContains(t, err, "scale")
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": validMeta,
+		"t":            map[string]any{"dtype": "BF16", "shape": []int{1}, "data_offsets": []int{0, 2}},
+	}, make([]byte, 4)))
+	require.ErrorContains(t, err, "unsupported tensor dtype")
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": validMeta,
+	}, nil))
+	require.ErrorContains(t, err, "bind canine weights failed")
 }

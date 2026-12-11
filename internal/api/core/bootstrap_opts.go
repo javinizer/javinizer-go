@@ -24,6 +24,9 @@ func BootstrapAPIWithOpts(cfg *config.Config, configFile string, auth commanduti
 	if depsOpts == nil {
 		return BootstrapAPI(cfg, configFile, auth)
 	}
+	if err := validateBootstrapMatcher(cfg); err != nil {
+		return nil, nil, err
+	}
 	coreDeps, err := commandutil.NewDependenciesWithOptions(cfg, depsOpts)
 	if err != nil {
 		return nil, nil, err

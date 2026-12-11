@@ -322,6 +322,7 @@ func (m *Matcher) matchFileCanine(file models.FileMatchInfo, basename, stem stri
 		MatchedBy:        StrategyCanine,
 		MultipartPattern: patternType,
 		TrailingPrefix:   trailingPrefix,
+		RemasterMarker:   canineRemasterMarker(id),
 	}
 }
 
@@ -339,9 +340,18 @@ func resolveCanineIDAndRemainder(input, stem string, stemOffset int, pred canine
 }
 
 var (
-	reGluedStudioID = regexp.MustCompile(`^([A-Z]{2,6})(\d{2,5}[A-Z]?)$`)
-	reGluedTSeries  = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+	reGluedStudioID          = regexp.MustCompile(`^([A-Z]{3,6})(\d{2,5}[A-Z]?)$`)
+	reGluedHybridStudioID    = regexp.MustCompile(`^([A-Z]\d[A-Z]|\d{1,3}[A-Z]{2,6})(\d{3,5}[A-Z]?)$`)
+	reGluedTSeries           = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+	reCanineTrailingRemaster = regexp.MustCompile(`\d[EZ]?(HD|AI|H)$`)
 )
+
+func canineRemasterMarker(id string) string {
+	if m := reCanineTrailingRemaster.FindStringSubmatch(id); len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
 
 func foldScraperStudioToken(s string) string {
 	switch s {
@@ -418,10 +428,13 @@ func cleanCanineRawSpan(raw string) string {
 		out = parts[0] + parts[1] + "-" + parts[2]
 	}
 
-	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / T28631.
+	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / S2M012 / T28631, preserving 1-2 letter short prefixes (N1234, AB567).
 	if !strings.ContainsAny(out, "-_") {
 		if m := reGluedTSeries.FindStringSubmatch(out); len(m) == 3 {
 			return "T" + m[1] + "-" + m[2]
+		}
+		if m := reGluedHybridStudioID.FindStringSubmatch(out); len(m) == 3 {
+			return m[1] + "-" + m[2]
 		}
 		if m := reGluedStudioID.FindStringSubmatch(out); len(m) == 3 {
 			return m[1] + "-" + m[2]
