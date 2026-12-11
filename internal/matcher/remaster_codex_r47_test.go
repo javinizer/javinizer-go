@@ -102,10 +102,8 @@ func TestStreamingPlatformWebCompoundBounds(t *testing.T) {
 	}
 	assert.Nil(t, matchOne(t, m, "NFWEBDL1080P.mkv"))
 	assert.Equal(t, "", m.MatchString("NFWEBDL1080P.mkv"))
-	hyphenated := matchOne(t, m, "NFWEB-DL1080P.mkv")
-	require.NotNil(t, hyphenated)
-	assert.Equal(t, "DL1080P", hyphenated.ID)
-	assert.Equal(t, "DL1080P", m.MatchString("NFWEB-DL1080P.mkv"))
+	assert.Nil(t, matchOne(t, m, "NFWEB-DL1080P.mkv"))
+	assert.Equal(t, "", m.MatchString("NFWEB-DL1080P.mkv"))
 	for _, name := range []string{"NFWEB-DL1080P 1rct00156h.mkv", "AMZNWEB-DL1080P 1rct00156h.mkv"} {
 		t.Run(name, func(t *testing.T) {
 			got := matchOne(t, m, name)

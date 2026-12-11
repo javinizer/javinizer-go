@@ -90,7 +90,7 @@ func TestMatcher_MatchFile(t *testing.T) {
 		{"No match", "random_movie.mp4", "", 0, false, false},
 		{"Only numbers", "12345.mp4", "", 0, false, false},
 		{"Bare cd suffix no ID", "-cd1.mp4", "", 0, false, false},
-		{"Invalid format", "ABC_123.mp4", "", 0, false, false},
+		{"Underscore separated format", "ABC_123.mp4", "ABC-123", 0, false, true},
 		// Note: Generic patterns may match, but will fail during DMM search (acceptable behavior)
 		{"Generic scene001 matched", "scene001.mp4", "SCENE001", 0, false, true}, // Matcher is lenient, DMM search will filter
 		{"video1080 matched", "video1080.mp4", "VIDEO1080", 0, false, true},      // Matcher is lenient, DMM search will filter
@@ -803,11 +803,9 @@ func TestMatcher_FC2Formats(t *testing.T) {
 	}{
 		// FC2 format - FC2 has a number so doesn't match [A-Za-z]+ pattern
 		// But PPV-123456 does match (all letters)
-		{"FC2-PPV standard", "FC2-PPV-123456.mp4", true, "PPV-123456"},
-		{"FC2 without PPV doesn't match", "FC2-123456.mp4", false, ""}, // FC2 has number, doesn't match
-		// With word boundaries, FC2PPV123456 should NOT match partially
-		{"FC2 no hyphen doesn't match", "FC2PPV123456.mp4", false, ""}, // Doesn't match (not on word boundary)
-		// If the filename contains a standard JAV ID, it will match that first
+		{"FC2-PPV standard", "FC2-PPV-123456.mp4", true, "FC2-PPV-123456"},
+		{"FC2 without PPV matches", "FC2-123456.mp4", true, "FC2-PPV-123456"},
+		{"FC2 no hyphen matches", "FC2PPV123456.mp4", true, "FC2-PPV-123456"},
 		{"FC2 with standard ID", "FC2-IPX-535.mp4", true, "IPX-535"},
 	}
 
