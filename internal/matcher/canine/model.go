@@ -301,8 +301,8 @@ func parseMetadata(rawMeta json.RawMessage) (Meta, error) {
 }
 
 func validateMeta(m *Meta) error {
-	if m.HiddenSize <= 0 || m.NumHeads <= 0 || m.HiddenSize%m.NumHeads != 0 {
-		return fmt.Errorf("invalid hidden_size=%d num_heads=%d", m.HiddenSize, m.NumHeads)
+	if m.HiddenSize <= 0 || m.IntermediateSize <= 0 || m.NumHeads <= 0 || m.HiddenSize%m.NumHeads != 0 {
+		return fmt.Errorf("invalid hidden_size=%d intermediate_size=%d num_heads=%d", m.HiddenSize, m.IntermediateSize, m.NumHeads)
 	}
 	if m.NumHashFunctions <= 0 || m.HiddenSize%m.NumHashFunctions != 0 {
 		return fmt.Errorf("invalid hidden_size=%d num_hash_functions=%d", m.HiddenSize, m.NumHashFunctions)
@@ -313,8 +313,8 @@ func validateMeta(m *Meta) error {
 	if len(m.HashPrimes) != m.NumHashFunctions || m.NumHashBuckets <= 0 {
 		return fmt.Errorf("invalid hash config functions=%d buckets=%d", m.NumHashFunctions, m.NumHashBuckets)
 	}
-	if m.DownsamplingRate <= 0 || m.UpsamplingKernelSize <= 0 || m.LocalStride <= 0 {
-		return fmt.Errorf("invalid conv/local stride params")
+	if m.DownsamplingRate <= 0 || m.DownsamplingRate > m.MaxLen || m.UpsamplingKernelSize <= 0 || m.LocalStride <= 0 {
+		return fmt.Errorf("invalid conv/local stride params rate=%d max_len=%d", m.DownsamplingRate, m.MaxLen)
 	}
 	if m.CharDim <= 0 || m.TypeDim <= 0 || m.BiaffDim <= 0 {
 		return fmt.Errorf("invalid head dims char_dim=%d type_dim=%d biaff_dim=%d", m.CharDim, m.TypeDim, m.BiaffDim)

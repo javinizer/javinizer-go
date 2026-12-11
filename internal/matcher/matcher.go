@@ -343,6 +343,7 @@ var (
 	reGluedStudioID          = regexp.MustCompile(`^([A-Z]{3,6})(\d{2,5}[A-Z]?)$`)
 	reGluedHybridStudioID    = regexp.MustCompile(`^([A-Z]\d[A-Z]|\d{1,3}[A-Z]{2,6})(\d{3,5}[A-Z]?)$`)
 	reGluedTSeries           = regexp.MustCompile(`^T(28|38)(\d{2,})$`)
+	reGluedDatedStudio       = regexp.MustCompile(`^(1PONDO|10MUSUME|CARIBPR|CARIB|PACO|MURAMURA|1000GIRI)(\d{6}[-_](?:\d{2,3}|[A-Z]{2,6}))$`)
 	reCanineTrailingRemaster = regexp.MustCompile(`\d[EZ]?(HD|AI|H)$`)
 )
 
@@ -426,6 +427,10 @@ func cleanCanineRawSpan(raw string) string {
 	if parts := strings.SplitN(out, "-", 3); len(parts) == 3 &&
 		len(parts[0]) == 3 && isASCIIAllDigits(parts[0]) && isASCIIAllUpper(parts[1]) {
 		out = parts[0] + parts[1] + "-" + parts[2]
+	}
+
+	if m := reGluedDatedStudio.FindStringSubmatch(out); len(m) == 3 {
+		return m[1] + "-" + m[2]
 	}
 
 	// Insert missing '-' only for unambiguous unhyphenated forms like IPX535 / S2M012 / T28631, preserving 1-2 letter short prefixes (N1234, AB567).
