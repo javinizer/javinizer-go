@@ -315,6 +315,11 @@ func BenchmarkPredict(b *testing.B) {
 
 func buildSyntheticSafetensors(t *testing.T, abstainBias float32, prefixes []string, stripValues []int) string {
 	t.Helper()
+	return buildSyntheticSafetensorsCustom(t, abstainBias, prefixes, stripValues, nil)
+}
+
+func buildSyntheticSafetensorsCustom(t *testing.T, abstainBias float32, prefixes []string, stripValues []int, shapeOverrides map[string][]int) string {
+	t.Helper()
 
 	const (
 		hidden   = 16
@@ -432,14 +437,18 @@ func buildSyntheticSafetensors(t *testing.T, abstainBias float32, prefixes []str
 
 	addF32("head.ch.weight", []int{len(itos), charDim}, func(i int) float32 { return float32(i%7) * 0.01 })
 	addF32("head.ty.weight", []int{8, typeDim}, func(i int) float32 { return float32(i%5) * 0.01 })
-	addF32("head.span.0.weight", []int{8, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.02 })
-	addF32("head.span.0.bias", []int{8}, nil)
-	addF32("head.span.2.weight", []int{2, 8}, func(i int) float32 { return float32((i%3)-1) * 0.02 })
-	addF32("head.span.2.bias", []int{2}, nil)
-	addF32("head.start_proj.weight", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%7)-3) * 0.01 })
-	addF32("head.start_proj.bias", []int{biaffDim}, nil)
-	addF32("head.end_proj.weight", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.01 })
-	addF32("head.end_proj.bias", []int{biaffDim}, nil)
+	addSpanPair := func(wName, bName string, defaultShape []int, fillFn func(idx int) float32) {
+		shape := defaultShape
+		if ov, ok := shapeOverrides[wName]; ok {
+			shape = ov
+		}
+		addF32(wName, shape, fillFn)
+		addF32(bName, []int{shape[0]}, nil)
+	}
+	addSpanPair("head.span.0.weight", "head.span.0.bias", []int{8, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.02 })
+	addSpanPair("head.span.2.weight", "head.span.2.bias", []int{2, 8}, func(i int) float32 { return float32((i%3)-1) * 0.02 })
+	addSpanPair("head.start_proj.weight", "head.start_proj.bias", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%7)-3) * 0.01 })
+	addSpanPair("head.end_proj.weight", "head.end_proj.bias", []int{biaffDim, featDim}, func(i int) float32 { return float32((i%5)-2) * 0.01 })
 	addF32("head.biaff_w", []int{biaffDim, biaffDim}, func(i int) float32 { return float32((i%3)-1) * 0.05 })
 	addF32("head.prefix.weight", []int{len(prefixes), hidden}, nil)
 	addF32("head.prefix.bias", []int{len(prefixes)}, func(i int) float32 {
@@ -697,4 +706,98 @@ func TestModelErrorBranches(t *testing.T) {
 		"__metadata__": validMeta,
 	}, nil))
 	require.ErrorContains(t, err, "bind canine weights failed")
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":0,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+	}, nil))
+	require.ErrorContains(t, err, "invalid head dims")
+}
+
+func TestLoadCachedEvictsAcrossPaths(t *testing.T) {
+	modelCacheMu.Lock()
+	clear(modelCache)
+	modelCacheMu.Unlock()
+	t.Cleanup(func() {
+		modelCacheMu.Lock()
+		clear(modelCache)
+		modelCacheMu.Unlock()
+	})
+
+	p1 := buildSyntheticSafetensors(t, 1.0, []string{""}, []int{0})
+	p2 := buildSyntheticSafetensors(t, 2.0, []string{""}, []int{0})
+	p3 := buildSyntheticSafetensors(t, 3.0, []string{""}, []int{0})
+
+	m1, err := LoadCached(p1)
+	require.NoError(t, err)
+	m2, err := LoadCached(p2)
+	require.NoError(t, err)
+
+	// Touch p1 so p2 becomes least-recently-used.
+	m1Touch, err := LoadCached(p1)
+	require.NoError(t, err)
+	assert.Same(t, m1, m1Touch)
+
+	m3, err := LoadCached(p3)
+	require.NoError(t, err)
+
+	modelCacheMu.RLock()
+	cacheCount := len(modelCache)
+	modelCacheMu.RUnlock()
+	assert.LessOrEqual(t, cacheCount, maxCachedModels)
+
+	m1After, err := LoadCached(p1)
+	require.NoError(t, err)
+	assert.Same(t, m1, m1After)
+
+	m3After, err := LoadCached(p3)
+	require.NoError(t, err)
+	assert.Same(t, m3, m3After)
+
+	// p2 was evicted when p3 arrived and must reload as a fresh *Model instance.
+	m2Reloaded, err := LoadCached(p2)
+	require.NoError(t, err)
+	assert.NotSame(t, m2, m2Reloaded)
+}
+
+func TestBindWeightsHeadDimensionValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		overrides map[string][]int
+		wantErr   string
+	}{
+		{
+			name:      "span2_wrong_rows",
+			overrides: map[string][]int{"head.span.2.weight": {3, 8}},
+			wantErr:   "head.span.2.weight shape",
+		},
+		{
+			name:      "span2_wrong_cols",
+			overrides: map[string][]int{"head.span.2.weight": {2, 6}},
+			wantErr:   "head.span.2.weight shape",
+		},
+		{
+			name:      "span0_wrong_cols",
+			overrides: map[string][]int{"head.span.0.weight": {8, 20}},
+			wantErr:   "head.span.0.weight shape",
+		},
+		{
+			name:      "start_proj_wrong_shape",
+			overrides: map[string][]int{"head.start_proj.weight": {5, 22}},
+			wantErr:   "head.start_proj.weight shape",
+		},
+		{
+			name:      "end_proj_wrong_shape",
+			overrides: map[string][]int{"head.end_proj.weight": {4, 20}},
+			wantErr:   "head.end_proj.weight shape",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := buildSyntheticSafetensorsCustom(t, 1.0, []string{""}, []int{0}, tc.overrides)
+			_, err := Load(p)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
 }

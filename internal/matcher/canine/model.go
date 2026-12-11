@@ -9,9 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
-const scaleSuffix = ".scale"
+const (
+	scaleSuffix     = ".scale"
+	maxCachedModels = 2
+)
 
 type cacheKey struct {
 	path    string
@@ -19,9 +23,15 @@ type cacheKey struct {
 	modNano int64
 }
 
+type cachedModelEntry struct {
+	model    *Model
+	lastUsed atomic.Uint64
+}
+
 var (
-	modelCacheMu sync.RWMutex
-	modelCache   = make(map[cacheKey]*Model)
+	modelCacheMu   sync.RWMutex
+	modelCache     = make(map[cacheKey]*cachedModelEntry)
+	modelCacheTick atomic.Uint64
 )
 
 // Meta describes the CANINE-C architecture and inference parameters embedded in safetensors metadata.
@@ -148,12 +158,15 @@ func LoadCached(path string) (*Model, error) {
 	// Fast path: reuse already decoded immutable model when file metadata matches.
 	modelCacheMu.RLock()
 	cached := modelCache[key]
+	if cached != nil {
+		cached.lastUsed.Store(modelCacheTick.Add(1))
+	}
 	modelCacheMu.RUnlock()
 	if cached != nil {
-		return cached, nil
+		return cached.model, nil
 	}
 
-	// Decode outside lock, then double-check and replace any stale revision for cleanPath.
+	// Decode outside lock, then double-check, evict stale revisions / LRU entries across paths, and store.
 	loaded, err := Load(cleanPath)
 	if err != nil {
 		return nil, err
@@ -162,14 +175,31 @@ func LoadCached(path string) (*Model, error) {
 	modelCacheMu.Lock()
 	defer modelCacheMu.Unlock()
 	if existing := modelCache[key]; existing != nil {
-		return existing, nil
+		existing.lastUsed.Store(modelCacheTick.Add(1))
+		return existing.model, nil
 	}
 	for k := range modelCache {
 		if k.path == cleanPath {
 			delete(modelCache, k)
 		}
 	}
-	modelCache[key] = loaded
+	for len(modelCache) >= maxCachedModels {
+		var lruKey cacheKey
+		var lruUsed uint64
+		first := true
+		for k, entry := range modelCache {
+			used := entry.lastUsed.Load()
+			if first || used < lruUsed {
+				lruKey = k
+				lruUsed = used
+				first = false
+			}
+		}
+		delete(modelCache, lruKey)
+	}
+	entry := &cachedModelEntry{model: loaded}
+	entry.lastUsed.Store(modelCacheTick.Add(1))
+	modelCache[key] = entry
 	return loaded, nil
 }
 
@@ -285,6 +315,9 @@ func validateMeta(m *Meta) error {
 	}
 	if m.DownsamplingRate <= 0 || m.UpsamplingKernelSize <= 0 || m.LocalStride <= 0 {
 		return fmt.Errorf("invalid conv/local stride params")
+	}
+	if m.CharDim <= 0 || m.TypeDim <= 0 || m.BiaffDim <= 0 {
+		return fmt.Errorf("invalid head dims char_dim=%d type_dim=%d biaff_dim=%d", m.CharDim, m.TypeDim, m.BiaffDim)
 	}
 	if len(m.Prefixes) == 0 || len(m.StripValues) == 0 || len(m.Itos) < 6 {
 		return fmt.Errorf("missing vocab/prefix/strip metadata")
@@ -496,17 +529,32 @@ func (m *Model) bindWeights(q8Map map[string]q8Matrix, f32Map map[string]f32Tens
 	if m.tyEmb, err = getF32("head.ty.weight", 8*m.Meta.TypeDim); err != nil {
 		return err
 	}
+	featDim := h + m.Meta.CharDim + m.Meta.TypeDim
 	if m.span0, err = getF32Linear("head.span.0.weight", "head.span.0.bias"); err != nil {
 		return err
+	}
+	if m.span0.Rows <= 0 || m.span0.Cols != featDim {
+		return fmt.Errorf("head.span.0.weight shape [%d,%d] mismatches feat_dim=%d", m.span0.Rows, m.span0.Cols, featDim)
 	}
 	if m.span2, err = getF32Linear("head.span.2.weight", "head.span.2.bias"); err != nil {
 		return err
 	}
+	if m.span2.Rows != 2 || m.span2.Cols != m.span0.Rows {
+		return fmt.Errorf("head.span.2.weight shape [%d,%d] mismatches [2,%d]", m.span2.Rows, m.span2.Cols, m.span0.Rows)
+	}
 	if m.startProj, err = getF32Linear("head.start_proj.weight", "head.start_proj.bias"); err != nil {
 		return err
 	}
+	if m.startProj.Rows != m.Meta.BiaffDim || m.startProj.Cols != featDim {
+		return fmt.Errorf("head.start_proj.weight shape [%d,%d] mismatches [%d,%d]",
+			m.startProj.Rows, m.startProj.Cols, m.Meta.BiaffDim, featDim)
+	}
 	if m.endProj, err = getF32Linear("head.end_proj.weight", "head.end_proj.bias"); err != nil {
 		return err
+	}
+	if m.endProj.Rows != m.Meta.BiaffDim || m.endProj.Cols != featDim {
+		return fmt.Errorf("head.end_proj.weight shape [%d,%d] mismatches [%d,%d]",
+			m.endProj.Rows, m.endProj.Cols, m.Meta.BiaffDim, featDim)
 	}
 	if m.biaffW, err = getF32("head.biaff_w", m.Meta.BiaffDim*m.Meta.BiaffDim); err != nil {
 		return err
