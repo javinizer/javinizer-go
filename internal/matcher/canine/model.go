@@ -313,8 +313,16 @@ func validateMeta(m *Meta) error {
 	if len(m.HashPrimes) != m.NumHashFunctions || m.NumHashBuckets <= 0 {
 		return fmt.Errorf("invalid hash config functions=%d buckets=%d", m.NumHashFunctions, m.NumHashBuckets)
 	}
+	for _, p := range m.HashPrimes {
+		if p <= 0 {
+			return fmt.Errorf("invalid hash_prime=%d", p)
+		}
+	}
 	if m.DownsamplingRate <= 0 || m.DownsamplingRate > m.MaxLen || m.UpsamplingKernelSize <= 0 || m.LocalStride <= 0 {
 		return fmt.Errorf("invalid conv/local stride params rate=%d max_len=%d", m.DownsamplingRate, m.MaxLen)
+	}
+	if m.LayerNormEps <= 0 || math.IsNaN(float64(m.LayerNormEps)) || math.IsInf(float64(m.LayerNormEps), 0) {
+		return fmt.Errorf("invalid layer_norm_eps=%v", m.LayerNormEps)
 	}
 	if m.CharDim <= 0 || m.TypeDim <= 0 || m.BiaffDim <= 0 {
 		return fmt.Errorf("invalid head dims char_dim=%d type_dim=%d biaff_dim=%d", m.CharDim, m.TypeDim, m.BiaffDim)

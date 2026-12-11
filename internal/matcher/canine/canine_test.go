@@ -689,7 +689,7 @@ func TestModelErrorBranches(t *testing.T) {
 	_, err = decodeSafetensorsF32(safetensorsEntry{Shape: []int{2}, DataOffsets: [2]int{0, 8}}, make([]byte, 4))
 	require.Error(t, err)
 
-	validMeta := map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`}
+	validMeta := map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":1e-12,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`}
 	_, err = Load(writeRawHeader(map[string]any{
 		"__metadata__": validMeta,
 		"t":            map[string]any{"dtype": "I8", "shape": []int{1, 1}, "data_offsets": []int{0, 1}},
@@ -708,19 +708,29 @@ func TestModelErrorBranches(t *testing.T) {
 	require.ErrorContains(t, err, "bind canine weights failed")
 
 	_, err = Load(writeRawHeader(map[string]any{
-		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":0,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":1e-12,"char_dim":4,"type_dim":2,"biaff_dim":0,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
 	}, nil))
 	require.ErrorContains(t, err, "invalid head dims")
 
 	_, err = Load(writeRawHeader(map[string]any{
-		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":0,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":0,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":1e-12,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
 	}, nil))
 	require.ErrorContains(t, err, "intermediate_size")
 
 	_, err = Load(writeRawHeader(map[string]any{
-		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":20,"upsampling_kernel_size":4,"local_stride":4,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":20,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":1e-12,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
 	}, nil))
 	require.ErrorContains(t, err, "conv/local stride")
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,0],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":1e-12,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+	}, nil))
+	require.ErrorContains(t, err, "hash_prime")
+
+	_, err = Load(writeRawHeader(map[string]any{
+		"__metadata__": map[string]string{"config_json": `{"hidden_size":16,"intermediate_size":32,"num_heads":4,"num_hash_functions":2,"hash_primes":[31,43],"num_hash_buckets":32,"num_layers":1,"max_len":16,"downsampling_rate":4,"upsampling_kernel_size":4,"local_stride":4,"layer_norm_eps":0,"char_dim":4,"type_dim":2,"biaff_dim":4,"itos":["<pad>","<cls>","<cjk>","<kana>","<hangul>","<other>"],"prefixes":[""],"strip_values":[0]}`},
+	}, nil))
+	require.ErrorContains(t, err, "layer_norm_eps")
 }
 
 func TestLoadCachedEvictsAcrossPaths(t *testing.T) {
