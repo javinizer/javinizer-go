@@ -35,6 +35,7 @@ import {
 	applyPreset as applyPlanPreset,
 	defaultApplyPlan,
 	migrateLegacyPlan,
+	nfoFromSettings,
 	normalizeApplyPlan,
 	planFromSettings,
 	projectLegacyPlan,
@@ -53,6 +54,7 @@ import {
 	STORAGE_KEY_SCRAPE_STATE,
 	isBrowseInPlaceImplied,
 	readInitialSelectedProfileId,
+	readNFOOverride,
 	readRememberedPlan,
 	readStoredPath,
 	rememberPlan,
@@ -68,6 +70,7 @@ type ArrayStrategy = 'merge' | 'replace';
 interface BrowseScrapeState {
 	version?: 2;
 	applyPlan?: BatchApplyPlan | null;
+	nfoOverride?: NFOOutputPolicy;
 	planMigrationWarning?: string;
 	selectedFiles: string[];
 	operationMode: BrowseMode;
@@ -248,7 +251,18 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	let selectedVideoOperation: VideoOperation | null = $state(
 		bootstrappedPlan?.video_operation ?? null,
 	);
+	let nfoOverride = $derived(readNFOOverride(selectedProfileId));
+	let effectiveNFO = $derived(
+		nfoOverride ??
+			selectedProfile?.default_apply_plan?.nfo_output ??
+			nfoFromSettings(config, selectedProfile?.overrides),
+	);
 	let planInitialized = $state(browseBootstrap !== null);
+	let planReady = $derived(
+		planInitialized &&
+			!!config &&
+			(!selectedProfileId || (!profilesQuery.isPending && !profilesQuery.isFetching)),
+	);
 	let planMigrationWarning: string | undefined = $state(browseBootstrap?.planMigrationWarning);
 	let planExpanded = $state(browseBootstrap?.planExpanded ?? true);
 	let planErrors = $derived(planInitialized ? validateApplyPlan(applyPlan) : []);
@@ -282,6 +296,8 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			if (!raw) return;
 			const saved = JSON.parse(raw) as Partial<BrowseScrapeState>;
 			if (saved.version === 2) {
+				if (saved.nfoOverride === 'write' || saved.nfoOverride === 'skip')
+					nfoOverride = saved.nfoOverride;
 				try {
 					applyPlan = saved.applyPlan ? normalizeApplyPlan(saved.applyPlan) : null;
 					planMigrationWarning = saved.planMigrationWarning;
@@ -331,6 +347,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		const state: BrowseScrapeState = {
 			version: 2,
 			applyPlan: applyPlan ? normalizeApplyPlan(applyPlan) : null,
+			nfoOverride,
 			planMigrationWarning,
 			selectedFiles,
 			operationMode,
@@ -525,7 +542,9 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	});
 
 	$effect(() => {
-		if (planInitialized && applyPlan) rememberPlan(selectedProfileId.trim(), applyPlan);
+		if (!planReady || !applyPlan) return;
+		if (applyPlan.nfo_output !== effectiveNFO) applyPlan.nfo_output = effectiveNFO;
+		rememberPlan(selectedProfileId.trim(), applyPlan, nfoOverride);
 	});
 
 	$effect(() => {
@@ -549,7 +568,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	});
 
 	function setNFOOutput(value: NFOOutputPolicy) {
-		if (applyPlan) applyPlan = normalizeApplyPlan({ ...applyPlan, nfo_output: value });
+		if (applyPlan) nfoOverride = value;
 	}
 	function setMediaPolicy(value: MediaPolicy) {
 		if (applyPlan) applyPlan = normalizeApplyPlan({ ...applyPlan, media_policy: value });
@@ -765,7 +784,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	}
 
 	function continueToManual() {
-		if (selectedFiles.length === 0 || !applyPlan || planErrors.length > 0) return;
+		if (selectedFiles.length === 0 || !planReady || !applyPlan || planErrors.length > 0) return;
 		const activeProfileId = selectedProfileId.trim();
 		const effectiveShowScrapers =
 			showScraperSelector || (selectedProfile?.selected_scrapers?.length ?? 0) > 0;
@@ -789,7 +808,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	}
 
 	async function startBatchScrape() {
-		if (selectedFiles.length === 0 || !applyPlan || planErrors.length > 0) return;
+		if (selectedFiles.length === 0 || !planReady || !applyPlan || planErrors.length > 0) return;
 		const plan = normalizeApplyPlan(applyPlan);
 		const legacy = projectLegacyPlan(plan);
 		const isUpdateMode = plan.video_operation === 'leave-in-place';
@@ -974,7 +993,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			manualScrapeMode = v;
 		},
 		get applyPlan() {
-			return applyPlan;
+			return planReady ? applyPlan : null;
 		},
 		get selectedVideoOperation() {
 			return selectedVideoOperation;
@@ -992,7 +1011,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			planExpanded = v;
 		},
 		get planReady() {
-			return planInitialized;
+			return planReady;
 		},
 		get planErrors() {
 			return planErrors;

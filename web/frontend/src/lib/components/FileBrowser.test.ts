@@ -273,8 +273,47 @@ describe('FileBrowser address bar editing', () => {
 	const initialData = { current_path: '/library/movies', parent_path: '/library', items: [] };
 	const flushTimers = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-	it('stays in edit mode when the pencil button is removed while swapping in the input', async () => {
+	it('keeps the source editable alongside breadcrumbs through Escape, Enter and history navigation', async () => {
+		vi.mocked(apiClient.browse).mockImplementation(async ({ path }) => ({
+			current_path: path,
+			parent_path: '/',
+			items: [],
+		}));
 		const view = render(FileBrowser, { initialData });
+		const input = view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER) as HTMLInputElement;
+		expect(input.value).toBe('/library/movies');
+		expect(view.queryByTitle('Edit path')).toBeNull();
+		await fireEvent.input(input, { target: { value: '/discard' } });
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		expect(input.value).toBe('/library/movies');
+		expect(apiClient.browse).not.toHaveBeenCalled();
+
+		await fireEvent.click(view.getByRole('button', { name: 'library' }));
+		await waitFor(() => expect(input.value).toBe('/library'));
+		await fireEvent.input(input, { target: { value: '/new' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expectBrowserPath(view, '/new'));
+		expect(view.getByRole('button', { name: 'new' })).toBeTruthy();
+		await fireEvent.click(view.getByTitle('Back'));
+		await waitFor(() => expect(input.value).toBe('/library'));
+		await fireEvent.click(view.getByTitle('Forward'));
+		await waitFor(() => expect(input.value).toBe('/new'));
+	});
+
+	it('resumes path suggestions when typing again after Escape without refocusing', async () => {
+		const view = render(FileBrowser, { initialData, whitelistPaths: ['/archive'] });
+		const input = view.getByPlaceholderText(BROWSER_PATH_PLACEHOLDER);
+		input.focus();
+		await fireEvent.input(input, { target: { value: '/ar' } });
+		expect(view.getByText('/archive')).toBeTruthy();
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		expect(view.queryByText('/archive')).toBeNull();
+		await fireEvent.input(input, { target: { value: '/ar' } });
+		expect(view.getByText('/archive')).toBeTruthy();
+	});
+
+	it('stays in edit mode when the pencil button is removed while swapping in the input', async () => {
+		const view = render(FileBrowser, { initialData, folderOnly: true });
 		const pencil = view.getByTitle('Edit path');
 		pencil.focus();
 		const address = pencil.closest('[class*="order-last"]')!;
@@ -288,7 +327,7 @@ describe('FileBrowser address bar editing', () => {
 	});
 
 	it('returns to breadcrumbs when focus leaves the address bar', async () => {
-		const view = render(FileBrowser, { initialData });
+		const view = render(FileBrowser, { initialData, folderOnly: true });
 		const input = await openPathInput(view);
 		const outside = view.getByTitle('Refresh');
 		outside.focus();

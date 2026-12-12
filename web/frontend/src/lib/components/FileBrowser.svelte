@@ -114,7 +114,7 @@
 	let addressEl: HTMLDivElement | undefined = $state();
 	let crumbsEl: HTMLDivElement | undefined = $state();
 	let listEl: HTMLDivElement | undefined = $state();
-	const showPathInput = $derived(editingPath || !currentPath);
+	const showPathInput = $derived(!folderOnly || editingPath || !currentPath);
 
 	let backStack = $state<string[]>([]);
 	let forwardStack = $state<string[]>([]);
@@ -723,7 +723,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div role="region" aria-label={m.filebrowser_list_label()} data-current-path={currentPath} onkeydown={handleRootKeydown}>
 <Card class="overflow-hidden p-0">
-	<div class="flex flex-wrap items-center gap-2 border-b bg-muted-faint px-2 py-2 sm:flex-nowrap">
+	<div class="flex flex-wrap items-start gap-2 border-b bg-muted-faint px-2 py-2 sm:flex-nowrap">
 		<div class="flex shrink-0 items-center">
 			<button type="button" class={toolButton} onclick={goBack} disabled={backStack.length === 0 || loading} title={m.filebrowser_back()} aria-label={m.filebrowser_back()}>
 				<ArrowLeft class="h-4 w-4" />
@@ -742,13 +742,15 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			bind:this={addressEl}
-			class="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:basis-auto sm:flex-1"
+			class="order-last min-w-0 basis-full items-center gap-x-2 sm:order-none sm:basis-auto sm:flex-1
+				{folderOnly ? 'flex' : 'grid grid-cols-[minmax(0,1fr)_auto] gap-y-1'}"
 			onfocusout={handleAddressFocusOut}
 			onkeydown={handleAddressKeydown}
 		>
 			{#if showPathInput}
 				<PathInput
 					bind:value={pathInputValue}
+					class="h-8"
 					onchange={(v) => { pathInputValue = v; }}
 					escapeValue={currentPath}
 					onnavigate={handleAddressNavigate}
@@ -759,8 +761,11 @@
 					drillOnSelect={true}
 					{scope}
 				/>
-			{:else}
-				<div class="flex h-8 min-w-0 flex-1 items-center rounded-md border border-input bg-background pl-1 pr-0.5 transition-colors focus-within:ring-2 focus-within:ring-ring hover:border-primary-soft">
+			{/if}
+			{#if currentPath && !editingPath}
+				<div class={folderOnly
+					? 'flex h-8 min-w-0 flex-1 items-center rounded-md border border-input bg-background pl-1 pr-0.5 transition-colors focus-within:ring-2 focus-within:ring-ring hover:border-primary-soft'
+					: 'col-span-full min-w-0'}>
 					<nav aria-label={m.browse_selected_path()} class="min-w-0 flex-1">
 						<div bind:this={crumbsEl} class="fb-crumbs flex items-center overflow-x-auto whitespace-nowrap">
 							{#each crumbs as crumb, i (crumb.path)}
@@ -786,20 +791,22 @@
 							{/each}
 						</div>
 					</nav>
-					<button
-						type="button"
-						onclick={startEditingPath}
-						class="group/edit flex h-7 min-w-8 shrink-0 items-center justify-end self-stretch rounded px-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						title={m.filebrowser_edit_path()}
-						aria-label={m.filebrowser_edit_path()}
-					>
-						<Pencil class="h-3.5 w-3.5 opacity-60 group-hover/edit:opacity-100" />
-					</button>
+					{#if folderOnly}
+						<button
+							type="button"
+							onclick={startEditingPath}
+							class="group/edit flex h-7 min-w-8 shrink-0 items-center justify-end self-stretch rounded px-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							title={m.filebrowser_edit_path()}
+							aria-label={m.filebrowser_edit_path()}
+						>
+							<Pencil class="h-3.5 w-3.5 opacity-60 group-hover/edit:opacity-100" />
+						</button>
+					{/if}
 				</div>
 			{/if}
 		</div>
 
-		<div role="group" aria-label={m.filebrowser_view_mode()} class="flex shrink-0 items-center rounded-md border border-input bg-background p-0.5">
+		<div role="group" aria-label={m.filebrowser_view_mode()} class="flex h-8 shrink-0 items-center rounded-md border border-input bg-background p-0.5">
 			{#each viewOptions as option (option.mode)}
 				<button
 					type="button"

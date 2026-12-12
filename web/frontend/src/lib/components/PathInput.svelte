@@ -46,13 +46,16 @@
 
 	const effectivePlaceholder = $derived(placeholder ?? m.path_input_placeholder());
 
-	const pathAutocompleteLimit = 8;
 	const SEP = '/';
 
 	let focused = $state(false);
 	let pathSuggestions = $state<PathAutocompleteSuggestion[]>([]);
+	let suggestionTotal = $state(0);
+	let suggestionPath = '';
+	let suggestionList = $state<HTMLDivElement>();
 	let activeIndex = $state(-1);
 	let userNavigated = $state(false);
+	let pendingDown = false;
 	let autocompleteLoading = $state(false);
 	let autocompleteDebounceId: ReturnType<typeof setTimeout> | null = null;
 	let autocompleteRequestToken = 0;
@@ -92,12 +95,23 @@
 		return trimmed.slice(idx + 1);
 	}
 
-	function clearSuggestions() {
+	function cancelRequest() {
+		pendingDown = false;
 		autocompleteRequestToken += 1;
+		if (autocompleteDebounceId) {
+			clearTimeout(autocompleteDebounceId);
+			autocompleteDebounceId = null;
+		}
+		autocompleteLoading = false;
+	}
+
+	function clearSuggestions() {
+		cancelRequest();
+		if (suggestionList) suggestionList.scrollTop = 0;
+		suggestionTotal = 0;
 		pathSuggestions = [];
 		activeIndex = -1;
 		userNavigated = false;
-		autocompleteLoading = false;
 		autocompleteError = null;
 	}
 
@@ -111,21 +125,34 @@
 		if (activeIndex >= n) activeIndex = n - 1;
 	}
 
-	async function fetchSuggestions(inputPath: string) {
+	function loadMore() {
+		if (autocompleteLoading || blurTimeoutId || pathSuggestions.length >= suggestionTotal) return;
+		void fetchSuggestions(suggestionPath, pathSuggestions.length);
+	}
+
+	async function fetchSuggestions(inputPath: string, offset = 0) {
 		const requestToken = ++autocompleteRequestToken;
 		autocompleteLoading = true;
 		try {
 			const response = await apiClient.autocompletePath({
 				path: inputPath,
-				limit: pathAutocompleteLimit,
+				offset,
 				scope
 			});
 			if (requestToken !== autocompleteRequestToken || !focused) return;
-			pathSuggestions = response.suggestions;
-			activeIndex = -1;
+			suggestionPath = inputPath;
+			suggestionTotal = response.total;
+			if (offset) {
+				pathSuggestions.push(...response.suggestions);
+				if (pendingDown && response.suggestions.length) activeIndex = offset;
+			} else {
+				pathSuggestions = response.suggestions;
+				activeIndex = -1;
+				if (suggestionList) suggestionList.scrollTop = 0;
+			}
 			autocompleteError = null;
 		} catch (e) {
-			if (requestToken !== autocompleteRequestToken) return;
+			if (requestToken !== autocompleteRequestToken || offset) return;
 			pathSuggestions = [];
 			activeIndex = -1;
 			const msg = e instanceof Error ? e.message : '';
@@ -141,7 +168,10 @@
 				autocompleteError = null;
 			}
 		} finally {
-			if (requestToken === autocompleteRequestToken) autocompleteLoading = false;
+			if (requestToken === autocompleteRequestToken) {
+				pendingDown = false;
+				autocompleteLoading = false;
+			}
 		}
 	}
 
@@ -157,14 +187,7 @@
 		value = next;
 		onchange?.(next);
 		onnavigate?.(next);
-		userNavigated = false;
-		pathSuggestions = [];
-		activeIndex = -1;
-		autocompleteRequestToken += 1;
-		if (autocompleteDebounceId) {
-			clearTimeout(autocompleteDebounceId);
-			autocompleteDebounceId = null;
-		}
+		clearSuggestions();
 		if (blurTimeoutId) {
 			clearTimeout(blurTimeoutId);
 			blurTimeoutId = null;
@@ -183,14 +206,16 @@
 
 	function handleKeydown(e: KeyboardEvent) {
 		const n = displayedSuggestions.length;
-		if (e.key === 'ArrowDown' && n > 0) {
+		if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n > 0) {
 			e.preventDefault();
 			userNavigated = true;
-			activeIndex = activeIndex >= n - 1 ? 0 : activeIndex + 1;
-		} else if (e.key === 'ArrowUp' && n > 0) {
-			e.preventDefault();
-			userNavigated = true;
-			activeIndex = activeIndex <= 0 ? n - 1 : activeIndex - 1;
+			pendingDown = e.key === 'ArrowDown' && activeIndex === n - 1 && n < suggestionTotal;
+			if (e.key === 'ArrowUp') {
+				activeIndex = activeIndex <= 0 ? n - 1 : activeIndex - 1;
+			} else if (!pendingDown) {
+				activeIndex = (activeIndex + 1) % n;
+			}
+			if (activeIndex >= n - 3) loadMore();
 		} else if (e.key === 'Tab' && n > 0 && userNavigated && activeIndex >= 0) {
 			e.preventDefault();
 			selectSuggestion(displayedSuggestions[activeIndex]);
@@ -211,20 +236,11 @@
 	}
 
 	function handleInput() {
-		userNavigated = false;
-		activeIndex = -1;
+		focused = document.activeElement === inputEl;
+		clearSuggestions();
 		onchange?.(value);
 		const inputPath = value.trim();
-
-		if (autocompleteDebounceId) {
-			clearTimeout(autocompleteDebounceId);
-			autocompleteDebounceId = null;
-		}
-
-		if (!focused || !inputPath) {
-			clearSuggestions();
-			return;
-		}
+		if (!focused || !inputPath) return;
 
 		autocompleteDebounceId = setTimeout(() => {
 			void fetchSuggestions(inputPath);
@@ -240,6 +256,7 @@
 	}
 
 	function handleBlur() {
+		cancelRequest();
 		blurTimeoutId = setTimeout(() => {
 			focused = false;
 			clearSuggestions();
@@ -252,12 +269,28 @@
 		clampActive();
 	});
 
+	$effect(() => {
+		if (!userNavigated) return;
+		const list = suggestionList;
+		const row = list?.children[activeIndex] as HTMLElement | undefined;
+		if (list && row) {
+			const bottom = row.offsetTop + row.offsetHeight;
+			if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+			else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+		}
+	});
+
 	let popoverStyle = $state('');
 
 	function repositionPopover() {
 		if (!inputEl) return;
 		const r = inputEl.getBoundingClientRect();
-		popoverStyle = `position:fixed;top:${Math.round(r.bottom + 4)}px;left:${Math.round(r.left)}px;width:${Math.round(r.width)}px;z-index:50;`;
+		const below = window.innerHeight - r.bottom - 4;
+		const above = r.top - 4;
+		const openAbove = below < 352 && above > below;
+		const anchor = openAbove ? `bottom:${window.innerHeight - above}px` : `top:${r.bottom + 4}px`;
+		const height = Math.max(0, (openAbove ? above : below) - 8);
+		popoverStyle = `position:fixed;${anchor};max-height:${height}px;left:${Math.round(r.left)}px;width:${Math.round(r.width)}px;z-index:50;`;
 	}
 
 	$effect(() => {
@@ -280,6 +313,7 @@
 		bind:this={inputEl}
 		{id}
 		type="text"
+		aria-label={showNavigateButton ? m.filebrowser_edit_path() : undefined}
 		aria-describedby={ariaDescribedby}
 		aria-invalid={ariaInvalid}
 		aria-required={required}
@@ -302,12 +336,18 @@
 	{/if}
 
 	{#if showSuggestions}
-		<div use:portalToBody style={popoverStyle} class="ac-popover rounded-lg border border-border bg-popover text-popover-foreground shadow-xl shadow-black/10 overflow-hidden">
+		<div use:portalToBody style={popoverStyle} class="ac-popover flex flex-col rounded-lg border border-border bg-popover text-popover-foreground shadow-xl shadow-black/10 overflow-hidden">
 			<div class="ac-head flex items-center justify-between px-3 py-1.5 border-b border-border/60 bg-muted/40">
 				<span class="text-[0.65rem] font-semibold uppercase tracking-wider text-muted-foreground">{m.path_input_folders()}</span>
-				<span class="text-[0.65rem] tabular-nums text-muted-foreground/70">{displayedSuggestions.length}</span>
+				<span class="text-[0.65rem] tabular-nums text-muted-foreground/70">{suggestionTotal || displayedSuggestions.length}</span>
 			</div>
-			<div class="max-h-72 overflow-y-auto py-0.5">
+			<div
+				bind:this={suggestionList}
+				class="relative min-h-0 max-h-72 overflow-y-auto py-0.5"
+				onscroll={({ currentTarget: list }) => {
+					if (list.scrollHeight - list.scrollTop - list.clientHeight < 64) loadMore();
+				}}
+			>
 				{#each displayedSuggestions as suggestion, index (suggestion.path)}
 					{@const frag = currentFragment().toLowerCase()}
 					{@const matched = frag !== '' && suggestion.name.toLowerCase().startsWith(frag)}
@@ -347,7 +387,7 @@
 </div>
 
 {#if showNavigateButton}
-	<Button variant="outline" size="sm" onclick={() => onnavigate?.(value.trim())} disabled={!value.trim() || navigateDisabled || loading} title={m.path_input_navigate_title()}>
+	<Button variant="outline" size="sm" class="h-8" onclick={() => onnavigate?.(value.trim())} disabled={!value.trim() || navigateDisabled || loading} title={m.path_input_navigate_title()} aria-label={m.path_input_navigate_title()}>
 		{#snippet children()}
 			<CornerDownLeft class="h-4 w-4" />
 		{/snippet}
