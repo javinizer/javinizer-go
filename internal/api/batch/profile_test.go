@@ -109,7 +109,13 @@ func TestBatchScrapeProfileSelection(t *testing.T) {
 	p := seedProfileForBatch(t, deps, &profile.Profile{
 		ID: "selection", Slug: "selection", Name: "Selection",
 		SelectedScrapers: []string{"unavailable"},
-		Overrides:        profile.ProfileOverrides{Scrapers: &profile.ScrapersOverride{Priority: strSlicePtrTest("e2emock")}},
+		Overrides: profile.ProfileOverrides{
+			Scrapers: &profile.ScrapersOverride{Priority: strSlicePtrTest("e2emock")},
+			Metadata: &profile.MetadataOverride{Priority: &config.PriorityConfig{Fields: map[string][]string{
+				"poster_url": {"__skip__"},
+				"cover_url":  {"__skip__"},
+			}}},
+		},
 	})
 	for i, tc := range []struct {
 		name      string
@@ -137,6 +143,10 @@ func TestBatchScrapeProfileSelection(t *testing.T) {
 			result := job.GetStatus().Results[file]
 			require.NotNil(t, result)
 			require.Equal(t, tc.wantMovie, result.Movie != nil, result.Error)
+			if tc.wantMovie {
+				require.Empty(t, result.Movie.Poster.PosterURL)
+				require.Empty(t, result.Movie.Poster.CoverURL)
+			}
 		})
 	}
 }
