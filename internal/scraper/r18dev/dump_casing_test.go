@@ -97,7 +97,7 @@ func TestDumpCasing_SearchExactNullDVDNeverBorrowsSiblingMetadata(t *testing.T) 
 
 func TestDumpCasing_UniqueCandidatePreservesSourceCaseOnWire(t *testing.T) {
 	const raw = "LuLu00441"
-	store := scraperCasingStore(t, []string{raw + "\t\\N\tUnverified dump title"}, false)
+	store := scraperCasingStore(t, []string{raw + "\t\\N\t\\N"}, false)
 	s, _ := newScraperWithBlockedHTTP(t, store)
 	result, candidates := s.searchFromDump(context.Background(), "LULU-441")
 	assert.Nil(t, result)
@@ -116,7 +116,7 @@ func TestDumpCasing_UniqueCandidatePreservesSourceCaseOnWire(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, raw, result.ContentID)
-	assert.Equal(t, "Verified response title", result.Title, "candidate metadata must come from the response, never the NULL-DVD dump row")
+	assert.Equal(t, "Verified response title", result.Title, "the incomplete row must use the verified live title")
 	assert.Contains(t, result.SourceURL, "combined="+raw+"/json")
 	assert.Equal(t, []string{"/videos/vod/movies/detail/-/combined=" + raw + "/json"}, paths, "one raw-case candidate request, with no lowercase resolver probes")
 }
@@ -125,8 +125,8 @@ func TestDumpCasing_MixedCanonicalPrefixRetainsOrder(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reverse_%t", reverse), func(t *testing.T) {
 			store := scraperCasingStore(t, []string{
-				"118ABf00030\t\\N\tFirst dump row",
-				"118aBF030\t\\N\tSecond dump row",
+				"118ABf00030\t\\N\t\\N",
+				"118aBF030\t\\N\t\\N",
 			}, reverse)
 			s, _ := newScraperWithBlockedHTTP(t, store)
 			result, candidates := s.searchFromDump(context.Background(), "ABF-030")
@@ -246,8 +246,8 @@ func TestDumpCasing_CandidateResponseMustMatchExactStoredIdentity(t *testing.T) 
 	for _, responseID := range []string{"lulu00441", "LULU00441"} {
 		t.Run(responseID, func(t *testing.T) {
 			store := scraperCasingStore(t, []string{
-				"LuLu00441\t\\N\tFirst source identity",
-				"LuLu441\t\\N\tSecond source identity",
+				"LuLu00441\t\\N\t\\N",
+				"LuLu441\t\\N\t\\N",
 			}, false)
 			s, _ := newScraperWithBlockedHTTP(t, store)
 			var paths []string
@@ -308,7 +308,7 @@ func TestDumpCasing_RejectedRawCandidateAllowsIndependentHTTPFallback(t *testing
 		{"LuLu00441", "lulu00441", 2},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
-			store := scraperCasingStore(t, []string{"LuLu00441\t\\N\tUnverified dump-only title"}, false)
+			store := scraperCasingStore(t, []string{"LuLu00441\t\\N\t\\N"}, false)
 			s, _ := newScraperWithBlockedHTTP(t, store)
 			var paths []string
 			s.client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {

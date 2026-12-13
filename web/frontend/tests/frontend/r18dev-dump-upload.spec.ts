@@ -55,6 +55,33 @@ async function mockConfig(page: Page) {
 	});
 }
 
+test('dump toggle preserves saved settings and Save Changes writes the draft', async ({ page }) => {
+	await mockAuth(page);
+	const initial = { enabled: true, path: 'dump.db', lookup_strategy: 'legacy', max_age_days: 30 };
+	let saved = initial;
+	await page.route('**/api/v1/config', (route) => {
+		if (route.request().method() !== 'GET')
+			saved = route.request().postDataJSON().metadata.r18dev_dump;
+		return route.fulfill({ json: { metadata: { r18dev_dump: saved } } });
+	});
+	await page.route('**/api/v1/r18dev/dump/status', (route) =>
+		route.fulfill({ json: { ...ABSENT, enabled: saved.enabled } }),
+	);
+	await page.goto('/settings');
+	await page
+		.getByRole('button', { name: /r18\.dev Dump/i })
+		.first()
+		.click();
+	await page.getByLabel('Lookup strategy').selectOption('balanced');
+	await page.getByLabel('Maximum dump age').fill('7');
+	await page.getByRole('switch', { name: 'Use r18.dev Dump' }).click();
+	await expect.poll(() => saved).toEqual({ ...initial, enabled: false });
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	await expect
+		.poll(() => saved)
+		.toEqual({ ...initial, enabled: false, lookup_strategy: 'balanced', max_age_days: 7 });
+});
+
 test.describe('r18dev dump manual upload', () => {
 	test('upload happy path: multipart post, then present status with filename provenance', async ({
 		page,

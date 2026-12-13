@@ -87,7 +87,9 @@
 //	cfg.Metadata.Priority                    → aggregator
 //	cfg.Metadata.Priority.PerFieldOverride() → scrape
 //	cfg.Metadata.NFO.Format.RatingSource           → nfo
-//	cfg.Metadata.RequiredFields              → aggregator
+//	cfg.Metadata.RequiredFields              → aggregator, scraper
+//	cfg.Metadata.R18DevDump.LookupStrategy   → scraper
+//	cfg.Metadata.R18DevDump.MaxAgeDays       → scraper
 //	cfg.Metadata.NFO.Extra.Tag                    → nfo
 //	cfg.Metadata.NFO.Format.Tagline                → nfo
 //	cfg.Metadata.NFO.Format.UnknownActressMode     → aggregator, downloader, nfo

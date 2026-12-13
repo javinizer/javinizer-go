@@ -27,10 +27,7 @@ func atoiSafe(s string) int {
 // but all HTTP-based probing (poster cropping detection, screenshot discovery,
 // placeholder filtering) is skipped — the dump's stored URLs are used directly.
 func (s *scraper) resultFromDump(d *models.DumpMovie) *models.ScraperResult {
-	movieID := d.DVDID
-	if movieID == "" && d.ContentID != "" && !cidCarriesRemasterMarker(d.ContentID) {
-		movieID = contentIDToID(d.ContentID)
-	}
+	movieID := resolveMovieID(d.DVDID, d.ContentID)
 
 	result := &models.ScraperResult{
 		Source:    s.Name(),
@@ -146,26 +143,6 @@ func (s *scraper) resolveDumpMediaURLs(d *models.DumpMovie, result *models.Scrap
 	}
 }
 
-// searchFromDump is the dump fast path for Search. On a dvd_id_norm hit it
-// returns a complete ScraperResult with zero HTTP. On a miss it expands the ID
-// into ordered content_id candidates (MatchByDisplayID) so Search can fetch
-// each combined= URL with content_id validation and per-candidate fallthrough
-// instead of running the multi-probe HTTP resolver — one request on the happy
-// path. The
-// candidate-hit dump row is never used as the metadata source — rows reachable
-// only via candidates have no dvd_id upstream and typically no title_en.
-//
-// A genuine miss from either lookup (models.ErrDumpMiss, which includes
-// ErrDumpNoDVDID) is logged at debug; a real database error is logged at warn
-// so a degraded dump does not silently revert to rate-limit-prone HTTP with
-// no signal. Context cancellation is logged at debug and skips candidate
-// expansion entirely so a cancelled scrape stops immediately.
-//
-// Returns (result, candidates): a nil result with non-empty candidates means
-// the dump resolved candidate content_ids (in HTTP-resolver variation order,
-// so the dump never resolves a different product than HTTP would); Search
-// fetches their combined= URLs in order with content_id validation. Both nil
-// means the caller must fall back to the live HTTP URL resolver.
 func (s *scraper) searchFromDump(ctx context.Context, id string) (*models.ScraperResult, []models.DumpMatch) {
 	if s.dumpLookup == nil {
 		return nil, nil
@@ -240,6 +217,6 @@ func (s *scraper) searchFromDump(ctx context.Context, id string) (*models.Scrape
 	if marker, _ := classifyRemaster(id); marker != "" && movie.ContentID != strings.TrimSpace(id) && !remasterid.IsRawCIDShape(id) && movie.DVDID != "" && !remasterid.DisplayIDsMatch(movie.DVDID, id) {
 		return nil, nil
 	}
-	logging.Debugf("R18: dump lookup resolved %s -> full metadata (zero HTTP)", id)
+	logging.Debugf("R18: dump lookup resolved %s -> %s", id, movie.ContentID)
 	return s.resultFromDump(movie), nil
 }

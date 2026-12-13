@@ -584,16 +584,17 @@ metadata:
 
 ### Local R18.dev Dump Lookup
 
-Javinizer can download a snapshot of the r18.dev database into a local
-SQLite sidecar. When present, the `r18dev` scraper resolves DMM
-`content_id`s with a single local lookup instead of issuing the slow,
-rate-limit-prone HTTP probes that are normally the slowest step of a scrape.
+Javinizer can download a snapshot of the r18.dev database into a local SQLite
+sidecar. The `r18dev` scraper can use this snapshot for both ID resolution and
+movie metadata.
 
 ```yaml
 metadata:
   r18dev_dump:
     enabled: true                                # Activates automatically once the dump is downloaded (default: true)
     path: data/r18dev/r18dev_dump.db             # Sidecar SQLite path (relative to working dir)
+    lookup_strategy: balanced
+    max_age_days: 0
 ```
 
 **enabled**: Whether the scraper consults the local dump. Defaults to `true`
@@ -612,7 +613,14 @@ Raw `.sql.gz` uploads reject duplicate logical keys and NULL required keys befor
 
 Content IDs retain their original source casing, including association keys and media paths. Exact content-ID lookups take priority; ASCII-case-insensitive aliases are used only when they identify one raw ID. Case-distinct IDs are never merged. Fresh imports include an additional lookup index; older sidecars remain compatible without migration, although folded probes may scan them.
 
-Rows without a published DVD ID remain unverified candidates, not full-metadata hits. A dump-candidate HTTP response must match the stored raw content ID exactly. Rejected candidates still fall through to the existing HTTP resolver, whose matching policy is unchanged and can independently choose a different content ID; that fallback uses HTTP metadata, not the rejected dump row.
+`lookup_strategy` controls when the scraper uses local metadata:
+
+- `balanced` (default, also used for an empty value) prefers a direct DVD ID match or a trusted canonical content ID candidate, even when `dvd_id` is null. The local row must have a nonempty title in the requested language after cleanup and all fields listed in `metadata.required_fields`. Otherwise, the scraper tries HTTP candidates in canonical order and checks each response's identity before accepting its metadata.
+- `legacy` uses direct DVD ID matches locally without checking the title or required fields. It fetches candidate metadata over HTTP.
+
+`max_age_days` applies to both strategies. The default `0` disables expiry. A positive limit skips local metadata if the dump's UTC source date is older than the limit, missing, invalid, or in the future. The import date does not count. Negative values are invalid.
+
+Translation runs after retrieval when available. Do not rely on it to supply a missing title, especially in raw mode.
 
 The dump is managed with the `javinizer dump` command group — see
 [`dump` in the CLI Reference](./03-cli-reference.md#dump) for `download`,

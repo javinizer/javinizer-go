@@ -506,6 +506,39 @@ describe('R18DevDumpSection reopened status', () => {
 		expect(api.getDumpStatus).toHaveBeenCalledTimes(1);
 	});
 
+	it('preserves saved lookup settings and unsaved edits across a toggle', async () => {
+		const saved = {
+			enabled: true,
+			path: 'dump.db',
+			lookup_strategy: 'legacy' as const,
+			max_age_days: 30,
+		};
+		const dump = { ...saved };
+		configApi.getConfig.mockResolvedValue({ metadata: { r18dev_dump: { ...saved } } });
+		api.getDumpStatus.mockResolvedValueOnce(status()).mockResolvedValue(status({ enabled: false }));
+		render(R18DevDumpSection, { props: { dump } });
+		await settle();
+		await fireEvent.click(document.querySelector('button[aria-expanded]') as HTMLElement);
+		const strategy = screen.getByRole('combobox') as HTMLSelectElement;
+		const age = screen.getByRole('spinbutton') as HTMLInputElement;
+		expect(strategy.value).toBe('legacy');
+		expect(age.value).toBe('30');
+		await fireEvent.change(strategy, { target: { value: 'balanced' } });
+		await fireEvent.change(age, { target: { value: '7' } });
+		await fireEvent.click(screen.getByRole('switch'));
+		await settle();
+		expect(configApi.updateConfig.mock.calls[0][0].metadata.r18dev_dump).toEqual({
+			...saved,
+			enabled: false,
+		});
+		expect(dump).toEqual({
+			enabled: false,
+			path: 'dump.db',
+			lookup_strategy: 'balanced',
+			max_age_days: 7,
+		});
+	});
+
 	it('freshness: an obsolete mount response cannot change an in-flight toggle intent', async () => {
 		const older = deferred<DumpStatus>();
 		const config = deferred<{ metadata: Record<string, unknown> }>();

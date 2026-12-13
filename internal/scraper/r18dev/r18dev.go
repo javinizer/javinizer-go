@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -52,6 +53,10 @@ type scraper struct {
 	rateLimiter       *ratelimit.Limiter
 	settings          models.ScraperSettings
 	dumpLookup        models.R18DevDumpLookup
+	legacyDump        bool
+	dumpMaxAgeDays    int
+	dumpSourceDate    atomic.Pointer[time.Time]
+	requiredFields    []string
 }
 
 // New creates a new R18.dev scraper
@@ -504,29 +509,32 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	// classification, candidate generation and raw-identity comparisons.
 	id = remasterid.StripRentalSuffixPreserveCase(id)
 
-	// Dump fast path: on a dvd_id hit the dump returns a complete
-	// ScraperResult with no r18.dev API call at all; on a norm miss it may
-	// resolve content_id candidates locally, in which case each candidate URL
-	// is fetched in order below — one request on the happy path, with
-	// per-candidate fallthrough so a stale dump row never dead-ends the scrape.
 	result, dumpCandidates := s.searchFromDump(ctx, id)
-	if result != nil {
-		// Supply proven raw ownership without bypassing marker sanitization.
-		rawIdentity := result.ContentID == id || remasterid.IsRawCIDShape(id)
-		if guarded, err := guardRemasterResultWithIdentity(id, result, rawIdentity); err == nil {
-			return guarded, nil
-		}
-	}
-
-	// If the context was cancelled (e.g. user hit Ctrl+C) during the dump
-	// lookup, do not fall through to rate-limit-prone HTTP work — surface the
-	// cancellation immediately so the caller stops cleanly.
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("R18.dev search cancelled before HTTP fallback: %w", err)
 	}
-
+	if result != nil {
+		rawIdentity := result.ContentID == id || remasterid.IsRawCIDShape(id)
+		if guarded, err := guardRemasterResultWithIdentity(id, result, rawIdentity); err == nil {
+			if s.preferDump(ctx, guarded) {
+				return guarded, nil
+			}
+			if guarded.ContentID != "" {
+				dumpCandidates = []models.DumpMatch{{ContentID: guarded.ContentID}}
+			}
+		}
+	}
 	for _, candidate := range dumpCandidates {
-		candidateURL := fmt.Sprintf(apiURL, candidate.ContentID)
+		if result == nil && !s.legacyDump {
+			local, err := s.localCandidate(ctx, id, candidate)
+			if err != nil || local != nil {
+				return local, err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		candidateURL := fmt.Sprintf(apiURL, url.PathEscape(candidate.ContentID))
 		logging.Debugf("R18: Fetching dump-resolved candidate URL for %s: %s", id, candidateURL)
 		if res, fetchErr := s.fetchAndParseCandidate(ctx, candidateURL, candidate.ContentID, id); fetchErr == nil && res != nil {
 			return guardRemasterResult(id, res)
@@ -663,17 +671,21 @@ func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceUR
 // prefixed T/T28 cids likewise need an actual dvd_id to establish their series
 // boundary; they must never inherit a guessed T28 identity from the parser.
 func resolveIDs(data *r18Response) string {
-	if data.DVDID != "" {
-		return data.DVDID
+	return resolveMovieID(data.DVDID, data.ContentID)
+}
+
+func resolveMovieID(dvdID, contentID string) string {
+	if dvdID != "" {
+		return dvdID
 	}
-	if data.ContentID == "" {
+	if contentID == "" {
 		return ""
 	}
-	tail, ok := remasterid.ParseTail(data.ContentID)
+	tail, ok := remasterid.ParseTail(contentID)
 	if !ok {
-		return contentIDToID(data.ContentID)
+		return contentIDToID(contentID)
 	}
-	if _, unresolved := remasterid.UnprovenT28CIDNumber(data.ContentID); tail.Marker == "ai" || unresolved {
+	if _, unresolved := remasterid.UnprovenT28CIDNumber(contentID); tail.Marker == "ai" || unresolved {
 		return ""
 	}
 	return remasterCIDDisplayID(tail.Series, tail.Number, tail.Suffix)
@@ -684,11 +696,6 @@ func remasterCIDDisplayID(series, number, ez string) string {
 		number = fmt.Sprintf("%03d", num)
 	}
 	return strings.ToUpper(series) + "-" + number + strings.ToUpper(ez) + "H"
-}
-
-func cidCarriesRemasterMarker(cid string) bool {
-	tail, ok := remasterid.ParseTail(cid)
-	return ok && tail.Marker != ""
 }
 
 func responseLocalizedFields(data *r18Response) localizedMovieFields {

@@ -638,6 +638,10 @@ func decodeConfig(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
+	if cfg.Metadata.R18DevDump.LookupStrategy == "" {
+		cfg.Metadata.R18DevDump.LookupStrategy = "balanced"
+	}
+
 	// CONF-02: Populate Overrides and validateFns maps from scraper registry.
 	// No Finalize call here — resolver is not available during Load.
 	// The caller (NewDependencies) calls Finalize after Load.

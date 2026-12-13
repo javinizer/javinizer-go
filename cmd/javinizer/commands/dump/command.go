@@ -22,13 +22,17 @@ import (
 func NewCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dump",
-		Short: "Manage the local r18.dev dump for offline content_id lookup",
+		Short: "Manage the local r18.dev dump for ID and metadata lookup",
 		Long: `Download and query the r18.dev database dump.
 
-The dump maps DMM content_ids to display dvd_ids. When present, the r18.dev
-scraper consults it for exact content_id resolution instead of issuing
-rate-limit-prone HTTP probes — a single local lookup replaces the slowest
-step of a scrape.
+The search subcommand only queries the local dump. When scraping, the
+balanced strategy also uses local metadata for verified content IDs without
+a published DVD ID. If the requested title language or required fields are
+missing, the scraper tries the live API.
+
+Set metadata.r18dev_dump.lookup_strategy to legacy to fetch candidate
+metadata over HTTP. Set metadata.r18dev_dump.max_age_days to limit the age
+of local metadata by source date (0 disables expiry).
 
 Subcommands:
   download  Fetch the latest dump and build the local lookup database.

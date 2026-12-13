@@ -73,10 +73,10 @@ describe('R18DevDumpSection upload', () => {
 		} as never);
 	});
 
-	it('selecting a file calls uploadDump and never triggers the config-change callback', async () => {
-		const onConfigChange = vi.fn();
+	it('selecting a file calls uploadDump and does not change dump settings', async () => {
+		const dump = { enabled: true, path: '/tmp/x.db' };
 		uploadDump.mockRejectedValue(new Error('stop-here'));
-		render(R18DevDumpSection, { props: { onConfigChange } });
+		render(R18DevDumpSection, { props: { dump } });
 		await expandSection();
 
 		const input = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -86,7 +86,7 @@ describe('R18DevDumpSection upload', () => {
 
 		await waitFor(() => expect(uploadDump).toHaveBeenCalledTimes(1));
 		expect((uploadDump.mock.calls[0][0] as File).name).toBe('r18dotdev_dump_2026-09-20.sql.gz');
-		expect(onConfigChange).not.toHaveBeenCalled();
+		expect(dump).toEqual({ enabled: true, path: '/tmp/x.db' });
 	});
 
 	it('shows the server-provided sync error verbatim', async () => {

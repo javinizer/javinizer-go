@@ -1322,6 +1322,8 @@ export interface MetadataConfig {
 export interface R18DevDumpConfig {
 	enabled: boolean;
 	path: string;
+	lookup_strategy?: 'balanced' | 'legacy' | '';
+	max_age_days?: number;
 }
 
 export interface MatchingConfig {

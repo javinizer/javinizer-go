@@ -65,7 +65,7 @@ A fresh configuration enables only `r18dev`. Check the active sources with `javi
 
 | Scraper | Enabled by default | Languages | Notes |
 |---|---|---|---|
-| `r18dev` | Yes | `en`, `ja` | JSON API scraper with rate-limit handling. |
+| `r18dev` | Yes | `en`, `ja` | With a [local dump](docs/02-configuration.md#local-r18dev-dump-lookup), Balanced uses complete local metadata and falls back to the live API when needed. |
 | `dmm` | No | N/A | Optional browser mode for JS-rendered pages. |
 | `libredmm` | No | N/A | Aggregates Fanza, MGStage, SOD, and FC2. |
 | `mgstage` | No | N/A | Usually requires age-verification cookie (`adc=1`). |

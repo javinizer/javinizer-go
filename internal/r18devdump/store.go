@@ -293,11 +293,8 @@ func (s *Store) MatchByDisplayID(ctx context.Context, id string) ([]models.DumpM
 // fully-populated DumpMovie with all related entities joined. Multiple service
 // rows for a raw content ID return a miss rather than choosing metadata. Exact raw IDs
 // win over conflicting normalized DVD spellings, but null-DVD rows remain
-// unverified candidates, not full-movie hits. This is the zero-HTTP fast path
-// for the r18.dev scraper: when it hits, no r18.dev API call is needed. Returns
-// models.ErrDumpMiss on a miss; any other wrapped error indicates a degraded
-// dump (corrupt file, schema drift, I/O failure) that the caller should log
-// before falling back to HTTP.
+// unverified candidates, not full-movie hits. Returns models.ErrDumpMiss on
+// a miss. Other errors can indicate a degraded dump.
 func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovie, error) {
 	if s == nil || dvdID == "" {
 		return nil, models.ErrDumpMiss
@@ -320,18 +317,6 @@ func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovi
 		return nil, models.ErrDumpMiss
 	}
 
-	var m models.DumpMovie
-	var makerID, labelID, seriesID, dvdIDCol sql.NullString
-	// All text columns are nullable in the dump (encoded as \N -> NULL on
-	// import), so every column scans into a sql.Null* to avoid Scan panics on
-	// NULL. The thumb gallery columns are retained only as a fallback when the
-	// full-size gallery range is absent (some dump rows populate only thumbs).
-	var titleEn, titleJa, commentEn, commentJa, sampleURL sql.NullString
-	var jacketFull, jacketThumb, galleryFirst, galleryLast sql.NullString
-	var thumbFirst, thumbLast sql.NullString
-	var siteID, serviceCode, releaseDate sql.NullString
-	var runtime sql.NullInt64
-	var found bool
 	for _, key := range keys {
 		var row dumpDVDRow
 		if len(exact) != 0 {
@@ -347,7 +332,16 @@ func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovi
 				continue
 			}
 		}
-		err = s.db.QueryRowContext(ctx, `SELECT
+		movie, err := s.scanMovie(ctx, key, s.db.QueryRowContext(ctx, movieSelect+`
+		WHERE dvd_id_norm = ? AND content_id = ? LIMIT 1`, key, row.contentID))
+		if !errors.Is(err, models.ErrDumpMiss) {
+			return movie, err
+		}
+	}
+	return nil, models.ErrDumpMiss
+}
+
+const movieSelect = `SELECT
 		content_id, dvd_id, title_en, title_ja, comment_en, comment_ja,
 		runtime_mins, release_date, sample_url,
 		maker_id, label_id, series_id,
@@ -355,26 +349,45 @@ func (s *Store) LookupMovie(ctx context.Context, dvdID string) (*models.DumpMovi
 		gallery_full_first, gallery_full_last,
 		gallery_thumb_first, gallery_thumb_last,
 		site_id, service_code
-		FROM videos WHERE dvd_id_norm = ? AND content_id = ? LIMIT 1`, key, row.contentID,
-		).Scan(
-			&m.ContentID, &dvdIDCol, &titleEn, &titleJa, &commentEn, &commentJa,
-			&runtime, &releaseDate, &sampleURL,
-			&makerID, &labelID, &seriesID,
-			&jacketFull, &jacketThumb,
-			&galleryFirst, &galleryLast,
-			&thumbFirst, &thumbLast,
-			&siteID, &serviceCode,
-		)
-		if err == nil {
-			found = true
-			break
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("dump lookup movie %q: %w", key, err)
-		}
-	}
-	if !found {
+		FROM videos`
+
+// LookupMovieByContentID resolves an exact raw content_id even without a dvd_id.
+// Missing IDs and multiple service rows return models.ErrDumpMiss.
+func (s *Store) LookupMovieByContentID(ctx context.Context, contentID string) (*models.DumpMovie, error) {
+	if s == nil || contentID == "" {
 		return nil, models.ErrDumpMiss
+	}
+	return s.scanMovie(ctx, contentID, s.db.QueryRowContext(ctx, movieSelect+`
+		WHERE content_id COLLATE BINARY = ?
+		GROUP BY content_id COLLATE BINARY HAVING COUNT(*) = 1`, contentID))
+}
+
+func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*models.DumpMovie, error) {
+	var m models.DumpMovie
+	var makerID, labelID, seriesID, dvdIDCol sql.NullString
+	// All text columns are nullable in the dump (encoded as \N -> NULL on
+	// import), so every column scans into a sql.Null* to avoid Scan panics on
+	// NULL. The thumb gallery columns are retained only as a fallback when the
+	// full-size gallery range is absent (some dump rows populate only thumbs).
+	var titleEn, titleJa, commentEn, commentJa, sampleURL sql.NullString
+	var jacketFull, jacketThumb, galleryFirst, galleryLast sql.NullString
+	var thumbFirst, thumbLast sql.NullString
+	var siteID, serviceCode, releaseDate sql.NullString
+	var runtime sql.NullInt64
+	err := row.Scan(
+		&m.ContentID, &dvdIDCol, &titleEn, &titleJa, &commentEn, &commentJa,
+		&runtime, &releaseDate, &sampleURL,
+		&makerID, &labelID, &seriesID,
+		&jacketFull, &jacketThumb,
+		&galleryFirst, &galleryLast,
+		&thumbFirst, &thumbLast,
+		&siteID, &serviceCode,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, models.ErrDumpMiss
+	}
+	if err != nil {
+		return nil, fmt.Errorf("dump lookup movie %q: %w", key, err)
 	}
 
 	m.DVDID = dvdIDCol.String
