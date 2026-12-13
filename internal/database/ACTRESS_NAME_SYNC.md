@@ -18,9 +18,9 @@ first/last-name split or trusted alias.
 The opt-in offline API/service now implements bounded selection of actors and
 source records, a batch review showing both identities, source provenance and exact
 before/after names, followed by one explicit confirmation of the selected batch.
-See `internal/actressnamesync/README.md` and `docs/19-offline-actress-name-sync.md`.
-A user-friendly UI remains a separate gate; it must not require editing per-record
-configuration files. The repository review payload
+The [catalog dialog](../../docs/19-offline-actress-name-sync.md#catalog-review-interface)
+uses the [name sync service](../actressnamesync/README.md) for this workflow.
+The repository review payload
 includes the immutable snapshot digest, an actor-state precondition, and freshness
 limit. `SubmitConfirmedOfflineNameSync` revalidates the entire batch inside its
 write transaction. Calling it asserts that the authenticated API obtained
@@ -138,11 +138,10 @@ backoff, while preserving diagnostic/receipt history and protection tombstones.
 
 The disabled-by-default API/service supplies authenticated batch review and
 confirmation, server clocks, bounded admission/workers, exact-digest recovery,
-and observable receipts. A usable batch UI remains required before claiming a
-complete user workflow. Database history currently has no pruning policy;
+and observable receipts. Database history currently has no pruning policy;
 retention must preserve ownership/tombstone safety and active snapshot references.
 No API should accept client clocks or automatically treat a cached review as human
 consent. Real providers/authenticity, recurring field-level ownership policy,
-source priorities, image enrichment and end-to-end UI acceptance remain separate.
+source priorities, and image enrichment remain separate.
 HTTP-proxy origin DNS safety and Windows artifact publication remain fail-closed
 under their existing gates; this offline workflow does not relax either.

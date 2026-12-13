@@ -23,7 +23,7 @@ The database path can also be overridden with the `JAVINIZER_DB` environment var
 
 ## Tables
 
-The schema contains 18 tables, grouped below by purpose. Column types reflect the DDL in `internal/database/migrations/`. SQLite is dynamically typed, but the documented types are the ones the migrations declare.
+This reference groups the application tables by purpose. Use `.tables` in SQLite to see the installed schema, including migration bookkeeping. Column types reflect the DDL in `internal/database/migrations/`. SQLite is dynamically typed, but the documented types are the ones the migrations declare.
 
 ### Core metadata
 
@@ -61,10 +61,12 @@ Stores scraped movie metadata. The primary key is `content_id` (the normalized c
 | original_cropped_poster_url | TEXT | Unmodified cropped poster URL — migration 000005 |
 | original_should_crop_poster | NUMERIC | Original crop flag — migration 000005 |
 | original_cover_url | TEXT | Unmodified downloaded cover URL — migration 000011 |
+| render_dirty | BOOLEAN | Whether the stored rendering needs a refresh |
+| render_generation | INTEGER | Revision used to detect stale movie output |
 | created_at | DATETIME | Record creation time |
 | updated_at | DATETIME | Last update time |
 
-Indexes: `idx_movies_content_id` (unique), `idx_movies_id`. The `original_*` poster/cover columns preserve the raw downloaded assets so re-processing can redo crops without re-downloading.
+Indexes: `idx_movies_content_id` (unique), `idx_movies_id`. The `original_*` poster/cover columns store URLs and crop settings, not image bytes.
 
 #### actresses
 
@@ -79,6 +81,10 @@ Stores actress information.
 | japanese_name | TEXT | Japanese name; indexed via `idx_actresses_japanese_name` |
 | thumb_url | TEXT | Thumbnail URL |
 | aliases | TEXT | Pipe-separated alternate-name metadata, not trusted `actress_aliases` resolver mappings |
+| verified | BOOLEAN | Whether the identity is verified rather than a candidate |
+| origin | TEXT | Identity provenance |
+| name_key | TEXT | Normalized name for identity lookup |
+| ambiguity_quarantined | BOOLEAN | Whether ambiguity restricts automatic matching |
 | created_at | DATETIME | Record creation |
 | updated_at | DATETIME | Last update |
 
@@ -95,9 +101,18 @@ Stores unique genre names.
 
 ### Association tables
 
+#### movie_credits
+
+Use `movie_credits` for current cast decisions. Each row has an integer `id` and a unique `(movie_content_id, actress_id)` pair. The foreign keys reference `movies.content_id` and `actresses.id`.
+
+- `credited_name`, `credited_japanese_name`, `reported_thumb_url`, `source`, `origin`, and `legacy_inferred` record how the credit was obtained.
+- `order_index` and `order_pinned` control cast order.
+- `override_name`, `user_override`, `display_force_canonical`, and `suppressed` record movie-specific decisions. A suppressed credit remains in the database.
+- `credit_collisions` tracks conflicting evidence and resolutions by credit. `movie_credit_reassignments` records source and target identities for a movie.
+
 #### movie_actresses
 
-Many-to-many relationship between movies and actresses. Both columns form the primary key; the movie side references `movies(content_id)`.
+Legacy association table. Migration 000016 snapshots these pairs in `movie_actresses_backup_016` and seeds `movie_credits`. The legacy pairs do not describe display overrides or suppression.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -167,8 +182,16 @@ Maps actress alias names to canonical names (used to deduplicate actresses acros
 | id | INTEGER | Primary key (autoincrement) |
 | alias_name | TEXT | Alias name; unique via `idx_actress_aliases_alias_name` |
 | canonical_name | TEXT | Canonical name; indexed via `idx_actress_aliases_canonical_name` |
+| alias_name_key | TEXT | Normalized alias lookup key |
+| canonical_name_key | TEXT | Normalized canonical lookup key |
 | created_at | DATETIME | Record creation |
 | updated_at | DATETIME | Last update |
+
+#### Identity maintenance and offline jobs
+
+- `actress_canonical_keys` indexes normalized names. `actress_canonical_keys_dirty` marks identities to reindex. `actress_quarantine_state` tracks changes since the last ambiguity check.
+- `actress_import_name_provenance` records whether imports manage an identity's names. `actress_candidate_dismissals` stores reversible queue dismissals separately from verification.
+- `actress_sync_bindings` and `actress_sync_name_guards` track source bindings and name protection. `actress_sync_jobs`, `actress_sync_tasks`, and `actress_sync_task_problems` record confirmed [offline name jobs](19-offline-actress-name-sync.md), task outcomes, and retry diagnostics.
 
 #### content_id_mappings
 
@@ -246,7 +269,7 @@ Foreign key: `fk_actress_translations_actress`. Index: `idx_actress_translations
 
 #### history
 
-Append-only log of operations performed on movies (scrape, download, organize, etc.).
+Log of operations performed on movies (scrape, download, organize, etc.).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -275,7 +298,7 @@ Batch processing jobs (e.g. sorting a directory of files). State is serialized a
 | total_files | INTEGER | Total files in the job |
 | completed | INTEGER | Files completed (default 0) |
 | failed | INTEGER | Files failed (default 0) |
-| progress | REAL | Progress fraction 0–1 (default 0) |
+| progress | REAL | Job progress as a percentage (default 0) |
 | destination | TEXT | Output destination (default `''`) |
 | temp_dir | TEXT | Temporary working directory (default `data/temp`; migration 000002) |
 | files | TEXT | JSON array of input files |
@@ -288,8 +311,16 @@ Batch processing jobs (e.g. sorting a directory of files). State is serialized a
 | reverted_at | DATETIME | When the batch was reverted (migration 000004) |
 | update | BOOLEAN | Whether the job is an update pass (default `false`; migration 000008) |
 | operation_mode_override | TEXT | Per-job operation-mode override (default `''`; migration 000010) |
+| apply_plan | TEXT | Serialized Apply plan |
+| prune_version | INTEGER | Version used to coordinate job pruning |
+| envelope_generation | INTEGER | Generation of persisted job state |
+| profile_id | TEXT | Selected profile identifier |
 
-Indexes: `idx_jobs_status`, `idx_jobs_started_at`.
+Indexes: `idx_jobs_status`, `idx_jobs_started_at`, `idx_jobs_profile_id`.
+
+#### profiles
+
+Each profile has a primary key `id`, unique `slug`, `name`, `description`, `version`, and timestamps. It stores `source_dir`, `destination_dir`, `default_apply_plan`, `selected_scrapers`, and `overrides`. The job's profile reference is separate from its saved Apply plan.
 
 #### batch_file_operations
 
@@ -353,7 +384,8 @@ Indexes: `idx_api_tokens_token_hash` (unique), `idx_api_tokens_token_prefix`, `i
 
 ```
 Core metadata
-  movies (PK: content_id) ─┬─ (1:N) movie_actresses (N:1) ── actresses (PK: id)
+  movies (PK: content_id) ─┬─ (1:N) movie_credits (N:1) ── actresses (PK: id)
+                            ├─ (legacy) movie_actresses
                             ├─ (1:N) movie_genres     (N:1) ── genres (PK: id)
                             ├─ (1:N) movie_translations (FK: movie_id → movies.content_id)
                             └─ (logical) movie_tags (movie_id ↔ movies.content_id, no FK)
@@ -391,10 +423,12 @@ ORDER BY release_date DESC;
 
 ### Movies by Actress
 
+The cast queries below count unsuppressed credits, including unverified identities. They do not reproduce publication checks or movie-specific display names.
+
 ```sql
 SELECT m.content_id, m.id, m.title, m.release_date
 FROM movies m
-JOIN movie_actresses ma ON m.content_id = ma.movie_content_id
+JOIN movie_credits ma ON m.content_id = ma.movie_content_id AND ma.suppressed = 0
 JOIN actresses a ON ma.actress_id = a.id
 WHERE a.japanese_name = '桜空もも'
 ORDER BY m.release_date DESC;
@@ -424,7 +458,7 @@ ORDER BY original;
 ```sql
 SELECT a.first_name || ' ' || a.last_name AS name, COUNT(*) AS movie_count
 FROM actresses a
-JOIN movie_actresses ma ON a.id = ma.actress_id
+JOIN movie_credits ma ON a.id = ma.actress_id AND ma.suppressed = 0
 GROUP BY a.id
 ORDER BY movie_count DESC
 LIMIT 10;
@@ -478,21 +512,18 @@ LIMIT 50;
 
 ### Backup
 
-```bash
-# Copy database file
-cp data/javinizer.db data/javinizer.db.backup
+Use SQLite's backup command so the copy includes committed changes in the write-ahead log. A copy of the main file alone can omit them.
 
-# Or use sqlite3
+```bash
 sqlite3 data/javinizer.db ".backup data/javinizer-backup.db"
+sqlite3 data/javinizer-backup.db "PRAGMA integrity_check;"
 ```
 
 ### Restore
 
-```bash
-# Copy backup over current
-cp data/javinizer.db.backup data/javinizer.db
+Stop all Javinizer processes that use the database. Preserve the current database separately before replacing it. Check that the backup exists and passes the integrity check.
 
-# Or use sqlite3
+```bash
 sqlite3 data/javinizer.db ".restore data/javinizer-backup.db"
 ```
 
@@ -543,9 +574,9 @@ retained; their names alone do not prove that their contents are safe to delete.
 
 Database migrations are automatic at startup using versioned [Goose](https://github.com/pressly/goose) migrations embedded in the binary via `//go:embed` (`internal/database/migrations/*.sql`).
 
-- Migrations are applied before normal app startup continues.
+- Startup takes a migration lock and checks the embedded baseline against the hash in `schema_migrations_hash` when a stored hash exists. A mismatch stops startup.
 - When pending migrations exist, a pre-migration `.backup` snapshot is created in the database directory using SQLite `VACUUM INTO` (file name `javinizer.db.<UTC-timestamp>.backup`). In-memory (`:memory:`) databases skip the snapshot.
-- If a migration fails, startup aborts with an error message that includes the backup path and the `cp` command to restore it.
+- If Goose fails after a snapshot was created, startup stops and reports the backup path and a restore command. Stop all database users before restoring.
 - Migration files follow `NNNNNN_description.sql` and each contains an `Up` and `Down` block.
 
 ## Direct Access

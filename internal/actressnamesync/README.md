@@ -21,8 +21,8 @@ Enable `metadata.actress_database.offline_name_sync` and set its absolute clean
 `artifact_directory` only after provisioning. Actor database support must also be
 enabled. Settings remain pinned until restart. The validated current/previous recovery
 snapshot is loaded at startup. After provisioning, explicitly POST
-`/actress-name-sync/sources/reload` (empty body or `{}`) to adopt the validated
-current artifact without restarting. Reload takes no path, URL, clock, data or
+[`/api/v1/actress-name-sync/sources/reload`](../../docs/19-offline-actress-name-sync.md#explicit-evidence-reload)
+with an empty body or `{}` to adopt the validated current artifact without restarting. Reload takes no path, URL, clock, data or
 digest input. It is authenticated, rate-limited and CSRF-protected. A failed,
 cancelled or previous-manifest recovery reload preserves the usable generation
 and exposes a bounded diagnostic rather than silently rolling back. An unavailable or invalid snapshot gives an explicit unavailable status,
@@ -88,5 +88,5 @@ Canonical mutation continues to require import-managed verified, nonquarantined
 actors and exact unchanged confirmation state. Manual edits, explicit clears,
 revocation, merge/delete and conflicting imports invalidate consent transactionally.
 Aliases, credit overrides/suppression, and identity safety remain repository-owned.
-UI review, live providers, recurring sync, and full issue #380 completion remain out
-of scope for this backend slice.
+The catalog dialog uses this service for review and confirmation. The service
+does not support live providers or recurring sync.

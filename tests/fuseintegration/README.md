@@ -42,7 +42,8 @@ filesystem, NAS address, credentials, application configuration or media library
 is involved. The Go guard is test-process instrumentation, not an OS-level
 network sandbox; the fixture itself contains no network client.
 
-The proposed GitHub Actions job targets a fresh `ubuntu-24.04` hosted runner.
+The [FUSE workflow](../../.github/workflows/fuse-integration.yml) runs on a fresh
+`ubuntu-24.04` hosted runner for matching pushes and pull requests or manual dispatch.
 It checks existing FUSE prerequisites and **fails rather than skips** if they
 are missing or unusable. It does not run sudo, install or modify a setuid helper,
 create a device, load a module, change capabilities/AppArmor, or use privileged

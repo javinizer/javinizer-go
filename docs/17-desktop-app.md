@@ -6,18 +6,13 @@ subcommands remain available inside the same binary.
 
 ## Installation
 
-The desktop app is the same binary as the CLI — all CLI and TUI subcommands
-remain available inside it. It is published as a **separate distribution
-package** from the CLI-only release so both can be installed alongside each
-other without conflict. The desktop package is pushed to the same
-package-manager taps on each **stable** release (prereleases never reach them):
+You can install the desktop build alongside the CLI-only package. The Homebrew tap and Scoop bucket receive stable releases only.
 
 ```bash
-# macOS — Homebrew Cask (installs Javinizer.app to /Applications)
+# macOS Homebrew Cask
 brew tap javinizer/homebrew-tap https://github.com/javinizer/homebrew-tap
+brew trust --cask javinizer/tap/javinizer-app   # Homebrew 6 or later
 brew install --cask javinizer-app
-# trust the tap first on Homebrew 6.0+ if you skipped it above:
-# brew trust --cask javinizer/tap/javinizer-app
 ```
 
 ```powershell
@@ -28,7 +23,7 @@ scoop install javinizer-app
 
 ```bash
 # Linux — AppImage (direct download; self-contained, no package manager needed)
-curl -L -o Javinizer.AppImage \
+curl -fsSL -o Javinizer.AppImage \
   https://github.com/javinizer/javinizer-go/releases/latest/download/javinizer-desktop-linux-x86_64.AppImage
 chmod +x Javinizer.AppImage
 ./Javinizer.AppImage
@@ -60,7 +55,7 @@ running the CLI server instead of the desktop app you won't see it.
 3. **Swap** — a detached helper waits for the app to exit, then renames the
    running bundle aside and moves the new one into place.
 4. **Relaunch** — the helper starts the new app, which reopens its window and
-   reconnects to its (new) local server port automatically.
+   reconnects to its local server automatically.
 
 The app quits during the swap and the new window opens on its own when the
 relaunch finishes — you don't need to relaunch anything by hand. The swapped
@@ -68,7 +63,7 @@ bundle is still unsigned (see [The app is unsigned](#the-app-is-unsigned)), but
 the swap avoids re-triggering first-launch friction: on **macOS** the new
 `.app` has its `com.apple.quarantine` attribute stripped, so Gatekeeper does
 not re-prompt the relaunched copy; on **Windows** the old `.exe` is renamed to
-`.old` and cleaned up on the next launch; on **Linux** the AppImage is renamed
+`.old`. The helper tries to remove it, and the next launch retries cleanup; on **Linux** the AppImage is renamed
 in place (located via the AppImage runtime's `APPIMAGE` path).
 
 ### Alternative: package managers
@@ -96,11 +91,9 @@ normally.
 
 ## How it works
 
-The desktop app starts the existing API server (REST + embedded SvelteKit Web
-UI) on a free `127.0.0.1` port and opens a native webview window (via
-[Wails v2](https://wails.io)) that loads it. Because the webview navigates to
-the real server origin, the Web UI's relative REST URLs and the `/ws/progress`
-WebSocket both work with **zero frontend changes**.
+The desktop app binds the API server to `127.0.0.1`. It tries `server.port` first. If the port is busy or set to zero, the operating system chooses a free port. The app tries to save the chosen port in the active config for the next launch.
+
+The [Wails v2](https://wails.io) webview stays on its internal origin. The [desktop proxy](../internal/desktop/proxy.go) forwards web UI and REST requests to the loopback server. It handles `POST /desktop/save-file` with a native save dialog. The frontend reads `ws_url` from `GET /desktop/runtime` and connects directly to `/ws/progress` because the Wails asset server cannot upgrade WebSocket connections. The app saves window size and maximized state on close.
 
 - **macOS** — WKWebView (WebKit)
 - **Windows** — WebView2
@@ -117,17 +110,15 @@ still prints help.
 ## Build
 
 ```bash
+make build-app-local     # macOS host architecture only
 make build-app-darwin    # → bin/Javinizer.app (universal: x86_64 + arm64)
 make build-app-windows   # → bin/Javinizer.exe
 make build-app-linux     # → bin/Javinizer-linux-<arch>.AppImage (host arch only)
 make build-app-all       # → darwin + windows (Linux must be built on Linux)
 ```
 
-All targets run `make web-build` first, so the frontend is embedded into the
-binary via `//go:embed`. `build-app-all` covers macOS + Windows (the two that
-cross-compile cleanly); the Linux AppImage must be built on Linux because its
-packaging step (`scripts/package-app-linux.sh`) runs `linuxdeploy` +
-`appimagetool`, which are Linux-only binaries.
+The targets build the frontend and stage it for embedding with `scripts/with_embedded_web.sh`. Run `build-app-all` on macOS with a Windows cross-compiler. Build the Linux AppImage on Linux because its
+packaging step (`scripts/package-app-linux.sh`) runs `linuxdeploy` with AppImage output on the host architecture.
 
 ### Prerequisites
 
@@ -145,7 +136,7 @@ packaging step (`scripts/package-app-linux.sh`) runs `linuxdeploy` +
   ```
   The `build-app-linux` target selects the `webkit2_41` build tag (libwebkit2gtk-4.1,
   Ubuntu 24.04's version). The AppImage packaging bundles `libwebkit2gtk` +
-  `gtk3` so the resulting AppImage runs on any distro without preinstalling them.
+  `gtk3` to reduce the libraries required on the host.
 
 ## Launch
 
@@ -224,7 +215,9 @@ The portable paths resolve as:
 
 ### Migration steps (Windows)
 
-1. **Install the desktop app** — download the `.exe` or installer from the
+Stop all instances before migrating. Back up any existing desktop config and database first. Use a [consistent SQLite backup](06-database-schema.md#backup) for the database copy. The commands below assume the backup is `data/javinizer-backup.db`. Copying only the config and database does not transfer web credentials or saved sessions.
+
+1. **Install the desktop app** — download the `.exe` from the
    [releases page](https://github.com/javinizer/javinizer-go/releases), or:
    ```powershell
    scoop bucket add javinizer https://github.com/javinizer/scoop-javinizer
@@ -243,26 +236,17 @@ The portable paths resolve as:
    genre replacements, actress records):
    ```powershell
    mkdir "$env:APPDATA\Javinizer\data" -Force
-   copy data\javinizer.db "$env:APPDATA\Javinizer\data\javinizer.db"
+   copy data\javinizer-backup.db "$env:APPDATA\Javinizer\data\javinizer.db"
    ```
 
-4. **Update `allowed_directories`** — the desktop app launches from
-   Explorer/Finder, so its process CWD is `/` (not your video folder). If your
-   CLI config has `allowed_directories: ["."]` (the old default), change it to
-   an absolute path:
+4. Set `api.security.allowed_directories` to absolute paths. The launch directory varies by platform and launcher. A relative `.` that resolves to the filesystem root is not a usable allowed directory.
    ```yaml
-   # Before (CLI — "." resolved to your CWD)
-   allowed_directories:
-     - .
-
-   # After (Desktop — use absolute paths)
-   allowed_directories:
-     - C:\Users\<username>\Videos
-     - D:\Media
+   api:
+     security:
+       allowed_directories:
+         - C:\Users\example\Videos
+         - D:\Media
    ```
-   A `.` entry under CWD `/` is now treated as **unusable** (deny-by-default)
-   — see [allowed_directories](./02-configuration.md#allowed_directories) for
-   details.
 
 5. **Launch the desktop app** — double-click `Javinizer.exe` or run from Start
    Menu. It will read `%APPDATA%\Javinizer\config.yaml` automatically.
@@ -270,35 +254,33 @@ The portable paths resolve as:
 ### Using CLI subcommands with the desktop binary
 
 The desktop binary supports all CLI subcommands. The portable paths apply
-automatically (as long as you don't pass `--config`):
+automatically unless you pass `--config` or set `JAVINIZER_CONFIG`:
 
 ```powershell
 # The desktop binary uses %APPDATA%\Javinizer\config.yaml automatically
-Javinizer.exe scrape IPX-123
-Javinizer.exe sort C:\Users\<username>\Videos
-Javinizer.exe web   # starts the API server on localhost:8765
+.\Javinizer.exe scrape IPX-123
+.\Javinizer.exe sort "$env:USERPROFILE\Videos" --dry-run
+.\Javinizer.exe web   # uses the configured server host and port
 ```
 
-If you pass `--config <path>`, the portable env injection is **skipped** —
-you own the data layout and the DB/log/temp paths come from your config file
-(or `JAVINIZER_DB` / `JAVINIZER_LOG_DIR` env vars if set).
+An explicit `--config` or `JAVINIZER_CONFIG` skips portable path setup. Check the paths in that config and any environment overrides, including `JAVINIZER_DB`, `JAVINIZER_LOG_DIR`, `JAVINIZER_TEMP_DIR`, `JAVINIZER_DATA_DIR`, and `JAVINIZER_R18DEV_DUMP_PATH`.
 
 ### Migration steps (macOS / Linux)
 
-The same steps apply — adjust the paths:
+Stop Javinizer and back up existing desktop data. Create the same [SQLite backup](06-database-schema.md#backup) as on Windows. Run only the block for your platform:
 
 ```bash
 # macOS
 mkdir -p ~/Library/Application\ Support/Javinizer
 cp configs/config.yaml ~/Library/Application\ Support/Javinizer/config.yaml
 mkdir -p ~/Library/Application\ Support/Javinizer/data
-cp data/javinizer.db ~/Library/Application\ Support/Javinizer/data/javinizer.db
+cp data/javinizer-backup.db ~/Library/Application\ Support/Javinizer/data/javinizer.db
 
 # Linux
-mkdir -p ~/.config/Javinizer
-cp configs/config.yaml ~/.config/Javinizer/config.yaml
-mkdir -p ~/.config/Javinizer/data
-cp data/javinizer.db ~/.config/Javinizer/data/javinizer.db
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/Javinizer"
+mkdir -p "$dir/data"
+cp configs/config.yaml "$dir/config.yaml"
+cp data/javinizer-backup.db "$dir/data/javinizer.db"
 ```
 
 Update `allowed_directories` to absolute paths (e.g. `~/Videos`,

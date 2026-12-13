@@ -17,20 +17,22 @@ application's separately tested Windows read/service support.
 
 Environment options:
 
-- `JAVINIZER_SYNC_E2E_PORT`: loopback port, default 18081.
+- `JAVINIZER_SYNC_E2E_PORT`: loopback port from 1024 to 65535, default 18081.
 - `JAVINIZER_SYNC_E2E_ORIGIN`: frontend origin, default `http://localhost:5181`.
-- `JAVINIZER_SYNC_E2E_MODE`: ready, disabled, missing, stale or future.
-- `JAVINIZER_SYNC_E2E_PAUSE_AFTER`: -1 for ungated work; 0 to pause before the
-  first claim; n to pause after n real applies.
+- `JAVINIZER_SYNC_E2E_MODE`: `ready` by default, or `disabled`, `missing`, `stale`, or `future`.
+- `JAVINIZER_SYNC_E2E_PAUSE_AFTER`: `-1` by default for ungated work. Use `0`
+  to pause before the first claim. A positive value pauses before the next
+  claim after that many successful apply calls, including unchanged receipts.
 
 First startup converts synthetic R18 COPY bytes and publishes durable evidence
 with production code. It seeds seven identities, protected names, Unicode,
 ambiguous display names and pagination (105 records). A managed actor carries
 historical credits, a manual display override and suppression plus a stale
 translation. `fixture.json` records identities, source keys and artifact digests.
-Restart retains the database, credentials, sessions and evidence timestamps;
-it never reseeds. Authentication uses the disposable admin/adminpassword123
-credentials, independently of inherited environment credentials.
+Restart reuses `names.db`, `auth.credentials.json`, `auth.sessions.json`, and
+evidence in `artifacts/<mode>` without reseeding. Disabled mode points to
+`artifacts/ready` but does not start the reader. The fixture uses the disposable
+`admin` and `adminpassword123` credentials, regardless of environment credentials.
 
 The readiness stdout line is `javinizer-sync-e2e: ready`. Disabled mode is ready
 without waiting for an artifact reader that intentionally does not run. SIGTERM
