@@ -103,14 +103,14 @@ func buildBrowserProxyURL(proxyProfile *models.ProxyProfile) (string, error) {
 	return u.String(), nil
 }
 
-func fetchWithBrowserConfig(parentCtx context.Context, targetURL string, browserCfg models.BrowserConfig, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (string, error) {
+func fetchWithBrowserConfig(parentCtx context.Context, targetURL string, browserCfg models.BrowserConfig, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (pageSnapshot, error) {
 	timeout := browserCfg.Timeout
 	if timeout <= 0 {
 		timeout = 30
 	}
 
 	if err := validateBrowserURL(targetURL); err != nil {
-		return "", err
+		return pageSnapshot{}, err
 	}
 
 	logging.Debugf("DMM Browser: Starting browser for %s (timeout: %ds)", redactLogURL(targetURL), timeout)
@@ -156,27 +156,27 @@ func fetchWithBrowserConfig(parentCtx context.Context, targetURL string, browser
 	ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	var bodyHTML string
+	var page pageSnapshot
 
 	actions := []chromedp.Action{
 		chromedp.ActionFunc(setAgeVerificationCookies),
 		chromedp.Navigate(targetURL),
 		chromedp.WaitReady("body"),
 		chromedp.Sleep(3 * time.Second),
-		chromedp.OuterHTML("html", &bodyHTML),
+		chromedp.Evaluate(`({html: document.documentElement.outerHTML, url: location.href})`, &page),
 	}
 
 	err := chromedp.Run(ctx, actions...)
 	if err != nil {
-		return "", fmt.Errorf("browser automation failed: %w", err)
+		return pageSnapshot{}, fmt.Errorf("browser automation failed: %w", err)
 	}
 
-	logging.Debugf("DMM Browser: ✓ Successfully fetched %d characters", len(bodyHTML))
-	return bodyHTML, nil
+	logging.Debugf("DMM Browser: ✓ Successfully fetched %d characters", len(page.HTML))
+	return page, nil
 }
 
-// fetchBrowserHTML uses the configured browser fetcher, or Chrome in production.
-func (s *scraper) fetchBrowserHTML(ctx context.Context, url string) (string, error) {
+// fetchBrowserPage uses the configured browser fetcher, or Chrome in production.
+func (s *scraper) fetchBrowserPage(ctx context.Context, url string) (pageSnapshot, error) {
 	if s.browserFetch != nil {
 		return s.browserFetch(ctx, url)
 	}

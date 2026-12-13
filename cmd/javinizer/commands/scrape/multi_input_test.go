@@ -195,6 +195,12 @@ func TestResolveScrapeIDs(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to read input file")
 	})
 
+	t.Run("keeps the DMM video query intact alongside its display ID", func(t *testing.T) {
+		const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search&i3_ord=11&dmmref=video_search"
+		ids, err := resolveScrapeIDs([]string{direct, "FSVSS-004", direct})
+		require.NoError(t, err)
+		require.Equal(t, []string{direct, "FSVSS-004"}, ids)
+	})
 	t.Run("preserves direct URL inputs without filesystem stat or path classification", func(t *testing.T) {
 		origStat := statInputFile
 		t.Cleanup(func() { statInputFile = origStat })

@@ -47,6 +47,9 @@ func TestNativeBrowserScrapeURLCookieAndRenderingContract(t *testing.T) {
 			r.URL.Path == "/av/content/", r.URL.RawQuery == "id=ipx00535" || r.URL.RawQuery == "id=ipx00536",
 			r.Method == http.MethodConnect && r.URL.Hostname() == "video.dmm.co.jp")
 		// Never tunnel TLS or forward unexpected browser background requests.
+		if r.URL.Hostname() == "api.video.dmm.co.jp" {
+			t.Error("a list redirect must not request a product title")
+		}
 		if r.Method != http.MethodGet || r.URL.Scheme != "http" || r.URL.Host != fixtureAuthority || r.Host != fixtureAuthority {
 			http.Error(w, "fixture proxy: upstream access forbidden", http.StatusForbidden)
 			return
@@ -72,7 +75,7 @@ func TestNativeBrowserScrapeURLCookieAndRenderingContract(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Query().Get("id") == "ipx00536" {
-			_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>Fixture unavailable</title></head><body>No movie metadata</body></html>`)
+			_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>Fixture unavailable</title></head><body>No movie metadata<script>history.replaceState(null, '', '/av/list/?id=ipx00536')</script></body></html>`)
 			return
 		}
 		_, _ = fmt.Fprint(w, `<!doctype html><html><head>

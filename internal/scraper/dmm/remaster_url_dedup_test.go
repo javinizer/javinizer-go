@@ -41,7 +41,10 @@ func TestRemasterVerificationDeduplicatesURLs(t *testing.T) {
 				urls = []string{"https://video.dmm.co.jp/av/content/?id=1rct00156h"}
 			}
 			page := `<table><tr><td>品番：</td><td>RCT-156-HD</td></tr></table>`
-			s.browserFetch = func(ctx context.Context, u string) (string, error) { hits[u]++; return page, nil }
+			s.browserFetch = func(ctx context.Context, u string) (pageSnapshot, error) {
+				hits[u]++
+				return pageSnapshot{HTML: page, URL: u}, nil
+			}
 			s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
 				if strings.Contains(u, "/search/=") {
 					html := ""

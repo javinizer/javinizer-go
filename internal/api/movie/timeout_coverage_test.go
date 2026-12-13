@@ -94,6 +94,23 @@ func TestMovieRoutesSucceedWhenScrapeOutlastsRequestTimeout(t *testing.T) {
 	}
 }
 
+func TestRescrapeCancelledDuringWorkflowDiscardsResult(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	poster := &auditPoster{}
+	wf := auditWorkflow{run: func(scrapeCtx context.Context) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		require.NoError(t, scrapeCtx.Err())
+		cancel()
+		return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "TEST-001"}}, &workflow.OrchestrationMeta{}, nil
+	}}
+	router, req := evidenceMovieRouter(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: poster}, true)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, req.WithContext(ctx))
+
+	require.Equal(t, http.StatusGatewayTimeout, response.Code)
+	require.JSONEq(t, `{"error":"scrape timed out"}`, response.Body.String())
+	require.Zero(t, poster.calls)
+}
 func TestMovieRoutesReturnGatewayTimeoutWhenScrapersAreUnavailable(t *testing.T) {
 	for _, tc := range []struct{ name, route, target, body string }{
 		{"scrape", "/scrape", "/scrape", `{"id":"TEST-001"}`},

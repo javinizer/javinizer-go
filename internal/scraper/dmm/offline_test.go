@@ -48,18 +48,18 @@ func stubDMMMetadataRequests(t *testing.T, s *scraper) {
 func stubDMMBrowser(t *testing.T, s *scraper, wantURL, html string, wantErr error) {
 	t.Helper()
 	calls := 0
-	s.browserFetch = func(ctx context.Context, url string) (string, error) {
+	s.browserFetch = func(ctx context.Context, url string) (pageSnapshot, error) {
 		calls++
 		assert.Equal(t, wantURL, url)
 		assert.NoError(t, ctx.Err())
-		return html, wantErr
+		return pageSnapshot{HTML: html, URL: url}, wantErr
 	}
 	t.Cleanup(func() { assert.Equal(t, 1, calls, "browser fetch must be exercised exactly once") })
 }
 
 func TestFetchBrowserHTML_DefaultValidatesBeforeLaunch(t *testing.T) {
 	s := &scraper{}
-	_, err := s.fetchBrowserHTML(context.Background(), "")
+	_, err := s.fetchBrowserPage(context.Background(), "")
 	assert.ErrorContains(t, err, "browser URL is required")
 }
 

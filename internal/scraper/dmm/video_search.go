@@ -64,7 +64,7 @@ func videoAVCID(raw string) string {
 
 func (s *scraper) findVideoProduct(ctx context.Context, sourceURL string, finalURL *url.URL) videoSearchContent {
 	cid := videoAVCID(sourceURL)
-	if cid == "" || (finalURL != nil && videoAVCID(finalURL.String()) != cid) {
+	if cid == "" || finalURL == nil || videoAVCID(finalURL.String()) != cid {
 		return videoSearchContent{}
 	}
 	for _, hit := range s.searchVideo(ctx, normalizeID(cid)) {

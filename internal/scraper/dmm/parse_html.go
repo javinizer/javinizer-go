@@ -1,6 +1,7 @@
 package dmm
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -74,8 +75,8 @@ func (s *scraper) parseHTMLWithOptions(ctx context.Context, doc *goquery.Documen
 		hit := s.findVideoProduct(ctx, sourceURL, doc.Url)
 		result.Title = strings.TrimSpace(hit.Title)
 		result.OriginalTitle = result.Title
-		if isDigitalCoverURL(hit.PackageImage.LargeURL) {
-			jsonldMetadata["cover_url"] = hit.PackageImage.LargeURL
+		if cover := hit.PackageImage.LargeURL; isDigitalCoverURL(cover) && getStringFromMetadata(jsonldMetadata, "cover_url") == "" {
+			jsonldMetadata["cover_url"] = cmp.Or(s.extractCoverURLNewSite(doc, ""), cover)
 		}
 	}
 	s.extractStructuredData(ctx, result, doc, sourceURL, isNewSite, jsonldMetadata)

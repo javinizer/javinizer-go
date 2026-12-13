@@ -103,9 +103,9 @@ func TestRemasterVerifyCancellation(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	s2, _ := newRemasterTestScraper(t)
 	s2.useBrowser = true
-	s2.browserFetch = func(ctx context.Context, u string) (string, error) {
+	s2.browserFetch = func(ctx context.Context, u string) (pageSnapshot, error) {
 		cancel2()
-		return "", context.Canceled
+		return pageSnapshot{}, context.Canceled
 	}
 	st, err = s2.verifyCandidateDisplayID(ctx2, "rct156h", []string{"https://video.dmm.co.jp/av/content/?id=1rct00156h"})
 	assert.ErrorIs(t, err, context.Canceled)

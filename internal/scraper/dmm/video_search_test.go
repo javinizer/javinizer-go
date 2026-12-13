@@ -47,6 +47,33 @@ func newVideoSearchScraper(rt http.RoundTripper) *scraper {
 	}
 }
 
+func TestVideoTitleFallbackPreservesPageCover(t *testing.T) {
+	const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
+	const hit = `{"id":"1fsvss00004","title":"VR product","packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"}}`
+	const og = `<meta property="og:image" content="https://fixtures.invalid/page.jpg">`
+	const product = `<script type="application/ld+json">{"@type":"Product","image":"https://fixtures.invalid/product.jpg"}</script>`
+	for _, tc := range []struct{ name, markup, want string }{
+		{"product before HTML", product + og, "https://fixtures.invalid/product.jpg"},
+		{"HTML before API", og, "https://fixtures.invalid/page.jpg"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.String() {
+				case direct:
+					return dmmFixtureResponse(r, 200, tc.markup), nil
+				case videoSearchAPIURL:
+					return dmmFixtureResponse(r, 200, searchBody(hit)), nil
+				default:
+					return dmmFixtureResponse(r, 404, ""), nil
+				}
+			}))
+			got, err := s.ScrapeURL(t.Context(), direct)
+			require.NoError(t, err)
+			require.Equal(t, "VR product", got.Title)
+			require.Equal(t, tc.want, got.CoverURL)
+		})
+	}
+}
 func TestVideoOnlyAVShell(t *testing.T) {
 	const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search&i3_ord=11&dmmref=video_search"
 	const cover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"
