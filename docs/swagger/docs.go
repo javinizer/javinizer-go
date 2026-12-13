@@ -6787,6 +6787,10 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 10
                 },
+                "offset": {
+                    "type": "integer",
+                    "example": 25
+                },
                 "path": {
                     "type": "string",
                     "example": "/path/to/vid"
@@ -6813,6 +6817,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.PathAutocompleteSuggestion"
                     }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },

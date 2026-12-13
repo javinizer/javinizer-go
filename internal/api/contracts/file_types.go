@@ -44,9 +44,10 @@ type BrowseResponse struct {
 
 // PathAutocompleteRequest represents a partial path autocomplete request.
 type PathAutocompleteRequest struct {
-	Path  string `json:"path" binding:"required" example:"/path/to/vid"`
-	Limit int    `json:"limit,omitempty" example:"10"`
-	Scope string `json:"scope,omitempty" example:"configure"`
+	Path   string `json:"path" binding:"required" example:"/path/to/vid"`
+	Limit  int    `json:"limit,omitempty" example:"10"`
+	Offset int    `json:"offset,omitempty" example:"25"`
+	Scope  string `json:"scope,omitempty" example:"configure"`
 }
 
 // PathAutocompleteSuggestion represents a single autocomplete suggestion.
@@ -60,5 +61,6 @@ type PathAutocompleteSuggestion struct {
 type PathAutocompleteResponse struct {
 	InputPath   string                       `json:"input_path" example:"/path/to/vid"`
 	BasePath    string                       `json:"base_path" example:"/path/to"`
+	Total       int                          `json:"total"`
 	Suggestions []PathAutocompleteSuggestion `json:"suggestions"`
 }

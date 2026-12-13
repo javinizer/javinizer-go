@@ -36,6 +36,7 @@ export interface BrowseResponse {
 
 export interface PathAutocompleteRequest {
 	path: string;
+	offset?: number;
 	limit?: number;
 	scope?: 'operation' | 'configure';
 }
@@ -50,6 +51,7 @@ export interface PathAutocompleteResponse {
 	input_path: string;
 	base_path: string;
 	suggestions: PathAutocompleteSuggestion[];
+	total: number;
 }
 
 export interface ScrapeRequest {

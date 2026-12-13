@@ -6,6 +6,7 @@ import type {
 	Config,
 	MediaPolicy,
 	MergePreset,
+	NFOOutputPolicy,
 	OperationMode,
 	ProfileOverrides,
 	ScalarMergeStrategy,
@@ -56,6 +57,15 @@ const mediaDownloads = [
 	'download_actress',
 ] as const;
 
+export function nfoFromSettings(
+	config: Config | null | undefined,
+	overrides: ProfileOverrides | undefined,
+): NFOOutputPolicy {
+	return (overrides?.metadata?.nfo?.enabled ?? config?.metadata?.nfo?.enabled) === false
+		? 'skip'
+		: 'write';
+}
+
 export function planFromSettings(
 	config: Config | null | undefined,
 	overrides: ProfileOverrides | undefined,
@@ -66,8 +76,7 @@ export function planFromSettings(
 	);
 	if (!operation) return null;
 	const plan = defaultApplyPlan(operation, destination);
-	if ((overrides?.metadata?.nfo?.enabled ?? config?.metadata?.nfo?.enabled) === false)
-		plan.nfo_output = 'skip';
+	plan.nfo_output = nfoFromSettings(config, overrides);
 	const downloadsOff = mediaDownloads.every(
 		(key) => (overrides?.output?.[key] ?? config?.output?.[key]) === false,
 	);
@@ -162,6 +171,14 @@ function validateApplyPlanEnums(plan: BatchApplyPlan): string[] {
 	return errors;
 }
 
+export function hasNoOutput(plan: BatchApplyPlan): boolean {
+	return (
+		(plan.video_operation === 'leave-in-place' || plan.video_operation === 'metadata-artwork') &&
+		plan.nfo_output === 'skip' &&
+		plan.media_policy === 'skip'
+	);
+}
+
 export function validateApplyPlan(plan: BatchApplyPlan | null): string[] {
 	if (!plan) return [m.apply_plan_err_select_operation()];
 	const errors = validateApplyPlanEnums(plan);
@@ -169,12 +186,7 @@ export function validateApplyPlan(plan: BatchApplyPlan | null): string[] {
 		errors.push(m.apply_plan_err_destination());
 	if (plan.video_operation !== 'leave-in-place' && plan.media_policy === 'replace')
 		errors.push(m.apply_plan_err_replace_requires_in_place());
-	if (
-		(plan.video_operation === 'leave-in-place' || plan.video_operation === 'metadata-artwork') &&
-		plan.nfo_output === 'skip' &&
-		plan.media_policy === 'skip'
-	)
-		errors.push(m.apply_plan_err_choose_output());
+	if (hasNoOutput(plan)) errors.push(m.apply_plan_err_choose_output());
 	if (plan.video_operation === 'leave-in-place' && !plan.merge)
 		errors.push(m.apply_plan_err_merge_policy());
 	return errors;
