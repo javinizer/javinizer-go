@@ -64,8 +64,14 @@ func TestContentIDCandidates_ContainsPPVPrefix(t *testing.T) {
 	assert.Greater(t, ppv, std, "PPV candidates come after standard prefixes")
 }
 
+func TestDigitBearingEditionCandidates(t *testing.T) {
+	for _, id := range []string{"1nhdtb943tk1", "118docp00159re01", "1abc123jo02", "5235gp11m00029", "dotm006tk1", "docp00159re01", "1abc012an02v02"} {
+		assert.Equal(t, []string{id}, ContentIDCandidates(id), id)
+	}
+}
+
 func TestRejectPartialCatalogNumbers(t *testing.T) {
-	for _, input := range []string{"-MFYD4K-224.1080p (1)", "MIDA4K-896", "EBWH8k-398", "mfyd4k224", "MFYD4.1080p (1)"} {
+	for _, input := range []string{"-MFYD4K-224.1080p (1)", "MIDA4K-896", "EBWH8k-398", "mfyd4k224", "MFYD4.1080p (1)", "MFYD4K-224", "MFYD8K-227", "MFYD4K-224TK1"} {
 		series, number := SplitSeriesAndNumber(input)
 		assert.Empty(t, series, input)
 		assert.Empty(t, number, input)

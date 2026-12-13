@@ -940,7 +940,8 @@ func variationCoreMatches(body []byte, normalizedQuery string) bool {
 			return true
 		}
 	}
-	return contentIDCoreMatch(data.ContentID, normalizedQuery)
+	return (data.ContentID != "" && r18devdump.ContentIDsEqualFold(data.ContentID, normalizedQuery)) ||
+		contentIDCoreMatch(data.ContentID, normalizedQuery)
 }
 
 // stripDMMPrefix removes DMM content ID prefix (leading digits)

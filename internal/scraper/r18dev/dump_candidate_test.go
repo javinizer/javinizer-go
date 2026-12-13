@@ -262,6 +262,25 @@ func TestSearchFromDump_NonCanonicalCandidateNotTrusted(t *testing.T) {
 	assert.Greater(t, int(atomic.LoadInt32(&tr.hits)), 1, "resolver probing runs when the canonical candidate is not in the dump")
 }
 
+func TestSearchDigitBearingContentID(t *testing.T) {
+	for _, id := range []string{"1nhdtb943tk1", "118docp00159re01", "5235gp11m00029"} {
+		t.Run(id, func(t *testing.T) {
+			tr := &byURLTransport{responder: func(_ int, path string) (int, string) {
+				if strings.HasSuffix(path, "/combined="+id+"/json") {
+					return 200, `{"content_id":"` + id + `","title_en":"Exact edition"}`
+				}
+				return 404, ""
+			}}
+			s, _ := newScraperWithBlockedHTTP(t, nil)
+			s.client.SetTransport(tr)
+			got, err := s.Search(t.Context(), strings.ToUpper(id))
+			require.NoError(t, err)
+			require.Equal(t, id, got.ContentID)
+			require.Equal(t, "Exact edition", got.Title)
+		})
+	}
+}
+
 func TestRejectPartialResolutionNumber(t *testing.T) {
 	for _, input := range []string{"-MFYD4K-224.1080p (1)", "MFYD4K-227", "MFYD8K-222"} {
 		t.Run(input, func(t *testing.T) {
