@@ -38,6 +38,7 @@ const uncensoredStudioPattern = `(?:1pon(?:do)?|10mu(?:sume)?|carib(?:bean(?:com
 const releaseSiteTLDPattern = `(?:com|net|org|cc|tv|la|me|xyz|top|vip|info|club|pw|jp|tw|cn|io|co|pro|site|fun|biz|ws|to|gg|su|ru|live)`
 
 var (
+	embeddedResolution           = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])([a-z]{2,8})([48]k)-\d{3,5}(?:[ez]?(?:hd|ai|h)?|[ab])(?:$|[^a-z0-9])`)
 	leadingDomainAtPrefixRegex   = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z0-9-]+\.)+` + releaseSiteTLDPattern + `@)+`)
 	leadingAtPrefixRegex         = regexp.MustCompile(`^(?:[^a-zA-Z0-9]*[^\s/\\@]+@)+`)
 	releaseSiteDomainPrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.` + releaseSiteTLDPattern + `[^a-z0-9]+)+`)
@@ -250,6 +251,12 @@ func (m *Matcher) matchBuiltinOrContentID(nameWithoutExt string, allowSuffixStri
 		return nil
 	}
 	nameWithoutExt = stripTrailingMediaBracketIDs(nameWithoutExt)
+	if loc := embeddedResolution.FindStringSubmatchIndex(nameWithoutExt); loc != nil {
+		series := strings.ToLower(nameWithoutExt[loc[2]:loc[3]])
+		if !separatedStopwords[series] && isKnownCatalogSeries(series) {
+			nameWithoutExt = nameWithoutExt[:loc[4]] + nameWithoutExt[loc[5]:]
+		}
+	}
 	if normalized := normalizeFusedRemasterFilename(nameWithoutExt, m.builtinPattern); normalized != "" {
 		nameWithoutExt = normalized
 	}

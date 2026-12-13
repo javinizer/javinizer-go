@@ -366,6 +366,32 @@ func TestBuildScrapeCmd_ManualInputUsedAsIDBypassingMatcher(t *testing.T) {
 	assert.NotEqual(t, "MATCHED-001", cmd.MovieID, "the filename matcher is bypassed when a manual input is present")
 }
 
+func TestUnmatchedNoisyFilenameRequiresManualID(t *testing.T) {
+	m, err := matcher.NewMatcher(&matcher.Config{})
+	require.NoError(t, err)
+	const path = "/2/-UNKNOWN4K-224.1080p (1).mkv"
+	for _, manual := range []bool{false, true} {
+		inputs := makeInputs(&stubWorkflow{scrapeResult: makeScrapeResult("ABC-224")})
+		inputs.Matcher = m
+		cfg := ScrapePhaseConfig{}
+		if manual {
+			cfg.RawInputOverride = map[string]string{path: "ABC-224"}
+		}
+		NewScrapePhase().Run(t.Context(), inputs, []string{path}, cfg)
+		got := inputs.Updater.(*stubUpdater).getResult(path)
+		require.NotNil(t, got)
+		if manual {
+			require.Equal(t, models.JobStatusCompleted, got.Status)
+			require.Equal(t, "ABC-224", got.Movie.ID)
+			continue
+		}
+		require.Equal(t, models.JobStatusFailed, got.Status)
+		require.Nil(t, got.Movie)
+		require.Contains(t, got.Error, "manual")
+		require.Equal(t, "-UNKNOWN4K-224.1080p (1).mkv", got.FileMatchInfo.Name)
+	}
+}
+
 func TestScrapePhase_Run_Success(t *testing.T) {
 	wf := &stubWorkflow{scrapeResult: makeScrapeResult("TEST-001")}
 	inputs := makeInputs(wf)

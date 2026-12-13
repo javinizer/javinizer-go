@@ -274,7 +274,7 @@ func SplitSeriesAndNumber(id string) (string, string) {
 
 	// Try already-normalized format: series575 (from normalizeID)
 	lowered := strings.ToLower(id)
-	if m := contentIDFullRegex.FindStringSubmatch(lowered); len(m) >= 4 {
+	if m := contentIDFullRegex.FindStringSubmatch(lowered); m != nil && (m[4] == "" || isAlpha(m[4])) {
 		return m[2], m[3]
 	}
 

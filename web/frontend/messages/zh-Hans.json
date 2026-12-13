@@ -55,6 +55,7 @@
   "review_video_unresolved": "未解决 — 不替换",
   "review_video_skip": "跳过此文件的整个应用",
   "review_video_replace": "替换已审核的视频",
+  "review_video_duplicate": "多个输入文件的输出路径相同，但文件内容可能不同。请检查影片 ID 或命名模板。",
   "review_video_blocked": "请刷新目标审核，解决或排除所有冲突后再应用。",
   "review_video_save_first": "请先保存元数据更改，再检查视频目标位置。",
   "review_video_review_failed": "视频目标审核失败",
