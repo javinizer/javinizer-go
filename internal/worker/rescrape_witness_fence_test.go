@@ -70,6 +70,13 @@ func TestRescrapeCommitLegFencedByWitness(t *testing.T) {
 	require.Error(t, err)
 	var cfe *EditAdmissionConflictError
 	require.ErrorAs(t, err, &cfe)
+	seedFamilyResult(store, "/f/b.mp4", "res-2", "CAN-1", "")
+	sibling, err := store.GetMovieResult("/f/b.mp4")
+	require.NoError(t, err)
+	before := store.SnapshotData()
+	err = wrapped.CommitFamilyAndProvenance("/f/a.mp4", incoming, cur.Revision, map[string]uint64{"/f/b.mp4": sibling.Revision}, nil, nil)
+	require.ErrorAs(t, err, &cfe)
+	require.Equal(t, before, store.SnapshotData())
 	after, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, "CAN-1", after.Movie.ID, "fenced commit leaves the row untouched")

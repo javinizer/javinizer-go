@@ -374,7 +374,8 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
-	deps.CoreDeps.GetRegistry().RegisterInstance(&slowStubScraper{})
+	started, release := make(chan struct{}), make(chan struct{})
+	deps.CoreDeps.GetRegistry().RegisterInstance(&blockedRescrapeScraper{started: started, release: release})
 
 	// Create job
 	job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-300.mp4"})
@@ -388,43 +389,47 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 	router := gin.New()
 	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
-	// Start rescrape in a goroutine
-	var wg sync.WaitGroup
-	var rec httptest.ResponseRecorder
-	wg.Add(1)
-
+	body, err := json.Marshal(contracts.BatchRescrapeRequest{
+		SelectedScrapers: []string{"slow-scraper"}, ManualSearchInput: "IPX-300",
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		body, _ := json.Marshal(contracts.BatchRescrapeRequest{
-			SelectedScrapers:  []string{"slow-scraper"},
-			ManualSearchInput: "IPX-300",
-		})
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(&rec, req)
+		defer close(done)
+		router.ServeHTTP(rec, req)
 	}()
-
-	// Wait a bit for the rescrape to start and capture the revision
-	time.Sleep(50 * time.Millisecond)
-
-	// Simulate concurrent modification by incrementing the revision
-	require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-300.mp4", 2))
-
-	// Wait for the rescrape to complete
-	wg.Wait()
-
-	// The rescrape should return 409 because the revision changed
+	select {
+	case <-started:
+		err = job.Results().SetFileResultRevision("/tmp/IPX-300.mp4", 2)
+	case <-done:
+		t.Fatalf("rescrape completed before Search: %d %s", rec.Code, rec.Body.String())
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("rescrape did not reach Search")
+	}
+	close(release)
+	<-done
+	require.NoError(t, err)
 	assert.Equal(t, http.StatusConflict, rec.Code, "Rescrape should return 409 when revision changed")
 }
 
-// slowStubScraper is a scraper that introduces a delay to allow concurrent modification
-type slowStubScraper struct {
+type blockedRescrapeScraper struct {
+	started chan struct{}
+	release chan struct{}
 }
 
-func (s *slowStubScraper) Name() string { return "slow-scraper" }
+func (s *blockedRescrapeScraper) Name() string { return "slow-scraper" }
 
-func (s *slowStubScraper) Search(_ context.Context, id string) (*models.ScraperResult, error) {
-	time.Sleep(100 * time.Millisecond)
+func (s *blockedRescrapeScraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
+	close(s.started)
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	releaseDate, _ := time.Parse("2006-01-02", "2024-01-15")
 	return &models.ScraperResult{
 		Source:        s.Name(),
@@ -438,15 +443,15 @@ func (s *slowStubScraper) Search(_ context.Context, id string) (*models.ScraperR
 	}, nil
 }
 
-func (s *slowStubScraper) GetURL(_ context.Context, id string) (string, error) {
+func (s *blockedRescrapeScraper) GetURL(_ context.Context, id string) (string, error) {
 	return "https://example.invalid/" + id, nil
 }
 
-func (s *slowStubScraper) IsEnabled() bool { return true }
+func (s *blockedRescrapeScraper) IsEnabled() bool { return true }
 
-func (s *slowStubScraper) Close() error { return nil }
+func (s *blockedRescrapeScraper) Close() error { return nil }
 
-func (s *slowStubScraper) Config() *models.ScraperSettings {
+func (s *blockedRescrapeScraper) Config() *models.ScraperSettings {
 	return &models.ScraperSettings{Enabled: true}
 }
 

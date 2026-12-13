@@ -128,53 +128,11 @@ func familySiblingRevisions(rm resultstore.Store, filePath, fallbackMovieID stri
 	return siblings
 }
 
-// commitRescrapeFamily commits result to filePath and the same movie to each
-// sibling part. Apply organizes every part from its own result, so a part left
-// behind would be filed with stale metadata. With siblings or a hook, every
-// revision is checked before the first write, so the family lands whole or not
-// at all; otherwise the store's own revision check decides.
 func commitRescrapeFamily(rm resultstore.Store, filePath string, result *resultstore.MovieResult, rev uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) error {
-	parts := make(map[string]*resultstore.MovieResult, len(siblings))
-	if result != nil && (beforeCommit != nil || len(siblings) > 0) {
-		expected := map[string]uint64{filePath: rev}
-		for fp, sibRev := range siblings {
-			expected[fp] = sibRev
-		}
-		siblingFMI := make(map[string]models.FileMatchInfo, len(siblings))
-		for fp, want := range expected {
-			curRev := uint64(0)
-			cur, err := rm.GetMovieResult(fp)
-			if err == nil && cur != nil {
-				curRev = cur.Revision
-			}
-			if curRev != want || (fp != filePath && cur == nil) {
-				return fmt.Errorf("conflict: expected revision %d for %s, got %d", want, fp, curRev)
-			}
-			if fp != filePath {
-				siblingFMI[fp] = cur.FileMatchInfo
-			}
-		}
-		if beforeCommit != nil {
-			beforeCommit()
-		}
-		for fp, fmi := range siblingFMI {
-			part := result.Clone()
-			part.FileMatchInfo = fmi
-			if part.Movie != nil && fmi.Name != "" {
-				part.Movie.OriginalFileName = fmi.Name
-			}
-			parts[fp] = part
-		}
+	if len(siblings) == 0 && beforeCommit == nil {
+		return rm.CommitResultAndProvenance(filePath, result, rev, prov)
 	}
-	if err := rm.CommitResultAndProvenance(filePath, result, rev, prov); err != nil {
-		return err
-	}
-	for fp, part := range parts {
-		if err := rm.CommitResultAndProvenance(fp, part, siblings[fp], prov); err != nil {
-			return err
-		}
-	}
-	return nil
+	return rm.CommitFamilyAndProvenance(filePath, result, rev, siblings, prov, beforeCommit)
 }
 
 func (p *rescrapePhase) CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error) {

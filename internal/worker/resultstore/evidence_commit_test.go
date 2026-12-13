@@ -60,9 +60,57 @@ func TestEvidenceCommitOptOutClearsReportPreservingLegacyAttribution(t *testing.
 	require.Nil(t, s.GetProvenance("a"))
 }
 
+func TestFamilyCommitPreservesPartIdentity(t *testing.T) {
+	s := New(2, []string{"a", "b"})
+	first := models.FileMatchInfo{Path: "a", Name: "part1.mp4", PartNumber: 1, MovieID: "ABC-001"}
+	second := models.FileMatchInfo{Path: "b", Name: "part2.mp4", PartNumber: 2, MovieID: "ABC-001"}
+	s.SetFileMatchInfo("a", first)
+	s.UpdateFileResult("a", &MovieResult{ResultID: "first", Movie: &models.Movie{ID: first.MovieID}})
+	s.UpdateFileResult("b", &MovieResult{ResultID: "second", FileMatchInfo: second, Movie: &models.Movie{ID: second.MovieID}})
+	candidate := &MovieResult{Movie: &models.Movie{ID: first.MovieID, OriginalFileName: first.Name, Title: "Updated"}}
+	require.NoError(t, s.CommitFamilyAndProvenance("a", candidate, 1, map[string]uint64{"b": 1}, nil, nil))
+	candidate.Movie.Title = "Changed afterward"
+	snap := s.SnapshotData()
+	for id, info := range map[string]models.FileMatchInfo{"first": first, "second": second} {
+		part := snap.Results[info.Path]
+		require.Equal(t, id, part.ResultID)
+		require.Equal(t, info, part.FileMatchInfo)
+		require.Equal(t, info.Name, part.Movie.OriginalFileName)
+		require.Equal(t, "Updated", part.Movie.Title)
+	}
+}
+
+func TestFamilyCommitChecksRevisionsBeforeAndAfterHook(t *testing.T) {
+	s := New(2, []string{"a", "b"})
+	for _, path := range []string{"a", "b"} {
+		s.UpdateFileResult(path, &MovieResult{ResultID: path, Movie: &models.Movie{Title: "old"}})
+	}
+	candidate := &MovieResult{Movie: &models.Movie{Title: "new"}}
+	prov := &ProvenanceData{OfflineEvidence: reportFixture("new")}
+	before := s.SnapshotData()
+	unexpected := func() { t.Fatal("invalid family ran the hook") }
+	for _, siblings := range []map[string]uint64{{"missing": 0}, {"b": 0}, {"a": 1}} {
+		require.ErrorContains(t, s.CommitFamilyAndProvenance("a", candidate, 1, siblings, prov, unexpected), "conflict:")
+	}
+	siblings := map[string]uint64{"b": 1}
+	require.ErrorContains(t, s.CommitFamilyAndProvenance("a", candidate, 0, siblings, prov, unexpected), "conflict:")
+	require.Equal(t, before, s.SnapshotData())
+	err := s.CommitFamilyAndProvenance("a", candidate, 1, siblings, prov, func() {
+		s.UpdateFileResult("b", &MovieResult{Movie: &models.Movie{Title: "edit"}})
+	})
+	require.ErrorContains(t, err, "conflict:")
+	after := s.SnapshotData()
+	require.Equal(t, before.Results["a"], after.Results["a"])
+	require.Equal(t, "edit", after.Results["b"].Movie.Title)
+	require.Equal(t, before.Provenance, after.Provenance)
+	require.Zero(t, candidate.Revision)
+}
+
 func TestEvidenceCommitConcurrentSnapshotsStayCoherent(t *testing.T) {
-	s := New(1, []string{"a"})
-	require.NoError(t, s.CommitResultAndProvenance("a", &MovieResult{ResultID: "stable", Movie: &models.Movie{Title: "0"}}, 0, &ProvenanceData{OfflineEvidence: reportFixture("0")}))
+	s := New(2, []string{"a", "b"})
+	for _, path := range []string{"a", "b"} {
+		require.NoError(t, s.CommitResultAndProvenance(path, &MovieResult{ResultID: path, Movie: &models.Movie{Title: "0"}}, 0, &ProvenanceData{FieldSources: map[string]string{"title": path}, OfflineEvidence: reportFixture("0")}))
+	}
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	bad := make(chan string, 1)
@@ -70,7 +118,7 @@ func TestEvidenceCommitConcurrentSnapshotsStayCoherent(t *testing.T) {
 		defer close(done)
 		for i := 1; i <= 400; i++ {
 			value := fmt.Sprint(i)
-			if err := s.CommitResultAndProvenance("a", &MovieResult{Movie: &models.Movie{Title: value}}, uint64(i), &ProvenanceData{OfflineEvidence: reportFixture(value)}); err != nil {
+			if err := s.CommitFamilyAndProvenance("a", &MovieResult{Movie: &models.Movie{Title: value}}, uint64(i), map[string]uint64{"b": uint64(i)}, &ProvenanceData{OfflineEvidence: reportFixture(value)}, nil); err != nil {
 				select {
 				case bad <- err.Error():
 				default:
@@ -82,7 +130,11 @@ func TestEvidenceCommitConcurrentSnapshotsStayCoherent(t *testing.T) {
 	wg.Go(func() {
 		for {
 			snap := s.SnapshotData()
-			if snap.Results["a"].Movie.Title != snap.Provenance["a"].OfflineEvidence.SnapshotDigest {
+			a, b := snap.Results["a"], snap.Results["b"]
+			if a.Revision != b.Revision || a.Movie.Title != b.Movie.Title ||
+				a.Movie.Title != snap.Provenance["a"].OfflineEvidence.SnapshotDigest ||
+				b.Movie.Title != snap.Provenance["b"].OfflineEvidence.SnapshotDigest ||
+				snap.Provenance["a"].FieldSources["title"] != "a" || snap.Provenance["b"].FieldSources["title"] != "b" {
 				select {
 				case bad <- "mixed snapshot":
 				default:
