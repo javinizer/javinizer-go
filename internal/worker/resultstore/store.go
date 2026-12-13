@@ -28,6 +28,7 @@ type Store interface {
 	GetCurrentMovieID(filePath string) string
 	CommitResult(filePath string, result *MovieResult, expectedRevision uint64) error
 	CommitResultAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, prov *ProvenanceData) error
+	CommitFamilyAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *ProvenanceData, beforeCommit func()) error
 	OtherResultUsesMovieID(excludePath string, movieID string) bool
 	GetMovieResult(filePath string) (*MovieResult, error)
 	CloneFileMatchInfo() map[string]models.FileMatchInfo

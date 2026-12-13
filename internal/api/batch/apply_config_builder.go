@@ -17,6 +17,21 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
+func applyOutputPolicy(opts *worker.ApplyPhaseConfig, output applyplan.Projection) {
+	opts.GenerateNFO = !output.SkipNFO
+	opts.ForceNFO = output.ForceNFO
+	opts.Download = !output.SkipDownload
+	opts.OverwriteExistingMedia = output.OverwriteExistingMedia
+}
+
+func resolveOutputMode(output applyplan.Projection, defaultMode, linkMode string) (*workflow.ResolvedSeamStrings, error) {
+	mode := string(output.OperationMode)
+	if mode == "" {
+		mode = defaultMode
+	}
+	return workflow.ResolveSeamStrings(workflow.SeamStringsInput{OperationMode: mode, LinkMode: linkMode})
+}
+
 // resolveOrganizeApplyConfig takes a parsed OrganizeRequest and returns
 // the fully-validated ApplyPhaseConfig. Handlers become thin:
 // parse request → call builder → launch. Builder is testable without gin.
@@ -29,11 +44,10 @@ func resolveOrganizeApplyConfig(
 	apiCfg := snap.APIConfig()
 	batchCfg := apiCfg.BatchConfig()
 	secCfg := apiCfg.SecurityConfig()
-	destination := req.Destination
-	operationInput := req.OperationMode
-	skipNFO := req.SkipNFO
-	skipDownload := req.SkipDownload
-	forceRenameFile := false
+	output := applyplan.Projection{
+		OperationMode: operationmode.OperationMode(req.OperationMode), Destination: req.Destination,
+		SkipNFO: req.SkipNFO, SkipDownload: req.SkipDownload,
+	}
 	videoPolicy := req.VideoCollisionPolicy
 	decisions := req.VideoCollisionDecisions
 	if req.Overrides != nil {
@@ -65,14 +79,9 @@ func resolveOrganizeApplyConfig(
 		if err != nil {
 			return worker.ApplyPhaseConfig{}, err
 		}
-		projection, _ := applyplan.Project(effective.Plan)
-		destination = projection.Destination
-		operationInput = string(projection.OperationMode)
-		skipNFO = projection.SkipNFO
-		skipDownload = projection.SkipDownload
-		forceRenameFile = projection.ForceRenameFile
+		output = *effective
 		if videoPolicy == "" {
-			videoPolicy = projection.VideoCollisionPolicy
+			videoPolicy = output.VideoCollisionPolicy
 		}
 	}
 	videoPolicy, policyErr := videocollision.Normalize(videoPolicy)
@@ -87,19 +96,12 @@ func resolveOrganizeApplyConfig(
 			return worker.ApplyPhaseConfig{}, fmt.Errorf("invalid video collision decision path")
 		}
 	}
-	resolved, seamErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{
-		OperationMode: func() string {
-			if operationInput != "" {
-				return operationInput
-			}
-			return batchCfg.OperationMode
-		}(),
-		LinkMode: req.LinkMode,
-	})
+	resolved, seamErr := resolveOutputMode(output, batchCfg.OperationMode, req.LinkMode)
 	if seamErr != nil {
 		return worker.ApplyPhaseConfig{}, seamErr
 	}
 	effectiveMode := resolved.OperationMode
+	destination := output.Destination
 	if effectiveMode == operationmode.OperationModePreview {
 		return worker.ApplyPhaseConfig{}, fmt.Errorf("preview mode should use the preview endpoint, not organize")
 	}
@@ -111,7 +113,7 @@ func resolveOrganizeApplyConfig(
 			return worker.ApplyPhaseConfig{}, fmt.Errorf("access denied to requested directory")
 		}
 	}
-	logging.Infof("Organize job %s: copy_only=%v operation_mode=%q link_mode=%q destination=%q", job.GetID(), req.CopyOnly, operationInput, req.LinkMode, destination)
+	logging.Infof("Organize job %s: copy_only=%v operation_mode=%q link_mode=%q destination=%q", job.GetID(), req.CopyOnly, resolved.OperationMode, req.LinkMode, destination)
 	applyOpts := worker.ApplyPhaseConfig{
 		OrganizeOptions: workflow.OrganizeOptions{
 			VideoCollisionPolicy:    videoPolicy,
@@ -120,7 +122,7 @@ func resolveOrganizeApplyConfig(
 			MoveFiles:               !req.CopyOnly,
 			LinkMode:                resolved.LinkMode,
 			ForceUpdate:             false,
-			ForceRenameFile:         forceRenameFile,
+			ForceRenameFile:         output.ForceRenameFile,
 			Skip:                    !effectiveMode.RequiresOrganize(),
 		},
 		MergeOptions: workflow.MergeOptions{ForceOverwrite: true},
@@ -132,9 +134,7 @@ func resolveOrganizeApplyConfig(
 			applyOpts.OrganizeOptions.VideoCollisionSelectedSources[filepath.Clean(source)] = true
 		}
 	}
-	applyOpts.GenerateNFO = !skipNFO
-	applyOpts.ForceNFO = planAware && !skipNFO
-	applyOpts.Download = !skipDownload
+	applyOutputPolicy(&applyOpts, output)
 	applyOpts.RetryFilePaths = append([]string(nil), req.RetryFilePaths...)
 	applyOpts.ExpectedApplyGeneration = req.ExpectedApplyGeneration
 	if jobStatus != nil {
@@ -187,7 +187,6 @@ func resolveUpdateApplyConfig(
 		if err != nil {
 			return worker.ApplyPhaseConfig{}, err
 		}
-		projection, _ := applyplan.Project(effective.Plan)
 		mergeOpts := legacyMergeOptions(effective.Plan)
 		mergeOpts.ForceOverwrite = effective.MergeOverride == applyplan.MergeOverrideForceOverwrite
 		mergeOpts.PreserveNFO = effective.MergeOverride == applyplan.MergeOverridePreserveNFO
@@ -195,10 +194,7 @@ func resolveUpdateApplyConfig(
 			OrganizeOptions: workflow.OrganizeOptions{Skip: true},
 			MergeOptions:    mergeOpts,
 		}
-		applyOpts.GenerateNFO = !projection.SkipNFO
-		applyOpts.ForceNFO = !projection.SkipNFO
-		applyOpts.Download = !projection.SkipDownload
-		applyOpts.OverwriteExistingMedia = projection.OverwriteExistingMedia
+		applyOutputPolicy(&applyOpts, *effective)
 	} else {
 		preset := req.Preset
 		scalarStrategy := req.ScalarStrategy

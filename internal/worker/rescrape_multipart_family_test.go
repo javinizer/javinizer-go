@@ -301,11 +301,11 @@ type failOnPathProvenanceCommitter struct {
 	err      error
 }
 
-func (f *failOnPathProvenanceCommitter) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
-	if filePath == f.failPath {
+func (f *failOnPathProvenanceCommitter) CommitFamilyAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) error {
+	if _, ok := siblings[f.failPath]; ok {
 		return f.err
 	}
-	return f.Store.CommitResultAndProvenance(filePath, result, expectedRevision, prov)
+	return f.Store.CommitFamilyAndProvenance(filePath, result, expectedRevision, siblings, prov, beforeCommit)
 }
 
 func TestCommitRescrapeFamily_SiblingCommitError(t *testing.T) {
@@ -329,6 +329,8 @@ func TestCommitRescrapeFamily_SiblingCommitError(t *testing.T) {
 		Movie:         &models.Movie{ID: "ABC-001", Title: "NEW"},
 	}
 
-	err := commitRescrapeFamily(committer, familyCD1, incoming, 3, map[string]uint64{familyCD2: 3}, nil, nil)
+	before := store.SnapshotData()
+	err := commitRescrapeFamily(committer, familyCD1, incoming, 3, map[string]uint64{familyCD2: 3}, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "new"}}, nil)
 	require.ErrorIs(t, err, wantErr)
+	require.Equal(t, before, store.SnapshotData())
 }

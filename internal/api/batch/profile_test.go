@@ -103,6 +103,54 @@ func doJSONReq(router *gin.Engine, method, path string, payload any) *httptest.R
 	return w
 }
 
+func TestBatchScrapeProfileSelection(t *testing.T) {
+	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
+	router, deps, rt, srcDir, _ := setupBatchProfileEnv(t)
+	p := seedProfileForBatch(t, deps, &profile.Profile{
+		ID: "selection", Slug: "selection", Name: "Selection",
+		SelectedScrapers: []string{"unavailable"},
+		Overrides: profile.ProfileOverrides{
+			Scrapers: &profile.ScrapersOverride{Priority: strSlicePtrTest("e2emock")},
+			Metadata: &profile.MetadataOverride{Priority: &config.PriorityConfig{Fields: map[string][]string{
+				"poster_url": {"__skip__"},
+				"cover_url":  {"__skip__"},
+			}}},
+		},
+	})
+	for i, tc := range []struct {
+		name      string
+		selection []string
+		wantMovie bool
+	}{
+		{"inherit", nil, false},
+		{"clear", []string{}, true},
+		{"override", []string{"e2emock"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(srcDir, fmt.Sprintf("GOOD-%03d.mp4", i+1))
+			require.NoError(t, os.WriteFile(file, []byte("video"), 0600))
+			body := map[string]any{"files": []string{file}, "profile_id": p.ID}
+			if tc.selection != nil {
+				body["selected_scrapers"] = tc.selection
+			}
+			w := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", body)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var resp contracts.BatchScrapeResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			require.True(t, rt.WaitBackgroundTasks(10*time.Second))
+			job, ok := deps.JobStore.GetBatchJob(resp.JobID)
+			require.True(t, ok)
+			result := job.GetStatus().Results[file]
+			require.NotNil(t, result)
+			require.Equal(t, tc.wantMovie, result.Movie != nil, result.Error)
+			if tc.wantMovie {
+				require.Empty(t, result.Movie.Poster.PosterURL)
+				require.Empty(t, result.Movie.Poster.CoverURL)
+			}
+		})
+	}
+}
+
 func TestBatchScrape_WithProfileIDAndNotFound(t *testing.T) {
 	t.Setenv("JAVINIZER_E2E_SCRAPERS", "true")
 	router, deps, rt, srcDir, dstDir := setupBatchProfileEnv(t)
@@ -719,11 +767,14 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 			return origRepo.FindByIDOrSlugOrName(ctx, q)
 		},
 	}
-	wRaceMissing := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{
-		Files:     []string{filePath},
-		ProfileID: profOn.ID,
+	wPinned := doJSONReq(router, http.MethodPost, "/api/v1/batch/scrape", contracts.BatchScrapeRequest{
+		Files:            []string{filePath},
+		ProfileID:        profOn.ID,
+		SelectedScrapers: []string{"unavailable"},
 	})
-	assert.Equal(t, http.StatusNotFound, wRaceMissing.Code)
+	require.Equal(t, http.StatusOK, wPinned.Code, wPinned.Body.String())
+	require.True(t, rt.WaitBackgroundTasks(10*time.Second))
+	assert.Equal(t, int32(1), lookupCount.Load())
 
 	deps.Repos.ProfileRepo = origRepo
 

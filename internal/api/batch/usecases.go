@@ -189,6 +189,7 @@ type StartScrapeInput struct {
 	Force               bool
 	ManualInputs        map[string]string
 	ProfileID           string
+	validatedSnapshot   *core.RuntimeSnapshot
 }
 
 // launchJobScrape starts the scrape phase and logs a launch failure. The
@@ -261,9 +262,12 @@ func startScrapeUseCase(
 	if err := offlineEvidenceScrapeAdmissionErr(rt, input.ShowOfflineEvidence, ctx); err != nil {
 		return nil, err
 	}
-	snap, err := rt.SnapshotForProfile(ctx, input.ProfileID)
-	if err != nil {
-		return nil, err
+	snap := input.validatedSnapshot
+	if snap == nil {
+		snap, err = rt.SnapshotForProfile(ctx, input.ProfileID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Auto-discover sibling multi-part files
@@ -367,7 +371,7 @@ func startScrapeUseCase(
 	}
 
 	scrapeOpts := worker.ScrapePhaseConfig{
-		SelectedScrapers: input.SelectedScrapers,
+		SelectedScrapers: snap.ResolveSelectedScrapers(input.SelectedScrapers),
 		Strict:           input.Strict,
 		Force:            input.Force,
 	}

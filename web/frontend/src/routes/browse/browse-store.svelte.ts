@@ -38,7 +38,6 @@ import {
 	nfoFromSettings,
 	normalizeApplyPlan,
 	planFromSettings,
-	projectLegacyPlan,
 	setMergeStrategies,
 	validateApplyPlan,
 } from '$lib/apply-plan';
@@ -786,20 +785,13 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	function continueToManual() {
 		if (selectedFiles.length === 0 || !planReady || !applyPlan || planErrors.length > 0) return;
 		const activeProfileId = selectedProfileId.trim();
-		const effectiveShowScrapers =
-			showScraperSelector || (selectedProfile?.selected_scrapers?.length ?? 0) > 0;
-		const effectiveScrapers = showScraperSelector
-			? selectedScrapers
-			: selectedProfile?.selected_scrapers?.length
-				? [...selectedProfile.selected_scrapers]
-				: [];
 		setPendingScrape(
 			buildPendingScrapeSnapshot({
 				files: selectedFiles,
 				applyPlan: normalizeApplyPlan(applyPlan),
 				migrationWarning: planMigrationWarning,
-				showScraperSelector: effectiveShowScrapers,
-				selectedScrapers: effectiveScrapers,
+				showScraperSelector,
+				selectedScrapers: showScraperSelector ? selectedScrapers : [],
 				force: forceRefresh,
 				...(activeProfileId ? { profileId: activeProfileId } : {}),
 			}),
@@ -810,14 +802,8 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	async function startBatchScrape() {
 		if (selectedFiles.length === 0 || !planReady || !applyPlan || planErrors.length > 0) return;
 		const plan = normalizeApplyPlan(applyPlan);
-		const legacy = projectLegacyPlan(plan);
 		const isUpdateMode = plan.video_operation === 'leave-in-place';
 		const activeProfileId = selectedProfileId.trim();
-		const effectiveSelectedScrapers = showScraperSelector
-			? selectedScrapers
-			: selectedProfile?.selected_scrapers?.length
-				? selectedProfile.selected_scrapers
-				: undefined;
 		scraping = true;
 		try {
 			const response = await apiClient.batchScrape({
@@ -826,9 +812,8 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				...(activeProfileId ? { profile_id: activeProfileId } : {}),
 				strict: false,
 				force: forceRefresh,
-				...legacy,
 				apply_plan: plan,
-				selected_scrapers: effectiveSelectedScrapers,
+				...(showScraperSelector ? { selected_scrapers: selectedScrapers } : {}),
 			});
 			showOfflineEvidence = false;
 			startJob(response.job_id);

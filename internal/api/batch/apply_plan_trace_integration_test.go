@@ -50,6 +50,7 @@ func TestApplyPlanTrace_RequestPersistenceAndEffectiveConfig(t *testing.T) {
 		{"rename in place", applyplan.VideoOperationRenameInPlace, false, operationmode.OperationModeInPlace, false, false},
 		{"rename file", applyplan.VideoOperationRenameFile, false, operationmode.OperationModeInPlaceNoRenameFolder, false, true},
 		{"leave in place", applyplan.VideoOperationLeaveInPlace, true, operationmode.OperationModeMetadataArtwork, true, false},
+		{"metadata and artwork", applyplan.VideoOperationMetadataArtwork, false, operationmode.OperationModeMetadataArtwork, true, false},
 	}
 
 	for _, tc := range tests {

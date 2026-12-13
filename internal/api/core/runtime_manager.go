@@ -10,6 +10,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/poster"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -258,9 +259,7 @@ type RuntimeSnapshot struct {
 	registry               *scraperutil.ScraperRegistry
 	apiCfg                 APIConfig
 	gen                    uint64
-	profileID              string
-	profileName            string
-	profileDestDir         string
+	runProfile             *profile.Profile
 	profileWorkflowFactory *workflow.WorkflowFactory
 	profileBatchJobFactory worker.BatchJobFactoryInterface
 	profilePosterManager   poster.PosterManagerInterface
@@ -312,7 +311,7 @@ func (r *APIRuntime) Snapshot() *RuntimeSnapshot {
 // rebuild only happens on a request that straddles a reload (rare), so the perf
 // cost is bounded.
 func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
-	if s.profileID != "" {
+	if s.ProfileID() != "" {
 		if s.profileWorkflowFactory == nil {
 			return nil, fmt.Errorf("workflow factory not available — check profile config and registry")
 		}
@@ -408,7 +407,7 @@ func newMatcherFromAPIConfig(apiCfg APIConfig) matcher.MatcherInterface {
 // the current-epoch lazy build path (buildBatchJobFactoryLocked), which is always
 // up-to-date by definition.
 func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
-	if s.profileID != "" {
+	if s.ProfileID() != "" {
 		return s.profileBatchJobFactory
 	}
 	r := s.rt

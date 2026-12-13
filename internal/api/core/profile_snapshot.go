@@ -26,10 +26,7 @@ var ErrProfileNotFound = errors.New("profile not found")
 type profileSnapshotEntry struct {
 	reloadGen       uint64
 	version         uint64
-	profileID       string
-	profileSlug     string
-	profileName     string
-	profileDestDir  string
+	runProfile      *profile.Profile
 	cfg             *config.Config
 	registry        *scraperutil.ScraperRegistry
 	apiCfg          APIConfig
@@ -50,7 +47,7 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 	buildFromSnap := func() poster.PosterManagerInterface {
 		return newPosterManagerFromConfig(r.deps.GetFs(), s.cfg)
 	}
-	if s.profileID != "" {
+	if s.ProfileID() != "" {
 		return buildFromSnap()
 	}
 	rs := r.GetRuntime()
@@ -108,28 +105,34 @@ func (s *RuntimeSnapshot) WorkerBatchConfig() worker.BatchJobConfig {
 	return workerBatchConfigFromAPIConfig(s.apiCfg)
 }
 
+// ResolveSelectedScrapers uses the profile version captured by this snapshot,
+// even if the profile has changed since the request was validated.
+func (s *RuntimeSnapshot) ResolveSelectedScrapers(requested []string) []string {
+	return s.runProfile.ResolveSelectedScrapers(requested)
+}
+
 // ProfileID returns the profile ID associated with the snapshot.
 func (s *RuntimeSnapshot) ProfileID() string {
-	if s == nil {
+	if s == nil || s.runProfile == nil {
 		return ""
 	}
-	return s.profileID
+	return s.runProfile.ID
 }
 
 // ProfileName returns the profile name associated with the snapshot.
 func (s *RuntimeSnapshot) ProfileName() string {
-	if s == nil {
+	if s == nil || s.runProfile == nil {
 		return ""
 	}
-	return s.profileName
+	return s.runProfile.Name
 }
 
 // ProfileDestinationDir returns the profile destination directory associated with the snapshot.
 func (s *RuntimeSnapshot) ProfileDestinationDir() string {
-	if s == nil {
+	if s == nil || s.runProfile == nil {
 		return ""
 	}
-	return s.profileDestDir
+	return s.runProfile.DestinationDir
 }
 
 // EffectiveProfileConfig computes the Effective Config for a profile against
@@ -254,10 +257,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	entry := &profileSnapshotEntry{
 		reloadGen:       baseGen,
 		version:         p.Version,
-		profileID:       p.ID,
-		profileSlug:     p.Slug,
-		profileName:     p.Name,
-		profileDestDir:  p.DestinationDir,
+		runProfile:      p,
 		cfg:             mergedCfg,
 		registry:        newReg,
 		apiCfg:          apiCfg,
@@ -302,9 +302,7 @@ func (r *APIRuntime) snapshotFromProfileEntry(entry *profileSnapshotEntry) *Runt
 		registry:               entry.registry,
 		apiCfg:                 entry.apiCfg,
 		gen:                    entry.reloadGen,
-		profileID:              entry.profileID,
-		profileName:            entry.profileName,
-		profileDestDir:         entry.profileDestDir,
+		runProfile:             entry.runProfile,
 		profileWorkflowFactory: entry.wfFactory,
 		profileBatchJobFactory: entry.batchJobFactory,
 		profilePosterManager:   entry.posterManager,

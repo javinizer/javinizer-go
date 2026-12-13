@@ -135,9 +135,10 @@ func TestSnapshotForProfile_CachingAndInvalidation(t *testing.T) {
 	overrideRegex := `(CUSTOM-\d+)`
 	overrideDisplay := "<ID> [PROFILE]"
 	p := &profile.Profile{
-		ID:   "prof-1",
-		Slug: "custom-profile",
-		Name: "Custom Profile",
+		ID:               "prof-1",
+		Slug:             "custom-profile",
+		Name:             "Custom Profile",
+		SelectedScrapers: []string{"dmm"},
 		Overrides: profile.ProfileOverrides{
 			Matching: &profile.MatchingOverride{
 				RegexPattern: &overrideRegex,
@@ -191,6 +192,7 @@ func TestSnapshotForProfile_CachingAndInvalidation(t *testing.T) {
 
 	updatedRegex := `(UPDATED-\d+)`
 	p.Overrides.Matching.RegexPattern = &updatedRegex
+	p.SelectedScrapers = []string{"r18dev"}
 	updatedModel, err := profile.EncodeModel(p)
 	require.NoError(t, err)
 	updatedModel.ID = model.ID
@@ -200,6 +202,9 @@ func TestSnapshotForProfile_CachingAndInvalidation(t *testing.T) {
 	snap3, err := rt.SnapshotForProfile(ctx, "prof-1")
 	require.NoError(t, err)
 	assert.Equal(t, updatedRegex, snap3.APIConfig().RegexPattern)
+	assert.Equal(t, []string{"dmm"}, snap1.ResolveSelectedScrapers(nil))
+	assert.Equal(t, []string{"dmm"}, snap2.ResolveSelectedScrapers(nil))
+	assert.Equal(t, []string{"r18dev"}, snap3.ResolveSelectedScrapers(nil))
 	assert.NotSame(t, snap1.Registry(), snap3.Registry())
 	assert.Zero(t, dump.closes.Load())
 
@@ -452,9 +457,9 @@ func TestSnapshotForProfile_AdditionalBranchesAndDoubleCheckRace(t *testing.T) {
 	assert.False(t, errors.Is(err, ErrProfileNotFound))
 
 	fallbackPosterSnap := &RuntimeSnapshot{
-		rt:        rt,
-		cfg:       cfg,
-		profileID: "prof-no-cached-pm",
+		rt:         rt,
+		cfg:        cfg,
+		runProfile: &profile.Profile{ID: "prof-no-cached-pm"},
 	}
 	assert.NotNil(t, fallbackPosterSnap.PosterManager())
 
@@ -479,11 +484,9 @@ func TestSnapshotForProfile_AdditionalBranchesAndDoubleCheckRace(t *testing.T) {
 	badCfg.Matching.RegexEnabled = true
 	badCfg.Matching.RegexPattern = badRegex
 	badRegexSnap := &RuntimeSnapshot{
-		rt:             rt,
-		cfg:            badCfg,
-		profileID:      "prof-bad-regex",
-		profileName:    "Bad Regex",
-		profileDestDir: "/dest/bad",
+		rt:         rt,
+		cfg:        badCfg,
+		runProfile: &profile.Profile{ID: "prof-bad-regex", Name: "Bad Regex", DestinationDir: "/dest/bad"},
 	}
 	assert.Equal(t, "Bad Regex", badRegexSnap.ProfileName())
 	assert.Equal(t, "/dest/bad", badRegexSnap.ProfileDestinationDir())
@@ -527,23 +530,21 @@ func TestSnapshotForProfile_AdditionalBranchesAndDoubleCheckRace(t *testing.T) {
 
 	rGen := rt.reloadGen
 	dupEntry := &profileSnapshotEntry{
-		reloadGen:   rGen,
-		version:     1,
-		profileID:   "prof-barrier",
-		profileName: "Duplicate Entry",
-		cfg:         cfg.Clone(),
-		registry:    scraperutil.NewScraperRegistry(),
+		reloadGen:  rGen,
+		version:    1,
+		runProfile: &profile.Profile{ID: "prof-barrier", Name: "Duplicate Entry"},
+		cfg:        cfg.Clone(),
+		registry:   scraperutil.NewScraperRegistry(),
 	}
 	existingSnap := rt.publishProfileSnapshotEntry(&profile.Profile{ID: "prof-barrier", Version: 1}, rGen, dupEntry)
 	assert.Equal(t, "Barrier Profile", existingSnap.ProfileName())
 
 	staleEntry := &profileSnapshotEntry{
-		reloadGen:   rGen + 99,
-		version:     1,
-		profileID:   "prof-stale",
-		profileName: "Stale Epoch Profile",
-		cfg:         cfg.Clone(),
-		registry:    scraperutil.NewScraperRegistry(),
+		reloadGen:  rGen + 99,
+		version:    1,
+		runProfile: &profile.Profile{ID: "prof-stale", Name: "Stale Epoch Profile"},
+		cfg:        cfg.Clone(),
+		registry:   scraperutil.NewScraperRegistry(),
 	}
 	staleSnap := rt.publishProfileSnapshotEntry(&profile.Profile{ID: "prof-stale", Version: 1}, rGen+99, staleEntry)
 	assert.Equal(t, "Stale Epoch Profile", staleSnap.ProfileName())

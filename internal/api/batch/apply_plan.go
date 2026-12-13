@@ -28,11 +28,11 @@ func normalizeScrapePlan(input StartScrapeInput) (*applyplan.Plan, applyplan.Pro
 	if input.ApplyPlan == nil {
 		return nil, applyplan.Projection{}, nil
 	}
-	plan, err := applyplan.Normalize(input.ApplyPlan)
+	projection, err := applyplan.Project(input.ApplyPlan)
 	if err != nil {
 		return nil, applyplan.Projection{}, err
 	}
-	projection, _ := applyplan.Project(plan)
+	plan := projection.Plan
 	m := input.MirrorPresence
 	if m.updatePresent && input.Update != nil && *input.Update != projection.Update {
 		return nil, applyplan.Projection{}, fmt.Errorf("update contradicts apply plan")
@@ -170,13 +170,21 @@ func reviewOverridesForUpdate(req contracts.UpdateRequest) (*contracts.ReviewApp
 }
 
 func reviewOverridesForOrganize(req contracts.OrganizeRequest) (*contracts.ReviewApplyOverrides, error) {
-	result := cloneReviewOverrides(req.Overrides)
+	return reviewOutputOverrides(req.Overrides, req.Has, req.OperationMode, req.Destination, req.SkipNFO, req.SkipDownload)
+}
+
+func reviewOverridesForPreview(req contracts.OrganizePreviewRequest) (*contracts.ReviewApplyOverrides, error) {
+	return reviewOutputOverrides(req.Overrides, req.Has, req.OperationMode, req.Destination, req.SkipNFO, req.SkipDownload)
+}
+
+func reviewOutputOverrides(overrides *contracts.ReviewApplyOverrides, has func(string) bool, mode, destination string, skipNFO, skipDownload bool) (*contracts.ReviewApplyOverrides, error) {
+	result := cloneReviewOverrides(overrides)
 	checks := []error{
 		validateVideoCollisionOverrides(result),
-		mergeStringOverride("operation_mode", &result.OperationMode, req.Has("operation_mode"), req.OperationMode),
-		mergeStringOverride("destination", &result.Destination, req.Has("destination"), req.Destination),
-		mergeBoolOverride("skip_nfo", &result.SkipNFO, req.Has("skip_nfo"), req.SkipNFO),
-		mergeBoolOverride("skip_download", &result.SkipDownload, req.Has("skip_download"), req.SkipDownload),
+		mergeStringOverride("operation_mode", &result.OperationMode, has("operation_mode"), mode),
+		mergeStringOverride("destination", &result.Destination, has("destination"), destination),
+		mergeBoolOverride("skip_nfo", &result.SkipNFO, has("skip_nfo"), skipNFO),
+		mergeBoolOverride("skip_download", &result.SkipDownload, has("skip_download"), skipDownload),
 	}
 	for _, err := range checks {
 		if err != nil {
@@ -186,41 +194,22 @@ func reviewOverridesForOrganize(req contracts.OrganizeRequest) (*contracts.Revie
 	return result, nil
 }
 
-func reviewOverridesForPreview(req contracts.OrganizePreviewRequest) (*contracts.ReviewApplyOverrides, error) {
-	result := cloneReviewOverrides(req.Overrides)
-	checks := []error{
-		validateVideoCollisionOverrides(result),
-		mergeStringOverride("operation_mode", &result.OperationMode, req.Has("operation_mode"), req.OperationMode),
-		mergeStringOverride("destination", &result.Destination, req.Has("destination"), req.Destination),
-		mergeBoolOverride("skip_nfo", &result.SkipNFO, req.Has("skip_nfo"), req.SkipNFO),
-		mergeBoolOverride("skip_download", &result.SkipDownload, req.Has("skip_download"), req.SkipDownload),
+func effectiveFromOverrides(base *applyplan.Plan, overrides *contracts.ReviewApplyOverrides) (*applyplan.Projection, error) {
+	projection, err := applyplan.Project(base)
+	if err != nil || projection.Plan == nil {
+		return nil, err
 	}
-	for _, err := range checks {
-		if err != nil {
-			return nil, err
-		}
-	}
-	return result, nil
-}
-func effectiveFromOverrides(base *applyplan.Plan, overrides *contracts.ReviewApplyOverrides) (*applyplan.EffectivePlan, error) {
-	plan := applyplan.Clone(base)
-	if plan == nil {
-		return nil, nil
-	}
-	mergeOverride := applyplan.MergeOverrideNone
 	if overrides == nil {
-		return &applyplan.EffectivePlan{Plan: plan, MergeOverride: mergeOverride}, nil
+		return &projection, nil
 	}
+	plan := projection.Plan
+	mergeOverride := applyplan.MergeOverrideNone
 	if plan.VideoOperation != applyplan.VideoOperationLeaveInPlace {
 		force := overrides.ForceOverwrite != nil && *overrides.ForceOverwrite
 		preserve := overrides.PreserveNFO != nil && *overrides.PreserveNFO
 		if overrides.Preset != nil || overrides.ScalarStrategy != nil || overrides.ArrayStrategy != nil || force || preserve {
 			return nil, fmt.Errorf("merge overrides are supported only for leave-in-place")
 		}
-	}
-	projection, err := applyplan.Project(plan)
-	if err != nil {
-		return nil, err
 	}
 	if overrides.OperationMode != nil {
 		resolved, resolveErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{OperationMode: *overrides.OperationMode})
@@ -309,9 +298,10 @@ func effectiveFromOverrides(base *applyplan.Plan, overrides *contracts.ReviewApp
 	} else if preserve {
 		mergeOverride = applyplan.MergeOverridePreserveNFO
 	}
-	normalized, err := applyplan.Normalize(plan)
+	output, err := applyplan.Project(plan)
 	if err != nil {
 		return nil, err
 	}
-	return &applyplan.EffectivePlan{Plan: normalized, MergeOverride: mergeOverride}, nil
+	output.MergeOverride = mergeOverride
+	return &output, nil
 }

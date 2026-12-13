@@ -2,6 +2,7 @@ package profile
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,15 @@ type Profile struct {
 	Version          uint64           `json:"version" yaml:"-"`
 	CreatedAt        time.Time        `json:"created_at" yaml:"-"`
 	UpdatedAt        time.Time        `json:"updated_at" yaml:"-"`
+}
+
+// ResolveSelectedScrapers returns a copy of the requested scraper list. A nil
+// request inherits the profile selection; an empty list clears it.
+func (p *Profile) ResolveSelectedScrapers(requested []string) []string {
+	if requested == nil && p != nil {
+		requested = p.SelectedScrapers
+	}
+	return slices.Clone(requested)
 }
 
 // NormalizeSlug converts input into a URL-safe lowercase slug.

@@ -1,5 +1,5 @@
 import type { BatchApplyPlan, BatchScrapeRequest, OperationMode } from '$lib/api/types';
-import { normalizePersistedApplyPlan, projectLegacyPlan } from '$lib/apply-plan';
+import { normalizePersistedApplyPlan } from '$lib/apply-plan';
 
 export type InputClass = 'auto' | 'manual-id' | 'manual-url';
 
@@ -72,9 +72,8 @@ export function buildManualScrapeRequest(
 			manual_inputs[row.filePath] = trimmed;
 		}
 	}
-	const plan = opts.apply_plan ? normalizePersistedApplyPlan(opts.apply_plan) : undefined;
-	const legacy = plan
-		? projectLegacyPlan(plan)
+	const intent = opts.apply_plan
+		? { apply_plan: normalizePersistedApplyPlan(opts.apply_plan) }
 		: {
 				destination: opts.destination,
 				operation_mode: opts.operation_mode,
@@ -90,9 +89,8 @@ export function buildManualScrapeRequest(
 		...(profileId ? { profile_id: profileId } : {}),
 		strict: false,
 		force: opts.force ?? false,
-		...legacy,
-		apply_plan: plan,
-		selected_scrapers: opts.selected_scrapers,
+		...intent,
+		...(opts.selected_scrapers !== undefined ? { selected_scrapers: opts.selected_scrapers } : {}),
 		manual_inputs: Object.keys(manual_inputs).length > 0 ? manual_inputs : undefined,
 	};
 }

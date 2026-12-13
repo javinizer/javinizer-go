@@ -24,25 +24,68 @@ func ScrapeReplacementProvenance(current, incoming *ProvenanceData) *ProvenanceD
 // CommitResultAndProvenance atomically writes a result and its provenance under
 // one store lock with optimistic revision checking.
 func (rt *ResultTracker) CommitResultAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, prov *ProvenanceData) error {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	return rt.CommitFamilyAndProvenance(filePath, result, expectedRevision, nil, prov, nil)
+}
+
+// CommitFamilyAndProvenance publishes all parts and their provenance atomically.
+// The optional beforeCommit hook runs outside the store lock. A revision conflict
+// before or after the hook prevents publication but does not undo hook effects.
+func (rt *ResultTracker) CommitFamilyAndProvenance(filePath string, result *MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *ProvenanceData, beforeCommit func()) error {
 	if result == nil {
 		return fmt.Errorf("cannot commit nil result")
 	}
+	validateLocked := func() error {
+		var revision uint64
+		if current := rt.Results[filePath]; current != nil {
+			revision = current.Revision
+		}
+		if revision != expectedRevision {
+			return fmt.Errorf("conflict: expected revision %d, got %d", expectedRevision, revision)
+		}
+		for path, want := range siblings {
+			current := rt.Results[path]
+			if path == filePath || current == nil || current.Revision != want {
+				return fmt.Errorf("conflict: expected sibling %s at revision %d", path, want)
+			}
+		}
+		return nil
+	}
+	if beforeCommit != nil {
+		rt.mu.RLock()
+		err := validateLocked()
+		rt.mu.RUnlock()
+		if err != nil {
+			return err
+		}
+		beforeCommit()
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if err := validateLocked(); err != nil {
+		return err
+	}
+	owned := rt.publishScrapeLocked(filePath, result, expectedRevision, prov, false)
+	for path, revision := range siblings {
+		rt.publishScrapeLocked(path, result, revision, prov, true)
+	}
+	rt.recalculateProgressLocked()
+	result.Revision, result.ResultID, result.FileMatchInfo = owned.Revision, owned.ResultID, owned.FileMatchInfo
+	return nil
+}
+
+func (rt *ResultTracker) publishScrapeLocked(filePath string, result *MovieResult, expectedRevision uint64, prov *ProvenanceData, sibling bool) *MovieResult {
 	current := rt.Results[filePath]
-	var revision uint64
-	if current != nil {
-		revision = current.Revision
-	}
-	if revision != expectedRevision {
-		return fmt.Errorf("conflict: expected revision %d, got %d", expectedRevision, revision)
-	}
 	owned := result.Clone()
 	if info, ok := rt.FileMatchInfo[filePath]; ok {
 		owned.FileMatchInfo = info
+	} else if sibling {
+		owned.FileMatchInfo = current.FileMatchInfo
+	}
+	if sibling && owned.Movie != nil && owned.FileMatchInfo.Name != "" {
+		owned.Movie.OriginalFileName = owned.FileMatchInfo.Name
 	}
 	owned.Revision = expectedRevision + 1
-	if current != nil && current.ResultID != "" {
+	if current != nil && (sibling || current.ResultID != "") {
 		owned.ResultID = current.ResultID
 	}
 	ownedProv := ScrapeReplacementProvenance(rt.Provenance[filePath], prov)
@@ -54,7 +97,5 @@ func (rt *ResultTracker) CommitResultAndProvenance(filePath string, result *Movi
 		}
 		rt.Provenance[filePath] = ownedProv
 	}
-	rt.recalculateProgressLocked()
-	result.Revision, result.ResultID, result.FileMatchInfo = owned.Revision, owned.ResultID, owned.FileMatchInfo
-	return nil
+	return owned
 }

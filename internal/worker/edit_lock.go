@@ -136,6 +136,11 @@ func (w *familyKeyedResultMap) CommitResultAndProvenance(filePath string, result
 	return err
 }
 
+func (w *familyKeyedResultMap) CommitFamilyAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) error {
+	_, err := w.CommitRescrape(filePath, result, expectedRevision, siblings, prov, beforeCommit)
+	return err
+}
+
 func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
 	keys := w.commitKeys(filePath, result)
 	for fp := range siblings {

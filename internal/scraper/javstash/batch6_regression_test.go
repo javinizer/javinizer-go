@@ -2,6 +2,7 @@ package javstash
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,46 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSearchAmbiguousSceneCodes(t *testing.T) {
+	first := scene{ID: "a", Code: "259LUXU-1500", Title: "First"}
+	second := scene{ID: "b", Code: "300LUXU-1500", Title: "Second"}
+	exact := scene{ID: "c", Code: "LUXU-1500", Title: "Exact"}
+	for _, tc := range []struct {
+		name   string
+		scenes []scene
+		want   *scene
+	}{
+		{"conflicting prefixes", []scene{first, second}, nil},
+		{"reversed prefixes", []scene{second, first}, nil},
+		{"later exact match", []scene{first, second, exact}, &exact},
+		{"one possible prefix", []scene{first}, &first},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var response graphQLResponse
+			response.Data.SearchScene = tc.scenes
+			body, err := json.Marshal(response)
+			require.NoError(t, err)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+			s := &scraper{enabled: true, client: NewTestClient(srv), apiKey: "key", baseURL: srv.URL + "/graphql", rateLimiter: ratelimit.NewLimiter(0)}
+			got, err := s.Search(t.Context(), "LUXU-1500")
+			if tc.want == nil {
+				require.Nil(t, got)
+				se, ok := models.AsScraperError(err)
+				require.True(t, ok)
+				require.Equal(t, models.ScraperErrorKindNotFound, se.Kind)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want.Code, got.ID)
+			require.Equal(t, tc.want.Title, got.Title)
+		})
+	}
+}
 
 func TestBatch6_SearchMatchesSceneCodeInsteadOfBlindlyPickingIndexZero(t *testing.T) {
 	t.Run("picks second scene matching requested code", func(t *testing.T) {

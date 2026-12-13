@@ -104,17 +104,15 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 				arrayPresent:       req.Has("array_strategy"),
 				updatePresent:      req.Has("update"),
 			},
-			SelectedScrapers: req.SelectedScrapers,
-			Strict:           req.Strict,
-			Force:            req.Force,
-			ManualInputs:     sanitizedManualInputs,
-			ProfileID:        req.ProfileID,
+			SelectedScrapers:  req.SelectedScrapers,
+			Strict:            req.Strict,
+			Force:             req.Force,
+			ManualInputs:      sanitizedManualInputs,
+			validatedSnapshot: snap,
 		})
 		if err != nil {
 			status := http.StatusBadRequest
-			if errors.Is(err, core.ErrProfileNotFound) {
-				status = http.StatusNotFound
-			} else if req.ShowOfflineEvidence && (errors.Is(err, core.ErrOfflineEvidenceShuttingDown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			if req.ShowOfflineEvidence && (errors.Is(err, core.ErrOfflineEvidenceShuttingDown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				status = http.StatusServiceUnavailable
 			}
 			c.JSON(status, contracts.ErrorResponse{Error: err.Error()})
