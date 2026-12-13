@@ -259,16 +259,18 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 }
 
 func selectMatchingScene(scenes []scene, searchTerm string) *scene {
-	var best *scene
-	bestGrade := scraperutil.MovieIDUnknown
+	picker := scraperutil.NewMovieIDPicker(searchTerm)
 	for i := range scenes {
-		grade := scraperutil.MatchMovieID(scenes[i].Code, searchTerm)
-		if grade >= scraperutil.MovieIDPrefixMissing && grade > bestGrade {
-			bestGrade = grade
-			best = &scenes[i]
+		picker.Offer(scenes[i].Code, scenes[i].Code)
+	}
+	if code, ok := picker.Pick(); ok {
+		for i := range scenes {
+			if scenes[i].Code == code {
+				return &scenes[i]
+			}
 		}
 	}
-	return best
+	return nil
 }
 
 func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResult, error) {
