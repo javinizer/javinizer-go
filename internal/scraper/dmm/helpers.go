@@ -168,14 +168,6 @@ func (s *scraper) extractCandidateURLs(doc *goquery.Document, contentID string) 
 		"/service/-/exchange/", // Exchange/redirect pages
 	}
 
-	// Only exclude video.dmm.co.jp if browser mode is disabled
-	if !s.useBrowser {
-		excludePatterns = append(excludePatterns, "video.dmm.co.jp") // New streaming platform uses JavaScript rendering
-		logging.Debug("DMM: Excluding video.dmm.co.jp URLs (browser mode disabled)")
-	} else {
-		logging.Debug("DMM: Including video.dmm.co.jp URLs (browser mode enabled)")
-	}
-
 	// Priority order (higher = better):
 	// 6. /mono/dvd/ (physical DVD pages - full metadata including actress data)
 	// 5. /digital/videoa/ or /digital/videoc/ (digital video DVD - full metadata)
@@ -231,6 +223,13 @@ func (s *scraper) extractCandidateURLs(doc *goquery.Document, contentID string) 
 			fullURL = href
 		} else {
 			return
+		}
+
+		if !s.useBrowser && strings.Contains(fullURL, "video.dmm.co.jp") {
+			cid := videoAVCID(fullURL)
+			if cid == "" || hrefCID != baseID || (contentIDLower != baseID && cid != contentIDLower) {
+				return
+			}
 		}
 
 		// Skip excluded patterns

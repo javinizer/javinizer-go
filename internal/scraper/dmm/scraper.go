@@ -61,7 +61,7 @@ type scraper struct {
 	envLookup          func(string) string
 	fs                 afero.Fs
 	// Optional per-instance I/O dependencies; nil preserves the production defaults.
-	browserFetch    func(context.Context, string) (string, error)
+	browserFetch    func(context.Context, string) (pageSnapshot, error)
 	thumbnailClient *resty.Client // actress thumbnail probes (no redirects); nil uses client
 	mediaClient     *resty.Client // screenshot placeholder checks; nil uses client
 

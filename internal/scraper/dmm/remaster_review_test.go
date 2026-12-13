@@ -55,13 +55,13 @@ func TestRemasterBrowserCandidateVerification(t *testing.T) {
 			s, _ := newRemasterTestScraper(t)
 			s.useBrowser = true
 			calls := 0
-			s.browserFetch = func(ctx context.Context, u string) (string, error) {
+			s.browserFetch = func(ctx context.Context, u string) (pageSnapshot, error) {
 				calls++
 				assert.Equal(t, "https://video.dmm.co.jp/av/content/?id=1rct00156h", u)
 				if tc.fail {
-					return "", errors.New("browser unavailable")
+					return pageSnapshot{}, errors.New("browser unavailable")
 				}
-				return `<table><tr><td>品番：</td><td>` + tc.display + `</td></tr></table>`, nil
+				return pageSnapshot{HTML: `<table><tr><td>品番：</td><td>` + tc.display + `</td></tr></table>`, URL: u}, nil
 			}
 			got, err := s.verifyCandidateDisplayID(context.Background(), "rct156h", []string{"https://video.dmm.co.jp/av/content/?id=1rct00156h"})
 			require.NoError(t, err)
@@ -81,9 +81,9 @@ func TestRemasterBrowserOnlyResolution(t *testing.T) {
 		return 404, ""
 	}})
 	calls := 0
-	s.browserFetch = func(ctx context.Context, u string) (string, error) {
+	s.browserFetch = func(ctx context.Context, u string) (pageSnapshot, error) {
 		calls++
-		return `<h1>Fixture product</h1><table><tr><td>品番：</td><td>RCT-156-HD</td></tr></table>`, nil
+		return pageSnapshot{HTML: `<h1>Fixture product</h1><table><tr><td>品番：</td><td>RCT-156-HD</td></tr></table>`, URL: u}, nil
 	}
 	cid, err := s.ResolveContentID("RCT-156H")
 	require.NoError(t, err)

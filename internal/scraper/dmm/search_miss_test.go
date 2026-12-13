@@ -374,8 +374,8 @@ func TestSearch_SuccessViaHTTP(t *testing.T) {
 func TestSearch_BrowserFetchErrorVideoDMM(t *testing.T) {
 	s, _ := newRemasterTestScraper(t)
 	s.useBrowser = true
-	s.browserFetch = func(ctx context.Context, url string) (string, error) {
-		return "", errors.New("no local chrome")
+	s.browserFetch = func(ctx context.Context, url string) (pageSnapshot, error) {
+		return pageSnapshot{}, errors.New("no local chrome")
 	}
 	s.cacheContentID(context.Background(), "ABF-030", "118abf030")
 	s.client.SetTransport(&remasterRoundTripper{serve: func(u string) (int, string) {
@@ -439,7 +439,7 @@ func TestScrapeURL_BrowserModeVideoDMM(t *testing.T) {
 	// installed on the test host, while still proving the command fails cleanly.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s.browserFetch = func(ctx context.Context, _ string) (string, error) { return "", ctx.Err() }
+	s.browserFetch = func(ctx context.Context, _ string) (pageSnapshot, error) { return pageSnapshot{}, ctx.Err() }
 	_, err := s.ScrapeURL(ctx, "https://video.dmm.co.jp/av/content/?id=test123")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }

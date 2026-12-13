@@ -260,8 +260,8 @@ func (s *scraper) verifyCandidateDisplayID(ctx context.Context, id string, urls 
 		}
 		var body string
 		if strings.HasPrefix(u, "https://video.dmm.co.jp/") && s.useBrowser {
-			var err error
-			body, err = s.fetchBrowserHTML(ctx, u)
+			page, err := s.fetchBrowserPage(ctx, u)
+			body = page.HTML
 			if err != nil {
 				if ctx.Err() != nil {
 					return displayUnverifiable, ctx.Err()

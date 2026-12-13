@@ -29,7 +29,8 @@ func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCand
 }
 
 func fetchWithBrowser(parentCtx context.Context, targetURL string, timeout int, proxyProfile *models.ProxyProfile, envLookup func(string) string, fs afero.Fs) (string, error) {
-	return fetchWithBrowserConfig(parentCtx, targetURL, models.BrowserConfig{Timeout: timeout}, proxyProfile, envLookup, fs)
+	page, err := fetchWithBrowserConfig(parentCtx, targetURL, models.BrowserConfig{Timeout: timeout}, proxyProfile, envLookup, fs)
+	return page.HTML, err
 }
 
 func TestBatch6_ScrapeURLPreservesCauseOnStatusZeroErrors(t *testing.T) {
@@ -73,7 +74,7 @@ func TestBatch6_ScrapeURLPreservesCauseOnStatusZeroErrors(t *testing.T) {
 			useBrowser:   true,
 			rateLimiter:  ratelimit.NewLimiter(0),
 			client:       resty.New(),
-			browserFetch: func(context.Context, string) (string, error) { return "", browserErr },
+			browserFetch: func(context.Context, string) (pageSnapshot, error) { return pageSnapshot{}, browserErr },
 		}
 		_, err := s.ScrapeURL(context.Background(), "https://video.dmm.co.jp/av/content/?id=ipx00535")
 		require.ErrorIs(t, err, browserErr)

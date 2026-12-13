@@ -25,6 +25,7 @@ func TestRedirectedDMMShell(t *testing.T) {
 			name                  string
 			browser               bool
 			httpBody, browserBody string
+			browserURL            string
 			direct                bool
 			browserErr            error
 			wantTitle             string
@@ -33,6 +34,7 @@ func TestRedirectedDMMShell(t *testing.T) {
 			{name: "shell without browser", httpBody: redirectedShellHTML},
 			{name: "direct probe shell", direct: true, httpBody: redirectedShellHTML},
 			{name: "shell after rendering", browser: true, httpBody: redirectedShellHTML, browserBody: redirectedShellHTML, wantCalls: 1},
+			{name: "browser returns to legacy site", browser: true, httpBody: redirectedShellHTML, browserBody: `<h1>Navigation</h1>`, browserURL: "https://www.dmm.co.jp/", wantCalls: 1},
 			{name: "rendered product", browser: true, httpBody: redirectedShellHTML, browserBody: redirectedProductHTML, wantTitle: "Verified product", wantCalls: 1},
 			{name: "server rendered product", httpBody: redirectedProductHTML, wantTitle: "Verified product"},
 			{name: "browser cancellation", browser: true, httpBody: redirectedShellHTML, browserErr: context.Canceled, wantCalls: 1},
@@ -69,10 +71,13 @@ func TestRedirectedDMMShell(t *testing.T) {
 					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 				}))
 				calls := 0
-				s.browserFetch = func(ctx context.Context, got string) (string, error) {
+				s.browserFetch = func(ctx context.Context, got string) (pageSnapshot, error) {
 					calls++
 					require.Equal(t, finalURL, got)
-					return tc.browserBody, tc.browserErr
+					if tc.browserURL != "" {
+						got = tc.browserURL
+					}
+					return pageSnapshot{HTML: tc.browserBody, URL: got}, tc.browserErr
 				}
 				var result *models.ScraperResult
 				var err error
@@ -141,9 +146,9 @@ func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 			if tc.reject {
 				s.client.GetClient().CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("redirect blocked") }
 			}
-			s.browserFetch = func(context.Context, string) (string, error) {
+			s.browserFetch = func(context.Context, string) (pageSnapshot, error) {
 				t.Fatal("must not launch browser for rejected/foreign redirect")
-				return "", nil
+				return pageSnapshot{}, nil
 			}
 			result, err := s.ScrapeURL(context.Background(), original)
 			require.Error(t, err)
@@ -193,10 +198,10 @@ func TestDMMRedirectKeepsOriginalRemasterIdentity(t *testing.T) {
 					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 				}))
 				calls := 0
-				s.browserFetch = func(_ context.Context, url string) (string, error) {
+				s.browserFetch = func(_ context.Context, url string) (pageSnapshot, error) {
 					calls++
 					require.Equal(t, target, url)
-					return product, nil
+					return pageSnapshot{HTML: product, URL: url}, nil
 				}
 				var result *models.ScraperResult
 				var err error

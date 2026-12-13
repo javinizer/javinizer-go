@@ -307,12 +307,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if isVideoDMMURL(url) && s.useBrowser {
 		logging.Debug("DMM: Using browser mode for video.dmm.co.jp page")
 
-		bodyHTML, err := s.fetchBrowserHTML(ctx, url)
+		page, err := s.fetchBrowserPage(ctx, url)
 		if err != nil {
 			return nil, fmt.Errorf("browser fetch failed: %w", err)
 		}
 
-		doc, err = goquery.NewDocumentFromReader(strings.NewReader(bodyHTML))
+		doc, err = page.document()
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse HTML from browser: %w", err)
 		}
@@ -334,7 +334,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 			)
 		}
 
-		doc, err = s.documentFromResponse(ctx, resp, url)
+		doc, err = s.documentFromResponse(ctx, resp)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse HTML: %w", err)
 		}
@@ -498,12 +498,12 @@ func (s *scraper) ScrapeURL(ctx context.Context, url string) (*models.ScraperRes
 	if isVideoDMMURL(url) && s.useBrowser {
 		logging.Debug("DMM ScrapeURL: Using browser mode for video.dmm.co.jp page")
 
-		bodyHTML, err := s.fetchBrowserHTML(ctx, url)
+		page, err := s.fetchBrowserPage(ctx, url)
 		if err != nil {
 			return nil, wrapDMMStatusZeroError("browser fetch failed", err)
 		}
 
-		doc, err = goquery.NewDocumentFromReader(strings.NewReader(bodyHTML))
+		doc, err = page.document()
 		if err != nil {
 			return nil, wrapDMMStatusZeroError("failed to parse HTML from browser", err)
 		}
@@ -540,7 +540,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, url string) (*models.ScraperRes
 				fmt.Sprintf("DMM returned status code %d", resp.StatusCode()))
 		}
 
-		doc, err = s.documentFromResponse(ctx, resp, url)
+		doc, err = s.documentFromResponse(ctx, resp)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse HTML: %w", err)
 		}
@@ -588,26 +588,33 @@ func isVideoDMMURL(rawURL string) bool {
 // documentFromResponse selects rendering and parsing from the final URL after
 // the HTTP client's existing redirect policy has accepted the response. Keep
 // the caller's original URL for the separate product-identity checks.
-func (s *scraper) documentFromResponse(ctx context.Context, resp *resty.Response, requestedURL string) (*goquery.Document, error) {
-	finalURL := requestedURL
+func (s *scraper) documentFromResponse(ctx context.Context, resp *resty.Response) (*goquery.Document, error) {
+	var finalURL string
 	if resp.RawResponse != nil && resp.RawResponse.Request != nil && resp.RawResponse.Request.URL != nil {
 		finalURL = resp.RawResponse.Request.URL.String()
 	}
 	if !s.CanHandleURL(finalURL) {
 		return nil, models.NewScraperNotFoundError("DMM", "redirect URL not handled by DMM scraper")
 	}
-	body := resp.String()
 	if isVideoDMMURL(finalURL) && s.useBrowser {
-		var err error
-		body, err = s.fetchBrowserHTML(ctx, finalURL)
+		page, err := s.fetchBrowserPage(ctx, finalURL)
 		if err != nil {
 			return nil, fmt.Errorf("browser fetch failed: %w", err)
 		}
+		return page.document()
 	}
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(body))
-	if err != nil {
-		return nil, err
+	return pageSnapshot{HTML: resp.String(), URL: finalURL}.document()
+}
+
+type pageSnapshot struct {
+	HTML string `json:"html"`
+	URL  string `json:"url"`
+}
+
+func (page pageSnapshot) document() (*goquery.Document, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(page.HTML))
+	if err == nil {
+		doc.Url, _ = url.Parse(page.URL)
 	}
-	doc.Url, _ = url.Parse(finalURL)
-	return doc, nil
+	return doc, err
 }
