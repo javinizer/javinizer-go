@@ -898,17 +898,14 @@ func contentIDCoreMatch(contentID, expectedDVDID string) bool {
 		return false
 	}
 
-	em := contentIDFullRegex.FindStringSubmatch(expectedDVDID)
-	if len(em) < 4 {
-		return false
-	}
-	if cSeries != em[2] {
+	series, number := r18devdump.SplitSeriesAndNumber(expectedDVDID)
+	if series == "" || cSeries != series {
 		return false
 	}
 	cNum, err1 := strconv.Atoi(cNumStr)
-	eNum, err2 := strconv.Atoi(em[3])
+	eNum, err2 := strconv.Atoi(number)
 	if err1 != nil || err2 != nil {
-		return cNumStr == em[3]
+		return cNumStr == number
 	}
 	return cNum == eNum
 }
@@ -943,7 +940,8 @@ func variationCoreMatches(body []byte, normalizedQuery string) bool {
 			return true
 		}
 	}
-	return contentIDCoreMatch(data.ContentID, normalizedQuery)
+	return (data.ContentID != "" && r18devdump.ContentIDsEqualFold(data.ContentID, normalizedQuery)) ||
+		contentIDCoreMatch(data.ContentID, normalizedQuery)
 }
 
 // stripDMMPrefix removes DMM content ID prefix (leading digits)

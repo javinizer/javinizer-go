@@ -55,6 +55,7 @@
   "review_video_unresolved": "未解決 — 置換しない",
   "review_video_skip": "このファイルの適用全体をスキップ",
   "review_video_replace": "確認済みの動画を置換",
+  "review_video_duplicate": "複数の入力ファイルの出力先パスが同じです。ファイルの内容は異なる場合があります。作品 ID または命名テンプレートを確認してください。",
   "review_video_blocked": "保存先を再確認し、すべての競合を解決または除外してから適用してください。",
   "review_video_save_first": "動画の出力先を確認する前にメタデータの変更を保存してください。",
   "review_video_review_failed": "動画の保存先を確認できませんでした",

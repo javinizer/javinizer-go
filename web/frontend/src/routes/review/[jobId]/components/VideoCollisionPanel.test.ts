@@ -29,6 +29,37 @@ describe('video collision review', () => {
 		await fireEvent.change(view.getByRole('combobox'), { target: { value: 'replace' } });
 		expect(onDecide).toHaveBeenCalledWith(item, 'replace');
 	});
+	it('explains duplicate paths without treating an unknown target as an empty file', async () => {
+		const duplicate = { ...item, kind: 'duplicate', destination_size: 0, review_token: undefined };
+		const props = {
+			report: { items: [duplicate], new: 0, replaced: 0, skipped: 0, unresolved: 1, same_file: 0 },
+			pending: false,
+			error: null,
+			blocked: true,
+			decisions: {},
+			onReview: vi.fn(),
+			onDecide: vi.fn(),
+		};
+		const view = render(VideoCollisionPanel, props);
+		expect(
+			view.getByText(/same output path.*contents may differ.*movie IDs or naming templates/),
+		).toBeTruthy();
+		expect(view.getByText(/library\/IPX-277/)).toBeTruthy();
+		expect(view.getByText('(1 MiB)')).toBeTruthy();
+		expect(view.queryByText('(0 B)')).toBeNull();
+		expect(view.getByText(/resolve or exclude all conflicts before Apply/)).toBeTruthy();
+		await view.rerender({
+			...props,
+			report: { ...props.report, items: [{ ...duplicate, destination_size: 1024 }] },
+		});
+		expect(view.getByText('(1 KiB)')).toBeTruthy();
+		await view.rerender({
+			...props,
+			report: { ...props.report, items: [{ ...item, destination_size: 0 }] },
+		});
+		expect(view.getByText('(0 B)')).toBeTruthy();
+	});
+
 	it('keeps a skipped new destination actionable after refresh and reload', async () => {
 		const skipped = { ...item, kind: 'new', review_token: undefined };
 		const competitor = { ...skipped, source: '/incoming/other.mp4' };

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,8 +79,8 @@ func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files [
 			// single-writer lock never serializes the per-file scrape workers
 			// (root cause of the 5→1 worker degradation).
 			fmi := inputs.FileMatchInfo[filePath]
-			cmd, fromMatcher := buildScrapeCmd(filePath, fmi, inputs, cfg)
-			outcome := scrapeFile(egCtx, filePath, fmi, cmd, fromMatcher, inputs, cfg)
+			cmd, origin := buildScrapeCmd(filePath, fmi, inputs, cfg)
+			outcome := scrapeFile(egCtx, filePath, fmi, cmd, origin, inputs, cfg)
 			// Broadcast per-file scrape progress over WebSocket so the frontend's
 			// messagesByFile populates and ProgressModal shows live per-file status.
 			// Mirrors main's realtime.ProgressAdapter which forwarded per-task
@@ -135,6 +136,16 @@ func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files [
 	inputs.Lifecycle.MarkCompleted()
 }
 
+type scrapeIDOrigin uint8
+
+const (
+	scrapeIDExplicit scrapeIDOrigin = iota
+	scrapeIDMatched
+	scrapeIDFilename
+)
+
+var bareScrapeID = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*$`)
+
 // isManualURLInput reports whether a manual input looks like an http(s) URL.
 // Mirrors rescrape_phase.go's manual-search URL detection. Post Phase-2
 // validation only http(s) URLs reach the scrape path (non-http schemes and
@@ -153,11 +164,11 @@ func buildScrapeCmd(
 	fmi models.FileMatchInfo,
 	inputs scrapePhaseInputs,
 	cfg ScrapePhaseConfig,
-) (scrape.ScrapeCmd, bool) {
+) (scrape.ScrapeCmd, scrapeIDOrigin) {
 	var movieID string
 	var rawInput string
 	var manualURL bool
-	movieIDFromMatcher := false
+	origin := scrapeIDExplicit
 	if raw, ok := cfg.RawInputOverride[filePath]; ok && strings.TrimSpace(raw) != "" {
 		trimmed := strings.TrimSpace(raw)
 		rawInput = trimmed
@@ -180,20 +191,20 @@ func buildScrapeCmd(
 			// phase, e.g. a restored E/Z catalog suffix) over the matcher's unvalidated
 			// heuristic — keeps the scrape ID consistent with the validated match result.
 			movieID = fmi.MovieID
-			movieIDFromMatcher = true
+			origin = scrapeIDMatched
 		} else {
-			movieID = ""
 			if inputs.Matcher != nil {
 				movieID = inputs.Matcher.MatchString(filepath.Base(filePath))
 			}
 			if movieID == "" {
+				origin = scrapeIDFilename
 				movieID = filepath.Base(filePath)
 				ext := filepath.Ext(movieID)
 				if ext != "" {
 					movieID = movieID[:len(movieID)-len(ext)]
 				}
 			} else {
-				movieIDFromMatcher = true
+				origin = scrapeIDMatched
 			}
 		}
 	}
@@ -219,7 +230,7 @@ func buildScrapeCmd(
 		// lock. Persistence runs in a dedicated pool off the critical path —
 		// see Run(). Single-scrape callers (CLI/API/rescrape) leave this false.
 		SkipPersist: inputs.MovieRepo != nil,
-	}, movieIDFromMatcher
+	}, origin
 }
 
 // interpretScrapeResult processes the workflow.Scrape result/error into a
@@ -384,7 +395,7 @@ func scrapeFile(
 	filePath string,
 	fmi models.FileMatchInfo,
 	cmd scrape.ScrapeCmd,
-	fromMatcher bool,
+	origin scrapeIDOrigin,
 	inputs scrapePhaseInputs,
 	cfg ScrapePhaseConfig,
 ) (outcome scrapeFileOutcome) {
@@ -393,7 +404,7 @@ func scrapeFile(
 		MovieID:  cmd.MovieID,
 	}
 
-	movieIDFromMatcher := fromMatcher || fmi.MovieID != ""
+	movieIDFromMatcher := origin == scrapeIDMatched || fmi.MovieID != ""
 	if fmi.MovieID == "" && cmd.MovieID != "" {
 		fmi.MovieID = cmd.MovieID
 	}
@@ -447,6 +458,10 @@ func scrapeFile(
 		Status:        models.JobStatusRunning,
 		StartedAt:     startTime,
 	})
+
+	if origin == scrapeIDFilename && cmd.MovieID != "" && !bareScrapeID.MatchString(cmd.MovieID) {
+		return interpretScrapeResult(filePath, fmi, cmd, startTime, taskCtx, inputs, nil, nil, errors.New("could not identify movie from filename; enter a manual ID or URL"), false)
+	}
 
 	// Step 2: Execute the scrape.
 	reporter := makeProgressReporter(inputs.Broadcaster, inputs.JobID, cmd.MovieID, JobEventPhaseScrape)

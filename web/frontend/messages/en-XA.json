@@ -57,6 +57,7 @@
   "review_video_unresolved": "[Unresolved — do not replace]",
   "review_video_skip": "[Skip entire Apply for this file]",
   "review_video_replace": "[Replace reviewed video]",
+  "review_video_duplicate": "[Multiple input files target the same output path. Their contents may differ. Check the movie IDs or naming templates.]",
   "review_video_blocked": "[Refresh the destination review, then resolve or exclude all conflicts before Apply.]",
   "review_video_save_first": "[Save metadata changes before reviewing video destinations.]",
   "review_video_review_failed": "[Video destination review failed]",

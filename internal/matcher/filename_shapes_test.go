@@ -153,6 +153,46 @@ func TestMatcher_CommonFilenameShapes(t *testing.T) {
 	}
 }
 
+func TestEmbeddedResolutionInCatalogID(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, id string
+		part     int
+	}{
+		{"-MFYD4K-224.1080p (1).mkv", "MFYD-224", 0},
+		{"-MFYD4K-227.1080p (1).mkv", "MFYD-227", 0},
+		{"-MIDA4K-896.1080p (1).mkv", "MIDA-896", 0},
+		{"EBWH4K-398.1080p (1).mkv", "EBWH-398", 0},
+		{"MFYD4K-222.1080p (1).mkv", "MFYD-222", 0},
+		{"site.com@mfyd8k-002-pt2.mkv", "MFYD-002", 2},
+		{"[IPX4k-535]-1080p.mkv", "IPX-535", 0},
+		{"RCT4K-156-HD-cd2.mkv", "RCT-156H", 2},
+		{"T28-123.mkv", "T28-123", 0},
+		{"S2M-012.mkv", "S2M-012", 0},
+		{"259LUXU-1683.mkv", "259LUXU-1683", 0},
+		{"S4K-123.mkv", "S4K-123", 0},
+		{"MFYD-224-4K.mkv", "MFYD-224", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := models.FileMatchInfo{Path: "/2/" + tc.name, Name: tc.name, Extension: ".mkv"}
+			match := m.MatchFile(file)
+			require.NotNil(t, match)
+			assert.Equal(t, tc.id, match.ID)
+			assert.Equal(t, tc.id, m.MatchString(tc.name))
+			assert.Equal(t, tc.part, match.PartNumber)
+			assert.Equal(t, tc.part != 0, match.IsMultiPart)
+			assert.Equal(t, file, match.File)
+		})
+	}
+	for _, name := range []string{"VIDEO4K-224.mkv", "SAMPLE8K-896.mkv", "MFYD4K-1080p.mkv", "XMFYD4K-224.mkv"} {
+		assert.Empty(t, m.MatchString(name), name)
+	}
+	custom, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: `^(MFYD4K-224)`})
+	require.NoError(t, err)
+	assert.Equal(t, "MFYD4K-224", custom.MatchString("MFYD4K-224.mkv"))
+}
+
 func TestMatcher_DotSeparatedTrailingSiteMultipart(t *testing.T) {
 	m, err := NewMatcher(&Config{})
 	require.NoError(t, err)

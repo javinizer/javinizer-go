@@ -11,6 +11,8 @@ const t28Series = "t28"
 
 var contentIDFullRegex = regexp.MustCompile(`^(\d*)([a-z]+)(\d+)(.*)$`)
 
+var compoundContentIDRegex = regexp.MustCompile(`^(?:\d+[a-z]+\d+(?:[a-z]+\d+)+|[a-z]+\d+(?:(?:sp|br|b)?tk\d|(?:re|jo)\d{2}|an\d{2}v\d{2}))$`)
+
 // wideNumericCIDRegex recognizes prefixless content IDs with at least five
 // number digits. Five-digit raw identities keep their historical meaning;
 // wider server numbers must not lose their literal marker or leading zeros.
@@ -48,7 +50,7 @@ func contentIDCandidates(id string, markerAware bool) []string {
 		}
 	}
 	if series == "" || numStr == "" {
-		if direct != "" && underscoreContentIDRegex.MatchString(direct) {
+		if underscoreContentIDRegex.MatchString(direct) || compoundContentIDRegex.MatchString(direct) {
 			return []string{direct}
 		}
 		return nil
@@ -274,7 +276,7 @@ func SplitSeriesAndNumber(id string) (string, string) {
 
 	// Try already-normalized format: series575 (from normalizeID)
 	lowered := strings.ToLower(id)
-	if m := contentIDFullRegex.FindStringSubmatch(lowered); len(m) >= 4 {
+	if m := contentIDFullRegex.FindStringSubmatch(lowered); m != nil && (m[4] == "" || isAlpha(m[4])) {
 		return m[2], m[3]
 	}
 

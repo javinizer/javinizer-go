@@ -55,6 +55,7 @@
   "review_video_unresolved": "未解決 — 不取代",
   "review_video_skip": "略過此檔案的整個套用",
   "review_video_replace": "取代已審核的影片",
+  "review_video_duplicate": "多個輸入檔案的輸出路徑相同，但檔案內容可能不同。請檢查影片 ID 或命名範本。",
   "review_video_blocked": "請重新整理目標審核，解決或排除所有衝突後再套用。",
   "review_video_save_first": "請先儲存中繼資料變更，再檢查影片目的位置。",
   "review_video_review_failed": "影片目標審核失敗",
