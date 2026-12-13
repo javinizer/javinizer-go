@@ -20,6 +20,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMatcher_BuiltinPathParity(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		dir, name, id, matchedBy, marker string
+	}{
+		{"other", "hhd800.com@IPX-535-HD-pt2.mp4", "IPX-535H", "builtin", "HD"},
+		{"other", "x265 1rct00156h-pt2.mp4", "1RCT00156H", "contentid", ""},
+		{"other", "Ⱥ IPX-535-pt2.mp4", "IPX-535", "builtin", ""},
+		{"IPX-535E-4k", "pt2.mp4", "IPX-535E", "builtin", ""},
+		{"IPX-535-pt1", "pt2.mp4", "IPX-535", "builtin", ""},
+	} {
+		path := tc.dir + "/" + tc.name
+		t.Run(path, func(t *testing.T) {
+			file := models.FileMatchInfo{Name: tc.name, Path: path, Extension: ".mp4"}
+			assert.Equal(t, tc.id, m.MatchString(path))
+			assert.Equal(t, &MatchResult{
+				File: file, ID: tc.id, MatchedBy: tc.matchedBy, RemasterMarker: tc.marker,
+				PartNumber: 2, PartSuffix: "-pt2", MultipartPattern: PatternExplicit, IsMultiPart: true,
+			}, m.MatchFile(file))
+		})
+	}
+}
+
+func TestMatcher_UnicodePrefixExpandsWhenLowercased(t *testing.T) {
+	m, err := NewMatcher(&Config{})
+	require.NoError(t, err)
+	assert.Equal(t, "IPX-535", m.MatchString("Ⱥ IPX-535.mp4"))
+}
+
+func TestMatcher_CustomRegexInputDifference(t *testing.T) {
+	m, err := NewMatcher(&Config{RegexEnabled: true, RegexPattern: `^(special)/IPX-535\.mp4$`})
+	require.NoError(t, err)
+	file := models.FileMatchInfo{Name: "IPX-535.mp4", Path: "special/IPX-535.mp4", Extension: ".mp4"}
+	assert.Equal(t, "SPECIAL", m.MatchString(file.Path))
+	assert.Equal(t, &MatchResult{File: file, ID: "IPX-535", MatchedBy: "builtin"}, m.MatchFile(file))
+}
+
 func TestMatcher_MatchFile(t *testing.T) {
 	cfg := &Config{
 		RegexEnabled: false,

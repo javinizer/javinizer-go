@@ -1169,11 +1169,6 @@ func splitRemasterMarker(remainder string) (string, string, string) {
 	return marker, catalogSuffix, remainder[m[5]:]
 }
 
-func remasterMarkerSpelling(remainder string) (string, string) {
-	spelling, catalogSuffix, _ := splitRemasterMarker(remainder)
-	return spelling, catalogSuffix
-}
-
 func foldRemasterMarker(spelling string) string {
 	if spelling == "HD" {
 		return "H"
@@ -1315,14 +1310,6 @@ func contentIDPrefixMatch(s string) (idText string, remainder string) {
 		start = channel[2]
 	}
 	return s[start:end], strings.TrimSpace(s[end:])
-}
-
-func matchContentIDShape(s string) string {
-	idText, _ := contentIDPrefixMatch(s)
-	if idText == "" {
-		return ""
-	}
-	return strings.ToUpper(idText)
 }
 
 func isResolutionToken(idText string) bool {
