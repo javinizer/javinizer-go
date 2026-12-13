@@ -224,19 +224,7 @@ func primeDuplicateClaims(ctx context.Context, wf workflow.WorkflowInterface, tr
 // it is never mislabeled as a per-file priming timeout.
 func planPrimingRecovered(batchCtx, primeCtx context.Context, planner workflow.DuplicatePrimingPlanner, item applyItem, cmd workflow.ApplyCmd, inputs applyPhaseInputs, cfg ApplyPhaseConfig, primeBudget time.Duration) (priming organizer.DuplicatePriming, recorded *applyFileOutcome, err error) {
 	outcome := applyFileOutcome{FilePath: item.filePath, MovieID: item.movie.ID, DryRun: cfg.DryRun}
-	// Mirror prepareApplyItem's recoveryContext assembly field-for-field: the
-	// recorded failure is indistinguishable from a worker-side panic.
-	rc := recoveryContext{
-		filePath:         item.filePath,
-		fmi:              item.fileResult.FileMatchInfo,
-		movie:            item.fileResult.Movie,
-		provenance:       inputs.Provenance[item.filePath],
-		updater:          inputs.Updater,
-		broadcast:        broadcastFailure(inputs.Broadcaster, inputs.JobID, item.movie.ID, jobEventPhaseApply, "Apply"),
-		startTime:        time.Now(),
-		editLockFn:       inputs.EditLockFn,
-		promoteWitnessFn: inputs.PromoteWitnessFn,
-	}
+	rc := applyRecoveryContext(inputs, item.filePath, item.fileResult, item.movie.ID, time.Now())
 	// Post-recovery bookkeeping is deferred FIRST so it runs AFTER the
 	// recovery func below (LIFO) — recover() only bites when called directly
 	// by a deferred function, exactly like prepareApplyItem's dual-defers.
@@ -765,19 +753,7 @@ func prepareApplyItem(ctx context.Context, item applyItem, inputs applyPhaseInpu
 	}
 
 	outcome := applyFileOutcome{FilePath: item.filePath, MovieID: item.movie.ID, DryRun: cfg.DryRun}
-	// Mirror applyFile's recoveryContext assembly field-for-field; the
-	// poster-claim release stays at the worker boundary (fan-out per-item).
-	rc := recoveryContext{
-		filePath:         item.filePath,
-		fmi:              item.fileResult.FileMatchInfo,
-		movie:            item.fileResult.Movie,
-		provenance:       inputs.Provenance[item.filePath],
-		updater:          inputs.Updater,
-		broadcast:        broadcastFailure(inputs.Broadcaster, inputs.JobID, item.movie.ID, jobEventPhaseApply, "Apply"),
-		startTime:        time.Now(),
-		editLockFn:       inputs.EditLockFn,
-		promoteWitnessFn: inputs.PromoteWitnessFn,
-	}
+	rc := applyRecoveryContext(inputs, item.filePath, item.fileResult, item.movie.ID, time.Now())
 	// Post-recovery bookkeeping is deferred FIRST so it runs AFTER the
 	// recovery func below (LIFO) — recover() only bites when called directly
 	// by a deferred function, exactly like applyFile's defer site.
@@ -811,11 +787,11 @@ func prepareApplyItem(ctx context.Context, item applyItem, inputs applyPhaseInpu
 // ordering rule reproduces a DIFFERENT comparison (e.g. lowercase sort
 // orders "z" AFTER "_" while the fold orders "Z" BEFORE "_") — a concurrent
 // multi-key review edit then deadlocks against this write-back.
-func applyFamilyLock(inputs applyPhaseInputs, aliasID, canonicalID string) func() {
+func applyFamilyLock(inputs applyPhaseInputs, ids ...string) func() {
 	if inputs.EditLockFn == nil {
 		return func() {}
 	}
-	return inputs.EditLockFn(aliasID, canonicalID)
+	return inputs.EditLockFn(ids...)
 }
 
 // applyFamilyKeyIDs extracts the matcher alias (edit-lock identity) and the
@@ -939,6 +915,13 @@ func interpretApplyResult(
 		cfg.PostApplyFunc(taskCtx, afc, afr)
 	}
 
+	wb := fileWriteback{path: filePath, movie: movie, inputs: &inputs, provenance: inputs.Provenance[filePath]}
+	if afc != nil {
+		aliasID, canonicalID := applyFamilyKeyIDs(afc)
+		wb.includeID(aliasID)
+		wb.includeID(canonicalID)
+	}
+
 	if applyErr != nil {
 		errMsg := applyErr.Error()
 		errorCode := ""
@@ -965,120 +948,76 @@ func interpretApplyResult(
 			errMsg = "organization canceled"
 		}
 		now := time.Now()
-		// Preserve the prior scrape-phase Movie on the apply-failure path.
-		// Main's process_organize.go returned early on organizeErr WITHOUT
-		// mutating the per-file FileResult, so the Movie that the scrape
-		// phase populated survived for inspection/retry on failed-apply rows.
-		// UpdateFileResult replaces the whole struct (preserving only ResultID
-		// + Revision), so without Movie set here, the API response for the
-		// failed-apply row loses its movie payload and /review/[jobId] can't
-		// render the movie card / poster preview. Same dropped-on-failure-path
-		// pattern fixed for FileMatchInfo in commit 6249de64.
-		// Live-session merge (not whole-struct replace): the review-editable
-		// set keeps the LIVE value when the user edited it mid-phase
-		// (codex P6-B); phase-computed fields still come from the frozen
-		// movie. Falls back to whole-struct write when no result exists yet
-		// (early-fail paths in phase tests create rows on demand).
-		// Serialize with concurrent review edits (codex r11 P1): publication of
-		// the merged write-back happens under the movie family key.
-		// codex r37 P2: lock BOTH identity keys — edits hold the matcher
-		// alias while afc.Match.MovieID was rewritten to the canonical ID.
-		aliasID, canonicalID := applyFamilyKeyIDs(afc)
-		unlock := applyFamilyLock(inputs, aliasID, canonicalID)
-		defer unlock()
-
-		// codex P2-C/D: settled-rekey skip runs UNDER the family key; the
-		// callback's mismatch return is the net for rekeys landing mid-write.
-		// codex P2: fence the FAILURE write-back (and panic-converted failures
-		// land here too) behind outstanding promote witnesses — its revision
-		// bump would make startup arbitrate the failed refresh as committed.
-		if mid := strings.TrimSpace(movie.ID); mid != "" && inputs.PromoteWitnessFn != nil && inputs.PromoteWitnessFn(mid) {
-			logging.Warnf("[Apply] skipping failure write-back for %s — promote witness for %s unresolved; restart reconciles", filePath, mid)
-		} else if !writebackPreSkipped(inputs.Updater, movie, filePath, "Apply") {
-			// R10-6: state+provenance publish under ONE acquisition — a persist
-			// snapshot between the two never observes mismatched halves.
-			publicationStale := errors.Is(applyErr, database.ErrApplyPublicationStale)
-			updateFailure := func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
-				if applyWritebackIdentityMismatch(movie, current) {
-					logging.Warnf("[Apply] skipping write-back for %s — result rekeyed to %s mid-phase", filePath, current.FileMatchInfo.MovieID)
-					return current, prov, nil
-				}
-				fm := applyMatchFollowedByLiveIdentity(afc.Match, current)
-				if !publicationStale {
-					current.FileMatchInfo = fm
-					current.Movie = mergeApplyWritebackMovie(afc.reviewBaseline, movie, movie, current.Movie, afc.MovieResult, current, inputs.MovieRepo != nil)
-				}
-				if errorCode != "" && samePosterCropIntent(movie, current.Movie) &&
-					// codex r7 P2: never resurrect a marker whose slot an interim edit
-					// (removal/override) deliberately cleared — in an unmeasured-crop
-					// state the bounds are nil on both sides, so intent alone cannot
-					// distinguish stale from fresh. Only stamp when the row still
-					// carries the mark the apply saw.
-					(afc.MovieResult == nil || current.ErrorCode == afc.MovieResult.ErrorCode) {
-					// codex r7 P2: never resurrect a marker whose slot an interim
-					// edit (removal/override) deliberately cleared — in an
-					// unmeasured-crop state the bounds are nil on both sides, so
-					// intent alone cannot distinguish stale from fresh. Only
-					// stamp when the row still carries the mark the apply saw.
-					baselineCode := ""
-					if afc.MovieResult != nil {
-						baselineCode = afc.MovieResult.ErrorCode
-					}
-					if current.ErrorCode == baselineCode {
-						current.ErrorCode = errorCode
-					}
-				}
-
-				// codex r9 P2b: a PARTIAL failure whose poster leg verified must not keep
-				// refusing later overwrite retries as still-unverified. Only clear when
-				// this apply actually installed a fingerprint-matched poster this run
-				// (Steps.PosterVerified), the row actually carries crop bounds to
-				// discharge (r10 P1: a legacy preview-only crop leaves nil bounds, and
-				// a fresh install against nil bounds ran NO fingerprint verification
-				// — marker must persist), and the new failure is a different failure
-				// class (not a fresh recrop refusal from this same download).
-				hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
-				if result != nil && result.Steps.PosterVerified && hasCropToDischarge &&
-					errorCode != downloader.PosterRecropRequiredCode &&
-					current.ErrorCode == downloader.PosterRecropRequiredCode {
-					current.ErrorCode = ""
-				}
-				clearPriorCreditGateError(current, afc.MovieResult)
-				current.VideoOutcome = ""
-				current.VideoCollision = nil
-				if videoConflict != nil {
-					conflict := *videoConflict
-					current.VideoCollision = &conflict
-				}
-				current.RecoveryWarning = "" // A genuine later apply failure supersedes the prior operation warning.
-				current.Status = fileStatus
-				current.Error = errMsg
-				current.StartedAt = startTime
-				current.EndedAt = &now
-				return current, mergeWriteBackProvenance(inputs.Provenance[filePath], prov), nil
+		publicationStale := errors.Is(applyErr, database.ErrApplyPublicationStale)
+		updateFailure := func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+			fm := applyMatchFollowedByLiveIdentity(afc.Match, current)
+			if !publicationStale {
+				current.FileMatchInfo = fm
+				current.Movie = mergeApplyWritebackMovie(afc.reviewBaseline, movie, movie, current.Movie, afc.MovieResult, current, inputs.MovieRepo != nil)
 			}
-			var errUp error
+			if errorCode != "" && samePosterCropIntent(movie, current.Movie) &&
+				// codex r7 P2: never resurrect a marker whose slot an interim edit
+				// (removal/override) deliberately cleared — in an unmeasured-crop
+				// state the bounds are nil on both sides, so intent alone cannot
+				// distinguish stale from fresh. Only stamp when the row still
+				// carries the mark the apply saw.
+				(afc.MovieResult == nil || current.ErrorCode == afc.MovieResult.ErrorCode) {
+				// codex r7 P2: never resurrect a marker whose slot an interim
+				// edit (removal/override) deliberately cleared — in an
+				// unmeasured-crop state the bounds are nil on both sides, so
+				// intent alone cannot distinguish stale from fresh. Only
+				// stamp when the row still carries the mark the apply saw.
+				baselineCode := ""
+				if afc.MovieResult != nil {
+					baselineCode = afc.MovieResult.ErrorCode
+				}
+				if current.ErrorCode == baselineCode {
+					current.ErrorCode = errorCode
+				}
+			}
+
+			// codex r9 P2b: a PARTIAL failure whose poster leg verified must not keep
+			// refusing later overwrite retries as still-unverified. Only clear when
+			// this apply actually installed a fingerprint-matched poster this run
+			// (Steps.PosterVerified), the row actually carries crop bounds to
+			// discharge (r10 P1: a legacy preview-only crop leaves nil bounds, and
+			// a fresh install against nil bounds ran NO fingerprint verification
+			// — marker must persist), and the new failure is a different failure
+			// class (not a fresh recrop refusal from this same download).
+			hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
+			if result != nil && result.Steps.PosterVerified && hasCropToDischarge &&
+				errorCode != downloader.PosterRecropRequiredCode &&
+				current.ErrorCode == downloader.PosterRecropRequiredCode {
+				current.ErrorCode = ""
+			}
+			clearPriorCreditGateError(current, afc.MovieResult)
+			current.VideoOutcome = ""
+			current.VideoCollision = nil
+			if videoConflict != nil {
+				conflict := *videoConflict
+				current.VideoCollision = &conflict
+			}
+			current.RecoveryWarning = "" // A genuine later apply failure supersedes the prior operation warning.
+			current.Status = fileStatus
+			current.Error = errMsg
+			current.StartedAt = startTime
+			current.EndedAt = &now
+			return current, mergeWriteBackProvenance(inputs.Provenance[filePath], prov), nil
+		}
+		wb.fallback = &resultstore.MovieResult{
+			FileMatchInfo: afc.Match, Movie: movie, Status: fileStatus, Error: errMsg,
+			ErrorCode: errorCode, StartedAt: startTime, EndedAt: &now,
+		}
+		errUp := wb.publish(updateFailure, func(update resultMutation) error {
 			if publicationStale {
-				errUp = inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, updateFailure)
-			} else {
-				// A timed-out/cancelled apply still needs its terminal result recorded.
-				// Detach only this guarded result-store write, not workflow publication;
-				// keep the generation fence and bound database lock/connection waits.
-				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(taskCtx), applyFailureWritebackTimeout)
-				defer cleanupCancel()
-				errUp = updateApplyFailureWithPublicationFence(cleanupCtx, inputs, movie, afc, filePath, updateFailure)
+				return inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, update)
 			}
-			if errUp != nil && !errors.Is(errUp, errApplyPublicationFence) {
-				upsertWriteBackResultWithProvenance(inputs.Updater, filePath, &resultstore.MovieResult{
-					FileMatchInfo: afc.Match,
-					Movie:         movie,
-					Status:        fileStatus,
-					Error:         errMsg,
-					ErrorCode:     errorCode,
-					StartedAt:     startTime,
-					EndedAt:       &now,
-				}, inputs.Provenance[filePath])
-			}
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(taskCtx), applyFailureWritebackTimeout)
+			defer cancel()
+			return updateApplyFailureWithPublicationFence(cleanupCtx, inputs, movie, afc, filePath, update)
+		})
+		if errUp != nil {
+			logging.Warnf("[Apply] skipping failure write-back for %s: %v", filePath, errUp)
 		}
 
 		if isCancelled {
@@ -1119,26 +1058,13 @@ func interpretApplyResult(
 	}
 
 	if result != nil && result.VideoOutcome == "skipped" {
-		aliasID, canonicalID := applyFamilyKeyIDs(afc)
-		unlock := applyFamilyLock(inputs, aliasID, canonicalID)
-		defer unlock()
-		var writeErr error
-		if mid := strings.TrimSpace(movie.ID); mid != "" && inputs.PromoteWitnessFn != nil && inputs.PromoteWitnessFn(mid) {
-			writeErr = fmt.Errorf("promote witness for %s unresolved", mid)
-		} else if writebackPreSkipped(inputs.Updater, movie, filePath, "Apply") {
-			writeErr = fmt.Errorf("result identity changed during Apply")
-		} else {
-			writeErr = inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
-				if applyWritebackIdentityMismatch(movie, current) {
-					return nil, nil, fmt.Errorf("result identity changed during Apply")
-				}
-				current.VideoOutcome = "skipped"
-				current.VideoCollision = nil
-				current.Status = models.JobStatusCompleted
-				current.Error, current.ErrorCode = "", ""
-				return current, prov, nil
-			})
-		}
+		writeErr := wb.publish(func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+			current.VideoOutcome = "skipped"
+			current.VideoCollision = nil
+			current.Status = models.JobStatusCompleted
+			current.Error, current.ErrorCode = "", ""
+			return current, prov, nil
+		}, nil)
 		if writeErr != nil {
 			outcome.Failed = true
 			outcome.ErrorMsg = fmt.Sprintf("persist skipped Apply receipt: %v", writeErr)
@@ -1158,73 +1084,58 @@ func interpretApplyResult(
 		return outcome
 	}
 	if result != nil && result.Movie != nil {
-		// codex r37 P2: lock BOTH identity keys — edits hold the matcher alias.
-		aliasID, canonicalID := applyFamilyKeyIDs(afc)
-		unlock := applyFamilyLock(inputs, aliasID, canonicalID)
-		defer unlock()
-		// codex P2-C/D: settled-rekey skip runs UNDER the family key.
-		if !writebackPreSkipped(inputs.Updater, movie, filePath, "Apply") {
-			if mid := result.Movie.ID; mid != "" && inputs.PromoteWitnessFn != nil && inputs.PromoteWitnessFn(mid) {
-				// codex P2: an unresolved promote witness arbitrates at startup by
-				// revision — this write-back bumps it, which would declare a
-				// failed refresh committed and discard its recovery state.
-				logging.Warnf("[Apply] skipping success write-back for %s — promote witness for %s unresolved; restart reconciles", filePath, mid)
-			} else {
-				writeCtx := taskCtx
-				if result.RecoveryWarning != "" {
-					// Warning reporting survives request cancellation. If finalization is
-					// unproven, the callback below writes ONLY the warning, never a receipt.
-					var cancel context.CancelFunc
-					writeCtx, cancel = context.WithTimeout(context.WithoutCancel(taskCtx), applyFailureWritebackTimeout)
-					defer cancel()
-				}
-				err2 := withApplyPublicationFence(writeCtx, inputs, movie, afc, func() error {
-					return inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
-						if applyWritebackIdentityMismatch(movie, current) {
-							logging.Warnf("[Apply] skipping success write-back for %s — result rekeyed to %s mid-phase", filePath, current.FileMatchInfo.MovieID)
-							return current, prov, nil
-						}
-						current.RecoveryWarning = result.RecoveryWarning
-						if result.RecoveryWarning != "" && !result.PublicationFinalized {
-							// The filesystem changed, but its final journal receipt is unproven.
-							// Preserve status, movie, provenance and all ownership evidence.
-							return current, prov, nil
-						}
-						current.VideoOutcome = result.VideoOutcome
-						current.VideoCollision = nil
-						if current.ErrorCode == "VIDEO_COLLISION_STALE" || current.ErrorCode == "VIDEO_COLLISION_UNRESOLVED" || current.ErrorCode == "VIDEO_COLLISION_REFRESHED" {
-							current.ErrorCode = ""
-						}
-						current.Movie = mergeApplyWritebackMovie(afc.reviewBaseline, movie, result.Movie, current.Movie, afc.MovieResult, current, inputs.MovieRepo != nil)
-						clearPriorCreditGateError(current, afc.MovieResult)
-						// A successful explicit retry must clear the prior apply failure so
-						// later retries and reloads do not keep treating this row as failed.
-						if current.Status == models.JobStatusFailed {
-							current.Status = models.JobStatusCompleted
-							current.Error = ""
-						}
-						// codex r9 P2: clear the marker only when this retry fetched AND
-						// installed a poster after the download step's verification — Steps.
-						// Downloaded alone also fires on cover/trailer-only or dedup-skipped
-						// runs, which would unsafely clear a recrop refusal that nothing
-						// discharged. Skip-download, dry-run, no-poster-URL, and
-						// overwrite-refused retries all leave PosterVerified=false, so the
-						// stale-geometry gate still fires for a later poster-capable retry.
-						// codex r10 P1: legacy preview-only crops leave nil bounds. A fresh
-						// install against nil bounds ran NO fingerprint verification, so a
-						// marker gated only on PosterVerified would let a stale recrop
-						// block evaporate without ever discharging. Require non-nil bounds.
-						hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
-						if current.ErrorCode == downloader.PosterRecropRequiredCode && hasCropToDischarge && result != nil && result.Steps.PosterVerified {
-							current.ErrorCode = ""
-						}
-						return current, mergeWriteBackProvenance(inputs.Provenance[filePath], prov), nil
-					})
-				})
-				if err2 != nil {
-					logging.Warnf("Failed to update movie result for %s after apply: %v", filePath, err2)
-				}
+		wb.includeID(result.Movie.ID)
+		writeCtx := taskCtx
+		if result.RecoveryWarning != "" {
+			// Warning reporting survives request cancellation. If finalization is
+			// unproven, the callback below writes ONLY the warning, never a receipt.
+			var cancel context.CancelFunc
+			writeCtx, cancel = context.WithTimeout(context.WithoutCancel(taskCtx), applyFailureWritebackTimeout)
+			defer cancel()
+		}
+		errUp := wb.publish(func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+			current.RecoveryWarning = result.RecoveryWarning
+			if result.RecoveryWarning != "" && !result.PublicationFinalized {
+				// The filesystem changed, but its final journal receipt is unproven.
+				// Preserve status, movie, provenance and all ownership evidence.
+				return current, prov, nil
 			}
+			current.VideoOutcome = result.VideoOutcome
+			current.VideoCollision = nil
+			if current.ErrorCode == "VIDEO_COLLISION_STALE" || current.ErrorCode == "VIDEO_COLLISION_UNRESOLVED" || current.ErrorCode == "VIDEO_COLLISION_REFRESHED" {
+				current.ErrorCode = ""
+			}
+			current.Movie = mergeApplyWritebackMovie(afc.reviewBaseline, movie, result.Movie, current.Movie, afc.MovieResult, current, inputs.MovieRepo != nil)
+			clearPriorCreditGateError(current, afc.MovieResult)
+			// A successful explicit retry must clear the prior apply failure so
+			// later retries and reloads do not keep treating this row as failed.
+			if current.Status == models.JobStatusFailed {
+				current.Status = models.JobStatusCompleted
+				current.Error = ""
+			}
+			// codex r9 P2: clear the marker only when this retry fetched AND
+			// installed a poster after the download step's verification — Steps.
+			// Downloaded alone also fires on cover/trailer-only or dedup-skipped
+			// runs, which would unsafely clear a recrop refusal that nothing
+			// discharged. Skip-download, dry-run, no-poster-URL, and
+			// overwrite-refused retries all leave PosterVerified=false, so the
+			// stale-geometry gate still fires for a later poster-capable retry.
+			// codex r10 P1: legacy preview-only crops leave nil bounds. A fresh
+			// install against nil bounds ran NO fingerprint verification, so a
+			// marker gated only on PosterVerified would let a stale recrop
+			// block evaporate without ever discharging. Require non-nil bounds.
+			hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
+			if current.ErrorCode == downloader.PosterRecropRequiredCode && hasCropToDischarge && result != nil && result.Steps.PosterVerified {
+				current.ErrorCode = ""
+			}
+			return current, mergeWriteBackProvenance(inputs.Provenance[filePath], prov), nil
+		}, func(update resultMutation) error {
+			return withApplyPublicationFence(writeCtx, inputs, movie, afc, func() error {
+				return inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, update)
+			})
+		})
+		if errUp != nil {
+			logging.Warnf("Failed to update movie result for %s after apply: %v", filePath, errUp)
 		}
 		outcome.Movie = result.Movie
 	}
@@ -1313,22 +1224,7 @@ func applyFile(
 	// recovery defer below) and on ordinary return alike.
 	defer cfg.OrganizeOptions.DuplicateTracker.ReleaseAbandonedBy(prepared.cmd.Match.Path)
 
-	rc := recoveryContext{
-		filePath: filePath,
-		// Preserve the existing FileMatchInfo (incl. IsMultiPart / PartNumber /
-		// PartSuffix set by the earlier discovery/scrape phases) on the panic
-		// path. Constructing a fresh struct here would silently zero multipart
-		// metadata for any file that panicked mid-apply, so /review/[jobId]
-		// would then show the file as single-part.
-		fmi:              fileResult.FileMatchInfo,
-		movie:            fileResult.Movie,
-		provenance:       inputs.Provenance[filePath],
-		updater:          inputs.Updater,
-		broadcast:        broadcastFailure(inputs.Broadcaster, inputs.JobID, movie.ID, jobEventPhaseApply, "Apply"),
-		startTime:        startTime,
-		editLockFn:       inputs.EditLockFn,
-		promoteWitnessFn: inputs.PromoteWitnessFn,
-	}
+	rc := applyRecoveryContext(inputs, filePath, fileResult, movie.ID, startTime)
 	defer withFileRecovery(rc, &outcome)()
 
 	applyTimeout := inputs.Concurrency.WorkerTimeout

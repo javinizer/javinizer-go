@@ -44,6 +44,47 @@ func TestHasUnresolvedPromoteWitnessStatErrorFences(t *testing.T) {
 
 // codex P2: apply FAILURE write-backs bump the revision too — fence them
 // behind an unresolved promote witness just like the success path.
+func TestApplyWritebackProtectsMatcherAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		skipped bool
+	}{
+		{"success", nil, false},
+		{"failure", errors.New("apply failed"), false},
+		{"cancelled", context.Canceled, false},
+		{"skipped", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const path = "/f/abc.mp4"
+			movie := &models.Movie{ID: "ABC-123", Title: "Reviewed"}
+			store := resultstore.New(1, []string{path})
+			store.UpdateFileResult(path, &resultstore.MovieResult{
+				FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: "ABC123"},
+				Movie:         movie, Status: models.JobStatusRunning,
+			})
+			store.SetProvenance(path, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "user"}})
+			before, _ := store.SnapshotForStatus()
+			inputs := minimalApplyInputs(t, store, true)
+			inputs.PromoteWitnessFn = func(id string) bool { return id == "ABC123" }
+			afc := &ApplyFileContext{FilePath: path, MovieResult: before.Results[path], Match: models.FileMatchInfo{Path: path, MovieID: movie.ID}}
+			result := &workflow.ApplyResult{Movie: movie.Clone()}
+			result.Movie.Title = "New"
+			if tc.skipped {
+				result.VideoOutcome = "skipped"
+			}
+			out := interpretApplyResult(path, movie, time.Now(), time.Minute, inputs, ApplyPhaseConfig{}, t.Context(), afc, result, tc.err)
+			after, _ := store.SnapshotForStatus()
+			assert.Equal(t, before, after)
+			assert.Equal(t, tc.skipped || tc.err != nil && !errors.Is(tc.err, context.Canceled), out.Failed)
+			assert.Equal(t, errors.Is(tc.err, context.Canceled), out.Cancelled)
+			if tc.skipped {
+				assert.Contains(t, out.ErrorMsg, "ABC123")
+			}
+		})
+	}
+}
+
 func TestInterpretApplyResultFailureSkipsWritebackWhenPromoteWitnessUnresolved(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	store.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{

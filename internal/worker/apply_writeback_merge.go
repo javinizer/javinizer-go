@@ -206,6 +206,67 @@ func updateApplyFailureWithPublicationFence(ctx context.Context, inputs applyPha
 	return nil
 }
 
+type resultMutation = func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)
+
+type fileWriteback struct {
+	path       string
+	movie      *models.Movie
+	inputs     *applyPhaseInputs
+	ids        []string
+	fallback   *resultstore.MovieResult
+	provenance *resultstore.ProvenanceData
+}
+
+func (w *fileWriteback) includeID(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	for _, existing := range w.ids {
+		if strings.EqualFold(existing, id) {
+			return
+		}
+	}
+	w.ids = append(w.ids, id)
+}
+
+var errWritebackRekeyed = errors.New("result identity changed during Apply")
+
+func (w fileWriteback) publish(update resultMutation, commit func(resultMutation) error) error {
+	if w.movie != nil {
+		w.includeID(w.movie.ID)
+	}
+	if len(w.ids) != 0 {
+		defer applyFamilyLock(*w.inputs, w.ids...)()
+	}
+	for _, id := range w.ids {
+		if w.inputs.PromoteWitnessFn != nil && w.inputs.PromoteWitnessFn(id) {
+			return fmt.Errorf("promote witness for %s unresolved", id)
+		}
+	}
+	store := w.inputs.Updater
+	if writebackPreSkipped(store, w.movie, w.path, "Writeback") {
+		return errWritebackRekeyed
+	}
+	guarded := func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+		if applyWritebackIdentityMismatch(w.movie, current) {
+			return nil, nil, errWritebackRekeyed
+		}
+		return update(current, prov)
+	}
+	var err error
+	if commit == nil {
+		err = store.AtomicUpdateFileResultWithProvenance(w.path, guarded)
+	} else {
+		err = commit(guarded)
+	}
+	if err != nil && w.fallback != nil && !errors.Is(err, errApplyPublicationFence) && !errors.Is(err, errWritebackRekeyed) {
+		upsertWriteBackResultWithProvenance(store, w.path, w.fallback, w.provenance)
+		return nil
+	}
+	return err
+}
+
 // mergeWriteBackProvenance merges per-file provenance for a write-back commit
 // (D5): live (phase-time edited) attribution wins the keys it covers; the
 // phase-frozen snapshot fills keys the user never touched. Raw ScraperResults

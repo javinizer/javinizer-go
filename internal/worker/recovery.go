@@ -2,7 +2,6 @@ package worker
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -62,6 +61,15 @@ func withFileRecovery(rc recoveryContext, outcome recoverableOutcome) func() {
 	}
 }
 
+func applyRecoveryContext(inputs applyPhaseInputs, filePath string, fileResult *resultstore.MovieResult, movieID string, start time.Time) recoveryContext {
+	return recoveryContext{
+		filePath: filePath, fmi: fileResult.FileMatchInfo, movie: fileResult.Movie,
+		provenance: inputs.Provenance[filePath], updater: inputs.Updater,
+		broadcast: broadcastFailure(inputs.Broadcaster, inputs.JobID, movieID, jobEventPhaseApply, "Apply"),
+		startTime: start, editLockFn: inputs.EditLockFn, promoteWitnessFn: inputs.PromoteWitnessFn,
+	}
+}
+
 // publishRecoveryFailure is the write-back + broadcast half of the panic
 // recovery body, extracted so a recoverable NON-panic per-file failure the
 // phase detects directly — the apply phase's per-file priming budget
@@ -75,83 +83,30 @@ func publishRecoveryFailure(rc recoveryContext, msg string) {
 	// committed mid-phase must beat the frozen pre-phase movie for
 	// review-editable fields, while phase-side state stays intact.
 	// Falls back to whole-struct write when no prior result exists.
-	unlock := func() {}
-	if rc.editLockFn != nil {
-		lockIDs := make([]string, 0, 2)
-		if id := strings.TrimSpace(rc.fmi.MovieID); id != "" {
-			lockIDs = append(lockIDs, id)
-		}
-		if rc.movie != nil {
-			if id := strings.TrimSpace(rc.movie.ID); id != "" && (len(lockIDs) == 0 || !strings.EqualFold(lockIDs[0], id)) {
-				lockIDs = append(lockIDs, id)
-			}
-		}
-		if len(lockIDs) > 0 {
-			unlock = rc.editLockFn(lockIDs...)
-		}
+	fallback := &resultstore.MovieResult{FileMatchInfo: rc.fmi, Movie: rc.movie, Status: models.JobStatusFailed, Error: msg}
+	if !rc.startTime.IsZero() {
+		fallback.StartedAt = rc.startTime
+		fallback.EndedAt = &now
 	}
-	defer unlock()
-	// audit R3: witnesses are named by the CANONICAL movie ID while the
-	// match surface is the matcher alias — probe BOTH spellings or an
-	// alias-only fence misses the outstanding witness deterministically.
-	fenceIDs := []string{strings.TrimSpace(rc.fmi.MovieID)}
-	if rc.movie != nil {
-		fenceIDs = append(fenceIDs, strings.TrimSpace(rc.movie.ID))
+	wb := fileWriteback{
+		path: rc.filePath, movie: rc.movie, fallback: fallback, provenance: rc.provenance,
+		inputs: &applyPhaseInputs{Updater: rc.updater, EditLockFn: rc.editLockFn, PromoteWitnessFn: rc.promoteWitnessFn},
 	}
-	fenceHit := ""
-	if rc.promoteWitnessFn != nil {
-		seen := map[string]struct{}{}
-		for _, fid := range fenceIDs {
-			if fid == "" {
-				continue
-			}
-			if _, dup := seen[strings.ToLower(fid)]; dup {
-				continue
-			}
-			seen[strings.ToLower(fid)] = struct{}{}
-			if rc.promoteWitnessFn(fid) {
-				fenceHit = fid
-				break
-			}
+	wb.includeID(rc.fmi.MovieID)
+	err := wb.publish(func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+		current.FileMatchInfo = applyMatchFollowedByLiveIdentity(rc.fmi, current)
+		current.Movie = mergeLiveReviewEdits(rc.movie, rc.movie, current.Movie)
+		current.RecoveryWarning = ""
+		current.Status = models.JobStatusFailed
+		current.Error = msg
+		if !rc.startTime.IsZero() {
+			current.StartedAt = rc.startTime
+			current.EndedAt = &now
 		}
-	}
-	// codex P2-C/D: skip check runs UNDER the family key so a rekey that
-	// won the lock before us is observed; callback check remains the net
-	// for rekeys landing during the atomic write itself.
-	if fenceHit != "" {
-		logging.Warnf("[Recovery] skipping write-back for %s — promote witness for %s unresolved; restart reconciles", rc.filePath, fenceHit)
-	} else if !writebackPreSkipped(rc.updater, rc.movie, rc.filePath, "Recovery") {
-		errUp := rc.updater.AtomicUpdateFileResultWithProvenance(rc.filePath, func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
-			if applyWritebackIdentityMismatch(rc.movie, current) {
-				logging.Warnf("[Recovery] skipping write-back for %s — result rekeyed to %s mid-phase", rc.filePath, current.FileMatchInfo.MovieID)
-				return current, prov, nil
-			}
-			current.FileMatchInfo = applyMatchFollowedByLiveIdentity(rc.fmi, current)
-			current.Movie = mergeLiveReviewEdits(rc.movie, rc.movie, current.Movie)
-			current.RecoveryWarning = ""
-			current.Status = models.JobStatusFailed
-			current.Error = msg
-			if !rc.startTime.IsZero() {
-				current.StartedAt = rc.startTime
-				current.EndedAt = &now
-			}
-			return current, mergeWriteBackProvenance(rc.provenance, prov), nil
-		})
-		if errUp != nil {
-			mr := &resultstore.MovieResult{
-				FileMatchInfo: rc.fmi,
-				Status:        models.JobStatusFailed,
-				Error:         msg,
-			}
-			if rc.movie != nil {
-				mr.Movie = rc.movie
-			}
-			if !rc.startTime.IsZero() {
-				mr.StartedAt = rc.startTime
-				mr.EndedAt = &now
-			}
-			upsertWriteBackResultWithProvenance(rc.updater, rc.filePath, mr, rc.provenance)
-		}
+		return current, mergeWriteBackProvenance(rc.provenance, prov), nil
+	}, nil)
+	if err != nil {
+		logging.Warnf("[Recovery] skipping write-back for %s: %v", rc.filePath, err)
 	}
 
 	if rc.broadcast != nil {
