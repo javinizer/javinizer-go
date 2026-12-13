@@ -118,6 +118,7 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 		{"rename in place", applyplan.VideoOperationRenameInPlace, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
 		{"rename file", applyplan.VideoOperationRenameFile, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(true), SkipDownload: boolPtr(true)}},
 		{"leave in place", applyplan.VideoOperationLeaveInPlace, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(false), SkipDownload: boolPtr(true), PreserveNFO: boolPtr(true)}},
+		{"metadata and artwork", applyplan.VideoOperationMetadataArtwork, "", &contracts.ReviewApplyOverrides{SkipNFO: boolPtr(false), SkipDownload: boolPtr(true)}},
 	}
 	for index, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,9 +151,18 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
 			require.NotNil(t, preview.EffectiveApply)
 
-			want, err := effectiveFromOverrides(plan, tc.overrides)
-			require.NoError(t, err)
-			assert.Equal(t, want, preview.EffectiveApply)
+			want := applyplan.Clone(plan)
+			want.MediaPolicy = applyplan.MediaPolicySkip
+			writeNFO := !*tc.overrides.SkipNFO
+			if !writeNFO {
+				want.NFOOutput = applyplan.NFOOutputSkip
+			}
+			assert.Equal(t, want, preview.EffectiveApply.Plan)
+			merge := applyplan.MergeOverrideNone
+			if tc.operation == applyplan.VideoOperationLeaveInPlace {
+				merge = applyplan.MergeOverridePreserveNFO
+			}
+			assert.Equal(t, merge, preview.EffectiveApply.MergeOverride)
 			var applyPath string
 			var applyRequest any
 			if tc.operation == applyplan.VideoOperationLeaveInPlace {
@@ -160,13 +170,20 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 				request := parityUpdateRequest(tc.overrides)
 				applyCfg, applyErr := resolveUpdateApplyConfig(rt.Snapshot(), controlled, request)
 				require.NoError(t, applyErr)
-				assert.Equal(t, want.MergeOverride == applyplan.MergeOverridePreserveNFO, applyCfg.MergeOptions.PreserveNFO)
+				assert.True(t, applyCfg.MergeOptions.PreserveNFO)
+				assert.True(t, applyCfg.GenerateNFO)
+				assert.True(t, applyCfg.ForceNFO)
+				assert.False(t, applyCfg.Download)
 				applyPath = "/batch/" + job.GetID() + "/update"
 				applyRequest = request
 			} else {
 				request := parityOrganizeRequest(tc.destination, tc.overrides)
-				_, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), controlled, request)
+				applyCfg, applyErr := resolveOrganizeApplyConfig(rt.Snapshot(), controlled, request)
 				require.NoError(t, applyErr)
+				assert.Equal(t, writeNFO, applyCfg.GenerateNFO)
+				assert.Equal(t, writeNFO, applyCfg.ForceNFO)
+				assert.False(t, applyCfg.Download)
+				assert.True(t, applyCfg.MergeOptions.ForceOverwrite)
 				applyPath = "/batch/" + job.GetID() + "/organize"
 				applyRequest = request
 			}
@@ -187,7 +204,7 @@ func TestPreviewHTTPApplyParity(t *testing.T) {
 				if _, statErr := os.Stat(expectedPath); statErr != nil {
 					return false
 				}
-				if tc.operation != applyplan.VideoOperationLeaveInPlace {
+				if !writeNFO {
 					return true
 				}
 				nfos, _ := filepath.Glob(filepath.Join(inputDir, "*.nfo"))

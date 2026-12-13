@@ -95,12 +95,9 @@ describe('/manual tracer', () => {
 				files: ['/library/a.mp4'],
 				strict: false,
 				force: false,
-				destination: '/out',
-				update: false,
 				selected_scrapers: ['javdb'],
-				operation_mode: 'organize',
 				manual_inputs: { '/library/a.mp4': 'IPX-123' },
-				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+				apply_plan: expect.objectContaining({ video_operation: 'organize', destination: '/out' }),
 			}),
 		);
 		expect(mockStartJob).toHaveBeenCalledWith('job-1');
@@ -182,12 +179,9 @@ describe('/manual tracer', () => {
 				files: ['/library/b.mp4'],
 				strict: false,
 				force: false,
-				destination: '/out',
-				update: false,
 				selected_scrapers: ['javdb'],
-				operation_mode: 'organize',
 				manual_inputs: { '/library/b.mp4': 'IPX-999' },
-				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+				apply_plan: expect.objectContaining({ video_operation: 'organize', destination: '/out' }),
 			}),
 		);
 	});
@@ -226,12 +220,9 @@ describe('/manual tracer', () => {
 				files: ['/library/a.mp4', '/library/b.mp4'],
 				strict: false,
 				force: false,
-				destination: '/out',
-				update: false,
 				selected_scrapers: ['javdb'],
-				operation_mode: 'organize',
 				manual_inputs: undefined,
-				apply_plan: expect.objectContaining({ video_operation: 'organize' }),
+				apply_plan: expect.objectContaining({ video_operation: 'organize', destination: '/out' }),
 			}),
 		);
 	});
@@ -314,6 +305,7 @@ describe('/manual profile forwarding', () => {
 		await fireEvent.click(getByRole('button', { name: 'Start manual scrape' }));
 		await waitFor(() => expect(mockBatchScrape).toHaveBeenCalledTimes(1));
 		expect(mockBatchScrape.mock.calls[0][0].profile_id).toBe('prof-anime');
+		expect(mockBatchScrape.mock.calls[0][0]).not.toHaveProperty('selected_scrapers');
 	});
 
 	it('omits profile_id and profile badge when using default config', async () => {

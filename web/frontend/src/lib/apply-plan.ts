@@ -2,7 +2,6 @@ import * as m from '$lib/paraglide/messages';
 import type {
 	ArrayMergeStrategy,
 	BatchApplyPlan,
-	BatchScrapeRequest,
 	Config,
 	MediaPolicy,
 	MergePreset,
@@ -190,30 +189,6 @@ export function validateApplyPlan(plan: BatchApplyPlan | null): string[] {
 	if (plan.video_operation === 'leave-in-place' && !plan.merge)
 		errors.push(m.apply_plan_err_merge_policy());
 	return errors;
-}
-
-export function projectLegacyPlan(
-	plan: BatchApplyPlan,
-): Pick<
-	BatchScrapeRequest,
-	'destination' | 'update' | 'operation_mode' | 'preset' | 'scalar_strategy' | 'array_strategy'
-> {
-	const normalized = normalizeApplyPlan(plan);
-	const modes: Record<VideoOperation, OperationMode> = {
-		organize: 'organize',
-		'rename-in-place': 'in-place',
-		'rename-file': 'in-place-norenamefolder',
-		'leave-in-place': 'metadata-artwork',
-		'metadata-artwork': 'metadata-artwork',
-	};
-	return {
-		destination: normalized.destination,
-		update: normalized.video_operation === 'leave-in-place',
-		operation_mode: modes[normalized.video_operation],
-		preset: normalized.merge?.source_preset,
-		scalar_strategy: normalized.merge?.scalar_strategy,
-		array_strategy: normalized.merge?.array_strategy,
-	};
 }
 
 // Localized labels for merge strategy enums — the plan summary and the

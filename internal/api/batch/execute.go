@@ -278,49 +278,35 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 		batchCfg := apiCfg.BatchConfig()
 		secCfg := apiCfg.SecurityConfig()
 
-		operationInput := req.OperationMode
-		destination := req.Destination
-		skipNFO := req.SkipNFO
-		skipDownload := req.SkipDownload
-		forceNFO := false
-		forceRenameFile := false
+		output := applyplan.Projection{
+			OperationMode: operationmode.OperationMode(req.OperationMode), Destination: req.Destination,
+			SkipNFO: req.SkipNFO, SkipDownload: req.SkipDownload,
+		}
 		var effectiveApply *applyplan.EffectivePlan
 		if previewJob, ok := rt.Deps().GetJobStore().GetBatchJob(jobID); ok {
 			status := previewJob.GetStatus()
 			if status != nil && status.ApplyPlan != nil {
-				var err error
 				overrides, mergeErr := reviewOverridesForPreview(req)
 				if mergeErr != nil {
 					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: mergeErr.Error()})
 					return
 				}
-				effectiveApply, err = effectiveFromOverrides(status.ApplyPlan, overrides)
+				reviewed, err := effectiveFromOverrides(status.ApplyPlan, overrides)
 				if err != nil {
 					c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 					return
 				}
-				projection, _ := applyplan.Project(effectiveApply.Plan)
-				operationInput = string(projection.OperationMode)
-				destination = projection.Destination
-				skipNFO = projection.SkipNFO
-				skipDownload = projection.SkipDownload
-				forceNFO = !projection.SkipNFO
-				forceRenameFile = projection.ForceRenameFile
+				effectiveApply = &reviewed.EffectivePlan
+				output = *reviewed
 			}
 		}
-		resolvedPreview, resolveErr := workflow.ResolveSeamStrings(workflow.SeamStringsInput{
-			OperationMode: func() string {
-				if operationInput != "" {
-					return operationInput
-				}
-				return batchCfg.OperationMode
-			}(),
-		})
+		resolvedPreview, resolveErr := resolveOutputMode(output, batchCfg.OperationMode, "")
 		if resolveErr != nil {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: resolveErr.Error()})
 			return
 		}
 		effectiveMode := resolvedPreview.OperationMode
+		destination := output.Destination
 		if effectiveMode == operationmode.OperationModeOrganize || effectiveMode == operationmode.OperationModePreview {
 			deps := rt.Deps()
 			if destination == "" {
@@ -362,10 +348,10 @@ func previewOrganize(rt *core.APIRuntime) gin.HandlerFunc {
 			FileResults:                   fileMatchInfos,
 			Destination:                   destination,
 			OperationMode:                 resolvedPreview.OperationMode,
-			SkipNFO:                       skipNFO,
-			SkipDownload:                  skipDownload,
-			ForceNFO:                      forceNFO,
-			ForceRenameFile:               forceRenameFile,
+			SkipNFO:                       output.SkipNFO,
+			SkipDownload:                  output.SkipDownload,
+			ForceNFO:                      output.ForceNFO,
+			ForceRenameFile:               output.ForceRenameFile,
 		})
 		if previewErr != nil {
 			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Preview failed: %v", previewErr)})

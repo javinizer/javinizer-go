@@ -300,7 +300,6 @@ describe('/browse profile switcher & forwarding', () => {
 		await waitFor(() => expect(apiClient.batchScrape).toHaveBeenCalledTimes(1));
 		expect(apiClient.batchScrape.mock.calls[0][0]).toMatchObject({
 			profile_id: 'prof-anime',
-			destination: '/library/anime',
 			selected_scrapers: ['r18dev'],
 			apply_plan: expect.objectContaining({
 				video_operation: 'organize',
@@ -402,7 +401,7 @@ describe('/browse profile switcher & forwarding', () => {
 		const anime = makeProfile({
 			source_dir: '',
 			destination_dir: '',
-			selected_scrapers: [],
+			selected_scrapers: ['javbus'],
 		});
 		apiClient.listProfiles.mockResolvedValue({ profiles: [anime], total: 1 } as never);
 		apiClient.scan.mockResolvedValue({
@@ -439,12 +438,17 @@ describe('/browse profile switcher & forwarding', () => {
 		});
 
 		await fireEvent.click(view.getByRole('button', { name: /Options/ }));
+		await fireEvent.click(view.getByLabelText(/Manual Scraper Selection/));
 		const manualCheckbox = view.getByLabelText(/Review & override IDs/) as HTMLInputElement;
 		await fireEvent.click(manualCheckbox);
 		await fireEvent.click(view.getByText('Continue to manual review'));
 
 		await waitFor(() => expect(pendingSet).toHaveBeenCalledTimes(1));
-		expect(pendingSet.mock.calls[0][0]).toMatchObject({ profileId: 'prof-anime' });
+		expect(pendingSet.mock.calls[0][0]).toMatchObject({
+			profileId: 'prof-anime',
+			showScraperSelector: false,
+			selectedScrapers: [],
+		});
 		expect(mockGoto).toHaveBeenCalledWith('/manual');
 	});
 
@@ -547,7 +551,18 @@ describe('/browse profile switcher & forwarding', () => {
 		expect(localStorage.getItem(STORAGE_KEY_PROFILE)).toBe('prof-offline');
 	});
 
-	it('persists selected_scrapers defensively when profile is restored from localStorage only', async () => {
+	it('sends an empty override when the user chooses None', async () => {
+		const view = renderPage();
+		await fireEvent.click(await view.findByRole('button', { name: /a\.mp4/ }));
+		await fireEvent.click(view.getByRole('button', { name: /Options/ }));
+		await fireEvent.click(view.getByLabelText(/Manual Scraper Selection/));
+		await fireEvent.click(view.getByRole('button', { name: 'None' }));
+		await fireEvent.click(view.getByRole('button', { name: /Scrape 1 File/ }));
+		await waitFor(() => expect(apiClient.batchScrape).toHaveBeenCalledTimes(1));
+		expect(apiClient.batchScrape.mock.calls[0][0].selected_scrapers).toEqual([]);
+	});
+
+	it('inherits scrapers when the profile is restored without a manual selection', async () => {
 		const anime = makeProfile({
 			id: 'prof-anime',
 			source_dir: '',
@@ -564,8 +579,9 @@ describe('/browse profile switcher & forwarding', () => {
 		await waitFor(() => expect(apiClient.batchScrape).toHaveBeenCalledTimes(1));
 		expect(apiClient.batchScrape.mock.calls[0][0]).toMatchObject({
 			profile_id: 'prof-anime',
-			selected_scrapers: ['r18dev', 'dmm'],
 		});
+		expect(apiClient.batchScrape.mock.calls[0][0]).not.toHaveProperty('selected_scrapers');
+		expect(apiClient.batchScrape.mock.calls[0][0]).not.toHaveProperty('operation_mode');
 	});
 });
 

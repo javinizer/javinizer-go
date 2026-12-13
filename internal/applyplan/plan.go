@@ -123,6 +123,7 @@ type EffectivePlan struct {
 
 // Projection .
 type Projection struct {
+	EffectivePlan
 	VideoCollisionPolicy   videocollision.Policy
 	Update                 bool
 	OperationMode          operationmode.OperationMode
@@ -291,10 +292,11 @@ func Validate(plan *Plan) error {
 // rename_file configuration.
 func Project(plan *Plan) (Projection, error) {
 	normalized, err := Normalize(plan)
-	if err != nil {
+	if err != nil || normalized == nil {
 		return Projection{}, err
 	}
 	projection := Projection{
+		EffectivePlan:          EffectivePlan{Plan: normalized, MergeOverride: MergeOverrideNone},
 		VideoCollisionPolicy:   normalized.VideoCollisionPolicy,
 		Destination:            normalized.Destination,
 		SkipNFO:                normalized.NFOOutput == NFOOutputSkip,

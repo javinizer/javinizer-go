@@ -131,9 +131,22 @@ describe('buildManualScrapeRequest', () => {
 	it('preserves metadata-artwork output policies in the apply plan', () => {
 		const plan = defaultApplyPlan('metadata-artwork');
 		plan.nfo_output = 'skip';
-		const req = buildManualScrapeRequest([{ filePath: '/a.mp4', input: '' }], { apply_plan: plan });
-		expect(req.operation_mode).toBe('metadata-artwork');
-		expect(req.update).toBe(false);
+		const req = buildManualScrapeRequest([{ filePath: '/a.mp4', input: '' }], {
+			...opts,
+			apply_plan: plan,
+			selected_scrapers: [],
+		});
+		expect(req.selected_scrapers).toEqual([]);
+		for (const field of [
+			'operation_mode',
+			'update',
+			'destination',
+			'preset',
+			'scalar_strategy',
+			'array_strategy',
+		]) {
+			expect(req).not.toHaveProperty(field);
+		}
 		expect(req.apply_plan).toMatchObject({
 			video_operation: 'metadata-artwork',
 			nfo_output: 'skip',

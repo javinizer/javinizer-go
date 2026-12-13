@@ -7,7 +7,6 @@ import {
 	migrateLegacyPlan,
 	normalizeApplyPlan,
 	planFromSettings,
-	projectLegacyPlan,
 	scalarStrategyLabel,
 	setMergeStrategies,
 	validateApplyPlan,
@@ -15,14 +14,13 @@ import {
 
 describe('apply plan', () => {
 	it.each([
-		['organize', 'organize', false],
-		['rename-in-place', 'in-place', false],
-		['rename-file', 'in-place-norenamefolder', false],
-		['leave-in-place', 'metadata-artwork', true],
-		['metadata-artwork', 'metadata-artwork', false],
-	] as const)('projects %s', (operation, mode, update) => {
+		'organize',
+		'rename-in-place',
+		'rename-file',
+		'leave-in-place',
+		'metadata-artwork',
+	] as const)('normalizes the destination for %s', (operation) => {
 		const plan = defaultApplyPlan(operation, operation === 'organize' ? '/dest' : '/stale');
-		expect(projectLegacyPlan(plan)).toMatchObject({ operation_mode: mode, update });
 		expect(normalizeApplyPlan(plan).destination).toBe(
 			operation === 'organize' ? '/dest' : undefined,
 		);
