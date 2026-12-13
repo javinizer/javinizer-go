@@ -61,7 +61,7 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	downloadMedia, _ := cmd.Flags().GetBool("download")
 	downloadExtrafanart, _ := cmd.Flags().GetBool("extrafanart")
-	scraperPriority, _ := cmd.Flags().GetStringSlice("scrapers")
+	scraperPriority := commandutil.ScrapersFlag(cmd)
 	forceRefresh, _ := cmd.Flags().GetBool("force-refresh")
 	forceOverwrite, _ := cmd.Flags().GetBool("force-overwrite")
 	preserveNFO, _ := cmd.Flags().GetBool("preserve-nfo")

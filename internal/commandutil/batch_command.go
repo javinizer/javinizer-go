@@ -395,9 +395,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		return fmt.Errorf("--overwrite-existing-media requires --download=true")
 	}
 
-	if len(opts.ScraperPriority) == 0 && scrapeProfile != nil && len(scrapeProfile.SelectedScrapers) > 0 {
-		opts.ScraperPriority = append([]string(nil), scrapeProfile.SelectedScrapers...)
-	}
+	opts.ScraperPriority = scrapeProfile.ResolveSelectedScrapers(opts.ScraperPriority)
 
 	if strings.TrimSpace(opts.SourcePath) == "" {
 		if scrapeProfile != nil && strings.TrimSpace(scrapeProfile.SourceDir) != "" {

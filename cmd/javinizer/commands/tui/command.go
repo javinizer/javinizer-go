@@ -59,7 +59,7 @@ func run(cmd *cobra.Command, args []string) error {
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	linkModeRaw, _ := cmd.Flags().GetString("link-mode")
 	downloadExtrafanart, _ := cmd.Flags().GetBool("extrafanart")
-	scraperPriority, _ := cmd.Flags().GetStringSlice("scrapers")
+	scraperPriority := commandutil.ScrapersFlag(cmd)
 	updateMode, _ := cmd.Flags().GetBool("update-mode")
 	preset, _ := cmd.Flags().GetString("preset")
 	scalarStrategy, _ := cmd.Flags().GetString("scalar-strategy")
@@ -187,9 +187,7 @@ func run(cmd *cobra.Command, args []string) error {
 	opts.UpdateMode = updateMode
 	opts.ScalarStrategy = scalarStrategy
 	opts.ArrayStrategy = arrayStrategy
-	if prof != nil && len(prof.SelectedScrapers) > 0 && len(scraperPriority) == 0 {
-		opts.CustomScraperPriority = append([]string(nil), prof.SelectedScrapers...)
-	}
+	opts.CustomScraperPriority = prof.ResolveSelectedScrapers(scraperPriority)
 	sortSvc.SetOptions(opts)
 
 	model := tui.New(tui.TUIModelConfig{

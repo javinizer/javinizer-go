@@ -224,11 +224,7 @@ func RunBatch(ctx context.Context, cmd *cobra.Command, ids []string, configFile 
 }
 
 func effectiveScrapeScrapers(cmd *cobra.Command, prof *profile.Profile) []string {
-	scrapersFlag, _ := cmd.Flags().GetStringSlice("scrapers")
-	if !cmd.Flags().Changed("scrapers") && len(scrapersFlag) == 0 && prof != nil && len(prof.SelectedScrapers) > 0 {
-		return append([]string(nil), prof.SelectedScrapers...)
-	}
-	return scrapersFlag
+	return prof.ResolveSelectedScrapers(commandutil.ScrapersFlag(cmd))
 }
 
 func openScrapeWorkflow(ctx context.Context, cmd *cobra.Command, configFile string, deps *commandutil.CoreDeps) (*profile.Profile, workflow.WorkflowInterface, func(), error) {

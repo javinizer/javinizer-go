@@ -9,6 +9,16 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 )
 
+// ScrapersFlag returns nil when --scrapers is omitted and an empty slice
+// when --scrapers= explicitly clears the profile selection.
+func ScrapersFlag(cmd *cobra.Command) []string {
+	if !cmd.Flags().Changed("scrapers") {
+		return nil
+	}
+	scrapers, _ := cmd.Flags().GetStringSlice("scrapers")
+	return scrapers
+}
+
 // ResolveConfigPath reads --config from cmd and applies JAVINIZER_CONFIG when the flag was not explicitly set.
 func ResolveConfigPath(cmd *cobra.Command) string {
 	var configFile string

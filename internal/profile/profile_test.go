@@ -17,6 +17,22 @@ import (
 	"github.com/javinizer/javinizer-go/internal/videocollision"
 )
 
+func TestResolveSelectedScrapers(t *testing.T) {
+	p := &Profile{SelectedScrapers: []string{"dmm", "r18dev"}}
+	inherited := p.ResolveSelectedScrapers(nil)
+	require.Equal(t, []string{"dmm", "r18dev"}, inherited)
+	inherited[0] = "changed"
+	assert.Equal(t, "dmm", p.SelectedScrapers[0])
+	assert.Equal(t, []string{}, p.ResolveSelectedScrapers([]string{}))
+
+	requested := []string{"javdb"}
+	selected := p.ResolveSelectedScrapers(requested)
+	require.Equal(t, requested, selected)
+	selected[0] = "changed"
+	assert.Equal(t, "javdb", requested[0])
+	assert.Nil(t, (*Profile)(nil).ResolveSelectedScrapers(nil))
+}
+
 func boolPtr(v bool) *bool              { return &v }
 func intPtr(v int) *int                 { return &v }
 func strPtr(v string) *string           { return &v }
