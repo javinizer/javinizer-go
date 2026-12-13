@@ -29,6 +29,7 @@ func TestScrapeJSONBalancedDumpWithoutDVDID(t *testing.T) {
 	_, err := r18devdump.Import(t.Context(), strings.NewReader(rows), dumpPath, r18devdump.ImportOptions{RequireAllRows: true})
 	require.NoError(t, err)
 	cfgPath, _ := testutil.CreateTestConfig(t, func(cfg *config.Config) {
+		cfg.Logging.Output = "stderr"
 		cfg.Metadata.R18DevDump.Path = dumpPath
 		cfg.Metadata.RequiredFields = []string{"title", "runtime"}
 		settings := cfg.Scrapers.Override("r18dev")
