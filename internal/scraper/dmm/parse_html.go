@@ -70,6 +70,14 @@ func (s *scraper) parseHTMLWithOptions(ctx context.Context, doc *goquery.Documen
 	// 4-step pipeline
 	s.extractIdentifiers(result, doc, sourceURL, verbatimContentID)
 	s.extractTextualMetadata(result, doc, isNewSite, jsonldMetadata)
+	if isNewSite && strings.TrimSpace(result.Title) == "" {
+		hit := s.findVideoProduct(ctx, sourceURL, doc.Url)
+		result.Title = strings.TrimSpace(hit.Title)
+		result.OriginalTitle = result.Title
+		if isDigitalCoverURL(hit.PackageImage.LargeURL) {
+			jsonldMetadata["cover_url"] = hit.PackageImage.LargeURL
+		}
+	}
 	s.extractStructuredData(ctx, result, doc, sourceURL, isNewSite, jsonldMetadata)
 	s.extractMediaFields(ctx, result, doc, sourceURL, isNewSite, jsonldMetadata)
 
