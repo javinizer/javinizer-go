@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.1] - 2026-12-13
+
+### Added
+
+- Recognize more catalog ID formats and look in the parent folder when a filename contains no ID (#823).
+
+### Fixed
+
+- Preserve catalog IDs next to underscores and `@` site tags, and avoid mistaking codec and resolution labels for IDs (#824).
+- Honor the configured NFO setting when restoring a Browse plan or switching operations, while retaining explicit choices per profile. Allow direct source path editing and show all matching folders in autocomplete (#826).
+- Find DMM video releases by ID or direct URL when the page has no title. Verify the exact content ID after redirects and preserve existing page artwork (#827).
+
+### Changed
+
+- Update `golang.org/x/net` to v0.64.0 to address GO-2026-7051 (#823).
+
 ## [v1.8.0] - 2026-12-10
 
 ### Added
