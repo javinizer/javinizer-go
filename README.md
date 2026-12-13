@@ -1,8 +1,8 @@
 # Javinizer Go
 
-A metadata scraper and file organizer for Japanese Adult Videos (JAV), with CLI, TUI, REST API, and a web UI. A Go recreation of the original [Javinizer](https://github.com/jvlflame/Javinizer).
+A metadata scraper and file organizer for Japanese Adult Videos (JAV), with a command line, terminal UI, REST API, web UI, and desktop app. A Go recreation of the original [Javinizer](https://github.com/jvlflame/Javinizer).
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Test & Coverage](https://github.com/javinizer/javinizer-go/actions/workflows/test.yml/badge.svg)](https://github.com/javinizer/javinizer-go/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/javinizer/javinizer-go/branch/main/graph/badge.svg)](https://codecov.io/gh/javinizer/javinizer-go)
@@ -11,78 +11,57 @@ A metadata scraper and file organizer for Japanese Adult Videos (JAV), with CLI,
 
 ---
 
-## Quick Start
+## Quick start
 
-The fastest way to try Javinizer is the desktop app — a one-liner downloads, verifies, and installs it:
+If you want a native window, install the [desktop app](#desktop-app-clickable-gui). If you want a browser or a scriptable command, install the [CLI](#installation). Both run the web UI locally.
 
-**macOS / Linux:**
-```bash
-curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash
-```
+### Start with the CLI
 
-**Windows** (PowerShell):
-```powershell
-irm https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.ps1 | iex
-```
+**Upgrading an existing installation?** Before starting the new binary, back up your config and run `javinizer config migrate --dry-run`. On normal startup, Javinizer backs up unversioned, v1, and v2 files and replaces them with v3 defaults. Reapply your settings manually. See [configuration migration](docs/02-configuration.md#configuration-file-location).
 
-Launch Javinizer from your app launcher / Start Menu, create your admin login on first startup, and start scraping.
-
-Prefer the terminal? Grab a CLI binary and start the web UI:
+For a new installation, run these commands in a writable directory where you want to keep your configuration and database.
 
 ```bash
-# 1. Download the latest stable binary for your platform:
-curl -L -o javinizer https://github.com/javinizer/javinizer-go/releases/latest/download/javinizer-linux-amd64
-chmod +x javinizer
-
-# 2. Initialize a config + database, then start the web UI:
-./javinizer init
-./javinizer web
+javinizer init
+javinizer info
+javinizer web
 ```
 
-Open **http://localhost:8765**, create your admin login on first startup, and start scraping.
+1. Open [http://localhost:8765](http://localhost:8765) on the server machine and create the administrator account.
+2. In **Settings**, open **Security** and allow the folders you want Javinizer to read or write. A fresh CLI configuration allows no directories for web file operations.
+3. Open **Scrape**, enter a source folder, and press **Enter**. Select a video and check the **Operation plan** before starting a job.
+4. Review the metadata and destination before applying changes. To preview file operations from the terminal, use [`sort --dry-run`](#organize-a-folder).
 
-- On macOS, swap the asset for `javinizer-darwin-universal`; on Windows, download `javinizer-windows-amd64.exe` and run `.\javinizer.exe web`.
-- Prefer [Docker](#docker), a [one-shot installer](#one-shot-install-linux--macos--windows), [Homebrew](#homebrew-macos--linux), a [binary](#prebuilt-binaries-manual-download), or [build from source](#build-from-source) for other setups.
+The CLI defaults to `configs/config.yaml` and `data/javinizer.db` in the working directory. Run later commands there too. The desktop app manages its own data paths. See [Getting started](docs/01-getting-started.md) for platform-specific instructions.
 
-> **First time?** Skim [Features](#features) to see what it does, then jump to [Usage](#usage) or the [Web UI](#web-ui) section.
+### Start with Docker
 
-### Docker (alternative)
-
-Prefer a container? One command gives you the web UI with no binary to install:
+Run this in a new directory. Replace `/path/to/your/media` with an existing absolute path on the host. The example publishes the service only on the host's loopback interface.
 
 ```bash
-mkdir -p ./data
-curl -o ./data/config.yaml \
-  https://raw.githubusercontent.com/javinizer/javinizer-go/main/configs/config.yaml.example
-
-docker run --rm \
-  --hostname javinizer \
-  -e JAVINIZER_SETUP_TRUSTED_CIDRS=172.16.0.0/12 \
+mkdir -p data
+docker run --rm --name javinizer \
   --user "$(id -u):$(id -g)" \
-  -p 8765:8765 \
-  -v "$(pwd)/data:/javinizer" \
+  -p 127.0.0.1:8765:8765 \
+  -e JAVINIZER_SETUP_TRUSTED_CIDRS=172.16.0.0/12 \
+  -v "$PWD/data:/javinizer" \
   -v "/path/to/your/media:/media" \
   ghcr.io/javinizer/javinizer-go:latest
 ```
 
-- Replace `/path/to/your/media` with your JAV library path.
-- On Unraid, use `--user 99:100`.
-
----
+On first start, let the image create `data/config.yaml`. It sets `server.host` to `0.0.0.0` inside the container and allows `/media`. An existing file keeps its settings. Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and use `/media` in **Scrape**, not the host path. Restrict setup access to your Docker gateway where possible. See [Docker deployment](docs/docker-deployment.md) if your network uses a different range.
 
 ## Features
 
-| Feature | What it does | Why it helps |
-|---|---|---|
-| Multi-source scraping | Pulls metadata from R18.dev, DMM/Fanza, and 12+ more sources. | Better match quality and fewer missing fields. |
-| Smart file organization | Renames and organizes files/folders using templates. | Keeps large libraries consistent and searchable. |
-| Dry-run safety | Shows a full preview before making any changes. | Reduces risk when processing many files. |
-| NFO generation | Creates Kodi/Plex-compatible NFO metadata files. | Improves media center indexing and display quality. |
-| Media downloads | Downloads cover, poster, fanart, trailer, and actress images. | Produces complete, polished library entries. |
-| Manual scrape | Per-file ID/URL overrides before a batch runs. | Handle files whose filenames have no usable JAV ID. |
-| Multiple interfaces | Use CLI, interactive TUI, REST API, web UI, or a native desktop app. | Fast automation or manual review — your choice. |
+- Match catalog IDs in filenames or fall back to the parent directory. Supply a movie ID or source URL manually when a file does not match.
+- Combine metadata from enabled scrapers, choose sources per field, and edit the result before organizing files.
+- Use profiles for different libraries. Preview naming templates, copy or move videos, or update metadata without moving videos.
+- Write NFO files and download covers, posters, screenshots, trailers, and actress images. Choose NFO and media output independently.
+- Review existing destinations before replacing videos. See [collision handling and recovery](docs/video-collision-policy.md) for the limits of Undo.
 
-## Supported Scrapers
+## Supported scrapers
+
+A fresh configuration enables only `r18dev`. Check the active sources with `javinizer info`. Enable other sources in `scrapers` before selecting them with `--scrapers`.
 
 | Scraper | Enabled by default | Languages | Notes |
 |---|---|---|---|
@@ -99,7 +78,7 @@ docker run --rm \
 | `dlgetchu` | No | N/A | DLsite/Getchu-related source. |
 | `caribbeancom` | No | `ja`, `en` | Caribbeancom-specific source. |
 | `fc2` | No | N/A | FC2 source. |
-| `javstash` | No | `en`, `ja` | GraphQL API scraper; requires API key from javstash.org. |
+| `javstash` | No | `en`, `ja` | Set `scrapers.javstash.api_key` before enabling this source. |
 | `xcity` | No | N/A | Image-only: high-res package scans from xcity.jp; returns nothing when only thumbnails exist. |
 | `avchannel` | No | N/A | Image-only: larger covers (about 1280px wide) from av-channel.com for some older titles. |
 
@@ -109,32 +88,30 @@ docker run --rm \
 
 ### Docker
 
-See [Quick Start](#quick-start) above. For a complete setup with optional FlareSolverr support, use Docker Compose:
+For a single container, use the [Docker quick start](#start-with-docker). For Compose, download these files into an empty directory so you do not overwrite an existing `.env`.
 
 ```bash
-curl -o .env https://raw.githubusercontent.com/javinizer/javinizer-go/main/.env.example
-curl -o docker-compose.yml https://raw.githubusercontent.com/javinizer/javinizer-go/main/docker-compose.yml
-# Edit .env: MEDIA_PATH=/path/to/your/library, PUID, PGID, TZ
-docker compose up -d
+curl -fsSL -o .env https://raw.githubusercontent.com/javinizer/javinizer-go/main/.env.example
+curl -fsSL -o docker-compose.yml https://raw.githubusercontent.com/javinizer/javinizer-go/main/docker-compose.yml
 ```
 
-The compose file includes **javinizer** (API + web UI) and an optional **flaresolverr** (Cloudflare solver for JavDB/JavLibrary). See the [Docker Deployment Guide](./docs/docker-deployment.md) for details.
+Set `MEDIA_PATH`, `PUID`, `PGID`, and `TZ` in `.env`. The Compose file publishes the host port on all interfaces by default. Restrict access before starting it on a shared network.
 
-**Tag policy:** `latest` tracks the most recent release; pin a tag (e.g. `v1.0.0`) for reproducible deployments.
+```bash
+docker compose up -d javinizer
+```
+
+Start `flaresolverr` separately if you use it. Running `docker compose up -d` without a service name also starts FlareSolverr. Use `latest` for the current stable release or pin a version tag such as `v1.8.1`.
 
 ### Homebrew (macOS / Linux)
 
-Install via the Homebrew tap (recommended for macOS):
-
 ```bash
 brew tap javinizer/homebrew-tap https://github.com/javinizer/homebrew-tap
-brew trust --formula javinizer/tap/javinizer   # required once on Homebrew 6.0+
+brew trust --formula javinizer/tap/javinizer   # Homebrew 6 or later
 brew install javinizer
-
-brew upgrade javinizer   # update to the latest stable release later
 ```
 
-Homebrew 6.0+ requires explicitly trusting third-party taps before installing from them. The `brew trust` step is a one-time setup per tap; alternatively set `HOMEBREW_NO_REQUIRE_TAP_TRUST=1` to skip the check. The formula installs a prebuilt binary (CGO/SQLite is statically linked into each release asset, so Homebrew does not build from source or pull a SQLite dependency). The tap is updated automatically on each **stable** release; prereleases never reach it, so `brew upgrade` never hands you a release candidate.
+The tap supplies prebuilt stable releases. To update, run `brew upgrade javinizer`.
 
 ### Scoop (Windows)
 
@@ -147,56 +124,48 @@ scoop install javinizer
 scoop update javinizer   # update to the latest stable release later
 ```
 
-The manifest installs the prebuilt `javinizer-windows-amd64.exe` and shims it as `javinizer`. The bucket is updated automatically on each **stable** release; prereleases never reach it, so `scoop update` never hands you a release candidate. Scoop downloads via a trusted process and verifies the hash from the manifest, making this the recommended Windows install path.
+The bucket installs the stable Windows binary and exposes it as `javinizer`.
 
 ### Desktop app (clickable GUI)
 
-The desktop app is a single clickable application that opens a native window over the embedded API server and Web UI — the same surface as `javinizer web`, no browser needed. It is the same binary as the CLI: all CLI and TUI subcommands remain available (e.g. `Javinizer.app/Contents/MacOS/Javinizer scrape IPX-123` — on macOS you must invoke the inner binary, since `Javinizer.app` is a directory bundle, not an executable). It is published as a **separate distribution package** from the CLI-only release so both can be installed alongside each other without conflict.
+The desktop package opens the embedded web UI in a native window. The CLI release includes `javinizer web`, but `javinizer app` requires a desktop build. You can install both packages.
 
-**macOS / Linux — one-liner** (detects OS + arch, verifies the SHA256, installs to `/Applications` or `~/Applications`):
+The desktop installers verify the release checksum. On macOS, the installer uses `/Applications` or `~/Applications`. On Linux, it puts an AppImage in `~/Applications`. On Windows, it creates a Start menu shortcut.
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash
-# install the newest release including prereleases:
-curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash -s -- --pre-release
+curl -fsSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash
 ```
-
-**Windows** — one-liner (PowerShell; verifies SHA256, removes Mark-of-the-Web so Smart App Control won't block it, creates a Start Menu shortcut):
 
 ```powershell
 irm https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.ps1 | iex
-# install the newest release including prereleases:
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.ps1))) -PreRelease
 ```
 
-Or download `javinizer-desktop-windows-amd64.exe` from the [Releases page](https://github.com/javinizer/javinizer-go/releases).
+For manual installation, download the [release asset](https://github.com/javinizer/javinizer-go/releases) for your platform. On Windows, choose `javinizer-desktop-windows-amd64.exe`.
 
 **Prefer a package manager or manual download?**
 
 ```bash
-# macOS — Homebrew Cask (installs Javinizer.app to /Applications)
 brew tap javinizer/homebrew-tap https://github.com/javinizer/homebrew-tap
+brew trust --cask javinizer/tap/javinizer-app   # Homebrew 6 or later
 brew install --cask javinizer-app
-# trust the tap first on Homebrew 6.0+ if you skipped it above:
-# brew trust --cask javinizer/tap/javinizer-app
 ```
 
 ```powershell
-# Windows — Scoop (creates Start Menu shortcut)
+# Windows Scoop package with Start menu shortcut
 scoop bucket add javinizer https://github.com/javinizer/scoop-javinizer
 scoop install javinizer-app
 ```
 
 ```bash
-# Linux — AppImage (direct download; self-contained, no package manager needed)
-curl -L -o Javinizer.AppImage https://github.com/javinizer/javinizer-go/releases/latest/download/javinizer-desktop-linux-x86_64.AppImage
+# Linux x86_64 AppImage
+curl -fsSL -o Javinizer.AppImage https://github.com/javinizer/javinizer-go/releases/latest/download/javinizer-desktop-linux-x86_64.AppImage
 chmod +x Javinizer.AppImage
 ./Javinizer.AppImage
 
 # For arm64 Linux, swap `x86_64` for `aarch64` in the asset name.
 ```
 
-The app is **unsigned** — see [Desktop App (macOS / Windows / Linux)](docs/17-desktop-app.md) for first-launch Gatekeeper / Smart App Control notes. The cask and bucket are updated automatically on each **stable** release; prereleases never reach them.
+See the [desktop app guide](docs/17-desktop-app.md) for first-launch security prompts, prereleases, and updates.
 
 ### One-shot install (Linux / macOS / Windows)
 
@@ -205,12 +174,12 @@ The installers download the latest **stable** release, verify its SHA256 against
 **Linux / macOS:**
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install.sh | bash
 # install the latest pre-release instead:
-curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install.sh | bash -s -- --pre-release
+curl -fsSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install.sh | bash -s -- --pre-release
 ```
 
-**Windows** (PowerShell) — installs to `%LOCALAPPDATA%\javinizer\bin` (no admin required):
+The Windows installer for PowerShell writes to `%LOCALAPPDATA%\javinizer\bin` (no admin required):
 
 ```powershell
 irm https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install.ps1 | iex
@@ -220,125 +189,95 @@ irm https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/instal
 
 The Windows installer also runs `Unblock-File` on the downloaded binary, stripping the Mark-of-the-Web tag that can otherwise trigger an "Access is denied" error under Smart App Control.
 
-### Prebuilt Binaries (manual download)
+### Prebuilt binaries (manual download)
 
-Download from [GitHub Releases](https://github.com/javinizer/javinizer-go/releases) — available for `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `darwin-universal`, and `windows-amd64`. Binaries include the CLI, TUI, API server, and embedded web UI.
+Choose the [release](https://github.com/javinizer/javinizer-go/releases) for your platform. CLI binaries include the TUI, API server, and web UI. Verify the file against the release's `checksums.txt` before running it.
 
-**Linux / macOS:**
+| Platform | Asset |
+|---|---|
+| Linux | `javinizer-linux-amd64` or `javinizer-linux-arm64` |
+| macOS | `javinizer-darwin-universal`, `javinizer-darwin-amd64`, or `javinizer-darwin-arm64` |
+| Windows | `javinizer-windows-amd64.exe` |
+
+On Linux or macOS, substitute the downloaded filename in the first command. To run `javinizer` from another directory, put the renamed file on `PATH`.
 
 ```bash
-# 1. Download the asset matching your OS/arch from the Releases page:
-#    https://github.com/javinizer/javinizer-go/releases  (e.g. javinizer-linux-amd64)
-# 2. Make it executable and put it on your PATH:
+mv javinizer-linux-amd64 javinizer
 chmod +x javinizer
-sudo mv javinizer /usr/local/bin/
-
-javinizer version
+./javinizer version
 ```
 
-> **One-shot download:** `releases/latest` resolves to the newest stable release, so you can fetch the latest binary directly — no version in the URL:
-> ```bash
-> curl -L -o javinizer https://github.com/javinizer/javinizer-go/releases/latest/download/javinizer-linux-amd64
-> ```
-> Prereleases can't be the “Latest” release on GitHub, so this permalink always points at a stable release.
-
-**Windows:**
-
-Download `javinizer-windows-amd64.exe` from the [Releases page](https://github.com/javinizer/javinizer-go/releases), then run in PowerShell:
+On Windows, open PowerShell in the download directory.
 
 ```powershell
-# Optional: rename for ease of use
 Rename-Item javinizer-windows-amd64.exe javinizer.exe
-
-# Run from the same folder
 .\javinizer.exe version
-```
-
-> **Windows 11 + Smart App Control:** Windows release binaries are not yet Authenticode-signed. If Smart App Control is in enforcement mode it may block the unsigned binary with an "Access is denied" error. The one-shot `install.ps1` above runs `Unblock-File` automatically; for a manual download, unblock it by right-clicking the `.exe` → Properties → check **Unblock** → OK (equivalently `Unblock-File .\javinizer.exe`), or build from source (below — locally-built binaries carry no Mark-of-the-Web and are not gated by SAC).
-
-To run `javinizer` from anywhere, add its folder to your `PATH` (System Properties → Environment Variables → Path → New), or copy `javinizer.exe` into a folder that's already on your `PATH`.
-
-```powershell
-# Start the web UI, then open http://localhost:8765
 .\javinizer.exe init
 .\javinizer.exe web
 ```
 
-> Windows builds are CLI/TUI/API + embedded web UI, same as the other platforms. CGO/SQLite is statically linked, so no separate runtime is required.
-
 ### Self-upgrade
 
-Once installed from a binary or `install.sh`, update in place without re-downloading by hand:
+For a standalone CLI installation, run `javinizer upgrade --check` to check for updates. Run `javinizer upgrade` to install the latest stable release. Add `--prerelease` to include prereleases or `--force` to reinstall the current version.
+
+`upgrade` checks `checksums.txt` before replacing a standalone CLI binary. Use your package manager for Homebrew or Scoop installations. For Docker, pull the new image and recreate the container. In the [desktop app](docs/17-desktop-app.md#updating), use **Update & restart**.
+
+`javinizer upgrade` updates the program. `javinizer update` refreshes metadata for existing files.
+
+### Build from source
+
+Use Go 1.27 or later, a C compiler with CGO enabled for SQLite, Make, Node.js 22, and npm. The release build embeds the compiled frontend.
 
 ```bash
-javinizer upgrade           # download + verify + replace the running binary
-javinizer upgrade --check   # just report whether an update is available
-javinizer upgrade --force   # reinstall even if already at the latest version
-javinizer upgrade --prerelease  # upgrade to the newest release, including prereleases
-```
-
-The new binary is verified against the release `checksums.txt` before the swap. If javinizer was installed via **Homebrew** or **Scoop**, `upgrade` detects that and tells you to use `brew upgrade javinizer` / `scoop update javinizer` instead, so it never clobbers a package-manager install.
-
-`upgrade` is also **environment-aware**: inside a **Docker** container it refuses the in-place swap (the image is read-only and a replace would be lost on the next recreate) and prints the `docker pull ghcr.io/javinizer/javinizer-go:latest` command instead; in the **desktop app** it points you to the in-app **"Update & restart"** button (a CLI process can't quit the running GUI or swap its own `.app`/`.exe`/`.AppImage` bundle — see [Desktop App updates](./docs/17-desktop-app.md#updating)). The desktop app itself self-updates in place: the Web UI's update banner shows an "Update & restart" button that downloads, verifies, swaps, and relaunches the bundle with no terminal required. The banner's badge ("Running in Docker" / "Desktop app" / "CLI install") reflects which upgrade path applies.
-
-By default `upgrade` targets the latest **stable** release. Add `--prerelease` to jump to a newer release candidate (e.g. `v1.1.0-rc1`) when you want to track prereleases.
-
-> Note: `javinizer upgrade` updates the **program**; `javinizer update` refreshes **metadata** for your existing files. They are different commands.
-
-### Build from Source
-
-Requires Go 1.26+ and CGO (for SQLite). For the embedded web UI, Node.js 20+ is also required (Node 22 used in CI).
-
-```bash
-go install github.com/javinizer/javinizer-go/cmd/javinizer@latest
-
-# Or clone and build a single binary with the embedded web UI:
 git clone https://github.com/javinizer/javinizer-go.git
 cd javinizer-go
 make build
 ./bin/javinizer version
+./bin/javinizer web
 ```
 
-`make build` compiles the frontend bundle and embeds it into the Go binary. For CLI-only builds without the frontend: `go build -o bin/javinizer ./cmd/javinizer`.
-
----
+For the CLI without the compiled frontend, run `go build -o bin/javinizer ./cmd/javinizer`. A plain Go build from a clean checkout embeds a placeholder page. Use `make build` if you need the web UI.
 
 ## Usage
 
 ### Start the web UI
 
 ```bash
-javinizer init          # creates a default config.yaml + database
-javinizer web           # starts the server at http://localhost:8765
-# Custom port/host:
-javinizer web --host 0.0.0.0 --port 8081
+javinizer web
 ```
 
-`javinizer web` starts the API server and embedded Web UI. On first startup, the web UI prompts you to create an admin login (stored in `auth.credentials.json` next to your config). Delete that file to reset the password.
+To change the port for one run, use `javinizer web --host 127.0.0.1 --port 8081`. Open `http://127.0.0.1:8081` on the same machine. The server stores administrator credentials in `auth.credentials.json` beside the config file. Keep that directory private.
 
 ### Organize a folder
 
+Preview the destination before writing files. A dry run can still contact scrapers. Use separate source and destination folders to keep the originals out of the organized library.
+
 ```bash
-javinizer sort ~/Videos --dry-run   # preview renames/moves first
-javinizer sort ~/Videos             # scrape + organize for real
+javinizer sort ~/Videos/Incoming --dest ~/Videos/Library --dry-run
 ```
+
+When the preview looks right, remove `--dry-run` to apply the plan. `sort` copies by default. Use `--move` only if you want to remove the originals after transferring them.
 
 ### Scrape a single ID
 
 ```bash
 javinizer scrape IPX-535
-javinizer scrape SSIS-123 --force   # force-refresh cached metadata
+javinizer scrape IPX-535 --output json --scrapers r18dev
+javinizer scrape IPX-535 --force
 ```
 
-`--force` bypasses cached scraper metadata while preserving movie-specific actor names, suppression, ordering, identity reassignments, and collision decisions. A failed or cancelled refresh leaves the saved movie intact. In batch jobs, forced refresh metadata becomes available for review only after it is saved successfully. If a scraper returns a content identity conflicting with a known requested movie or another saved display ID, the refresh reports a conflict instead of transferring those choices. A changed display ID requires an explicit matching content ID for an existing movie; search for the intended distinct movie ID to scrape it separately. Scraped results with no usable actor evidence preserve saved credits, since an empty source cast may mean missing or unparsed metadata. Explicit cast removal in the editor still applies. Existing alternate search/URL inputs retain their normal resolution; a key that does not already identify a saved movie cannot establish its prior owner.
+For [JSON output](docs/15-cli-json-output.md), select exactly one enabled scraper. Do not combine `--output json` with `--force`. The JSON result goes to standard output and logs go to standard error.
+
+`--force` bypasses cached metadata. It preserves saved cast edits, including names, ordering, and suppressed credits. A failed refresh or a conflicting content ID leaves the saved movie intact. If a scraper returns no usable cast, the existing credits remain. Use the editor to remove credits explicitly.
+
+You can also pass a supported source URL. Quote URLs that contain `&`. For DMM video pages without a title, Javinizer checks the exact content ID before using a fallback result.
 
 ### Update metadata in place
 
-Re-scrape and merge into already-organized files (supports merge presets/strategies):
+`update` refreshes NFO files and media without moving videos. Preview the merge before writing. Use `--preserve-nfo` to fill gaps without replacing existing NFO fields.
 
 ```bash
-javinizer update ~/Videos/IPX-535
-javinizer update ~/Videos --dry-run
+javinizer update ~/Videos/Library --preserve-nfo --dry-run
 ```
 
 ### Interactive TUI
@@ -350,6 +289,8 @@ javinizer tui ~/Videos
 See the [TUI Guide](./docs/11-tui.md) for keyboard shortcuts and workflows.
 
 ### Manage your library
+
+These are separate examples, not a setup script. Replace the sample movie and actress IDs with records you have verified. Save the token value when you create it. You cannot display it again.
 
 ```bash
 # Tags (written to NFO files)
@@ -364,7 +305,7 @@ javinizer word add "censored" "original"
 javinizer actress list                             # find verified database IDs
 javinizer actress search "name"                    # search names and DMM IDs
 javinizer actress credit add ABC-123 --actress-id 12 # add a persistent database credit
-javinizer actress merge --target <id> --source <id>   # merge duplicates
+javinizer actress merge --target 12 --source 34 --dry-run
 javinizer actress export
 
 # History & logs
@@ -372,65 +313,51 @@ javinizer history list
 javinizer logs list
 
 # API tokens (for programmatic access)
-javinizer token create
+javinizer token create --name automation
 javinizer token list --json
 
 # Config & version
-javinizer config migrate      # upgrade an older config to the current schema
+javinizer config migrate --dry-run  # preview without replacing the config
 javinizer info                # show config, scrapers, and DB status
 javinizer version --check     # show version + check for updates
 ```
 
-See the [CLI Reference](./docs/03-cli-reference.md) for every command and flag.
-
----
+For command-specific flags, use `javinizer <command> --help` or the [CLI reference](docs/03-cli-reference.md).
 
 ## Web UI
 
-Available in Docker and in the binary (embedded), at `http://localhost:8765`.
+[Open the web UI](http://localhost:8765) after starting `javinizer web`. In the desktop app, use the same controls in the app window.
 
-| Page | What you do there |
+| Where | What you can do |
 |---|---|
-| **Dashboard** | Quick stats and recent activity. |
-| **Browse** | View organized movies with covers and metadata; send files to a manual scrape. |
-| **Manual** | Per-file JAV ID/URL overrides before a batch runs (for files with no usable filename ID). |
-| **Review** | Batch-scrape files, crop posters, and edit metadata before organizing. |
-| **Jobs** | Monitor active batch jobs with real-time WebSocket progress. |
-| **Actresses** | Browse the actress database with images. |
-| **History** | View and roll back organization operations. |
-| **Settings** | Configure scrapers, output templates, and proxy settings. |
+| **Javinizer** | Return to the dashboard for recent activity and history statistics. |
+| **Scrape** | Choose a profile, edit the source path, and browse in List, Columns, or Thumbnails view. Enter an ID or URL manually for files the matcher cannot identify. |
+| **Operation plan** | Choose what to do with the videos, where to write output, whether to write NFO files, and whether to download media. |
+| **Jobs** | Track batch progress and reopen a job for review. |
+| **Review** | Edit metadata, crop posters, and confirm file operations before applying the job. |
+| **Actresses**, **Genres**, **Words** | Manage cast records and replacement rules. |
+| **Settings** menu | Open logs or configure profiles, scrapers, security, and output templates. |
 
-**API docs** are served alongside the UI: [Scalar UI](http://localhost:8765/docs) and [Swagger UI](http://localhost:8765/swagger/index.html). See the [API Reference](./docs/07-api-reference.md) for endpoint documentation.
+See the [web user guide](docs/14-user-guide.md) for a walkthrough. The server also provides [Scalar](http://localhost:8765/docs), [Swagger UI](http://localhost:8765/swagger/index.html), and the [Swagger JSON document](http://localhost:8765/swagger/doc.json).
 
 ### Web development
 
-**Production build (single binary with embedded UI):**
-```bash
-make build && javinizer web
-```
-
-**Dev mode (hot reload):**
-```bash
-javinizer web        # terminal 1: backend
-make web-dev         # terminal 2: frontend at http://localhost:5174 (proxies API to :8765)
-```
-
-See `web/frontend/README.md` for more.
-
----
+Use `make build` and `./bin/javinizer web` for the embedded UI. For hot reload, keep the backend on port 8765 and run `make web-dev` in a second terminal. Open [http://localhost:5174](http://localhost:5174). See the [frontend README](web/frontend/README.md).
 
 ## Configuration
 
-Javinizer uses a YAML config file. Initialize one with `javinizer init`, then edit it.
+`javinizer init` writes a small version 3 YAML file. Missing keys use compiled defaults. The [example configuration](configs/config.yaml.example) shows the available sections. Merge settings into the existing YAML keys rather than adding duplicate sections.
 
-**Key sections:**
-- **Scrapers** — enable/disable sources, set priorities, configure proxies.
-- **Metadata** — per-field scraper priorities, translation, genre filtering, word replacement.
-- **Output** — folder/file naming templates, download options.
-- **File Matching** — extensions, size filters, regex patterns.
-- **NFO** — Kodi/Plex metadata format options.
+| Key | Purpose |
+|---|---|
+| `api.security.allowed_directories` | Folders the web UI and API may access, as seen by the server. |
+| `scrapers.priority` | Global order for enabled sources. |
+| `metadata.priority` | Per-field scraper lists. Empty lists inherit the global order. A nonempty list is exclusive. Use `["__skip__"]` to skip a field. |
+| `metadata.nfo.enabled` | Whether to write NFO files by default. In **Scrape**, **Write NFO** and **Skip NFO** override the profile choice. |
+| `file_matching` | Extensions, minimum file size, and filename patterns. |
+| `output` | File and folder templates, operation settings, and media downloads. |
 
-**Per-field priority semantics:** a per-field scraper list is **exclusive** (no global fallback). An absent key or empty list `[]` inherits the global priority; `["__skip__"]` leaves that field empty. See the [Configuration Guide](./docs/02-configuration.md) for the full schema and the [example config](./configs/config.yaml.example).
+Use `javinizer profile list` to see named profiles. Pass `--profile NAME` to `scrape`, `sort`, or `update`. For a separate organization profile, use `sort --organize-profile NAME`. See [configuration](docs/02-configuration.md).
 
 ### Multi-language template tags
 
@@ -442,80 +369,35 @@ output:
 # → ROYD-191 [ROYD] - A Beautiful Day (2024)
 ```
 
-- `<TITLE:EN>` — English title; `<TITLE:JA|EN>` — Japanese with English fallback.
-- Supported tags: `TITLE`, `MAKER`, `LABEL`, `SERIES`, `DIRECTOR`, `DESCRIPTION`, `ORIGINALTITLE`, `STUDIO` (synonym for `MAKER`).
-- Language codes are lowercase 2-letter (`en`, `ja`, `zh`, …); regional variants are normalized to the base language.
+`<TITLE:EN>` selects the English title. `<TITLE:JA|EN>` tries Japanese first, then English. See the [template reference](docs/04-template-system.md) for translatable fields and fallback rules.
 
-See the [Template System](./docs/04-template-system.md) for full syntax and functions.
+## Environment variables
 
----
+The Docker image sets these paths. For a native CLI install, `--config` selects the configuration file, and `JAVINIZER_DB` overrides the SQLite path.
 
-## Environment Variables
+| Variable | Docker value | Purpose |
+|---|---|---|
+| `JAVINIZER_HOME` | `/javinizer` | Persistent state, including the cache used to sign staged artifacts. |
+| `JAVINIZER_CONFIG` | `/javinizer/config.yaml` | Configuration file. |
+| `JAVINIZER_DB` | `/javinizer/javinizer.db` | SQLite database. |
+| `JAVINIZER_LOG_DIR` | `/javinizer/logs` | Directory for configured file logs. |
+| `JAVINIZER_TEMP_DIR` | `/javinizer/temp` | Temporary files. |
 
-Docker deployments support environment-variable overrides. Defaults shown are for Docker; outside Docker, paths resolve relative to your config/data directory.
+Use `PUID` and `PGID` to match the container process to the owner of the mounted folders. If you supply `docker run --user`, use a UID and GID that can already write to both mounts. See the [Compose environment example](.env.example) for host ports, paths, and first-run setup access.
 
-### Core
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `PUID` / `PGID` | Runtime user/group ID for the container process | `1000` |
-| `USER_ID` / `GROUP_ID` | Legacy aliases for `PUID`/`PGID` | `1000` |
-| `JAVINIZER_HOME` | Persistent application state; sweep signing key is stored in `cache/Javinizer` | `/javinizer` |
-| `JAVINIZER_CONFIG` | Path to config file | `/javinizer/config.yaml` |
-| `JAVINIZER_DB` | Path to SQLite database | `/javinizer/javinizer.db` |
-| `JAVINIZER_LOG_DIR` | Relocate file log targets to this directory | `/javinizer/logs` |
-| `JAVINIZER_TEMP_DIR` | Temp directory for downloads | `data/temp` |
-| `LOG_LEVEL` | Logging verbosity | `info` |
-| `UMASK` | File permission mask | `002` |
-| `TZ` | Timezone for logs | `UTC` |
-
-### Translation & Scraper API Keys
-
-| Variable | Purpose |
-|----------|---------|
-| `TRANSLATION_PROVIDER` | `openai`, `deepl`, `google`, or `anthropic` |
-| `TRANSLATION_SOURCE_LANGUAGE` / `TRANSLATION_TARGET_LANGUAGE` | e.g. `ja` → `en` |
-| `OPENAI_API_KEY` / `DEEPL_API_KEY` / `GOOGLE_TRANSLATE_API_KEY` / `ANTHROPIC_API_KEY` | Provider keys |
-| `JAVSTASH_API_KEY` | JAVStash GraphQL API key (get from javstash.org) |
-
-### Development
-
-| Variable | Purpose |
-|----------|---------|
-| `CHROME_BIN` | Chrome binary path for browser scraping |
-| `GH_TOKEN` | GitHub token (avoids rate limits for update checks) |
-
-```bash
-docker run --rm \
-  -e LOG_LEVEL=debug -e TZ=Asia/Tokyo \
-  -e JAVINIZER_SETUP_TRUSTED_CIDRS=172.16.0.0/12 \
-  -p 9000:8765 \
-  -v "$(pwd)/data:/javinizer" -v "/media/jav:/media" \
-  ghcr.io/javinizer/javinizer-go:latest
-```
-
-See `.env.example` for Docker Compose configuration.
-
----
+See the [environment variable reference](docs/02-configuration.md#environment-variables) for browser paths, update checks, and credentials. `LOG_LEVEL` and `UMASK` override logging and file permissions. For translations, use `METADATA_TRANSLATION_PROVIDER`, `METADATA_TRANSLATION_SOURCE_LANGUAGE`, and `METADATA_TRANSLATION_TARGET_LANGUAGE`. The [translation guide](docs/18-translations.md) lists provider credentials and settings.
 
 ## Documentation
 
-| Guide | Covers |
+| Task | Guides |
 |---|---|
-| [Getting Started](./docs/01-getting-started.md) | Installation and first steps |
-| [Docker Deployment](./docs/docker-deployment.md) | Container setup and management |
-| [Configuration](./docs/02-configuration.md) | Config file reference |
-| [CLI Reference](./docs/03-cli-reference.md) | Every command and flag |
-| [TUI Guide](./docs/11-tui.md) | Interactive terminal UI |
-| [API Reference](./docs/07-api-reference.md) | REST API endpoints |
-| [Template System](./docs/04-template-system.md) | Output naming templates |
-| [Genre Management](./docs/05-genre-management.md) | Genre replacement rules |
-| [User Guide](./docs/14-user-guide.md) | Web UI workflows |
-| [Existing Video Destinations](./docs/video-collision-policy.md) | Review, skip, replace, recovery, and Undo |
-| [Architecture](./docs/16-architecture.md) | System architecture overview |
-| [Development](./docs/09-development.md) | Contributing and dev setup |
-| [Testing](./docs/12-testing-guide.md) | Testing practices and coverage |
-| [Troubleshooting](./docs/10-troubleshooting.md) | Common issues and solutions |
+| Install and upgrade | [Getting started](docs/01-getting-started.md), [Docker](docs/docker-deployment.md), [desktop app](docs/17-desktop-app.md), [migration](docs/08-migration-guide.md), [release notes](CHANGELOG.md) |
+| Use the app | [Web UI](docs/14-user-guide.md), [CLI reference](docs/03-cli-reference.md), [TUI](docs/11-tui.md), [troubleshooting](docs/10-troubleshooting.md) |
+| Configure a library | [Configuration](docs/02-configuration.md), [naming templates](docs/04-template-system.md), [genre rules](docs/05-genre-management.md), [translations](docs/18-translations.md) |
+| Manage metadata and files | [Offline actress name sync](docs/19-offline-actress-name-sync.md), [existing video destinations and recovery](docs/video-collision-policy.md) |
+| Automate tasks | [REST API](docs/07-api-reference.md), [CLI JSON output](docs/15-cli-json-output.md) |
+| Understand the code | [Architecture](docs/16-architecture.md), [database schema](docs/06-database-schema.md), [API packages](docs/15-internal-api-organization.md), [offline scrape evidence](docs/architecture/offline-scrape-evidence.md) |
+| Contribute | [Development](docs/09-development.md), [testing](docs/12-testing-guide.md), [local CI](docs/13-local-ci-testing.md), [SMB regression testing](docs/smb-regression-testing.md) |
 
 ## Support
 
@@ -525,4 +407,4 @@ See `.env.example` for Docker Compose configuration.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE). This project is a Go recreation of the original [Javinizer](https://github.com/jvlflame/Javinizer).
+[MIT License](LICENSE).

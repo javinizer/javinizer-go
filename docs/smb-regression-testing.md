@@ -110,9 +110,8 @@ not asserted as a new organize-link behavior.
 A successful run proves Windows MS-SMB over loopback backed by NTFS. It does not
 prove Samba, TrueNAS, NFS, production NAS permissions, LAN latency, disconnect or
 reconnect recovery, or a different SMB dialect. Local-to-UNC path crossing does
-not itself prove distinct physical volumes or a particular EXDEV branch. The
-known preexisting cross-device **history Undo** limitation is not fixed or tested
-here; publication-fence rollback is a separate operation.
+not itself prove distinct physical volumes or a particular EXDEV branch. The SMB suite
+tests publication-fence rollback, not [cross-device history Undo](../internal/history/primary_undo.go).
 
 Linux fixture checks and Windows cross-compilation are useful static/contract
 checks, but neither is evidence of an actual SMB pass. Record the Windows run's

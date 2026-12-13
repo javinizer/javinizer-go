@@ -24,12 +24,15 @@ Domain packages (each owns a feature surface and is wired from `internal/api/ser
 - `actresssync` — authenticated offline Japanese-name source discovery, exact batch review/confirmation, durable jobs/receipts and cancellation; all writes use the rate-limited subgroup plus domain CSRF/origin checks. Its narrow service contract excludes repository, artifact and clock authority.
 - `auth` — authentication endpoints (`/auth/status`, `/auth/setup`, `/auth/login`, `/auth/logout`); exposes `RegisterPublicRoutes`, mounted on `/api/v1` before the protected group.
 - `batch` — batch scrape/organize/rescrape workflow, per-result operations (rescrape, exclude, preview, poster), cancel, update, and delete.
+- `desktop` handles in-app upgrades and upgrade status. The native webview proxy lives in `internal/desktop`, outside the Gin router.
 - `events` — event-log endpoints: list, stats, and clear (`GET`/`DELETE /events`).
 - `file` — filesystem endpoints: current working directory, scan, browse, and path autocomplete.
-- `genre` — genre listing plus replacement CRUD, import/export, and update.
+- `genre` manages genres, ignored and favorite genres, and genre and word replacements with import and export.
 - `history` — history log: list, stats, and delete (single entry or all).
 - `jobs` — job status, operations, revert-check, and revert (job-level and per-movie).
 - `movie` — movie scrape, list/get, rescrape, and NFO compare.
+- `profile` manages profiles, including import and export.
+- `r18devdump` handles local dump status, search, download, update, upload, and removal.
 - `realtime` — WebSocket progress endpoint (`/ws/progress`); `RegisterRoutes` mounts at the engine root, outside `/api/v1`.
 - `system` — system config (`GET`/`PUT`), scraper listing, proxy test, and translation model/DeepL usage; also exposes `RegisterCoreRoutes`, which mounts `GET /health` at the engine root.
 - `temp` — temp/poster image endpoints (poster serve, temp image, stored posters).
@@ -41,7 +44,7 @@ Domain packages (each owns a feature surface and is wired from `internal/api/ser
 All routing is composed in `internal/api/server`. `NewServer(rt)` wires the engine in order: CORS middleware, documentation routes (`/docs/openapi.json`, `/docs`, `/swagger/*`), core routes, `/api/v1` routes, the embedded static web UI, and the no-route fallback.
 
 - `registerCoreRoutes` mounts endpoints at the engine root, outside `/api/v1`: `system.RegisterCoreRoutes` (`GET /health`) and `realtime.RegisterRoutes` (`/ws/progress`).
-- `registerAPIV1Routes` creates the `/api/v1` group, calls `auth.RegisterPublicRoutes` (public auth endpoints), then builds a `protected` subgroup guarded by `auth.RequireTokenOrSession` and a `writeProtected` subgroup additionally rate-limited via `middleware.RateLimitMiddleware`. Each domain `RegisterRoutes` call attaches its handlers under the appropriate subgroup.
+- `registerAPIV1Routes` creates the `/api/v1` group, calls `auth.RegisterPublicRoutes` (public auth endpoints), then builds a `protected` subgroup guarded by `auth.RequireTokenOrSession` and a `writeProtected` subgroup. When `RateLimitRPM` is positive, `middleware.RateLimitMiddleware` limits that subgroup. The group, not the HTTP method, determines which requests count. For example, `movie`, `genre`, `file`, and `batch` register even their read routes under `writeProtected`. The root WebSocket uses `auth.RequireTokenOrSession` separately.
 
 ## Guardrails
 

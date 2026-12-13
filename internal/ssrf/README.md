@@ -8,10 +8,17 @@ HTTP Host and ordinary TLS SNI/certificate verification remain hostname based.
 Custom TLS dial callbacks fail closed; custom plain/SOCKS dialers must honor the
 literal endpoint they receive.
 
-The wrapper keeps the transport and proxy selector. For an HTTP proxy it guards
-the proxy endpoint, not destination DNS performed by that proxy. It must not be
-used as a target-safe fetch adapter for new cache consumers without a separate
-proxy-aware destination policy.
+`WrapTransportWithSSRFCheck` keeps the transport and proxy selector. For an
+HTTP or HTTPS proxy it checks the proxy endpoint alone. To check the target too,
+`NewSSRFSafeClientWithTransport` takes an already hardened transport and adds
+redirect checks and `NewPinnedProxyRoundTripper`. For those proxies the round
+tripper resolves the target locally and pins the first validated IP for the
+forwarded HTTP request or HTTPS tunnel. A direct connection still relies on the
+supplied transport's dial checks.
+
+The media proxy and direct proxy test use `httpclient.NewSSRFSafeTransport`.
+They read `JAVINIZER_PROXY_TRUSTED_CIDRS` as a comma-separated list of IPs or
+networks for private proxy endpoints. Those exceptions do not apply to targets.
 
 The optional dial budget belongs to the caller and covers DNS plus all address
 attempts. Each attempt receives a bounded share of the remaining deadline so a

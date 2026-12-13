@@ -12,28 +12,26 @@ This guide covers common workflows and explains the behavior of Javinizer's key 
 
 ## Operation Modes
 
-The operation mode controls how files are handled during the organize step. Set it in `config.yaml` under `output.operation_mode`, or choose it from the web UI when starting a batch. When `output.operation_mode` is unset, the mode defaults to `organize`.
+`output.operation_mode` sets the default file operation. When unset, it defaults to `organize`. [Browse](#browse-browse) uses a separate Apply plan with an explicit video operation, NFO output, and media policy. The table below describes the operation modes, not the Browse controls.
 
 | Mode | Behavior |
 |------|----------|
-| `organize` | Moves files to destination with renamed folder/file names |
-| `in-place` | Renames folder and file, but keeps them in the same directory |
+| `organize` | Organizes files at the destination using the configured naming templates |
+| `in-place` | Renames eligible dedicated folders and, if enabled, video files under the same parent |
 | `in-place-norenamefolder` | Renames the file only, keeps the original folder name |
 | `metadata-artwork` | Saves metadata to DB, writes NFO, downloads artwork — no file moves or renames |
 | `preview` | Dry run: shows what would happen without making any changes |
 
 ## Metadata & Artwork vs Update Metadata
 
-These two features produce nearly identical end results — both write NFO and download artwork to the source directory without moving files. The key differences:
+Both operations keep the video in place. Choose **Metadata and artwork only** for fresh metadata without an NFO merge. Choose **Leave video files in place** to merge existing NFO fields or replace downloaded media. In the web UI, both operations start with a scrape and require Apply on Review.
 
-| | Metadata & Artwork (`operation_mode`) | Update Metadata (`update=true`) |
+| | Metadata & Artwork | Update Metadata |
 |---|---|---|
-| **NFO content** | Pure scraper data | Merged with existing NFO (configurable merge strategies) |
-| **Merge options** | None | `preserve_nfo`, `force_overwrite`, `preset`, `scalar_strategy`, `array_strategy` |
-| **Workflow** | Two-step: scrape then organize | Single-step: scrape and write in one go |
-| **When to use** | First-time metadata fetch for a file | Re-scraping a file that already has an NFO you want to preserve fields from |
-
-Both modes save the same data to the database, download the same set of files (poster, cover, extrafanart, trailer, actress images), and neither moves or renames the source video file.
+| Browse `video_operation` | `metadata-artwork` | `leave-in-place` |
+| Apply endpoint | `POST /api/v1/batch/:id/organize` | `POST /api/v1/batch/:id/update` |
+| NFO content | Reviewed metadata without an existing NFO merge | Configurable merge with existing NFO |
+| Media | Download missing or skip | Download missing, replace existing, or skip |
 
 ### Merge strategies (Update Metadata only)
 
@@ -60,7 +58,7 @@ Read-only Compare shows legacy field differences without validating presentation
 
 ### What each mode writes to disk
 
-Both modes write the following to the source file's directory — the NFO file is gated by `metadata.nfo.enabled` (default `true`), and each media artifact is gated by its `output.download_*` option (all default `true`):
+The following examples use the default naming templates. Actual files depend on the Apply plan, `metadata.nfo.enabled`, the `output.download_*` settings, and available sources.
 
 - **NFO file** — `<ID>.nfo`, metadata in XML format for media managers
 - **Poster image** — `<ID>-poster.jpg` (vertical poster)
@@ -69,7 +67,7 @@ Both modes write the following to the source file's directory — the NFO file i
 - **Trailer** — `<ID>-trailer.mp4`
 - **Actress images** — thumbnails in the `.actors/` subfolder, named `<ACTORNAME>.jpg`
 
-For multi-part movies a `-pt<N>` part suffix is inserted before the artifact suffix, e.g. `IPX-535-pt1-poster.jpg`. Neither mode moves, renames, or creates folders for the source video file.
+For multipart movies, the default poster and fanart templates include `-pt<N>`, as in `IPX-535-pt1-poster.jpg`. The default trailer template uses `<ID>-trailer.mp4` without a part suffix.
 
 For example, scraping `IPX-535.mp4` (Idea Pocket, 2020, starring Sakura Momo / 桜空もも) writes alongside the untouched source video:
 
@@ -89,24 +87,19 @@ IPX-535-trailer.mp4
 
 ## Scrape & Organize Workflow
 
-The standard two-phase workflow used by the web UI's "Scrape & Organize" button:
+1. On **Scrape**, select files, choose the video operation, and set the output policies. Start the scrape.
+2. Review the results and preview the paths. For **Organize into another location**, confirm the destination and whether to move, copy, or link files.
+3. Apply the reviewed plan to the included files.
 
-1. **Scrape** — Fetch metadata from configured scrapers, save to database, and present results for review
-2. **Organize** — Apply the selected operation mode: move/rename files, write NFO, and download artwork
-
-Before Apply, **Video destination review** lists occupied video paths and sizes. Resolve each collision with **Skip entire Apply** or **Replace reviewed video**, or exclude unresolved work. The default is to refuse collisions; NFO/artwork overwrite settings do not authorize video replacement. See [Existing Video Destinations](video-collision-policy.md) for reload/retry, multipart, recovery, and Undo behavior.
-
-The operation mode determines what happens during step 2. With `metadata-artwork` mode, step 2 writes NFO and downloads artwork but skips all file operations.
+Before Apply, **Video destination review** lists occupied video paths and sizes. Resolve each collision with **Skip entire Apply for this file** or **Replace reviewed video**, or exclude unresolved work. The default is to refuse collisions; NFO/artwork overwrite settings do not authorize video replacement. See [Existing Video Destinations](video-collision-policy.md) for reload/retry, multipart, recovery, and Undo behavior.
 
 ## Update Metadata Workflow
 
-The single-phase workflow used by the web UI's "Update Metadata" button:
+In Browse, select **Leave video files in place** and choose the merge and output policies. Start the scrape, review the results, then apply the update. The CLI command `javinizer update <path>` performs the scrape and update in one run.
 
-1. **Scrape + merge + write** — Fetch metadata, merge with the existing NFO file on disk, save to database, write updated NFO, and download artwork
+By default, the update skips existing media. To refresh artwork, select **Replace existing**. The CLI equivalent is `--overwrite-existing-media`. For the batch update endpoint, send `"overwrite_existing_media": true`. This re-downloads all enabled media types (covers, posters, screenshots, trailers, and actress images) from the freshly scraped URLs. Replacement is staged and performed atomically; if the download or replacement fails, the existing artwork is preserved.
 
-By default, existing media files are skipped. To refresh artwork during an update, use `--overwrite-existing-media` with the CLI or send `"overwrite_existing_media": true` in the update batch API request. This re-downloads all enabled media types (covers, posters, screenshots, trailers, and actress images) from the freshly scraped URLs. Replacement is staged and performed atomically; if the download or replacement fails, the existing artwork is preserved.
-
-This option defaults to `false` and applies to Update Metadata only. It is distinct from `force_overwrite`, which controls NFO merging, and `force-refresh`, which controls the scraper cache. Media downloads use freshly scraped URLs regardless of the NFO merge strategy.
+`overwrite_existing_media` defaults to `false` when no replacement policy is selected. It is distinct from `force_overwrite`, which controls NFO merging, and `--force-refresh`, which controls the scraper cache. Media downloads use freshly scraped URLs regardless of the NFO merge strategy.
 
 This is designed for files that already have an NFO you want to update rather than replace. The merge strategies let you control how existing field values are preserved or overwritten.
 
@@ -116,24 +109,36 @@ The web UI (`javinizer web`) drives the batch workflows through a few routes:
 
 ### Browse (`/browse`)
 
-The primary scraping workspace (the **Scrape** item in the navigation; the post-login landing page is the dashboard at `/`). Select files, then build one explicit action plan. The operation never changes implicitly because a destination happens to match a source directory.
+Open **Scrape** from the dashboard. Keep **Default (Global Config)** or choose a **Profile** before selecting files. A profile can supply source and destination folders, scraper order, and a default plan. Browse checks for a remembered plan for that profile first. Use **Manage profiles** or **Edit profile** to open Settings.
+
+In **Edit path**, type a folder path and press **Enter** to open it. To choose a suggestion, use the arrow keys and press **Tab** or **Enter**. Scroll or press **Down** near the end of the list to load more matching folders. Switch between **List**, **Columns**, and **Thumbnails** without changing the operation plan.
+
+Select videos or tick a folder to add matching files. **Add all JAV files** respects the current filter and subfolder selection. Check the operation plan before starting. A destination that matches the source folder does not switch the operation to an in-place rename.
 
 | Video operation | Destination | NFO | Media | Existing metadata |
 |---|---|---|---|---|
 | **Organize into another location** | Required | Write or skip | Missing or skip | Scraper result |
 | **Rename in place** | Not used | Write or skip | Missing or skip | Scraper result |
 | **Rename video file only** | Not used | Write or skip | Missing or skip | Scraper result |
+| **Metadata and artwork only** | Not used | Write or skip | Missing or skip | No NFO merge |
 | **Leave video files in place** | Not used | Write or skip | Missing, replace, or skip | Preset or custom scalar/array merge |
 
-The “This operation will…” summary and sticky compact summary are generated from that same plan. A leave-in-place plan cannot skip both NFO and media because that would have no output; explicit rename operations may skip both sidecar outputs because renaming is still an effect.
+**NFO output** uses your last explicit **Write NFO** or **Skip NFO** choice for the selected profile in this browser. Without a saved choice, Browse uses the profile's default plan, then the profile's `metadata.nfo.enabled`, then the global setting. Switching video operations does not reset that choice.
 
-- **Provide IDs or URLs manually** carries the complete read-only plan to `/manual`; only per-file IDs/URLs, force refresh, and scraper selection remain editable there.
-- **Force refresh** controls scraper cache usage and does not change output policy.
-- **Manual scraper selection** controls scrape sources and does not change the apply plan.
+The expanded and compact summaries show the same plan. Both operations that keep the video unchanged require at least one output. Rename operations can skip both NFO and media.
+
+- **Provide IDs or URLs manually** carries the complete read-only plan to `/manual`.
+- **Force Refresh** controls scraper cache usage and does not change output policy.
+- **Manual Scraper Selection** controls scrape sources and does not change the Apply plan.
+- **Show offline R18 source evidence for this operation** requests read-only evidence from a configured local dump. It does not edit names, credits, aliases, or NFO output.
+
+Starting a scrape opens a progress dialog. When the job completes, the dialog counts down to Review. If you leave the dialog, open the job from **Jobs**.
 
 ### Manual Scrape (`/manual`)
 
-Reached from `/browse` when "Manual Scrape" is enabled. Lets you enter, for each selected file, a JAV ID or a URL that overrides the filename-based matcher; a badge marks each entry as ID, URL, or Auto (matcher-derived). The page persists manual inputs across the session (via `sessionStorage`), shows the enabled scrapers that will be used, and on submit sends a `POST /api/v1/batch/scrape` with a `manual_inputs` map keyed by file path (see [API Reference](./07-api-reference.md#batch-operations)) and navigates to `/review`.
+Select **Provide IDs or URLs manually** on Browse. Enter a JAV ID or URL per file, or leave the field blank to use the filename matcher. The badges distinguish **ID**, **URL**, and **Auto**. You can remove files and change scraper selection, order, or force refresh. Return to Browse to change the plan.
+
+**Start manual scrape** submits the plan and a `manual_inputs` map keyed by file path to [`POST /api/v1/batch/scrape`](07-api-reference.md#batch-operations). The same progress dialog leads to `/review/[jobId]`.
 
 ### Review (`/review/[jobId]`)
 
@@ -141,6 +146,8 @@ The post-scrape review screen for a batch job. Tabs:
 
 - **Movies** — edit metadata per result (title, actresses, genres, poster crop, poster-from-URL), exclude individual movies, preview the organize path, and re-scrape a single movie (with merge strategies).
 - **Failed** — files that could not be matched or scraped, with re-scrape options.
+
+You can switch **Profile** before Apply when the job is not running, organized, or reverted. A different profile destination is a suggestion. Choose **Use destination** to accept it or **Dismiss** to keep the current path. Check the preview and review video destinations again after switching.
 
 The operation selected on Browse is read-only on Review. Destination, NFO, media, and supported merge policies can be adjusted before applying. Preview and apply resolve the same persisted plan and Review overrides, so the displayed paths and output policies are the ones executed. The action bar runs the organize or update endpoint for the plan family, with real-time progress streamed over `/ws/progress`.
 

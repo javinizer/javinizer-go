@@ -1,21 +1,18 @@
 # Actress evidence cache v1 contract
 
 This package is an offline evidence boundary. It is not a canonical
-actor catalog, identity resolver, merge authority or credit mutation layer. The
-selected-actor offline preview in `internal/actresssync` and its read-only
-database adapter consume snapshots. The separately confirmed one-shot Japanese-name
-API and worker now use pinned artifacts (`internal/actressnamesync`; see
-[workflow documentation](../../docs/19-offline-actress-name-sync.md)). The preview
-remains read-only. The unwired `internal/actressmetadata` provider boundary also
-reads snapshots; it activates no network client or ordinary scrape enrichment.
+actor catalog, identity resolver, merge authority or credit mutation layer.
+[Confirmed name sync](../../docs/19-offline-actress-name-sync.md) and
+[read-only scrape review](../../docs/architecture/offline-scrape-evidence.md)
+use the [snapshot provider](../actressmetadata/README.md) independently.
+Neither workflow downloads evidence.
 
 ## First slice
 
-Provide an offline builder, bounded format reader, immutable indexed snapshot
-and single-writer in-memory publication. A fixture artifact exercises the
-format. No live source adapter, image download, embedded production dataset,
-filesystem publication or application consumer was enabled by that initial slice.
-Later artifact storage and confirmed API consumers are documented separately.
+This package builds, validates, indexes, and publishes snapshots in memory.
+The [R18 COPY adapter](sources/r18dump/README.md) converts a supplied dump.
+The [artifact store](artifactstore/README.md) publishes snapshots on disk.
+Both use the [shared offline limits](offline/README.md).
 
 ### Keys and evidence
 
@@ -52,9 +49,11 @@ Duplicate source keys fail even for identical rows. Records from different
 sources are never collapsed or field-enriched together. Each record must
 contain at least one metadata or external-ID claim.
 
-External-ID lookup returns all matching records and marks ambiguity when
-multiple distinct source keys claim that ID. A single matching evidence record
-is still not a verified local identity. There is no name fallback or canonical
+`Snapshot.Lookup` returns all matching records and marks ambiguity when
+multiple distinct source keys claim that ID. `LookupUnique` reports the same
+ambiguity without copying competing records. `LookupDMMID` accepts only
+positive IDs and uses their exact decimal form, so 7 does not match `07`.
+A single match does not verify a local identity. There is no name fallback or canonical
 actor-ID field. Later consumers must retain current
 verified/quarantine/alias/credit/override rules and use canonical transactional
 mutation paths. Cache refresh cannot merge actors, promote candidates, rewrite
@@ -119,16 +118,12 @@ this contract.
 - Offline source builders must stream bounded inputs, retain
   source/dataset/parser provenance and reject unkeyed/conflicting evidence.
   Source failures or incomplete refreshes cannot imply deletion/pruning.
-  Refresh policy and complete-source manifests must be explicit before any
-  durable publication or pruning feature.
+  The store's `supplied-file-only` manifest does not establish completeness.
 
-- Durable publication must use immutable content-addressed artifacts and a
-  checked manifest/current pointer binding the exact stored artifact bytes and
-  digest, sync complete bytes before visibility, and preserve the previous
-  artifact on every failure. Use platform-verified atomic replacement; never
-  remove the old destination and then rename. Test interruption and recovery on
-  supported platforms before claiming crash safety. This first slice makes no
-  filesystem-durability claim.
+- On Linux and macOS the store publishes immutable, content-addressed files
+  and replaces manifests atomically. A failed final directory sync can occur
+  after publication. Check the [publication outcome](artifactstore/README.md#publication-order-and-outcomes)
+  before retrying. Windows supports reads but not publication.
 
 - A bundled production artifact must be generated reproducibly from reviewed
   sources with manifest/digest/size validation. A future compressed container

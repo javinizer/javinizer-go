@@ -8,20 +8,15 @@ A per-field `metadata.priority` override is **exclusive**: only the scrapers lis
 
 Each metadata field has one of **three states**:
 
-| State | Config shape | Meaning | Row indicator |
-|-------|--------------|---------|---------------|
-| **Inherited** | `undefined` or `[]` | Use the global scraper priority list (unchanged "inherit" path). | 🟢 green |
-| **Custom** | `[scraper1, scraper2, …]` (non-empty, differs from global) | EXCLUSIVE: consult only these scrapers, in order. If none of them provide the field, it is left empty — there is no global fallback. | 🟠 orange |
+| State         | Config shape                                | Meaning                               | Row indicator |
+| ------------- | ------------------------------------------- | ------------------------------------- | ------------- |
+| **Inherited** | Missing, `null`, `[]`, or equal to global   | Use the global order.                 | Green         |
+| **Custom**    | Nonempty scraper list different from global | Consult only those scrapers in order. | Orange        |
+| **Skipped**   | `["__skip__"]`                              | No scraper supplies the field.        | Slate         |
 
 ### Suppressing a field
 
-There is no skip sentinel or skip button. A field is left empty by pointing it
-(at a scraper that didn't run or lacks the field — the original (v1) Javinizer
-behavior. For example `series: [tokyohot]` leaves Series empty when tokyohot
-isn't scraped or doesn't provide Series, with no fallback to `r18dev`/`dmm`.
-
-`[]` means "inherit global" (matching the backend's `GetFieldPriority`, which
-falls back to global for empty slices), **not** skip.
+In the field editor, choose **Remove all** and save. This writes `["__skip__"]`, even if the global list is empty. To restore inheritance, reset the field. An empty array in an existing config means inherit, not skip. A custom list with only disabled scrapers is still a custom list.
 
 ## Components
 
@@ -32,8 +27,8 @@ Pure, unit-tested helpers — the single source of truth for field-state logic. 
 - `getGlobalPriority(config)` — global scraper execution order.
 - `getFieldPriority(config, fieldKey)` — resolves a field's effective priority (`[]`/`undefined` ⇒ global; non-empty ⇒ returned as-is, exclusive).
 - `isFieldOverridden(config, fieldKey)` — `false` for `[]`/`undefined`; `true` for any non-empty override that differs from global.
-- `getFieldStatus(config, fieldKey)` — coarse `'inherited' | 'custom'`, driving the row's visual indicator.
-- `buildFieldPriorityOverride(config, fieldKey, priority)` — pure helper returning a new `metadata.priority` record (collapses to `[]` when equal to global).
+- `getFieldStatus(config, fieldKey)` — coarse `'inherited' | 'custom' | 'skipped'`, driving the row's visual indicator.
+- `buildFieldPriorityOverride(config, fieldKey, priority)` — pure helper returning a new `metadata.priority` record (deletes the key for a nonempty global match and stores the skip sentinel for an empty selection).
 - `applyEnabledReorderToFull(fullPriority, newEnabledOrder)` — applies a reorder of the enabled scrapers back onto the full stored list, preserving disabled scrapers; filters stale ids.
 
 ### DraggableList.svelte
@@ -44,7 +39,6 @@ Reusable drag-and-drop list component with keyboard accessibility.
 
 - Native HTML5 drag and drop
 - Keyboard controls (up/down arrow buttons)
-- Touch-friendly for mobile devices
 - Disabled state support
 - Custom render via snippets
 
@@ -62,7 +56,7 @@ Displays a single metadata field with its priority configuration.
 
 **Features:**
 
-- Visual status indicators: 🟢 green (inherited), 🟠 orange (custom)
+- Visual status indicators: green (inherited), orange (custom), slate (skipped)
 - Compact priority preview (the scraper `→` chain)
 - Edit and reset buttons (reset is shown for any non-inherited state)
 - Color + text indicators (not color alone); ARIA labels on all interactive controls
@@ -73,7 +67,7 @@ Displays a single metadata field with its priority configuration.
 - `fieldLabel` - Display label
 - `priority` - Current (resolved) priority array for this field
 - `globalPriority` - Global priority for comparison
-- `status` - `'inherited' | 'custom'` (computed by the parent via `getFieldStatus`)
+- `status` - `'inherited' | 'custom' | 'skipped'` (computed by the parent via `getFieldStatus`)
 - `onEdit` - Callback to open editor
 - `onReset` - Callback to reset to global (clears overrides)
 
@@ -110,7 +104,7 @@ Main orchestrator component for the entire priority management system.
       // Per-field overrides (optional). Each is EXCLUSIVE.
       priority: {
         genre: ['dmm', 'r18dev'],   // custom: consult only dmm then r18dev
-        series: ['tokyohot']        // tokyohot lacks Series ⇒ left empty (no fallback)
+        series: ['__skip__']
       }
     }
   } as SettingsConfig);
@@ -129,8 +123,8 @@ Main orchestrator component for the entire priority management system.
 1. **Simple Mode**: User drags scrapers in the global priority list.
 2. **Config Update**: `onUpdate` callback fires with a deep-cloned config.
 3. **Advanced Mode**: User clicks "Advanced" to reveal per-field controls.
-4. **Field Override**: Click "Edit" on a field → modal opens → reorder scrapers, remove a scraper with its ✕, or use **Add all** / **Remove all**. Add individual scrapers back from the "Available scrapers" chip row. Save stores the override only if it differs from global (otherwise `[]` ⇒ inherited).
-5. **Inheritance**: If a saved field priority matches global, the override is collapsed to `[]`.
+4. **Field Override**: Click "Edit" on a field → modal opens → reorder scrapers, remove a scraper with its ✕, or use **Add all** / **Remove all**. Add individual scrapers back from the "Available scrapers" chip row. Save an empty selection to suppress the field.
+5. **Inheritance**: Reset the field or save a nonempty list equal to the global order to remove the key.
 6. **Persistence**: Parent component saves via the `/api/v1/config` PUT endpoint.
 
 ## Field Definitions
@@ -160,15 +154,16 @@ scrapers:
 metadata:
   priority:
     # Per-field overrides (optional; each is EXCLUSIVE — no global fallback)
-    genre: [dmm, r18dev]      # custom override
-    series: [tokyohot]        # tokyohot lacks Series ⇒ left empty (no fallback)
+    genre: [dmm, r18dev] # custom override
+    series: ['__skip__'] # suppress Series
     # actress is absent ⇒ inherits global priority
 ```
 
 ## Testing
 
 - `priority.test.ts` — unit tests for the pure state logic (`getFieldPriority`, `isFieldOverridden`, `getFieldStatus`, `buildFieldPriorityOverride`, `applyEnabledReorderToFull`).
-- `FieldRow.test.ts` — render tests (`@testing-library/svelte`) asserting the two visual states (inherited/custom).
+- `FieldRow.test.ts` — render tests (`@testing-library/svelte`) for inherited, custom, and skipped rows.
+- `MetadataPriority.test.ts` covers the field editor.
 
 Run with `npx vitest run` from `web/frontend/`.
 
@@ -176,22 +171,18 @@ Run with `npx vitest run` from `web/frontend/`.
 
 - Keyboard navigation with Tab/Shift+Tab
 - Up/Down arrow buttons for reordering
-- ARIA labels on all interactive controls (edit, reset, skip, re-enable, close)
+- ARIA labels for editing, resetting, reordering, and removing items
 - `role="img"` + `aria-label` on the status dot (color is never the only signal)
 - Screen-reader-friendly status text ("Inherited" / "Custom" / "Skipped")
 - Color + text indicators (not color alone)
 
 ## Mobile Considerations
 
-- Touch-friendly drag and drop
-- Full-screen modals on small screens
-- Explicit up/down buttons as fallback
-- Vertical stacking of elements
-- Minimum touch target sizes (44x44px)
+Use the up and down buttons when native drag and drop is unavailable.
 
 ## Future Enhancements
 
-- [ ] Scraper strength indicators (which scraper is best for which field) — would also let a skipped field be detected from real-scraper overrides
+- [ ] Scraper strength indicators (which scraper is best for which field)
 - [ ] Preset configurations ("DMM Preferred", "R18Dev Preferred")
 - [ ] Export/import priority configurations
 - [ ] Visual diff view showing changes from default

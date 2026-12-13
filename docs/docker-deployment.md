@@ -8,6 +8,7 @@ This guide explains how to deploy Javinizer using Docker and Docker Compose.
 - [Prerequisites](#prerequisites)
 - [Building the Image](#building-the-image)
 - [Running with Docker Compose](#running-with-docker-compose)
+- [Configuration with .env File](#configuration-with-env-file)
 - [Volume Structure](#volume-structure)
 - [Configuration](#configuration)
 - [Development Mode](#development-mode)
@@ -26,7 +27,7 @@ This guide explains how to deploy Javinizer using Docker and Docker Compose.
 
 ## Quick Start
 
-The fastest way to get Javinizer running:
+Use the [Compose file](../docker-compose.yml) and [example environment](../.env.example) in a fresh checkout. Keep application state separate from standalone CLI installations.
 
 ```bash
 # 1. Clone the repository
@@ -36,13 +37,21 @@ cd javinizer-go
 # 2. Configure environment variables
 cp .env.example .env
 # Edit .env to set your PUID, PGID, and MEDIA_PATH
-
-# 3. Run with Docker Compose (pulls the pre-built image from GHCR)
-docker compose up -d
-
-# 4. Access the web UI
-open http://localhost:8765
 ```
+
+Before starting the service:
+
+1. Set `MEDIA_PATH` to an existing host directory. Set `PUID` and `PGID` to its owner's numeric IDs. The [entrypoint](../scripts/docker-entrypoint.sh) starts as root by default. It attempts to change ownership recursively under `./data` and on the root of the `/media` bind mount. For scan-only access, append `:ro` to the media mapping.
+2. The supplied ports publish on all host interfaces. For local access, replace the `javinizer` port mapping with `"127.0.0.1:${HOST_PORT:-8765}:${CONTAINER_PORT:-8765}"`. Keep setup private until you create the account.
+3. The supplied image uses `latest`. To stay on v1.8.1, set `image: ghcr.io/javinizer/javinizer-go:v1.8.1`.
+
+```bash
+docker compose config --quiet
+docker compose up -d javinizer
+docker compose ps
+```
+
+Open [http://localhost:8765](http://localhost:8765) and create the account. If setup returns 403, check [Network Security](#network-security). Naming `javinizer` starts only that service. Unqualified `docker compose up` also starts FlareSolverr and publishes its port, by default `8191`.
 
 To build the image locally instead of pulling the pre-built one, see [Building the Image](#building-the-image).
 
@@ -50,9 +59,8 @@ To build the image locally instead of pulling the pre-built one, see [Building t
 
 ## Prerequisites
 
-- **Docker**: 20.10+ ([Install Docker](https://docs.docker.com/get-docker/))
-- **Docker Compose**: 2.0+ (included with Docker Desktop)
-- **Disk Space**: ~1 GB free for the runtime image (it bundles Chromium for browser automation) plus space for your JAV library
+- [Docker](https://docs.docker.com/get-docker/) with Compose v2. Local builds require BuildKit for cache mounts.
+- Disk space for the image, state, media, backups, and any local build cache.
 
 ---
 
@@ -78,10 +86,8 @@ docker build \
 The Dockerfile uses a multi-stage build:
 
 1. **Stage 1 (frontend-builder)**: Builds the SvelteKit frontend with Node.js 20 (`node:20-alpine`)
-2. **Stage 2 (go-builder)**: Compiles the Go binary with CGO SQLite support (`golang:1.26-alpine`)
-3. **Stage 3 (runtime)**: `alpine:3.21` runtime image bundling Chromium (for browser automation), its font libraries (`nss`, `freetype`, `harfbuzz`, `ttf-freefont`), SQLite, and `su-exec`. Chromium and its supporting libraries are the largest dependencies, so the runtime image is several hundred MB uncompressed — allocate disk accordingly.
-
-**Build time**: ~2-3 minutes on modern hardware
+2. **Stage 2 (go-builder)**: Compiles the Go binary with CGO SQLite support (`golang:1.27-alpine`)
+3. **Stage 3 (runtime)**: `alpine:3.21` runtime image bundling Chromium (for browser automation), its font libraries (`nss`, `freetype`, `harfbuzz`, `ttf-freefont`), SQLite, FFmpeg, `wget`, and `su-exec`.
 
 ---
 
@@ -89,33 +95,30 @@ The Dockerfile uses a multi-stage build:
 
 ### Basic Usage
 
-The `docker-compose.yml` provides a production-ready setup:
+Run these commands from the directory containing `docker-compose.yml`:
 
 ```bash
-# Start the container
-docker compose up -d
-
-# View logs
-docker compose logs -f
-
-# Stop the container
-docker compose down
-
-# Restart the container
-docker compose restart
+docker compose up -d javinizer
+docker compose logs -f javinizer
+docker compose stop javinizer
+docker compose start javinizer
 ```
+
+Use `docker compose up -d javinizer` to apply changes to `.env` or Compose settings. A restart alone retains the old environment.
 
 ### Updating the Application
 
-```bash
-# Pull the latest image from GHCR
-docker compose pull
+Finish active jobs and stop all writers. Back up the entire stopped `./data` directory, `.env`, and Compose file. Keep a matching media backup and record the current image version. See [Database Compatibility](#database-compatibility).
 
-# Restart with the new image
-docker compose up -d
+```bash
+docker compose stop javinizer
+# Take the backup now. If pinned, update the image tag before pulling.
+docker compose pull javinizer
+docker compose up -d javinizer
+docker compose logs --tail=100 javinizer
 ```
 
-If you build locally (the `build:` section enabled in `docker-compose.yml`), use `docker compose build` instead of `docker compose pull`.
+For local builds, use `docker compose build javinizer` instead of `docker compose pull javinizer`.
 
 ---
 
@@ -125,7 +128,7 @@ Javinizer uses a `.env` file to configure Docker Compose variables. This makes i
 
 ### Setup
 
-1. **Copy the example env file**:
+1. If `.env` does not exist, copy the example:
    ```bash
    cp .env.example .env
    ```
@@ -149,7 +152,7 @@ Javinizer uses a `.env` file to configure Docker Compose variables. This makes i
 
 3. **Start the container**:
    ```bash
-   docker compose up -d
+   docker compose up -d javinizer
    ```
 
 ### Available Variables
@@ -162,13 +165,14 @@ Javinizer uses a `.env` file to configure Docker Compose variables. This makes i
 | `GROUP_ID` | Legacy alias for `PGID` | 1000 | Optional |
 | `MEDIA_PATH` | Path to your JAV library on host | `/path/to/your/jav-library` | Yes |
 | `HOST_PORT` | Port to expose on host | 8765 | No |
+| `CONTAINER_PORT` | Port for mapping and Compose health check. Match `server.port`. | 8765 | No |
 | `TZ` | Timezone (IANA format) | UTC | No |
 | `UMASK` | File creation mask (e.g. `002`, `022`); overrides `config.yaml` | `002` | No |
 | `LOG_LEVEL` | Log verbosity (`debug`, `info`, `warn`, `error`); overrides `config.yaml` | `info` | No |
-| `JAVINIZER_TEMP_DIR` | Temp directory for file processing | `/javinizer/temp` | No |
-| `JAVINIZER_SETUP_TRUSTED_CIDRS` | Trusted CIDRs for the first-run `/auth/setup` endpoint (Docker bridge gateway) | `172.16.0.0/12` | No |
+| `JAVINIZER_TEMP_DIR` | Fixed by the service's `environment` block, not overridable in `.env` alone | `/javinizer/temp` | No |
+| `JAVINIZER_SETUP_TRUSTED_CIDRS` | Trusted CIDRs for the first-run `/api/v1/auth/setup` endpoint (Docker bridge gateway) | `172.16.0.0/12` | No |
 | `JAVINIZER_PROXY_TRUSTED_CIDRS` | Trusted CIDRs or IPs allowed for private/LAN proxy endpoints during Web UI proxy tests (e.g. `192.168.1.0/24,172.16.0.0/12`) | _(unset)_ | No |
-| `JAVINIZER_SETUP_SECRET` | Bootstrap secret sent as `X-Setup-Secret` header for `/auth/setup` (takes precedence over the CIDR check) | _(unset)_ | No |
+| `JAVINIZER_SETUP_SECRET` | Bootstrap secret sent as `X-Setup-Secret` header for `/api/v1/auth/setup` (takes precedence over the CIDR check) | _(unset)_ | No |
 | `FLARESOLVERR_HOST_PORT` | Host port for the optional FlareSolverr service | 8191 | No |
 | `FLARESOLVERR_LOG_LEVEL` | FlareSolverr log verbosity | `info` | No |
 | `FLARESOLVERR_LOG_HTML` | Log FlareSolverr HTML responses | `false` | No |
@@ -176,11 +180,7 @@ Javinizer uses a `.env` file to configure Docker Compose variables. This makes i
 
 ### Alternative: Command-Line Variables
 
-You can also set variables on the command line (overrides `.env`):
-
-```bash
-PUID=$(id -u) PGID=$(id -g) docker compose up -d
-```
+Shell variables override `.env` for Compose interpolation, for example `HOST_PORT=9090 docker compose up -d javinizer`. The prebuilt service reads `PUID` and `PGID` through `env_file`. Set them in `.env`, not just in the shell. The entrypoint prefers them over `USER_ID` and `GROUP_ID`.
 
 ---
 
@@ -190,10 +190,11 @@ Javinizer uses a **2-volume architecture**:
 
 ### Volume 1: Application State (`/javinizer`)
 
-Contains all application data:
-- `config.yaml` - Configuration file
-- `javinizer.db` - SQLite database (cached metadata)
+The default state includes:
+- `config.yaml` and authentication files such as `auth.credentials.json` and `auth.sessions.json`
+- `javinizer.db` with metadata, mappings, history, and recovery journals. Keep its SQLite sidecars with it.
 - `logs/` - Application logs
+- `data/r18dev/r18dev_dump.db` - Optional local dump at its default path, relative to `/javinizer`
 - `cache/` - Cached data and the private staging-sweep signing key (`Javinizer/artifact-stage-sweep.key`)
 - `temp/` - Temporary files (poster processing, etc.)
 
@@ -238,7 +239,7 @@ volumes:
 
 ### Environment Variables
 
-Configure via the `.env` file (recommended) or directly in `docker-compose.yml`:
+The `environment` block in `docker-compose.yml` overrides values from `env_file`. The service sets these paths explicitly:
 
 ```yaml
 environment:
@@ -257,7 +258,7 @@ environment:
   # Temp directory for file processing
   - JAVINIZER_TEMP_DIR=/javinizer/temp
 
-  # Trusted CIDRs for the first-run /auth/setup endpoint. In Docker the host
+  # Trusted CIDRs for the first-run /api/v1/auth/setup endpoint. In Docker the host
   # reaches the container via the bridge gateway, which is not localhost from
   # the container's view; without this, setup is only reachable from inside.
   - JAVINIZER_SETUP_TRUSTED_CIDRS=172.16.0.0/12
@@ -273,11 +274,11 @@ Examples:
 - `logging.output: stdout` + `JAVINIZER_LOG_DIR=/javinizer/logs` -> container logs only
 - `logging.output: "stdout,data/logs/javinizer.log"` + `JAVINIZER_LOG_DIR=/javinizer/logs` -> container logs + `/javinizer/logs/javinizer.log`
 
-**Note**: The media directory mounted at `/media` is automatically detected and added to allowed directories. No additional configuration needed.
+The [Dockerfile](../Dockerfile) sets `JAVINIZER_INIT_SERVER_HOST=0.0.0.0` and `JAVINIZER_INIT_ALLOWED_DIRECTORIES=/media` for new configurations. For existing configurations, check `server.host` and `api.security.allowed_directories` in `./data/config.yaml`. Use container paths, not host paths. A new bind mount does not grant API access by itself.
 
 ### Configuration File
 
-Edit `./data/config.yaml` on the host:
+Stop the service before editing `./data/config.yaml` on the host. Merge only the settings you need. Do not enable the example proxy without replacing its URL. `scrapers.priority` orders sources but does not enable a disabled scraper.
 
 ```yaml
 server:
@@ -301,16 +302,25 @@ scrapers:
 
 output:
   # Destination for organize operations is configured at runtime
-  # (e.g. `javinizer sort --dest /media/organized` or via the Web UI/API),
+  # (e.g. `javinizer sort /media/input --dest /media/organized --dry-run` or via the Web UI/API),
   # not in config.yaml.
   folder_format: "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
   file_format: "<ID><IF:MULTIPART>-pt<PART></IF>"
 ```
 
-**Changes take effect** after restarting the container:
-```bash
-docker compose restart
+For optional FlareSolverr support, remove the `ports` block from the `flaresolverr` service if only Javinizer needs access. Start it with `docker compose up -d flaresolverr`. Merge these settings into the existing `scrapers` section:
+
+```yaml
+scrapers:
+  flaresolverr:
+    enabled: true
+    url: http://flaresolverr:8191/v1
+  javlibrary:
+    enabled: true
+    use_flaresolverr: true
 ```
+
+Start Javinizer again with `docker compose up -d javinizer`.
 
 ### Port Mapping
 
@@ -320,27 +330,21 @@ To use a different port, set `HOST_PORT` in `.env`:
 HOST_PORT=9090
 ```
 
-Or edit `docker-compose.yml` directly:
+Recreate the service with `docker compose up -d javinizer`. Open `http://localhost:9090`. If the browser origin needs explicit access, add the exact origin to `api.security.allowed_origins`.
 
-```yaml
-ports:
-  - "9090:8765"  # Access at http://localhost:9090
-```
+The container port must match `server.port`. If a persisted configuration still uses `8080`, set `CONTAINER_PORT=8080` in `.env` to update both the mapping and the Compose health check. This variable does not change the server itself.
 
 ---
 
 ## Development Mode
 
-For frontend development with live reload:
+The `dev` profile adds `javinizer-dev`. Both services share the host port, media directory, and state mount by default. Do not run them together. Use an isolated checkout with test data and name the service explicitly:
 
 ```bash
-# Start development container
-docker compose --profile dev up
-
-# Changes to web/frontend/ will trigger hot reload
+docker compose --profile dev up --build javinizer-dev
 ```
 
-This mounts the frontend source directory into the container for live development.
+The runtime image runs `javinizer web`. Mounting `web/frontend` alone does not enable hot reload. For live changes, run `make web-install` and `make web-dev` on the host. Open `http://localhost:5174` with the API on port `8765`.
 
 ---
 
@@ -360,24 +364,14 @@ Common issues:
 
 ### Health Check Failing
 
-The health check endpoint is `/health`. Test manually:
+Check the mapping with `docker compose ps`. Use the host port in the URL and verify that `CONTAINER_PORT` matches `server.port` inside the container:
 ```bash
-curl http://localhost:8765/health
+curl -f http://localhost:8765/health
 ```
 
 ### Database Locked
 
-If SQLite database is locked:
-```bash
-# Stop container
-docker compose down
-
-# Remove lock file
-rm ./data/javinizer.db-shm ./data/javinizer.db-wal
-
-# Restart
-docker compose up -d
-```
+Wait for active work to finish. Stop other processes that use this database, including the dev service or standalone CLI. If the lock persists, stop Javinizer and preserve the entire state directory. Never delete `javinizer.db-wal` or `javinizer.db-shm` to clear a lock. See [Database Issues](10-troubleshooting.md#database-issues).
 
 ### Viewing Container Internals
 
@@ -397,17 +391,7 @@ ps aux
 
 ### Reset Application State
 
-To start fresh (⚠️ **deletes all cached metadata**):
-```bash
-# Stop container
-docker compose down
-
-# Remove application state
-rm -rf ./data
-
-# Restart (will create fresh state)
-docker compose up -d
-```
+For a clean diagnostic instance, stop the original service and use a separate checkout with an empty state directory and a test media folder. Keep the original state intact. A fresh database cannot restore authentication, saved mappings, history, or pending recovery records.
 
 ---
 
@@ -416,14 +400,8 @@ docker compose up -d
 ### Image Management
 
 ```bash
-# List images
-docker images javinizer
-
-# Remove old images
-docker rmi javinizer:old-tag
-
-# Prune unused images
-docker image prune
+# Show images used by this project
+docker compose images
 ```
 
 ### Container Management
@@ -438,8 +416,8 @@ docker stats javinizer
 # View container filesystem changes
 docker diff javinizer
 
-# Export container filesystem
-docker export javinizer > javinizer-backup.tar
+# Show the current image ID
+docker inspect --format '{{.Image}}' javinizer
 ```
 
 ### Logs and Debugging
@@ -454,8 +432,8 @@ docker compose logs --since 30m
 # View resource usage
 docker compose stats
 
-# Inspect container
-docker inspect javinizer
+# Inspect health without displaying environment secrets
+docker inspect --format '{{.State.Health.Status}}' javinizer
 ```
 
 ---
@@ -464,21 +442,9 @@ docker inspect javinizer
 
 ### Running as Non-Root User
 
-The container runs as user `javinizer` for security. By default, the user is created with UID 1000 and GID 1000, but this can be customized to match your host user.
+The entrypoint normally starts as root, prepares the mounts, and runs the application via `su-exec` with the requested numeric IDs. The defaults are `1000:1000`. Choose a non-root account with access to the mounted files. Set `PUID` and `PGID` in `.env` and recreate the service.
 
-**Recommended method**: Use the `.env` file (see [Configuration with .env File](#configuration-with-env-file)):
-```bash
-# In .env file:
-PUID=1000      # Get with: id -u
-PGID=1000      # Get with: id -g
-```
-
-**Alternative**: Set via command line:
-```bash
-PUID=$(id -u) PGID=$(id -g) docker compose up -d
-```
-
-**Why this matters**: Matching the container UID/GID to your host user prevents permission issues when the container writes to mounted volumes (`./data` and `/media`). Without this, you may see "permission denied" errors or files owned by the wrong user.
+An explicit Compose `user:` bypasses root setup when it specifies a non-root UID. Prepare the mount permissions on the host first. The entrypoint requires write access to `/javinizer` and warns if `/media` is read-only.
 
 ### Network Security
 
@@ -494,9 +460,9 @@ The default configuration binds to `0.0.0.0:8765` (all interfaces). For producti
 
    In Docker the host connects through the bridge gateway, which is not
    localhost from the container's perspective. Set `JAVINIZER_SETUP_TRUSTED_CIDRS`
-   in `.env` (default `172.16.0.0/12`) so the `/auth/setup` endpoint accepts the
+   in `.env` (default `172.16.0.0/12`) so the `/api/v1/auth/setup` endpoint accepts the
    request, or set `JAVINIZER_SETUP_SECRET` and send it as the `X-Setup-Secret`
-   header. See [Available Variables](#available-variables).
+   header on `POST /api/v1/auth/setup`. The secret overrides the IP check. The browser setup form does not send that header. Use an API client for secret-based setup. Limit trusted CIDRs to the actual gateway or trusted network. See [Available Variables](#available-variables).
 
 ---
 
@@ -504,52 +470,17 @@ The default configuration binds to `0.0.0.0:8765` (all interfaces). For producti
 
 ### Recommended Setup
 
+Start with the supplied service so you keep its hostname, state mount, environment, and health check. Replace its `image` and `ports` entries in place. For example, to pin this release behind a reverse proxy on the same host:
+
 ```yaml
 services:
   javinizer:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        - USER_ID=${PUID:-${USER_ID:-1000}}   # Match host user for permissions
-        - GROUP_ID=${PGID:-${GROUP_ID:-1000}}
-    image: javinizer:latest
-    container_name: javinizer
-    restart: unless-stopped
-
+    image: ghcr.io/javinizer/javinizer-go:v1.8.1
     ports:
-      - "127.0.0.1:8765:8765"  # Localhost only
-
-    volumes:
-      - ./data:/javinizer
-      - /mnt/media/jav:/media  # Read-write for organize operations
-
-    environment:
-      - TZ=UTC
-      - LOG_LEVEL=info  # Reduce log verbosity (overrides config.yaml)
-
-    healthcheck:
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
-
-    # Resource limits
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 1G
-        reservations:
-          cpus: '0.5'
-          memory: 256M
+      - "127.0.0.1:${HOST_PORT:-8765}:${CONTAINER_PORT:-8765}"
 ```
 
-**Usage**:
-```bash
-# Set user/group to match your host user
-PUID=$(id -u) PGID=$(id -g) docker compose up -d
-```
+Keep `.env` and backups private. Validate the merged configuration with `docker compose config --quiet`. Start only the services you use.
 
 ---
 
@@ -584,10 +515,9 @@ Download from [GitHub Releases](https://github.com/javinizer/javinizer-go/releas
 - Faster startup time
 
 **Considerations**:
-- Requires manual dependency management (SQLite libraries)
-- User must manage permissions manually
-- No automatic health checks
-- Configuration and database paths must be configured explicitly
+- Release binaries include SQLite. Install external tools separately if needed.
+- Your account needs permission to access application state and media.
+- The CLI defaults to working-directory-relative paths. Use absolute paths for services.
 
 For standalone binary deployment, see the [Getting Started Guide](./01-getting-started.md).
 
@@ -599,11 +529,11 @@ Javinizer uses GitHub Actions for automated builds and releases.
 
 ### CI/CD Workflow
 
-The build pipeline is defined in `.github/workflows/cli-release.yml`:
+See the [release workflow](../.github/workflows/cli-release.yml).
 
 **Triggers**:
-- **Tag push**: Creates stable releases when tags matching `v*` are pushed (e.g., `v1.2.3`)
-- **Scheduled**: Builds nightly snapshots daily at midnight UTC
+- **Tag push**: Validates tags matching `v*`. A hyphenated suffix marks a prerelease.
+- **Scheduled**: Checks at midnight UTC for release-related changes in the previous 24 hours. Skips the build if none qualify.
 - **Manual**: Supports manual releases via workflow dispatch (stable, prerelease, or snapshot)
 
 **Build Steps**:
@@ -611,7 +541,7 @@ The build pipeline is defined in `.github/workflows/cli-release.yml`:
 1. **Prepare release metadata**:
    - Resolves version from `git describe --tags` via `scripts/version.sh`
    - Generates build metadata (version, commit SHA, build date)
-   - Validates version format and matches tracked version
+   - Validates the version format. Tag pushes and manual non-snapshot builds must match the tracked version.
 
 2. **Build web assets**:
    - Compiles SvelteKit frontend with Node.js 22
@@ -625,16 +555,16 @@ The build pipeline is defined in `.github/workflows/cli-release.yml`:
 4. **Build Docker images**:
    - Multi-architecture builds (`linux/amd64`, `linux/arm64`)
    - Pushes to GitHub Container Registry (`ghcr.io`)
-   - Tags: version-specific, `latest` (stable releases), `nightly` (nightly builds)
+   - Published images use a version tag. Stable releases also get `latest`, major, and minor tags. Nightly builds get `nightly` and `nightly-<commit>`.
 
-5. **Create GitHub release**:
+5. **Create a GitHub release when enabled**:
    - Uploads all binary artifacts
    - Generates checksums (SHA256)
    - Auto-generates release notes from commit history
 
 ### Test Workflow
 
-The test workflow (`.github/workflows/test.yml`) runs on every push and pull request:
+The [test workflow](../.github/workflows/test.yml) runs on pushes and pull requests targeting `master`, `main`, or `develop`. Changed paths determine which jobs run.
 
 **Jobs**:
 - **Unit Tests & Coverage**: Runs `go test ./...` with coverage reporting to Codecov
@@ -651,108 +581,42 @@ The test workflow (`.github/workflows/test.yml`) runs on every push and pull req
 
 ### Release Types
 
-| Type | Trigger | Version Format | Latest Tag | Prerelease |
-|------|---------|----------------|------------|------------|
-| Stable | Tag push `v*` (e.g., `v1.2.3`) or manual dispatch | `vX.Y.Z` | ✅ | No |
-| Prerelease | Manual dispatch | `vX.Y.Z-rc.N` (e.g., `v1.2.3-rc.1`) | ✅ | Yes |
-| Nightly | Scheduled (midnight UTC) | `0.0.0-nightly.<7-char-commit>` (e.g., `0.0.0-nightly.abc1234`) | No | Yes |
-| Snapshot | Manual dispatch | User-supplied (e.g., `v1.2.3-snapshot.1`); if no version is given, a nightly is produced | No | Yes |
+| Type | Trigger | Example version | GHCR `latest` | GitHub release |
+|------|---------|-----------------|---------------|----------------|
+| Stable | Tag push or manual | `v1.8.1` | Yes, when published | Stable if enabled |
+| Prerelease | Tag push or manual | `v1.8.1-rc.1` | No | Prerelease if enabled |
+| Nightly | Scheduled or unversioned manual snapshot | `0.0.0-nightly.abc1234` | No | None |
+| Versioned snapshot | Manual | `v1.8.1-snapshot.1` | No image push | None |
 
 ---
 
 ## Rollback Procedure
 
-If a deployment encounters issues, you can revert to a previous version:
+Stop writers and preserve the failed deployment, logs, database, and affected files. Do not start an older binary against newer state. If you cannot verify a compatible recovery point, keep the service stopped and investigate the failure.
 
 ### Docker Rollback
 
-1. **Stop the current container**:
-   ```bash
-   docker compose down
-   ```
-
-2. **Identify the previous image version**:
-   ```bash
-   # List available images
-   docker images | grep javinizer
-   
-   # Or check GitHub releases for previous versions
-   # https://github.com/javinizer/javinizer-go/releases
-   ```
-
-3. **Redeploy the previous version**:
-   ```bash
-   # Option 1: Pin a specific version tag in docker-compose.yml
-   # Edit the `image:` line to the desired version, e.g.:
-   #   image: ghcr.io/javinizer/javinizer-go:v1.2.3
-   docker compose pull
-   docker compose up -d
-   
-   # Option 2: Build from a previous Git tag
-   # Enable the `build:` section in docker-compose.yml (comment out `image:`), then:
-   git checkout v1.2.3
-   docker compose build
-   docker compose up -d
-   git checkout main  # Return to the main branch
-   ```
-
-4. **Verify the rollback**:
-   ```bash
-   # Check container version
-   docker compose exec javinizer javinizer --version
-   
-   # Verify web UI is accessible
-   curl http://localhost:8765/health
-   ```
+1. Stop the service with `docker compose stop javinizer`. Keep the current state intact.
+2. In a separate location, restore the pre-upgrade Compose file, `.env`, and complete `./data` backup. Check that the media still matches that backup. Use an isolated copy for verification.
+3. Pin the image to the matching release or recorded digest. Check the mount paths, hostname, and ports before starting.
+4. Run `docker compose up -d javinizer`. Verify `docker compose exec javinizer javinizer version --short`, `docker compose logs javinizer`, and `curl -f http://localhost:8765/health` with the configured host port. Confirm the expected library and history before allowing writes.
 
 ### Standalone Binary Rollback
 
-1. **Download the previous binary** from [GitHub Releases](https://github.com/javinizer/javinizer-go/releases)
-
-2. **Stop the current service**:
-   ```bash
-   # If running as a service
-   sudo systemctl stop javinizer
-   
-   # Or kill the process directly
-   pkill javinizer
-   ```
-
-3. **Replace the binary**:
-   ```bash
-   # Backup current binary
-   cp /usr/local/bin/javinizer /usr/local/bin/javinizer.backup
-   
-   # Replace with a previous version (release assets are bare binaries,
-   # downloaded ready-to-run — just make it executable before moving).
-   # Pin a specific tag in the URL, e.g.:
-   #   curl -L -o javinizer-linux-amd64 https://github.com/javinizer/javinizer-go/releases/download/v1.2.3/javinizer-linux-amd64
-   chmod +x javinizer-linux-amd64
-   sudo mv javinizer-linux-amd64 /usr/local/bin/javinizer
-   sudo chmod +x /usr/local/bin/javinizer
-   ```
-
-4. **Restart the service**:
-   ```bash
-   sudo systemctl start javinizer
-   ```
+Stop the service normally. Verify the matching [release binary](01-getting-started.md#installation) in a separate location. Use only the corresponding pre-upgrade configuration, database, and media snapshot. Check `JAVINIZER_CONFIG`, `JAVINIZER_DB`, and the working directory before startup.
 
 ### Database Compatibility
 
-**Note**: Database and configuration files are typically backward-compatible across minor versions. However:
-- Major version jumps may require database migration
-- Always backup `./data/` directory before rollback
-- Check release notes for breaking changes
-- **Port change (v1.2+)**: The default server port changed from 8080 → 8765. If you have a persisted `config.yaml` in `./data/` from an older release, it still contains `port: 8080` and the container will bind 8080 (not 8765). Update the port mapping in `docker-compose.yml` to match, or edit `./data/config.yaml` to set `port: 8765` and restart.
+Startup migrations can change the database. Older versions may ignore safety records for pending publication or Undo. Do not mix versions, clear recovery markers, or substitute an older database for a newer media tree. See [resident publication reconciliation](10-troubleshooting.md#resident-publication-reconciliation-is-pending).
 
 ### Rollback Decision Matrix
 
-| Issue Type | Rollback Action | Alternative |
-|------------|-----------------|-------------|
-| Application crash | Rollback binary/image | Fix forward if simple bug |
-| Database corruption | Restore from backup | Export/import metadata |
-| Performance regression | Rollback to previous version | Tune configuration |
-| Security vulnerability | Upgrade to patched version | Apply workaround config |
+| Issue | First action |
+|-------|--------------|
+| Startup failure | Inspect logs, mount access, and port mapping before changing versions. |
+| Database corruption or incomplete publication | Preserve state and affected files. Follow [database troubleshooting](10-troubleshooting.md#database-issues). |
+| Performance regression | Check resource use and configuration before considering a matched restore. |
+| Security vulnerability | Check for a patched release before selecting a version. |
 
 ---
 
@@ -768,7 +632,7 @@ Javinizer does not currently include built-in monitoring or observability integr
 - Integrated with Docker health check in `docker-compose.yml`
 
 **Logging**:
-- Structured JSON logging to stdout
+- Text logs by default to stdout and `/javinizer/logs/javinizer.log`. Set `logging.format: json` for JSON output.
 - Configurable log levels: `debug`, `info`, `warn`, `error`
 - Log file output via `logging.output` configuration
 - Container logs accessible via `docker compose logs`
@@ -801,9 +665,6 @@ For production deployments, consider adding external monitoring:
 - Use Docker stats: `docker stats javinizer`
 - Monitor container resource usage (CPU, memory, disk I/O)
 - Set up resource alerts for abnormal usage patterns
-
-**Future Enhancements**:
-Monitoring capabilities may be added in future releases. Track progress on GitHub issues labeled with `monitoring` or `observability`.
 
 ---
 

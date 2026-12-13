@@ -1,38 +1,27 @@
-# sv
+# Javinizer web UI
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
-
-## Creating a project
-
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project in the current directory
-npx sv create
-
-# create a new project in my-app
-npx sv create my-app
-```
+The SvelteKit app uses the [Javinizer API](../../docs/07-api-reference.md). Run these commands from the repository root.
 
 ## Developing
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Start the backend with `go run ./cmd/javinizer web`. In another terminal, install the frontend dependencies and run Vite:
 
 ```sh
-npm run dev
+(cd web/frontend && npm ci)
+make web-dev
+```
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+Open `http://localhost:5174`. [Vite](vite.config.ts) proxies API calls and `/ws/progress` to `localhost:8765`. If you change the backend port, adjust the proxy targets too.
+
+## Testing
+
+```sh
+make web-test
+(cd web/frontend && npm run check)
 ```
 
 ## Building
 
-To create a production version of your app:
+`make web-build` creates the static app in `web/frontend/build/`. Run `make web-preview` to preview the build. The [static adapter](svelte.config.js) uses `index.html` as the fallback for client-side routes.
 
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Use `make build` to embed the UI in `bin/javinizer`. The [build wrapper](../../scripts/with_embedded_web.sh) stages the generated files in `web/dist/` for Go embedding. A plain `go build` from a clean checkout embeds the tracked placeholder instead.

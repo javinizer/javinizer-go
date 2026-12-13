@@ -25,7 +25,7 @@ operation diagnostic before loading. Each report is capped at 64 references and
 64 KiB encoded JSON, hence at most 8 MiB of generated rich reports per operation
 before existing result-storage clones. Each raw result retains only 64 keys and
 one overflow sentinel. The immutable snapshot provider supports bounded parallel
-scrape fanout without a contention-sensitive registry TryLock. Release joins
+scrapes against the same snapshot. Release joins
 active reads, clears the provider, and returns its admission slot; failed loads,
 cancellation, and panics cannot leak an acquired slot.
 

@@ -10,15 +10,13 @@ Common issues and solutions for Javinizer Go.
 
 **Solutions**:
 ```bash
-# Option 1: Move to PATH location
-sudo mv javinizer /usr/local/bin/
-
-# Option 2: Run with full path
-/path/to/javinizer --help
-
-# Option 3: Add directory to PATH
-export PATH=$PATH:/path/to/directory
+# Check a user-local install directly, then add it to this shell's PATH.
+"$HOME/bin/javinizer" --help
+export PATH="$HOME/bin:$PATH"
+command -v javinizer
 ```
+
+The [shell installer](../scripts/install.sh) tries `/usr/local/bin` before `$HOME/bin`. The [PowerShell installer](../scripts/install.ps1) defaults to `%LOCALAPPDATA%\javinizer\bin`. Open a new PowerShell window and run `Get-Command javinizer`.
 
 ### "Permission denied"
 
@@ -33,16 +31,9 @@ chmod +x javinizer
 
 ### "Config file not found"
 
-**Problem**: `config.yaml` missing
+The standalone CLI defaults to `configs/config.yaml` relative to your working directory. Check `--config` first, then `JAVINIZER_CONFIG`. Docker Compose maps `./data/config.yaml` to `/javinizer/config.yaml`. For the [desktop app](17-desktop-app.md), check its own data directory.
 
-**Solution**:
-```bash
-# Initialize configuration
-javinizer init
-
-# Or specify custom location
-javinizer --config /path/to/config.yaml scrape IPX-535
-```
+A missing path can cause Javinizer to create a new configuration. For an existing installation, verify the file, `database.dsn`, and any `JAVINIZER_DB` override before startup. Once the paths are correct, run `javinizer --config /path/to/config.yaml info`. Use `javinizer init` for [initial setup](01-getting-started.md#initial-setup).
 
 ### "Invalid configuration"
 
@@ -50,9 +41,9 @@ javinizer --config /path/to/config.yaml scrape IPX-535
 
 **Solutions**:
 - Check YAML syntax (indentation, colons, quotes)
-- Validate with online YAML validator
-- Compare with default config
-- Run `javinizer info` to see parsed config
+- Use a local YAML validator. Do not upload credentials or cookies.
+- Compare the keys with the [example configuration](../configs/config.yaml.example). Omitted defaults are normal.
+- Run `javinizer info` to check the selected configuration, database, and scraper priority.
 
 ## Database Issues
 
@@ -70,31 +61,19 @@ javinizer --config /path/to/config.yaml scrape IPX-535
 
 ### "No such table"
 
-**Problem**: Database not initialized or migrated
-
-**Solution**:
-```bash
-# Re-initialize database
-rm data/javinizer.db
-javinizer init
-```
+Check the configured database path and the first startup migration error. A missing table can indicate an empty database at the wrong path. Do not delete the database or rerun initialization as a repair. See [database schema mismatch](#database-schema-mismatch).
 
 ### "Database is corrupt"
 
-**Problem**: Corrupted SQLite database
+Stop all writers. Preserve the database, its SQLite sidecars, configuration, and affected media before diagnosis. The standalone default is `data/javinizer.db`. Docker Compose uses `./data/javinizer.db` on the host. `JAVINIZER_DB` overrides `database.dsn`.
 
-**Solutions**:
+Run the SQLite integrity check on a separate working copy with any matching sidecars:
+
 ```bash
-# Option 1: Delete and re-initialize
-rm data/javinizer.db
-javinizer init
-
-# Option 2: Attempt repair
-sqlite3 data/javinizer.db "PRAGMA integrity_check;"
-sqlite3 data/javinizer.db ".recover" | sqlite3 data/javinizer-recovered.db
+sqlite3 -readonly /path/to/working-copy/javinizer.db 'PRAGMA integrity_check;'
 ```
 
-> **Note:** The database path defaults to `data/javinizer.db` (set via `database.dsn` in `config.yaml`, or overridden by the `JAVINIZER_DB` environment variable). If you customized it, adjust the paths in the commands above.
+This check does not repair data. If the result is not `ok`, retain the original and review recovery options with a compatible backup. Do not replace live state with an unverified recovery export.
 
 ## Scraping Issues
 
@@ -105,7 +84,7 @@ sqlite3 data/javinizer.db ".recover" | sqlite3 data/javinizer-recovered.db
 **Solutions**:
 - Check your internet connection
 - Try again later (the site may be down or slow)
-- Use a different scraper: `javinizer scrape IPX-535 --scrapers dmm`
+- Try a different enabled scraper. See [No scrapers returned data](#no-scrapers-returned-data).
 - Increase the scrape timeout in `config.yaml` (no rebuild required):
 
 ```yaml
@@ -128,23 +107,21 @@ scrapers:
 
 ### "No scrapers returned data"
 
-**Problem**: All scrapers failed
+Run `javinizer info` to check scraper priority and enablement. `--scrapers` only selects enabled sources. To compare R18.dev and DMM, merge these settings into `config.yaml`:
 
-**Solutions**:
-```bash
-# Check scraper configuration
-javinizer info
-
-# Enable scrapers in config.yaml
+```yaml
 scrapers:
   r18dev:
     enabled: true
   dmm:
     enabled: true
+```
 
-# Test each scraper individually
-javinizer scrape IPX-535 --scrapers r18dev
-javinizer scrape IPX-535 --scrapers dmm
+Request each source separately in [JSON mode](15-cli-json-output.md) to inspect raw results without reusing the normal movie cache:
+
+```bash
+javinizer scrape IPX-535 --scrapers r18dev --output json
+javinizer scrape IPX-535 --scrapers dmm --output json
 ```
 
 ### "Rate limited"
@@ -170,10 +147,7 @@ limits apply before the app ever sees the request:
 - nginx: raise `client_max_body_size` (the raw dump is ~250 MB; the built
   sidecar can be larger) and `proxy_read_timeout` (multi-minute imports are
   normal; the app streams progress over WebSocket while it works).
-- Cloudflare free/proxy: 100 MB request body limit — upload over the LAN
-  directly or use the CLI path (`javinizer dump download` on a well-connected
-  host, then copy `data/r18dev/r18dev_dump.db` into place and use WebUI
-  Update to activate it).
+- If the proxy cannot accept the file, use a trusted direct connection or run `javinizer dump download` on the target host with the same configuration and working directory. Stop the server before switching writers. Verify the effective path with `javinizer dump status` and restart the server. `JAVINIZER_R18DEV_DUMP_PATH` overrides `metadata.r18dev_dump.path`. The default path is `data/r18dev/r18dev_dump.db`.
 
 ### Upload response 408 (Request Timeout)
 
@@ -238,29 +212,16 @@ records from upstream identities that the sidecar schema cannot yet represent.
 
 ### "No files found"
 
-**Problem**: Scanner didn't find any video files
+Check `ls -la /path/to/videos` and confirm that the running account can read the directory. Compare the `file_matching` section in `config.yaml` with these defaults:
 
-**Solutions**:
-```bash
-# Check path exists
-ls -la /path/to/videos
-
-# Verify file extensions in config (defaults: .mp4, .mkv, .avi, .wmv, .flv)
+```yaml
 file_matching:
   extensions: [.mp4, .mkv, .avi, .wmv, .flv]
-
-# Check exclude patterns (defaults: *-trailer*, *-sample*)
-file_matching:
   exclude_patterns: ["*-trailer*", "*-sample*"]
-
-# Files smaller than min_size_mb are skipped (0 = no limit)
-file_matching:
   min_size_mb: 0
-
-# Recursive scanning is ON by default, so --recursive is rarely the fix.
-# To scan only the top-level directory, disable it explicitly:
-javinizer sort /path --recursive=false
 ```
+
+A positive `min_size_mb` skips smaller files. `sort` scans recursively by default. To preview only the top level, run `javinizer sort /path/to/videos --recursive=false --dry-run`.
 
 ### "ID not detected"
 
@@ -394,19 +355,7 @@ SMB/NFS servers, or production NAS configuration.
 
 ### "Permission denied" (during move/copy)
 
-**Problem**: Insufficient permissions
-
-**Solutions**:
-```bash
-# Check permissions
-ls -la /destination/path
-
-# Fix permissions
-chmod 755 /destination/path
-
-# Run with appropriate user
-sudo javinizer sort /path
-```
+Run `id` and `ls -ld /source/path /destination/path` under the account that runs Javinizer. Check directory traversal, source read access, destination write access, and read-only mounts. Moves also require permission to remove the source. Avoid running the sort as root or broadening permissions for all users.
 
 For Docker/Unraid deployments:
 - Ensure the container runs with matching IDs (`PUID`/`PGID`, or legacy `USER_ID`/`GROUP_ID`)
@@ -414,14 +363,13 @@ For Docker/Unraid deployments:
 
 ### "Path too long"
 
-**Problem**: File path exceeds OS limits (Windows: 260 chars)
+**Problem**: A path exceeds the filesystem or application's limit. Windows limits depend on the API and long-path support.
 
 **Solutions**:
 - Simplify the template format
 - Remove long fields like `<TITLE>`
 - Use a shorter destination path
 - Lower the path/title caps in `config.yaml`: `output.max_path_length` (default 240) and `output.max_title_length` (default 100)
-- On Windows: enable long paths in the registry
 
 ## NFO Generation Issues
 
@@ -459,16 +407,13 @@ For Docker/Unraid deployments:
 
 ### "Downloaded file is corrupt"
 
-**Problem**: Incomplete or corrupted download
+Preserve the suspect file and check available space, download errors, and the source URL. Preview a new copy in a separate empty destination:
 
-**Solutions**:
 ```bash
-# Delete partial download
-rm /path/to/corrupt/file
-
-# Retry download
-javinizer sort /path
+javinizer sort /path/to/test-input --dest /path/to/empty-output --dry-run
 ```
+
+Use a copy of the affected video as input. If the plan is correct, repeat without `--dry-run`. Check the new download before changing the original.
 
 ## Template Issues
 
@@ -504,10 +449,9 @@ output:
 **Problem**: Metadata fetching takes too long
 
 **Solutions**:
-- Reuse the database cache — already-scraped IDs are not re-fetched unless you pass `--force` (`scrape`) or `--force-refresh` (`sort`). A source URL is always fetched, because it names the page you want.
-- Enable only the scrapers you need: trim `scrapers.priority` in `config.yaml`, or pass a subset per run with `--scrapers r18dev,dmm`
-- Check your network connection and proxy/FlareSolverr setup (Cloudflare-protected sites require FlareSolverr)
-- Consider scraper reliability (R18.dev is usually faster than browser-driven scrapers)
+- Reuse cached metadata when possible. `scrape --force` and `sort --force-refresh` request fresh metadata.
+- Disable unused scrapers in `config.yaml` or select a subset of enabled sources with `--scrapers r18dev,dmm`.
+- Check network connectivity and any configured proxy or FlareSolverr service.
 
 ### "High memory usage"
 
@@ -516,7 +460,6 @@ output:
 **Solutions**:
 - Process smaller batches (scan a smaller directory)
 - Lower concurrency in `config.yaml` (`performance.max_workers`, default 5) so fewer scrapes run at once
-- Clear the database cache if it has grown very large
 - Report the issue with details
 
 ## Genre Replacement Issues
@@ -530,11 +473,11 @@ output:
 # Verify replacement exists
 javinizer genre list
 
-# Check exact spelling (case-sensitive)
+# Only add a missing mapping. Replace the example strings with the exact names.
 javinizer genre add "Exact Original" "Replacement"
 
-# Re-scrape to apply
-javinizer scrape IPX-535
+# Refresh cached metadata with genre replacement enabled
+javinizer scrape IPX-535 --genre-replacement --force
 ```
 
 ## Debug Mode
@@ -549,9 +492,9 @@ logging:
   output: stdout
 ```
 
-Then run the command, capturing the output to a file (logs go to `stdout` when `output: stdout`, so redirect both streams):
+Capture both streams in a new private directory. Redact tokens, cookies, credentials, private paths, and media details before sharing any output.
 ```bash
-javinizer sort /path --dry-run 2>&1 | tee debug.log
+logdir=$(mktemp -d) && javinizer sort /path --dry-run 2>&1 | tee "$logdir/debug.log"
 ```
 
 ## Getting Help
@@ -597,10 +540,6 @@ saved credit decisions, mappings, history, or recovery journals.
 Use a compatible backup and a reviewed recovery procedure if migration failed.
 Do not run an older binary or clear recovery markers to bypass the error; see
 [resident publication reconciliation](#resident-publication-reconciliation-is-pending).
-
----
-
-**Return to**: [Getting Started](./01-getting-started.md)
 
 ## Resident publication reconciliation is pending
 

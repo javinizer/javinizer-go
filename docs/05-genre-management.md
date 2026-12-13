@@ -30,7 +30,7 @@ metadata:
 | `enabled` | `true` | Master switch. When `false`, genres pass through unchanged even if replacements exist in the database. |
 | `auto_add` | `true` | When a scraped genre has no explicit replacement, persist it as an identity mapping (`genre → genre`) so it is cached and ready to edit later via the CLI, API, or SQL. |
 
-Both default to `true`, so replacement is active out of the box. Disable `enabled` to bypass replacement entirely without deleting your mappings.
+Both settings default to `true`. Disable `enabled` to bypass replacement without deleting your mappings. For one scrape, use `javinizer scrape IPX-535 --force --no-genre-replacement` or `--genre-replacement` to override the setting. Raw [JSON output](./15-cli-json-output.md) skips aggregation and genre replacement.
 
 > **Note:** Genre replacement is distinct from word replacement. Word replacements (`metadata.word_replacement`, disabled by default) replace text across all text fields **and each genre token**, and run *before* genre replacement. Entries have a `match_mode`: `literal` (default) or `wildcard`. Literal entries without `*` match as plain substrings; literal entries containing `*` (the censor character) match as whole tokens; wildcard entries treat `?`/`？` as a one-or-more run of the censor-glyph class (`*`, `＊`, `○`, `◯`, `〇`, `●`, `×`, `✕`, `✖`), bounded as whole tokens like `*` entries (#228). Everything else in a wildcard pattern is literal — no regex/class syntax. Note a wildcard entry with no sentinel matches token-bounded (not substring), so flipping a literal entry to wildcard can TIGHTEN matching — a candidate match is rejected when immediately preceded or followed by `*` or a Latin-script letter (#106/#227) — see the [`word` command](./03-cli-reference.md#word) and [Metadata Management Defaults](./02-configuration.md#metadata-management-defaults). See [How It Works](#how-it-works) for the full pipeline.
 
@@ -120,7 +120,7 @@ The export format matches the import format — a JSON array of objects with `or
 javinizer genre import <input.json>
 ```
 
-Loads a JSON array of replacements. Only `original` and `replacement` are required; `id` and timestamps are ignored on import.
+For a portable import, supply only `original` and `replacement`. The CLI passes exported IDs and timestamps to the database. An ID from another installation can collide with a different row. To strip these fields from an export, run `jq 'map({original, replacement})' genre-replacements.json > portable.json`.
 
 ```json
 [
@@ -133,7 +133,7 @@ Import is idempotent and merge-friendly:
 
 - **Skipped** — an entry whose `original` *and* `replacement` already match an existing row (no-op).
 - **Imported** — a new entry, or an existing `original` whose `replacement` differs (upsert updates the replacement).
-- **Errors** — rows that fail to persist (counted and reported; remaining rows still import).
+- **Errors** counts rows that failed to save. The command continues and can exit successfully with a nonzero error count. Check the summary.
 
 ```bash
 javinizer genre import genre-replacements.json
@@ -236,7 +236,7 @@ metadata:
     - "(?i)uncensored"   # Case-insensitive match for "uncensored"
 ```
 
-Invalid regex patterns are skipped with a warning when the genre processor initializes.
+An invalid regex produces a warning. The ignore filter still checks the pattern text for an exact match.
 
 ## HTTP API
 
@@ -245,6 +245,8 @@ Genre replacements can also be managed through the REST API (authentication requ
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/genres` | List all genres in the database |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/v1/genres/ignored` | List, add, replace, or remove ignore rules |
+| `GET`, `POST`, `PUT`, `DELETE` | `/api/v1/genres/favorites` | List, add, replace, or remove favorite genres |
 | `GET` | `/api/v1/genres/replacements` | List genre replacements |
 | `POST` | `/api/v1/genres/replacements` | Create a genre replacement |
 | `PUT` | `/api/v1/genres/replacements` | Update a genre replacement |
@@ -252,7 +254,7 @@ Genre replacements can also be managed through the REST API (authentication requ
 | `GET` | `/api/v1/genres/replacements/export` | Export genre replacements |
 | `POST` | `/api/v1/genres/replacements/import` | Import genre replacements |
 
-Successful mutations invalidate the aggregator's in-memory cache so changes take effect on the next scrape without a restart. See [API Reference — Genres & Words](./07-api-reference.md#genres--words) for request/response details.
+Replacement changes through the API invalidate the running server's cache. A new aggregation uses the updated mappings. Cached movies do not change retroactively. See [API Reference — Genres & Words](./07-api-reference.md#genres--words) for request/response details.
 
 ## Tips
 
@@ -293,8 +295,8 @@ javinizer genre list
 ### Test with Scraping
 
 ```bash
-# Scrape a movie
-javinizer scrape IPX-535
+# Refresh metadata even if the movie is cached
+javinizer scrape IPX-535 --force
 
 # Check genres in output - should show replaced names
 ```
@@ -302,11 +304,11 @@ javinizer scrape IPX-535
 ### Apply to Library
 
 ```bash
-# Process files (replacements applied automatically)
-javinizer sort ~/Videos --dry-run
+# Preview with fresh metadata instead of previously cached genres
+javinizer sort ~/Videos --force-refresh --dry-run
 
-# If satisfied
-javinizer sort ~/Videos
+# Apply the same settings
+javinizer sort ~/Videos --force-refresh
 ```
 
 ## Migration from PowerShell Javinizer
@@ -318,18 +320,15 @@ The PowerShell version used CSV files (`jvGenres.csv`). Javinizer Go is database
 If `jvGenres.csv` is a two-column `Original,Replacement` file (with a header row), convert it to the import format:
 
 ```bash
-# Build genres.json from jvGenres.csv (skip the header row)
-{
-  echo '['
-  first=true
-  tail -n +2 jvGenres.csv | while IFS=, read -r original replacement; do
-    [ -z "$original" ] && continue
-    if [ "$first" = true ]; then first=false; else echo ','; fi
-    printf '  {"original": "%s", "replacement": "%s"}' "$original" "$replacement"
-  done
-  echo
-  echo ']'
-} > genres.json
+# Python 3 handles quoted commas, quotes, and Windows line endings.
+python3 - <<'PY' > genres.json
+import csv, json, sys
+
+with open('jvGenres.csv', encoding='utf-8-sig', newline='') as csv_file:
+    rows = csv.DictReader(csv_file)
+    json.dump([{'original': r['Original'], 'replacement': r['Replacement']}
+               for r in rows if r['Original']], sys.stdout, ensure_ascii=False)
+PY
 
 # Import into the database
 javinizer genre import genres.json
@@ -373,7 +372,7 @@ sqlite3 data/javinizer.db "SELECT original, replacement FROM genre_replacements;
 sqlite3 data/javinizer.db "INSERT INTO genre_replacements (original, replacement, created_at, updated_at) VALUES ('Test', 'TestReplacement', datetime('now'), datetime('now'));"
 ```
 
-> Prefer the CLI/API over direct SQL edits — the aggregator caches replacements in memory, and CLI/API mutations invalidate that cache. Direct SQL changes require a restart (or an API call) to be picked up.
+> Use the API to update a running server. CLI and SQL edits change the database but do not clear another process's in-memory cache. Restart the server to reload those changes.
 
 ## Troubleshooting
 
@@ -382,7 +381,7 @@ sqlite3 data/javinizer.db "INSERT INTO genre_replacements (original, replacement
 1. **Check `enabled`**: Confirm `metadata.genre_replacement.enabled: true` in your config.
 2. **Check spelling**: Ensure an exact, case-sensitive match.
 3. **Verify added**: Run `javinizer genre list`.
-4. **Re-scrape**: Clear cache and scrape again.
+4. **Re-scrape**: Run `javinizer scrape IPX-535 --force` with the movie ID you want to refresh.
 5. **Check source**: Verify the scraper returns that genre token.
 
 ### Lost Replacements
@@ -393,9 +392,8 @@ sqlite3 data/javinizer.db "INSERT INTO genre_replacements (original, replacement
 
 ### Too Many Replacements
 
-- No limit on the number of replacements.
-- Performance impact is minimal (cached in memory as a map lookup).
-- Remove unused ones with `genre remove`, or edit via the API.
+- Set `metadata.genre_replacement.auto_add: false` to stop creating identity mappings.
+- Remove unused entries with `javinizer genre remove <original>` or the API.
 
 ---
 

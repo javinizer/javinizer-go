@@ -17,8 +17,9 @@ metadata:
     max_age_hours: 168      # finite, 1–8760 hours
 ```
 
-After enabling the capability and restarting, the user must also check **Show
-R18 source evidence** for each Browse, Manual, single-rescrape or bulk-rescrape
+Set `enabled` to `true`, specify `artifact_directory`, and restart the server.
+Then check **Show offline R18 source evidence for this operation** for each
+Browse, Manual, single-rescrape or bulk-rescrape
 operation. The checkbox starts unchecked, is not remembered as consent, and
 resets for the next operation. The optional API flag is
 `show_offline_evidence: true`; absent or false preserves the default-off behavior.

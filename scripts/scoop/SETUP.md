@@ -1,8 +1,10 @@
 # Scoop bucket — one-time setup
 
 These steps created the `javinizer/scoop-javinizer` bucket repository and gave
-the `javinizer-go` CI permission to push the manifest to it on each stable
-release. This is a reference of what was done; it only needs running once.
+the `javinizer-go` CI permission to push both manifests on each stable
+release. The `update-scoop-bucket` job in `.github/workflows/cli-release.yml`
+runs `scripts/scoop/render-manifest.sh` for each template. Each render needs
+the release tag and `checksums.txt` with both Windows executables.
 
 ## 1. Create the bucket repo
 
@@ -47,7 +49,7 @@ rm scoop_bucket_deploy_key scoop_bucket_deploy_key.pub
 
 ## How users install (Windows, Scoop)
 
-Now that v1.0.0 stable has shipped and the CI job has run:
+After the first stable release populates the bucket:
 
 ```powershell
 scoop bucket add javinizer https://github.com/javinizer/scoop-javinizer
@@ -71,7 +73,7 @@ scoop update javinizer-app
   `javinizer-windows-amd64.exe` and shims it as `javinizer`. CGO/SQLite is
   statically linked into the binary, so no separate runtime is required.
 - The app manifest (`bucket/javinizer-app.json`) installs the unsigned
-  `Javinizer.exe` desktop app, shims it as `javinizer-app` (to avoid clobbering
+  `javinizer-desktop-windows-amd64.exe` desktop app, shims it as `javinizer-app` (to avoid clobbering
   the CLI `javinizer` shim), and adds a Start Menu shortcut. It is a separate
   package so the CLI and GUI can coexist.
 - Both manifests include `checkver` (stable-only regex) and `autoupdate` blocks

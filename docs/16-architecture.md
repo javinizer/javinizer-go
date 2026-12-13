@@ -1,12 +1,12 @@
 # Architecture Overview
 
-Javinizer Go is a metadata scraper and file organizer for Japanese Adult Videos (JAV), written in Go. The system provides multiple user interfaces (CLI, TUI, REST API, and Web UI) and processes video files through a pipeline that extracts JAV IDs, scrapes metadata from multiple sources, aggregates results, persists to a database, and organizes files according to configurable templates.
+Javinizer Go is a metadata scraper and file organizer for Japanese Adult Videos (JAV), written in Go. The system provides multiple user interfaces (CLI, TUI, REST API, web UI, and desktop app) and processes video files through a pipeline that extracts JAV IDs, scrapes metadata from multiple sources, aggregates results, persists to a database, and organizes files according to configurable templates.
 
 ## System Overview
 
-At its core, Javinizer Go transforms a library of unorganized JAV video files into a structured, metadata-rich collection. The system accepts video files as input, extracts JAV identifiers from filenames, queries multiple metadata scrapers concurrently, merges results based on configurable field-level priorities, downloads associated media (covers, posters, trailers), generates NFO metadata files for media centers, and reorganizes files using template-based naming schemes.
+The Go binary exposes Cobra commands and a Bubble Tea TUI. `javinizer web` serves the Gin API and the embedded SvelteKit app. The [desktop build](17-desktop-app.md) uses a Wails webview with a loopback API server.
 
-The architecture follows a layered design with clear separation between interfaces (CLI/TUI/API), orchestration (worker pool), business logic (scraping, aggregation, organization), and persistence (database). The system supports concurrent processing of multiple files with configurable worker counts and timeouts, enabling efficient batch processing of large libraries.
+The batch worker coordinates concurrent file processing and timeouts. `internal/workflow` handles individual operations. A web batch persists an Apply plan and a profile reference so users can review results before writing files.
 
 ## Component Diagram
 
@@ -58,9 +58,9 @@ A typical file organization operation follows this pipeline:
 
 2. **ID Extraction** - `internal/matcher` extracts JAV IDs from filenames using pattern matching (e.g., `IPX-123.mp4` → `IPX-123`). Also supports direct URL input for scraper-specific URLs.
 
-3. **Metadata Scraping** - `internal/scraper` queries enabled scrapers (r18dev, dmm, javlibrary, etc.) in priority order. Each scraper returns a `ScraperResult` containing metadata fields. The system continues to the next scraper on failure, logging errors without stopping the pipeline.
+3. **Metadata Scraping**. `internal/scrape` checks the cache and queries selected sources with [bounded concurrency](../internal/scrape/query.go). The site adapters live under `internal/scraper`. A failed source does not discard successful results from other sources.
 
-4. **Result Aggregation** - `internal/aggregator` merges multiple `ScraperResult` objects into a single `Movie` model using field-level priority configuration. For each field (title, actresses, genres, etc.), the aggregator selects the first non-empty value from the priority-ordered results. Genre replacements and actress alias conversions are applied during aggregation.
+4. **Result Aggregation**. `internal/aggregator` builds a `Movie` using per-field priorities. Scalar fields generally take the first nonempty value in priority order. The aggregator also handles genre and word replacements, actress aliases, and cast merging.
 
 5. **Translation** (optional) - `internal/translation` translates metadata fields (title, description, maker, etc.) to a target language using configured providers (DeepL, Google, OpenAI, OpenAI-compatible, Anthropic).
 
@@ -68,7 +68,7 @@ A typical file organization operation follows this pipeline:
 
 7. **Media Download** - `internal/downloader` fetches cover images, posters, fanart, trailers, and actress thumbnails from scraper-provided URLs. Downloads respect proxy configurations and include retry logic for transient failures.
 
-8. **File Organization** - `internal/organizer` renames and moves files according to template configuration (e.g., `<ID> [<MAKER>] - <TITLE> (<YEAR>)`). Supports dry-run mode for previewing changes.
+8. **File Organization** - `internal/organizer` renames and moves files according to template configuration (e.g., `<ID> [<STUDIO>] - <TITLE> (<YEAR>)`). Supports dry-run mode for previewing changes.
 
 9. **NFO Generation** - `internal/nfo` creates Kodi/Plex-compatible NFO metadata files with the scraped information.
 
@@ -86,7 +86,7 @@ type Scraper interface {
     Search(ctx context.Context, id string) (*ScraperResult, error) // Scrape by JAV ID
     GetURL(ctx context.Context, id string) (string, error)     // Resolve URL for ID
     IsEnabled() bool                                           // Check if enabled in config
-    Config() *models.ScraperSettings                           // Scraper-specific config
+    Config() *ScraperSettings                                  // Scraper-specific config
     Close() error                                              // Cleanup resources
 }
 ```
@@ -94,14 +94,15 @@ type Scraper interface {
 Optional interfaces extend scraper capabilities. Consumers detect them with a
 type assertion (e.g., `handler, ok := scraper.(URLHandler)`) rather than
 assuming support:
+- `ImageOnlyScraper` identifies sources that contribute images only.
 - `URLHandler` - Direct URL scraping: `CanHandleURL`, `ExtractIDFromURL`, and `ScrapeURL(ctx, url)` for scraper-specific URLs
 - `DownloadProxyResolver` - Resolve per-host download proxy config for media fetched from scraper-specific CDN hosts
 - `ScraperQueryResolver` - Declare and normalize non-standard identifier formats a scraper can handle
-- `ContentIDResolver` - Resolve a JAV ID to its DMM content-ID format (e.g., `ipx-123` → `118BDP-00118`)
+- `ContentIDResolver` - Resolve a JAV ID to its DMM content-ID format
 - `ContentIDResolverCtx` - Context-aware variant of `ContentIDResolver` for scrapers whose lookup issues HTTP; callers assert this first and fall back to `ContentIDResolver`
 - `HTMLParser` - Parse a pre-fetched `goquery.Document` into a `ScraperResult`, enabling tests with static HTML fixtures
 
-**Location:** `internal/models/scraper.go:132-153` (core interface); optional interfaces at `:159-226`
+[Scraper interfaces](../internal/models/scraper.go)
 
 ### Aggregator Interface (`internal/aggregator/aggregator.go`)
 
@@ -129,13 +130,16 @@ preferring earlier scrapers for non-empty values. Genre replacement, word
 replacement, actress alias resolution, and actress merging are delegated to
 focused sub-processors composed in `New`.
 
-**Location:** `internal/aggregator/aggregator.go:20-32`
+An empty field list inherits global priority. `["__skip__"]` suppresses scraper values for that field. See [priority resolution](../internal/aggregator/priority.go).
 
 ### Repository Interfaces (`internal/database/interfaces.go`)
 
 Database operations are abstracted through repository interfaces for testability:
 
 - `MovieRepositoryInterface` - CRUD and upsert for movies (incl. translations and screenshots)
+- `MovieProjectionRepositoryInterface` loads authoritative movie projections.
+- `MovieCreditRepositoryInterface` and `CreditCollisionRepositoryInterface` manage movie-specific cast decisions and reported conflicts.
+- `ProfileRepositoryInterface` manages saved profiles.
 - `ActressRepositoryInterface` - Actress management and lookups
 - `GenreRepositoryInterface` - Genre catalog management
 - `GenreTranslationRepositoryInterface` - Per-language genre translations
@@ -170,16 +174,16 @@ seam methods callers invoke:
 type WorkflowInterface interface {
     Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *OrchestrationMeta, error)
     Apply(ctx context.Context, cmd ApplyCmd) (*ApplyResult, error)
-    Preview(...) (*PreviewResult, error)
-    Compare(...) (*CompareResult, error)
-    ScanAndMatch(...) (*ScanAndMatchResult, error)
+    Preview(ctx context.Context, cmd PreviewCmd) (*PreviewResult, error)
+    Compare(ctx context.Context, cmd CompareCmd) (*CompareResult, error)
+    ScanAndMatch(ctx context.Context, cmd ScanAndMatchCmd) (*ScanAndMatchResult, error)
 }
 ```
 
 `worker.BatchJobInterface` (`internal/worker/batch_job_interface.go`) drives
 batch jobs through three phases — **scrape**, **apply**, and **rescrape** —
 with bounded fan-out concurrency per phase, progress reporting, and error
-aggregation. It composes narrow sub-interfaces (`JobReader`, `MovieLookup`,
+aggregation. It composes narrow sub-interfaces (`JobReader`,
 `PhaseController`, `JobCanceller`, `JobEditor`) so handlers depend on the
 narrowest view they need.
 
@@ -196,7 +200,10 @@ javinizer-go/
 ├── cmd/javinizer/          # CLI entry point and command definitions
 │   ├── main.go              # Bootstrap and Execute() call
 │   ├── root.go              # Root cobra command
-│   └── commands/            # Subcommands (sort, scrape, tui, api, etc.)
+│   └── commands/            # Cobra command packages
+│       ├── api/             # web command
+│       ├── app/             # Desktop launcher
+│       ├── profile/         # Profile management
 │       ├── sort/            # File organization command
 │       ├── scrape/          # Manual metadata scraping
 │       ├── tui/             # Terminal UI command
@@ -211,12 +218,16 @@ javinizer-go/
 │   │   ├── middleware/      # Shared HTTP middleware (job-ID validation, rate limiting)
 │   │   ├── apperrors/       # Typed API error mapping and HTTP error responses
 │   │   ├── batch/           # Batch operations (organize, scrape, rescrape)
-│   │   ├── movie/           # Movie CRUD endpoints
+│   │   ├── movie/           # Scrape, list, get, rescrape, and NFO comparison
 │   │   ├── actress/         # Actress management endpoints (incl. export/import)
+│   │   ├── actresssync/     # Offline actress-name jobs
+│   │   ├── desktop/         # Desktop upgrades
+│   │   ├── profile/         # Saved profiles
+│   │   ├── r18devdump/      # Local R18.dev dump management
 │   │   ├── genre/           # Genre catalog and genre/word replacement endpoints
 │   │   ├── file/            # Filesystem browsing and directory scan endpoints
 │   │   ├── jobs/            # Background job, operation, and revert endpoints
-│   │   ├── history/         # History and rollback endpoints
+│   │   ├── history/         # History listing, statistics, and deletion
 │   │   ├── events/          # System event log endpoints
 │   │   ├── token/           # API token management endpoints
 │   │   ├── version/         # Version and update-check endpoints
@@ -229,9 +240,12 @@ javinizer-go/
 │   ├── aggregator/          # Multi-source metadata merging
 │   │   └── aggregator.go    # Priority-based field selection
 │   │
+│   ├── applyplan/           # Plan validation and operation mapping
+│   ├── desktop/             # Wails window, loopback server, webview proxy
 │   ├── database/            # SQLite persistence layer
 │   │   ├── interfaces.go    # Repository interfaces
-│   │   ├── db.go            # Database connection and migrations
+│   │   ├── database.go      # SQLite connection
+│   │   ├── migrations/      # Embedded Goose SQL migrations
 │   │   └── [repositories]   # Movie, Actress, History, etc.
 │   │
 │   ├── downloader/          # Media file downloads
@@ -257,6 +271,7 @@ javinizer-go/
 │   ├── scanner/             # Filesystem scanning
 │   │   └── scanner.go       # Recursive directory scan
 │   │
+│   ├── scrape/              # Cache lookup and multi-source queries
 │   ├── scraper/             # Metadata scrapers
 │   │   ├── registry.go      # Scraper registration
 │   │   ├── dmm/             # DMM/Fanza scraper
@@ -273,14 +288,14 @@ javinizer-go/
 │   │   └── registration_catalog.go # Scraper configuration and initialization
 │   │
 │   ├── template/            # Template engine for output naming
-│   │   └── engine.go        # <ID>, <TITLE>, <MAKER>, etc.
+│   │   └── engine.go        # <ID>, <TITLE>, <STUDIO>, etc.
 │   │
 │   ├── translation/         # Metadata translation service
 │   │   └── service.go       # OpenAI, DeepL, Google, OpenAI-compatible, Anthropic
 │   │
 │   ├── tui/                 # Terminal UI (Bubble Tea)
 │   │   ├── model.go         # Application state
-│   │   ├── views/           # UI components
+│   │   ├── view.go          # TUI rendering
 │   │   └── interfaces.go    # Pool and progress abstractions
 │   │
 │   ├── worker/              # Phase-based batch job execution
@@ -289,7 +304,7 @@ javinizer-go/
 │   │   ├── apply_phase.go   # Apply (organize/NFO/download) phase
 │   │   ├── rescrape_phase.go # Rescrape phase
 │   │   ├── job_store.go     # In-memory job store and reconstruction
-│   │   └── progress_fn.go   # Progress reporting and WebSocket broadcast
+│   │   └── progress_reporter.go # Workflow progress to worker events
 │   │
 │   ├── workflow/            # Workflow seam (unified orchestration abstraction)
 │   │   ├── interfaces.go    # WorkflowInterface (Scrape/Apply/Preview/Compare/ScanAndMatch)
@@ -318,5 +333,5 @@ javinizer-go/
 - **`cmd/` vs `internal/`** - Entry points and command wiring are public in `cmd/`, while all business logic remains in `internal/` to prevent external dependencies.
 - **`internal/api/` organization** - API endpoints are grouped by domain (movie, actress, batch, history) rather than by HTTP method, making it easier to understand the capabilities of each resource.
 - **`internal/scraper/` structure** - Each scraper is a subpackage with its own implementation, allowing independent testing and configuration while sharing utilities in `internal/scraperutil/`.
-- **`internal/worker/` + `internal/workflow/` separation** - The `workflow` seam owns scrape/apply/rescrape orchestration; `worker` provides the phase-based `BatchJobInterface` and bounded fan-out execution. Neither knows about UI concerns, keeping them reusable and testable in isolation.
-- **`web/frontend/` separation** - The SvelteKit frontend is a standalone project that communicates only via the REST API and WebSocket, enabling independent development and hot-reload during development.
+- **`internal/worker/` + `internal/workflow/` separation** - `worker` coordinates scrape, Apply, and rescrape phases. It calls `workflow` for individual operations and reports progress through worker events and phase hooks.
+- **`web/frontend/` separation** - The SvelteKit app uses REST and WebSocket for batch work. Desktop builds also expose webview-only routes for runtime discovery and native file saves.

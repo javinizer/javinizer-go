@@ -1,10 +1,12 @@
 # Homebrew tap — one-time setup
 
 These steps create the `javinizer/homebrew-tap` repository and give the
-`javinizer-go` CI permission to push the formula to it on each stable release.
+`javinizer-go` CI permission to push the formula and cask on each stable release.
 Do this once; afterwards, the `update-homebrew-tap` job in
-`.github/workflows/cli-release.yml` keeps `Formula/javinizer.rb` in sync
-automatically.
+`.github/workflows/cli-release.yml` runs `scripts/homebrew/render-formula.sh`
+for both `Formula/javinizer.rb` and `Casks/javinizer-app.rb`. Each render needs
+the release tag and `checksums.txt` entries for the universal macOS CLI, both
+Linux CLI architectures, and the macOS desktop ZIP.
 
 ## 1. Create the tap repo
 
@@ -50,7 +52,7 @@ rm homebrew_tap_deploy_key homebrew_tap_deploy_key.pub
 
 ## How users install
 
-Now that v1.0.0 stable has shipped and the CI job has run:
+After the first stable release populates the tap:
 
 ```bash
 brew tap javinizer/homebrew-tap https://github.com/javinizer/homebrew-tap

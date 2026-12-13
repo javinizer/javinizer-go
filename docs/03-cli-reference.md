@@ -20,7 +20,11 @@ Complete command-line interface reference for Javinizer Go.
   - [logs](#logs)
   - [history](#history)
   - [config](#config)
+  - [profile](#profile)
   - [version](#version)
+  - [upgrade](#upgrade)
+  - [app](#app)
+  - [web](#web)
   - [info](#info)
   - [completion](#completion)
 - [Common Workflows](#common-workflows)
@@ -28,7 +32,7 @@ Complete command-line interface reference for Javinizer Go.
 
 ## Global Flags
 
-These flags are available on the root command and inherited by every subcommand (run `javinizer <command> --help` to see command-specific flags):
+Run `javinizer <command> --help` or `javinizer help <command>` for command-specific flags. For nested commands, include the subcommand, for example `javinizer actress credit add --help`.
 
 ```bash
 --config string   # Path to config file (default "configs/config.yaml")
@@ -36,6 +40,8 @@ These flags are available on the root command and inherited by every subcommand 
 --help, -h        # Show help for any command
 --version         # Print version and exit (root command only; not available on subcommands)
 ```
+
+An explicit `--config` takes precedence over `JAVINIZER_CONFIG`.
 
 ### Custom Config Example
 
@@ -65,11 +71,9 @@ javinizer init
 ```
 
 **What it does:**
-1. Creates `configs/` directory
-2. Generates default `config.yaml`
-3. Creates `data/` directory
-4. Initializes SQLite database
-5. Runs database migrations
+1. Loads the selected configuration or defaults.
+2. Creates the database directory and initializes the database, including migrations.
+3. Saves a sparse configuration file. Settings that match the defaults can be absent from the YAML.
 
 **Output:**
 ```
@@ -83,7 +87,7 @@ Initializing Javinizer...
 
 **When to use:**
 - First time setup
-- Resetting to default configuration
+- Initializing the database with an existing configuration. `init` does not reset that file to defaults.
 - After deleting database or config files
 
 ---
@@ -112,16 +116,21 @@ javinizer scrape <ID|FILE>... [flags]
     --browser                # Enable browser mode for DMM video pages (overrides config)
     --no-browser             # Disable browser mode for DMM video pages (overrides config)
     --browser-timeout int    # Browser timeout in seconds (overrides config, 0=use config)
+    --profile string         # Apply a profile by name, slug, or ID
+    --output string          # text (default) or json
+    --catalog-names string   # Existing SQLite name catalog for JavLibrary JSON output
 ```
 
 **Examples:**
+
+For [JSON output](./15-cli-json-output.md), specify one movie ID and one enabled scraper, for example `javinizer scrape IPX-535 --scrapers r18dev --output json`. Omit `--force`.
 
 Scrape from all enabled scrapers:
 ```bash
 javinizer scrape IPX-535
 ```
 
-Scrape from specific scrapers:
+Scrape from specific scrapers. Enable `dmm` in the configuration before using any example that includes it:
 ```bash
 javinizer scrape IPX-535 --scrapers r18dev,dmm
 ```
@@ -178,7 +187,7 @@ Source URLs:
 - Queries enabled scrapers in priority order
 - Aggregates metadata from multiple sources
 - Caches result in database
-- Subsequent scrapes use cached data (instant)
+- Subsequent ID lookups can reuse cached metadata. Pass `--force` to refresh it.
 
 ---
 
@@ -187,7 +196,7 @@ Source URLs:
 Scan, scrape, and organize video files.
 
 ```bash
-javinizer sort <path> [flags]
+javinizer sort [path] [flags]
 ```
 
 **Arguments:**
@@ -195,7 +204,9 @@ javinizer sort <path> [flags]
 
 **Flags:**
 ```bash
--d, --dest string        # Destination directory (default: same as source)
+    --profile string     # Apply a profile by name, slug, or ID
+    --organize-profile string # Use a separate profile for organization
+-d, --dest string        # Destination directory (default: profile destination or source)
     --download           # Download media files (default true)
 -n, --dry-run            # Preview without making changes
     --extrafanart        # Download extrafanart (screenshots)
@@ -276,50 +287,29 @@ javinizer sort ~/unsorted \
 
 **Output:**
 ```
-📁 Scanning: /Users/you/Videos
-Found 3 video file(s)
+=== Summary ===
+Files scanned: 3
+IDs matched: 3
+Metadata found: 3
+NFOs generated: 3
+Files organized: 3
 
-🔍 Matching files...
-✅ Matched: IPX-535.mp4 → IPX-535
-✅ Matched: SSIS-123.mkv → SSIS-123
-✅ Matched: ABW-001.mp4 → ABW-001
-
-📡 Scraping metadata...
-✅ IPX-535 (cached)
-✅ SSIS-123 (cached)
-📡 ABW-001...
-✅ ABW-001 scraped successfully
-
-📝 Planning file organization...
-
-IPX-535.mp4
-  → /Users/you/Videos/IPX-535 [Idea Pocket] - 3, 2, 1, GO! Sudden Follow-Up... (2020)/IPX-535.mp4
-  NFO: IPX-535.nfo
-  Media: 5 files
-
-SSIS-123.mkv
-  → /Users/you/Videos/SSIS-123 [S1 NO.1 STYLE] - Title (2021)/SSIS-123.mkv
-  NFO: SSIS-123.nfo
-  Media: 5 files
-
-ABW-001.mp4
-  → /Users/you/Videos/ABW-001 [Prestige] - Title (2020)/ABW-001.mp4
-  NFO: ABW-001.nfo
-  Media: 5 files
-
-✅ Files organized: 3
-✅ NFOs generated: 3
-✅ Media downloaded: 15 files
+✅ Sort complete!
 ```
 
 **Dry Run Output:**
 ```
-... same as above ...
-
+=== Summary ===
+Files scanned: 3
+IDs matched: 3
+Metadata found: 3
+NFOs generated: 3 (dry-run)
 Files organized: 3 (dry-run)
 
 💡 Run without --dry-run to apply changes
 ```
+
+A dry run previews file operations. It can still contact scrapers. If an authorized duplicate is skipped, the summary counts it under `Skipped (authorized duplicates)`, not `Files organized`.
 
 **What it does:**
 1. Scans directory for video files
@@ -338,7 +328,7 @@ Files organized: 3 (dry-run)
 Re-scrape files and update NFO files and media **in place** — without moving or renaming the video files. Use this for files that already have an NFO you want to merge new scraper data into rather than replace.
 
 ```bash
-javinizer update <path> [flags]
+javinizer update [path] [flags]
 ```
 
 **Arguments:**
@@ -350,6 +340,8 @@ javinizer update <path> [flags]
     --download                 # Download media (covers, screenshots, etc.) (default true)
 -n, --dry-run                  # Preview operations without making changes
     --extrafanart              # Download extrafanart (screenshots)
+    --profile string           # Apply a profile by name, slug, or ID
+    --overwrite-existing-media # Replace existing media (requires downloads)
     --force-overwrite          # Ignore existing NFO, use only scraper data (destructive)
     --force-refresh            # Force refresh metadata from scrapers (clear cache)
     --preserve-nfo             # Never overwrite NFO fields, only add missing data (conservative)
@@ -358,8 +350,10 @@ javinizer update <path> [flags]
 -p, --scrapers strings         # Scraper priority (comma-separated, e.g., 'r18dev,dmm')
 ```
 
+Do not combine `--force-overwrite` with `--preserve-nfo`. The merge preset controls metadata, not whether to replace existing artwork.
+
 **Merge strategy presets:**
-- `conservative` — `scalar=prefer-nfo`, `array=merge` (keep existing NFO values)
+- `conservative` — `scalar=preserve-existing`, `array=merge` (keep existing NFO values)
 - `gap-fill` — `scalar=fill-missing-only`, `array=merge` (only fill empty fields)
 - `aggressive` — `scalar=prefer-scraper`, `array=replace` (prefer fresh scraper data)
 
@@ -370,7 +364,7 @@ javinizer update <path> [flags]
 javinizer update ~/Videos --dry-run --preset conservative
 
 # Apply an aggressive refresh of metadata + artwork
-javinizer update ~/Videos --preset aggressive
+javinizer update ~/Videos --preset aggressive --force-refresh --overwrite-existing-media
 
 # Only fill in fields missing from the existing NFO
 javinizer update ~/Videos --preset gap-fill
@@ -453,8 +447,9 @@ javinizer tui [path] [flags]
 
 **Flags:**
 ```bash
+    --profile string         # Apply a profile by name, slug, or ID
 -s, --source string          # Source directory to scan (alternative to positional arg)
--d, --dest string            # Destination directory (default: same as source)
+-d, --dest string            # Destination directory (default: profile destination or source)
 -r, --recursive              # Scan subdirectories recursively (default true)
 -m, --move                   # Move files instead of copying
     --link-mode string       # Link mode for copy operations: none, hard, soft (default "none")
@@ -481,7 +476,11 @@ javinizer tui ~/Videos --update-mode --preset conservative
 
 ### `actress`
 
-Manage actress records and deduplicate duplicates.
+Manage actress records, credits, and offline evidence.
+
+#### `actress provision-cache`
+
+Convert a local PostgreSQL COPY dump into an offline evidence artifact on Linux or macOS. This command does not import actresses into the application database. See [required flags and publication outcomes](../cmd/javinizer/commands/actress/README.md#provision-an-offline-evidence-artifact).
 
 #### `actress list` / `actress search`
 
@@ -576,7 +575,7 @@ javinizer actress merge --target 12 --source 34 --non-interactive --prefer sourc
 Export actresses to JSON, or import actresses from a JSON file:
 
 ```bash
-javinizer actress export > actresses.json
+javinizer actress export actresses.json
 javinizer actress import actresses.json
 ```
 
@@ -719,7 +718,7 @@ javinizer genre remove "Blow"
 Export genre replacements to JSON, or import them from a JSON file:
 
 ```bash
-javinizer genre export > genres.json
+javinizer genre export genres.json
 javinizer genre import genres.json
 ```
 
@@ -727,11 +726,11 @@ javinizer genre import genres.json
 
 ### `tag`
 
-Manage custom tags for individual movies. Tags are stored in the database and appear in generated NFO files.
+Manage per-movie tags in the database. Generated NFO files can include these tags. An exact content ID takes precedence over a display ID. If several editions share a display ID, use the content ID to select one.
 
 ```bash
 javinizer tag add <movie-id> <tag>...
-javinizer tag remove <movie-id> <tag>...
+javinizer tag remove <movie-id> [tag]
 javinizer tag list [movie-id]
 javinizer tag search <tag>
 javinizer tag tags
@@ -751,6 +750,9 @@ javinizer tag search favorite
 
 # List all unique tags in the database
 javinizer tag tags
+
+# Remove one tag. Omitting the tag removes every tag for this movie.
+javinizer tag remove IPX-535 favorite
 ```
 
 ---
@@ -790,14 +792,14 @@ javinizer token revoke jv_abc12345
 
 ### `word`
 
-Manage word replacements for uncensoring metadata strings. Mirrors `genre` for word-level substitution applied during scraping.
+Enable `metadata.word_replacement.enabled` to apply word replacements during aggregation. It defaults to `false`. By default, `word import` skips seeded patterns. Pass `--include-defaults` to import them too.
 
 ```bash
 javinizer word add <original> <replacement> [--mode literal|wildcard]
 javinizer word list
 javinizer word remove <original>
-javinizer word export > words.json
-javinizer word import words.json
+javinizer word export words.json
+javinizer word import words.json [--include-defaults]
 ```
 
 With `--mode wildcard`, `?` (or fullwidth `？`) in the pattern matches a run of one or more censor glyphs (`*`, `＊`, `○`, `◯`, `〇`, `●`, `×`, `✕`, `✖`) — one entry covers all censor variants of a word (e.g. `javinizer word add "チ?ポ" "チンポ" --mode wildcard`). Everything else in the pattern matches literally (a wildcard entry without `?` matches as a whole token, NOT as a substring — flipping an entry literal→wildcard tightens matching). Imports accept `match_mode` per entry; unknown modes abort with an error.
@@ -813,6 +815,12 @@ javinizer logs list [flags]     # List recent events
 javinizer logs stats            # Show event statistics
 ```
 
+Filter `logs list` with `--severity` (`debug`, `info`, `warn`, `error`), `--source`, or `--type` (`scraper`, `organize`, `system`). `--limit` defaults to 20.
+
+```bash
+javinizer logs list --severity error --limit 10
+```
+
 ---
 
 ### `history`
@@ -824,18 +832,40 @@ javinizer history list          # List recent operations
 javinizer history movie <id>    # Show history for a specific movie
 javinizer history stats         # Show operation statistics
 javinizer history clean         # Clean up old history records
-javinizer history revert <id>   # Revert an organize batch job
+javinizer history revert <batch-id> [--scrape-ids ABC-123,DEF-456]
+```
+
+`history list` accepts `--operation` (`scrape`, `organize`, `download`, `nfo`), `--status` (`success`, `failed`, `reverted`), and `--limit` (default 20). Use `--batch` to inspect the recorded operations before reverting. A revert can move files back and remove generated files. Omit `--scrape-ids` to revert the entire batch. `history clean --days 30` deletes records older than 30 days, the default.
+
+```bash
+javinizer history list --operation organize --status success
 ```
 
 ---
 
 ### `config`
 
-Configuration management commands.
+Before starting Javinizer with an older configuration, back it up and run `javinizer config migrate --dry-run`. Add `--config PATH` if you use a nondefault file.
+
+`javinizer config migrate` prompts before applying the migration. For unversioned, v1, or v2 files, it creates a timestamped `.bak-` backup and writes v3 defaults. It does not carry custom settings forward. A normal command such as `javinizer info` can trigger the same replacement automatically. Restore the settings you need from the backup. A current v3 file needs no migration.
+
+---
+
+### `profile`
+
+Manage named overrides and default directories. Use a profile name, slug, or ID wherever a command accepts `<profile>`.
 
 ```bash
-javinizer config migrate        # Migrate configuration to current version
+javinizer profile list
+javinizer profile create Library --source-dir ~/Videos --dest-dir ~/Organized
+javinizer profile show Library --effective
+javinizer sort --profile Library --dry-run
+javinizer profile export Library --output library.yaml
 ```
+
+`create` also accepts `--description`, `--slug`, and `--clone-from <profile>`. `show --effective` prints the merged, redacted configuration. `export` writes YAML to stdout unless you supply `--output` (`-o`). Use `javinizer profile import <file>` to create a profile from YAML, or `-` to read stdin. `javinizer profile delete <profile>` deletes the profile without confirmation.
+
+For `sort` and `update`, provide a source path unless `--profile` supplies `source_dir`. For `sort`, `--dest` takes precedence over the destination in `--organize-profile`, then `--profile`, then the source directory. A separate organization profile applies its own overrides to the base configuration.
 
 ---
 
@@ -855,12 +885,24 @@ javinizer version [flags]
 
 ---
 
+### `upgrade`
+
+Run `javinizer upgrade --check` (`-c`) to check without installing. `javinizer upgrade` updates the binary. Add `--prerelease` to consider prereleases or `--force` to reinstall the current release if already up to date.
+
+---
+
+### `app`
+
+Run `javinizer app` in a desktop build to open the Web UI in a native window. CLI-only builds return an error. Use `javinizer web` for browser access.
+
+---
+
 ### `info`
 
 Display current configuration and system information.
 
 ```bash
-javinizer info
+javinizer info [--profile <name-or-slug-or-id>]
 ```
 
 **Output:** (fresh `javinizer init`, default config)
@@ -897,7 +939,7 @@ Output:
   - Download extrafanart: true
 
 Update:
-  - Current version: v1.0.0
+  - Current version: v1.8.1
   - Update enabled: true
   - Check interval: 24 hours
   - Last checked: never
@@ -916,7 +958,7 @@ Only `r18dev` is enabled by default; the other scrapers are listed in priority o
 
 ### `completion`
 
-Generate shell completion scripts.
+Generate shell completion scripts. Add `--no-descriptions` to omit completion descriptions.
 
 ```bash
 javinizer completion [bash|zsh|fish|powershell]
@@ -977,7 +1019,7 @@ javinizer genre add "Cowgirl" "Riding"
 javinizer genre list
 
 # Test with scraping
-javinizer scrape IPX-535  # Check genres in output
+javinizer scrape IPX-535 --force  # Check genres after fresh aggregation
 ```
 
 ### Batch Processing
@@ -1065,7 +1107,7 @@ javinizer sort ~/Downloads/JAV \
 - Same as Example 1
 - But moves files instead of copying
 - Target location is `~/Videos/Library`
-- Original location `~/Downloads/JAV` will be empty after
+- Unmatched and skipped files remain in `~/Downloads/JAV`
 
 ### Example 3: Quick Preview
 
@@ -1118,7 +1160,7 @@ javinizer scrape IPX-535
 javinizer scrape SSIS-123
 javinizer scrape ABW-001
 
-# Now sorting will be instant (uses cache)
+# Sorting can reuse cached metadata
 javinizer sort ~/Videos
 ```
 
@@ -1168,19 +1210,11 @@ javinizer web --host 0.0.0.0 --port 9000
 javinizer web --verbose
 ```
 
-Once running, the interactive Web UI is available at `http://localhost:8765/`. See the [API Reference](./07-api-reference.md) for the full list of REST endpoints, request/response schemas, and the Scalar/Swagger docs at `/docs` and `/swagger/index.html`.
-
-**Quick example API usage:**
+Open `http://localhost:8765/` when using the default port. For API access, follow the [first-run setup or login instructions](07-api-reference.md#first-run-authentication-setup) to create `cookies.txt`. The examples below use that file in the current directory.
 
 ```bash
 # Health check
 curl http://localhost:8765/health
-
-# First-run setup (stores a session cookie for authenticated requests)
-curl -X POST http://localhost:8765/api/v1/auth/setup \
-  -H "Content-Type: application/json" \
-  -c cookies.txt \
-  -d '{"username":"admin","password":"password123"}'
 
 # Scrape a movie
 curl -X POST http://localhost:8765/api/v1/scrape \

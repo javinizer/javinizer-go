@@ -28,7 +28,7 @@ metadata:
       max_queued_tasks: 2000
 ```
 
-The directory must already exist and satisfy the artifact store's safety checks.
+Use a clean absolute path to an existing directory that passes the artifact store's safety checks.
 Settings remain pinned until restart. Publishing a new artifact does not
 silently replace the running snapshot: explicitly reload it using the endpoint
 below. Saving configuration does not replace the running service's policy. `max_age_hours` must be 1–8760, `max_queued_jobs` 1–32, and
@@ -144,6 +144,8 @@ Source pages contain `items`, `next_offset` and `artifact_digest`. Each item has
 proof of identity, or permission to follow a URL. Query length is at most 128 UTF-8
 bytes; page limit defaults to 50 and is at most 100. Reuse `next_offset` with the
 same query until it is `null`; it is a scan position, not a count of matched rows.
+Pass the first page's `artifact_digest` as a query parameter on later pages to
+reject results from a different snapshot.
 
 Name search is discovery only. Independently verify the chosen source record's
 association with the intended local actress before requesting review. Neither
@@ -160,7 +162,10 @@ curl -b cookies.txt \
 ```
 
 The IDs above are illustrative; use an actual source key returned by your server.
-A review request contains only `choices`, each with `actress_id` and `source_key`.
+A review request requires `choices`, each with `actress_id` and `source_key`.
+You can also include `artifact_digest` at the top level. Use the 64 lowercase
+hexadecimal characters from the source page. If the evidence has changed, the
+server returns HTTP 409 with `SYNC_STALE_GENERATION`.
 There must be 1–500 choices, nonzero local IDs, source keys of at most 512 bytes,
 and no repeated actor IDs or source keys. No empty selection means "all".
 
@@ -253,9 +258,9 @@ source-secret or lease diagnostics are not reflected in response error text.
 | 410 | Unconfirmed review is missing or expired; request a new review |
 | 413 | Request body exceeds 512 KiB |
 | 415 | Content-Type is not application/json |
-| 429 | Write-rate limit or review/queue capacity; capacity errors include Retry-After |
+| 429 | Write-rate limit, review or queue capacity, or reload already running. Capacity and reload conflicts include `Retry-After: 5` |
 | 500 | Unclassified internal failure; raw detail withheld |
-| 503 | Disabled/unavailable service, cancelled request or shutdown |
+| 503 | Disabled or unavailable service, failed reload, cancelled request, or shutdown |
 | 504 | Request deadline exceeded |
 
 Service operations are cancelled by client disconnect or server shutdown and are

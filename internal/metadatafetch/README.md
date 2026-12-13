@@ -114,7 +114,7 @@ callers must not blindly log it.
 - Provider-specific source/CDN origins, redirect policy and resource limits;
   saved canonical response fixtures and exact source-ID/evidence contracts.
 - Live responses must eventually be parsed into one immutable evidence snapshot;
-  per-response hashes cannot replace registry-wide snapshot consistency or
+  per-response hashes cannot establish a shared snapshot generation or
   resolve same-name/conflicting-ID ambiguity.
 
 All tests are deterministic fake DNS, registered literal-to-loopback bridges,

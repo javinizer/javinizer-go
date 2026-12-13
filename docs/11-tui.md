@@ -16,14 +16,14 @@ The Javinizer TUI (Terminal User Interface) provides an interactive way to brows
 ## Installation
 
 ```bash
-# Build from source
-go build -o javinizer ./cmd/javinizer
-
-# Or install directly
-go install github.com/javinizer/javinizer-go/cmd/javinizer@latest
+# Build from the repository root, including the embedded Web UI
+make build
+./bin/javinizer tui --help
 ```
 
 ## Usage
+
+The examples assume `javinizer` is on your `PATH`. For a local build, use `./bin/javinizer` instead.
 
 ### Basic Usage
 
@@ -62,7 +62,7 @@ javinizer tui /source/path --dry-run
 # Download extrafanart (screenshots)
 javinizer tui /source/path --extrafanart
 
-# Custom scraper priority
+# Custom scraper priority (enable dmm in the configuration first)
 javinizer tui /source/path --scrapers r18dev,dmm
 
 # Combine options
@@ -78,7 +78,8 @@ javinizer tui /source \
 
 ```bash
 -s, --source string      # Source directory to scan (alternative to positional arg)
--d, --dest string        # Destination directory (default: same as source)
+-d, --dest string        # Destination directory (profile destination or source by default)
+    --profile string     # Apply a profile by name, slug, or ID
 -r, --recursive          # Scan subdirectories recursively (default true)
 -m, --move               # Move files instead of copying
 -n, --dry-run            # Preview operations without making changes
@@ -92,6 +93,8 @@ javinizer tui /source \
 -v, --verbose            # Enable debug logging
 ```
 
+`--source` takes precedence over a positional path, then the profile source directory, then the current directory. `--dest` overrides the profile destination. See [profiles](./03-cli-reference.md#profile).
+
 ### Update Mode
 
 Pass `--update-mode` to merge freshly scraped metadata into existing NFO files without moving or renaming the video files. This mirrors the `javinizer update` CLI command (see [CLI Reference](./03-cli-reference.md#update)). Use `--preset` (`conservative`, `gap-fill`, `aggressive`) or the explicit `--scalar-strategy` / `--array-strategy` flags to control how existing NFO values are preserved or overwritten.
@@ -102,7 +105,7 @@ Pass `--update-mode` to merge freshly scraped metadata into existing NFO files w
 |--------|------------------|-----------------|----------|
 | `conservative` | `preserve-existing` | `merge` | Keep all existing NFO values; only merge missing array entries |
 | `gap-fill` | `fill-missing-only` | `merge` | Only fill NFO fields that are empty; merge arrays |
-| `aggressive` | `prefer-scraper` | `replace` | Trust freshly scraped data; overwrite existing NFO entirely |
+| `aggressive` | `prefer-scraper` | `replace` | Prefer scraper values and replace arrays |
 
 When `--preset` is set it overrides `--scalar-strategy` and `--array-strategy`. Valid scalar strategies are `prefer-nfo` (default), `prefer-scraper`, `merge-arrays`, `preserve-existing`, and `fill-missing-only`; valid array strategies are `merge` (default) and `replace`. You can also toggle update mode at runtime from the Settings view (see below).
 
@@ -138,19 +141,18 @@ The browser displays discovered video files with their match status:
 ```
 Files
 ----------------------------------------
-☐ IPX-123.mp4              [Matched]
-☑ ABP-456.mkv              [Matched]
-☐ STARS-789.mp4            [Matched]
-☐ random_file.mp4          [Not Matched]
+☐ IPX-123.mp4              [IPX-123]
+☑ ABP-456.mkv              [ABP-456]
+☐ STARS-789.mp4            [STARS-789]
+☐ random_file.mp4
 
-45/120 files | 3 selected
+1/4 files
 ```
 
 **Indicators:**
 - `☐` - Not selected
 - `☑` - Selected for processing
-- `[Matched]` - JAV ID successfully identified
-- `[Not Matched]` - No JAV ID found
+- A bracketed ID shows the match. Unmatched files have no ID and are skipped during processing.
 
 ### Dashboard View
 
@@ -194,19 +196,19 @@ Real-time scrollable logs:
 ```
 Logs
 ----------------------------------------
-15:04:32 [INFO]  Scanned 120 files
-15:04:33 [INFO]  Matched 98 JAV IDs
-15:04:35 [INFO]  Started processing
-15:04:36 [INFO]  Scraped IPX-123
-15:04:37 [WARN]  Rate limit reached, waiting...
-15:04:40 [ERROR] Failed to download: connection timeout
+15:04:32 [info ] Scanned 120 files
+15:04:33 [info ] Matched 98 JAV IDs
+15:04:35 [info ] Started processing
+15:04:36 [info ] Scraped IPX-123
+15:04:37 [warn ] Rate limit reached, waiting...
+15:04:40 [error] Failed to download: connection timeout
 ```
 
 ### Settings View
 
 A list of runtime processing toggles you can flip without restarting the TUI. Navigate with `↑`/`↓` (or `k`/`j`) and press `Space` to flip the highlighted row:
 
-| # | Setting | Effect when enabled |
+| # | Setting | Effect |
 |---|---------|---------------------|
 | 0 | Dry Run | Preview operations without writing any files |
 | 1 | Force Update | Overwrite existing organized files/NFO |
@@ -218,12 +220,17 @@ A list of runtime processing toggles you can flip without restarting the TUI. Na
 | 7 | Organize | Move/copy files to the destination with formatted names |
 | 8 | NFO | Generate Kodi-compatible NFO files |
 | 9 | Update Mode | Merge metadata into existing NFO without organizing files (auto-disables Organize) |
+| 10 | Language | Choose `auto` (system locale), `en`, `ja`, `zh-Hans`, or `zh-Hant` |
+
+The language changes immediately and is saved as `ui.language`. Processing changes apply to the next run.
 
 Toggling **Move Files** (row 3) is written back to `config.yaml` so it survives restarts. Toggling **Update Mode** (row 9) automatically disables — and later re-enables — **Organize**.
 
 ## Keyboard Shortcuts
 
 ### Global
+
+Close any open modal first. Modals handle their own keys.
 
 | Key | Action |
 |-----|--------|
@@ -248,10 +255,14 @@ Toggling **Move Files** (row 3) is written back to `config.yaml` so it survives 
 | `↑` / `k` | Move cursor up |
 | `↓` / `j` | Move cursor down |
 | `Space` | Toggle file selection |
-| `a` | Select all matched files |
+| `a` | Select all entries, including unmatched files |
 | `A` | Deselect all files |
 | `Enter` | Start processing selected files |
-| `p` | Pause/resume processing |
+| `p` | Toggle the pause log message during processing. Running workers do not pause. |
+
+### Folder picker
+
+Press `f` or `o` in the browser. Use `↑` and `↓` or `k` and `j` to highlight a folder. Press `Enter` to open it, then `Space` to choose the current directory. Choosing a source triggers a rescan. Press `Esc` or `q` to cancel.
 
 ### Manual Search Modal
 
@@ -262,7 +273,7 @@ From Browser view, press `m` to open the manual search modal. Type a JAV ID or U
 | `Tab` | Toggle focus between the ID input and the scraper list |
 | `↑` / `↓` | Move the scraper-list cursor (when the list is focused) |
 | `Space` | Tick/untick the highlighted scraper (when the list is focused) |
-| `Enter` | Run the scrape with the entered ID and selected scrapers |
+| `Enter` | Run the scrape and enabled downloads without organizing files or writing an NFO |
 | `Esc` | Cancel and close |
 
 ### Actress Merge Modal
@@ -317,7 +328,7 @@ The source is deleted when the merge is applied. A source DMM ID not selected in
 
 | Key | Action |
 |-----|--------|
-| `r` | Reset the elapsed-time clock / refresh statistics |
+| `r` | Reset the elapsed-time clock |
 
 ### Settings View
 
@@ -325,7 +336,8 @@ The source is deleted when the merge is applied. A source DMM ID not selected in
 |-----|--------|
 | `↑` / `k` | Move cursor up |
 | `↓` / `j` | Move cursor down |
-| `Space` | Toggle the highlighted setting |
+| `Space` / `Enter` | Toggle the setting or advance to the next language |
+| `←` / `→` | Choose the previous or next language on the Language row |
 
 ## Configuration
 
@@ -335,8 +347,9 @@ The TUI uses settings from `configs/config.yaml`:
 performance:
   max_workers: 5          # Concurrent tasks (1-100)
   worker_timeout: 300     # Task timeout in seconds (10-3600)
-  buffer_size: 100        # Progress update buffer
-  update_interval: 100    # UI refresh rate in ms (10-5000)
+
+ui:
+  language: auto          # auto, en, ja, zh-Hans, zh-Hant
 
 logging:
   output: "stdout,data/logs/javinizer.log"  # See note below
@@ -348,7 +361,7 @@ logging:
   compress: true          # Compress rotated files
 ```
 
-The TUI runs with `tea.WithAltScreen`, so the logger is reconfigured to **file-only** output at startup: any `stdout`/`stderr` targets in `logging.output` are stripped so logs cannot corrupt the TUI display. The remaining file target is used as-is, so with the default config the TUI writes to `data/logs/javinizer.log`. If `logging.output` contains no file target at all, it falls back to `data/logs/javinizer-tui.log`. Log rotation settings (`max_size_mb`, `max_backups`, `max_age_days`, `compress`) are preserved.
+The TUI runs with `tea.WithAltScreen`, so the logger is reconfigured to **file-only** output at startup: any `stdout`/`stderr` targets in `logging.output` are stripped so logs cannot corrupt the TUI display. The remaining file target is used as-is, so with the default config the TUI writes to `data/logs/javinizer.log`. If `logging.output` contains no file target, the TUI uses `data/logs/javinizer-tui.log`. Set `JAVINIZER_LOG_DIR` to change the fallback directory. Log rotation settings (`max_size_mb`, `max_backups`, `max_age_days`, `compress`) are preserved.
 
 ### Performance Tuning
 
@@ -362,9 +375,7 @@ The TUI runs with `tea.WithAltScreen`, so the logger is reconfigured to **file-o
 - Increase for slow networks
 - Decrease to fail fast on stuck tasks
 
-**buffer_size**: Progress update queue size
-- Increase if processing many files (100+)
-- Default (100) works for most cases
+The TUI refreshes on a fixed 100 ms timer. `performance.update_interval` does not change this timer.
 
 ## Processing Pipeline
 
@@ -393,7 +404,7 @@ Tasks run concurrently up to `max_workers` limit.
 4. Select files:
    - Use arrow keys to navigate
    - Press `Space` to select individual files
-   - Or press `a` to select all matched files
+   - Or press `a` to select all entries. Only matched files are processed.
 
 5. Press `Enter` to start processing
 
@@ -414,7 +425,7 @@ javinizer tui /downloads -d /organized --move
 # - Select files
 # - Press Enter
 # - Wait for completion
-# - Press Tab to view logs
+# - Press 3 to view logs
 # - Press q to exit
 ```
 
@@ -452,7 +463,7 @@ javinizer tui /downloads -d /organized --move
 
 2. **Monitor resources**: Switch to dashboard view to see active workers
 
-3. **Pause if needed**: Press `p` to pause, make changes, then `p` to resume
+3. **Change settings between runs**: Wait for processing to finish before you change the settings for the next batch.
 
 4. **Check logs often**: Press `3` to catch errors early
 
@@ -470,7 +481,7 @@ javinizer tui /downloads -d /organized --move
 ### TUI doesn't start
 
 ```bash
-# Check terminal size (minimum 80x24)
+# Check terminal size
 echo $COLUMNS x $LINES
 
 # Try with explicit path
@@ -496,7 +507,6 @@ cat data/logs/javinizer.log
 ### UI glitches
 
 - Resize terminal
-- Press `Ctrl+L` to redraw
 - Ensure terminal supports UTF-8
 
 ## Technical Details
