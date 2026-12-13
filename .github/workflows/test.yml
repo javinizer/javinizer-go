@@ -1774,9 +1774,17 @@ jobs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
 
-    - name: Install Playwright browsers
+    - &install-playwright
+      name: Install Playwright browsers
       working-directory: web/frontend
+      shell: bash
       run: |
+        set -euo pipefail
+        if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
+          apt_config=$(sudo mktemp /etc/apt/apt.conf.d/99playwrightXXXXXXXX)
+          trap 'sudo rm -f -- "$apt_config"' EXIT
+          printf '%s\n' 'Dir::Etc::sourcelist "sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee "$apt_config" >/dev/null
+        fi
         if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
           npx playwright install --with-deps chromium
         else
@@ -1840,14 +1848,7 @@ jobs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
 
-    - name: Install Playwright browsers
-      working-directory: web/frontend
-      run: |
-        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-          npx playwright install --with-deps chromium
-        else
-          npx playwright install-deps chromium
-        fi
+    - *install-playwright
 
     - name: Run offline name sync lifecycle suite
       id: offline_sync
@@ -1907,14 +1908,7 @@ jobs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
 
-    - name: Install Playwright browsers
-      working-directory: web/frontend
-      run: |
-        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-          npx playwright install --with-deps chromium
-        else
-          npx playwright install-deps chromium
-        fi
+    - *install-playwright
 
     - name: Build frontend
       run: npm run build --prefix web/frontend
@@ -1999,14 +1993,7 @@ jobs:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
 
-    - name: Install Playwright browsers
-      working-directory: web/frontend
-      run: |
-        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-          npx playwright install --with-deps chromium
-        else
-          npx playwright install-deps chromium
-        fi
+    - *install-playwright
 
     - name: Run static-flavor E2E suite
       id: run-static-e2e
