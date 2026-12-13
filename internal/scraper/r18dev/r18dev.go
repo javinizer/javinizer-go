@@ -671,17 +671,21 @@ func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceUR
 // prefixed T/T28 cids likewise need an actual dvd_id to establish their series
 // boundary; they must never inherit a guessed T28 identity from the parser.
 func resolveIDs(data *r18Response) string {
-	if data.DVDID != "" {
-		return data.DVDID
+	return resolveMovieID(data.DVDID, data.ContentID)
+}
+
+func resolveMovieID(dvdID, contentID string) string {
+	if dvdID != "" {
+		return dvdID
 	}
-	if data.ContentID == "" {
+	if contentID == "" {
 		return ""
 	}
-	tail, ok := remasterid.ParseTail(data.ContentID)
+	tail, ok := remasterid.ParseTail(contentID)
 	if !ok {
-		return contentIDToID(data.ContentID)
+		return contentIDToID(contentID)
 	}
-	if _, unresolved := remasterid.UnprovenT28CIDNumber(data.ContentID); tail.Marker == "ai" || unresolved {
+	if _, unresolved := remasterid.UnprovenT28CIDNumber(contentID); tail.Marker == "ai" || unresolved {
 		return ""
 	}
 	return remasterCIDDisplayID(tail.Series, tail.Number, tail.Suffix)
@@ -692,11 +696,6 @@ func remasterCIDDisplayID(series, number, ez string) string {
 		number = fmt.Sprintf("%03d", num)
 	}
 	return strings.ToUpper(series) + "-" + number + strings.ToUpper(ez) + "H"
-}
-
-func cidCarriesRemasterMarker(cid string) bool {
-	tail, ok := remasterid.ParseTail(cid)
-	return ok && tail.Marker != ""
 }
 
 func responseLocalizedFields(data *r18Response) localizedMovieFields {

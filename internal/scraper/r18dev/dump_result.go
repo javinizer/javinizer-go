@@ -27,10 +27,7 @@ func atoiSafe(s string) int {
 // but all HTTP-based probing (poster cropping detection, screenshot discovery,
 // placeholder filtering) is skipped — the dump's stored URLs are used directly.
 func (s *scraper) resultFromDump(d *models.DumpMovie) *models.ScraperResult {
-	movieID := d.DVDID
-	if movieID == "" && d.ContentID != "" && !cidCarriesRemasterMarker(d.ContentID) {
-		movieID = contentIDToID(d.ContentID)
-	}
+	movieID := resolveMovieID(d.DVDID, d.ContentID)
 
 	result := &models.ScraperResult{
 		Source:    s.Name(),

@@ -33,6 +33,36 @@ func TestBalancedSQLiteCandidate(t *testing.T) {
 	require.Equal(t, 144, got.Runtime)
 }
 
+func TestBalancedRemasterIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		query, contentID, wantID string
+	}{
+		{"RCT-156H", "1rct00156h", "RCT-156H"},
+		{"RCT-156-HD", "1rct00156h", "RCT-156H"},
+		{"h_003abc00123hd", "h_003abc00123hd", "ABC-123H"},
+		{"dv00899ai", "dv00899ai", ""},
+		{"55t28123h", "55t28123h", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			store := scraperCasingStore(t, []string{tc.contentID + "\t\\N\tLocal remaster"}, false)
+			s, requests := newScraperWithBlockedHTTP(t, store)
+			s.requiredFields = []string{"id", "title"}
+			got, err := s.Search(t.Context(), tc.query)
+			if tc.wantID == "" {
+				require.Error(t, err)
+				require.Nil(t, got)
+				require.Positive(t, requests.count())
+				return
+			}
+			require.Zero(t, requests.count())
+			require.NoError(t, err)
+			require.Equal(t, tc.wantID, got.ID)
+			require.Equal(t, tc.contentID, got.ContentID)
+			require.Equal(t, "Local remaster", got.Title)
+		})
+	}
+}
+
 type candidateRows struct {
 	*stubDumpLookup
 	rows map[string]*models.DumpMovie
