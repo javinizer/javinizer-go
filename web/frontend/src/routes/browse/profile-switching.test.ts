@@ -581,6 +581,109 @@ describe('/browse plan follows the profile and survives sessions', () => {
 		document.cookie = `${BrowseBootstrapCookie}=; Max-Age=0; Path=/`;
 	}
 
+	async function configureNFO(enabled: boolean) {
+		const config = await apiClient.getConfig();
+		apiClient.getConfig.mockResolvedValue({ ...config, metadata: { nfo: { enabled } } } as never);
+	}
+
+	it.each(['session', 'local'])(
+		'refreshes untouched NFO after settings change with a %s plan',
+		async (source) => {
+			await configureNFO(true);
+			let view = renderPage();
+			await waitFor(() => expect(radio(view, 'Write NFO').checked).toBe(true));
+			await fireEvent.click(radio(view, 'Rename video file only'));
+			await fireEvent.click(radio(view, 'Skip media'));
+			if (source === 'local') endSession();
+			else {
+				cleanup();
+				client.clear();
+			}
+			await configureNFO(false);
+			view = renderPage();
+			await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+			expect(radio(view, 'Rename video file only').checked).toBe(true);
+			expect(radio(view, 'Skip media').checked).toBe(true);
+		},
+	);
+
+	it('keeps the NFO setting and then an explicit override across operation changes and sessions', async () => {
+		await configureNFO(false);
+		let view = renderPage();
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		await fireEvent.click(radio(view, 'Rename in place'));
+		expect(radio(view, 'Skip NFO').checked).toBe(true);
+		await fireEvent.click(radio(view, 'Write NFO'));
+		await fireEvent.click(radio(view, 'Metadata and artwork only'));
+		expect(radio(view, 'Write NFO').checked).toBe(true);
+		endSession();
+		view = renderPage();
+		await waitFor(() => expect(radio(view, 'Metadata and artwork only').checked).toBe(true));
+		expect(radio(view, 'Write NFO').checked).toBe(true);
+	});
+
+	it('requires an output instead of enabling media when refreshing an old plan', async () => {
+		await configureNFO(false);
+		localStorage.setItem(
+			'javinizer_browse_plans',
+			JSON.stringify({
+				'': {
+					version: 1,
+					video_operation: 'metadata-artwork',
+					nfo_output: 'write',
+					media_policy: 'skip',
+				},
+			}),
+		);
+		const view = renderPage();
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		expect(radio(view, 'Metadata and artwork only').checked).toBe(true);
+		expect(radio(view, 'Skip media').checked).toBe(true);
+		expect(view.getByText('Choose at least one metadata or media output.')).toBeTruthy();
+	});
+
+	it('preserves Skip media when the user also selects Skip NFO', async () => {
+		let view = renderPage();
+		await waitFor(() => expect(radio(view, 'Write NFO').checked).toBe(true));
+		await fireEvent.click(radio(view, 'Metadata and artwork only'));
+		await fireEvent.click(radio(view, 'Skip media'));
+		await fireEvent.click(radio(view, 'Skip NFO'));
+		expect(radio(view, 'Skip media').checked).toBe(true);
+		expect(view.getByText('Choose at least one metadata or media output.')).toBeTruthy();
+		endSession();
+		view = renderPage();
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		expect(radio(view, 'Skip media').checked).toBe(true);
+		expect(view.getByText('Choose at least one metadata or media output.')).toBeTruthy();
+	});
+
+	it('uses current NFO settings for a bootstrapped plan without provenance', async () => {
+		await configureNFO(false);
+		const view = renderPage({
+			data: {
+				browseBootstrap: {
+					selectedScrapers: [],
+					applyPlan: {
+						version: 1,
+						video_operation: 'rename-file',
+						nfo_output: 'write',
+						media_policy: 'missing',
+					},
+				},
+			},
+		});
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		expect(radio(view, 'Rename video file only').checked).toBe(true);
+	});
+
+	it('uses current NFO settings when migrating a legacy update', async () => {
+		await configureNFO(false);
+		sessionStorage.setItem(STORAGE_KEY_SCRAPE_STATE, JSON.stringify({ operationMode: 'update' }));
+		const view = renderPage();
+		await waitFor(() => expect(radio(view, 'Skip NFO').checked).toBe(true));
+		expect(radio(view, 'Leave video files in place').checked).toBe(true);
+	});
+
 	it('starts from the restored profile operation mode, NFO and media settings', async () => {
 		const anime = makeProfile({
 			source_dir: '',

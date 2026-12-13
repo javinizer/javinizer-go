@@ -4,10 +4,8 @@ const PATH_PLACEHOLDER = 'Enter path (e.g., /path/to/videos)';
 
 /** Browses /browse's file browser to `path` through its address bar. */
 export async function browseTo(page: Page, path: string): Promise<void> {
-	const input = page.getByPlaceholder(PATH_PLACEHOLDER).first();
-	const edit = page.getByRole('button', { name: 'Edit path' });
-	await expect(input.or(edit).first()).toBeVisible({ timeout: 15_000 });
-	if (!(await input.isVisible())) await edit.click();
+	const input = page.locator('[data-current-path]').first().getByPlaceholder(PATH_PLACEHOLDER);
+	await expect(input).toBeVisible({ timeout: 15_000 });
 	await input.fill(path);
 	await input.press('Enter');
 }

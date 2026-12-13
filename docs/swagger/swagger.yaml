@@ -1294,6 +1294,9 @@ definitions:
       limit:
         example: 10
         type: integer
+      offset:
+        example: 25
+        type: integer
       path:
         example: /path/to/vid
         type: string
@@ -1315,6 +1318,8 @@ definitions:
         items:
           $ref: '#/definitions/github_com_javinizer_javinizer-go_internal_api_contracts.PathAutocompleteSuggestion'
         type: array
+      total:
+        type: integer
     type: object
   github_com_javinizer_javinizer-go_internal_api_contracts.PathAutocompleteSuggestion:
     properties:

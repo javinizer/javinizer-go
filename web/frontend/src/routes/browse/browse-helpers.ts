@@ -1,5 +1,5 @@
-import type { BatchApplyPlan, Config, OperationMode } from '$lib/api/types';
-import { normalizePersistedApplyPlan } from '$lib/apply-plan';
+import type { BatchApplyPlan, Config, NFOOutputPolicy, OperationMode } from '$lib/api/types';
+import { hasNoOutput, normalizeApplyPlan, normalizePersistedApplyPlan } from '$lib/apply-plan';
 import type { BrowseBootstrap } from '$lib/browse-bootstrap';
 
 export const STORAGE_KEY_SCRAPE_STATE = 'javinizer_browse_scrape_state';
@@ -9,29 +9,42 @@ export const STORAGE_KEY_OUTPUT = 'javinizer_output_path';
 export const STORAGE_KEY_RECURSIVE = 'javinizer_filebrowser_recursive';
 export const STORAGE_KEY_PLANS = 'javinizer_browse_plans';
 
-function readRememberedPlans(): Record<string, BatchApplyPlan> {
+type RememberedPlan = BatchApplyPlan & { nfoOverride?: NFOOutputPolicy };
+
+function readRememberedPlans(): Record<string, RememberedPlan> {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY_PLANS) ?? '{}');
 		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-			return parsed as Record<string, BatchApplyPlan>;
+			return parsed as Record<string, RememberedPlan>;
 	} catch {}
 	return {};
 }
 
 export function readRememberedPlan(profileId: string): BatchApplyPlan | null {
 	try {
-		const plan = readRememberedPlans()[profileId];
-		return plan ? normalizePersistedApplyPlan(plan) : null;
+		const saved = readRememberedPlans()[profileId];
+		if (!saved) return null;
+		const { nfoOverride: _, ...plan } = saved;
+		return hasNoOutput(plan) ? normalizeApplyPlan(plan) : normalizePersistedApplyPlan(plan);
 	} catch {
 		return null;
 	}
 }
 
-export function rememberPlan(profileId: string, plan: BatchApplyPlan): void {
+export function readNFOOverride(profileId: string): NFOOutputPolicy | undefined {
+	const value = readRememberedPlans()[profileId]?.nfoOverride;
+	return value === 'write' || value === 'skip' ? value : undefined;
+}
+
+export function rememberPlan(
+	profileId: string,
+	plan: BatchApplyPlan,
+	nfoOverride?: NFOOutputPolicy,
+): void {
 	try {
 		localStorage.setItem(
 			STORAGE_KEY_PLANS,
-			JSON.stringify({ ...readRememberedPlans(), [profileId]: plan }),
+			JSON.stringify({ ...readRememberedPlans(), [profileId]: { ...plan, nfoOverride } }),
 		);
 	} catch {}
 }

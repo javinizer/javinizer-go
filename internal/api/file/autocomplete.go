@@ -69,7 +69,7 @@ func autocompletePath(rt *core.APIRuntime) gin.HandlerFunc {
 			})
 		}
 
-		sort.Slice(suggestions, func(i, j int) bool {
+		sort.SliceStable(suggestions, func(i, j int) bool {
 			return strings.ToLower(suggestions[i].Name) < strings.ToLower(suggestions[j].Name)
 		})
 
@@ -77,14 +77,15 @@ func autocompletePath(rt *core.APIRuntime) gin.HandlerFunc {
 		if limit <= 0 || limit > maxPathAutocompleteResults {
 			limit = maxPathAutocompleteResults
 		}
-		if len(suggestions) > limit {
-			suggestions = suggestions[:limit]
-		}
+		total := len(suggestions)
+		offset := min(max(req.Offset, 0), total)
+		page := suggestions[offset:]
 
 		c.JSON(http.StatusOK, contracts.PathAutocompleteResponse{
 			InputPath:   req.Path,
 			BasePath:    basePath,
-			Suggestions: suggestions,
+			Total:       total,
+			Suggestions: page[:min(limit, len(page))],
 		})
 	}
 }

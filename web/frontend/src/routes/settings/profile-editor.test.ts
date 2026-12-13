@@ -393,6 +393,7 @@ beforeEach(() => {
 		path: '',
 	});
 	vi.mocked(apiClient.autocompletePath).mockResolvedValue({
+		total: 0,
 		input_path: '',
 		base_path: '',
 		suggestions: [],
