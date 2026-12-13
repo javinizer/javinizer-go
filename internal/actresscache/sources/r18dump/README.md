@@ -1,9 +1,10 @@
 # Offline r18.dev COPY evidence adapter
 
 `Convert` accepts a caller-owned **uncompressed** reader and explicit positive
-input/output budgets. It has no network, file publication, CLI/runtime or database
-mutation wiring. Importing the existing dump parser also imports its SQLite
-package dependencies; this adapter never opens a database or invokes an importer.
+input and output budgets. `javinizer actress provision-cache` calls `Convert`
+then publishes the result through the [artifact store](../../artifactstore/README.md).
+The converter does not fetch or publish data. It imports the dump parser and
+its SQLite dependencies but never opens a database or invokes an importer.
 
 The accepted subset uses LF-terminated UTF-8 lines, explicit public-schema COPY
 column lists and the existing parser's `n`, `t`, `r`, `b`, `f`, `v`, and backslash
@@ -64,7 +65,6 @@ immutable and remain the caller's responsibility.
 
 Context checks occur during reads, row admission and final building. A blocked
 reader or parsing CPU cannot be preempted by context; callers own reader lifetime
-and deadlines. There is no disk durability claim. Live fetch remains disabled:
-the existing HTTP-proxy endpoint guard does not protect destination DNS resolved
-by the proxy. Durable artifacts, complete-source manifests, production bundles,
-image fetching and application consumers remain later gates.
+and deadlines. The [name sync service](../../../actressnamesync/README.md) and
+[scrape review](../../../scrapeevidence/README.md) read published evidence.
+Neither uses the converter to download a dump or fetch images.

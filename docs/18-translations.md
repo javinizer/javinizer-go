@@ -67,7 +67,7 @@ catalogs.
 - **Scraper / source language**: which language a scraper fetches from a source
   site is a scraper option, independent of the interface locale.
 - **NFO and output naming**: NFO file content and folder/file naming language
-  are controlled by `output.*` and `nfo.*` settings, not by `ui.language`.
+  are controlled by `output.*` and `metadata.nfo.*` settings, not by `ui.language`.
 - **File paths, JAV IDs, content IDs, URLs** — render these as placeholders,
   never translate them.
 - **Enum values** (job status, operation mode) and **JSON property names** —
@@ -143,13 +143,7 @@ Rules:
   conventional case, e.g. `zh-Hans-CN` (not `zh-cn-hans` or `ZH_hans_cn`).
 - Keep tags minimal: prefer `ja` over `ja-JP`, `pt-BR` over `pt-BR-x-foo`.
 
-Locale matching at runtime resolves, in order:
-
-1. an exact supported tag (e.g. `pt-BR`);
-2. a supported base language (e.g. `pt`);
-3. English (`en`).
-
-So a valid but unsupported tag is never an error — it renders English.
+Both selectors offer `auto`, `en`, `ja`, `zh-Hans`, and `zh-Hant`. With `auto`, the Web UI uses browser preferences and the TUI uses OS preferences. The Web UI maps `zh-CN` and `zh-SG` to `zh-Hans`, and `zh-TW`, `zh-HK`, and `zh-MO` to `zh-Hant`. It also checks script and base language matches, so `ja-JP` resolves to `ja`. The TUI uses go-i18n to match embedded catalogs. Both fall back to English when no supported language matches.
 
 ### Filenames
 
@@ -168,10 +162,9 @@ containers. Never list it in the production selector.
 
 ### Prerequisites
 
-- **Node.js** (matches `web/frontend/package.json`'s engine; a current LTS).
-- **Go** (matches `go.mod`; required only if you also exercise the TUI).
-- The repository checked out on the `feat/i18n-support` branch (or later
-  `main`, once merged).
+- Node.js and npm for the Web UI. Run `npm ci` in `web/frontend` before compiling catalogs.
+- Go matching `go.mod` for the TUI.
+- Bash and `jq` for `make i18n-check`.
 
 ### Frontend (Paraglide)
 
@@ -184,7 +177,7 @@ Regenerate after editing catalogs:
 
 ```bash
 cd web/frontend
-npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide
+npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy custom-localStorage preferredLanguage baseLocale
 ```
 
 The Vite plugin (`web/frontend/vite.config.ts`) is configured with:
@@ -193,7 +186,7 @@ The Vite plugin (`web/frontend/vite.config.ts`) is configured with:
 paraglideVitePlugin({
   project: './project.inlang',
   outdir: './src/lib/paraglide',
-  strategy: ['localStorage', 'preferredLanguage', 'baseLocale'],
+  strategy: ['custom-localStorage', 'preferredLanguage', 'baseLocale'],
   localStorageKey: 'javinizer-locale'
 });
 ```
@@ -206,7 +199,7 @@ Run the type checker, unit tests, and dev server:
 cd web/frontend
 npm run check        # svelte-check + regenerate types
 npm run test         # Vitest
-npm run dev          # dev server on :5174 (proxies /api and /ws to :8765)
+npm run dev -- --port 5174  # proxies /api and /ws to :8765
 ```
 
 To exercise a locale end-to-end, add it to
@@ -223,20 +216,16 @@ TUI catalogs are embedded into the binary at compile time:
 var catalogs embed.FS
 ```
 
-So adding `internal/tui/localization/locales/active.<locale>.json` automatically
-makes it available — there is no `SUPPORTED_LOCALES` to edit for the TUI. The
-localizer (`internal/tui/localization/localizer.go`) loads every embedded
-`active.*.json` and falls back to English for any missing message.
+The localizer loads each embedded `active.*.json` catalog and falls back to English for missing messages. To expose a catalog in the TUI selector, update `supportedLanguages()` and `languageDisplayName()` in `internal/tui/settings.go`.
 
 Build and run the TUI against a configured locale:
 
 ```bash
-make build                              # full build (requires web-build first)
-go build -o bin/javinizer ./cmd/javinizer
-JAVINIZER_CONFIG=configs/config.yaml go run ./cmd/javinizer tui ~/Videos
+make build  # includes web-build
+JAVINIZER_CONFIG=configs/config.yaml ./bin/javinizer tui ~/Videos
 ```
 
-Set the locale explicitly in `config.yaml`:
+To set a locale explicitly, add this section to the existing v3 `configs/config.yaml` before starting the TUI:
 
 ```yaml
 ui:
@@ -547,9 +536,7 @@ The workflow:
 5. **Exercise representative Web and TUI screens** for meaning and clipping
    (long translations, narrow terminals, CJK width, RTL layout for RTL
    locales).
-6. **Add the locale to the supported list only after approval** — frontend
-   `SUPPORTED_LOCALES` and `project.inlang/settings.json` `locales`; the TUI
-   needs no list edit because it auto-detects embedded catalogs.
+6. **Add the locale to the selectors only after approval.** Update the frontend `SUPPORTED_LOCALES` and `project.inlang/settings.json` `locales`. Update the TUI choices and self-name in `internal/tui/settings.go`.
 
 ### Hard rule: security-sensitive and destructive text
 
@@ -634,8 +621,8 @@ A locale contribution PR must include:
 - [ ] **`project.inlang/settings.json`** `locales` array updated to include
   the new tag.
 - [ ] **`SUPPORTED_LOCALES`** in `web/frontend/src/lib/i18n/locale.ts` updated
-  with the tag, its self-name, and `dir` (`'ltr'` or `'rtl'`). *(Frontend
-  only — the TUI auto-detects from embedded files and needs no list edit.)*
+  with the tag, its self-name, and `dir` (`'ltr'` or `'rtl'`).
+- [ ] **TUI selector** updated in `internal/tui/settings.go` with the tag and its self-name.
 - [ ] **Paraglide regenerated**: `src/lib/paraglide/` rebuilt via
   `npx @inlang/paraglide-js compile` (or the build did it). Do not hand-edit
   generated files.
@@ -662,28 +649,17 @@ other.
 
 ### The `i18n-check` tool (CI)
 
-A dedicated `i18n-check` command is being added (tracked separately) and is
-intended to be invoked by CI and locally. It verifies:
+Run `make i18n-check` from the repository root. The [checker](../scripts/i18n-check.sh) reads frontend locales from `project.inlang/settings.json` and checks every TUI `active.*.json` file.
 
-- English catalogs parse with unique, valid semantic IDs.
-- Every declared supported locale has the required surface files (frontend
-  `messages/<locale>.json` and/or TUI `active.<locale>.json`).
-- Target keys exist in English; missing and stale/extra keys are reported.
-- Required placeholders and selector names match English exactly.
-- Complex plural/select messages compile for each locale.
-- JSON is deterministic (sorted) and UTF-8 without comments.
-- Locale filenames are canonical valid BCP 47 tags.
-- Coverage is calculated per surface (Web UI and TUI), with English fallback
-  **not** counted as translated.
-- Generated Paraglide output is current under the project's generated-code
-  policy.
+- It checks JSON, locale tag format, keys, and placeholders against English. It also compares selectors for frontend plural arrays and requires `description` and `other` for TUI messages.
+- Extra keys absent from English fail the check. Missing translations reduce coverage. Missing frontend keys produce warnings.
+- If the frontend dependencies are installed, it compiles Paraglide messages. Otherwise it warns and skips compilation.
 
-Run it locally (once available) before opening a locale PR. Until it lands,
-use the manual process below.
+Coverage measures key counts, not translation quality. A copied English string counts as a present key. Review the text separately.
 
 ### Manual coverage check
 
-Until `i18n-check` ships, compute coverage by hand against the English source:
+To report translated coverage rather than key coverage, compare against the English source:
 
 1. Count the top-level keys in `web/frontend/messages/en.json` (excluding the
    `$schema` entry) — that is the denominator for the Web UI.
@@ -754,8 +730,8 @@ the message rather than translating it.
 | **Actress alias** | A performer may have multiple known names; the editor lets the user pick which name to write to the NFO `<name>` tag. | Translate "alias" per locale convention, but keep the underlying names as data. |
 | **Proxy** | An HTTP/SOCKS proxy configured for scraper requests (and for FlareSolverr). Involves credential fields — security-sensitive. | Translate the label per locale; keep the surrounding credential text reviewed by a human. |
 | **FlareSolverr** | A third-party service that solves Cloudflare challenges, used as a scraper proxy. A proper noun. | **Keep as-is.** It is a product name. |
-| **Poster** | The front-cover-style image written to `poster.jpg` in the organized folder. | Translate the label per locale media-library convention; the filename stays `poster.ext`. |
-| **Cover** | The primary front-cover artwork image. | Translate the label per locale; the value/URL is data. |
+| **Poster** | Portrait artwork named by `output.poster_format`, for example `IPX-535-poster.jpg`. | Translate the label, not the filename template. |
+| **Cover** | The cover image saved using `output.fanart_format`. | Translate the label per locale; the value/URL is data. |
 | **Fanart** | Background/extra artwork image(s) for media centers. | Translate per locale media-library convention where one exists; otherwise keep "fanart" — it is a recognized term in Kodi/Jellyfin ecosystems. |
 | **Extrafanart** | A subfolder (`extrafanart/`) of additional artwork images. | **Keep as-is** as a folder/feature name; translate the descriptive label ("Download Extrafanart") consistently with how "fanart" was handled. |
 | **Dry run** | A preview mode that reports what *would* happen without making file changes. Surfaced as a TUI badge `[DRY RUN]` and a setting. | Translate the setting label and the concept per locale; keep the badge short and recognisable. |

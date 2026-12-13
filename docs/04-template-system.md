@@ -244,7 +244,7 @@ Some fields support multiple language translations. Use language modifiers to sp
 <TAG:XX>
 ```
 
-Where `XX` is a 2-letter ISO 639-1 language code (e.g., `en`, `ja`, `zh`, `ko`).
+Use a language code such as `en`, `ja`, `zh`, or `ko`. For text fields, specify several choices in order with `|`, as in `<TITLE:ja|en>`.
 
 **Supported translatable fields:**
 
@@ -296,9 +296,7 @@ IPX-535 by 田中太郎 - アイデアポケット
 
 **Fallback behavior:**
 
-If a translation in the requested language is not available:
-1. Falls back to the base field (no language specified)
-2. If base field is also empty, returns empty string
+For translatable text, Javinizer tries the requested languages in order, then any configured context, engine, and fallback languages. If none has a value, it uses the base field. An empty base field produces an empty string.
 
 **Note:** Language data availability depends on the scraper. Currently, only R18.dev provides both English (`en`) and Japanese (`ja`) translations in a single response. Other scrapers would need multiple requests to fetch different languages.
 
@@ -341,7 +339,7 @@ Multiple modifiers are comma-separated and can appear in any order (though `DELI
 
 ## Conditional Logic
 
-Conditional blocks allow you to show or hide content based on whether a tag has a value.
+Conditional blocks allow you to show or hide content based on whether a tag has a value. Use separate blocks for independent conditions. Template validation rejects nested `<IF>` blocks.
 
 ### Basic Syntax
 
@@ -423,9 +421,12 @@ Results:
 **Default (Recommended):**
 ```yaml
 output:
+  subfolder_format: ["<ID>"]
   folder_format: "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
 ```
-Result: `IPX-535 [Idea Pocket] - Beautiful Day (2020)/`
+Result: `IPX-535/IPX-535 [Idea Pocket] - Beautiful Day (2020)/`
+
+The examples below show the final folder name unless they specify `subfolder_format`. Set `subfolder_format: []` to omit the extra ID folder.
 
 **Simple:**
 ```yaml
@@ -502,12 +503,12 @@ Result:
 
 ### File Formats
 
-**ID Only (Default, Recommended):**
+**Default:**
 ```yaml
 output:
-  file_format: "<ID>"
+  file_format: "<ID><IF:MULTIPART>-pt<PART></IF>"
 ```
-Result: `IPX-535.mp4`
+Result: `IPX-535.mp4` for a single file or `IPX-535-pt1.mp4` for the first part of a multipart movie.
 
 **ID with Title:**
 ```yaml
@@ -738,7 +739,7 @@ This affects all actress-related tags:
 
 > **Note:** `<FIRSTNAME>` and `<LASTNAME>` always return the raw name components regardless of `first_name_order`. They are not affected by this setting.
 
-> **NFO names are separate:** The `nfo.first_name_order` setting controls actress name formatting inside NFO files independently. It defaults to `true` (FirstName LastName) following the Kodi/Plex convention, while `output.first_name_order` defaults to `false` (LastName FirstName) following the Japanese naming convention.
+> **NFO names are separate:** The `metadata.nfo.first_name_order` setting controls actress name formatting inside NFO files independently. It defaults to `true` (FirstName LastName) following the Kodi/Plex convention, while `output.first_name_order` defaults to `false` (LastName FirstName) following the Japanese naming convention.
 
 ### Actress Language (Japanese Names)
 

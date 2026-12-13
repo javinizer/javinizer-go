@@ -9,20 +9,8 @@ Guide for migrating from the original PowerShell Javinizer to Javinizer Go.
 | Config Format | JSON | YAML | Manual (see Step 2) |
 | Actress Data | CSV (jvThumbs.csv) | SQLite Database | See Step 4 |
 | Genre Mapping | CSV (jvGenres.csv) | SQLite Database | See Step 3 |
-| Performance | Slower | Much faster | Native binary |
-| Cross-platform | Windows-focused | All platforms | Single binary |
-| Dependencies | PowerShell modules | None | Self-contained |
-
-## Performance Snapshot
-
-Approximate real-world behavior from project testing:
-
-| Operation | PowerShell | Go | Typical Improvement |
-|-----------|-----------|-----|---------------------|
-| Scraping | ~5s per ID | ~1.5s per ID | ~3x faster |
-| File operations | Slower | Faster | ~10x faster |
-| Metadata cache lookups | CSV-based | SQLite | Large improvement |
-| Startup | Slower module load | Native binary startup | Faster startup |
+| Platforms | Windows-focused | Linux, macOS, Windows | See [installation options](../README.md#installation) |
+| Runtime | PowerShell modules | Prebuilt CLI | Optional browser and media tools depend on your settings |
 
 ## Compatibility Notes
 
@@ -55,6 +43,10 @@ The PowerShell version used `jvSettings.json`. Javinizer Go uses YAML.
 
 **Go (config.yaml):**
 ```yaml
+config_version: 3
+scrapers:
+  dmm:
+    enabled: true
 metadata:
   priority:
     actress:
@@ -65,9 +57,9 @@ metadata:
       - dmm
 ```
 
-> **Note:** The priority order above is an illustrative conversion of the example PowerShell settings, not the Go defaults. Go's default per-field `metadata.priority` is `dmm`-first (e.g. `actress: [dmm, r18dev, libredmm]`), while the global `scrapers.priority` list defaults to `r18dev`-first. See [Configuration](./02-configuration.md) for the full default priority lists.
+> **Note:** This example enables DMM and restricts `actress` and `title` to the two named scrapers. By default, only `r18dev` is enabled. Empty or omitted field lists inherit `scrapers.priority`. See [Metadata priority](./02-configuration.md#metadata-priority).
 
-> **Config versioning:** Go config files carry a `config_version` field (currently `3`). On load, older Go configs (v0/v1/v2) are auto-migrated by backing up the existing file and writing a fresh config from defaults — **custom settings are not preserved**, so porting your PowerShell settings by hand (as above) is recommended. Preview with `javinizer config migrate --dry-run`. This applies to older Go YAML configs only, not to PowerShell `jvSettings.json`.
+> **Config versioning:** Keep `config_version: 3` when you edit the generated file. Javinizer treats an unversioned YAML file as v0. On startup, it backs up older Go configs (v0, v1, or v2) and replaces them with defaults. **It does not preserve custom settings.** Run `javinizer config migrate --dry-run` before starting Javinizer with an older file. This command does not convert PowerShell JSON.
 
 ### 3. Migrate Genre Replacements
 
@@ -114,18 +106,6 @@ javinizer genre add "Blow" "Blowjob"
 javinizer genre add "Creampie" "Cream Pie"
 ```
 
-**Alternative: batch script (CSV loop)**
-
-```bash
-#!/bin/bash
-# migrate-genres.sh
-
-# Parse CSV and add to database
-tail -n +2 jvGenres.csv | while IFS=, read -r original replacement; do
-  javinizer genre add "$original" "$replacement"
-done
-```
-
 **Back up or transfer replacements:**
 
 ```bash
@@ -156,7 +136,7 @@ PowerShell stored actress thumbnails in `jvThumbs.csv`. Go stores actress record
 | Field | Description |
 |-------|-------------|
 | `first_name` / `last_name` | Romanized name parts |
-| `japanese_name` | Japanese name (used for dedup when `id` is absent) |
+| `japanese_name` | Japanese name used in identity matching |
 | `thumb_url` | Thumbnail image URL |
 | `aliases` | Pipe-separated alternate-name metadata; not trusted resolver mappings |
 | `dmm_id` | DMM actress ID (optional; `0` if unknown) |
@@ -165,7 +145,9 @@ PowerShell stored actress thumbnails in `jvThumbs.csv`. Go stores actress record
 javinizer actress import actresses.json
 ```
 
-The import deduplicates by `id` when present, otherwise by `japanese_name`: identical records are skipped, differing records are updated, and new records are created. It prints `Imported: N, Skipped: N, Errors: N`.
+For a portable catalog, omit `id` or set it to zero. A nonzero `id` refers to a local database row, not a DMM ID. Keep a verified DMM ID in `dmm_id`.
+
+Each row commits separately. Check `Errors` and `Conflicted` even when the command exits successfully. If you import the same JSON twice without changing the records, the second import reports them as `Unchanged` and `Skipped`. Check the [actress import rules](03-cli-reference.md#actress) before enabling name overwrites.
 
 The inline `aliases` field (for example, `Stage A|Stage B`) is stored metadata only. Importing it does not create trusted `actress_aliases` mappings, participate in identity matching or candidate quarantine, or move movie credits. Curated `actress_aliases` mappings are separate resolver evidence and must be managed deliberately. The field is preserved in actress records and exports; not every UI displays it.
 
@@ -176,11 +158,11 @@ When converting legacy CSV data to this JSON format, keep alternate names in the
 ```bash
 javinizer actress export actresses-backup.json     # back up to a file
 javinizer actress export                            # print to stdout
-javinizer actress merge --target 12 --source 34     # merge #34 into #12 (dedup)
-javinizer actress merge --target 12 --source 34 --non-interactive --prefer target -y
+javinizer actress list
+javinizer actress merge --target 12 --source 34 --dry-run
 ```
 
-Map your `jvThumbs.csv` columns to the JSON fields above, then import. Actress records are also populated automatically as you scrape, so manual import is only needed to preserve an existing thumbnail or name mapping.
+Replace `12` and `34` with the local IDs you checked. The preview shows how the fields would merge. Applying the merge deletes the source record, so back up the database before removing `--dry-run`.
 
 ## Workflow Comparison
 
@@ -203,8 +185,8 @@ Javinizer -Path "C:\Videos"
 # Initialize (once)
 javinizer init
 
-# Run
-javinizer sort ~/Videos
+# Preview the plan for a copy of your files
+javinizer sort ~/Videos/Test --dry-run
 ```
 
 ## Tips for Migration

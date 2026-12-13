@@ -9,7 +9,8 @@ javinizer-go/
 ├── cmd/
 │   ├── coveragecheck/ # Coverage threshold checker CLI
 │   ├── javinizer/     # CLI + API entrypoint
-│   └── javinizer-e2e/ # End-to-end test binary
+│   ├── javinizer-e2e/ # End-to-end test binary
+│   └── javinizer-sync-e2e/ # Offline sync test binary
 ├── internal/
 │   ├── aggregator/      # Metadata aggregation
 │   ├── api/             # API server, handlers & domain packages
@@ -54,7 +55,7 @@ javinizer-go/
 │   └── workflow/        # Sort/apply/compare workflow orchestration
 ├── web/
 │   ├── frontend/ # SvelteKit frontend source (npm / Vite)
-│   ├── dist/     # Embedded web bundle (built by `make web-build`)
+│   ├── dist/     # Placeholder replaced during embedded builds
 │   └── embed.go  # go:embed of dist/ into the binary
 ├── configs/              # Default configuration (config.yaml.example)
 ├── data/                 # Runtime data
@@ -66,7 +67,9 @@ javinizer-go/
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.27+ and a C compiler for SQLite (CGO)
+- Node.js 22 and npm for the Web UI
+- `jq` for `make i18n-check` and `make ci`
 - Git
 - SQLite3 (for DB inspection)
 
@@ -142,7 +145,7 @@ type Scraper struct {
 func newScraper(settings *scraperconfig.ScraperSettings) *Scraper {
     return &Scraper{
         settings: settings,
-        client:   &http.Client{Timeout: 30 * time.Second},
+        client:   &http.Client{Timeout: time.Duration(settings.Timeout) * time.Second},
     }
 }
 
@@ -191,6 +194,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
         Priority:    50,
         Defaults: models.ScraperSettings{
             Enabled:   true,
+            Timeout:   30,
             Language:  "en",
             UserAgent: config.DefaultUserAgent,
         },
@@ -228,23 +232,25 @@ go build -o bin/javinizer ./cmd/javinizer
 make build
 ```
 
-`make build` depends on `make web-build` (it embeds `web/dist`), so the
-frontend must be built first. Run `make web-build` once (or let the `build`
-target do it), otherwise the embedded UI falls back to placeholder assets.
+`make web-build` writes `web/frontend/build/`. `make build` runs that target,
+then uses `scripts/with_embedded_web.sh` to copy the bundle into `web/dist/`
+for compilation and restore the tracked placeholder afterward. A direct
+`go build` embeds whatever is in `web/dist/` at compile time.
 
 ### Cross-Compile
 
-For one-off local builds you can set `GOOS`/`GOARCH` directly:
+SQLite requires CGO at runtime. Set `CC` to a C compiler for the target platform
+when cross-compiling. These examples assume that compiler is already configured:
 
 ```bash
 # Linux
-GOOS=linux GOARCH=amd64 go build -o bin/javinizer-linux-amd64 ./cmd/javinizer
+CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o bin/javinizer-linux-amd64 ./cmd/javinizer
 
 # macOS (Apple Silicon)
-GOOS=darwin GOARCH=arm64 go build -o bin/javinizer-darwin-arm64 ./cmd/javinizer
+CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -o bin/javinizer-darwin-arm64 ./cmd/javinizer
 
 # Windows
-GOOS=windows GOARCH=amd64 go build -o bin/javinizer-windows-amd64.exe ./cmd/javinizer
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 go build -o bin/javinizer-windows-amd64.exe ./cmd/javinizer
 ```
 
 For release artifacts, prefer the Makefile targets, which embed the web bundle
@@ -266,7 +272,11 @@ Release automation is handled by `.github/workflows/cli-release.yml`.
    - Pre-release: `vX.Y.Z-alpha`, `vX.Y.Z-beta`, `vX.Y.Z-rc.1`, etc.
 2. Workflow builds artifacts and publishes GitHub release assets.
 
-Manual dispatch (`workflow_dispatch`) also supports snapshot/stable/prerelease runs.
+Manual dispatch (`workflow_dispatch`) supports `snapshot`, `stable`, and
+`prerelease`. For tag pushes and non-snapshot dispatches, the requested version
+must match `./scripts/version.sh` in the checked-out tree. The helper uses
+`git describe` and adds `-dirty` for tracked changes. If a manual run names
+an existing tag, it must point to the checked-out commit.
 
 ### Nightly Builds
 
@@ -279,28 +289,16 @@ Manual dispatch (`workflow_dispatch`) also supports snapshot/stable/prerelease r
 Published tags are determined by release type:
 
 - Version tag: always (for example `v0.1.1`, `v0.1.1-alpha`, `0.0.0-nightly.<sha7>`)
-- `latest`: published for versioned release builds
+- `latest`: published for stable releases only
 - Stable-only aliases: `v<major>`, `v<major>.<minor>`
 - Nightly aliases: `nightly` and `nightly-<full-sha>`
 
 ### CI Quality Gates
 
-CI is defined in `.github/workflows/test.yml` and runs 9 jobs in parallel on
-every push and pull request. The local gate `make ci` mirrors the Go-side
-checks: `vet`, `lint`, `vuln`, `coverage-check`, `test-race`, `config-drift`,
-`check-import-guard`, and `check-mocks`. Run `make ci-full` to also run the
-frontend suite (`make web-test`), or `make simulate-ci` to replay the GitHub
-Actions jobs locally.
-
-Main CI checks include:
-
-- Unit/integration tests (Linux + Windows)
-- Coverage threshold enforcement (75% line coverage)
-- Race detector tests (`internal/worker`, `internal/tui`, `internal/websocket`, `internal/api`)
-- Linting and static analysis (go vet, golangci-lint v2.14.0, gofmt)
-- Vulnerability scanning (govulncheck)
-- Frontend tests (Vitest)
-- Build and Docker verification
+`make ci` runs `vet`, `lint`, `vuln`, `coverage-check`, `test-race`,
+`config-drift`, `check-import-guard`, `check-mocks`, `i18n-check`, and
+`check-no-hardcoded-timeouts`. `make ci-full` adds `web-test`.
+`make simulate-ci` runs a separate [subset of CI checks](./13-local-ci-testing.md).
 
 ### Internal API Structure
 
@@ -322,13 +320,13 @@ The project uses the following tools for code quality:
 - **go vet** - Static analysis for suspicious constructs
   - Config: Built-in Go vet rules
   - Run: `make vet` or `go vet ./...`
-  - CI: Required to pass in CI pipeline
+  - `make ci` runs this directly. The hosted `lint` job runs golangci-lint and gofmt without a separate `go vet ./...` step.
 
 - **golangci-lint** - Comprehensive linter suite (CI pin: v2.14.0 in `.github/workflows/test.yml`)
   - Config: `.golangci.yml`
   - Run: `make lint` or `golangci-lint run`
   - CI: Required to pass
-  - Local minimum depends on your Go toolchain: Go 1.27 or newer needs golangci-lint **v2.14.0+** (Go 1.27 export data "version 4" is unreadable by older releases — even ones built with Go 1.27); Go 1.26 needs **v2.9.0+**. The pre-commit hook enforces this automatically.
+  - Use v2.14.0 or newer with Go 1.27. The sample pre-commit hook warns and skips an incompatible linter. `make lint` requires an installed binary.
 
 ### Run Commands
 
@@ -342,7 +340,7 @@ make vet
 # Run comprehensive linting
 make lint
 
-# Run all quality checks
+# Run local quality checks
 make ci
 ```
 
@@ -387,9 +385,9 @@ type Options struct {
 
 ### CI Enforcement
 
-All code style checks are enforced in CI:
+Local and hosted checks differ:
 - **Formatting check** - `gofmt -l .` must show no output
-- **Vet check** - `go vet ./...` must pass
+- **Local vet check** - `make ci` requires `go vet ./...` to pass
 - **Lint check** - `golangci-lint run` must pass
 - Pull requests will fail if any check fails
 
@@ -449,18 +447,11 @@ fix(batch): resolve race condition in job processing
 
 ### CI Pipeline
 
-All pull requests trigger the following CI jobs (`.github/workflows/test.yml`),
-which run in parallel:
-
-- **Unit Tests & Coverage** (`test`) - Runs all Go tests and enforces the 75% line-coverage threshold
-- **Race Detector Tests** (`race-tests`) - Runs the race detector on `internal/worker`, `internal/tui`, `internal/websocket`, and `internal/api`
-- **Linting & Code Quality** (`lint`) - Runs go vet, golangci-lint (v2.14.0), gofmt check, and the `internal/api` file-size guardrail
-- **Vulnerability Scan** (`vuln`) - Runs `govulncheck ./...`
-- **Unit Tests (Windows)** (`test-windows`) - Runs the Go test suite on Windows
-- **Frontend Tests** (`frontend-tests`) - Runs the Vitest suite (`npm run test --prefix web/frontend`)
-- **Build Verification** (`build`) - Builds the CLI, generates and verifies Swagger docs, verifies mockery mocks are up to date, and verifies the embedded web UI
-- **Docker Build Verification** (`docker-build`) - Builds the Docker image and verifies image metadata
-- **Fullstack E2E Tests** (`fullstack-e2e`) - Runs the Playwright fullstack E2E suite (`make test-e2e-fullstack`)
+The `changes` job in [test.yml](../.github/workflows/test.yml) selects jobs
+by changed path. Go changes trigger coverage, race, lint, vulnerability, CLI,
+and platform checks. Frontend changes can trigger Vitest, Playwright, and
+build checks. See the [CI job list](./13-local-ci-testing.md#cicd-in-github)
+for the individual jobs and dependencies.
 
 ### Pre-commit Checklist
 
@@ -470,10 +461,10 @@ Before submitting a PR, run locally:
 # Quick checks
 make test-short
 
-# Full CI locally
+# Local quality checks
 make ci
 
-# Or simulate exact GitHub Actions
+# Simulate a subset of GitHub Actions
 make simulate-ci
 ```
 

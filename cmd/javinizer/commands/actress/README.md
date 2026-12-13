@@ -1,8 +1,22 @@
 # Actress commands
 
-The existing `merge`, `export` and `import` commands operate on the application
-database. `provision-cache` is deliberately separate: it does not initialize
-application configuration, logging, desktop storage or database dependencies.
+Use `list` or `search` to find verified actress records in the application database.
+Pass the local database ID, not the DMM ID, to `credit add` or `merge`.
+
+```sh
+javinizer actress list --limit 50 --offset 0
+javinizer actress search "name" --json
+javinizer actress credit add ABC-123 --actress-id 12
+javinizer actress merge --target 12 --source 34 --dry-run
+```
+
+`credit add` records a user-owned credit without rewriting existing NFOs.
+A merge deletes the source record unless you pass `--dry-run`. See the
+[CLI reference](../../../../docs/03-cli-reference.md#actress) for merge policies,
+JSON export, and import overwrite rules.
+
+`provision-cache` runs without application configuration, logging, desktop storage,
+or database initialization.
 
 ## Provision an offline evidence artifact
 

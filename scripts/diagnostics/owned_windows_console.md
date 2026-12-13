@@ -1,19 +1,18 @@
-# Owned Windows console prototype — SOURCE ONLY
+<a id="owned-windows-console-prototype--source-only"></a>
 
-This is a **future diagnostic**, not an admitted coverage test or CI gate. No
-native execution, build, Go command, or lifetime bug has been demonstrated by
-this patch. Execution is held for independent source review and a bounded native
-plan; it does not require a new user permission merely because it is native.
+# Owned Windows console contracts
+
+The `windows-owned-console` job in [test.yml](../../.github/workflows/test.yml)
+runs when `changes` selects the console checks. It uses the embedded assets from
+`static-e2e`. The controller tests also run under `act`, but only the hosted
+Windows job can supply native coverage evidence. Inspect the run's
+`owned-console-native-evidence` artifact before making a coverage claim.
 
 ## Source/build provenance
 
-Reviewed base: `a3a376b279fcb7f1b2292835038a1adf4d75851e`.
-No tracked AGENTS.md or repository-local SKILL.md exists in that tree. Keep
-published PR568 and held admission component de0a9db unchanged.
-
 Use an owned build checkout with the project's normal real web build and icon
 resource generation. The authoritative Windows desktop command is
-`.github/workflows/cli-release.yml`, `Build desktop binary` (line 681 at base):
+`.github/workflows/cli-release.yml`, the Windows `Build desktop binary` step:
 CGO_ENABLED=1, GOOS=windows, GOARCH=amd64, `-trimpath`, tags
 `desktop,production`, `-w -s -H windowsgui`, the three internal/version metadata
 `-X` flags, and `-X github.com/javinizer/javinizer-go/internal/desktop.BuildDesktop=1`.
@@ -123,8 +122,7 @@ profiles, or source-line mismatch. Parent/helper coverage cannot substitute.
 The child harness intentionally prints “native coverage NOT YET VERIFIED”
 even after output checks. Only the separate experiment driver can admit the
 converted counters, after all eight exact output records and branch profiles
-pass. That implementation remains source/Python-reviewed only, not natively
-verified. A GUI output PASS
+pass. A GUI output PASS
 without those counters does not prove attachment success. Native branch failure
 is a measured limitation, never permission to weaken a gate.
 
@@ -142,8 +140,7 @@ is a measured limitation, never permission to weaken a gate.
    errors; current Python AST parsing is not Windows runtime validation.
 
 Cleanup18 remains unproven. Cleanup23 requires a different owned-copy/restore
-handshake proposal; this prototype does not attempt either path. No CI wiring,
-remote branch, publication or change to existing coverage uploads is included.
+handshake proposal; the diagnostic does not attempt either path.
 
 ## Local checks (not native)
 
@@ -157,7 +154,9 @@ No actual OS handle is fabricated or injected into production. The native
 structure size/offset gate is mocked only for this pure controller test; its
 actual Windows ABI remains a separate prerequisite. No child is started.
 
-## Proposed future integration (not workflow edits)
+<a id="proposed-future-integration-not-workflow-edits"></a>
+
+## Workflow integration
 
 The current static-e2e job already runs `make test-static-e2e`, including the
 normal production frontend build. `scripts/with_embedded_web.sh` restores only
@@ -169,18 +168,11 @@ Record tested checkout SHA/tree and raw parents; independently supplied GitHub
 contexts must bind PR source head/base to merge parents, or push head equality.
 Use the existing checkout policy; never relabel a merge SHA as PR source head.
 
-The existing Windows job can depend on static-e2e and download only this exact
-run's asset artifact using pinned existing artifact actions. Preserve all old
-Windows steps, profiles and gates. Invoke `experiment` with trusted GitHub
-checkout/event/head/base values and a new RUNNER_TEMP evidence directory outside
-the source checkout. Native collection and artifact consumption remain `!ACT`;
-the pure Python tests are also runnable locally/under ACT. This dependency may
-increase Windows start latency; any job timeout change needs explicit review.
-No new Codecov upload action/session is needed. Only after successful admission,
-append `coverage-owned-console-windows.out` to the **same existing primary-Undo
-Windows upload**, keeping autocomplete, umask, existing-CLI and every prior file.
-All six upload sessions remain six. Do not publish an aggregate when one branch
-or one of the eight children fails.
+`windows-owned-console` downloads the exact same-run artifact by ID. It runs
+`supervise` with the trusted GitHub checkout, event, head, and base values and
+a new evidence directory under `RUNNER_TEMP`. Native steps skip under `act`.
+Only an admitted `coverage-owned-console-windows.out` goes to the separate
+`codecov-owned-console-windows` upload. A failed branch or child prevents admission.
 
 The driver builds a fresh git archive of the tested checkout, stages only the
 verified real assets into that owned copy, generates the official amd64 icon,
@@ -200,8 +192,7 @@ owned job, so compiler/cgo children also inherit ownership. No tool child starts
 before job assignment. Native command deadlines default to 900 seconds; the
 matrix deadline is 300 seconds. A nested-job restriction is a reported blocker,
 not grounds to break away from a runner job. Pre-command free-space checks require
-96 MiB on both command and system-temp filesystems; source review must still
-choose an appropriate hosted job budget. Never run this cold build concurrently
+96 MiB on both command and system-temp filesystems. Never run this cold build concurrently
 with unapproved local Go workloads.
 
 The collector checks all eight exact pipe/exit records again independently,
@@ -218,13 +209,11 @@ per-child raw covdata, exact converted profiles and provenance even on failure.
 Archive outputs from the first attempt, not a later retry that happens to raise
 coverage. Large build archives/binaries may be retained separately with explicit
 hashes and normal retention; no source or binary evidence is silently replaced.
-This proposal has made **no CI edits, Go builds, native runs or remote changes**.
 
 ### Required trusted producer wiring and source-override controls
 
-Before native integration, the CI diff must give the existing, unchanged
-`make test-static-e2e` step an ID `run-static-e2e`. Its actual GitHub step outcome
-must feed `assets --producer-outcome`; it is not a user-entered success claim.
+The `run-static-e2e` step runs `make test-static-e2e`. Its GitHub step
+outcome feeds `assets --producer-outcome`.
 The asset exporter checks HEAD-equal tracked frontend/Makefile/embedding-script
 inputs and rejects nonignored untracked frontend source (ignored generated build
 and node_modules remain permitted). The producer uses only
@@ -241,8 +230,7 @@ The artifact transport's own GitHub ID/ZIP digest should be retained from pinned
 upload/download receipts too; the implemented hard content gate is the verified
 asset-tar digest, not an invented claim that extracted files authenticate an
 unavailable ZIP digest. CI wiring must independently verify this same-run chain
-before treating producer metadata as trusted. No such workflow has been changed
-or executed by this source prototype.
+before treating producer metadata as trusted.
 
 Git commands remove inherited GIT_* overrides, disable replacement objects and
 system/global configuration, and use the explicit repository cwd. Build tools
@@ -256,36 +244,23 @@ recorded separately. Default compiler resolution is recorded, not silently
 replaced with a test compiler. These source gates supplement, not replace, the
 trusted runner/setup-go/action and reviewed dependency provenance.
 
-### Concrete integration draft and limits
+<a id="concrete-integration-draft-and-limits"></a>
 
-The source-only workflow draft now binds the existing static suite step outcome,
-producer job result, exact artifact-ID download, run/attempt and checkout/tree,
-and the trusted producer asset-tar SHA256. No workflow permissions or credentials
-were added. Upload's outer artifact digest is retained as transport provenance;
-the downloaded asset-tar bytes are independently hash-verified. Actual hosted
-producer/download behavior still requires first-run evidence.
+### Integration limits
 
-The Windows job waits for static-e2e but uses `!cancelled()` rather than default
-needs-success, so producer failure does not suppress its prior tests. New
-controller/experiment failures are locally continue-on-error, their first
-failure diagnostics are archived, and an explicit final hard gate fails the job
-after existing Windows steps. Only an admitted profile is appended to the same
-old primary-Undo upload; missing/failed native coverage is never success. All
-old upload sessions remain six. Existing native profiles from a later merged
-base must be retained when this independent a3a-based draft is rebased; this
-patch does not modify held PR568/de0 branches or silently claim they are present
-in its older base.
+The workflow binds the static suite outcome, producer result, artifact ID,
+run and attempt, checkout and tree, and producer asset-tar SHA256. It retains
+the outer artifact digest and checks the downloaded tar against the producer hash.
 
-The existing static job remains at 30 minutes. The Windows job increases from
-40 to 70 minutes to preserve its original budget plus the new experiment.
+The Windows job waits for `static-e2e` but uses `!cancelled()` so producer
+failure does not suppress the controller checks. The final step requires
+successful controller checks and, outside `act`, archived evidence and native
+admission. The static job has a 30-minute limit. The dedicated Windows job has
+a 35-minute limit.
 The experiment has one 25-minute aggregate monotonic deadline; each command is
 also bounded, and the step has a 28-minute cap for termination/drain overhead.
 Cleanup is bounded separately (20-second drain attempts and 3-second watcher
-join), and failed cleanup blocks admission. The critical scheduling path may
-therefore add the existing static producer's time before Windows starts, up to
-roughly 100 configured job-minutes (30 + 70), not a claim of expected wall time.
-Typical build duration is unknown until native evidence. Exactly two covered
-binaries and eight CLI children are attempted, no retry loop or metric chasing.
+join), and failed cleanup blocks admission. The matrix uses two covered binaries and eight CLI children without retries.
 
 During every native child/tool tree, a continuous 0.5-second watcher measures
 both command and system-temp roots against 96 MiB, records sample/minimum values,
@@ -318,9 +293,7 @@ the driver closes/terminates the owned job before the final pipe drain. Thread
 start/join/state failures are retained but cannot bypass job/host cleanup; a
 possibly live watcher never receives a reused/closed job handle.
 
-The new evidence upload is locally continue-on-error, then required successful
-by the final hard gate, so an artifact service failure cannot suppress prior
-Windows tests. Profile upload requires both successful experiment outcome and
+The evidence upload uses `continue-on-error`. The final step checks its outcome. Profile upload requires both successful experiment outcome and
 its explicit admitted-profile output. The whole-experiment supervision receipts
 are included in the first-failure archive. Native Python must expose safe tar
 data filtering; capability absence fails before archive extraction/build, not

@@ -16,7 +16,7 @@ Javinizer Go uses a YAML configuration file located at `configs/config.yaml`. Th
 
 ## Configuration File Location
 
-By default, Javinizer looks for `configs/config.yaml`. You can specify a custom location:
+The CLI uses `configs/config.yaml` unless you set `JAVINIZER_CONFIG`. An explicit `--config` takes precedence:
 
 ```bash
 javinizer --config /path/to/custom/config.yaml scrape IPX-535
@@ -28,7 +28,33 @@ Generate a fresh config file:
 javinizer init
 ```
 
-The config file includes a `config_version` field. On startup, Javinizer applies compatibility rules for older config files and writes the upgraded config back to disk.
+Keep `config_version: 3` at the top of your file. `javinizer init` creates a short YAML file. Missing settings use [compiled defaults](../internal/config/defaults.go). See the [full sample](../configs/config.yaml.example) for examples. Merge the snippets below into your existing file.
+
+**Back up older files before startup.** Javinizer treats an unversioned file as v0. For v0, v1, or v2, it backs up the file and replaces it with defaults. It does not copy custom values. Preview the migration with `javinizer config migrate --dry-run`.
+
+### Configuration profiles
+
+A profile stores overrides in the database, separate from the v3 config file and network proxy profiles. Profile YAML uses `name`, `slug`, optional directories (`source_dir`, `destination_dir`), and `overrides`. Only [supported fields](../internal/profile/overrides.go) under `scrapers`, `metadata`, `file_matching`, and `output` can override the base config.
+
+Save this example as `library.yaml` to skip trailer downloads for one profile:
+
+```yaml
+name: Library
+slug: library
+overrides:
+  output:
+    download_trailer: false
+```
+
+```bash
+javinizer profile import library.yaml
+javinizer profile list
+javinizer info --profile library
+javinizer sort ~/Videos --profile library --dry-run
+javinizer profile export library --output library-backup.yaml
+```
+
+Use a profile name, slug, or ID. To apply a different profile during organization, pass `--organize-profile` to `sort`.
 
 ## Server Settings
 
@@ -147,7 +173,7 @@ scrapers:
 
 **user_agent**: HTTP User-Agent header sent to scraper websites. Empty by default — Javinizer then sends a Chrome-like User-Agent, and the r18dev scraper automatically uses the `Javinizer (+https://github.com/javinizer/javinizer-go)` UA. Set this only to override the default.
 
-**priority**: Order to query scrapers. First scraper is tried first. If it fails, the next one is attempted. The default list contains all 16 supported scrapers (`r18dev, libredmm, dmm, javlibrary, javdb, javbus, jav321, mgstage, tokyohot, aventertainment, caribbeancom, dlgetchu, fc2, javstash, xcity, avchannel`).
+**priority**: List at least one scraper. The list sets the default order for choosing metadata. Enabled scrapers normally run in parallel. The default order lists all 16 scrapers, but only `r18dev` is enabled by default.
 
 **Image-only sources** (`xcity`, `avchannel`, both disabled by default) return only a cover/poster, and only when it is larger than the usual DMM package images (xcity: front scan at least 600x800 and spread at least 1000px wide; av-channel: cover at least 1000px wide). Otherwise they report "not found" and the next source is used. To prefer them, enable them and list them first in the per-field priorities:
 
@@ -404,7 +430,9 @@ This exclusivity applies consistently to both the default scrape path and the
 
 ### Field-by-Field Priority
 
-The default per-field priorities (matching `configs/config.yaml.example`) favor DMM for most fields; only the vertical poster (`poster_url`) favors R18.dev. Valid field keys are exactly the 18 resolved by the aggregator: `id`, `content_id`, `title`, `original_title`, `description`, `release_date`, `runtime`, `director`, `maker`, `label`, `series`, `poster_url`, `cover_url`, `screenshot_url`, `trailer_url`, `actress`, `genre`, `rating`. Other keys (e.g. the legacy `alternate_title`) are not recognized and are ignored.
+The [sample configuration](../configs/config.yaml.example) leaves each field list empty. All fields inherit `scrapers.priority` by default. The example below overrides that order to favor DMM for most fields and R18.dev for `poster_url`. Enable the sources you want to use under `scrapers`.
+
+Valid field keys are exactly the 18 resolved by the aggregator: `id`, `content_id`, `title`, `original_title`, `description`, `release_date`, `runtime`, `director`, `maker`, `label`, `series`, `poster_url`, `cover_url`, `screenshot_url`, `trailer_url`, `actress`, `genre`, `rating`. Other keys (e.g. the legacy `alternate_title`) are not recognized and are ignored.
 
 ```yaml
 metadata:
@@ -552,7 +580,7 @@ metadata:
     - "Amateur"
 ```
 
-**required_fields**: Fields that must have data for the movie to be considered valid. If any required field is missing, the aggregation may fail or warn.
+**required_fields**: Aggregation fails if the scraped movie lacks a required field.
 
 ### Local R18.dev Dump Lookup
 
@@ -661,17 +689,17 @@ metadata:
 
 **include_originalpath**: If true, records the original source filename in the NFO. Note the spelling: `include_originalpath` (no underscore between `original` and `path`).
 
-**include_stream_details**: Adds `<fileinfo><streamdetails>` section (requires video file analysis - not yet implemented).
+**include_stream_details**: Adds `<fileinfo><streamdetails>` when video analysis returns stream information. If the video path is missing or analysis fails, Javinizer omits the section.
 
 **include_fanart**: Includes `<fanart>` URL in NFO.
 
 **include_trailer**: Includes `<trailer>` URL in NFO.
 
 **include_actress_images**: Includes actress image URLs in `<actor><thumb>` metadata. Independent of
-`output.download.download_actress`, which saves actress image files to disk — disable this to stop media
+`output.download_actress`, which saves actress image files to disk — disable this to stop media
 servers such as Emby, Jellyfin, or Plex from fetching actress images out of the NFO.
 
-**rating_source**: Source identifier for the rating. Defaults to the first scraper in `scrapers.priority` (`r18dev` with the default priority list). Common values: `r18dev`, `dmm`, `libredmm`, or any scraper name.
+**rating_source**: Source identifier for the rating. The default is `r18dev`. Set `metadata.nfo.rating_source` explicitly to change it.
 
 **tag**: Array of custom tags to add to every NFO. Entries support template tags (e.g. `"<ID>"`); entries that fail to render are dropped. Example:
 
@@ -743,7 +771,7 @@ file_matching:
 
 ## Output Formatting
 
-Control how files and folders are organized and named.
+This example keeps the default names and disables screenshot, trailer, and actress image downloads. All five download options default to `true`.
 
 ```yaml
 output:
@@ -783,7 +811,7 @@ IPX-535.mp4
 
 **subfolder_format**: Array of templates for creating nested folder hierarchies. This allows you to organize files into multiple subfolder levels before the main movie folder.
 
-Example with empty array (default):
+The default is `["<ID>"]`. To omit the extra ID folder, use an empty array:
 ```yaml
 subfolder_format: []
 ```
@@ -886,7 +914,7 @@ Single actress:     Sakura Momo/IPX-535 - 3, 2, 1, GO! Sudden Follow-Up.../
 
 Affects `<ACTRESSES>`, `<ACTRESS>`, and `<ACTRESSNAME>` tags. Does not affect `<FIRSTNAME>` and `<LASTNAME>` which always return raw name components.
 
-> **Note:** This is separate from `nfo.first_name_order` which controls name formatting inside NFO files and defaults to `true` (Kodi/Plex convention).
+> **Note:** `metadata.nfo.first_name_order` controls name formatting inside NFO files and defaults to `true`.
 
 ## Database Configuration
 
@@ -959,7 +987,7 @@ When rotation is enabled, log files are automatically rotated when they exceed `
 
 ### Examples
 
-**Console output only (default):**
+**Console output only:**
 ```yaml
 logging:
   level: info
@@ -1120,7 +1148,8 @@ metadata:
 
 ```yaml
 output:
-  folder_format: "<STUDIO>/<YEAR>/<ID> - <TITLE>"
+  subfolder_format: ["<STUDIO>", "<YEAR>"]
+  folder_format: "<ID> - <TITLE>"
   file_format: "<ID> - <TITLE>"
 ```
 
@@ -1128,8 +1157,8 @@ Result:
 ```
 Idea Pocket/
   2020/
-    IPX-535 - 3, 2, 1, GO! Sudden Follow-Up.../
-      IPX-535 - 3, 2, 1, GO! Sudden Follow-Up....mp4
+    IPX-535 - Beautiful Day/
+      IPX-535 - Beautiful Day.mp4
 ```
 
 ## Validation
@@ -1140,7 +1169,7 @@ Check your configuration:
 javinizer info
 ```
 
-This displays your current configuration and verifies it's valid.
+This loads the configuration and shows selected settings, including scraper status and the folder and file formats.
 
 ## Advanced Tips
 
@@ -1165,24 +1194,11 @@ api:
       - /data/videos    # Container path, not host path
 ```
 
-Run with:
-```bash
-docker run -v /host/videos:/data/videos ghcr.io/javinizer/javinizer-go:latest
-```
+In the [Docker quick start](../README.md#start-with-docker), change the media mount to `-v /host/videos:/data/videos`. For a new configuration, add `-e JAVINIZER_INIT_ALLOWED_DIRECTORIES=/data/videos` to the same `docker run` command. For an existing configuration, edit `api.security.allowed_directories` as shown above and restart the container.
 
 #### Windows Containers
 
-```yaml
-api:
-  security:
-    allowed_directories:
-      - C:\data\videos  # Container path
-```
-
-Run with:
-```powershell
-docker run -v C:\host\videos:C:\data\videos ghcr.io/javinizer/javinizer-go:latest
-```
+On Windows, run the published Linux image in Docker Desktop. For a host directory such as `C:\host\videos`, use `-v "C:\host\videos:/media"` and allow `/media` inside the container. See [Docker deployment](docker-deployment.md) for the complete command.
 
 ### WSL2 Considerations
 
@@ -1227,10 +1243,8 @@ services:
     ports:
       - "8765:8765"
     volumes:
-      - ./config:/config
-      - /media/videos:/data/videos:ro
-    environment:
-      - JAVINIZER_CONFIG=/config/config.yaml
+      - ./data:/javinizer
+      - /media/videos:/media:ro
 ```
 
 ## Environment Variables
@@ -1245,7 +1259,8 @@ Environment variables override configuration file settings and are particularly 
 | `JAVINIZER_DB` | Optional | `data/javinizer.db` | Override database path |
 | `JAVINIZER_LOG_DIR` | Optional | - | Relocate log file outputs to this directory |
 | `JAVINIZER_TEMP_DIR` | Optional | `data/temp` | Override temp directory for file processing |
-| `JAVINIZER_DATA_DIR` | Optional | - | Override data directory (reserved for future use) |
+| `JAVINIZER_DATA_DIR` | Optional | `data` | Directory for the update cache (`update_cache.json`) |
+| `JAVINIZER_R18DEV_DUMP_PATH` | Optional | `data/r18dev/r18dev_dump.db` | Override the R18.dev sidecar path |
 | `LOG_LEVEL` | Optional | `info` | Override log level (`debug`, `info`, `warn`, `error`) |
 | `UMASK` | Optional | `002` | Override file creation mask (e.g., `002` for `rwxrwxr-x`) |
 
@@ -1259,6 +1274,7 @@ These variables are specific to Docker deployments and container orchestration:
 | `PGID` | Optional | `1000` | Group ID for file ownership in container |
 | `TZ` | Optional | `UTC` | Container timezone (IANA format: `America/New_York`) |
 | `HOST_PORT` | Optional | `8765` | Host port to expose Javinizer web UI |
+| `CONTAINER_PORT` | Optional | `8765` | Container port for Compose mapping and health checks. Match `server.port`. |
 | `FLARESOLVERR_HOST_PORT` | Optional | `8191` | Host port to expose FlareSolverr API |
 | `MEDIA_PATH` | Recommended | - | Absolute path to media library on host system |
 
@@ -1266,28 +1282,32 @@ These variables are specific to Docker deployments and container orchestration:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `JAVSTASH_API_KEY` | Optional* | - | JAVStash scraper API key (required if using javstash scraper) |
 | `CHROME_BIN` | Optional | - | Path to Chrome/Chromium binary (auto-detected if empty) |
 | `CHROME_PATH` | Optional | - | Alternative path to Chrome/Chromium binary |
 
-*Required when the javstash scraper is enabled.
+Set `scrapers.javstash.api_key` before enabling JAVStash. The scraper reads this setting, not `JAVSTASH_API_KEY`.
 
 ### Translation Provider Credentials
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `TRANSLATION_PROVIDER` | Optional | `openai` | Translation provider (`openai`, `deepl`, `google`, `openai_compatible`, `anthropic`) |
-| `TRANSLATION_SOURCE_LANGUAGE` | Optional | `ja` | Source language for translation |
-| `TRANSLATION_TARGET_LANGUAGE` | Optional | `en` | Target language for translation |
+| `METADATA_TRANSLATION_PROVIDER` | Optional | `openai` | `openai`, `deepl`, `google`, `openai-compatible`, or `anthropic` |
+| `METADATA_TRANSLATION_SOURCE_LANGUAGE` | Optional | `ja` | Source language |
+| `METADATA_TRANSLATION_TARGET_LANGUAGE` | Optional | `en` | Target language |
+| `METADATA_TRANSLATION_TIMEOUT_SECONDS` | Optional | `60` | Positive timeout in seconds |
+| `METADATA_TRANSLATION_APPLY_TO_PRIMARY` | Optional | `true` | Apply translations to primary fields |
+| `METADATA_TRANSLATION_OVERWRITE_EXISTING_TARGET` | Optional | `true` | Replace existing target translations |
 | `OPENAI_API_KEY` | Optional* | - | OpenAI API key for translation |
 | `OPENAI_BASE_URL` | Optional | `https://api.openai.com/v1` | OpenAI API base URL |
 | `OPENAI_MODEL` | Optional | `gpt-4o-mini` | OpenAI model for translation |
 | `DEEPL_API_KEY` | Optional* | - | DeepL API key for translation |
-| `GOOGLE_TRANSLATE_API_KEY` | Optional* | - | Google Translate API key |
-| `OPENAI_COMPATIBLE_API_KEY` | Optional* | - | OpenAI-compatible API key (e.g., Ollama) |
+| `GOOGLE_TRANSLATE_API_KEY` | Optional | - | Required only for paid mode |
+| `OPENAI_COMPATIBLE_API_KEY` | Optional | - | Set if the endpoint requires authentication |
 | `ANTHROPIC_API_KEY` | Optional* | - | Anthropic API key for translation |
 
-*Required when the corresponding translation provider is enabled.
+\* OpenAI, DeepL (including free mode), and Anthropic require a key when enabled. For an OpenAI-compatible server, use `provider: openai-compatible` but put the model and base URL under `metadata.translation.openai_compatible`.
+
+`TRANSLATION_PROVIDER`, `TRANSLATION_SOURCE_LANGUAGE`, and `TRANSLATION_TARGET_LANGUAGE` still work. Their `METADATA_` equivalents take precedence. For boolean overrides, only the literal `true` enables the setting.
 
 ### Version Check Variables
 
@@ -1300,7 +1320,7 @@ These variables are specific to Docker deployments and container orchestration:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `JAVINIZER_DEV_MODE` | Optional | `false` | Enable development mode for frontend hot-reload |
+| `JAVINIZER_DEV_MODE` | Optional | `true` in `javinizer-dev` | Compose development variable. Start Vite with `make web-dev` for hot reload. |
 | `JAVINIZER_RUN_FLARESOLVERR_TESTS` | Optional | - | Enable FlareSolverr integration tests (`1` to enable) |
 | `VITE_API_URL` | Optional | - | Frontend API URL for development |
 
@@ -1366,7 +1386,8 @@ The following settings will cause the application to fail on startup if misconfi
 |---------|------------------|---------------|
 | Config file parsing | Invalid YAML syntax | `Failed to load config: <error>` |
 | Config version | Newer version than supported | `config version X is newer than supported version Y; please update Javinizer` |
-| JAVStash scraper | Enabled without API key | `javstash: api_key is required (set in config)` (or set the `JAVSTASH_API_KEY` env var) |
+| Scraper priority | `scrapers.priority: []` | `scrapers.priority must list at least one scraper` |
+| JAVStash scraper | Enabled without `scrapers.javstash.api_key` | `javstash: api_key is required (set in config)` |
 | Scrapers proxy | `enabled: true` without `default_profile` | `scrapers.proxy.default_profile is required when scrapers.proxy.enabled is true` |
 | Scrapers proxy | `default_profile` / per-scraper `profile` references an unknown profile | `scrapers.proxy.default_profile references unknown profile "X"` |
 
@@ -1379,7 +1400,7 @@ These settings don't prevent startup but may cause operations to fail:
 | Setting | Failure Condition | Context |
 |---------|------------------|---------|
 | Proxy profile | Enabled proxy whose selected profile has an empty `url` | Requests go direct (no proxy); may fail on region-blocked sources |
-| Translation provider | Enabled without API key | Translation will fail but scraping continues |
+| Translation provider | Missing required credentials | Check the [provider requirements](#translation-provider-credentials) before enabling translation |
 | Required fields | Missing required field data | Aggregation fails if `metadata.required_fields` has missing data |
 
 ### Settings with Validation Warnings
@@ -1394,10 +1415,10 @@ The application logs warnings for misconfigured settings but continues to run:
 
 When no configuration file exists:
 
-1. **Config creation**: Javinizer creates `configs/config.yaml` with all default values
+1. **Config creation**: Javinizer writes `config_version: 3` and applies first-run environment settings. Omitted keys use defaults.
 2. **Database**: SQLite database created at `data/javinizer.db`
 3. **Logs**: Output to `stdout` and `data/logs/javinizer.log`
-4. **Scrapers**: All scrapers available with default settings
+4. **Scrapers**: Only `r18dev` is enabled.
 5. **Server**: Binds to `localhost:8765`
 6. **Security**: Empty allowed directories denies all API file access (secure by default). Configure `api.security.allowed_directories` to enable access.
 
@@ -1406,6 +1427,7 @@ When no configuration file exists:
 For most use cases, you only need to customize:
 
 ```yaml
+config_version: 3
 # Required for API file operations (empty allowed_directories denies all access)
 api:
   security:
@@ -1494,7 +1516,7 @@ scrapers:
       backup:
         url: ""
         username: ""
-        password: 
+        password: ""
 ```
 
 ### File Matching Defaults
@@ -1558,6 +1580,8 @@ output:
   # Move files instead of copying (default: false / copy). Persisted by the TUI Settings toggle.
   move_files: false
   rename_file: true
+  rename_folder_in_place: false
+  allow_revert: false
   group_actress: false
   # group_actress_name: "@Group"
   # group_unknown_actress_name: "@Unknown"
@@ -1617,6 +1641,7 @@ system:
   umask: "002"
   version_check_enabled: true
   version_check_interval_hours: 24
+  version_check_stable_only: false
   temp_dir: data/temp
   image_cache_enabled: true
   image_cache_ttl_hours: 168
@@ -1689,6 +1714,7 @@ metadata:
       base_url: "http://localhost:11434/v1"
       api_key: ""
       model: ""
+      enable_thinking: false
     anthropic:
       base_url: "https://api.anthropic.com"
       api_key: ""
@@ -1720,12 +1746,12 @@ database.
 
 ### How Defaults Are Applied
 
-1. **First run**: If no config file exists, Javinizer creates one with all defaults
-2. **Config migration**: If config file has older `config_version`, missing fields are filled with defaults
+1. **First run**: Javinizer creates a minimal v3 file and reads omitted settings from defaults.
+2. **Config migration**: Javinizer backs up v0 through v2 files and replaces their settings with defaults.
 3. **Environment overrides**: Environment variables override both config and defaults
 4. **CLI flags**: Command-line flags override all other sources
 
-To view your current configuration with all defaults applied:
+To view a summary of the active configuration:
 
 ```bash
 javinizer info
@@ -1775,11 +1801,11 @@ PGID=1000
 UMASK=022
 ```
 
-Use with Docker Compose:
+The repository's `docker-compose.yml` loads `.env` into both Javinizer services. Keep that file in place. `--env-file` selects values for Compose variable substitution, not a replacement for the service's `env_file`. To pass a different file into the container, change the service's `env_file` too.
 
 ```bash
 # Development
-docker compose --env-file .env.dev up
+docker compose --env-file .env.dev up javinizer-dev
 
 # Production
 docker compose --env-file .env.prod up
@@ -1817,10 +1843,7 @@ services:
   javinizer:
     image: ghcr.io/javinizer/javinizer-go:latest
     volumes:
-      - ./config/prod:/config:ro  # Production config
-      - ./data:/data
-    environment:
-      - JAVINIZER_CONFIG=/config/config.yaml
+      - ./data/prod:/javinizer  # Writable config, database, logs, and temporary files
 ```
 
 ### Common Environment-Specific Settings
@@ -1845,7 +1868,7 @@ api:
 - Production: `JAVINIZER_DB=/var/lib/javinizer/javinizer.db`
 
 **CORS origins (per environment):**
-- Development: `http://localhost:*`
+- Development: `http://localhost:5174`
 - Production: `https://your-domain.com`
 
 ### Secrets Management
@@ -1858,26 +1881,11 @@ For production deployments, avoid storing sensitive values in config files:
 export OPENAI_API_KEY=sk-...
 export DEEPL_API_KEY=...
 
-# Scraper API keys
-export JAVSTASH_API_KEY=...
-
 # GitHub token for version check
 export GH_TOKEN=ghp_...
 ```
 
-**Using Docker secrets:**
-```yaml
-services:
-  javinizer:
-    environment:
-      - OPENAI_API_KEY_FILE=/run/secrets/openai_api_key
-    secrets:
-      - openai_api_key
-
-secrets:
-  openai_api_key:
-    file: ./secrets/openai_api_key.txt
-```
+**Using Docker secrets:** Javinizer reads `OPENAI_API_KEY`, not `OPENAI_API_KEY_FILE`. If you mount a secret as a file, configure your launcher to read it and export `OPENAI_API_KEY` before starting Javinizer.
 
 **Using Kubernetes secrets:**
 ```yaml

@@ -4,7 +4,7 @@ config_version: 3
 #
 # Setup endpoint protection (first-arriver takeover prevention):
 # Set JAVINIZER_SETUP_SECRET environment variable to require a bootstrap secret
-# for the /auth/setup endpoint. If not set, setup is only available from localhost.
+# for POST /api/v1/auth/setup. Otherwise, setup requires loopback or a trusted CIDR.
 # Example: export JAVINIZER_SETUP_SECRET="my-secret-key"
 # When set, include X-Setup-Secret: my-secret-key header in the setup request.
 #
@@ -96,7 +96,7 @@ scrapers:
     referer: https://www.dmm.co.jp/
     # HTTP client timeout in seconds (default: 30)
     timeout_seconds: 30
-    # Overall request timeout in seconds (default: 60)
+    # Time budget for all scrapers per movie in seconds (default: 180)
     request_timeout_seconds: 180
     priority:
         - r18dev
@@ -247,7 +247,7 @@ scrapers:
         base_url: "https://adult.contents.fc2.com"
     javstash:
         enabled: false # Opt-in - requires API key from javstash.org
-        api_key: "" # API key for authentication (or set JAVSTASH_API_KEY env var)
+        api_key: "" # Required when the JAVStash scraper is enabled
         base_url: "https://javstash.org/graphql"
         language: en # en | ja
     # Image-only sources: they return a cover/poster only when it is larger

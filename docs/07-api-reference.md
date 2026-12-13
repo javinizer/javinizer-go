@@ -1,70 +1,48 @@
 # API Reference
 
-The Javinizer REST API provides programmatic access to all metadata scraping, file organization, and database operations. The API powers the web UI and is fully documented with interactive examples.
+The web UI uses the REST API for scraping, file organization, and catalog management.
 
 ## Overview
 
 - **Base URL**: `http://localhost:8765/api/v1`
 - **Content Type**: `application/json`
-- **Authentication**: Built-in single-user session authentication
+- **Authentication**: A session or an `Authorization: Bearer <token>` header
 - **WebSocket**: Real-time progress updates at `/ws/progress`
 
 ## Getting Started
 
 ### Start the API Server
 
-**Using Docker (recommended):**
+Start the server with `javinizer web`. It uses `server.port`, which defaults to `8765`. For a single run on another port, use `javinizer web --port 9000` and change the port in the examples below.
+
+For containers, follow the [Docker quick start](../README.md#start-with-docker). The server checks the connecting address on first setup, so publishing the port alone does not grant setup access.
+
+### Interactive API documentation
+
+[Scalar](http://localhost:8765/docs) and [Swagger UI](http://localhost:8765/swagger/index.html) both use the [generated specification](http://localhost:8765/swagger/doc.json). It does not include every route. For example, see [Profiles](#profiles) below for the profile endpoints. The [server route test](../internal/api/server/server_test.go) checks the registered paths and methods.
+
+### First-run authentication setup
+
+Before you create an administrator account, protected routes return `503`. Open [the web UI](http://localhost:8765/) on the server machine to set up the account, or use the API below. The web UI stores its cookie in your browser. To create a separate cookie for curl after browser setup, use `/api/v1/auth/login` instead of `/api/v1/auth/setup` and supply your existing username.
+
+This Bash example uses `jq` to encode the password without putting it in shell history. Run it in a private directory. Choose a unique password of at least eight characters. If `JAVINIZER_SETUP_SECRET` is set, setup also requires the matching `X-Setup-Secret` header.
+
 ```bash
-docker run --rm -p 8765:8765 \
-  -v "$(pwd)/data:/javinizer" \
-  -v "/path/to/media:/media" \
-  ghcr.io/javinizer/javinizer-go:latest
+umask 077
+read -rsp 'Password: ' password
+printf '\n'
+printf '%s' "$password" | jq -Rs '{username:"admin",password:.}' | \
+  curl -fsS -c cookies.txt -H 'Content-Type: application/json' \
+    --data-binary @- http://localhost:8765/api/v1/auth/setup
+unset password
+curl -fsS -b cookies.txt http://localhost:8765/api/v1/movies
 ```
 
-**Using CLI:**
-```bash
-javinizer web
-```
+Keep `cookies.txt` private. The examples below use `-b cookies.txt` to send the session cookie. Use the same hostname throughout so curl can match the cookie to the server.
 
-**Custom port:**
-```bash
-javinizer web --port 9000
-```
-Or set `server.port` in `config.yaml` (default `8765`).
-
-### Interactive API Documentation
-
-The API server provides two interactive documentation interfaces:
-
-- **Scalar UI**: [http://localhost:8765/docs](http://localhost:8765/docs) - Modern, user-friendly API explorer
-- **Swagger UI**: [http://localhost:8765/swagger/index.html](http://localhost:8765/swagger/index.html) - Traditional OpenAPI spec viewer
-
-These interfaces provide:
-- Complete request/response schemas
-- Try-it-now functionality
-- Code generation for multiple languages
-- Authentication testing
-
-### First-Run Authentication Setup
-
-On first startup, protected API routes return `503` until credentials are configured.
-
-1. Start server: `javinizer web`
-2. Open Web UI at `http://localhost:8765/`
-3. Create default username/password in the setup screen
-4. Session cookie is issued automatically after setup
-
-**CLI setup example (cookie jar):**
-```bash
-curl -X POST http://localhost:8765/api/v1/auth/setup \
-  -H "Content-Type: application/json" \
-  -c cookies.txt \
-  -d '{"username":"admin","password":"password123"}'
-```
-
-**Reset credentials:**
+**Reset credentials:** Keep the server private until setup is complete. Resetting the login does not revoke API tokens stored in the database.
 1. Stop server
-2. Delete `auth.credentials.json` (next to `config.yaml`)
+2. Move `auth.credentials.json` and any `auth.sessions.json` from the active config directory into a secure backup directory.
 3. Restart server and run setup again
 
 ## API Endpoints
@@ -83,14 +61,14 @@ Scrape, retrieve, and manage movie metadata.
 
 **Example - Scrape movie:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/scrape \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/scrape \
   -H "Content-Type: application/json" \
   -d '{"id": "IPX-535"}'
 ```
 
 **Example - List movies:**
 ```bash
-curl http://localhost:8765/api/v1/movies
+curl -b cookies.txt http://localhost:8765/api/v1/movies
 ```
 
 ### Confirmed offline actress-name jobs
@@ -114,6 +92,11 @@ Manage actress database with images and metadata.
 | `POST` | `/api/v1/actresses` | Create new actress entry |
 | `PUT` | `/api/v1/actresses/:id` | Update actress metadata |
 | `DELETE` | `/api/v1/actresses/:id` | Delete actress from database |
+| `GET` | `/api/v1/actresses/alias-group` | Look up the alias group for `?name=...` |
+| `GET` | `/api/v1/actresses/collisions` | List credit conflicts |
+| `POST` | `/api/v1/actresses/collisions/:id/resolve` | Resolve a conflict |
+| `POST` | `/api/v1/actresses/credits/:id/override` | Change a movie-specific credit override |
+| `POST` | `/api/v1/actresses/credits/:id/suppress` | Change credit suppression |
 | `POST` | `/api/v1/actresses/merge/preview` | Preview a target/source merge and field conflicts |
 | `POST` | `/api/v1/actresses/merge` | Apply a target/source merge with conflict resolutions |
 | `GET` | `/api/v1/actresses/export` | Export the full actress database as a JSON array (streamed) |
@@ -145,7 +128,7 @@ merging an identity is likewise a separate catalog action, not a queue decision.
 
 **Example - Search actresses:**
 ```bash
-curl "http://localhost:8765/api/v1/actresses/search?q=Sakura"
+curl -b cookies.txt "http://localhost:8765/api/v1/actresses/search?q=Sakura"
 ```
 
 **Example - Merge preview:**
@@ -156,14 +139,14 @@ Preview adds `policy` and `fields` alongside the existing `conflicts`, `default_
 Execution recomputes decisions against transaction-current rows rather than persisting preview values. The source is deleted atomically with the merge; retaining target DMM ID zero may discard a positive source DMM ID. The policy does not freeze aliases, credits, actor identity, ownership, origin, quarantine or associations, whose existing protected semantics remain unchanged.
 
 ```bash
-curl -X POST http://localhost:8765/api/v1/actresses/merge/preview \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/actresses/merge/preview \
   -H "Content-Type: application/json" \
   -d '{"target_id": 12, "source_id": 34}'
 ```
 
 **Example - Apply merge:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/actresses/merge \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/actresses/merge \
   -H "Content-Type: application/json" \
   -d '{
     "target_id": 12,
@@ -191,7 +174,7 @@ The inline `aliases` field (for example, `Stage A|Stage B`) is stored metadata o
 
 **Example - Import actresses:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/actresses/import \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/actresses/import \
   -H "Content-Type: application/json" \
   -d '{
     "actresses": [
@@ -238,8 +221,13 @@ Batch scraping workflow with job tracking and WebSocket progress updates.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/batch` | List batch jobs |
-| `POST` | `/api/v1/batch/scrape` | Start batch scrape job for a directory or file list |
+| `POST` | `/api/v1/batch/scrape` | Start a job with a list of file paths |
 | `GET` | `/api/v1/batch/:id` | Get batch job status and results |
+| `PATCH` | `/api/v1/batch/:id/profile` | Change the job's profile with `profile_id` |
+| `GET` | `/api/v1/batch/:id/results/:resultId/sources` | Inspect scraper sources |
+| `GET` | `/api/v1/batch/:id/results/:resultId/existing-nfo` | Read existing NFO data |
+| `POST` | `/api/v1/batch/:id/results/:resultId/field-override` | Override a metadata field |
+| `POST` | `/api/v1/batch/:id/results/:resultId/display-title-preview` | Preview a display title |
 | `DELETE` | `/api/v1/batch/:id` | Delete a batch job |
 | `POST` | `/api/v1/batch/:id/cancel` | Cancel a running batch job |
 | `POST` | `/api/v1/batch/:id/video-collisions` | Review video destinations and issue snapshot-bound decision receipts |
@@ -254,24 +242,28 @@ Batch scraping workflow with job tracking and WebSocket progress updates.
 | `POST` | `/api/v1/batch/:id/movies/batch-exclude` | Bulk exclude movies from organization |
 | `POST` | `/api/v1/batch/:id/movies/batch-rescrape` | Bulk re-scrape movies with merge strategies |
 
+Use `result_id` from the job response for `:resultId`. This UUID stays stable when a movie ID changes. Bulk exclusion takes `result_ids`, while bulk rescrape takes `movie_ids`.
+
 Video collision policy defaults to `fail`, independently of NFO/artwork overwrite. See [Existing Video Destinations](video-collision-policy.md) for `skip`/`replace`, exact per-endpoint review receipts, and stale-decision/recovery contracts.
+
+Scan a directory with `POST /api/v1/scan` first. Pass the selected `files[].path` strings in `files`, not the directory or the scan result objects. Use `profile_id` to select a profile. The web UI sends a versioned `apply_plan` with the [Browse operation and output choices](14-user-guide.md#browse-browse). If you also supply legacy fields such as `update` or `operation_mode`, they must agree with the plan. Scraping creates a job for review. Call `update` for `leave-in-place` or `organize` for the other operations, including `metadata-artwork`.
 
 **Example - Start batch scrape:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/batch/scrape \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/batch/scrape \
   -H "Content-Type: application/json" \
-  -d '{"directory": "/media/unsorted"}'
+  -d '{"files":["/media/unsorted/IPX-535.mp4"],"apply_plan":{"version":1,"video_operation":"organize","destination":"/media/library","nfo_output":"write","media_policy":"missing"}}'
 ```
 
-**Example - Get batch job status:**
+**Example - Get batch job status:** Replace the example ID with the returned `job_id`.
 ```bash
-curl http://localhost:8765/api/v1/batch/abc-123-def
+curl -b cookies.txt http://localhost:8765/api/v1/batch/550e8400-e29b-41d4-a716-446655440000
 ```
 
 **`manual_inputs` (PR #68):** `POST /api/v1/batch/scrape` accepts a `manual_inputs` object keyed by file path. Each value is either a JAV ID (scrapes as that ID, bypassing the matcher) or a URL (scrapes with URL-compatible scrapers). This powers the web UI's Manual Scrape flow.
 
 ```bash
-curl -X POST http://localhost:8765/api/v1/batch/scrape \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/batch/scrape \
   -H "Content-Type: application/json" \
   -d '{
     "files": ["/media/unsorted/vid1.mp4", "/media/unsorted/vid2.mp4"],
@@ -282,7 +274,7 @@ curl -X POST http://localhost:8765/api/v1/batch/scrape \
   }'
 ```
 
-**Rescrape merge strategies:** `POST /api/v1/batch/:id/results/:resultId/rescrape` and `POST /api/v1/batch/:id/movies/batch-rescrape` accept merge-strategy fields (`preset`, `scalar_strategy`, `array_strategy`) so re-scraped metadata can be merged with the existing NFO instead of replacing it. See the `update` command in the [CLI Reference](./03-cli-reference.md#update) for the strategy values.
+**Rescrape merge strategies:** `POST /api/v1/batch/:id/results/:resultId/rescrape` and `POST /api/v1/batch/:id/movies/batch-rescrape` accept merge-strategy fields (`preset`, `scalar_strategy`, `array_strategy`) so re-scraped metadata can be merged with the previous batch result instead of replacing it. See the `update` command in the [CLI Reference](./03-cli-reference.md#update) for the strategy values.
 
 ### Jobs (History / Revert)
 
@@ -313,12 +305,12 @@ Browse filesystem, scan directories, and preview organization results.
 
 **Example - Scan directory:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/scan \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/scan \
   -H "Content-Type: application/json" \
   -d '{"path": "/media"}'
 ```
 
-**Security Note:** File operations respect `allowed_directories` and `denied_directories` in `config.yaml`. Docker deployments auto-detect `/media` as allowed. Manual deployments must explicitly configure allowed paths.
+See [Directory Security](#directory-security) for the difference between browsing for configuration and scanning files.
 
 ### System
 
@@ -332,6 +324,11 @@ Configuration, proxy testing, and scraper management.
 | `POST` | `/api/v1/auth/logout` | Logout and clear session cookie |
 | `GET` | `/api/v1/config` | Get current configuration |
 | `PUT` | `/api/v1/config` | Update configuration (saves to file) |
+| `PUT` | `/api/v1/config/security` | Update security settings |
+| `GET` | `/api/v1/scrapers/javlibrary/name-overrides/:sourceID` | Read a JavLibrary name correction |
+| `PUT` | `/api/v1/scrapers/javlibrary/name-overrides/:sourceID` | Save a JavLibrary name correction |
+| `POST` | `/api/v1/desktop/upgrade` | Start a desktop upgrade on a supported install |
+| `GET` | `/api/v1/desktop/upgrade/status` | Check desktop upgrade status |
 | `GET` | `/api/v1/scrapers` | List available scrapers and status |
 | `POST` | `/api/v1/proxy/test` | Test proxy connection |
 | `POST` | `/api/v1/translation/models` | Get available translation models |
@@ -346,7 +343,7 @@ curl -b cookies.txt http://localhost:8765/api/v1/config
 
 **Example - Test proxy:**
 ```bash
-curl -X POST http://localhost:8765/api/v1/proxy/test \
+curl -b cookies.txt -X POST http://localhost:8765/api/v1/proxy/test \
   -H "Content-Type: application/json" \
   -d '{
     "mode": "direct",
@@ -357,9 +354,32 @@ curl -X POST http://localhost:8765/api/v1/proxy/test \
   }'
 ```
 
+### Profiles
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/v1/profiles` | List profiles |
+| `POST` | `/api/v1/profiles` | Create a profile |
+| `GET` | `/api/v1/profiles/:id` | Read a profile |
+| `PUT` | `/api/v1/profiles/:id` | Update a profile |
+| `DELETE` | `/api/v1/profiles/:id` | Delete a profile |
+| `GET` | `/api/v1/profiles/:id/export` | Export a profile |
+| `POST` | `/api/v1/profiles/import` | Import a profile |
+
+### R18.dev dump
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/v1/r18dev/dump/status` | Check local dump status |
+| `GET` | `/api/v1/r18dev/dump/search` | Search the local dump |
+| `POST` | `/api/v1/r18dev/dump/download` | Start a download |
+| `POST` | `/api/v1/r18dev/dump/update` | Start an update |
+| `POST` | `/api/v1/r18dev/dump/upload` | Upload a dump |
+| `DELETE` | `/api/v1/r18dev/dump` | Clear the dump |
+
 ### History
 
-Track and rollback file organization operations.
+List and delete history records. To undo file operations, use the job revert endpoints.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -370,7 +390,7 @@ Track and rollback file organization operations.
 
 **Example - List history:**
 ```bash
-curl http://localhost:8765/api/v1/history
+curl -b cookies.txt http://localhost:8765/api/v1/history
 ```
 
 ### Resources
@@ -379,16 +399,16 @@ Serve temporary and persistent image files.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/v1/temp/posters/:jobId/:filename` | Serve temporary poster from batch job |
-| `GET` | `/api/v1/temp/image` | Serve temporary image with query params |
+| `GET`/`HEAD` | `/api/v1/temp/posters/:jobId/:filename` | Serve temporary poster from batch job |
+| `GET`/`HEAD` | `/api/v1/temp/image` | Serve temporary image with query params |
 | `GET` | `/api/v1/posters/:filename` | Serve cropped poster from database |
 
 **Example - Get temp poster:**
 ```bash
-curl http://localhost:8765/api/v1/temp/posters/abc-123/IPX-535-poster.jpg -o poster.jpg
+curl -b cookies.txt http://localhost:8765/api/v1/temp/posters/abc-123/IPX-535-poster.jpg -o poster.jpg
 ```
 
-**Note:** Temp posters are preserved in `data/temp/posters/{jobID}/` when organization fails, allowing retry without re-scraping.
+Temporary posters use the job's temp directory, normally `data/temp/posters/{jobID}/`. If organization fails, the server keeps them for retry.
 
 ### Genres & Words
 
@@ -397,6 +417,8 @@ Manage genre and word replacements applied during scraping.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/genres` | List all genres in the database |
+| `GET`/`POST`/`PUT`/`DELETE` | `/api/v1/genres/ignored` | List, add, replace, or remove ignored genres |
+| `GET`/`POST`/`PUT`/`DELETE` | `/api/v1/genres/favorites` | List, add, replace, or remove favorite genres |
 | `GET` | `/api/v1/genres/replacements` | List genre replacements |
 | `POST` | `/api/v1/genres/replacements` | Create a genre replacement |
 | `PUT` | `/api/v1/genres/replacements` | Update a genre replacement |
@@ -438,7 +460,7 @@ Structured event log access.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/health` | Health check endpoint (returns `200 OK`) |
-| `GET` | `/ws/progress` | WebSocket endpoint for real-time updates (requires auth session) |
+| `GET` | `/ws/progress` | WebSocket endpoint for real-time updates (session or bearer token) |
 | `GET` | `/docs` | Scalar interactive API documentation |
 | `GET` | `/swagger/*` | Swagger UI and OpenAPI spec |
 | `GET`/`HEAD` | `/docs/openapi.json` | Raw OpenAPI spec (JSON) backing the docs UIs |
@@ -446,7 +468,7 @@ Structured event log access.
 ## WebSocket
 
 The `/ws/progress` endpoint provides real-time progress updates for batch operations.
-An authenticated session cookie is required.
+The browser example uses an authenticated session cookie. Non-browser clients can send a bearer token in the upgrade request. The server also checks the request origin.
 
 **Connect to WebSocket:**
 ```javascript
@@ -461,20 +483,19 @@ ws.onmessage = (event) => {
 **Message Format:**
 ```json
 {
-  "job_id": "abc-123-def",
-  "type": "progress",
-  "file": "IPX-535.mp4",
-  "progress": 0.75,
-  "message": "Downloading poster...",
-  "bytes_processed": 1024000
+  "job_id": "550e8400-e29b-41d4-a716-446655440000",
+  "file_index": 0,
+  "file_path": "/media/unsorted/IPX-535.mp4",
+  "status": "success",
+  "progress": 100,
+  "message": "Scrape completed",
+  "total_files": 2,
+  "completed": 1,
+  "failed": 0
 }
 ```
 
-**Event Types:**
-- `progress` - Task progress update (0.0 to 1.0)
-- `complete` - Task completed successfully
-- `error` - Task failed with error message
-- `cancelled` - Job cancelled by user
+Filter frames by `job_id`. A file can reach `progress: 100` before the job finishes. Use `completed`, `failed`, and `total_files` for counts. Apply sends `organization_completed` or `update_completed` in `status` when the phase ends. Read the job for per-file outcomes. Optional fields include `error`, `message_code`, `message_args`, `apply_generation`, and `recovery_warning`.
 
 **Use Cases:**
 - Real-time batch scrape progress
@@ -489,15 +510,10 @@ The API includes CORS middleware for browser-based frontends. Configure in `conf
 ```yaml
 api:
   security:
-    # Allow all origins (development only)
-    allowed_origins: ["*"]
-
-    # Specific origins (recommended for production)
-    # allowed_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
-
-    # Same-origin only (most secure)
-    # allowed_origins: []
+    allowed_origins: ["http://localhost:5174", "http://127.0.0.1:5174"]
 ```
+
+Use exact origins, including the scheme and port. The server ignores `*`. An empty list permits same-origin browser access only.
 
 ## Directory Security
 
@@ -515,44 +531,32 @@ api:
 ```
 
 **Behavior:**
-- Empty `allowed_directories` = deny all (secure by default)
-- Docker auto-detects `/media` as allowed
-- Attempts to access denied paths return `403 Forbidden`
+- Without a usable allowed directory, scans and normal file operations are denied. The Docker image sets `JAVINIZER_INIT_ALLOWED_DIRECTORIES=/media` for new configurations. It does not add a mount to an existing allowlist.
+- For directory selection in Settings, `/browse` and `/browse/autocomplete` accept `"scope":"configure"`. This permits directory discovery outside the allowlist. Denied paths and UNC restrictions still apply. This scope does not authorize scanning or thumbnail access.
 
 ## Error Responses
 
-Standard error format:
+The shared error response has an `error` string. Handlers can include `code`, `params`, `errors`, or `video_collision_review`.
 
 ```json
-{
-  "error": "Not Found",
-  "message": "The requested resource does not exist",
-  "path": "/api/v1/movies/INVALID-ID",
-  "method": "GET"
-}
+{"error": "Movie not found"}
 ```
 
 **Common HTTP Status Codes:**
 - `200 OK` - Success
 - `201 Created` - Resource created
 - `400 Bad Request` - Invalid request body or parameters
+- `401 Unauthorized` - Missing or invalid credentials
 - `403 Forbidden` - Directory access denied
+- `409 Conflict` - Conflicting or stale request
+- `429 Too Many Requests` - Rate limit reached
+- `503 Service Unavailable` - Authentication setup required or service unavailable
 - `404 Not Found` - Resource not found
 - `500 Internal Server Error` - Server error
 
 ## Complete Documentation
 
-For full request/response schemas, examples, and interactive testing, visit:
-
-- **Scalar UI**: [http://localhost:8765/docs](http://localhost:8765/docs) - Recommended for exploration
-- **Swagger UI**: [http://localhost:8765/swagger/index.html](http://localhost:8765/swagger/index.html) - Full OpenAPI spec
-
-These interfaces provide complete documentation including:
-- Request body schemas
-- Response models
-- Query parameter validation
-- Example requests for all endpoints
-- Try-it-now functionality
+Use [Scalar](http://localhost:8765/docs) or [Swagger UI](http://localhost:8765/swagger/index.html) to try documented operations. For routes or fields missing from the generated spec, check the [route registration](../internal/api/server/routes.go), [domain handlers](../internal/api/), and [shared request and response types](../internal/api/contracts/).
 
 ---
 
