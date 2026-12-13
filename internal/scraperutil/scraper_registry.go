@@ -50,10 +50,13 @@ type ScraperDeps struct {
 	GlobalProxy *models.ProxyConfig
 	// DownloadProxy is the global download proxy, set only when it routes
 	// every download; scrapers that check media URLs use it.
-	DownloadProxy *models.ProxyConfig
-	FlareSolverr  models.FlareSolverrConfig
-	ContentIDRepo models.ContentIDMappingRepositoryInterface
-	R18DevDump    models.R18DevDumpLookup
+	DownloadProxy        *models.ProxyConfig
+	FlareSolverr         models.FlareSolverrConfig
+	ContentIDRepo        models.ContentIDMappingRepositoryInterface
+	R18DevDump           models.R18DevDumpLookup
+	R18DevDumpStrategy   string
+	R18DevDumpMaxAgeDays int
+	RequiredFields       []string
 	// ActressLookup reads stored actresses; nil when no database is open.
 	ActressLookup models.ActressDMMIDLookup
 

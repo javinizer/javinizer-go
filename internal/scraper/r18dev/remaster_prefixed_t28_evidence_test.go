@@ -22,7 +22,7 @@ func prefixedT28EvidenceStore(t *testing.T, cid, dvd string) *r18devdump.Store {
 		dvd = `\N`
 	}
 	path := filepath.Join(t.TempDir(), "identity.db")
-	dump := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n" + cid + "\t" + dvd + "\n\\.\n"
+	dump := "COPY public.derived_video (content_id, dvd_id, title_en) FROM stdin;\n" + cid + "\t" + dvd + "\tIdentity fixture\n\\.\n"
 	_, err := r18devdump.Import(context.Background(), strings.NewReader(dump), path, r18devdump.ImportOptions{})
 	require.NoError(t, err)
 	store, err := r18devdump.Open(path)

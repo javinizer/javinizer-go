@@ -335,6 +335,8 @@ metadata:
     r18dev_dump:
         enabled: true  # Activates automatically once the dump is downloaded
         path: data/r18dev/r18dev_dump.db  # Sidecar SQLite path (relative to working dir)
+        lookup_strategy: balanced  # balanced prefers complete local metadata; legacy fetches candidates over HTTP
+        max_age_days: 0  # Maximum age by UTC source date; 0 disables expiry
 
     # Metadata translation pipeline
     translation:

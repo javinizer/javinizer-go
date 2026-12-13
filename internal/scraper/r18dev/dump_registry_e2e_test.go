@@ -27,8 +27,8 @@ import (
 func TestE2E_RegistryConstruction_DumpInjected(t *testing.T) {
 	// Seed a real dump sidecar on disk.
 	dumpPath := filepath.Join(t.TempDir(), "r18dev_dump.db")
-	dump := "COPY public.derived_video (content_id, dvd_id) FROM stdin;\n" +
-		"118ipx00535\tIPX-535\n" +
+	dump := "COPY public.derived_video (content_id, dvd_id, title_en) FROM stdin;\n" +
+		"118ipx00535\tIPX-535\tLocal title\n" +
 		"\\.\n"
 	_, err := r18devdump.Import(context.Background(), strings.NewReader(dump), dumpPath, r18devdump.ImportOptions{
 		SourceDate: "2026-04-28",

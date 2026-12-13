@@ -310,8 +310,10 @@ type tagDatabaseConfig struct {
 // When enabled and the dump database is present, the r18.dev scraper consults
 // it for exact content_id resolution before falling back to live HTTP probing.
 type R18DevDumpConfig struct {
-	Enabled bool   `yaml:"enabled" json:"enabled"` // Consult local dump before HTTP content_id resolution
-	Path    string `yaml:"path" json:"path"`       // Sidecar SQLite path (empty = default data/r18dev/r18dev_dump.db)
+	Enabled        bool   `yaml:"enabled" json:"enabled"` // Consult local dump before HTTP content_id resolution
+	Path           string `yaml:"path" json:"path"`       // Sidecar SQLite path (empty = default data/r18dev/r18dev_dump.db)
+	LookupStrategy string `yaml:"lookup_strategy" json:"lookup_strategy"`
+	MaxAgeDays     int    `yaml:"max_age_days" json:"max_age_days"`
 }
 
 // completenessConfig holds completeness scoring configuration

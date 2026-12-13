@@ -8362,6 +8362,12 @@ const docTemplate = `{
                     "description": "Consult local dump before HTTP content_id resolution",
                     "type": "boolean"
                 },
+                "lookup_strategy": {
+                    "type": "string"
+                },
+                "max_age_days": {
+                    "type": "integer"
+                },
                 "path": {
                     "description": "Sidecar SQLite path (empty = default data/r18dev/r18dev_dump.db)",
                     "type": "string"

@@ -493,6 +493,16 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("output.poster_fallback_mode must be one of: legacy, center, fit")
 	}
 
+	dump := cfg.Metadata.R18DevDump
+	switch dump.LookupStrategy {
+	case "", "balanced", "legacy":
+	default:
+		return fmt.Errorf("metadata.r18dev_dump.lookup_strategy must be balanced or legacy")
+	}
+	if dump.MaxAgeDays < 0 {
+		return fmt.Errorf("metadata.r18dev_dump.max_age_days must be non-negative")
+	}
+
 	// --- Cross-field validators ---
 
 	if err := ValidateOfflineScrapeEvidence(cfg.Metadata.OfflineScrapeEvidence); err != nil {

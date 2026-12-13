@@ -56,7 +56,11 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		},
 		Priority: 100,
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
-			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr, deps.R18DevDump, deps.DownloadProxy), nil
+			s := newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr, deps.R18DevDump, deps.DownloadProxy)
+			s.legacyDump = deps.R18DevDumpStrategy == "legacy"
+			s.dumpMaxAgeDays = deps.R18DevDumpMaxAgeDays
+			s.requiredFields = deps.RequiredFields
+			return s, nil
 		},
 		ValidateFn: validateScraperSettings,
 	})

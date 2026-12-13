@@ -400,6 +400,48 @@ func TestSqliteTableName_DefaultAndMapped(t *testing.T) {
 // LookupByDVDID, LookupByContentID, LookupMovie, and Stats. Dropping the
 // videos table makes every query against it fail at runtime with a real error
 // (not sql.ErrNoRows), exercising the error-return paths.
+func TestLookupMovieByContentID(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "dump.db")
+	fixture := strings.NewReplacer("118abw00013", mixedCaseContentID, "118abw013", mixedCaseContentID, "ABW-013", `\N`).Replace(fullDump)
+	_, err := Import(ctx, strings.NewReader(fixture), path, ImportOptions{})
+	require.NoError(t, err)
+	alterFixture(t, path, `INSERT INTO videos (content_id, dvd_id, service_code) VALUES
+		('duplicate', 'ABC-001', 'digital'), ('duplicate', NULL, 'dvd'), ('unique', 'ABC-002', 'dvd')`)
+	store, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	movie, err := store.LookupMovieByContentID(ctx, mixedCaseContentID)
+	require.NoError(t, err)
+	require.Equal(t, mixedCaseContentID, movie.ContentID)
+	require.Empty(t, movie.DVDID)
+	require.Equal(t, "You Can't Make A Sound", movie.TitleEn)
+	require.Equal(t, "Prestige", movie.Maker.NameEn)
+	require.Len(t, movie.Actresses, 1)
+	require.Len(t, movie.Categories, 2)
+	require.Contains(t, movie.TrailerURL, mixedCaseContentID)
+	_, err = store.LookupMovie(ctx, mixedCaseContentID)
+	require.ErrorIs(t, err, models.ErrDumpMiss)
+
+	movie, err = store.LookupMovieByContentID(ctx, "unique")
+	require.NoError(t, err)
+	require.Equal(t, "ABC-002", movie.DVDID)
+	for _, id := range []string{"", "missing", "duplicate", "ABC-002", strings.ToLower(mixedCaseContentID), " " + mixedCaseContentID} {
+		movie, err := store.LookupMovieByContentID(ctx, id)
+		require.ErrorIs(t, err, models.ErrDumpMiss, id)
+		require.Nil(t, movie, id)
+	}
+	_, err = (*Store)(nil).LookupMovieByContentID(ctx, mixedCaseContentID)
+	require.ErrorIs(t, err, models.ErrDumpMiss)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	movie, err = store.LookupMovieByContentID(canceled, mixedCaseContentID)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, movie)
+}
+
 func TestLookup_QueryErrorsPropagated(t *testing.T) {
 	path := seedDump(t, "118ipx00535	IPX-535")
 
@@ -430,6 +472,10 @@ func TestLookup_QueryErrorsPropagated(t *testing.T) {
 	if _, err := store.LookupMovie(ctx, "IPX-535"); err == nil || errors.Is(err, models.ErrDumpMiss) {
 		t.Errorf("LookupMovie: expected a real error, got %v", err)
 	}
+	movie, err := store.LookupMovieByContentID(ctx, "118ipx00535")
+	require.Nil(t, movie)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, models.ErrDumpMiss)
 	if _, err := store.Stats(ctx); err == nil {
 		t.Errorf("Stats: expected an error, got nil")
 	}

@@ -5,13 +5,15 @@
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import { apiClient as api } from '$lib/api/client';
 	import { websocketStore } from '$lib/stores/websocket';
-	import type { DumpSearchResult, DumpStatus } from '$lib/api/types';
+	import type { DumpSearchResult, DumpStatus, R18DevDumpConfig } from '$lib/api/types';
 	import { Download, RefreshCw, Search, CheckCircle, AlertCircle, Database, Trash2, Upload } from 'lucide-svelte';
 
 	interface Props {
-		onConfigChange?: (enabled: boolean) => void;
+		dump?: R18DevDumpConfig;
+		inputClass?: string;
+		selectClass?: string;
 	}
-	let { onConfigChange }: Props = $props();
+	let { dump, inputClass, selectClass }: Props = $props();
 
 	let status: DumpStatus | null = $state(null);
 	let loading = $state(false);
@@ -101,8 +103,7 @@
 
 	// upload shares the download progress plumbing: after the 202 staging
 	// response the same WS phases (downloading → importing → done/error) and
-	// status polling apply. File selection never touches settings state or
-	// the config-change callback.
+	// status polling apply.
 	async function upload(file: File) {
 		dumpOperationVersion++;
 		downloadError = '';
@@ -286,7 +287,7 @@
 	async function toggleDumpEnabled() {
 		dumpOperationVersion++;
 		dumpEnabled = !dumpEnabled;
-		onConfigChange?.(dumpEnabled);
+		if (dump) dump.enabled = dumpEnabled;
 		try {
 			const cfg = await api.config.getConfig();
 			const meta = (cfg as any).metadata || {};
@@ -297,7 +298,7 @@
 		} catch (e) {
 			// Revert on error
 			dumpEnabled = !dumpEnabled;
-			onConfigChange?.(dumpEnabled);
+			if (dump) dump.enabled = dumpEnabled;
 			downloadError = e instanceof Error ? e.message : m.settings_r18dev_update_config_failed();
 		}
 	}
@@ -356,6 +357,36 @@
 			<span class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform {dumpEnabled ? 'translate-x-6' : 'translate-x-1'}"></span>
 		</button>
 	</div>
+
+	{#if dump}
+		<div class="grid gap-4 mb-4 sm:grid-cols-2">
+			<label class="text-sm font-medium">
+				{m.settings_r18dev_lookup_strategy()}
+				<select
+					class={selectClass}
+					value={dump.lookup_strategy || 'balanced'}
+					onchange={(event) => { dump.lookup_strategy = event.currentTarget.value === 'legacy' ? 'legacy' : 'balanced'; }}
+				>
+					<option value="balanced">{m.settings_r18dev_balanced()}</option>
+					<option value="legacy">{m.settings_r18dev_legacy()}</option>
+				</select>
+			</label>
+			<label class="text-sm font-medium">
+				{m.settings_r18dev_max_age_days()}
+				<input
+					class={inputClass}
+					type="number"
+					min="0"
+					step="1"
+					value={dump.max_age_days ?? 0}
+					onchange={({ currentTarget }) => {
+						if (currentTarget.validity.valid) dump.max_age_days = currentTarget.valueAsNumber || 0;
+						currentTarget.value = String(dump.max_age_days ?? 0);
+					}}
+				/>
+			</label>
+		</div>
+	{/if}
 
 	{#if loading}
 		<div class="flex items-center gap-2 text-sm text-muted-foreground py-4">

@@ -61,6 +61,53 @@ func TestSaveSparse_PackageLevel_TempFile(t *testing.T) {
 	assert.Equal(t, "debug", loaded.Logging.Level)
 }
 
+func TestR18DevDumpSettings(t *testing.T) {
+	cfg := DefaultConfig(nil, nil)
+	require.Equal(t, "balanced", cfg.Metadata.R18DevDump.LookupStrategy)
+	require.Zero(t, cfg.Metadata.R18DevDump.MaxAgeDays)
+	for _, tc := range []struct {
+		strategy string
+		age      int
+		invalid  string
+	}{
+		{"", 0, ""},
+		{"balanced", 1, ""},
+		{"legacy", 0, ""},
+		{"unknown", 0, "lookup_strategy"},
+		{"balanced", -1, "max_age_days"},
+	} {
+		cfg.Metadata.R18DevDump.LookupStrategy = tc.strategy
+		cfg.Metadata.R18DevDump.MaxAgeDays = tc.age
+		err := cfg.Validate()
+		if tc.invalid == "" {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "metadata.r18dev_dump."+tc.invalid)
+		}
+	}
+}
+
+func TestSaveSparse_R18DevDump(t *testing.T) {
+	cs := newMemStorage()
+	path := "/cfg/config.yaml"
+	ctx := BuildSparseSaveContext()
+	cfg := DefaultConfig(nil, nil)
+	cfg.Metadata.R18DevDump.LookupStrategy = "legacy"
+	cfg.Metadata.R18DevDump.MaxAgeDays = 30
+	require.NoError(t, cs.SaveSparse(cfg, path, ctx))
+	loaded, err := cs.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, cfg.Metadata.R18DevDump, loaded.Metadata.R18DevDump)
+
+	loaded.Metadata.R18DevDump.LookupStrategy = ""
+	loaded.Metadata.R18DevDump.MaxAgeDays = 0
+	require.NoError(t, cs.SaveSparse(loaded, path, ctx))
+	reset, err := cs.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "balanced", reset.Metadata.R18DevDump.LookupStrategy)
+	require.Zero(t, reset.Metadata.R18DevDump.MaxAgeDays)
+}
+
 func TestSaveSparse_Method_MissingFileCreatesNew(t *testing.T) {
 	cs := newMemStorage()
 	path := "/cfg/config.yaml"

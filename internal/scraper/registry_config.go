@@ -1,6 +1,8 @@
 package scraper
 
 import (
+	"slices"
+
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -17,7 +19,8 @@ import (
 // Config-bridge reads: cfg.Scrapers.Overrides, cfg.Scrapers.Proxy,
 // cfg.Scrapers.FlareSolverr, cfg.Scrapers.Browser,
 // cfg.Scrapers.TimeoutSeconds, cfg.Scrapers.ScrapeActress,
-// cfg.Output.Download.DownloadProxy
+// cfg.Output.Download.DownloadProxy, cfg.Metadata.RequiredFields,
+// cfg.Metadata.R18DevDump.LookupStrategy, cfg.Metadata.R18DevDump.MaxAgeDays
 func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults map[string]models.ScraperSettings) ScraperRegistryConfig {
 	overrides := make(map[string]models.ScraperSettings, len(names))
 	for _, name := range names {
@@ -46,11 +49,14 @@ func ScraperRegistryConfigFromApp(cfg *config.Config, names []string, defaults m
 		}
 	}
 	return ScraperRegistryConfig{
-		Overrides:     overrides,
-		DownloadProxy: downloadProxy,
-		GlobalProxy:   cfg.Scrapers.Proxy,
-		FlareSolverr:  cfg.Scrapers.FlareSolverr,
-		Browser:       cfg.Scrapers.Browser,
-		ScrapeActress: cfg.Scrapers.ScrapeActress,
+		Overrides:            overrides,
+		DownloadProxy:        downloadProxy,
+		GlobalProxy:          cfg.Scrapers.Proxy,
+		FlareSolverr:         cfg.Scrapers.FlareSolverr,
+		Browser:              cfg.Scrapers.Browser,
+		ScrapeActress:        cfg.Scrapers.ScrapeActress,
+		R18DevDumpStrategy:   cfg.Metadata.R18DevDump.LookupStrategy,
+		R18DevDumpMaxAgeDays: cfg.Metadata.R18DevDump.MaxAgeDays,
+		RequiredFields:       slices.Clone(cfg.Metadata.RequiredFields),
 	}
 }

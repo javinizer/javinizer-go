@@ -381,12 +381,9 @@ javinizer update ~/Videos --preset gap-fill
 
 ### `dump`
 
-Manage the local r18.dev database dump, a SQLite sidecar that maps DMM
-`content_id`s to display `dvd_id`s. When present, the `r18dev` scraper
-consults it for exact `content_id` resolution instead of issuing
-rate-limit-prone HTTP probes — a single local lookup replaces the slowest
-step of a scrape. The feature activates automatically once the dump is
-downloaded; when the file is absent the scraper silently falls back to HTTP.
+Manage the local r18.dev SQLite snapshot. Once you download it, the `r18dev`
+scraper can resolve IDs and read movie metadata locally. If the file is absent,
+the scraper uses HTTP.
 
 ```bash
 javinizer dump download          # Fetch the latest dump and build the lookup database
@@ -412,7 +409,17 @@ metadata:
   r18dev_dump:
     enabled: true                                      # Activates automatically once the dump is downloaded
     path: data/r18dev/r18dev_dump.db                   # Sidecar SQLite path (relative to working dir)
+    lookup_strategy: balanced
+    max_age_days: 0
 ```
+
+`balanced` prefers complete local metadata for direct DVD ID matches and trusted
+canonical content ID candidates, including rows with a null `dvd_id`. Otherwise,
+the scraper checks candidate identities over HTTP in canonical order. `legacy`
+uses direct matches locally and fetches candidates over HTTP. A positive
+`max_age_days` limits local metadata by UTC source date. Use `dump status` to
+check that date. See [Local R18.dev Dump Lookup](./02-configuration.md#local-r18dev-dump-lookup)
+for title, required field, and age checks.
 
 `enabled: true` is the default; the lookup is a no-op until the file exists,
 so it is safe to leave on. Point `path` at a custom location to share one

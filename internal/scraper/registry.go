@@ -27,10 +27,13 @@ type ScraperRegistryConfig struct {
 	GlobalProxy models.ProxyConfig
 	// DownloadProxy is the global download proxy, set only when it routes
 	// every download.
-	DownloadProxy *models.ProxyConfig
-	FlareSolverr  models.FlareSolverrConfig
-	Browser       models.BrowserConfig
-	ScrapeActress bool
+	DownloadProxy        *models.ProxyConfig
+	FlareSolverr         models.FlareSolverrConfig
+	Browser              models.BrowserConfig
+	ScrapeActress        bool
+	R18DevDumpStrategy   string
+	R18DevDumpMaxAgeDays int
+	RequiredFields       []string
 }
 
 // PopulateScraperRegistry populates a scraperutil.ScraperRegistry with scraper instances
@@ -52,6 +55,9 @@ func PopulateScraperRegistry(reg *scraperutil.ScraperRegistry, cfg ScraperRegist
 		}
 		if r18DevDump != nil {
 			deps.R18DevDump = r18DevDump
+			deps.R18DevDumpStrategy = cfg.R18DevDumpStrategy
+			deps.R18DevDumpMaxAgeDays = cfg.R18DevDumpMaxAgeDays
+			deps.RequiredFields = cfg.RequiredFields
 		}
 		if actressLookup != nil {
 			deps.ActressLookup = actressLookup

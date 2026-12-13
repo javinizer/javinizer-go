@@ -5,7 +5,9 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,6 +161,31 @@ func TestNewDefaultScraperRegistry_MultipleScrapers(t *testing.T) {
 
 	scrapers := registry.GetAllInstances()
 	assert.Len(t, scrapers, 3, "Should register all valid scrapers")
+}
+
+func TestR18DumpPolicyFromApp(t *testing.T) {
+	reg := scraperutil.NewScraperRegistry()
+	var got scraperutil.ScraperDeps
+	reg.Register(scraperutil.ScraperRegistration{
+		Name: "r18dev",
+		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
+			got = deps
+			return &testScraper{name: "r18dev", enabled: true}, nil
+		},
+		Defaults: models.ScraperSettings{Enabled: true},
+	})
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.Metadata.R18DevDump.LookupStrategy = "legacy"
+	cfg.Metadata.R18DevDump.MaxAgeDays = 14
+	cfg.Metadata.RequiredFields = []string{"runtime"}
+	options := ScraperRegistryConfigFromApp(cfg, reg.Names(), reg.GetAllDefaults())
+	cfg.Metadata.RequiredFields[0] = "title"
+	store := &r18devdump.Store{}
+	PopulateScraperRegistry(reg, options, nil, store, nil)
+	require.Same(t, store, got.R18DevDump)
+	require.Equal(t, "legacy", got.R18DevDumpStrategy)
+	require.Equal(t, 14, got.R18DevDumpMaxAgeDays)
+	require.Equal(t, []string{"runtime"}, got.RequiredFields)
 }
 
 func TestScraperRegistryConfigFromApp(t *testing.T) {
