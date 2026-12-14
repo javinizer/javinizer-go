@@ -28,8 +28,6 @@ jobs:
       i18n: ${{ steps.filter.outputs.i18n }}
       fullstack_e2e: ${{ steps.filter.outputs.fullstack_e2e }}
       offline_sync_e2e: ${{ steps.filter.outputs.offline_sync_e2e }}
-      static_e2e: ${{ steps.filter.outputs.static_e2e }}
-      windows_owned_console: ${{ steps.filter.outputs.windows_owned_console }}
       docker: ${{ steps.filter.outputs.docker }}
     steps:
     - name: Checkout code
@@ -50,8 +48,6 @@ jobs:
             "i18n",
             "fullstack_e2e",
             "offline_sync_e2e",
-            "static_e2e",
-            "windows_owned_console",
             "docker",
         )
 
@@ -157,30 +153,9 @@ jobs:
                 shared_ci | {"go.mod", "go.sum"},
             ):
                 flags["offline_sync_e2e"] = True
-            if match_any(
-                path,
-                (
-                    "cmd/javinizer/",
-                    "internal/desktop/",
-                    "internal/version/",
-                    "scripts/diagnostics/owned_windows_console",
-                    "scripts/diagnostics/test_owned_windows_console",
-                ),
-                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh", "scripts/diagnostics/run_owned_windows_console_experiment.py"},
-            ):
-                flags["windows_owned_console"] = True
-            if match_any(
-                path,
-                ("web/", "cmd/javinizer-e2e/", "internal/api/"),
-                shared_ci | {"go.mod", "go.sum", "scripts/with_embedded_web.sh"},
-            ):
-                flags["static_e2e"] = True
             if match_any(path, (), {"Dockerfile", ".dockerignore", "go.mod", "go.sum", "web/frontend/package-lock.json",
                                     "scripts/version.sh", "scripts/with_embedded_web.sh", ".github/workflows/test.yml"}):
                 flags["docker"] = True
-
-        if flags["windows_owned_console"]:
-            flags["static_e2e"] = True
 
         emit(flags)
 
@@ -689,7 +664,7 @@ jobs:
   windows-owned-console:
     name: Windows Owned Console Contracts
     needs: [changes, static-e2e]
-    if: ${{ !cancelled() && needs.changes.outputs.windows_owned_console == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.go == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 35
 
@@ -1951,7 +1926,7 @@ jobs:
   static-e2e:
     name: Static-flavor E2E Tests
     needs: changes
-    if: ${{ needs.changes.outputs.static_e2e == 'true' }}
+    if: ${{ needs.changes.outputs.go == 'true' || needs.changes.outputs.frontend_unit == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
