@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.2] - 2026-12-15
+
+### Added
+
+- Add a `balanced` lookup strategy for R18.dev dumps. It uses local metadata by default when the title and required fields are present. Otherwise, it checks live results against the requested ID. Set `lookup_strategy` to `legacy` to keep the previous behavior (#830).
+
+### Fixed
+
+- Reject ambiguous JavStash matches and update all parts of a movie together during a rescrape. Keep scraper selection consistent from validation through launch and apply the same file plan shown in the preview (#829).
+- Prevent embedded `4K` and `8K` tags from making distinct movies appear to be duplicates. Preserve R18.dev content IDs with digits in their suffixes (#831).
+- Preserve DMM channel prefixes when refreshing a movie and recognize older records when both source URLs confirm the same product. Retry missing poster, cover, and screenshot previews on another DMM host without changing saved URLs or manual crops (#833).
+
+### Changed
+
+- Update the setup guides, configuration reference, and CLI documentation to match the available options (#828).
+
 ## [v1.8.1] - 2026-12-13
 
 ### Added
