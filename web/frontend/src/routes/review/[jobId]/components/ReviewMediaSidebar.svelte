@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { isFallbackSourcePreview, resolveFallbackPreviewUrl } from '$lib/utils/poster-fallback';
 	import type { Movie } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -69,14 +70,14 @@
 									alt={m.review_poster_alt()}
 									class="absolute h-full"
 									style="right: 0; width: auto; min-width: 211.8%; object-fit: cover; object-position: right center;"
-									onerror={(e) => { (e.currentTarget as HTMLImageElement).src = PLACEHOLDER_SVG; }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
 								/>
 							{:else}
 								<img
 									src={previewImageURL(posterPreviewUrl)}
 									alt={m.review_poster_alt()}
 									class="w-full h-full object-contain"
-									onerror={(e) => { (e.currentTarget as HTMLImageElement).src = PLACEHOLDER_SVG; }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl))) e.currentTarget.setAttribute('src', PLACEHOLDER_SVG); }}
 								/>
 							{/if}
 						</div>
@@ -98,7 +99,7 @@
 								src={previewImageURL(currentMovie.cover_url)}
 								alt={m.review_cover_alt()}
 								class="w-full rounded border"
-								onerror={(e) => { (e.currentTarget as HTMLImageElement).src = COVER_PLACEHOLDER_SVG; }}
+								onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(currentMovie.cover_url))) e.currentTarget.setAttribute('src', COVER_PLACEHOLDER_SVG); }}
 							/>
 						</button>
 					{:else}
@@ -127,7 +128,7 @@
 									src={previewImageURL(url)}
 									alt={m.review_screenshot_alt()}
 									class="w-full aspect-video object-cover rounded border"
-									onerror={(e) => { (e.currentTarget as HTMLImageElement).src = COVER_PLACEHOLDER_SVG; }}
+									onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(url))) e.currentTarget.setAttribute('src', COVER_PLACEHOLDER_SVG); }}
 								/>
 							</button>
 						{/each}

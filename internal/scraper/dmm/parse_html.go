@@ -62,6 +62,12 @@ func (s *scraper) parseHTMLWithOptions(ctx context.Context, doc *goquery.Documen
 	isNewSite := isVideoDMMURL(sourceURL)
 	if doc.Url != nil {
 		isNewSite = isVideoDMMURL(doc.Url.String())
+		if cid := videoAVCID(sourceURL); cid != "" {
+			if videoAVCID(doc.Url.String()) != cid {
+				return nil, models.NewScraperNotFoundError("DMM", "video page does not match the requested content ID")
+			}
+			verbatimContentID = true
+		}
 	}
 	var jsonldMetadata map[string]any
 	if isNewSite {

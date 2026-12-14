@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import * as m from '$lib/paraglide/messages';
 	import { cubicOut } from 'svelte/easing';
 	import { fade, scale } from 'svelte/transition';
@@ -362,6 +363,7 @@
 				{#key currentImage}
 					<img
 						src={currentImage}
+						onerror={(e) => { retryDmmPreview(e.currentTarget, currentImage); }}
 						alt={title || m.viewer_image_alt({ index: currentIndex + 1 })}
 						tabindex="0"
 						onclick={handleImageClick}

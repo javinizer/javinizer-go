@@ -12,6 +12,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/stretchr/testify/assert"
@@ -74,6 +75,75 @@ func TestVideoTitleFallbackPreservesPageCover(t *testing.T) {
 		})
 	}
 }
+
+func TestVideoAVRefreshExistingMovie(t *testing.T) {
+	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search"
+	ctx := t.Context()
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.RunMigrationsOnStartup(ctx))
+	repo := database.NewMovieRepository(db)
+	stored, err := repo.Upsert(ctx, &models.Movie{ID: "FSVSS-004", ContentID: "1fsvss00004", Title: "Original", SourceName: "libredmm"})
+	require.NoError(t, err)
+	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.String() {
+		case source:
+			return dmmFixtureResponse(r, 200, redirectedShellHTML), nil
+		case videoSearchAPIURL:
+			return dmmFixtureResponse(r, 200, searchBody(`{"id":"1fsvss00004","title":"Verified VR title"}`)), nil
+		default:
+			return dmmFixtureResponse(r, 404, ""), nil
+		}
+	}))
+	got, err := s.ScrapeURL(ctx, source)
+	require.NoError(t, err)
+	saved, err := repo.Upsert(ctx, &models.Movie{
+		ID: got.ID, ContentID: got.ContentID, Title: got.Title, SourceName: got.Source, SourceURL: got.SourceURL,
+		RequireExactContentID: true, RefreshExpectedContentID: stored.ContentID, RefreshMovieID: stored.ID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, stored.ContentID, saved.ContentID)
+	require.Equal(t, "Verified VR title", saved.Title)
+	_, err = repo.FindByContentID(ctx, "fsvss00004")
+	require.True(t, database.IsNotFound(err))
+}
+
+func TestVideoAVRefreshRenderedPage(t *testing.T) {
+	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
+	for _, tc := range []struct {
+		name, target string
+		match        bool
+	}{
+		{"same product", source + "&ref=search", true},
+		{"other channel", "https://video.dmm.co.jp/av/content/?id=11fsvss00004", false},
+		{"other product", "https://video.dmm.co.jp/av/content/?id=1fsvss00005", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() == source {
+					res := dmmFixtureResponse(r, http.StatusFound, "")
+					res.Header.Set("Location", tc.target)
+					return res, nil
+				}
+				if r.URL.String() == tc.target {
+					return dmmFixtureResponse(r, 200, redirectedProductHTML), nil
+				}
+				return dmmFixtureResponse(r, 404, ""), nil
+			}))
+			got, err := s.ScrapeURL(t.Context(), source)
+			if !tc.match {
+				require.Error(t, err)
+				require.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "FSVSS-004", got.ID)
+			require.Equal(t, "1fsvss00004", got.ContentID)
+		})
+	}
+}
+
 func TestVideoOnlyAVShell(t *testing.T) {
 	const direct = "https://video.dmm.co.jp/av/content/?id=1fsvss00004&i3_ref=search&i3_ord=11&dmmref=video_search"
 	const cover = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004pl.jpg"
@@ -127,7 +197,7 @@ func TestVideoOnlyAVShell(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, "FSVSS-004", got.ID)
-			require.Equal(t, "fsvss00004", got.ContentID)
+			require.Equal(t, "1fsvss00004", got.ContentID)
 			require.Equal(t, direct, got.SourceURL)
 			require.Equal(t, "VR product", got.Title)
 			require.Equal(t, cover, got.CoverURL)

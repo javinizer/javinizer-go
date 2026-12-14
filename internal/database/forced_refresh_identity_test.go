@@ -151,6 +151,50 @@ func TestSameDMMContentIDIgnoringPadding(t *testing.T) {
 	}
 }
 
+func TestForcedRefreshLegacyDMMKey(t *testing.T) {
+	const source = "https://video.dmm.co.jp/av/content/?id=1fsvss00004"
+	const legacy = "fsvss00004"
+	const full = "1fsvss00004"
+	for _, tc := range []struct {
+		name, expected, savedURL, incomingURL string
+		competing, allow                      bool
+	}{
+		{"known display ID", legacy, source, source + "&ref=search", false, true},
+		{"direct URL", "", source + "&ref=search", source, false, true},
+		{"different channel", legacy, source, source + "0", false, false},
+		{"missing proof", "", "", source, false, false},
+		{"wrong host", legacy, strings.Replace(source, "video.dmm.co.jp", "example.org", 1), source, false, false},
+		{"ambiguous saved url", legacy, source + "&id=11fsvss00004", source, false, false},
+		{"different saved channel", "", strings.Replace(source, "id=1", "id=11", 1), source, false, false},
+		{"full key already owned", legacy, source, source, true, false},
+		{"direct URL already owned", "", source, source, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			repo := NewMovieRepository(newDatabaseTestDB(t))
+			stored, err := repo.Upsert(ctx, &models.Movie{ID: "FSVSS-004", ContentID: legacy, Title: "Original", SourceName: "dmm", SourceURL: tc.savedURL})
+			require.NoError(t, err)
+			if tc.competing {
+				_, err = repo.Upsert(ctx, &models.Movie{ID: "OTHER-001", ContentID: full, Title: "Other"})
+				require.NoError(t, err)
+			}
+			saved, err := repo.Upsert(ctx, &models.Movie{ID: stored.ID, ContentID: full, Title: "Updated", SourceName: "dmm", SourceURL: tc.incomingURL, RequireExactContentID: true, RefreshMovieID: stored.ID, RefreshExpectedContentID: tc.expected})
+			if !tc.allow {
+				require.ErrorIs(t, err, ErrMovieContentIDConflict)
+				unchanged, err := repo.FindByContentID(ctx, legacy)
+				require.NoError(t, err)
+				require.Equal(t, "Original", unchanged.Title)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, legacy, saved.ContentID)
+			require.Equal(t, "Updated", saved.Title)
+			_, err = repo.FindByContentID(ctx, full)
+			require.True(t, IsNotFound(err))
+		})
+	}
+}
+
 func TestForcedRefreshAcceptsDMMZeroPaddingVariant(t *testing.T) {
 	tests := []struct {
 		name            string
