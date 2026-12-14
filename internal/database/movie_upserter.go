@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -326,6 +327,25 @@ func sameDMMContentIDIgnoringPadding(a, b string) bool {
 	return ma[1] == mb[1] && ma[2] == mb[2] && ma[3] == mb[3] && ma[4] == mb[4]
 }
 
+var legacyDMMAVKeyPattern = regexp.MustCompile(`^(?:\d+|[hn]_\d+)([a-z]+\d{5})$`)
+
+func legacyDMMAVKey(movie *models.Movie) string {
+	parts := legacyDMMAVKeyPattern.FindStringSubmatch(movie.ContentID)
+	if parts == nil || movie.ID == "" || !matchesDMMAVSource(movie, movie.ContentID) {
+		return ""
+	}
+	return parts[1]
+}
+
+func matchesDMMAVSource(movie *models.Movie, contentID string) bool {
+	u, err := url.Parse(movie.SourceURL)
+	if movie.SourceName != "dmm" || err != nil || u.Scheme != "https" || u.Host != "video.dmm.co.jp" || u.User != nil || u.Path != "/av/content/" {
+		return false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	return err == nil && len(query["id"]) == 1 && query.Get("id") == contentID
+}
+
 // findExistingMovieTx looks up an existing movie by ContentID or ID.
 // A forced refresh with an explicit content identity rejects a mismatched fallback.
 // If found, it sets movie.ContentID and movie.CreatedAt from the existing record.
@@ -339,15 +359,29 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 	if expectedContentID != "" {
 		lookupID = expectedContentID
 	}
+	legacyKey := ""
+	if requireExactContentID && incomingContentID != expectedContentID {
+		legacyKey = legacyDMMAVKey(movie)
+	}
 	if lookupID != "" {
-		err := tx.Select("content_id", "id", "created_at").First(&existing, "content_id = ?", lookupID).Error
+		lookup := tx.Select("content_id", "id", "created_at").Where("content_id = ?", lookupID)
+		if legacyKey != "" {
+			lookup = lookup.Select("content_id", "id", "created_at", "source_name", "source_url")
+			if expectedContentID == "" {
+				lookup = lookup.Or("(content_id = ? AND id = ?)", legacyKey, movie.ID)
+			}
+		}
+		err := lookup.First(&existing).Error
 		if err == nil {
 			existingFound = true
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, wrapDBErr("find", fmt.Sprintf("movie %s", movie.ContentID), err)
 		}
 	}
-	if expectedContentID != "" {
+	if existingFound && legacyKey != "" && existing.ContentID == legacyKey &&
+		existing.ID == movie.ID && matchesDMMAVSource(&existing, incomingContentID) {
+		movie.ContentID = existing.ContentID
+	} else if expectedContentID != "" {
 		samePaddedContentID := existingFound &&
 			existing.ID != "" &&
 			movie.ID == existing.ID &&

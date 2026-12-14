@@ -52,6 +52,7 @@ func TestBrowserTitleFallbackLocation(t *testing.T) {
 				if tc.match {
 					require.NoError(t, err)
 					require.Equal(t, "VR product", got.Title)
+					require.Equal(t, "1fsvss00004", got.ContentID)
 					require.Equal(t, source, got.SourceURL)
 					return
 				}

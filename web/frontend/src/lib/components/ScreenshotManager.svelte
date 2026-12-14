@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import * as m from '$lib/paraglide/messages';
 	import { flip } from 'svelte/animate';
 	import { quintOut } from 'svelte/easing';
@@ -234,7 +235,7 @@ import { tooltip } from '$lib/actions/tooltip';
 								alt={m.screenshot_poster_alt()}
 								class="absolute h-full"
 								style="right: 0; width: auto; min-width: 211.8%; object-fit: cover; object-position: right center;" hidden={posterPreviewError}
-								onerror={() => { posterPreviewError = true; }}
+								onerror={(e) => { posterPreviewError = !retryDmmPreview(e.currentTarget, previewImageURL(posterUrl)); }}
 							/>
 						{:else}
 							<!-- Use displayPosterUrl (temp_poster_url if available) or posterUrl directly without cropping -->
@@ -242,7 +243,7 @@ import { tooltip } from '$lib/actions/tooltip';
 								src={previewImageURL(posterPreviewUrl)}
 								alt={m.screenshot_poster_alt()}
 								class="w-full h-full object-contain" hidden={posterPreviewError}
-								onerror={() => { posterPreviewError = true; }}
+								onerror={(e) => { posterPreviewError = !retryDmmPreview(e.currentTarget, previewImageURL(posterPreviewUrl || '')); }}
 							/>
 						{/if}
 					</div>
@@ -296,7 +297,7 @@ import { tooltip } from '$lib/actions/tooltip';
 								src={previewImageURL(coverUrl)}
 								alt={m.screenshot_cover_alt()}
 								class="w-full" hidden={coverPreviewError}
-							onerror={() => { coverPreviewError = true; }}
+							onerror={(e) => { coverPreviewError = !retryDmmPreview(e.currentTarget, previewImageURL(coverUrl)); }}
 						/>
 					</button>
 				{:else}
@@ -443,7 +444,7 @@ import { tooltip } from '$lib/actions/tooltip';
 								src={previewImageURL(url)}
 								alt={m.screenshot_alt_index({ index: index + 1 })}
 								class="w-full aspect-video object-cover rounded" hidden={screenshotErrors.has(url)}
-								onerror={() => { screenshotErrors = new Set([...screenshotErrors, url]); }}
+								onerror={(e) => { if (!retryDmmPreview(e.currentTarget, previewImageURL(url))) screenshotErrors = new Set([...screenshotErrors, url]); }}
 							/>
 						</button>
 						<div class="mt-2 flex items-center gap-1">

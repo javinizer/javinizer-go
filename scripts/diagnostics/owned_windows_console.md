@@ -3,7 +3,7 @@
 # Owned Windows console contracts
 
 The `windows-owned-console` job in [test.yml](../../.github/workflows/test.yml)
-runs when `changes` selects the console checks. It uses the embedded assets from
+runs whenever Go coverage runs. It uses the embedded assets from
 `static-e2e`. The controller tests also run under `act`, but only the hosted
 Windows job can supply native coverage evidence. Inspect the run's
 `owned-console-native-evidence` artifact before making a coverage claim.

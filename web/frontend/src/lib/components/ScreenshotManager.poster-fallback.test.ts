@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 import type { Movie } from '$lib/api/types';
 import ScreenshotManager from './ScreenshotManager.svelte';
 
@@ -23,6 +23,53 @@ function preview(mode: string, overrides: Partial<Movie> = {}) {
 		},
 	});
 }
+describe('DMM artwork preview recovery', () => {
+	const proxy = (url: string) => `/api/v1/temp/image?url=${encodeURIComponent(url)}&session=test`;
+
+	it.each([
+		'/api/v1/temp/posters/job/JUVR-237.jpg',
+		proxy('https://example.com/dig/digital/video/juvr00237/juvr00237ps.jpg'),
+		proxy('https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00238ps.jpg'),
+		proxy('https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237ps.jpg?token=x'),
+	])('does not substitute an unverified preview: %s', async (initial) => {
+		const view = render(ScreenshotManager, {
+			props: { movie: { id: 'JUVR-237', poster_url: initial } as Movie, onUpdate: vi.fn() },
+		});
+		const image = view.getByAltText('Poster') as HTMLImageElement;
+		await fireEvent.error(image);
+		expect(image.hidden).toBe(true);
+		expect(image.getAttribute('src')).toBe(initial);
+	});
+
+	it.each([
+		['awsimgsrc.dmm.com/dig', 'awsimgsrc.dmm.co.jp/pics_dig', 'ps'],
+		['awsimgsrc.dmm.co.jp/pics_dig', 'awsimgsrc.dmm.com/dig', 'pl'],
+		['pics.dmm.co.jp', 'awsimgsrc.dmm.com/dig', 'jp-1'],
+	])(
+		'retries %s once through the same proxy without editing the movie',
+		async (host, alternate, suffix) => {
+			const asset = `/digital/video/juvr00237/juvr00237${suffix}.jpg`;
+			const initial = proxy(`https://${host}${asset}`);
+			const onUpdate = vi.fn();
+			const view = render(ScreenshotManager, {
+				props: { movie: { id: 'JUVR-237', poster_url: initial } as Movie, onUpdate },
+			});
+			const image = view.getByAltText('Poster') as HTMLImageElement;
+			expect(image.getAttribute('src')).toBe(initial);
+			await fireEvent.error(image);
+			expect(image.hidden).toBe(false);
+			const fallback = new URL(image.src);
+			expect(fallback.pathname).toBe('/api/v1/temp/image');
+			expect(fallback.searchParams.get('url')).toBe(`https://${alternate}${asset}`);
+			expect(fallback.searchParams.get('session')).toBe('test');
+			await fireEvent.error(image);
+			expect(image.hidden).toBe(true);
+			expect(image.src).toBe(fallback.href);
+			expect(onUpdate).not.toHaveBeenCalled();
+		},
+	);
+});
+
 describe('image manager automatic fallback preview', () => {
 	it.each(['center', 'fit'])('ignores legacy temporary crop for %s', (mode) => {
 		const view = preview(mode);

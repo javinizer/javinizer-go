@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { isFallbackSourcePreview, resolveFallbackPreviewUrl } from '$lib/utils/poster-fallback';
 	import type { FileResult, Movie, CompletenessConfig } from '$lib/api/types';
 	import { CircleAlert, Image as ImageIcon } from 'lucide-svelte';
@@ -118,7 +119,9 @@
 				alt={movie?.display_title || movieGroup.movieId}
 				class="w-full h-full {fallbackSourcePreview ? 'object-contain' : 'object-cover'}"
 				onerror={(e) => {
-					(e.currentTarget as HTMLImageElement).src = displayImageType === 'cover' ? COVER_PLACEHOLDER_SVG : PLACEHOLDER_SVG;
+					if (!retryDmmPreview(e.currentTarget, imageSrc)) {
+						e.currentTarget.setAttribute('src', displayImageType === 'cover' ? COVER_PLACEHOLDER_SVG : PLACEHOLDER_SVG);
+					}
 				}}
 			/>
 		{:else}
