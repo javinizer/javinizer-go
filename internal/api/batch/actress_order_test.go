@@ -11,8 +11,38 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
+
+func TestReviewActressOrderHistoricalJobs(t *testing.T) {
+	router, deps, _, _, _ := setupBatchProfileEnv(t)
+	const order = "alphabetical_desc"
+	p := seedProfileForBatch(t, deps, &profile.Profile{
+		ID: "cast-order", Slug: "cast-order", Name: "Cast order",
+		Overrides: profile.ProfileOverrides{Output: &profile.OutputOverride{ActressSortOrder: strPtrTest(order)}},
+	})
+	for _, status := range []models.JobStatus{models.JobStatusOrganized, models.JobStatusReverted} {
+		t.Run(string(status), func(t *testing.T) {
+			const file = "MISM-459.mp4"
+			job := deps.JobStore.CreateJobBatch([]string{file})
+			require.NoError(t, job.Controller().SetProfileID(p.ID))
+			setJobResult(job, file, &resultstore.MovieResult{
+				ResultID: "order", Status: status,
+				FileMatchInfo: models.FileMatchInfo{Path: file, MovieID: "MISM-459"},
+				Movie:         &models.Movie{ID: "MISM-459", Title: "Source", DisplayTitle: "Saved title"},
+			})
+			setJobStatus(job, status)
+			res := doJSONReq(router, http.MethodGet, "/api/v1/batch/"+job.GetID()+"?include_data=true", nil)
+			require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+			var got contracts.BatchJobResponse
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &got))
+			require.Equal(t, status, got.Status)
+			require.Equal(t, "Saved title", got.Results[file].Movie.DisplayTitle)
+			require.Equal(t, order, got.ActressSortOrder)
+		})
+	}
+}
 
 func TestReviewActressOrder(t *testing.T) {
 	gin.SetMode(gin.TestMode)
