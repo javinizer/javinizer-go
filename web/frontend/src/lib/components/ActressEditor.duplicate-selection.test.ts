@@ -58,9 +58,7 @@ async function open(view: View, edit: boolean) {
 async function select(view: View, actress: Actress) {
 	await fireEvent.focus(view.getByPlaceholderText(/Type to search actresses/));
 	await fireEvent.click(
-		await view.findByRole('button', {
-			name: new RegExp(`${actress.last_name} ${actress.first_name}`),
-		}),
+		await view.findByText(`${actress.last_name} ${actress.first_name}`, { selector: 'button p' }),
 	);
 }
 async function save(view: View, edit: boolean) {

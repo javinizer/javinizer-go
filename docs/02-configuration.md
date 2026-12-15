@@ -786,6 +786,7 @@ output:
   folder_format: "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
   file_format: "<ID><IF:MULTIPART>-pt<PART></IF>"
   subfolder_format: ["<ID>"]  # Optional nested folder hierarchy
+  actress_sort_order: original
   actress_delimiter: ", "    # Legacy alias: delimiter
   download_cover: true
   download_poster: true
@@ -914,6 +915,16 @@ Single actress:     Sakura Momo/IPX-535 - 3, 2, 1, GO! Sudden Follow-Up.../
 ```
 
 ### Actress Name Ordering
+
+**actress_sort_order**: Sets the order of actresses for movies without a manual order.
+
+- `original` (default) or an empty string keeps the source order.
+- `alphabetical_asc` sorts by English family name, then given name, A to Z.
+- `alphabetical_desc` sorts by the same names, Z to A.
+
+Both alphabetical modes ignore case and put actresses without English names last. Ties keep their source order. `first_name_order` changes how each name appears, not the sort order.
+
+A manual order takes precedence. New actresses follow the manually ordered actresses in source order. Reset the manual order to use this setting again.
 
 **first_name_order**: Controls actress name ordering in template tags. Default: `false`.
 
@@ -1564,6 +1575,7 @@ output:
   folder_format: "<ID> [<STUDIO>] - <TITLE> (<YEAR>)"
   file_format: "<ID><IF:MULTIPART>-pt<PART></IF>"
   subfolder_format: ["<ID>"]
+  actress_sort_order: original
   actress_delimiter: ", "
   max_title_length: 100
   max_path_length: 240

@@ -60,11 +60,13 @@ type MovieView struct {
 
 	// Relationships (contract DTOs — see collection_views.go; persistence
 	// models.* types never cross the API boundary)
-	Actresses    []ActressView          `json:"actresses"`
-	Credits      []MovieCreditView      `json:"credits,omitempty"`
-	CastVersion  string                 `json:"cast_version,omitempty"`
-	Genres       []GenreView            `json:"genres"`
-	Translations []MovieTranslationView `json:"translations"`
+	Actresses           []ActressView          `json:"actresses"`
+	Credits             []MovieCreditView      `json:"credits,omitempty"`
+	CastVersion         string                 `json:"cast_version,omitempty"`
+	ActressOrder        string                 `json:"actress_order,omitempty" binding:"omitempty,oneof=manual reset"`
+	ActressOrderVersion string                 `json:"actress_order_version,omitempty"`
+	Genres              []GenreView            `json:"genres"`
+	Translations        []MovieTranslationView `json:"translations"`
 
 	// Source provenance
 	SourceName string `json:"source_name"` // Primary source
@@ -118,6 +120,7 @@ func MovieViewFromModel(m *models.Movie) *MovieView {
 		Actresses:                ActressViewSliceFromModels(m.Actresses),
 		Credits:                  MovieCreditViewSliceFromModels(m.Credits),
 		CastVersion:              models.ActressCastVersion(m.Actresses),
+		ActressOrderVersion:      models.ActressOrderVersion(m.Credits),
 		Genres:                   GenreViewSliceFromModels(m.Genres),
 		Translations:             MovieTranslationViewSliceFromModels(m.Translations),
 		SourceName:               m.SourceName,
@@ -158,6 +161,7 @@ func MovieViewToModel(v *MovieView) *models.Movie {
 		OriginalFileName: v.OriginalFileName,
 		Screenshots:      v.Screenshots,
 		Actresses:        ActressViewSliceToModels(v.Actresses),
+		ActressOrder:     v.ActressOrder,
 		Genres:           GenreViewSliceToModels(v.Genres),
 		Translations:     MovieTranslationViewSliceToModels(v.Translations),
 		SourceName:       v.SourceName,

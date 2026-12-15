@@ -12,6 +12,7 @@ import (
 var (
 	ErrNotFound                  = errors.New("record not found")
 	ErrInvalidLookup             = errors.New("invalid lookup key")
+	ErrInvalidActressOrder       = errors.New("invalid actress order")
 	ErrDuplicateKey              = errors.New("duplicate key")
 	ErrCollisionNotOpen          = errors.New("collision is not open")
 	ErrActressCandidateAmbiguous = errors.New("normalized actress candidate has conflicting identities")

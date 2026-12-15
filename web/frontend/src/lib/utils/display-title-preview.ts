@@ -38,13 +38,14 @@ import type { Movie, MovieCredit } from '$lib/api/types';
 export function buildDisplayTitlePreviewSignature(movie: Movie): string {
 	const credits = movie.credits ?? [];
 	const creditTokens = credits.map((c) => creditRenderToken(c));
-	const includeActresses = credits.length === 0;
+	const includeActresses = credits.length === 0 || !!movie.actress_order;
 	return JSON.stringify({
 		id: movie.id,
 		code: movie.code,
 		title: movie.title,
 		original_title: movie.original_title,
 		description: movie.description,
+		actress_order: movie.actress_order,
 		actresses: includeActresses
 			? (movie.actresses ?? []).map((a) => [
 					a.id ?? 0,
@@ -104,6 +105,7 @@ function creditRenderToken(c: MovieCredit): unknown[] {
 		c.credited_japanese_name ?? '',
 		c.override_name ?? '',
 		c.order_index ?? 0,
+		c.manual_order ?? null,
 		c.order_pinned ?? false,
 		c.display_force_canonical ?? false,
 		c.user_override ?? false,

@@ -161,6 +161,7 @@ func fullTestOverrides() ProfileOverrides {
 			FileFormat:              strPtr("<ID>"),
 			SubfolderFormat:         strSlicePtr("<STUDIO>", "<ID>"),
 			ActressDelimiter:        strPtr(" / "),
+			ActressSortOrder:        strPtr("alphabetical_desc"),
 			MaxTitleLength:          intPtr(80),
 			MaxPathLength:           intPtr(200),
 			FirstNameOrder:          boolPtr(true),
@@ -437,6 +438,8 @@ func TestApplyProfile_FullOverridesAndIsolation(t *testing.T) {
 	assert.Equal(t, []string{"*sample*"}, merged.Matching.ExcludePatterns)
 	assert.True(t, merged.Matching.RegexEnabled)
 	assert.Equal(t, "<ID> - <TITLE>", merged.Output.Template.FolderFormat)
+	assert.Equal(t, "alphabetical_desc", merged.Output.Template.ActressSortOrder)
+	assert.Equal(t, "original", base.Output.Template.ActressSortOrder)
 	assert.Equal(t, operationmode.OperationModeInPlace, merged.Output.Operation.OperationMode)
 	assert.False(t, merged.Output.Operation.RenameFile)
 	assert.True(t, merged.Output.Operation.AllowRevert)
@@ -464,6 +467,11 @@ func TestApplyProfile_ValidationAndExtraErrors(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
+
+	_, err = ApplyProfile(base, &Profile{
+		Overrides: ProfileOverrides{Output: &OutputOverride{ActressSortOrder: strPtr("invalid")}},
+	})
+	require.ErrorContains(t, err, "output.actress_sort_order")
 
 	_, err = ApplyProfile(base, &Profile{
 		Slug: "bad-json-num",

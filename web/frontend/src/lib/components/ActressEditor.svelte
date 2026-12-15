@@ -13,10 +13,11 @@
 	import { createConfigQuery } from '$lib/query/queries';
 	import Button from './ui/Button.svelte';
 	import Card from './ui/Card.svelte';
-	import { Plus, SquarePen, Trash2, X, Save, Search } from 'lucide-svelte';
+	import { Plus, SquarePen, Trash2, X, Save, Search, GripVertical, ArrowUp, ArrowDown } from 'lucide-svelte';
 
 	interface Props {
 		movie: Movie;
+		actressSortOrder?: string;
 		onUpdate: (movie: Movie) => void;
 		onPersistEdits?: () => void | Promise<void>;
 		onCreditMutationStart?: BeginCreditMutation;
@@ -27,7 +28,7 @@
 		organizing?: boolean;
 	}
 
-	let { movie, onUpdate, onPersistEdits, onCreditMutationStart, onCreditOverridePersisted, actressSources, showFieldSources = false, savingEdits = false, organizing = false }: Props = $props();
+	let { movie, actressSortOrder, onUpdate, onPersistEdits, onCreditMutationStart, onCreditOverridePersisted, actressSources, showFieldSources = false, savingEdits = false, organizing = false }: Props = $props();
 	let disposed = false;
 	onDestroy(() => { disposed = true; });
 	const configQuery = createConfigQuery();
@@ -37,7 +38,27 @@
 		(configQuery.data?.metadata?.nfo?.actress_language_ja ?? false)
 	);
 
-	let actresses = $state<Actress[]>([]);
+	let sortOrder = $derived(actressSortOrder ?? configQuery.data?.output?.actress_sort_order);
+	const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+	let dragging = $state.raw<Actress | null>(null);
+	let dropTarget = $state.raw<Actress | null>(null);
+	let creditsByActress = $derived(new Map((movie.credits ?? [])
+		.filter(credit => credit.actress_id)
+		.map(credit => [credit.actress_id, credit])));
+	let cast = $derived(movie.actresses ?? []);
+	let orderIntent = $derived(movie.actress_order);
+	let actresses = $derived.by(() => {
+		if (orderIntent === 'manual') return cast;
+		const source = sourceOrder(cast);
+		const rank = (a: Actress) => creditsByActress.get(a.id)?.manual_order ?? Infinity;
+		if (orderIntent !== 'reset' && source.some(a => rank(a) !== Infinity)) {
+			return source.sort((a, b) => rank(a) - rank(b));
+		}
+		if (sortOrder === 'alphabetical_asc' || sortOrder === 'alphabetical_desc') {
+			return alphabetical(source, sortOrder === 'alphabetical_desc');
+		}
+		return source;
+	});
 	let creditStates = $state<MovieCredit[]>([]);
 	let expandedCreditID = $state<number | null>(null);
 	let overrideDrafts = $state<Record<number, string>>({});
@@ -50,7 +71,9 @@
 	let creditUpdateErrors = $state<Record<number, CreditOverrideAttempt | undefined>>({});
 	const pendingCreditOverrides: Record<number, CreditOverrideAttempt | undefined> = {};
 	let showEditModal = $state(false);
-	let editingIndex = $state<number | null>(null);
+	let orderLocked = $derived(savingEdits || organizing || showEditModal);
+	let editingTarget = $state.raw<Actress | null>(null);
+	let editingIndex = $derived(editingTarget ? indexOfActress(editingTarget) : null);
 	let editingActress = $state<Actress>({
 		first_name: '',
 		last_name: '',
@@ -113,11 +136,56 @@
 		};
 	});
 
-	// Sync actresses when movie prop changes
-	$effect(() => {
-		const data = movie.actresses;
-		untrack(() => { actresses = data || []; });
-	});
+	function sourceOrder(cast: Actress[]) {
+		const position = (a: Actress) => creditsByActress.get(a.id)?.order_index ?? Infinity;
+		return [...cast].sort((a, b) => position(a) - position(b));
+	}
+
+	function alphabetical(cast: Actress[], descending: boolean) {
+		const english = (a: Actress) => {
+			const family = a.last_name?.trim().toLowerCase() ?? '';
+			const given = a.first_name?.trim().toLowerCase() ?? '';
+			return family ? [family, given] : [given, ''];
+		};
+		const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+		return [...cast].sort((a, b) => {
+			const [familyA, givenA] = english(a);
+			const [familyB, givenB] = english(b);
+			if (!familyA || !familyB) return Number(!familyA) - Number(!familyB);
+			const result = compare(familyA, familyB) || compare(givenA, givenB);
+			return descending ? -result : result;
+		});
+	}
+
+	function indexOfActress(target: Actress) {
+		return cast.findIndex(a => target.id ? a.id === target.id : a === target);
+	}
+
+	function reorder(next: Actress[], intent: 'manual' | 'reset' = 'manual') {
+		if (orderLocked) return;
+		cast = next;
+		orderIntent = intent;
+		notifyParent();
+	}
+
+	function move(from: number, to: number) {
+		if (from < 0 || from === to || to < 0 || to >= actresses.length) return;
+		const next = [...actresses];
+		next.splice(to, 0, ...next.splice(from, 1));
+		reorder(next);
+	}
+
+	function endDrag() {
+		dragging = null;
+		dropTarget = null;
+	}
+
+	function drop(event: DragEvent, index: number) {
+		if (!dragging) return;
+		event.preventDefault();
+		move(actresses.indexOf(dragging), index);
+		endDrag();
+	}
 
 	$effect(() => {
 		const movieKey = movie.code ?? movie.content_id ?? movie.id;
@@ -277,13 +345,13 @@
 	}
 
 	function notifyParent() {
-		onUpdate({ ...movie, actresses });
+		onUpdate({ ...movie, actresses: cast, ...(orderIntent && { actress_order: orderIntent }) });
 		void Promise.resolve(onPersistEdits?.()).catch(() => {});
 	}
 
 	function openAddActress() {
 		originalActress = null;
-		editingIndex = null;
+		editingTarget = null;
 		editingActress = {
 			first_name: '',
 			last_name: '',
@@ -297,7 +365,7 @@
 	}
 
 	function openEditActress(index: number) {
-		editingIndex = index;
+		editingTarget = actresses[index];
 		originalActress = { ...actresses[index] };
 		editingActress = { ...actresses[index] };
 		originalThumbURL = actresses[index].thumb_url ?? '';
@@ -307,6 +375,7 @@
 	}
 
 	function saveActress() {
+		if (editingIndex === -1) return;
 		const unchangedExistingName = originalActress !== null &&
 			typeof editingActress.id === 'number' && editingActress.id > 0 &&
 			editingActress.id === originalActress.id &&
@@ -320,7 +389,7 @@
 
 		// Existing identities can occupy only one cast row. Keep the draft open
 		// rather than replacing another row or persisting a duplicate identity.
-		if (editingActress.id && editingActress.id > 0 && actresses.some(
+		if (editingActress.id && editingActress.id > 0 && cast.some(
 			(actress, index) => index !== editingIndex && actress.id === editingActress.id
 		)) {
 			void alertDialog(m.editor_validation_title(), m.editor_duplicate_actress_body());
@@ -328,9 +397,9 @@
 		}
 
 		if (editingIndex !== null) {
-			actresses = actresses.map((a, i) => i === editingIndex ? editingActress : a);
+			cast = cast.map((a, i) => i === editingIndex ? editingActress : a);
 		} else {
-			actresses = [...actresses, editingActress];
+			cast = [...cast, editingActress];
 		}
 
 		showEditModal = false;
@@ -338,9 +407,11 @@
 		notifyParent();
 	}
 
-	async function removeActress(index: number) {
+	async function removeActress(target: Actress) {
 		if (await confirmDialog(m.editor_remove_actress_title(), m.editor_remove_actress_body(), { variant: 'danger', confirmLabel: m.editor_remove_actress_action() })) {
-			actresses = actresses.filter((_, i) => i !== index);
+			const index = indexOfActress(target);
+			if (index < 0 || savingEdits || organizing) return;
+			cast = cast.filter((_, i) => i !== index);
 			notifyParent();
 		}
 	}
@@ -554,12 +625,74 @@
 			</Button>
 		</div>
 	{:else}
-		<div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-4">
+		{#if actresses.length > 1}
+			<div class="flex flex-wrap gap-2">
+				<Button variant="outline" size="sm" disabled={orderLocked} onclick={() => reorder(alphabetical(actresses, false))}>
+					{m.editor_actress_order_asc()}
+				</Button>
+				<Button variant="outline" size="sm" disabled={orderLocked} onclick={() => reorder(alphabetical(actresses, true))}>
+					{m.editor_actress_order_desc()}
+				</Button>
+				<Button variant="ghost" size="sm" disabled={orderLocked} onclick={() => reorder(sourceOrder(cast), 'reset')}>
+					{m.editor_actress_order_reset()}
+				</Button>
+			</div>
+		{/if}
+		<ol class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-4">
 			{#each actresses as actress, index (actress.id || `${actress.first_name}-${actress.last_name}-${actress.japanese_name}-${index}`)}
 				{@const credit = creditForActress(actress)}
-				<div animate:flip={{ duration: 220, easing: quintOut }}>
+				{@const name = getFullName(actress)}
+				<li
+					animate:flip={{ duration: reducedMotion ? 0 : 220, easing: quintOut }}
+					class={dropTarget === actress && dragging !== actress ? 'rounded-lg outline-2 outline-dashed outline-foreground' : ''}
+					ondragover={(event) => {
+						if (!dragging || orderLocked) return;
+						event.preventDefault();
+						dropTarget = actress;
+					}}
+					ondrop={(event) => drop(event, index)}
+				>
 					<Card class="p-3 w-full max-w-[10rem] hover:shadow-md transition-shadow">
 					<div class="space-y-2">
+						{#if actresses.length > 1}
+							<div class="flex items-center gap-1">
+								<span
+									role="img"
+									aria-label={`${m.editor_actress_order_drag()} ${name}`}
+									title={m.editor_actress_order_drag()}
+									class="flex h-8 flex-1 items-center text-sm tabular-nums select-none"
+									class:cursor-grab={!orderLocked}
+									draggable={!orderLocked}
+									ondragstart={(event) => {
+										if (orderLocked) return event.preventDefault();
+										dragging = actress;
+										event.dataTransfer?.setData('application/x-actress-index', String(index));
+									}}
+									ondragend={endDrag}
+								>
+									<GripVertical class="size-4" />{index + 1}
+								</span>
+								{#each [-1, 1] as step}
+									{@const label = step < 0 ? m.editor_actress_order_up() : m.editor_actress_order_down()}
+									<button
+										type="button"
+										class="grid size-8 cursor-pointer place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+										aria-label={`${label} ${name}`}
+										aria-keyshortcuts="ArrowUp ArrowDown"
+										title={label}
+										disabled={orderLocked || index + step < 0 || index + step >= actresses.length}
+										onclick={() => move(index, index + step)}
+										onkeydown={(event) => {
+											if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+											event.preventDefault();
+											move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+										}}
+									>
+										{#if step < 0}<ArrowUp class="size-4" />{:else}<ArrowDown class="size-4" />{/if}
+									</button>
+								{/each}
+							</div>
+						{/if}
 						{#if actress.thumb_url}
 							<img
 								src={actress.thumb_url}
@@ -670,7 +803,7 @@
 							<Button
 								variant="outline"
 								size="sm"
-								onclick={() => removeActress(index)}
+								onclick={() => removeActress(actress)}
 								class="flex-1 text-destructive hover:bg-destructive/10"
 								aria-label={m.editor_remove_actress_action()}
 								disabled={savingEdits || organizing}
@@ -682,9 +815,9 @@
 						</div>
 					</div>
 					</Card>
-				</div>
+				</li>
 			{/each}
-		</div>
+		</ol>
 	{/if}
 </div>
 

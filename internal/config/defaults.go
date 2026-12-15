@@ -244,6 +244,7 @@ func defaultOutputConfig() OutputConfig {
 			FileFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>",
 			SubfolderFormat:  []string{"<ID>"},
 			ActressDelimiter: ", ",
+			ActressSortOrder: "original",
 			MaxTitleLength:   100,
 			MaxPathLength:    240,
 			FirstNameOrder:   false, // Default to LastName FirstName (Japanese naming convention)

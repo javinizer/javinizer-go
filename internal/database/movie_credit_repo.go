@@ -94,6 +94,7 @@ func (r *MovieCreditRepository) upsertDeferredTx(tx *gorm.DB, credit *models.Mov
 	if err == nil {
 		credit.ID = existing.ID
 		credit.CreatedAt = existing.CreatedAt
+		credit.ManualOrder = existing.ManualOrder
 		updateCols := []string{"credited_name", "credited_japanese_name", "reported_thumb_url", colSource, colUpdatedAt}
 		if existing.Suppressed {
 			credit.Suppressed = true
@@ -213,15 +214,14 @@ func (r *MovieCreditRepository) SetDisplayForceCanonical(ctx context.Context, cr
 // applying the D12 collision field rules.
 func (r *MovieCreditRepository) ReassignCredit(ctx context.Context, credit *models.MovieCredit, targetActressID uint) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		contentID := credit.MovieContentID
-		if contentID == "" {
-			var err error
-			contentID, err = movieContentIDForCreditTx(tx, credit.ID)
-			if err != nil {
-				return err
+		var source models.MovieCredit
+		if err := tx.First(&source, credit.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("movie credit %d: %w", credit.ID, ErrNotFound)
 			}
+			return err
 		}
-		return mutateMovieRenderInputsTx(tx, []string{contentID}, func() error { return reassignCreditTx(tx, credit, targetActressID) })
+		return mutateMovieRenderInputsTx(tx, []string{source.MovieContentID}, func() error { return reassignCreditTx(tx, &source, targetActressID) })
 	})
 }
 

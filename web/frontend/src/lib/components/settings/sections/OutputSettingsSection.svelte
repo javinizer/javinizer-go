@@ -110,6 +110,26 @@
 			{/if}
 
 			<div class="py-4 border-b border-border">
+				<label class="block text-sm font-medium mb-2" for="actress-sort-order">{m.settings_output_actress_sort_label()}</label>
+				<select
+					id="actress-sort-order"
+					class={selectClass}
+					aria-describedby="actress-sort-desc"
+					value={config.output.actress_sort_order || 'original'}
+					onchange={(event) => {
+						config.output.actress_sort_order = event.currentTarget.value as typeof config.output.actress_sort_order;
+					}}
+				>
+					<option value="original">{m.settings_output_actress_sort_original()}</option>
+					<option value="alphabetical_asc">{m.settings_output_actress_sort_asc()}</option>
+					<option value="alphabetical_desc">{m.settings_output_actress_sort_descending()}</option>
+				</select>
+				<p id="actress-sort-desc" class="text-xs text-muted-foreground mt-1">
+					{m.settings_output_actress_sort_desc()}
+				</p>
+			</div>
+
+			<div class="py-4 border-b border-border">
 				<label class="block text-sm font-medium mb-2" for="delimiter">{m.settings_output_delimiter_label()}</label>
 				<input
 					id="delimiter"

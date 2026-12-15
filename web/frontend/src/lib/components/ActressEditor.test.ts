@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import ActressEditor from './ActressEditor.svelte';
 
+const config = vi.hoisted(() => ({ output: {} as Record<string, string | boolean> }));
 vi.mock('$lib/query/queries', () => ({
-	createConfigQuery: () => ({ data: { output: {}, metadata: {} } }),
+	createConfigQuery: () => ({ data: config }),
 }));
 
 describe('ActressEditor production persistence', () => {
@@ -23,6 +24,143 @@ describe('ActressEditor production persistence', () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
+		config.output = {};
+	});
+
+	const a = { id: 1, first_name: 'Zoe', last_name: 'Abe' };
+	const b = { id: 2, first_name: 'Amy', last_name: 'Bell' };
+	const c = { id: 3, japanese_name: '花' };
+	const cast = {
+		id: 'movie',
+		title: 'Movie',
+		cast_version: 'v1',
+		actresses: [a, b, c],
+		credits: [
+			{ id: 11, actress_id: 1, order_index: 2 },
+			{ id: 12, actress_id: 2, order_index: 0 },
+			{ id: 13, actress_id: 3, order_index: 1 },
+		],
+	};
+
+	it('moves in source order via keyboard and buttons without losing the open draft', async () => {
+		const onUpdate = vi.fn();
+		const onPersistEdits = vi.fn();
+		const original = structuredClone(cast);
+		const view = render(ActressEditor, { movie: cast, onUpdate, onPersistEdits });
+		const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
+		expect(button('Move up Bell Amy').disabled).toBe(true);
+		expect(button('Move down Abe Zoe').disabled).toBe(true);
+		await fireEvent.click(view.getAllByRole('button', { name: 'This movie only' })[0]);
+		await fireEvent.input(view.getByLabelText('Name for this movie'), {
+			target: { value: 'Draft' },
+		});
+		expect(onUpdate).not.toHaveBeenCalled();
+		await fireEvent.keyDown(button('Move down Bell Amy'), { key: 'ArrowDown' });
+		expect(onUpdate).toHaveBeenCalledWith({
+			...cast,
+			actresses: [c, b, a],
+			actress_order: 'manual',
+		});
+		expect(onPersistEdits).toHaveBeenCalledOnce();
+		await view.rerender({ movie: onUpdate.mock.lastCall![0] });
+		expect(view.getByDisplayValue('Draft').closest('li')).toBe(view.getAllByRole('listitem')[1]);
+		await fireEvent.click(button('Move up Bell Amy'));
+		expect(onUpdate).toHaveBeenLastCalledWith({
+			...cast,
+			actresses: [b, c, a],
+			actress_order: 'manual',
+		});
+		expect(cast).toEqual(original);
+	});
+
+	it('uses saved manual ranks before automatic order and resets to the original credits', async () => {
+		config.output = { actress_sort_order: 'alphabetical_desc' };
+		const movie = {
+			...cast,
+			credits: [{ ...cast.credits[0], manual_order: 0 }, ...cast.credits.slice(1)],
+		};
+		const onUpdate = vi.fn();
+		const view = render(ActressEditor, { movie, onUpdate });
+		const names = () => view.getAllByRole('img').map((el) => el.getAttribute('aria-label'));
+		expect(names()).toEqual([
+			'Drag to reorder Abe Zoe',
+			'Drag to reorder Bell Amy',
+			'Drag to reorder 花',
+		]);
+		expect(onUpdate).not.toHaveBeenCalled();
+		await fireEvent.click(view.getByRole('button', { name: 'Reset order' }));
+		expect(onUpdate).toHaveBeenCalledWith({
+			...movie,
+			actresses: [b, c, a],
+			actress_order: 'reset',
+		});
+		await view.rerender({ movie: onUpdate.mock.lastCall![0] });
+		expect(names()).toEqual([
+			'Drag to reorder Bell Amy',
+			'Drag to reorder Abe Zoe',
+			'Drag to reorder 花',
+		]);
+	});
+
+	it('sorts by English family then given name, keeping ties stable and missing English last', async () => {
+		config.output = { first_name_order: true, actress_sort_order: 'alphabetical_asc' };
+		const tie = { id: 4, first_name: 'zoe', last_name: 'ABE' };
+		const earlier = { id: 5, first_name: 'Ann', last_name: 'abe' };
+		const movie = { ...cast, actresses: [c, a, b, tie, earlier] };
+		const onUpdate = vi.fn();
+		const view = render(ActressEditor, { movie, onUpdate });
+		expect(view.getAllByRole('listitem')[0].textContent).toContain('Ann abe');
+		expect(onUpdate).not.toHaveBeenCalled();
+		await fireEvent.click(view.getByRole('button', { name: 'Z–A' }));
+		expect(onUpdate).toHaveBeenCalledWith({
+			...movie,
+			actresses: [b, a, tie, earlier, c],
+			actress_order: 'manual',
+		});
+		await fireEvent.click(view.getByRole('button', { name: 'A–Z' }));
+		expect(onUpdate).toHaveBeenLastCalledWith({
+			...movie,
+			actresses: [earlier, a, tie, b, c],
+			actress_order: 'manual',
+		});
+	});
+
+	it('edits the displayed actress without submitting automatic order as a cast change', async () => {
+		vi.spyOn(apiClient, 'searchActresses').mockResolvedValue([]);
+		config.output = { actress_sort_order: 'alphabetical_desc' };
+		const onUpdate = vi.fn();
+		const view = render(ActressEditor, { movie: cast, onUpdate });
+		await fireEvent.click(view.getAllByRole('button', { name: 'Edit Actress' })[0]);
+		await fireEvent.input(view.getByLabelText(/First Name/), { target: { value: 'Changed' } });
+		await fireEvent.click(view.getByRole('button', { name: 'Save Changes' }));
+		expect(onUpdate).toHaveBeenCalledWith({
+			...cast,
+			actresses: [a, { ...b, first_name: 'Changed' }, c],
+		});
+	});
+
+	it('accepts only a local drag and blocks moves during save or organization', async () => {
+		const onUpdate = vi.fn();
+		const view = render(ActressEditor, { movie: cast, onUpdate });
+		const grip = view.getByLabelText('Drag to reorder Bell Amy');
+		const target = view.getByText('Abe Zoe');
+		await fireEvent.drop(target);
+		await fireEvent.dragStart(grip);
+		await fireEvent.dragOver(target);
+		expect(onUpdate).not.toHaveBeenCalled();
+		await fireEvent.drop(target);
+		expect(onUpdate).toHaveBeenCalledWith({
+			...cast,
+			actresses: [c, a, b],
+			actress_order: 'manual',
+		});
+		await view.rerender({ savingEdits: true });
+		expect(grip.draggable).toBe(false);
+		await fireEvent.click(view.getByRole('button', { name: 'A–Z' }));
+		await view.rerender({ savingEdits: false, organizing: true });
+		await fireEvent.dragStart(grip);
+		await fireEvent.drop(target);
+		expect(onUpdate).toHaveBeenCalledOnce();
 	});
 
 	it('emits the authoritative cast generation with metadata when adding an actress', async () => {

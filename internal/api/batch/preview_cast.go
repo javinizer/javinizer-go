@@ -33,7 +33,8 @@ func previewProposedCast(ctx context.Context, db *database.DB, authority, baseli
 	if shouldPreserveReviewCast(view, baseline) {
 		return authority, nil
 	}
-	if version == "" || version != models.ActressCastVersion(authority.Actresses) {
+	if version == "" || version != models.ActressCastVersion(authority.Actresses) ||
+		(proposed.ActressOrder != "" && view.ActressOrderVersion != models.ActressOrderVersion(authority.Credits)) {
 		return nil, &previewResolveError{Status: http.StatusConflict, Err: "movie cast changed in database; refresh and retry"}
 	}
 	if db == nil {
@@ -55,7 +56,8 @@ func previewProposedCast(ctx context.Context, db *database.DB, authority, baseli
 			}
 			current = authority
 		}
-		if version != models.ActressCastVersion(current.Actresses) {
+		if version != models.ActressCastVersion(current.Actresses) ||
+			(candidate.ActressOrder != "" && view.ActressOrderVersion != models.ActressOrderVersion(current.Credits)) {
 			return &worker.EditAdmissionConflictError{Message: "movie cast changed in database; refresh and retry"}
 		}
 		renames := make([]worker.ActressRenamePlan, 0, len(candidate.Actresses))
@@ -76,7 +78,7 @@ func previewProposedCast(ctx context.Context, db *database.DB, authority, baseli
 		var invalid *worker.InvalidActressRenameError
 		if errors.As(err, &conflict) {
 			status = http.StatusConflict
-		} else if errors.As(err, &invalid) {
+		} else if errors.As(err, &invalid) || errors.Is(err, database.ErrInvalidActressOrder) {
 			status = http.StatusBadRequest
 		} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			status = http.StatusServiceUnavailable

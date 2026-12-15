@@ -152,14 +152,18 @@ func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error 
 			return err
 		}
 		if plan.UpsertMovie != nil {
+			var saved *models.Movie
 			var err error
 			if plan.RenderDisplayTitle != nil {
-				_, err = database.UpsertWithDisplayTitle(ctx, u.Movies, plan.UpsertMovie, nil, nil, plan.RenderDisplayTitle)
+				saved, err = database.UpsertWithDisplayTitle(ctx, u.Movies, plan.UpsertMovie, nil, nil, plan.RenderDisplayTitle)
 			} else {
-				_, err = u.Movies.Upsert(ctx, plan.UpsertMovie)
+				saved, err = u.Movies.Upsert(ctx, plan.UpsertMovie)
 			}
 			if err != nil {
 				return fmt.Errorf("persist movie update: %w", err)
+			}
+			if saved != nil {
+				plan.UpsertMovie.Credits = saved.Clone().Credits
 			}
 		}
 		if plan.MutateMovie != nil && plan.MutateMovieID != "" {

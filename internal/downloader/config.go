@@ -85,6 +85,7 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 			GroupUnknownActressName: nameCfg.GroupUnknownActressName,
 			UnknownActressMode:      nameCfg.UnknownActressMode,
 			ActressFolder:           cfg.Output.MediaFormat.ActressFolder,
+			ActressSortOrder:        nameCfg.ActressSortOrder,
 			ActressDelimiter:        nameCfg.ActressDelimiter,
 			FirstNameOrder:          nameCfg.FirstNameOrder,
 			ActressLanguageJA:       nameCfg.ActressLanguageJA,

@@ -266,6 +266,7 @@ describe('computeProfileOverrides', () => {
 		edited.output!.operation_mode = 'in-place';
 		edited.output!.move_files = true;
 		edited.output!.group_unknown_actress_name = '@NoCast';
+		edited.output!.actress_sort_order = 'alphabetical_asc';
 		edited.output!.max_poster_height = 720;
 
 		edited.metadata!.nfo!.include_originalpath = true;
@@ -318,6 +319,7 @@ describe('computeProfileOverrides', () => {
 				operation_mode: 'in-place',
 				move_files: true,
 				group_unknown_actress_name: '@NoCast',
+				actress_sort_order: 'alphabetical_asc',
 				max_poster_height: 720,
 			},
 			metadata: {

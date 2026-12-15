@@ -85,8 +85,9 @@ type Movie struct {
 	OriginalFileName string      `json:"original_filename"`
 
 	// Relationships
-	Actresses []Actress     `json:"actresses" gorm:"many2many:movie_actresses;foreignKey:ContentID;joinForeignKey:MovieContentID;References:ID;joinReferences:ActressID"`
-	Credits   []MovieCredit `json:"credits" gorm:"-"`
+	Actresses    []Actress     `json:"actresses" gorm:"many2many:movie_actresses;foreignKey:ContentID;joinForeignKey:MovieContentID;References:ID;joinReferences:ActressID"`
+	Credits      []MovieCredit `json:"credits" gorm:"-"`
+	ActressOrder string        `json:"-" gorm:"-"`
 
 	// actorRenderState is presentation-only NFO merge state. Keeping it private
 	// prevents JSON round trips and GORM writes from granting identity authority
@@ -336,6 +337,10 @@ func (m *Movie) Clone() *Movie {
 		clone.Credits = make([]MovieCredit, len(m.Credits))
 		copy(clone.Credits, m.Credits)
 		for i := range clone.Credits {
+			if pos := m.Credits[i].ManualOrder; pos != nil {
+				value := *pos
+				clone.Credits[i].ManualOrder = &value
+			}
 			if clone.Credits[i].Scraped.Translations != nil {
 				clone.Credits[i].Scraped.Translations = append([]ActressTranslation(nil), clone.Credits[i].Scraped.Translations...)
 			}

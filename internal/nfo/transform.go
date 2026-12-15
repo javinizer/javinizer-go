@@ -240,10 +240,13 @@ func (g *Generator) resolveCredits() string {
 }
 
 func (g *Generator) buildActorsForMovie(movie *models.Movie) []actor {
-	if credits, present := movie.RenderingCredits(); present && g.creditAwareActors() {
+	if !g.creditAwareActors() {
+		return NewGenerator(g.fs, nil).buildActors(movie.Actresses)
+	}
+	if credits, present := movie.OrderedRenderingCredits(g.config.ActressSortOrder); present {
 		return g.buildActorsFromCreditsForMovie(credits, movie.ContentID, movie.Credits)
 	}
-	return g.buildActors(movie.Actresses)
+	return g.buildActors(models.OrderedActresses(movie.Actresses, g.config.ActressSortOrder))
 }
 
 func (g *Generator) creditAwareActors() bool {

@@ -106,7 +106,7 @@ Stores unique genre names.
 Use `movie_credits` for current cast decisions. Each row has an integer `id` and a unique `(movie_content_id, actress_id)` pair. The foreign keys reference `movies.content_id` and `actresses.id`.
 
 - `credited_name`, `credited_japanese_name`, `reported_thumb_url`, `source`, `origin`, and `legacy_inferred` record how the credit was obtained.
-- `order_index` and `order_pinned` control cast order.
+- `order_index` and `order_pinned` retain the source position and its pin state. Migration `000030` adds `manual_order`, a nullable, zero-based position for this movie. Reset clears that override without changing `order_index`.
 - `override_name`, `user_override`, `display_force_canonical`, and `suppressed` record movie-specific decisions. A suppressed credit remains in the database.
 - `credit_collisions` tracks conflicting evidence and resolutions by credit. `movie_credit_reassignments` records source and target identities for a movie.
 

@@ -102,9 +102,10 @@ type ContextOptions struct {
 	// FirstNameOrder controls actress name order in the Actresses list.
 	// When true, names use FirstName LastName order (e.g., "Yui Hatano").
 	// When false (default), names use LastName FirstName order (e.g., "Hatano Yui").
-	FirstNameOrder  bool
-	RenderCredits   bool
-	UseCreditedName bool
+	FirstNameOrder   bool
+	ActressSortOrder string
+	RenderCredits    bool
+	UseCreditedName  bool
 }
 
 // NewContextFromMovie creates a template context from a Movie model.
@@ -145,7 +146,7 @@ func NewContextFromMovieWithOptions(movie *models.Movie, opts ContextOptions) *C
 	}
 
 	// Build actress list using config-aware name formatting
-	if credits, present := movie.RenderingCredits(); opts.RenderCredits && present {
+	if credits, present := movie.OrderedRenderingCredits(opts.ActressSortOrder); opts.RenderCredits && present {
 		for _, credit := range credits {
 			if !credit.RenderVisible() {
 				continue
@@ -167,14 +168,10 @@ func NewContextFromMovieWithOptions(movie *models.Movie, opts ContextOptions) *C
 			ctx.Actresses = append(ctx.Actresses, name)
 			ctx.ActressDetails = append(ctx.ActressDetails, detail)
 		}
-		if len(ctx.ActressDetails) > 0 {
-			ctx.FirstName = ctx.ActressDetails[0].FirstName
-			ctx.LastName = ctx.ActressDetails[0].LastName
-		}
 	} else if len(movie.Actresses) > 0 {
 		ctx.Actresses = make([]string, 0, len(movie.Actresses))
 		ctx.ActressDetails = make([]ActressDetail, 0, len(movie.Actresses))
-		for _, actress := range movie.Actresses {
+		for _, actress := range models.OrderedActresses(movie.Actresses, opts.ActressSortOrder) {
 			ctx.Actresses = append(ctx.Actresses, models.FormatActressName(actress, models.FormatActressNameOptions{
 				FirstNameOrder: opts.FirstNameOrder,
 			}))
@@ -184,10 +181,10 @@ func NewContextFromMovieWithOptions(movie *models.Movie, opts ContextOptions) *C
 				JapaneseName: actress.JapaneseName,
 			})
 		}
-
-		// Set first/last name from first actress for single-actress templates
-		ctx.FirstName = movie.Actresses[0].FirstName
-		ctx.LastName = movie.Actresses[0].LastName
+	}
+	if len(ctx.ActressDetails) > 0 {
+		ctx.FirstName = ctx.ActressDetails[0].FirstName
+		ctx.LastName = ctx.ActressDetails[0].LastName
 	}
 
 	// Build genre list

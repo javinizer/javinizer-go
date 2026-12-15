@@ -11,6 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMovieCreditManualOrderIsReadOnly(t *testing.T) {
+	credit := models.MovieCredit{ID: 2, ActressID: 4, ManualOrder: new(0)}
+	view := MovieViewFromModel(&models.Movie{Credits: []models.MovieCredit{credit}})
+	require.Equal(t, new(0), view.Credits[0].ManualOrder)
+	*view.Credits[0].ManualOrder = 9
+	require.Zero(t, *credit.ManualOrder)
+	require.Nil(t, MovieViewToModel(view).Credits)
+}
+
 func TestMovieCreditViewFromModel(t *testing.T) {
 	assert.Nil(t, MovieCreditViewFromModel(nil))
 	assert.Empty(t, MovieCreditViewSliceFromModels(nil))

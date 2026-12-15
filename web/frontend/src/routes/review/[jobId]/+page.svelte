@@ -418,6 +418,7 @@
 							<Card class="p-6">
 								<ActressEditor
 									movie={s.currentMovie!}
+									actressSortOrder={s.job?.actress_sort_order}
 									onUpdate={s.updateCurrentMovie}
 									onCreditMutationStart={s.beginCreditMutation}
 								onPersistEdits={s.saveAllEdits}

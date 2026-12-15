@@ -52,6 +52,7 @@ type MovieCreditView struct {
 	DisplayForceCanonical bool `json:"display_force_canonical"`
 	Suppressed            bool `json:"suppressed"`
 	OrderIndex            int  `json:"order_index"`
+	ManualOrder           *int `json:"manual_order,omitempty"`
 	// RenderVisible mirrors MovieCredit.RenderVisible: false when the credit
 	// cannot contribute names to rendered output (suppressed, no actress, or
 	// the actress is ambiguity-quarantined without verification).
@@ -159,7 +160,13 @@ func MovieCreditViewFromModel(c *models.MovieCredit) *MovieCreditView {
 	if c == nil {
 		return nil
 	}
+	var manualOrder *int
+	if c.ManualOrder != nil {
+		position := *c.ManualOrder
+		manualOrder = &position
+	}
 	return &MovieCreditView{
+		ManualOrder:           manualOrder,
 		ID:                    c.ID,
 		ActressID:             c.ActressID,
 		CreditedName:          c.CreditedName,

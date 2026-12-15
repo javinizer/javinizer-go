@@ -37,6 +37,38 @@ function makeMovie(actresses: Actress[], credits?: MovieCredit[]): Movie {
 	} as Movie;
 }
 
+describe('manual actress order', () => {
+	const first = makeActress({ id: 1 });
+	const second = makeActress({ id: 2 });
+	const base = makeMovie(
+		[first, second],
+		[makeCredit({ actress_id: 1 }), makeCredit({ actress_id: 2, order_index: 1 })],
+	);
+
+	it('refreshes the title for a proposed order, reset and saved ranks', () => {
+		const signature = buildDisplayTitlePreviewSignature;
+		const manual = { ...base, actress_order: 'manual' as const };
+		expect(signature(manual)).not.toBe(signature({ ...manual, actresses: [second, first] }));
+		expect(signature(manual)).not.toBe(signature({ ...base, actress_order: 'reset' }));
+		expect(signature(base)).not.toBe(
+			signature({ ...base, credits: base.credits?.map((c, i) => ({ ...c, manual_order: 1 - i })) }),
+		);
+	});
+
+	it('does not replay a rejected order over a concurrent save', () => {
+		const before = { ...base, actress_order_version: 'before' };
+		const edited = {
+			...before,
+			title: 'Edited',
+			actresses: [second, first],
+			actress_order: 'manual' as const,
+		};
+		const fresh = { ...base, actress_order_version: 'after' };
+		expect(rebaseOverlayOntoMovie(before, edited, fresh)).toEqual({ ...fresh, title: 'Edited' });
+		expect(rebaseOverlayOntoMovie(before, edited, before)).toEqual(edited);
+	});
+});
+
 describe('buildDisplayTitlePreviewSignature', () => {
 	it('invalidates after Keep catalog using real API-projected credits', () => {
 		// The Go contract test validates this shared fixture against MovieView JSON

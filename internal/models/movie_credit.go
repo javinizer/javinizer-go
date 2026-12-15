@@ -54,6 +54,7 @@ type MovieCredit struct {
 	Source                string    `json:"source"`
 	Origin                string    `json:"origin"`
 	OrderIndex            int       `json:"order_index"`
+	ManualOrder           *int      `json:"manual_order,omitempty"`
 	OrderPinned           bool      `json:"order_pinned"`
 	OverrideName          string    `json:"override_name"`
 	UserOverride          bool      `json:"user_override"`

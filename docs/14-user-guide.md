@@ -147,6 +147,10 @@ The post-scrape review screen for a batch job. Tabs:
 - **Movies** — edit metadata per result (title, actresses, genres, poster crop, poster-from-URL), exclude individual movies, preview the organize path, and re-scrape a single movie (with merge strategies).
 - **Failed** — files that could not be matched or scraped, with re-scrape options.
 
+In **Movies**, open **Detail** and find **Actresses**. Drag a name by its numbered handle or use the up and down buttons. **A–Z** and **Z–A** sort the current movie by English family name, then given name. For example, **A–Z** changes `Sakamoto Rio, Minami Kozue` to `Minami Kozue, Sakamoto Rio`.
+
+Review saves the order for this movie only. It takes precedence over the [output setting](02-configuration.md#actress-name-ordering) and survives a rescrape. New cast members follow the manually ordered names. **Reset order** removes the override and restores the configured default, which is scraper order unless you selected alphabetical sorting.
+
 You can switch **Profile** before Apply when the job is not running, organized, or reverted. A different profile destination is a suggestion. Choose **Use destination** to accept it or **Dismiss** to keep the current path. Check the preview and review video destinations again after switching.
 
 The operation selected on Browse is read-only on Review. Destination, NFO, media, and supported merge policies can be adjusted before applying. Preview and apply resolve the same persisted plan and Review overrides, so the displayed paths and output policies are the ones executed. The action bar runs the organize or update endpoint for the plan family, with real-time progress streamed over `/ws/progress`.

@@ -172,11 +172,12 @@ func projectJobDisplayTitles(ctx context.Context, rt *core.APIRuntime, job *work
 	if rt == nil || job == nil || resp == nil {
 		return
 	}
-	if job.Status == models.JobStatusOrganized || job.Status == models.JobStatusReverted {
-		return
-	}
 	snap, err := snapshotForJobID(ctx, rt, job.ID.String())
 	if err != nil || snap == nil {
+		return
+	}
+	resp.ActressSortOrder = snap.Config().Output.Template.ActressSortOrder
+	if job.Status == models.JobStatusOrganized || job.Status == models.JobStatusReverted {
 		return
 	}
 	factory, err := snap.WorkflowFactory()
