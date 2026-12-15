@@ -38,6 +38,8 @@ export function overlayFieldOverride(target: Movie, field: string, src: Movie): 
 			target.actresses = src.actresses;
 			target.credits = src.credits;
 			target.cast_version = src.cast_version;
+			target.actress_order_version = src.actress_order_version;
+			delete target.actress_order;
 			break;
 		default:
 			(target as unknown as Record<string, unknown>)[field] = (

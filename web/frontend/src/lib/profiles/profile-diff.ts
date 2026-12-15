@@ -64,6 +64,7 @@ const OUTPUT_KEYS: readonly (keyof OutputOverride)[] = [
 	'file_format',
 	'subfolder_format',
 	'actress_delimiter',
+	'actress_sort_order',
 	'max_title_length',
 	'max_path_length',
 	'first_name_order',

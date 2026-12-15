@@ -22,6 +22,7 @@ type MediaFormatConfig struct {
 	UnknownActressMode      models.UnknownActressMode // Governs @Unknown substitution under GroupActress: "skip" (default) suppresses it, "fallback" inserts it
 	ActressFolder           string
 	ActressFormat           string
+	ActressSortOrder        string
 	ActressDelimiter        string // Delimiter between actress names when no DELIM= modifier is present (default: ", ")
 	FirstNameOrder          bool   // true = FirstName LastName, false = LastName FirstName (default: false)
 	ActressLanguageJA       bool   // true = prefer JapaneseName over First/Last (mirrors nfo.actress_language_ja)
@@ -31,9 +32,10 @@ type MediaFormatConfig struct {
 func RenderOptionsFromMediaFormat(c MediaFormatConfig, useCreditedName bool) template.RenderOptions {
 	return template.RenderOptions{
 		ContextOptions: template.ContextOptions{
-			FirstNameOrder:  c.FirstNameOrder,
-			RenderCredits:   true,
-			UseCreditedName: useCreditedName,
+			FirstNameOrder:   c.FirstNameOrder,
+			ActressSortOrder: c.ActressSortOrder,
+			RenderCredits:    true,
+			UseCreditedName:  useCreditedName,
 		},
 		GroupActress:            c.GroupActress,
 		GroupActressMin:         c.GroupActressMin,

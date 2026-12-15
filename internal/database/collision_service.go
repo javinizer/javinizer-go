@@ -766,6 +766,9 @@ func reassignCreditDeferredTx(tx *gorm.DB, credit *models.MovieCredit, targetAct
 		if credit.DisplayForceCanonical && !targetCredit.DisplayForceCanonical {
 			updates["display_force_canonical"] = true
 		}
+		if credit.ManualOrder != nil && targetCredit.ManualOrder == nil {
+			updates["manual_order"] = *credit.ManualOrder
+		}
 		if credit.OrderPinned && !targetCredit.OrderPinned {
 			updates["order_index"] = credit.OrderIndex
 			updates["order_pinned"] = true

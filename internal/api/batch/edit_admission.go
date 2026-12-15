@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
@@ -42,7 +43,7 @@ func mapBatchEditError(c *gin.Context, err error) bool {
 			return true
 		}
 		var invalid *worker.InvalidActressRenameError
-		if errors.As(err, &invalid) {
+		if errors.As(err, &invalid) || errors.Is(err, database.ErrInvalidActressOrder) {
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
 			return true
 		}

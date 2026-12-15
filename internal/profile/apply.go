@@ -318,6 +318,7 @@ func applyOutputOverride(dst *config.OutputConfig, src *OutputOverride) {
 		dst.Template.SubfolderFormat = cloneStringSlice(*src.SubfolderFormat)
 	}
 	setIfNonNil(&dst.Template.ActressDelimiter, src.ActressDelimiter)
+	setIfNonNil(&dst.Template.ActressSortOrder, src.ActressSortOrder)
 	setIfNonNil(&dst.Template.MaxTitleLength, src.MaxTitleLength)
 	setIfNonNil(&dst.Template.MaxPathLength, src.MaxPathLength)
 	setIfNonNil(&dst.Template.FirstNameOrder, src.FirstNameOrder)

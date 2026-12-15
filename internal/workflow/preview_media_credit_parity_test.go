@@ -21,9 +21,11 @@ func TestPreviewMediaPathsMatchDownloaderCreditRendering(t *testing.T) {
 	cases := []struct {
 		name        string
 		credited    bool
+		order       string
 		firstCredit string
 		wantNames   string
 	}{
+		{name: "descending family name with credited labels", order: "alphabetical_desc", credited: true, firstCredit: "Zed", wantNames: "Stage Two + Zed"},
 		{name: "credited names disabled", firstCredit: "Stage One", wantNames: "Alpha One + Beta Two"},
 		{name: "credited fallback to canonical", credited: true, wantNames: "Alpha One + Stage Two"},
 		{name: "multiple credited names", credited: true, firstCredit: "Stage One", wantNames: "Stage One + Stage Two"},
@@ -56,6 +58,7 @@ func TestPreviewMediaPathsMatchDownloaderCreditRendering(t *testing.T) {
 			app.Metadata.NFO.Feature.UseCreditedName = tc.credited
 			app.Metadata.NFO.Format.FirstNameOrder = true
 			app.Output.Template.ActressDelimiter = " + "
+			app.Output.Template.ActressSortOrder = tc.order
 			app.Output.MediaFormat.PosterFormat = "poster-<ACTRESSES>.jpg"
 			app.Output.MediaFormat.FanartFormat = "fanart-<ACTRESSES>.jpg"
 			app.Output.MediaFormat.TrailerFormat = "trailer-<ACTRESSES>.mp4"

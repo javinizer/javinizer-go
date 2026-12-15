@@ -50,6 +50,9 @@ func lookupResultByResultID(job worker.BatchJobInterface, resultID string) (*res
 // @Failure 500 {object} contracts.ErrorResponse "transactional save failed; all writes rolled back"
 // @Router /api/v1/batch/{id}/results/{resultId} [patch]
 func shouldPreserveCachedActresses(payload, baseline *models.Movie) bool {
+	if payload != nil && payload.ActressOrder != "" {
+		return false
+	}
 	if payload == nil || payload.Actresses == nil {
 		return payload != nil
 	}
@@ -122,7 +125,7 @@ func updateBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		var actressEditGuard *worker.ActressEditGuard
 		if !preserveCachedActresses {
-			actressEditGuard = &worker.ActressEditGuard{ExpectedCastVersion: req.Movie.CastVersion}
+			actressEditGuard = &worker.ActressEditGuard{ExpectedCastVersion: req.Movie.CastVersion, ExpectedOrderVersion: req.Movie.ActressOrderVersion}
 		}
 
 		// poster_crop_bounds PATCH semantics: an omitted key preserves the

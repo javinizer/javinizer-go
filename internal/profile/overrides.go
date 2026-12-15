@@ -132,6 +132,7 @@ type OutputOverride struct {
 	FileFormat              *string                      `json:"file_format,omitempty" yaml:"file_format,omitempty"`
 	SubfolderFormat         *[]string                    `json:"subfolder_format,omitempty" yaml:"subfolder_format,omitempty"`
 	ActressDelimiter        *string                      `json:"actress_delimiter,omitempty" yaml:"actress_delimiter,omitempty"`
+	ActressSortOrder        *string                      `json:"actress_sort_order,omitempty" yaml:"actress_sort_order,omitempty"`
 	MaxTitleLength          *int                         `json:"max_title_length,omitempty" yaml:"max_title_length,omitempty"`
 	MaxPathLength           *int                         `json:"max_path_length,omitempty" yaml:"max_path_length,omitempty"`
 	FirstNameOrder          *bool                        `json:"first_name_order,omitempty" yaml:"first_name_order,omitempty"`
@@ -304,6 +305,7 @@ func hasOutputOverrides(o *OutputOverride) bool {
 		o.FileFormat != nil ||
 		o.SubfolderFormat != nil ||
 		o.ActressDelimiter != nil ||
+		o.ActressSortOrder != nil ||
 		o.MaxTitleLength != nil ||
 		o.MaxPathLength != nil ||
 		o.FirstNameOrder != nil ||
@@ -569,6 +571,7 @@ func cloneOutputOverride(src *OutputOverride) *OutputOverride {
 		FileFormat:              clonePtr(src.FileFormat),
 		SubfolderFormat:         cloneStringSlicePtr(src.SubfolderFormat),
 		ActressDelimiter:        clonePtr(src.ActressDelimiter),
+		ActressSortOrder:        clonePtr(src.ActressSortOrder),
 		MaxTitleLength:          clonePtr(src.MaxTitleLength),
 		MaxPathLength:           clonePtr(src.MaxPathLength),
 		FirstNameOrder:          clonePtr(src.FirstNameOrder),

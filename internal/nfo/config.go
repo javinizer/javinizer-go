@@ -24,6 +24,7 @@ type NFONameConfig struct {
 	// (group unknown substitution, JA preference, custom delimiter).
 	GroupUnknownActressName string
 	UnknownActressMode      models.UnknownActressMode
+	ActressSortOrder        string
 	ActressDelimiter        string
 	ActressLanguageJA       bool
 	UseCreditedName         bool
@@ -65,6 +66,7 @@ type Config struct {
 
 	// Actress rendering options for <ACTORS>/<ACTRESSES> template tags.
 	GroupUnknownActressName string // Replacement when group_actress is enabled and the actress list is empty or unknown (default: "@Unknown")
+	ActressSortOrder        string
 	ActressDelimiter        string // Delimiter between actress names when no DELIM= modifier is present (default: ", ")
 	UseCreditedName         bool   // Render the credit's credited name instead of the identity canonical name (default: false)
 }
@@ -113,6 +115,7 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg NFONameConfig) *Config {
 		GroupActressMin:         nameCfg.GroupActressMin,
 		GroupActressName:        nameCfg.GroupActressName,
 		GroupUnknownActressName: nameCfg.GroupUnknownActressName,
+		ActressSortOrder:        nameCfg.ActressSortOrder,
 		ActressDelimiter:        nameCfg.ActressDelimiter,
 		UseCreditedName:         cfg.Metadata.NFO.Feature.UseCreditedName,
 	}
@@ -134,6 +137,7 @@ func (c *Config) ToNFONameConfig(isMultiPart bool, partSuffix string, partNumber
 		FirstNameOrder:          c.FirstNameOrder,
 		GroupUnknownActressName: c.GroupUnknownActressName,
 		UnknownActressMode:      c.UnknownActressMode,
+		ActressSortOrder:        c.ActressSortOrder,
 		ActressDelimiter:        c.ActressDelimiter,
 		ActressLanguageJA:       c.ActressLanguageJA,
 		UseCreditedName:         c.UseCreditedName,
@@ -148,7 +152,7 @@ func (c *Config) ToNFONameConfig(isMultiPart bool, partSuffix string, partNumber
 // Config-bridge reads: cfg.Metadata.NFO.Format.FilenameTemplate, cfg.Metadata.NFO.Format.FirstNameOrder,
 // cfg.Metadata.NFO.Feature.PerFile, cfg.Output.Operation.GroupActress, cfg.Output.Operation.GroupActressMin,
 // cfg.Output.Operation.GroupActressName, cfg.Output.Operation.GroupUnknownActressName, cfg.Output.Template,
-// cfg.Output.Template.ActressDelimiter, cfg.Metadata.NFO.Format.ActressLanguageJA, cfg.Metadata.NFO.Format.UnknownActressMode,
+// cfg.Output.Template.ActressDelimiter, cfg.Output.Template.ActressSortOrder, cfg.Metadata.NFO.Format.ActressLanguageJA, cfg.Metadata.NFO.Format.UnknownActressMode,
 // cfg.Metadata.NFO.Feature.UseCreditedName
 func NFONameConfigFromAppConfig(cfg *config.Config) NFONameConfig {
 	if cfg == nil {
@@ -163,6 +167,7 @@ func NFONameConfigFromAppConfig(cfg *config.Config) NFONameConfig {
 		FirstNameOrder:          cfg.Metadata.NFO.Format.FirstNameOrder,
 		GroupUnknownActressName: cfg.Output.Operation.GroupUnknownActressName,
 		UnknownActressMode:      cfg.Metadata.NFO.Format.UnknownActressMode,
+		ActressSortOrder:        cfg.Output.Template.ActressSortOrder,
 		ActressDelimiter:        cfg.Output.Template.ActressDelimiter,
 		ActressLanguageJA:       cfg.Metadata.NFO.Format.ActressLanguageJA,
 		UseCreditedName:         cfg.Metadata.NFO.Feature.UseCreditedName,
@@ -173,9 +178,10 @@ func NFONameConfigFromAppConfig(cfg *config.Config) NFONameConfig {
 func (c NFONameConfig) TemplateRenderOptions() template.RenderOptions {
 	return template.RenderOptions{
 		ContextOptions: template.ContextOptions{
-			FirstNameOrder:  c.FirstNameOrder,
-			RenderCredits:   true,
-			UseCreditedName: c.UseCreditedName,
+			FirstNameOrder:   c.FirstNameOrder,
+			ActressSortOrder: c.ActressSortOrder,
+			RenderCredits:    true,
+			UseCreditedName:  c.UseCreditedName,
 		},
 		GroupActress:            c.GroupActress,
 		GroupActressMin:         c.GroupActressMin,

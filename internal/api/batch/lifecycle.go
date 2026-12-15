@@ -179,6 +179,7 @@ func projectJobDisplayTitles(ctx context.Context, rt *core.APIRuntime, job *work
 	if err != nil || snap == nil {
 		return
 	}
+	resp.ActressSortOrder = snap.Config().Output.Template.ActressSortOrder
 	factory, err := snap.WorkflowFactory()
 	if err != nil || factory == nil {
 		return

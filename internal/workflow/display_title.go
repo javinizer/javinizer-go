@@ -25,17 +25,17 @@ func ApplyDisplayTitleFromSource(ctx context.Context, scraped *models.Movie, tit
 		return
 	}
 	if displayTitleTmpl != "" {
-		displayCtx := template.NewContextFromMovieWithOptions(scraped, template.ContextOptions{
-			RenderCredits:   true,
-			UseCreditedName: nameCfg.UseCreditedName,
-		})
+		opts := nameCfg.TemplateRenderOptions()
+		construction := opts.ContextOptions
+		construction.FirstNameOrder = false
+		displayCtx := template.NewContextFromMovieWithOptions(scraped, construction)
 		displayCtx.Title = titleSource.Title
 		if titleSource.OriginalTitle != "" {
 			displayCtx.OriginalTitle = titleSource.OriginalTitle
 		}
 		// Preserve legacy construction: canonical Actresses names are last-name-first,
 		// while tag rendering uses the configured order. Do not rebuild the list.
-		nameCfg.TemplateRenderOptions().ApplyTo(displayCtx)
+		opts.ApplyTo(displayCtx)
 		if displayName, err := templateEngine.ExecuteWithContext(ctx, displayTitleTmpl, displayCtx); err == nil {
 			scraped.DisplayTitle = displayName
 		} else {

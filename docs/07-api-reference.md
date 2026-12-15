@@ -244,6 +244,10 @@ Batch scraping workflow with job tracking and WebSocket progress updates.
 
 Use `result_id` from the job response for `:resultId`. This UUID stays stable when a movie ID changes. Bulk exclusion takes `result_ids`, while bulk rescrape takes `movie_ids`.
 
+To reorder the cast, send the complete editable `movie` to the result `PATCH` endpoint. Set `movie.actress_order` to `manual` and put `movie.actresses` in the desired order. To restore the configured default, send `reset` with the current cast. Omit `actress_order` for ordinary metadata edits. The server ignores any edits to `movie.credits`.
+
+Keep `movie.cast_version` and `movie.actress_order_version` from the latest full response. Send the result's `expected_result_revision` or the family's `expected_result_revisions` alongside `movie`. On HTTP 409, reload the job before retrying. Both preview endpoints accept the same movie ordering fields without saving them.
+
 Video collision policy defaults to `fail`, independently of NFO/artwork overwrite. See [Existing Video Destinations](video-collision-policy.md) for `skip`/`replace`, exact per-endpoint review receipts, and stale-decision/recovery contracts.
 
 Scan a directory with `POST /api/v1/scan` first. Pass the selected `files[].path` strings in `files`, not the directory or the scan result objects. Use `profile_id` to select a profile. The web UI sends a versioned `apply_plan` with the [Browse operation and output choices](14-user-guide.md#browse-browse). If you also supply legacy fields such as `update` or `operation_mode`, they must agree with the plan. Scraping creates a job for review. Call `update` for `leave-in-place` or `organize` for the other operations, including `metadata-artwork`.

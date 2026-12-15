@@ -302,6 +302,8 @@ definitions:
     type: object
   github_com_javinizer_javinizer-go_internal_api_contracts.BatchJobResponse:
     properties:
+      actress_sort_order:
+        type: string
       apply_generation:
         type: integer
       apply_plan:
@@ -822,6 +824,8 @@ definitions:
         type: boolean
       id:
         type: integer
+      manual_order:
+        type: integer
       order_index:
         type: integer
       override_name:
@@ -911,6 +915,13 @@ definitions:
     type: object
   github_com_javinizer_javinizer-go_internal_api_contracts.MovieView:
     properties:
+      actress_order:
+        enum:
+        - manual
+        - reset
+        type: string
+      actress_order_version:
+        type: string
       actresses:
         description: |-
           Relationships (contract DTOs — see collection_views.go; persistence
@@ -2373,6 +2384,8 @@ definitions:
           in folder/file naming (default: false), mirrors nfo.actress_language_ja;
           tag-level <ACTORS:JA> still takes precedence'
         type: boolean
+      actress_sort_order:
+        type: string
       file_format:
         type: string
       first_name_order:

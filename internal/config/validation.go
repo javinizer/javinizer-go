@@ -475,6 +475,12 @@ func validateConfigStructure(cfg *Config) error {
 		}
 	}
 
+	switch cfg.Output.Template.ActressSortOrder {
+	case "", "original", "alphabetical_asc", "alphabetical_desc":
+	default:
+		return fmt.Errorf("output.actress_sort_order must be one of: original, alphabetical_asc, alphabetical_desc")
+	}
+
 	mf := cfg.Output.MediaFormat
 	if mf.MaxImageWidth < 0 || mf.MaxImageHeight < 0 || mf.MaxImageSizeKB < 0 {
 		return fmt.Errorf("output.max_image_width, max_image_height and max_image_size_kb must be 0 (no limit) or positive")

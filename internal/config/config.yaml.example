@@ -464,6 +464,7 @@ output:
     #   <ACTORS:JA,DELIM=|>        -> Japanese names joined by |
     #   <ACTORS:FIRST,DELIM=|>     -> First Last joined by |
     actress_delimiter: ', '
+    actress_sort_order: original
     max_title_length: 100
     max_path_length: 240
     # Max height in pixels for cropped posters. 0 = no cap (preserve source resolution).

@@ -17,6 +17,7 @@ func TestBuildActorsForMoviePatchBranches(t *testing.T) {
 	withoutCredits := (&Generator{config: &Config{}}).buildActorsForMovie(movie)
 	assert.Len(t, withoutCredits, 1)
 	assert.False(t, (&Generator{}).creditAwareActors())
+	assert.Equal(t, withoutCredits, (&Generator{}).buildActorsForMovie(movie))
 
 	movie.Credits = []models.MovieCredit{{CreditedName: "Credit"}}
 	withConfig := (&Generator{config: &Config{}}).buildActorsForMovie(movie)

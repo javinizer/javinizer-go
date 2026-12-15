@@ -5422,6 +5422,9 @@ const docTemplate = `{
         "github_com_javinizer_javinizer-go_internal_api_contracts.BatchJobResponse": {
             "type": "object",
             "properties": {
+                "actress_sort_order": {
+                    "type": "string"
+                },
                 "apply_generation": {
                     "type": "integer"
                 },
@@ -6116,6 +6119,9 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "manual_order": {
+                    "type": "integer"
+                },
                 "order_index": {
                     "type": "integer"
                 },
@@ -6233,6 +6239,16 @@ const docTemplate = `{
         "github_com_javinizer_javinizer-go_internal_api_contracts.MovieView": {
             "type": "object",
             "properties": {
+                "actress_order": {
+                    "type": "string",
+                    "enum": [
+                        "manual",
+                        "reset"
+                    ]
+                },
+                "actress_order_version": {
+                    "type": "string"
+                },
                 "actresses": {
                     "description": "Relationships (contract DTOs — see collection_views.go; persistence\nmodels.* types never cross the API boundary)",
                     "type": "array",
@@ -8297,6 +8313,9 @@ const docTemplate = `{
                 "actress_language_ja": {
                     "description": "true = prefer JapaneseName over First/Last for \u003cACTORS\u003e/\u003cACTRESS\u003e in folder/file naming (default: false), mirrors nfo.actress_language_ja; tag-level \u003cACTORS:JA\u003e still takes precedence",
                     "type": "boolean"
+                },
+                "actress_sort_order": {
+                    "type": "string"
                 },
                 "file_format": {
                     "type": "string"

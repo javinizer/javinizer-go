@@ -180,6 +180,7 @@ type BatchJobResponse struct {
 	ApplyPlan             *applyplan.Plan             `json:"apply_plan,omitempty"`
 	ProfileID             string                      `json:"profile_id,omitempty"`
 	ProfileName           string                      `json:"profile_name,omitempty"`
+	ActressSortOrder      string                      `json:"actress_sort_order,omitempty"`
 	ProfileMissing        bool                        `json:"profile_missing,omitempty"`
 }
 

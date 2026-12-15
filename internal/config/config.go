@@ -272,6 +272,7 @@ type OutputTemplateConfig struct {
 	FileFormat       string   `yaml:"file_format" json:"file_format"`
 	SubfolderFormat  []string `yaml:"subfolder_format" json:"subfolder_format"`
 	ActressDelimiter string   `yaml:"actress_delimiter" json:"actress_delimiter"` // Delimiter between actress names when joining <ACTORS>/<ACTRESSES> with no in-tag DELIM= modifier (default: ", ")
+	ActressSortOrder string   `yaml:"actress_sort_order" json:"actress_sort_order"`
 	// LegacyDelimiter is a legacy alias for actress_delimiter retained for
 	// backward compatibility with configs written before the rename. It is
 	// omitted from JSON output and copied into ActressDelimiter during

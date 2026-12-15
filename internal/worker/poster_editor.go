@@ -1404,8 +1404,9 @@ func (pe *PosterEditor) UpdatePosterFromURL(ctx context.Context, movieID string,
 
 // ActressEditGuard requires the persisted cast to match the expected version before an edit.
 type ActressEditGuard struct {
-	ExpectedCastVersion string
-	KnownPersisted      bool
+	ExpectedCastVersion  string
+	ExpectedOrderVersion string
+	KnownPersisted       bool
 	// PreserveCurrent identifies an unchanged cast echo, not an explicit edit.
 	PreserveCurrent bool
 }
@@ -1446,7 +1447,8 @@ func validateActressEdit(ctx context.Context, u database.EditUnit, movie *models
 		}
 		return nil
 	}
-	if strings.TrimSpace(guard.ExpectedCastVersion) == "" || strings.TrimSpace(guard.ExpectedCastVersion) != models.ActressCastVersion(current.Actresses) {
+	if strings.TrimSpace(guard.ExpectedCastVersion) == "" || strings.TrimSpace(guard.ExpectedCastVersion) != models.ActressCastVersion(current.Actresses) ||
+		(movie.ActressOrder != "" && guard.ExpectedOrderVersion != models.ActressOrderVersion(current.Credits)) {
 		return &EditAdmissionConflictError{Message: "movie cast changed in database; refresh and retry"}
 	}
 	return nil

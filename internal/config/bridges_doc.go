@@ -113,7 +113,7 @@
 //	cfg.Output.Operation.AllowRevert                  → api/core, organizer, workflow
 //	cfg.Output.MediaFormat.ActressFolder                → downloader, organizer
 //	cfg.Output.MediaFormat.ActressFormat                → downloader, organizer
-//	cfg.Output.Template.ActressDelimiter                    → organizer
+//	cfg.Output.Template.ActressDelimiter                    → organizer, cfg.Output.Template.ActressSortOrder → nfo
 //	cfg.Output.Download.DownloadActress              → downloader, organizer
 //	cfg.Output.Download.DownloadCover                → downloader, organizer
 //	cfg.Output.Download.DownloadExtrafanart          → downloader, organizer

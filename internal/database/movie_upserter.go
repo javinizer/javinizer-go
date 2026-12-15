@@ -56,7 +56,8 @@ type actressRenderInput struct {
 type movieCreditRenderInput struct {
 	ActressID                                                       uint
 	CreditedName, CreditedJapaneseName, OverrideName                string
-	OrderIndex                                                      int
+	OrderIndex, ManualOrder                                         int
+	HasManualOrder                                                  bool
 	UserOverride, Suppressed, LegacyInferred, DisplayForceCanonical bool
 	Actress                                                         *actressRenderInput
 }
@@ -88,6 +89,10 @@ func artifactRenderProjection(movie *models.Movie) movieRenderInputs {
 			ActressID: credit.ActressID, CreditedName: credit.CreditedName, CreditedJapaneseName: credit.CreditedJapaneseName,
 			OverrideName: credit.OverrideName, OrderIndex: credit.OrderIndex, UserOverride: credit.UserOverride,
 			Suppressed: credit.Suppressed, LegacyInferred: credit.LegacyInferred, DisplayForceCanonical: credit.DisplayForceCanonical,
+		}
+		if credit.ManualOrder != nil {
+			input.ManualOrder = *credit.ManualOrder
+			input.HasManualOrder = true
 		}
 		if credit.Actress != nil {
 			actress := actressRenderInput{ID: credit.Actress.ID, FirstName: credit.Actress.FirstName, LastName: credit.Actress.LastName, JapaneseName: credit.Actress.JapaneseName, ThumbURL: credit.Actress.ThumbURL, Verified: credit.Actress.Verified}
@@ -152,10 +157,22 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 	movie.RefreshMovieID = ""
 	expectedContentID := movie.RefreshExpectedContentID
 	movie.RefreshExpectedContentID = ""
+	order := movie.ActressOrder
+	movie.ActressOrder = ""
+	caller := movie
+	if order != "" {
+		if (order != "manual" && order != "reset") || movie.Credits != nil || movie.Actresses == nil || (order == "manual" && len(movie.Actresses) == 0) {
+			return nil, ErrInvalidActressOrder
+		}
+		movie = movie.Clone()
+	}
 	var result *models.Movie
 	callerActresses := make([]models.Actress, len(movie.Actresses))
 	copy(callerActresses, movie.Actresses)
 	savedActresses := filterIdentifiableActresses(callerActresses)
+	if order != "" && len(savedActresses) != len(callerActresses) {
+		return nil, ErrInvalidActressOrder
+	}
 	movie.Actresses = make([]models.Actress, len(savedActresses))
 	copy(movie.Actresses, savedActresses)
 	savedTranslations := make([]models.MovieTranslation, len(movie.Translations))
@@ -265,6 +282,11 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 				return err
 			}
 			loaded.Credits = credits
+			if order != "" {
+				if err := applyActressOrderTx(tx, order, callerActresses, movie.Actresses, credits); err != nil {
+					return err
+				}
+			}
 			if render != nil {
 				loaded.DisplayTitle = render(ctx, &loaded)
 				if err := tx.Model(&models.Movie{}).Where("content_id = ?", loaded.ContentID).UpdateColumn("display_title", loaded.DisplayTitle).Error; err != nil {
@@ -281,6 +303,9 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 			return nil
 		})
 	})
+	if order != "" && err != nil {
+		return nil, err
+	}
 	if err == nil {
 		// Callers publish this operation-owned input into review results and
 		// envelopes. Use the same unique, resolved cast as the transaction's
@@ -293,7 +318,50 @@ func (u *MovieUpserter) upsertWithDisplayTitle(ctx context.Context, movie *model
 		movie.RenderDirty = result.RenderDirty
 		movie.RenderGeneration = result.RenderGeneration
 	}
+	if order != "" {
+		*caller = *movie
+	}
 	return result, err
+}
+
+func applyActressOrderTx(tx *gorm.DB, order string, submitted, resolved []models.Actress, credits []models.MovieCredit) error {
+	if len(submitted) != len(resolved) {
+		return ErrInvalidActressOrder
+	}
+	ranks := make(map[uint]int, len(resolved))
+	for i, actress := range resolved {
+		_, duplicate := ranks[actress.ID]
+		if actress.ID == 0 || duplicate || (submitted[i].ID != 0 && submitted[i].ID != actress.ID) {
+			return ErrInvalidActressOrder
+		}
+		ranks[actress.ID] = i
+	}
+	for i := range credits {
+		credit := &credits[i]
+		rank, included := ranks[credit.ActressID]
+		if included != credit.RenderVisible() {
+			return ErrInvalidActressOrder
+		}
+		delete(ranks, credit.ActressID)
+		var next *int
+		if order == "manual" && included {
+			if credit.ManualOrder != nil && *credit.ManualOrder == rank {
+				continue
+			}
+			next = &rank
+		}
+		if next == nil && credit.ManualOrder == nil {
+			continue
+		}
+		if err := tx.Model(credit).UpdateColumn("manual_order", next).Error; err != nil {
+			return wrapDBErr("update", "manual actress order", err)
+		}
+		credit.ManualOrder = next
+	}
+	if len(ranks) != 0 {
+		return ErrInvalidActressOrder
+	}
+	return nil
 }
 
 // resolveContentID ensures the movie has a ContentID set. If empty, it derives
@@ -520,7 +588,7 @@ func (u *MovieUpserter) reconcileLegacyActressEditsTx(tx *gorm.DB, movie *models
 		}
 	}
 	for _, credit := range existing {
-		if !incoming[credit.ActressID] && !credit.Suppressed {
+		if !incoming[credit.ActressID] && credit.RenderVisible() {
 			if err := setCreditSuppressedDeferredTx(tx, credit.ID, true); err != nil {
 				return err
 			}
@@ -1062,6 +1130,7 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 	for i := range movie.Credits {
 		credit := &movie.Credits[i]
 		credit.MovieContentID = movie.ContentID
+		credit.ManualOrder = nil
 		if !creditHasIdentityEvidence(credit) {
 			// A credit with no name evidence would resolve to no identity and
 			// would otherwise create a nameless ghost actress row.

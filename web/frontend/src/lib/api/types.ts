@@ -558,6 +558,7 @@ export interface BatchJobResponse {
 	profile_id?: string;
 	profile_name?: string;
 	profile_missing?: boolean;
+	actress_sort_order?: OutputConfig['actress_sort_order'];
 }
 
 export interface ProgressMessage {
@@ -683,6 +684,8 @@ export interface Movie {
 	actresses?: Actress[];
 	credits?: MovieCredit[];
 	cast_version?: string;
+	actress_order?: 'manual' | 'reset';
+	actress_order_version?: string;
 	cover_url?: string;
 	poster_url?: string;
 	cropped_poster_url?: string;
@@ -747,6 +750,7 @@ export interface MovieCredit {
 	source?: string;
 	origin?: string;
 	order_index?: number;
+	manual_order?: number;
 	order_pinned?: boolean;
 	override_name?: string;
 	user_override?: boolean;
@@ -1339,6 +1343,7 @@ export interface OutputConfig {
 	file_format: string;
 	subfolder_format: string[];
 	actress_delimiter: string;
+	actress_sort_order?: 'original' | 'alphabetical_asc' | 'alphabetical_desc';
 	max_title_length: number;
 	max_path_length: number;
 	first_name_order?: boolean;
@@ -1865,6 +1870,7 @@ export interface OutputOverride {
 	file_format?: string;
 	subfolder_format?: string[];
 	actress_delimiter?: string;
+	actress_sort_order?: 'original' | 'alphabetical_asc' | 'alphabetical_desc';
 	max_title_length?: number;
 	max_path_length?: number;
 	first_name_order?: boolean;

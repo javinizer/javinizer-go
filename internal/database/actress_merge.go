@@ -190,6 +190,9 @@ func moveCredits(tx *gorm.DB, sourceID, targetID uint, targetCanonicalName, sour
 			if sc.DisplayForceCanonical && !targetCredit.DisplayForceCanonical {
 				updates["display_force_canonical"] = true
 			}
+			if sc.ManualOrder != nil && targetCredit.ManualOrder == nil {
+				updates["manual_order"] = *sc.ManualOrder
+			}
 			if sc.OrderPinned && !targetCredit.OrderPinned {
 				updates["order_index"] = sc.OrderIndex
 				updates["order_pinned"] = true
