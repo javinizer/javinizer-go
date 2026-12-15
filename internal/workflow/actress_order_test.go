@@ -67,7 +67,7 @@ func TestActressOrderOutputPaths(t *testing.T) {
 			gen := nfo.NewGenerator(fs, dcs.nfoCfg)
 			path, err := gen.ResolveAndGenerate(t.Context(), movie, "/library", dcs.nfoNameCfg, "", nil)
 			require.NoError(t, err)
-			require.Equal(t, filepath.Join("/library", labels+".nfo"), path)
+			require.Equal(t, "/library/"+labels+".nfo", path)
 			data, err := afero.ReadFile(fs, path)
 			require.NoError(t, err)
 			require.NotContains(t, string(data), "<order>0</order>")
