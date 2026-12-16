@@ -184,7 +184,7 @@ func (s *dmmProxyTestScraper) Search(context.Context, string) (*models.ScraperRe
 }
 func (s *dmmProxyTestScraper) GetURL(context.Context, string) (string, error) { return "", nil }
 func (s *dmmProxyTestScraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dmm.co.jp", "dmm.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dmm.co.jp", "dmm.com", "localhost")
 }
 
 func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
@@ -242,7 +242,7 @@ func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
 			router := gin.New()
 			router.GET("/temp/image", serveTempImage(rt))
 
-			target := "http://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237ps.jpg"
+			target := "http://localhost/dig/digital/video/juvr00237/juvr00237ps.jpg"
 			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, req)

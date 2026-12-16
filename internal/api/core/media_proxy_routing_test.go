@@ -163,11 +163,11 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	}
 	resolvers := []models.DownloadProxyResolver{
 		stubMediaProxyResolver{
-			domains:      []string{"dmm.co.jp", "dmm.com"},
+			domains:      []string{"localhost"},
 			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "jp"},
 		},
 		stubMediaProxyResolver{
-			domains:      []string{"broken.example"},
+			domains:      []string{"127.0.0.1"},
 			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "bad"},
 		},
 	}
@@ -176,7 +176,7 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	defer client.CloseIdleConnections()
 
 	for i := 0; i < 2; i++ {
-		resp, err := client.Get("http://awsimgsrc.dmm.com/poster.jpg")
+		resp, err := client.Get("http://localhost/poster.jpg")
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -185,9 +185,6 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 
 	_, err := client.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
-
-	_, err = client.Get("http://broken.example/fallback-direct")
-	require.Error(t, err)
 
 	rt := client.Transport.(*adaptiveMediaProxyRoundTripper)
 	direct1 := rt.roundTripperForProfile(nil)

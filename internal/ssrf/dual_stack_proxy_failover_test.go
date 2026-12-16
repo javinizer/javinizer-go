@@ -119,7 +119,7 @@ func TestPinnedProxyRoundTripper_HTTPSDualStackFailover(t *testing.T) {
 	defer tr.CloseIdleConnections()
 
 	client := NewSSRFSafeClientWithRoundTripper(NewPinnedProxyRoundTripper(tr, nil), 5*time.Second)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://awsimgsrc.dmm.com:"+targetPort+"/test.jpg", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://localhost:"+targetPort+"/test.jpg", nil)
 	require.NoError(t, err)
 
 	resp, err := client.Do(req)
