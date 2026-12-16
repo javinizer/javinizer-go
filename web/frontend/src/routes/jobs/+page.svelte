@@ -27,6 +27,7 @@
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import RevertConfirmationModal from '$lib/components/RevertConfirmationModal.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { toastStore } from '$lib/stores/toast';
 	import { getRevertibleOperationCount } from '$lib/utils/revertible';
 	import { createBatchJobsQuery, createConfigQuery } from '$lib/query/queries';
@@ -408,7 +409,7 @@
 												src={poster}
 												alt=""
 												class="w-full h-full object-cover object-center" hidden={posterErrors.has(poster)}
-												onerror={() => { posterErrors = new Set([...posterErrors, poster]); }}
+												onerror={(e) => { if (!retryDmmPreview(e.currentTarget, poster)) posterErrors = new Set([...posterErrors, poster]); }}
 											/>
 										</div>
 									{:else}

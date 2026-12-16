@@ -31,6 +31,8 @@ describe('DMM artwork preview recovery', () => {
 		proxy('https://example.com/dig/digital/video/juvr00237/juvr00237ps.jpg'),
 		proxy('https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00238ps.jpg'),
 		proxy('https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237ps.jpg?token=x'),
+		proxy('https://awsimgsrc.dmm.com/dig/mono/movie/adult/abp00880/abp00880pl.jpg'),
+		proxy('https://pics.dmm.co.jp/mono/movie/abp00880/abp00880pl.jpg'),
 	])('does not substitute an unverified preview: %s', async (initial) => {
 		const view = render(ScreenshotManager, {
 			props: { movie: { id: 'JUVR-237', poster_url: initial } as Movie, onUpdate: vi.fn() },
@@ -42,29 +44,73 @@ describe('DMM artwork preview recovery', () => {
 	});
 
 	it.each([
-		['awsimgsrc.dmm.com/dig', 'awsimgsrc.dmm.co.jp/pics_dig', 'ps'],
-		['awsimgsrc.dmm.co.jp/pics_dig', 'awsimgsrc.dmm.com/dig', 'pl'],
-		['pics.dmm.co.jp', 'awsimgsrc.dmm.com/dig', 'jp-1'],
+		[
+			'https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237ps.jpg',
+			[
+				'https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/juvr00237/juvr00237ps.jpg',
+				'https://pics.dmm.co.jp/digital/video/juvr00237/juvr00237ps.jpg',
+			],
+		],
+		[
+			'https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/juvr00237/juvr00237pl.jpg',
+			[
+				'https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237pl.jpg',
+				'https://pics.dmm.co.jp/digital/video/juvr00237/juvr00237pl.jpg',
+			],
+		],
+		[
+			'https://pics.dmm.co.jp/digital/video/juvr00237/juvr00237jp-1.jpg',
+			[
+				'https://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237jp-1.jpg',
+				'https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/juvr00237/juvr00237jp-1.jpg',
+			],
+		],
+		[
+			'https://awsimgsrc.dmm.com/dig/mono/movie/118abp880/118abp880pl.jpg',
+			[
+				'https://awsimgsrc.dmm.co.jp/pics_dig/mono/movie/118abp880/118abp880pl.jpg',
+				'https://pics.dmm.co.jp/mono/movie/adult/118abp880/118abp880pl.jpg',
+			],
+		],
+		[
+			'https://pics.dmm.co.jp/mono/movie/adult/118abp880/118abp880-1.jpg',
+			[
+				'https://awsimgsrc.dmm.com/dig/mono/movie/118abp880/118abp880-1.jpg',
+				'https://awsimgsrc.dmm.co.jp/pics_dig/mono/movie/118abp880/118abp880-1.jpg',
+			],
+		],
+		[
+			'https://awsimgsrc.dmm.com/dig/digital/amateur/oreco183/oreco183jp.jpg',
+			[
+				'https://awsimgsrc.dmm.co.jp/pics_dig/digital/amateur/oreco183/oreco183jp.jpg',
+				'https://pics.dmm.co.jp/digital/amateur/oreco183/oreco183jp.jpg',
+			],
+		],
 	])(
-		'retries %s once through the same proxy without editing the movie',
-		async (host, alternate, suffix) => {
-			const asset = `/digital/video/juvr00237/juvr00237${suffix}.jpg`;
-			const initial = proxy(`https://${host}${asset}`);
+		'retries %s across DMM hosts through the same proxy without editing the movie',
+		async (sourceUrl, expectedAlternates) => {
+			const initial = proxy(sourceUrl);
 			const onUpdate = vi.fn();
 			const view = render(ScreenshotManager, {
 				props: { movie: { id: 'JUVR-237', poster_url: initial } as Movie, onUpdate },
 			});
 			const image = view.getByAltText('Poster') as HTMLImageElement;
 			expect(image.getAttribute('src')).toBe(initial);
-			await fireEvent.error(image);
-			expect(image.hidden).toBe(false);
-			const fallback = new URL(image.src);
-			expect(fallback.pathname).toBe('/api/v1/temp/image');
-			expect(fallback.searchParams.get('url')).toBe(`https://${alternate}${asset}`);
-			expect(fallback.searchParams.get('session')).toBe('test');
+
+			let lastFallback = '';
+			for (const expectedUrl of expectedAlternates) {
+				await fireEvent.error(image);
+				expect(image.hidden).toBe(false);
+				const fallback = new URL(image.src);
+				expect(fallback.pathname).toBe('/api/v1/temp/image');
+				expect(fallback.searchParams.get('url')).toBe(expectedUrl);
+				expect(fallback.searchParams.get('session')).toBe('test');
+				lastFallback = fallback.href;
+			}
+
 			await fireEvent.error(image);
 			expect(image.hidden).toBe(true);
-			expect(image.src).toBe(fallback.href);
+			expect(image.src).toBe(lastFallback);
 			expect(onUpdate).not.toHaveBeenCalled();
 		},
 	);

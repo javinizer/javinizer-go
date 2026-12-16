@@ -233,7 +233,7 @@ func fetchAndCache(ctx context.Context, fs afero.Fs, cacheDir, cacheKey, fetchUR
 	defer func() { _ = httpclient.DrainAndClose(resp.Body) }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fetchResult{err: fmt.Errorf("image source returned non-200 status")}
+		return fetchResult{err: fmt.Errorf("image source returned non-200 status (%d)", resp.StatusCode)}
 	}
 
 	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
@@ -396,7 +396,7 @@ func fetchBodyToMemory(ctx context.Context, client *http.Client, fetchURL, userA
 	defer func() { _ = httpclient.DrainAndClose(resp.Body) }()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("image source returned non-200 status")
+		return nil, "", fmt.Errorf("image source returned non-200 status (%d)", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImageProxyResponseSize+1))

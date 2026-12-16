@@ -204,8 +204,13 @@ func NewSSRFSafeClient(timeout time.Duration) *http.Client {
 // NewSSRFSafeClientWithTransport wraps an already-SSRF-hardened transport with redirect protection
 // and pins target IP addresses when forwarding through HTTP(S) proxies.
 func NewSSRFSafeClientWithTransport(transport *http.Transport, timeout time.Duration) *http.Client {
+	return NewSSRFSafeClientWithRoundTripper(NewPinnedProxyRoundTripper(transport, nil), timeout)
+}
+
+// NewSSRFSafeClientWithRoundTripper wraps an SSRF-hardened RoundTripper with redirect protection.
+func NewSSRFSafeClientWithRoundTripper(rt http.RoundTripper, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport:     NewPinnedProxyRoundTripper(transport, nil),
+		Transport:     rt,
 		Timeout:       timeout,
 		CheckRedirect: checkRedirect,
 	}
@@ -283,12 +288,12 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 			port = "80"
 		}
 	}
-	pinnedAddr := net.JoinHostPort(ips[0].String(), port)
+	orderedIPs := interleaveAddressFamilies(ips)
 	if req.URL.Scheme == schemeHTTPS {
 		tr := p.transport.Clone()
 		tr.Proxy = nil
 		tr.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialHTTPSViaProxy(ctx, p.transport, proxyURL, pinnedAddr, host)
+			return dialHTTPSViaProxyAddrs(ctx, p.transport, proxyURL, orderedIPs, port, host)
 		}
 		resp, err := p.roundTrip(tr, req)
 		if err != nil {
@@ -298,7 +303,57 @@ func (p *pinnedProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, 
 		resp.Body = &idleClosingBody{ReadCloser: resp.Body, closeIdle: tr.CloseIdleConnections}
 		return resp, nil
 	}
-	return roundTripHTTPViaProxy(req, p.transport, proxyURL, pinnedAddr)
+	return roundTripHTTPViaProxy(req, p.transport, proxyURL, net.JoinHostPort(orderedIPs[0].String(), port))
+}
+
+func interleaveAddressFamilies(ips []net.IP) []net.IP {
+	if len(ips) <= 2 {
+		return ips
+	}
+	firstIsV4 := ips[0].To4() != nil
+	var primary, secondary []net.IP
+	for _, ip := range ips {
+		if (ip.To4() != nil) == firstIsV4 {
+			primary = append(primary, ip)
+		} else {
+			secondary = append(secondary, ip)
+		}
+	}
+	if len(secondary) == 0 {
+		return ips
+	}
+	ordered := make([]net.IP, 0, len(ips))
+	for i := 0; i < len(primary) || i < len(secondary); i++ {
+		if i < len(primary) {
+			ordered = append(ordered, primary[i])
+		}
+		if i < len(secondary) {
+			ordered = append(ordered, secondary[i])
+		}
+	}
+	return ordered
+}
+
+func dialHTTPSViaProxyAddrs(ctx context.Context, base *http.Transport, proxyURL *url.URL, ips []net.IP, port, targetHost string) (net.Conn, error) {
+	var failures []error
+	for i, ip := range ips {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		attemptCtx := ctx
+		cancelAttempt := func() {}
+		remaining := len(ips) - i
+		if deadline, ok := ctx.Deadline(); ok && remaining > 1 {
+			attemptCtx, cancelAttempt = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(remaining))
+		}
+		conn, err := dialHTTPSViaProxy(attemptCtx, base, proxyURL, net.JoinHostPort(ip.String(), port), targetHost)
+		cancelAttempt()
+		if err == nil {
+			return conn, nil
+		}
+		failures = append(failures, err)
+	}
+	return nil, errors.Join(failures...)
 }
 
 func cloneTLSConfigForHost(base *tls.Config, serverName string) *tls.Config {
@@ -557,6 +612,9 @@ func pinnedDialerWithTimeout(dial func(context.Context, string, string) (net.Con
 		ips, err := resolveAllowedIPs(ctx, host, allowedCIDRs)
 		if err != nil {
 			return nil, err
+		}
+		if network == "tcp" {
+			ips = interleaveAddressFamilies(ips)
 		}
 		var failures []error
 		for i, ip := range ips {

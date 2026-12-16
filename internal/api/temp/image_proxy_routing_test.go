@@ -2,6 +2,7 @@ package temp
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
@@ -166,5 +168,88 @@ func TestServeTempImage_HonorsConfiguredProxy(t *testing.T) {
 	require.Len(t, *targets, 2)
 	for _, target := range *targets {
 		assert.Equal(t, "93.184.216.34:80", target)
+	}
+}
+
+type dmmProxyTestScraper struct {
+	settings models.ScraperSettings
+}
+
+func (s *dmmProxyTestScraper) Name() string                    { return "dmm" }
+func (s *dmmProxyTestScraper) IsEnabled() bool                 { return true }
+func (s *dmmProxyTestScraper) Config() *models.ScraperSettings { return &s.settings }
+func (s *dmmProxyTestScraper) Close() error                    { return nil }
+func (s *dmmProxyTestScraper) Search(context.Context, string) (*models.ScraperResult, error) {
+	return nil, nil
+}
+func (s *dmmProxyTestScraper) GetURL(context.Context, string) (string, error) { return "", nil }
+func (s *dmmProxyTestScraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dmm.co.jp", "dmm.com")
+}
+
+func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	}))
+
+	imgData := jpegBytes("dmm-per-scraper-proxied-image")
+	proxyURL, proxyHits, _, _ := startMockSOCKS5ImageProxy(t, imgData)
+
+	for _, cacheEnabled := range []bool{false, true} {
+		name := "uncached"
+		if cacheEnabled {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			before := proxyHits.Load()
+
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.System.TempDir = t.TempDir()
+			cfg.System.ImageCacheEnabled = cacheEnabled
+			cfg.System.ImageCacheTTLHours = 24
+			cfg.Scrapers.Priority = []string{"dmm"}
+			cfg.Scrapers.Proxy = models.ProxyConfig{
+				Enabled:        true,
+				DefaultProfile: "",
+				Profiles: map[string]models.ProxyProfile{
+					"jp": {URL: proxyURL},
+				},
+			}
+
+			reg := scraperutil.NewScraperRegistry()
+			reg.RegisterInstance(&dmmProxyTestScraper{
+				settings: models.ScraperSettings{
+					Enabled: true,
+					Proxy:   &models.ProxyConfig{Enabled: true, Profile: "jp"},
+				},
+			})
+
+			deps := &core.APIDeps{
+				CoreDeps: &commandutil.CoreDeps{ScraperRegistry: reg},
+				Fs:       afero.NewMemMapFs(),
+			}
+			deps.CoreDeps.SetConfig(cfg)
+			rt := core.NewAPIRuntime(deps)
+			t.Cleanup(rt.Shutdown)
+			rt.InitAPIConfig()
+
+			router := gin.New()
+			router.GET("/temp/image", serveTempImage(rt))
+
+			target := "http://awsimgsrc.dmm.com/dig/digital/video/juvr00237/juvr00237ps.jpg"
+			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, imgData, w.Body.Bytes())
+			assert.Equal(t, before+1, proxyHits.Load(), "DMM preview must route through per-scraper proxy")
+		})
 	}
 }

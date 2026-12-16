@@ -11,6 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraper"
@@ -45,7 +46,7 @@ func (s *RuntimeSnapshot) PosterManager() poster.PosterManagerInterface {
 	}
 	r := s.rt
 	buildFromSnap := func() poster.PosterManagerInterface {
-		return newPosterManagerFromConfig(r.deps.GetFs(), s.cfg)
+		return newPosterManagerFromConfig(r.deps.GetFs(), s.cfg, s.registry)
 	}
 	if s.ProfileID() != "" {
 		return buildFromSnap()
@@ -72,17 +73,20 @@ func (s *RuntimeSnapshot) PosterManagerForTempDir(tempDir string) poster.PosterM
 	if s.cfg == nil {
 		return s.PosterManager()
 	}
-	return newPosterManagerFromConfigWithTempDir(s.rt.deps.GetFs(), s.cfg, tempDir)
+	return newPosterManagerFromConfigWithTempDir(s.rt.deps.GetFs(), s.cfg, s.registry, tempDir)
 }
 
-func newPosterManagerFromConfig(fs afero.Fs, cfg *config.Config) poster.PosterManagerInterface {
-	return newPosterManagerFromConfigWithTempDir(fs, cfg, cfg.System.TempDir)
+func newPosterManagerFromConfig(fs afero.Fs, cfg *config.Config, registry *scraperutil.ScraperRegistry) poster.PosterManagerInterface {
+	return newPosterManagerFromConfigWithTempDir(fs, cfg, registry, cfg.System.TempDir)
 }
 
-func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, tempDir string) poster.PosterManagerInterface {
-	httpClient := NewMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, 0)
+func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, registry *scraperutil.ScraperRegistry, tempDir string) poster.PosterManagerInterface {
+	var resolvers []models.DownloadProxyResolver
+	if registry != nil {
+		resolvers = registry.CollectDownloadProxyResolvers(cfg.Scrapers.Priority)
+	}
 	idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
-	setPosterHeaderTimeout(httpClient, idleTimeout)
+	httpClient := NewAdaptiveMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, resolvers, 0, idleTimeout)
 	return poster.NewPosterManager(fs, tempDir, httpClient, idleTimeout)
 }
 
@@ -252,7 +256,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 			r.deps.EventEmitter,
 		)
 	}
-	posterMgr := newPosterManagerFromConfig(r.deps.GetFs(), mergedCfg)
+	posterMgr := newPosterManagerFromConfig(r.deps.GetFs(), mergedCfg, newReg)
 
 	entry := &profileSnapshotEntry{
 		reloadGen:       baseGen,

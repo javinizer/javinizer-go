@@ -17,6 +17,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/spf13/afero"
 )
@@ -130,8 +131,10 @@ func serveCroppedPoster() gin.HandlerFunc {
 // @Failure 502 {object} contracts.ErrorResponse
 func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		apiCfg := rt.GetAPIConfig()
+		snap := rt.Snapshot()
+		apiCfg := snap.APIConfig()
 		tempCfg := apiCfg.TempConfig()
+		resolvers := snap.DownloadProxyResolvers()
 
 		rawURL := strings.TrimSpace(c.Query("url"))
 		if rawURL == "" {
@@ -147,7 +150,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 
 		cacheEnabled := tempCfg.ImageCacheEnabled && tempCfg.ImageCacheTTLHours > 0
 		if !cacheEnabled {
-			serveTempImageUncached(c, tempCfg, parsedURL.String(), rawURL)
+			serveTempImageUncached(c, tempCfg, parsedURL.String(), rawURL, resolvers...)
 			return
 		}
 
@@ -197,7 +200,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			userAgent = config.DefaultUserAgent
 		}
 		referer := resolveTempImageReferer(fetchURL, tempCfg.ScraperReferer)
-		httpClient := core.NewMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, 60*time.Second)
+		httpClient := core.NewAdaptiveMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
 		defer httpClient.CloseIdleConnections()
 
 		v, ferr, _ := imageCacheGroup.Do(normalizedURL, func() (any, error) {
@@ -291,13 +294,13 @@ func writeImageBody(c *gin.Context, body []byte) {
 	}
 }
 
-func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string) {
+func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string, resolvers ...models.DownloadProxyResolver) {
 	if err := ssrf.CheckURL(rawURL); err != nil {
 		c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
 		return
 	}
 
-	httpClient := core.NewMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, 60*time.Second)
+	httpClient := core.NewAdaptiveMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
 	defer httpClient.CloseIdleConnections()
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, downloadURL, nil)
@@ -318,6 +321,7 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		logging.Warnf("image proxy: fetch failed for %s: %v", redactImageURL(downloadURL), err)
 		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "failed to fetch image"})
 		return
 	}
@@ -326,6 +330,7 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 	}()
 
 	if resp.StatusCode != http.StatusOK {
+		logging.Warnf("image proxy: upstream status %d for %s", resp.StatusCode, redactImageURL(downloadURL))
 		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned non-200 status"})
 		return
 	}
