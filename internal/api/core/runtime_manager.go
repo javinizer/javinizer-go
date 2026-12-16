@@ -9,6 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/profile"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -280,6 +281,14 @@ func (s *RuntimeSnapshot) Registry() *scraperutil.ScraperRegistry { return s.reg
 // with the captured epoch.
 func (s *RuntimeSnapshot) RT() *APIRuntime { return s.rt }
 
+// DownloadProxyResolvers returns registered scrapers that resolve per-host media proxies, ordered by scraper priority.
+func (s *RuntimeSnapshot) DownloadProxyResolvers() []models.DownloadProxyResolver {
+	if s == nil || s.registry == nil {
+		return nil
+	}
+	return s.registry.CollectDownloadProxyResolvers(s.apiCfg.ScraperPriority)
+}
+
 // Snapshot captures a consistent view of the config-coupled runtime state by
 // reading all three holders under a single reloadMu.RLock. Use this for request
 // paths that combine reads of config, registry, and APIConfig; it guarantees
@@ -287,10 +296,18 @@ func (s *RuntimeSnapshot) RT() *APIRuntime { return s.rt }
 func (r *APIRuntime) Snapshot() *RuntimeSnapshot {
 	r.reloadMu.RLock()
 	defer r.reloadMu.RUnlock()
+	var cfg *config.Config
+	var registry *scraperutil.ScraperRegistry
+	if r.deps != nil && r.deps.CoreDeps != nil {
+		if r.deps.CoreDeps.HasConfig() {
+			cfg = r.deps.CoreDeps.GetConfig()
+		}
+		registry = r.deps.CoreDeps.GetRegistryOptional()
+	}
 	return &RuntimeSnapshot{
 		rt:       r,
-		cfg:      r.deps.CoreDeps.GetConfig(),
-		registry: r.deps.CoreDeps.GetRegistry(),
+		cfg:      cfg,
+		registry: registry,
 		apiCfg:   r.apiCfg,
 		gen:      r.reloadGen,
 	}
@@ -615,13 +632,14 @@ func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 		return nil
 	}
 	cfg := r.deps.CoreDeps.GetConfig()
+	registry := r.deps.CoreDeps.GetRegistryOptional()
 
 	if rs == nil {
-		return newPosterManagerFromConfig(r.deps.GetFs(), cfg)
+		return newPosterManagerFromConfig(r.deps.GetFs(), cfg, registry)
 	}
 
 	return rs.GetPosterManager(func() poster.PosterManagerInterface {
-		return newPosterManagerFromConfig(r.deps.GetFs(), cfg)
+		return newPosterManagerFromConfig(r.deps.GetFs(), cfg, registry)
 	})
 }
 
