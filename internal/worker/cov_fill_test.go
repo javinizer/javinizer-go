@@ -1487,8 +1487,8 @@ func TestCommitResultWithProvenanceViaFamilyKeyedFixed(t *testing.T) {
 	}
 	store.UpdateFileResult("/f/a.mp4", result)
 	current, _ := store.GetMovieResult("/f/a.mp4")
-	fkr := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 	prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "test"}}
-	_, err := commitResultWithProvenanceAndRevisions(fkr, "/f/a.mp4", result, current.Revision, nil, prov)
+	_, err := fam.CommitRescrape("/f/a.mp4", result, current.Revision, nil, prov, nil)
 	assert.NoError(t, err)
 }

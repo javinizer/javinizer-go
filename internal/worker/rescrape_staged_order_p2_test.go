@@ -107,9 +107,9 @@ func TestRescrape_StagedPosterDownloadOutsideLockPromoteInside(t *testing.T) {
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "LOCK-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: tracks.acquire,
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Family:    newMovieFamily(store, lockerFunc(func(ids []string) func() { return tracks.acquire(ids...) }), fs, "/tmp", jobID.String()),
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "LOCK-9", FilePath: "f1.mp4"})
@@ -188,9 +188,8 @@ func TestRescrape_AssetPromotionAndProvenanceAtomic_RestoredOnCommitFailure(t *t
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CAS-1", Title: "rescrape-stale"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return func() {} },
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "CAS-1", FilePath: "f1.mp4"})

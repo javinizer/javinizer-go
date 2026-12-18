@@ -233,38 +233,33 @@ func (w *fileWriteback) includeID(id string) {
 var errWritebackRekeyed = errors.New("result identity changed during Apply")
 
 func (w fileWriteback) publish(update resultMutation, commit func(resultMutation) error) error {
-	if w.movie != nil {
-		w.includeID(w.movie.ID)
+	var family *movieFamily
+	if w.inputs != nil {
+		family = w.inputs.family()
 	}
-	if len(w.ids) != 0 {
-		defer applyFamilyLock(*w.inputs, w.ids...)()
-	}
-	for _, id := range w.ids {
-		if w.inputs.PromoteWitnessFn != nil && w.inputs.PromoteWitnessFn(id) {
-			return fmt.Errorf("promote witness for %s unresolved", id)
+	return family.WithWriteback(w.path, w.movie, w.ids, func() error {
+		store := w.inputs.Updater
+		if writebackPreSkipped(store, w.movie, w.path, "Writeback") {
+			return errWritebackRekeyed
 		}
-	}
-	store := w.inputs.Updater
-	if writebackPreSkipped(store, w.movie, w.path, "Writeback") {
-		return errWritebackRekeyed
-	}
-	guarded := func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
-		if applyWritebackIdentityMismatch(w.movie, current) {
-			return nil, nil, errWritebackRekeyed
+		guarded := func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {
+			if applyWritebackIdentityMismatch(w.movie, current) {
+				return nil, nil, errWritebackRekeyed
+			}
+			return update(current, prov)
 		}
-		return update(current, prov)
-	}
-	var err error
-	if commit == nil {
-		err = store.AtomicUpdateFileResultWithProvenance(w.path, guarded)
-	} else {
-		err = commit(guarded)
-	}
-	if err != nil && w.fallback != nil && !errors.Is(err, errApplyPublicationFence) && !errors.Is(err, errWritebackRekeyed) {
-		upsertWriteBackResultWithProvenance(store, w.path, w.fallback, w.provenance)
-		return nil
-	}
-	return err
+		var err error
+		if commit == nil {
+			err = store.AtomicUpdateFileResultWithProvenance(w.path, guarded)
+		} else {
+			err = commit(guarded)
+		}
+		if err != nil && w.fallback != nil && !errors.Is(err, errApplyPublicationFence) && !errors.Is(err, errWritebackRekeyed) {
+			upsertWriteBackResultWithProvenance(store, w.path, w.fallback, w.provenance)
+			return nil
+		}
+		return err
+	})
 }
 
 // mergeWriteBackProvenance merges per-file provenance for a write-back commit

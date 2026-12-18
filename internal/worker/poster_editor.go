@@ -131,32 +131,23 @@ func (pe *PosterEditor) lockRegistry() *keyedMutexRegistry {
 	return reg
 }
 
-// WithMovieEditLock acquires the FULL identity set for this op (matcher
-// alias + canonical Movie.ID when they disagree + the stored content-id) and
-// invokes fn with the cores view. Every family operation — edit, poster
-// from-URL, override, rescrape commit — contends on this set so aliases on
-// BOTH identities interlock (codex r34).
-func (pe *PosterEditor) WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error {
-	keys := pe.identityKeysFor(movieID)
-	release := pe.lockRegistry().AcquireMany(keys)
-	defer release()
-	return fn(&LockedMovieOps{pe: pe, movieID: movieID})
+func (pe *PosterEditor) family() *movieFamily {
+	env := pe.currentEnv()
+	var fs afero.Fs
+	var tempDir, jobID string
+	if env != nil {
+		fs = env.fs
+		tempDir = env.tempDir
+		jobID = env.jobID
+	}
+	return newMovieFamily(pe.store, pe.lockRegistry(), fs, tempDir, jobID)
 }
 
-// identityKeysFor returns every process-shared key this family may be
-// contacted by: the caller-supplied matcher-alias, the canonical Movie.ID,
-// and its stored content-id (PK). Deduplication lives in AcquireMany.
-func (pe *PosterEditor) identityKeysFor(movieID string) []string {
-	keys := []string{movieID}
-	if r, err := pe.store.FindMovieResultForMovieID(movieID); err == nil && r != nil && r.Movie != nil {
-		if id := strings.TrimSpace(r.Movie.ID); id != "" && !strings.EqualFold(id, strings.TrimSpace(movieID)) {
-			keys = append(keys, id)
-		}
-		if cid := strings.TrimSpace(r.Movie.ContentID); cid != "" {
-			keys = append(keys, "cid:"+cid)
-		}
-	}
-	return keys
+// WithMovieEditLock acquires the family's canonical lock keys and runs fn.
+func (pe *PosterEditor) WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error {
+	return pe.family().WithFamily(movieID, nil, func() error {
+		return fn(&LockedMovieOps{pe: pe, movieID: movieID})
+	})
 }
 
 // LockedMovieOps exposes the lock-free mutation cores for the movie family
@@ -402,22 +393,6 @@ func fileFirstMovieResult(m *LockedMovieOps, filePaths []string) *resultstore.Mo
 		}
 	}
 	return nil
-}
-
-func (pe *PosterEditor) hasUnresolvedPromoteWitness(posterID string) bool {
-	env := pe.currentEnv()
-	if env == nil || posterID == "" {
-		return false
-	}
-	err := posterWitnessConflict(env.fs, env.tempDir, env.jobID, posterID)
-	if err == nil {
-		return false
-	}
-	var cfe *EditAdmissionConflictError
-	if !errors.As(err, &cfe) {
-		logging.Warnf("poster witness probe failed for %s (%v) — fencing write-back conservatively", posterID, err)
-	}
-	return true
 }
 
 func posterWitnessFence(env *posterEditEnv, posterID string) error {
@@ -1093,23 +1068,7 @@ func (m *LockedMovieOps) ApplyFieldOverrideWithRevisions(ctx context.Context, re
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return result, prov, m.familyRevisionSnapshot(), nil
-}
-
-func (m *LockedMovieOps) familyRevisionSnapshot() map[string]uint64 {
-	paths := m.pe.store.FindFilePathsForMovieID(m.movieID)
-	if len(paths) == 0 {
-		return nil
-	}
-	revisions := make(map[string]uint64, len(paths))
-	for _, path := range paths {
-		result, err := m.pe.store.GetMovieResult(path)
-		if err != nil || result == nil || result.ResultID == "" {
-			continue
-		}
-		revisions[result.ResultID] = result.Revision
-	}
-	return revisions
+	return result, prov, m.pe.family().Snapshot(m.movieID), nil
 }
 
 // allExcludedTerminal reports whether the exclusion set covers EVERY known
@@ -1602,8 +1561,6 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 		if err := m.updateMovieFamily(ctx, movie, opts.ActressEditGuard, opts.RenderDisplayTitle); err != nil {
 			return err
 		}
-		// in-key echo capture (audit F-R15-1): result + folded-family map at
-		// their post-commit values — never a racer that already landed.
 		if stored, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && stored != nil {
 			rv := stored.Revision
 			echoRev = &rv
@@ -1611,65 +1568,17 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			if famID == "" && stored.Movie != nil {
 				famID = strings.TrimSpace(stored.Movie.ID)
 			}
-			fam := map[string]uint64{}
-			for _, r2 := range m.pe.store.GetMovieResultsForMovieID(famID) {
-				if r2 != nil && r2.ResultID != "" {
-					fam[r2.ResultID] = r2.Revision
-				}
-			}
-			echoFam = fam
+			echoFam = m.pe.family().Snapshot(famID)
 		}
 		return nil
 	})
 	return echoRev, echoFam, err
 }
 
-// withKeyedSection acquires the family key — plus the incoming movie's new
-// identity key when the edit rekeys the family — in lexical order, then runs
-// fn under the held keys.
-// lockKeysFor computes the full D15 key set for a family edit: the family
-// matcher ID, the incoming movie ID (rekey), and the movie-row identity
-// (stored + incoming ContentID) — movie rows are PK'd by ContentID, and
-// cross-job edits share the registry, so ALL identity surfaces contend on
-// the same keys (codex r13 P1-B).
-func (pe *PosterEditor) lockKeysFor(movieID string, movie *models.Movie) []string {
-	keys := []string{movieID}
-	if movie != nil {
-		if movie.ID != "" && !strings.EqualFold(strings.TrimSpace(movie.ID), strings.TrimSpace(movieID)) {
-			keys = append(keys, movie.ID)
-		}
-		if c := strings.TrimSpace(movie.ContentID); c != "" {
-			keys = append(keys, "cid:"+c)
-		}
-	}
-	// Stored content-id of the current family — the row we're about to write.
-	if res, _ := pe.store.FindMovieResultForMovieID(movieID); res != nil && res.Movie != nil {
-		if c := strings.TrimSpace(res.Movie.ContentID); c != "" {
-			keys = append(keys, "cid:"+c)
-		}
-		// audit F-R12-1: the STORED canonical movie ID keys the same byte set a
-		// rescrape's key-held generation window names — omitting it let a rekey
-		// PATCH steal an in-flight rescrape's bytes onto the committed row
-		// (alias≠canonical families make this live). identityKeysFor /
-		// commitKeys already include it; dedup folds repetition in AcquireMany.
-		if id := strings.TrimSpace(res.Movie.ID); id != "" && !strings.EqualFold(id, strings.TrimSpace(movieID)) {
-			keys = append(keys, id)
-		}
-	}
-	return keys
-}
-
 func (pe *PosterEditor) withKeyedSection(movieID string, movie *models.Movie, fn func(m *LockedMovieOps) error) error {
-	reg := pe.lockRegistry()
-	keys := pe.lockKeysFor(movieID, movie)
-	if len(keys) == 1 {
-		release := reg.Acquire(movieID)
-		defer release()
+	return pe.family().WithFamily(movieID, movie, func() error {
 		return fn(&LockedMovieOps{pe: pe, movieID: movieID})
-	}
-	release := reg.AcquireMany(keys)
-	defer release()
-	return fn(&LockedMovieOps{pe: pe, movieID: movieID})
+	})
 }
 
 // UpdateMovieSingle saves a whole-movie edit to ONE file, keyed by that
@@ -1723,50 +1632,17 @@ func (pe *PosterEditor) ApplyFieldOverride(ctx context.Context, resultID, movieI
 // ApplyFieldOverrideWithRevisions returns the override result and the family
 // revision snapshot captured while the same keyed section is still held.
 func (pe *PosterEditor) ApplyFieldOverrideWithRevisions(ctx context.Context, resultID, movieID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error) {
-	// codex r29: lock on the matcher alias AND the result's canonical Movie.ID
-	// where they differ — rescrape commits pair-lock on those identities, and
-	// a family-matched edit must collide with them.
-	key := movieID
-	if key == "" {
-		key = resultID
-	}
 	var out *resultstore.MovieResult
 	var prov *resultstore.ProvenanceData
-	var revisions map[string]uint64
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		keySet := []string{key}
-		if res, _, found := pe.store.GetFileResultByResultID(resultID); found && res != nil && res.Movie != nil {
-			if res.Movie.ID != "" && !strings.EqualFold(strings.TrimSpace(res.Movie.ID), strings.TrimSpace(key)) {
-				keySet = append(keySet, res.Movie.ID)
-			}
-			// codex r43 P2c: overrides upsert the SAME primary-key movie row as
-			// whole-movie PATCHes / rescrape commits, which fold the stored
-			// content-id ("cid:") into their key sets — without it two jobs
-			// sharing a ContentID (different matcher IDs) acquire disjoint
-			// locks and race competing transactions.
-			if c := strings.TrimSpace(res.Movie.ContentID); c != "" {
-				keySet = append(keySet, "cid:"+c)
-			}
-		}
-		reg := pe.lockRegistry()
-		release := reg.AcquireMany(keySet)
-		err = func(innerErr error) error { return innerErr }(func() error {
-			defer release()
-			var e error
-			out, prov, revisions, e = (&LockedMovieOps{pe: pe, movieID: key}).ApplyFieldOverrideWithRevisions(ctx, resultID, fieldKey, source)
-			return e
-		}())
-		if !errors.Is(err, ErrFamilyRekeyed) {
-			return out, prov, revisions, err
-		}
-		if res, _, found := pe.store.GetFileResultByResultID(resultID); found && res != nil && res.FileMatchInfo.MovieID != "" {
-			key = res.FileMatchInfo.MovieID
-		} else {
-			return nil, nil, nil, fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, resultID)
-		}
+	revisions, err := pe.family().WithOverride(resultID, movieID, func(key string) error {
+		var e error
+		out, prov, _, e = (&LockedMovieOps{pe: pe, movieID: key}).ApplyFieldOverrideWithRevisions(ctx, resultID, fieldKey, source)
+		return e
+	})
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return nil, nil, nil, fmt.Errorf("%w (retry budget exhausted): %s", ErrFamilyRekeyed, resultID)
+	return out, prov, revisions, nil
 }
 
 // EditAdmissionConflictError marks identity-rejection edits (D17) — the API

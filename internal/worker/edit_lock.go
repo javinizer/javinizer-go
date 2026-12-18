@@ -1,19 +1,19 @@
 package worker
 
 import (
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/spf13/afero"
 
+	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// keyedMutexRegistry provides per-key mutexes with reference-counted eviction
-// (POSTER-WRITE-HARDENING D1). Keys are case-folded so an ID's case variants
-// contend on the same mutex. Locks are evicted from the map once the last
-// holder releases, keeping the registry bounded.
 type keyedMutexRegistry struct {
 	mu    sync.Mutex
 	locks map[string]*keyedMutex
@@ -32,8 +32,6 @@ func foldLockKey(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
 }
 
-// Acquire blocks until the mutex for key is held and returns a release
-// function. The release function MUST be called exactly once.
 func (r *keyedMutexRegistry) Acquire(key string) func() {
 	folded := foldLockKey(key)
 	r.mu.Lock()
@@ -58,17 +56,10 @@ func (r *keyedMutexRegistry) Acquire(key string) func() {
 	}
 }
 
-// AcquirePair acquires two keys atomically in lexical (folded) order to avoid
-// AB-BA deadlock for cross-key operations such as renames (D1 dual-key rule).
-// Identical folded keys acquire once.
 func (r *keyedMutexRegistry) AcquirePair(a, b string) func() {
 	return r.AcquireMany([]string{a, b})
 }
 
-// AcquireMany acquires an arbitrary key set atomically: globally sorted
-// (folded) order, deduped. This is THE total-order for multi-entity edits —
-// family rekeys fold movie-ID + content-ID surfaces onto ONE lock section
-// (codex r13: cross-job rows contend on the same registry).
 func (r *keyedMutexRegistry) AcquireMany(keys []string) func() {
 	folded := make([]string, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
@@ -98,94 +89,320 @@ func (r *keyedMutexRegistry) AcquireMany(keys []string) func() {
 	}
 }
 
-type familyKeyedResultMap struct {
-	resultstore.Store
-	registry *keyedMutexRegistry
-	fs       afero.Fs
-	tempDir  string
-	jobID    string
+type familyLocker interface {
+	AcquireMany(keys []string) (release func())
 }
 
-func (w *familyKeyedResultMap) commitKeys(filePath string, result *resultstore.MovieResult) []string {
-	key := w.GetCurrentMovieID(filePath)
-	pair := []string{key}
-	if fm, ok := w.GetFileMatchInfo(filePath); ok && fm.MovieID != "" && !strings.EqualFold(strings.TrimSpace(fm.MovieID), strings.TrimSpace(key)) {
-		pair = append(pair, fm.MovieID)
+type movieFamily struct {
+	store          resultstore.Store
+	locker         familyLocker
+	fs             afero.Fs
+	tempDir        string
+	jobID          string
+	promoteWitness func(posterID string) bool
+}
+
+func newMovieFamily(store resultstore.Store, locker familyLocker, fs afero.Fs, tempDir, jobID string) *movieFamily {
+	return &movieFamily{
+		store:   store,
+		locker:  locker,
+		fs:      fs,
+		tempDir: tempDir,
+		jobID:   jobID,
 	}
-	if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil && cur.Movie != nil && cur.Movie.ID != "" && !strings.EqualFold(strings.TrimSpace(cur.Movie.ID), strings.TrimSpace(key)) {
-		pair = append(pair, cur.Movie.ID)
+}
+
+type familyIdentity struct {
+	keys       []string
+	witnessIDs []string
+	keySeen    map[string]struct{}
+	idSeen     map[string]struct{}
+}
+
+func newFamilyIdentity() *familyIdentity {
+	return &familyIdentity{
+		keySeen: make(map[string]struct{}),
+		idSeen:  make(map[string]struct{}),
 	}
-	if result != nil && result.Movie != nil && result.Movie.ID != "" && !strings.EqualFold(strings.TrimSpace(result.Movie.ID), strings.TrimSpace(key)) {
-		pair = append(pair, result.Movie.ID)
+}
+
+func (fi *familyIdentity) addKey(k string) {
+	k = strings.TrimSpace(k)
+	if k == "" {
+		return
 	}
-	if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil && cur.Movie != nil {
-		if cid := strings.TrimSpace(cur.Movie.ContentID); cid != "" {
-			pair = append(pair, "cid:"+cid)
+	fk := foldLockKey(k)
+	if _, dup := fi.keySeen[fk]; dup {
+		return
+	}
+	fi.keySeen[fk] = struct{}{}
+	fi.keys = append(fi.keys, k)
+}
+
+func (fi *familyIdentity) addWitnessID(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.HasPrefix(strings.ToLower(id), "cid:") {
+		return
+	}
+	fk := foldLockKey(id)
+	if _, dup := fi.idSeen[fk]; dup {
+		return
+	}
+	fi.idSeen[fk] = struct{}{}
+	fi.witnessIDs = append(fi.witnessIDs, id)
+}
+
+func (fi *familyIdentity) addAlias(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	fi.addKey(id)
+	fi.addWitnessID(id)
+}
+
+func (fi *familyIdentity) addMovie(m *models.Movie) {
+	if m == nil {
+		return
+	}
+	if id := strings.TrimSpace(m.ID); id != "" {
+		fi.addKey(id)
+		fi.addWitnessID(id)
+	}
+	if cid := strings.TrimSpace(m.ContentID); cid != "" {
+		fi.addKey("cid:" + cid)
+	}
+}
+
+func (fi *familyIdentity) addResult(r *resultstore.MovieResult) {
+	if r == nil {
+		return
+	}
+	fi.addAlias(r.FileMatchInfo.MovieID)
+	fi.addMovie(r.Movie)
+}
+
+func (f *movieFamily) identityForMovieID(movieID string, incoming *models.Movie) *familyIdentity {
+	fi := newFamilyIdentity()
+	fi.addAlias(movieID)
+	fi.addMovie(incoming)
+	if f != nil && f.store != nil && strings.TrimSpace(movieID) != "" {
+		if res, err := f.store.FindMovieResultForMovieID(movieID); err == nil {
+			fi.addResult(res)
 		}
 	}
-	return pair
+	return fi
 }
 
-func (w *familyKeyedResultMap) CommitResult(filePath string, result *resultstore.MovieResult, expectedRevision uint64) error {
-	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, nil, nil)
-	return err
-}
-
-func (w *familyKeyedResultMap) CommitResultAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, prov *resultstore.ProvenanceData) error {
-	_, err := w.CommitRescrape(filePath, result, expectedRevision, nil, prov, nil)
-	return err
-}
-
-func (w *familyKeyedResultMap) CommitFamilyAndProvenance(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) error {
-	_, err := w.CommitRescrape(filePath, result, expectedRevision, siblings, prov, beforeCommit)
-	return err
-}
-
-func (w *familyKeyedResultMap) CommitRescrape(filePath string, result *resultstore.MovieResult, expectedRevision uint64, siblings map[string]uint64, prov *resultstore.ProvenanceData, beforeCommit func()) (map[string]uint64, error) {
-	keys := w.commitKeys(filePath, result)
-	for fp := range siblings {
-		keys = append(keys, w.commitKeys(fp, nil)...)
-	}
-	release := w.registry.AcquireMany(keys)
-	defer release()
-	if w.fs != nil {
-		seen := map[string]struct{}{}
-		var storedID string
-		if cur, err := w.GetMovieResult(filePath); err == nil && cur != nil && cur.Movie != nil {
-			storedID = strings.TrimSpace(cur.Movie.ID)
+func (f *movieFamily) identityForIDs(ids []string, incoming *models.Movie) *familyIdentity {
+	fi := newFamilyIdentity()
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
 		}
-		var newID string
-		if result != nil && result.Movie != nil {
-			newID = strings.TrimSpace(result.Movie.ID)
+		fi.addKey(trimmed)
+		if strings.HasPrefix(strings.ToLower(trimmed), "cid:") {
+			continue
 		}
-		for _, pid := range []string{storedID, newID} {
-			if pid == "" {
-				continue
+		fi.addWitnessID(trimmed)
+		if f != nil && f.store != nil {
+			if res, err := f.store.FindMovieResultForMovieID(trimmed); err == nil {
+				fi.addResult(res)
 			}
-			if _, dup := seen[strings.ToLower(pid)]; dup {
-				continue
-			}
-			seen[strings.ToLower(pid)] = struct{}{}
-			if err := posterWitnessConflictCore(w.fs, w.tempDir, w.jobID, pid); err != nil {
-				return nil, err
-			}
 		}
 	}
-	if err := commitRescrapeFamily(w.Store, filePath, result, expectedRevision, siblings, prov, beforeCommit); err != nil {
-		return nil, err
-	}
-	return familyRevisionSnapshotFromResultMap(w.Store, filePath), nil
+	fi.addMovie(incoming)
+	return fi
 }
 
-func familyRevisionSnapshotFromResultMap(rm resultstore.Store, filePath string) map[string]uint64 {
-	if rm == nil {
+func (f *movieFamily) identityForFile(fi *familyIdentity, filePath string, incoming *models.Movie) {
+	if f != nil && f.store != nil && filePath != "" {
+		fi.addAlias(f.store.GetCurrentMovieID(filePath))
+		if fm, ok := f.store.GetFileMatchInfo(filePath); ok {
+			fi.addAlias(fm.MovieID)
+		}
+		if cur, err := f.store.GetMovieResult(filePath); err == nil {
+			fi.addResult(cur)
+		}
+	}
+	fi.addMovie(incoming)
+}
+
+func (f *movieFamily) acquire(keys []string) func() {
+	if f == nil || f.locker == nil || len(keys) == 0 {
+		return func() {}
+	}
+	return f.locker.AcquireMany(keys)
+}
+
+func (f *movieFamily) checkCoreWitness(ids []string) error {
+	if f == nil || f.fs == nil || f.tempDir == "" || f.jobID == "" {
 		return nil
 	}
-	targetID := strings.TrimSpace(rm.GetCurrentMovieID(filePath))
+	for _, id := range ids {
+		if err := posterWitnessConflictCore(f.fs, f.tempDir, f.jobID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *movieFamily) isPromoteWitnessUnresolved(posterID string) bool {
+	if f == nil || posterID == "" {
+		return false
+	}
+	if f.promoteWitness != nil {
+		return f.promoteWitness(posterID)
+	}
+	if f.fs == nil || f.tempDir == "" || f.jobID == "" {
+		return false
+	}
+	err := posterWitnessConflict(f.fs, f.tempDir, f.jobID, posterID)
+	if err == nil {
+		return false
+	}
+	var cfe *EditAdmissionConflictError
+	if !errors.As(err, &cfe) {
+		logging.Warnf("poster witness probe failed for %s (%v) — fencing write-back conservatively", posterID, err)
+	}
+	return true
+}
+
+func (f *movieFamily) WithFamily(movieID string, incoming *models.Movie, fn func() error) error {
+	fi := f.identityForMovieID(movieID, incoming)
+	release := f.acquire(fi.keys)
+	defer release()
+	return fn()
+}
+
+func (f *movieFamily) WithIDs(ids []string, incoming *models.Movie, checkWitness bool, fn func() error) error {
+	fi := f.identityForIDs(ids, incoming)
+	release := f.acquire(fi.keys)
+	defer release()
+	if checkWitness {
+		if err := f.checkCoreWitness(fi.witnessIDs); err != nil {
+			return err
+		}
+	}
+	return fn()
+}
+
+func (f *movieFamily) WithOverride(resultID, movieID string, fn func(key string) error) (map[string]uint64, error) {
+	key := strings.TrimSpace(movieID)
+	if key == "" {
+		key = resultID
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		fi := f.identityForMovieID(key, nil)
+		if f != nil && f.store != nil && resultID != "" {
+			if res, _, found := f.store.GetFileResultByResultID(resultID); found {
+				fi.addResult(res)
+			}
+		}
+		release := f.acquire(fi.keys)
+		var revisions map[string]uint64
+		err := func() error {
+			defer release()
+			if e := fn(key); e != nil {
+				return e
+			}
+			revisions = f.Snapshot(key)
+			return nil
+		}()
+		if !errors.Is(err, ErrFamilyRekeyed) {
+			return revisions, err
+		}
+		if f != nil && f.store != nil {
+			if res, _, found := f.store.GetFileResultByResultID(resultID); found && res != nil && res.FileMatchInfo.MovieID != "" {
+				key = res.FileMatchInfo.MovieID
+				continue
+			}
+		}
+		return nil, fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, resultID)
+	}
+	return nil, fmt.Errorf("%w (retry budget exhausted): %s", ErrFamilyRekeyed, resultID)
+}
+
+func (f *movieFamily) WithWriteback(filePath string, incoming *models.Movie, extraIDs []string, fn func() error) error {
+	if f == nil || (f.locker == nil && f.promoteWitness == nil && f.fs == nil) {
+		return fn()
+	}
+	fi := newFamilyIdentity()
+	f.identityForFile(fi, filePath, incoming)
+	for _, id := range extraIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		fi.addKey(trimmed)
+		if strings.HasPrefix(strings.ToLower(trimmed), "cid:") {
+			continue
+		}
+		fi.addWitnessID(trimmed)
+		if f != nil && f.store != nil {
+			if res, err := f.store.FindMovieResultForMovieID(trimmed); err == nil {
+				fi.addResult(res)
+			}
+		}
+	}
+	release := f.acquire(fi.keys)
+	defer release()
+	for _, id := range fi.witnessIDs {
+		if f.isPromoteWitnessUnresolved(id) {
+			return fmt.Errorf("promote witness for %s unresolved", id)
+		}
+	}
+	return fn()
+}
+
+func (f *movieFamily) CommitRescrape(
+	filePath string,
+	result *resultstore.MovieResult,
+	expectedRevision uint64,
+	siblings map[string]uint64,
+	prov *resultstore.ProvenanceData,
+	beforeCommit func(),
+) (map[string]uint64, error) {
+	if f == nil || f.store == nil {
+		return nil, fmt.Errorf("movie family store not configured")
+	}
+	fi := newFamilyIdentity()
+	var incoming *models.Movie
+	if result != nil {
+		incoming = result.Movie
+	}
+	f.identityForFile(fi, filePath, incoming)
+	witnessIDs := newFamilyIdentity()
+	if cur, err := f.store.GetMovieResult(filePath); err == nil && cur != nil && cur.Movie != nil {
+		witnessIDs.addWitnessID(cur.Movie.ID)
+	}
+	if incoming != nil {
+		witnessIDs.addWitnessID(incoming.ID)
+	}
+	for fp := range siblings {
+		f.identityForFile(fi, fp, nil)
+	}
+	release := f.acquire(fi.keys)
+	defer release()
+	if err := f.checkCoreWitness(witnessIDs.witnessIDs); err != nil {
+		return nil, err
+	}
+	if err := commitRescrapeFamily(f.store, filePath, result, expectedRevision, siblings, prov, beforeCommit); err != nil {
+		return nil, err
+	}
+	return f.Snapshot(f.store.GetCurrentMovieID(filePath)), nil
+}
+
+func (f *movieFamily) Snapshot(targetID string) map[string]uint64 {
+	if f == nil || f.store == nil {
+		return nil
+	}
+	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
 		return nil
 	}
-	snapshot := rm.SnapshotData()
+	snapshot := f.store.SnapshotData()
 	revisions := make(map[string]uint64)
 	for _, result := range snapshot.Results {
 		if result == nil || result.ResultID == "" {

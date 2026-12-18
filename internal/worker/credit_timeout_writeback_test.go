@@ -202,7 +202,7 @@ func TestApplyFailureWritebackPreservesGuards(t *testing.T) {
 					},
 				}
 			case "promote-witness":
-				inputs.PromoteWitnessFn = func(string) bool { return true }
+				inputs.Family = &movieFamily{store: store, promoteWitness: func(string) bool { return true }}
 			}
 			before, err := store.GetMovieResult(filePath)
 			require.NoError(t, err)

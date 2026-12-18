@@ -775,35 +775,6 @@ func prepareApplyItem(ctx context.Context, item applyItem, inputs applyPhaseInpu
 // It resolves the destination path, builds the command, and runs the
 // PreApply hook if configured (which may mutate the ApplyFileContext and
 // thus the returned ApplyCmd fields).
-// applyFamilyLock serializes an apply write-back against review edits on ALL
-// identity keys (codex r37 P2): edits lock the MATCHER alias
-// (FileMatchInfo.MovieID), while buildApplyCmd rewrote afc.Match.MovieID to
-// the canonical Movie.ID — applying under the canonical key alone lets the
-// atomic write-back run between an edit's candidate snapshot and its
-// post-transaction publication on the alias key.
-//
-// codex r42 P2: the lock acquisition MUST route through the registry's ONE
-// total order (AcquireMany folds keys uppercase then sorts). Any caller-side
-// ordering rule reproduces a DIFFERENT comparison (e.g. lowercase sort
-// orders "z" AFTER "_" while the fold orders "Z" BEFORE "_") — a concurrent
-// multi-key review edit then deadlocks against this write-back.
-func applyFamilyLock(inputs applyPhaseInputs, ids ...string) func() {
-	if inputs.EditLockFn == nil {
-		return func() {}
-	}
-	return inputs.EditLockFn(ids...)
-}
-
-// applyFamilyKeyIDs extracts the matcher alias (edit-lock identity) and the
-// canonical Movie.ID (apply-rewritten identity) for a write-back.
-func applyFamilyKeyIDs(afc *ApplyFileContext) (aliasID, canonicalID string) {
-	canonicalID = afc.Match.MovieID
-	if afc.MovieResult != nil {
-		aliasID = afc.MovieResult.FileMatchInfo.MovieID
-	}
-	return aliasID, canonicalID
-}
-
 func buildApplyCmd(
 	filePath string,
 	movie *models.Movie,
@@ -917,9 +888,10 @@ func interpretApplyResult(
 
 	wb := fileWriteback{path: filePath, movie: movie, inputs: &inputs, provenance: inputs.Provenance[filePath]}
 	if afc != nil {
-		aliasID, canonicalID := applyFamilyKeyIDs(afc)
-		wb.includeID(aliasID)
-		wb.includeID(canonicalID)
+		wb.includeID(afc.Match.MovieID)
+		if afc.MovieResult != nil {
+			wb.includeID(afc.MovieResult.FileMatchInfo.MovieID)
+		}
 	}
 
 	if applyErr != nil {

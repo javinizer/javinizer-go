@@ -39,7 +39,7 @@ func TestHasUnresolvedPromoteWitnessStatErrorFences(t *testing.T) {
 	// codex cloud P1 reseat: the folded content scan fails closed when the
 	// witness DIRECTORY itself cannot be enumerated (no witness file needed).
 	pe.attachEnv(&posterEditEnv{fs: witnessOpenFailFS{Fs: mem, suffix: "/tmp/posters/JOB-9"}, tempDir: "/tmp", jobID: "JOB-9"})
-	assert.True(t, pe.hasUnresolvedPromoteWitness("PI-1"), "probe error => conservatively fenced")
+	assert.True(t, pe.family().isPromoteWitnessUnresolved("PI-1"), "probe error => conservatively fenced")
 }
 
 // codex P2: apply FAILURE write-backs bump the revision too — fence them
@@ -66,7 +66,7 @@ func TestApplyWritebackProtectsMatcherAlias(t *testing.T) {
 			store.SetProvenance(path, &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "user"}})
 			before, _ := store.SnapshotForStatus()
 			inputs := minimalApplyInputs(t, store, true)
-			inputs.PromoteWitnessFn = func(id string) bool { return id == "ABC123" }
+			inputs.Family = &movieFamily{store: store, promoteWitness: func(id string) bool { return id == "ABC123" }}
 			afc := &ApplyFileContext{FilePath: path, MovieResult: before.Results[path], Match: models.FileMatchInfo{Path: path, MovieID: movie.ID}}
 			result := &workflow.ApplyResult{Movie: movie.Clone()}
 			result.Movie.Title = "New"
@@ -95,7 +95,7 @@ func TestInterpretApplyResultFailureSkipsWritebackWhenPromoteWitnessUnresolved(t
 	before, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	inputs := minimalApplyInputs(t, store, true)
-	inputs.PromoteWitnessFn = func(posterID string) bool { return posterID == "OK-3" }
+	inputs.Family = &movieFamily{store: store, promoteWitness: func(posterID string) bool { return posterID == "OK-3" }}
 	afc := &ApplyFileContext{FilePath: "/f/a.mp4", Match: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "OK-3"}}
 	outcome := interpretApplyResult("/f/a.mp4", &models.Movie{ID: "OK-3"}, time.Now(), time.Minute, inputs, ApplyPhaseConfig{}, context.Background(), afc, nil, errors.New("apply engine wedged"))
 	assert.True(t, outcome.Failed)
@@ -119,11 +119,11 @@ func TestRecoveryPanicSkipsWritebackWhenPromoteWitnessUnresolved(t *testing.T) {
 	require.NoError(t, err)
 	outcome := &applyFileOutcome{}
 	rc := recoveryContext{
-		filePath:         "/f/a.mp4",
-		fmi:              models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "PAN-9"},
-		movie:            &models.Movie{ID: "PAN-9"},
-		updater:          store,
-		promoteWitnessFn: func(id string) bool { return id == "PAN-9" },
+		filePath: "/f/a.mp4",
+		fmi:      models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "PAN-9"},
+		movie:    &models.Movie{ID: "PAN-9"},
+		updater:  store,
+		family:   &movieFamily{store: store, promoteWitness: func(id string) bool { return id == "PAN-9" }},
 	}
 	recoverFn := withFileRecovery(rc, outcome)
 	func() {
@@ -149,11 +149,11 @@ func TestRecoveryFenceFallsBackToMovieID(t *testing.T) {
 	require.NoError(t, err)
 	outcome := &applyFileOutcome{}
 	rc := recoveryContext{
-		filePath:         "/f/b.mp4",
-		fmi:              models.FileMatchInfo{Path: "/f/b.mp4"},
-		movie:            &models.Movie{ID: "PAN-10"},
-		updater:          store,
-		promoteWitnessFn: func(id string) bool { return id == "PAN-10" },
+		filePath: "/f/b.mp4",
+		fmi:      models.FileMatchInfo{Path: "/f/b.mp4"},
+		movie:    &models.Movie{ID: "PAN-10"},
+		updater:  store,
+		family:   &movieFamily{store: store, promoteWitness: func(id string) bool { return id == "PAN-10" }},
 	}
 	recoverFn := withFileRecovery(rc, outcome)
 	func() {
@@ -177,12 +177,12 @@ func TestHasUnresolvedPromoteWitnessAllKinds(t *testing.T) {
 	crop1 := afero.NewMemMapFs()
 	require.NoError(t, crop1.MkdirAll("/tmp/posters/JOB-9", 0o755))
 	require.NoError(t, afero.WriteFile(crop1, "/tmp/posters/JOB-9/.crop-PI-1.crop-x.json", []byte("{\"poster_id\":\"PI-1\"}"), 0o644))
-	assert.True(t, newPE(crop1).hasUnresolvedPromoteWitness("PI-1"), "crop witness fences")
+	assert.True(t, newPE(crop1).family().isPromoteWitnessUnresolved("PI-1"), "crop witness fences")
 
 	rekey1 := afero.NewMemMapFs()
 	require.NoError(t, rekey1.MkdirAll("/tmp/posters/JOB-9", 0o755))
 	require.NoError(t, afero.WriteFile(rekey1, "/tmp/posters/JOB-9/.rekey-PI-1.json", []byte("{\"old_id\":\"PI-1\"}"), 0o644))
-	assert.True(t, newPE(rekey1).hasUnresolvedPromoteWitness("PI-1"), "rekey witness fences")
+	assert.True(t, newPE(rekey1).family().isPromoteWitnessUnresolved("PI-1"), "rekey witness fences")
 }
 
 // audit R3: the fence probes alias AND canonical spellings — witnesses are
@@ -203,8 +203,11 @@ func TestRecoveryFenceProbesCanonicalSpelling(t *testing.T) {
 		fmi:      models.FileMatchInfo{Path: "/f/c.mp4", MovieID: "ABC123"},
 		movie:    &models.Movie{ID: "ABC-123"},
 		updater:  store,
-		promoteWitnessFn: func(id string) bool {
-			return id == "ABC-123" // canonical-named witness only
+		family: &movieFamily{
+			store: store,
+			promoteWitness: func(id string) bool {
+				return id == "ABC-123"
+			},
 		},
 	}
 	recoverFn := withFileRecovery(rc, outcome)
@@ -233,9 +236,12 @@ func TestRecoveryFenceDedupesIdenticalSpellings(t *testing.T) {
 		fmi:      models.FileMatchInfo{Path: "/f/d.mp4", MovieID: "DUP-1"},
 		movie:    &models.Movie{ID: "DUP-1"},
 		updater:  store,
-		promoteWitnessFn: func(id string) bool {
-			calls++
-			return false
+		family: &movieFamily{
+			store: store,
+			promoteWitness: func(id string) bool {
+				calls++
+				return false
+			},
 		},
 	}
 	recoverFn := withFileRecovery(rc, outcome)
@@ -248,17 +254,17 @@ func TestRecoveryFenceDedupesIdenticalSpellings(t *testing.T) {
 
 func TestHasUnresolvedPromoteWitness(t *testing.T) {
 	pe := newEditorForStore(resultstore.New(1, []string{"/f/a.mp4"}))
-	assert.False(t, pe.hasUnresolvedPromoteWitness("PI-1"), "nil env")
+	assert.False(t, pe.family().isPromoteWitnessUnresolved("PI-1"), "nil env")
 
 	fs := afero.NewMemMapFs()
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
-	assert.False(t, pe.hasUnresolvedPromoteWitness("PI-1"), "no witness on disk")
-	assert.False(t, pe.hasUnresolvedPromoteWitness(""), "empty poster id")
+	assert.False(t, pe.family().isPromoteWitnessUnresolved("PI-1"), "no witness on disk")
+	assert.False(t, pe.family().isPromoteWitnessUnresolved(""), "empty poster id")
 
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), []byte("{}"), 0o644))
-	assert.True(t, pe.hasUnresolvedPromoteWitness("PI-1"))
+	assert.True(t, pe.family().isPromoteWitnessUnresolved("PI-1"))
 }
 
 // codex P2: the apply success write-back advances Revision — while a promote
@@ -274,7 +280,7 @@ func TestInterpretApplyResultSkipsWritebackWhenPromoteWitnessUnresolved(t *testi
 	before, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	inputs := minimalApplyInputs(t, store, true)
-	inputs.PromoteWitnessFn = func(posterID string) bool { return posterID == "OK-1" }
+	inputs.Family = &movieFamily{store: store, promoteWitness: func(posterID string) bool { return posterID == "OK-1" }}
 	afc := &ApplyFileContext{FilePath: "/f/a.mp4", Match: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "OK-1"}}
 	applyMovie := &models.Movie{ID: "OK-1", Title: "scraped"}
 	result := &workflow.ApplyResult{Movie: &models.Movie{ID: "OK-1", Title: "scraped"}}

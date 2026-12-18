@@ -7,5 +7,6 @@ import (
 )
 
 func TestFamilyRevisionSnapshotNilAccessor(t *testing.T) {
-	require.Nil(t, familyRevisionSnapshotFromResultMap(nil, "/f/a.mp4"))
+	require.Nil(t, (*movieFamily)(nil).Snapshot("ANY-1"))
+	require.Nil(t, newMovieFamily(nil, nil, nil, "", "").Snapshot("ANY-1"))
 }

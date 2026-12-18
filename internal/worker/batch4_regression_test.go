@@ -162,13 +162,13 @@ func TestPublishRecoveryFailure_LocksAliasAndCanonicalID(t *testing.T) {
 		fmi:      models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "ALIAS-1"},
 		movie:    &models.Movie{ID: "CANON-1"},
 		updater:  store,
-		editLockFn: func(movieIDs ...string) func() {
+		family: newMovieFamily(store, lockerFunc(func(movieIDs []string) func() {
 			lockedIDs = append([]string(nil), movieIDs...)
 			return func() {}
-		},
+		}), nil, "", ""),
 	}
 	publishRecoveryFailure(rc, "boom")
-	assert.Equal(t, []string{"ALIAS-1", "CANON-1"}, lockedIDs)
+	assert.ElementsMatch(t, []string{"ALIAS-1", "CANON-1"}, lockedIDs)
 }
 
 func TestReconcileParkedPosterBackups_EvictWitnessAndCaseInsensitiveBelt(t *testing.T) {

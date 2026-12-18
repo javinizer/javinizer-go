@@ -317,12 +317,9 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 					FileMatchInfo: models.FileMatchInfo{Path: filePath, Name: "RSF-001.mp4", MovieID: "RSF-001"},
 				})
 
-				var rm resultstore.Store = store
+				var fam *movieFamily
 				if tc.wrapFamily {
-					rm = &familyKeyedResultMap{
-						Store:    store,
-						registry: newKeyedMutexRegistry(),
-					}
+					fam = newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 				}
 
 				wf := &hookedRescrapeWorkflow{
@@ -342,7 +339,8 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 
 				outcome, err := NewRescrapePhase().Rescrape(ctx, rescrapePhaseInputs{
 					WF:        wf,
-					ResultMap: rm,
+					ResultMap: store,
+					Family:    fam,
 					JobID:     models.NewJobID(),
 					MovieRepo: repos.MovieRepo,
 				}, RescrapeCmd{

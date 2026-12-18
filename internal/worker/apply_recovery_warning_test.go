@@ -111,7 +111,7 @@ func TestUnfinalizedRecoveryWarningOnlyWriteAndRefusal(t *testing.T) {
 				return publish(baseline)
 			}}
 			if refusal == "witness" {
-				inputs.PromoteWitnessFn = func(string) bool { return true }
+				inputs.Family = &movieFamily{store: inputs.Updater, promoteWitness: func(string) bool { return true }}
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()

@@ -170,8 +170,12 @@ func TestEvidenceRescrapeFailureCancelPanicPreserveCommittedReport(t *testing.T)
 			case "success on":
 				wf.scrapeResult.OfflineEvidence = workerEvidence("B")
 			}
-			wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
-			inputs := rescrapePhaseInputs{WF: wf, ResultMap: wrapped, JobID: models.NewJobID()}
+			inputs := rescrapePhaseInputs{
+				WF:        wf,
+				ResultMap: store,
+				Family:    newMovieFamily(store, newKeyedMutexRegistry(), nil, "", ""),
+				JobID:     models.NewJobID(),
+			}
 			outcome, err := NewRescrapePhase().Rescrape(ctx, inputs, RescrapeCmd{MovieID: "ID", FilePath: "file.mp4"})
 			if mode == "success on" || mode == "success off" {
 				require.NoError(t, err)
@@ -306,8 +310,8 @@ func TestEvidenceFamilyCommitCASFailurePublishesNeitherHalf(t *testing.T) {
 	store.UpdateFileResult("file", &resultstore.MovieResult{ResultID: "stable", Movie: &models.Movie{ID: "ID", Title: "committed"}})
 	store.SetProvenance("file", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("A")})
 	before := store.SnapshotData()
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
-	outcome, err := NewRescrapePhase().CompleteRescrape(rescrapePhaseInputs{ResultMap: wrapped}, "file", &resultstore.MovieResult{Movie: &models.Movie{ID: "ID", Title: "stale"}}, 0, "ID", "ID", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("B")})
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
+	outcome, err := NewRescrapePhase().CompleteRescrape(rescrapePhaseInputs{ResultMap: store, Family: fam}, "file", &resultstore.MovieResult{Movie: &models.Movie{ID: "ID", Title: "stale"}}, 0, "ID", "ID", &resultstore.ProvenanceData{OfflineEvidence: workerEvidence("B")})
 	require.NoError(t, err)
 	require.Equal(t, models.RescrapeStatusConflict, outcome.Status)
 	require.Equal(t, before, store.SnapshotData())

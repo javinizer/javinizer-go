@@ -125,21 +125,9 @@ type applyPhaseInputs struct {
 	RecordApplyRetryFailure  func(string, *resultstore.MovieResult, string)
 	ApplyRetryFailurePending func(string, *resultstore.MovieResult) bool
 	JobID                    models.JobID
-	// EditLockFn acquires the per-movie-family edit key (POSTER-WRITE-HARDENING):
-	// per-file apply write-backs run under it, so a mid-phase committed review
-	// PATCH and the phase's result publication serialize rather than
-	// interleave stale candidates (codex r11). nil ⇒ skip locking.
-	// codex r42: variadic so multi-key acquisitions route through the
-	// registry's folded total order (AcquireMany) — caller-side ordering
-	// reproduces sort rules that diverge under case folding and deadlock.
-	EditLockFn func(movieIDs ...string) (release func())
-	// PromoteWitnessFn reports whether the poster family has an unresolved
-	// .promote- witness — the success write-back skips while it lingers
-	// (codex P2: its revision bump would flip startup arbitration of the
-	// pending promote to "committed"). nil ⇒ no fence.
-	PromoteWitnessFn func(posterID string) bool
-	Concurrency      concurrencyConfig
-	NFOEnabled       bool
+	Family                   *movieFamily
+	Concurrency              concurrencyConfig
+	NFOEnabled               bool
 	// PosterDisabled mirrors output.download.download_poster=false.
 	// The marker gate must never block when poster output is off.
 	PosterDisabled   bool
@@ -193,7 +181,21 @@ type rescrapePhaseInputs struct {
 	TempDir     string
 	FsCaseCache *fscase.FSCaseCache
 
-	EditLockFn func(movieIDs ...string) (release func())
+	Family *movieFamily
+}
+
+func (i applyPhaseInputs) family() *movieFamily {
+	if i.Family != nil {
+		return i.Family
+	}
+	return newMovieFamily(i.Updater, nil, nil, "", "")
+}
+
+func (i rescrapePhaseInputs) family() *movieFamily {
+	if i.Family != nil {
+		return i.Family
+	}
+	return newMovieFamily(i.ResultMap, nil, i.Fs, i.TempDir, i.JobID.String())
 }
 
 // Compile-time assertions that concrete types satisfy the interfaces.

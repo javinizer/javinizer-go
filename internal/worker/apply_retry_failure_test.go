@@ -43,8 +43,8 @@ func TestFencedSkipRetryFailureSurvivesRestartWithoutRevisingDomain(t *testing.T
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, f.movie.ID+".jpg.bak"), []byte("old-bytes"), 0o644))
 	editor := newEditorForStore(f.store)
 	editor.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-W1"})
-	f.inputs.PromoteWitnessFn = editor.hasUnresolvedPromoteWitness
-	f.inputs.EditLockFn = func(ids ...string) func() { return editor.lockRegistry().AcquireMany(ids) }
+	fam := editor.family()
+	f.inputs.Family = fam
 	before := f.store.CloneResults()
 	provenance := f.store.GetProvenance(skippedFencePath)
 	outcome := f.run(t)
@@ -78,7 +78,7 @@ func TestFencedSkipRetryFailureSurvivesRestartWithoutRevisingDomain(t *testing.T
 	content, err := afero.ReadFile(fs, filepath.Join(dir, f.movie.ID+".jpg"))
 	require.NoError(t, err)
 	require.Equal(t, "old-bytes", string(content))
-	require.False(t, editor.hasUnresolvedPromoteWitness(f.movie.ID))
+	require.False(t, editor.family().isPromoteWitnessUnresolved(f.movie.ID))
 	require.Equal(t, models.JobStatusFailed, restored.GetStatus().Results[skippedFencePath].Status)
 	// After witness reconciliation, only an actual committed receipt supersedes the ledger.
 	f.inputs = inputs

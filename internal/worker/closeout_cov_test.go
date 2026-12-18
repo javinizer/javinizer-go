@@ -335,15 +335,14 @@ func TestCommitResultFoldsAliasWhenCanonicalDiffersFromKey(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "CUR-9"},
 	})
 
-	wrapped := &familyKeyedResultMap{
-		Store: flipCurStore{
+	fam := newMovieFamily(
+		flipCurStore{
 			Store: inner,
 			alt:   &resultstore.MovieResult{Movie: &models.Movie{ID: "ALT-9", ContentID: "cid9"}},
 		},
-		registry: newKeyedMutexRegistry(),
-	}
+		newKeyedMutexRegistry(),
+		nil, "", "",
+	)
 	incoming := &resultstore.MovieResult{ResultID: "res-9", Movie: &models.Movie{ID: "INC-9"}}
-	// Revision mismatch is fine — the lock acquisition prefix is what this
-	// test exercises; the delegate error signals the appendix ran.
-	_ = wrapped.CommitResult("/f/a.mp4", incoming, 0)
+	_, _ = fam.CommitRescrape("/f/a.mp4", incoming, 0, nil, nil, nil)
 }

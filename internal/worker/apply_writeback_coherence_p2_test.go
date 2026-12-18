@@ -27,16 +27,15 @@ import (
 func TestApplyPhaseInputs_ExposesEditLockForMovie(t *testing.T) {
 	var acquired []string
 	released := false
-	inputs := applyPhaseInputs{EditLockFn: func(ids ...string) func() {
+	fam := newMovieFamily(nil, lockerFunc(func(ids []string) func() {
 		acquired = append(acquired, ids...)
 		return func() { released = true }
-	}}
-	unlock := applyFamilyLock(inputs, "ALIAS-9", "CANON-9")
-	unlock()
-	assert.Equal(t, []string{"ALIAS-9", "CANON-9"}, acquired, "both identity keys flow into the seam")
-	assert.True(t, released, "release returned and honored")
+	}), nil, "", "")
+	_ = fam.WithIDs([]string{"ALIAS-9", "CANON-9"}, nil, false, func() error { return nil })
+	assert.Equal(t, []string{"ALIAS-9", "CANON-9"}, acquired)
+	assert.True(t, released)
 
-	applyFamilyLock(applyPhaseInputs{}, "A", "B")() // nil seam ⇒ no-op, must not panic
+	_ = (*movieFamily)(nil).WithIDs([]string{"A", "B"}, nil, false, func() error { return nil })
 }
 
 // D5 identity-mismatch rule: a rekey mid-apply makes the phase output stale
