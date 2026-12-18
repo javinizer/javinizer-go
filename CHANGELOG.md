@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.4] - 2026-12-18
+
+### Fixed
+
+- Delegate DNS resolution to the configured proxy for scraper-owned media hosts in poster and image previews while preserving SSRF validation on proxy endpoints and direct fallbacks (#840).
+- Extract JavLibrary ratings from `#video_review span.score` (#838).
+
+### Changed
+
+- Allow issue authors to reopen closed issues by commenting `/reopen`.
+
 ## [v1.8.3] - 2026-12-17
 
 ### Added
