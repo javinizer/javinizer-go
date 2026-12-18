@@ -192,6 +192,28 @@ func videoIDFromPath(path string) string {
 	return strings.ToUpper(id)
 }
 
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func preferPrefixedVideoPathID(sourceURL, pageID string) string {
+	if pageID == "" || isASCIIDigit(pageID[0]) {
+		return pageID
+	}
+	u, err := url.Parse(sourceURL)
+	if err != nil {
+		return pageID
+	}
+	pathID := videoIDFromPath(u.Path)
+	if pathID == "" || !strings.Contains(pathID, "-") || !isASCIIDigit(pathID[0]) {
+		return pageID
+	}
+	if scraperutil.MatchMovieID(pathID, pageID) == scraperutil.MovieIDPrefixMissing {
+		return pathID
+	}
+	return pageID
+}
+
 func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
 	if !s.CanHandleURL(rawURL) {
 		return nil, models.NewScraperNotFoundError("Jav321", "URL not handled by Jav321 scraper")
@@ -293,10 +315,15 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	if result.ID == "" {
 		result.ID = strings.ToUpper(strings.TrimSpace(fallbackID))
 	}
+	pageID := result.ID
+	result.ID = preferPrefixedVideoPathID(sourceURL, result.ID)
 	result.ContentID = result.ID
 
 	if rawHeading != "" {
 		result.Title = stripTitleID(rawHeading, result.ID)
+		if pageID != "" && pageID != result.ID {
+			result.Title = stripTitleID(result.Title, pageID)
+		}
 		result.OriginalTitle = result.Title
 	}
 	if result.Title == "" {
@@ -308,7 +335,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 		result.OriginalTitle = result.Title
 	}
 	if result.ID == "" {
-		result.ID = extractHyphenID(result.Title)
+		result.ID = preferPrefixedVideoPathID(sourceURL, extractHyphenID(result.Title))
 		result.ContentID = result.ID
 	}
 

@@ -53,7 +53,7 @@ func refreshSourceResult() *models.ScraperResult {
 	}}
 }
 
-func durableRefreshWorkflow(db *database.DB, source *durableRefreshSource) *Workflow {
+func durableRefreshWorkflow(db *database.DB, source models.Scraper) *Workflow {
 	registry := scraperutil.NewScraperRegistry()
 	registry.RegisterInstance(source)
 	appcfg := config.DefaultConfig(nil, nil)
