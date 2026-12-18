@@ -25,12 +25,12 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 	_, err = goquery.NewDocumentFromReader(strings.NewReader(strings.Repeat("<dl>", 511)))
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
 	for _, tc := range []struct {
-		name, script string
-		rating       *models.Rating
+		name, snippet string
+		rating        *models.Rating
 	}{
-		{"missing rating", "", nil},
-		{"malformed rating", `<script>$rating = "1..2";</script>`, nil},
-		{"valid rating", `<script>$rating = "8.0";</script>`, &models.Rating{Score: 8}},
+		{"missing rating", `<script>var $rating = "10";</script>`, nil},
+		{"malformed rating", `<script>var $rating = "10";</script><div id="video_review"><table><tr><td class="text"><span class="score">(1..2)</span></td></tr></table></div>`, nil},
+		{"valid rating", `<script>var $rating = "10";</script><div id="video_review" class="item"><table><tr><td class="text"><div class="star-rating-control"><div class="star-rating"></div></div><span class="score">(8.0)</span></td></tr></table></div>`, &models.Rating{Score: 8}},
 	} {
 		for _, search := range []bool{false, true} {
 			t.Run(tc.name+"/"+map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
@@ -38,7 +38,7 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 				calls := 0
 				s.client = resty.New().SetTransport(rejectedDocumentTransport(func(req *http.Request) (*http.Response, error) {
 					calls++
-					return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div>` + tc.script + strings.Repeat("<dl>", 511)))}, nil
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div>` + tc.snippet + strings.Repeat("<dl>", 511)))}, nil
 				}))
 				var result *models.ScraperResult
 				if search {

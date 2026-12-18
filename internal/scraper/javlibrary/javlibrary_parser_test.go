@@ -392,6 +392,101 @@ func TestExtractRating(t *testing.T) {
 	}
 }
 
+func TestExtractRating_VideoReviewScore(t *testing.T) {
+	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+
+	cases := []struct {
+		name   string
+		html   string
+		nilDoc bool
+		want   *models.Rating
+	}{
+		{
+			name: "video_review score ignores script $rating",
+			html: `<script>var $imagesize = 600; var $rating = "10";</script><div id="video_review" class="item"><table><tr><td class="header">User's Rating:</td><td class="text"><span class="star-rating-control"></span><span class="score">(8.42)</span></td></tr></table></div>`,
+			want: &models.Rating{Score: 8.42},
+		},
+		{
+			name: "video_review unrated ignores script $rating",
+			html: `<script>var $rating = "10";</script><div id="video_review" class="item"><table><tr><td class="text"><span class="score"></span></td></tr></table></div>`,
+			want: nil,
+		},
+		{
+			name: "script $rating alone returns nil",
+			html: `<script>var $rating = "10";</script><div id="video_info"></div>`,
+			want: nil,
+		},
+		{
+			name: "video_review parentheses empty or dash",
+			html: `<div id="video_review"><span class="score">()</span></div>`,
+			want: nil,
+		},
+		{
+			name: "video_review zero or out of range rejected",
+			html: `<div id="video_review"><span class="score">(0)</span></div>`,
+			want: nil,
+		},
+		{
+			name: "video_review above 10 rejected",
+			html: `<div id="video_review"><span class="score">(10.5)</span></div>`,
+			want: nil,
+		},
+		{
+			name: "video_review NaN rejected",
+			html: `<div id="video_review"><span class="score">(NaN)</span></div>`,
+			want: nil,
+		},
+		{
+			name: "video_review Inf rejected",
+			html: `<div id="video_review"><span class="score">(Inf)</span></div>`,
+			want: nil,
+		},
+		{
+			name:   "nil doc extracts score across nested divs inside video_review",
+			html:   `<script>var $rating = "10";</script><div id="video_review" class="item"><table><tr><td class="text"><div class="star-rating-control"><div class="star-rating"></div></div><span class="score">(7.85)</span></td></tr></table></div><div id="other"><span class="score">(9.9)</span></div>`,
+			nilDoc: true,
+			want:   &models.Rating{Score: 7.85},
+		},
+		{
+			name:   "nil doc does not leak score from outside video_review",
+			html:   `<div id="video_review" class="item"><table><tr><td class="text"></td></tr></table></div><div id="comments"><span class="score">(9.5)</span></div>`,
+			nilDoc: true,
+			want:   nil,
+		},
+		{
+			name:   "nil doc handles unclosed video_review div",
+			html:   `<div id="video_review"><span class="score">(6.25)</span>`,
+			nilDoc: true,
+			want:   &models.Rating{Score: 6.25},
+		},
+		{
+			name:   "nil doc ignores data-id and hyphenated score class",
+			html:   `<div data-id="video_review"><span class="score">(9.0)</span></div><div id="video_review"><span class="score-label">(8.0)</span></div>`,
+			nilDoc: true,
+			want:   nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc *goquery.Document
+			if !tc.nilDoc {
+				doc = mustParseDoc(t, tc.html)
+			}
+			got := s.extractRating(tc.html, doc)
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("extractRating = %+v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Score != tc.want.Score {
+				t.Fatalf("extractRating = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestExtractScreenshotURLs(t *testing.T) {
 	settings := models.ScraperSettings{
 		Enabled:  true,
