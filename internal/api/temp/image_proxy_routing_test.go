@@ -253,3 +253,87 @@ func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		return []net.IP{net.ParseIP("10.0.4.41")}, nil
+	}))
+
+	imgData := jpegBytes("dmm-remote-dns-image")
+	proxyURL, proxyHits, mu, targets := startMockSOCKS5ImageProxy(t, imgData)
+
+	for _, cacheEnabled := range []bool{false, true} {
+		name := "uncached"
+		if cacheEnabled {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			before := proxyHits.Load()
+
+			cfg := config.DefaultConfig(nil, nil)
+			cfg.System.TempDir = t.TempDir()
+			cfg.System.ImageCacheEnabled = cacheEnabled
+			cfg.System.ImageCacheTTLHours = 24
+			cfg.Scrapers.Priority = []string{"dmm"}
+			cfg.Scrapers.Proxy = models.ProxyConfig{
+				Enabled:        true,
+				DefaultProfile: "jp",
+				Profiles: map[string]models.ProxyProfile{
+					"jp": {URL: proxyURL},
+				},
+			}
+
+			reg := scraperutil.NewScraperRegistry()
+			reg.RegisterInstance(&dmmProxyTestScraper{
+				settings: models.ScraperSettings{
+					Enabled: true,
+					Proxy:   &models.ProxyConfig{Enabled: true, Profile: "jp"},
+				},
+			})
+
+			deps := &core.APIDeps{
+				CoreDeps: &commandutil.CoreDeps{ScraperRegistry: reg},
+				Fs:       afero.NewMemMapFs(),
+			}
+			deps.CoreDeps.SetConfig(cfg)
+			rt := core.NewAPIRuntime(deps)
+			t.Cleanup(rt.Shutdown)
+			rt.InitAPIConfig()
+
+			router := gin.New()
+			router.GET("/temp/image", serveTempImage(rt))
+
+			target := "http://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004ps.jpg"
+			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, imgData, w.Body.Bytes())
+			assert.Equal(t, before+1, proxyHits.Load())
+
+			blockedReq := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape("http://evil.example/secret.jpg"), nil)
+			blockedW := httptest.NewRecorder()
+			router.ServeHTTP(blockedW, blockedReq)
+			assert.Equal(t, http.StatusForbidden, blockedW.Code)
+
+			ipReq := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape("http://10.0.4.41/secret.jpg"), nil)
+			ipW := httptest.NewRecorder()
+			router.ServeHTTP(ipW, ipReq)
+			assert.Equal(t, http.StatusForbidden, ipW.Code)
+		})
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, *targets, 2)
+	for _, target := range *targets {
+		assert.Equal(t, "awsimgsrc.dmm.co.jp:80", target)
+	}
+}

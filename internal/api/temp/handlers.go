@@ -18,7 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ssrf"
 	"github.com/spf13/afero"
 )
 
@@ -187,10 +186,11 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			defer func() { _ = staleFile.Close() }()
 		}
 
-		if err := ssrf.CheckURL(rawURL); err != nil {
+		if err := core.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
 			if staleFile != nil && serveStaleFile(c, staleFile, staleCT) {
 				return
 			}
+			logging.Warnf("image cache: blocked %s: %v", redactImageURL(normalizedURL), err)
 			c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
 			return
 		}
@@ -295,7 +295,8 @@ func writeImageBody(c *gin.Context, body []byte) {
 }
 
 func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string, resolvers ...models.DownloadProxyResolver) {
-	if err := ssrf.CheckURL(rawURL); err != nil {
+	if err := core.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
+		logging.Warnf("image proxy: blocked %s: %v", redactImageURL(downloadURL), err)
 		c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
 		return
 	}

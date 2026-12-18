@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,13 +22,6 @@ func mediaProxyTrustedCIDRs() []*net.IPNet {
 	return cidrs
 }
 
-func nonEmptyProxyProfile(profile *models.ProxyProfile) *models.ProxyProfile {
-	if profile == nil || strings.TrimSpace(profile.URL) == "" {
-		return nil
-	}
-	return profile
-}
-
 // ResolveMediaProxyProfile returns the effective download or global proxy profile for media fetches, or nil when direct.
 func ResolveMediaProxyProfile(globalProxy, downloadProxy models.ProxyConfig) *models.ProxyProfile {
 	return ResolveMediaProxyProfileForHost("", globalProxy, downloadProxy, nil)
@@ -38,34 +30,12 @@ func ResolveMediaProxyProfile(globalProxy, downloadProxy models.ProxyConfig) *mo
 // ResolveMediaProxyProfileForHost returns the effective proxy profile for media fetches to host,
 // honoring explicit download_proxy overrides, per-scraper download/scraper proxy overrides, and global proxy fallback.
 func ResolveMediaProxyProfileForHost(host string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) *models.ProxyProfile {
-	if downloadProxy.Enabled {
-		if resolved := nonEmptyProxyProfile(models.ResolveScraperProxy(globalProxy, &downloadProxy)); resolved != nil {
-			return resolved
-		}
-		if resolved := nonEmptyProxyProfile(models.ResolveGlobalProxy(downloadProxy)); resolved != nil {
-			return resolved
-		}
-	}
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host != "" {
-		for _, resolver := range resolvers {
-			downloadOverride, scraperProxy, handled := resolver.ResolveDownloadProxyForHost(host)
-			if !handled {
-				continue
-			}
-			if !globalProxy.Enabled {
-				return nil
-			}
-			if downloadOverride != nil {
-				return nonEmptyProxyProfile(models.ResolveScraperProxy(globalProxy, downloadOverride))
-			}
-			if scraperProxy != nil {
-				return nonEmptyProxyProfile(models.ResolveScraperProxy(globalProxy, scraperProxy))
-			}
-			break
-		}
-	}
-	return nonEmptyProxyProfile(models.ResolveGlobalProxy(globalProxy))
+	return httpclient.ResolveMediaProxyProfileForHost(host, globalProxy, downloadProxy, resolvers)
+}
+
+// CheckMediaURL validates rawURL for media fetches using proxy-aware SSRF rules.
+func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) error {
+	return httpclient.CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers)
 }
 
 func newDirectMediaTransport(idleTimeout time.Duration) *http.Transport {
@@ -111,7 +81,19 @@ func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConf
 		trustedCIDRs:  trustedCIDRs,
 		clients:       make(map[string]http.RoundTripper),
 	}
-	return ssrf.NewSSRFSafeClientWithRoundTripper(rt, timeout)
+	return &http.Client{
+		Transport: rt,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if err := CheckMediaURL(req.URL.String(), globalProxy, downloadProxy, resolvers); err != nil {
+				return fmt.Errorf("SSRF blocked: redirect to private/internal IP: %w", err)
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("SSRF blocked: too many redirects (>10)")
+			}
+			return nil
+		},
+	}
 }
 
 type adaptiveMediaProxyRoundTripper struct {
@@ -131,29 +113,40 @@ func (a *adaptiveMediaProxyRoundTripper) RoundTrip(req *http.Request) (*http.Res
 	if req != nil && req.URL != nil {
 		host = req.URL.Hostname()
 	}
-	profile := ResolveMediaProxyProfileForHost(host, a.globalProxy, a.downloadProxy, a.resolvers)
-	return a.roundTripperForProfile(profile).RoundTrip(req)
+	profile, remoteDNS := httpclient.HostUsesScraperMediaProxy(host, a.globalProxy, a.downloadProxy, a.resolvers)
+	return a.roundTripperForProfile(profile, remoteDNS).RoundTrip(req)
 }
 
-func (a *adaptiveMediaProxyRoundTripper) roundTripperForProfile(profile *models.ProxyProfile) http.RoundTripper {
+func (a *adaptiveMediaProxyRoundTripper) roundTripperForProfile(profile *models.ProxyProfile, remoteDNS bool) http.RoundTripper {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if profile == nil {
 		return a.directLocked()
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s", profile.URL, profile.Username, profile.Password)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%t|%s|%s|%s", remoteDNS, profile.URL, profile.Username, profile.Password)))
 	key := fmt.Sprintf("%x", sum)
 	if rt, ok := a.clients[key]; ok {
 		return rt
 	}
-	tr, err := httpclient.NewSSRFSafeTransport(profile, a.trustedCIDRs, 30*time.Second)
+	var (
+		tr  *http.Transport
+		err error
+	)
+	if remoteDNS {
+		tr, err = httpclient.NewProxyHostSSRFSafeTransport(profile, a.trustedCIDRs, 30*time.Second)
+	} else {
+		tr, err = httpclient.NewSSRFSafeTransport(profile, a.trustedCIDRs, 30*time.Second)
+	}
 	if err != nil {
 		logging.Warnf("Failed to create SSRF-safe media proxy transport (%s): %v; falling back to direct client", httpclient.SanitizeProxyURL(profile.URL), err)
 		return a.directLocked()
 	}
 	applyTransportHeaderTimeout(tr, a.idleTimeout)
 	a.transports = append(a.transports, tr)
-	rt := ssrf.NewPinnedProxyRoundTripper(tr, nil)
+	var rt http.RoundTripper = tr
+	if !remoteDNS {
+		rt = ssrf.NewPinnedProxyRoundTripper(tr, nil)
+	}
 	a.clients[key] = rt
 	return rt
 }
