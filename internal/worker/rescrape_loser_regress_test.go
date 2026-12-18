@@ -53,20 +53,18 @@ func TestWithRescrapeStatusLoserFailedGenMustNotRewindWinner(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, cropCanon, []byte("WINNER-crop"), 0o644))
 
 	// t3 — R2 closeout as the healthy SUCCESS winner: parked pair (empty) discarded.
-	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
-		scope.parked = parkedR2
-		scope.preExistedPair = false
+	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		tx.parked = parkedR2
+		tx.preExistedPair = false
 		return &RescrapeResult{Status: models.RescrapeStatusSuccess},
 			&resultstore.MovieResult{Movie: &models.Movie{ID: "LG-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
 	})
 	require.NoError(t, err)
 
-	// t4 — R1 loses the CAS: conflict closeout with PosterError (genSHA nil ⇒
-	// legacy verify verdict ⇒ unconditional rewind).
 	genErr := "download wedged"
-	_, err = withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
-		scope.parked = parkedR1
-		scope.preExistedPair = true
+	_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		tx.parked = parkedR1
+		tx.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusConflict},
 			&resultstore.MovieResult{Movie: &models.Movie{ID: "LG-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true, PosterError: &genErr}}, nil
 	})
@@ -113,9 +111,9 @@ func TestWithRescrapeStatusSuccessPosterErrorMustNotRewindWinner(t *testing.T) {
 	// R1's success-arm closeout (F-R16-1): lostGeneration && preExisted ⇒
 	// keyed content-verify restore — but with no fingerprints this rewinds.
 	genErr := "download wedged"
-	_, err := withRescrapeStatus(lc, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
-		scope.parked = parkedR1
-		scope.preExistedPair = true
+	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		tx.parked = parkedR1
+		tx.preExistedPair = true
 		return &RescrapeResult{Status: models.RescrapeStatusSuccess},
 			&resultstore.MovieResult{Movie: &models.Movie{ID: "LS-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true, PosterError: &genErr}}, nil
 	})

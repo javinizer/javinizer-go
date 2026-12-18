@@ -9,9 +9,9 @@ import (
 
 func TestWithRescrapeStatusPreservesEmptyOutcome(t *testing.T) {
 	calls := 0
-	outcome, err := withRescrapeStatus(rescrapeLifecycle{}, func(scope *rescrapeGenScope) (*RescrapeResult, *resultstore.MovieResult, error) {
+	outcome, err := withRescrapeStatus(rescrapeLifecycle{}, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
 		calls++
-		require.NotNil(t, scope)
+		require.NotNil(t, tx)
 		return nil, nil, nil
 	})
 	require.NoError(t, err)

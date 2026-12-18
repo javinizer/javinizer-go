@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -42,8 +41,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 	}
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic("worker fault") }}
 	var progress []float64
-	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
-	require.Empty(t, recovery)
+	results := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
 	require.Len(t, results, len(ids), "every accepted movie must receive a terminal outcome, even after worker panic")
 	got := make([]string, 0, len(results))
 	for _, result := range results {
@@ -58,7 +56,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 func TestReviewRegressionPanicPayloadIsPrivate(t *testing.T) {
 	const detail = "panic at /private/library/movie.nfo with private query"
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic(detail) }}
-	results, _ := bulkRescrapePool(t.Context(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, nil)
+	results := bulkRescrapePool(t.Context(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, models.RescrapeStatusFailed, results[0].Status)
 	// The HTTP handler serializes these results unchanged in BulkRescrapeResponse.
@@ -78,26 +76,25 @@ func (j *safetyRegressionJob) Rescrape(ctx context.Context, cmd worker.RescrapeC
 	return j.run(ctx, cmd)
 }
 
+func (j *safetyRegressionJob) RescrapeDeferred(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+	return j.run(ctx, cmd)
+}
+
+func (j *safetyRegressionJob) FinalizeRescrapes() {}
+
 func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
 	ids := make([]string, 0, bulkRescrapeWorkers+2)
 	for i := 0; i < bulkRescrapeWorkers; i++ {
 		ids = append(ids, fmt.Sprintf("PANIC-%03d", i))
 	}
 	ids = append(ids, "SUCCESS-001", "SUCCESS-002")
-	var finalized atomic.Int32
-	first := worker.NewRescapeRecoveryHandle(func() { finalized.Add(1) })
-	second := worker.NewRescapeRecoveryHandle(func() { finalized.Add(1) })
 	job := &safetyRegressionJob{run: func(_ context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 		if strings.HasPrefix(cmd.MovieID, "PANIC-") {
 			panic("worker fault")
 		}
-		handle := first
-		if cmd.MovieID == "SUCCESS-002" {
-			handle = second
-		}
-		return &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: cmd.MovieID}, PosterRecovery: handle}, nil
+		return &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: cmd.MovieID}}, nil
 	}}
-	results, recovery := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, nil)
+	results := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, len(ids))
 	gotSuccess := []string{}
 	for _, result := range results {
@@ -112,10 +109,4 @@ func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, []string{"SUCCESS-001", "SUCCESS-002"}, gotSuccess)
-	require.ElementsMatch(t, []*worker.RescrapeRecoveryHandle{first, second}, recovery)
-	require.Zero(t, finalized.Load(), "pool must not finalize recovery before durable envelope persistence")
-	for _, handle := range recovery {
-		handle.Finalize()
-	}
-	require.Equal(t, int32(2), finalized.Load())
 }

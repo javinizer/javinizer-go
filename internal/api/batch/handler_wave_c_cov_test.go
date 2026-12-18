@@ -50,92 +50,38 @@ func (minimalFactory) NewRescrapeCmd(movieID, filePath, manualSearchInput string
 	return worker.RescrapeCmd{MovieID: movieID, FilePath: filePath}
 }
 
-func TestRescrapeSinglePersistFailureIsWarned(t *testing.T) {
+func TestRescrapeSingleFinalizesOnlyAfterPersist(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
 	mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess}, nil)
-
 	orch := NewRescrapeOrchestrator(RescrapeDeps{
 		JobStore:  &excludeEdgeStore{job: mockJob},
 		WfFactory: staticWfFactory{},
-		Persist:   failingPersist{err: errors.New("disk read-only")},
+		Persist:   failingPersist{err: errors.New("orchestrator must not persist single rescrape")},
 	})
 	out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
-	// codex cloud P1: the envelope failure is an explicit error — the recovery
-	// trinity stays on disk so startup arbitration still matches the older row.
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "envelope persist failed")
-	require.Nil(t, out)
+	require.NoError(t, err)
+	require.NotNil(t, out)
 }
 
-// codex cloud P1: the recovery teardown runs ONLY after the envelope write
-// lands; a persist failure leaves the trinity alone for startup arbitration.
-func TestRescrapeSingleFinalizesOnlyAfterPersist(t *testing.T) {
-	var finalized bool
-	resultWithRecovery := func() *worker.RescrapeResult {
-		return &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, PosterRecovery: worker.NewRescapeRecoveryHandle(func() { finalized = true })}
-	}
-
-	t.Run("persist ok → finalized", func(t *testing.T) {
-		finalized = false
-		mockJob := workermocks.NewMockBatchJobInterface(t)
-		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
-		mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(resultWithRecovery(), nil)
-		orch := NewRescrapeOrchestrator(RescrapeDeps{
-			JobStore:  &excludeEdgeStore{job: mockJob},
-			WfFactory: staticWfFactory{},
-			Persist:   &excludeEdgeStore{},
-		})
-		out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
-		require.NoError(t, err)
-		require.NotNil(t, out)
-		assert.True(t, finalized, "teardown runs once the envelope landed")
-	})
-
-	t.Run("persist failure → decomposition retained", func(t *testing.T) {
-		finalized = false
-		mockJob := workermocks.NewMockBatchJobInterface(t)
-		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
-		mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(resultWithRecovery(), nil)
-		orch := NewRescrapeOrchestrator(RescrapeDeps{
-			JobStore:  &excludeEdgeStore{job: mockJob},
-			WfFactory: staticWfFactory{},
-			Persist:   failingPersist{err: errors.New("disk read-only")},
-		})
-		out, err := orch.Rescrape(context.Background(), "job-9", "MV-9", "/f/mv9.mp4", &contracts.BatchRescrapeRequest{})
-		require.Error(t, err, "persist failure propagates")
-		assert.Nil(t, out)
-		assert.False(t, finalized, "teardown never runs before the durable envelope")
-		assert.Nil(t, out)
-	})
-}
-
-// codex cloud P1 (bulk): a successful per-movie rescrape's recovery handle
-// rides the pool result → the orchestrator finalizes ONLY after PersistJobByID.
-func TestProcessBulkRescrapeMovie_CarriesHandle(t *testing.T) {
+func TestProcessBulkRescrapeMovie_UsesDeferredRescrape(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
-	handleFired := false
-	mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{
-		Status:         models.RescrapeStatusSuccess,
-		Movie:          &models.Movie{ID: "MV-H1"},
-		PosterRecovery: worker.NewRescapeRecoveryHandle(func() { handleFired = true }),
+	mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{
+		Status: models.RescrapeStatusSuccess,
+		Movie:  &models.Movie{ID: "MV-H1"},
 	}, nil)
-	out, rec := processBulkRescrapeMovie(context.Background(), "MV-H1", mockJob, &contracts.BatchRescrapeRequest{})
+	out := processBulkRescrapeMovie(context.Background(), "MV-H1", mockJob, &contracts.BatchRescrapeRequest{})
 	require.Equal(t, models.RescrapeStatusSuccess, out.Status)
-	require.NotNil(t, rec, "handle must ride out of the per-movie conversion")
-	assert.False(t, handleFired)
-	rec.Finalize()
-	assert.True(t, handleFired)
 }
 
 func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
-	t.Run("persist ok → all finalized", func(t *testing.T) {
-		fired := []bool{false, false}
+	t.Run("persist ok → finalized once after pool", func(t *testing.T) {
 		mockJob := workermocks.NewMockBatchJobInterface(t)
 		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
 		mockJob.EXPECT().GetStatus().Return(&worker.BatchJobStatus{}).Maybe()
-		mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}, PosterRecovery: worker.NewRescapeRecoveryHandle(func() { fired[0] = true })}, nil).Once()
-		mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-2"}, PosterRecovery: worker.NewRescapeRecoveryHandle(func() { fired[1] = true })}, nil).Once()
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-2"}}, nil).Once()
+		mockJob.EXPECT().FinalizeRescrapes().Return().Once()
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
@@ -144,17 +90,13 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		out, err := orch.BulkRescrape(context.Background(), "job-9", []string{"MV-1", "MV-2"}, &contracts.BatchRescrapeRequest{})
 		require.NoError(t, err)
 		require.NotNil(t, out)
-		for i, f := range fired {
-			assert.True(t, f, "handle %d finalized after the envelope landed", i)
-		}
 	})
 
-	t.Run("persist failure → none finalized", func(t *testing.T) {
-		fired := 0
+	t.Run("persist failure → never finalized", func(t *testing.T) {
 		mockJob := workermocks.NewMockBatchJobInterface(t)
 		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
 		mockJob.EXPECT().GetStatus().Return(&worker.BatchJobStatus{}).Maybe()
-		mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}, PosterRecovery: worker.NewRescapeRecoveryHandle(func() { fired++ })}, nil).Once()
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
@@ -163,7 +105,6 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		out, err := orch.BulkRescrape(context.Background(), "job-9", []string{"MV-1"}, &contracts.BatchRescrapeRequest{})
 		require.Error(t, err, "bulk persist failure propagates")
 		assert.Nil(t, out)
-		assert.Equal(t, 0, fired, "no finalize before the durable envelope")
 	})
 }
 

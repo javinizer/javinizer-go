@@ -27,7 +27,7 @@ func bulkRescrapePool(
 	movieIDs []string,
 	req *contracts.BatchRescrapeRequest,
 	progressFn func(movieID string, result *contracts.BulkRescrapeMovieResult, progress float64),
-) ([]contracts.BulkRescrapeMovieResult, []*worker.RescrapeRecoveryHandle) {
+) []contracts.BulkRescrapeMovieResult {
 	type rescrapeMovieResult struct {
 		movieID string
 		result  *contracts.BulkRescrapeMovieResult
@@ -36,9 +36,6 @@ func bulkRescrapePool(
 	var mu sync.Mutex
 	var completedCount int
 	results := make([]contracts.BulkRescrapeMovieResult, 0, len(movieIDs))
-
-	var recoveryMu sync.Mutex
-	var recoveryHandles []*worker.RescrapeRecoveryHandle
 
 	movieChan := make(chan string, len(movieIDs))
 	resultChan := make(chan rescrapeMovieResult, len(movieIDs))
@@ -54,7 +51,7 @@ func bulkRescrapePool(
 		go func() {
 			defer wg.Done()
 			for movieID := range movieChan {
-				r, rec := func() (result *contracts.BulkRescrapeMovieResult, recovery *worker.RescrapeRecoveryHandle) {
+				r := func() (result *contracts.BulkRescrapeMovieResult) {
 					defer func() {
 						if recovered := recover(); recovered != nil {
 							logging.Errorf("Batch rescrape worker panicked on movie %s: %v", movieID, panicutil.FormatRecover(recovered))
@@ -67,13 +64,6 @@ func bulkRescrapePool(
 					}()
 					return processBulkRescrapeMovie(ctx, movieID, job, req)
 				}()
-				if rec != nil {
-					// codex cloud P1: carry the recovery handle through the pool —
-					// the caller finalizes it ONLY after the envelope lands.
-					recoveryMu.Lock()
-					recoveryHandles = append(recoveryHandles, rec)
-					recoveryMu.Unlock()
-				}
 				resultChan <- rescrapeMovieResult{movieID: movieID, result: r}
 			}
 		}()
@@ -99,7 +89,7 @@ func bulkRescrapePool(
 		mu.Unlock()
 	}
 
-	return results, recoveryHandles
+	return results
 }
 
 func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
@@ -196,14 +186,14 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) (*contracts.BulkRescrapeMovieResult, *worker.RescrapeRecoveryHandle) {
+func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) *contracts.BulkRescrapeMovieResult {
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
 		return &contracts.BulkRescrapeMovieResult{
 			MovieID: movieID,
 			Status:  models.RescrapeStatusFailed,
 			Error:   fmt.Sprintf("invalid merge options: %v", mergeErr),
-		}, nil
+		}
 	}
 	cmd := worker.RescrapeCmd{
 		MovieID:           movieID,
@@ -213,13 +203,13 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 		Merge:             mergeOpts,
 		MergeEnabled:      mergeEnabled,
 	}
-	result, err := job.Rescrape(ctx, cmd)
+	result, err := job.RescrapeDeferred(ctx, cmd)
 	if err != nil {
 		return &contracts.BulkRescrapeMovieResult{
 			MovieID: movieID,
 			Status:  models.RescrapeStatusFailed,
 			Error:   fmt.Sprintf("Rescrape failed: %v", err),
-		}, nil
+		}
 	}
 
 	if result.Status == models.RescrapeStatusGone {
@@ -227,7 +217,7 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 			MovieID: movieID,
 			Status:  models.RescrapeStatusFailed,
 			Error:   "Job was deleted during rescrape",
-		}, nil
+		}
 	}
 
 	if result.Status == models.RescrapeStatusConflict {
@@ -235,7 +225,7 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 			MovieID: movieID,
 			Status:  models.RescrapeStatusFailed,
 			Error:   "Concurrent rescrape conflict",
-		}, nil
+		}
 	}
 
 	if result.Status == models.RescrapeStatusFailed {
@@ -243,7 +233,7 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 			MovieID: movieID,
 			Status:  models.RescrapeStatusFailed,
 			Error:   result.Error,
-		}, nil
+		}
 	}
 
 	return &contracts.BulkRescrapeMovieResult{
@@ -251,5 +241,5 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 		Status:                 models.RescrapeStatusSuccess,
 		Movie:                  contracts.MovieViewFromModel(result.Movie),
 		TranslationWarningCode: result.TranslationWarningCode,
-	}, result.PosterRecovery
+	}
 }

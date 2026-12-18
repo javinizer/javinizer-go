@@ -144,9 +144,11 @@ type BatchJob struct {
 
 	fsCaseCache *fscase.FSCaseCache `json:"-"` // Per-job filesystem case-sensitivity cache
 
-	editLocks *keyedMutexRegistry `json:"-"`
-	admission *admissionBarrier   `json:"-"`
-	profileMu sync.Mutex          `json:"-"`
+	editLocks              *keyedMutexRegistry `json:"-"`
+	admission              *admissionBarrier   `json:"-"`
+	profileMu              sync.Mutex          `json:"-"`
+	teardownMu             sync.Mutex          `json:"-"`
+	pendingPosterTeardowns []func()            `json:"-"`
 }
 
 // newBatchJob creates a BatchJob without a JobStore.
@@ -518,6 +520,16 @@ func (job *BatchJob) Wait() error { return job.controller.Wait() }
 // Rescrape re-scrapes a single movie within the job.
 func (job *BatchJob) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
 	return job.controller.Rescrape(ctx, cmd)
+}
+
+// RescrapeDeferred re-scrapes one movie and queues any parked-poster teardown until FinalizeRescrapes.
+func (job *BatchJob) RescrapeDeferred(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
+	return job.controller.RescrapeDeferred(ctx, cmd)
+}
+
+// FinalizeRescrapes drains all queued parked-poster teardowns after durable envelope persistence.
+func (job *BatchJob) FinalizeRescrapes() {
+	job.controller.FinalizeRescrapes()
 }
 
 // SetWorkflow sets the workflow dependency on the job.

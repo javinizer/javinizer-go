@@ -170,9 +170,10 @@ type rescrapePhaseInputs struct {
 	WF          workflow.WorkflowInterface
 	PosterGen   poster.PosterGenerator
 
-	ResultMap resultstore.Store
-	Lifecycle PhaseLifecycle
-	persister persister
+	ResultMap        resultstore.Store
+	Lifecycle        PhaseLifecycle
+	persister        persister
+	onPosterTeardown func(func())
 
 	MovieRepo   database.MovieRepositoryInterface
 	HistoryRepo database.HistoryRepositoryInterface
