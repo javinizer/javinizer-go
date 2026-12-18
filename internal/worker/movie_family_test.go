@@ -117,3 +117,27 @@ func TestMovieFamilyWithOverrideRetriesRekeyAndEchoesSnapshot(t *testing.T) {
 	assert.Contains(t, lockedPerAttempt[1], "NEW-ALIAS")
 	assert.Equal(t, map[string]uint64{"res-a": 2, "res-b": 1}, revs)
 }
+
+func TestMovieFamilyEdgeBranches(t *testing.T) {
+	fi := newFamilyIdentity()
+	fi.addKey("   ")
+	fi.addResult(nil)
+	assert.Empty(t, fi.keys)
+
+	var locked []string
+	fam := newMovieFamily(nil, lockerFunc(func(keys []string) func() {
+		locked = append([]string(nil), keys...)
+		return func() {}
+	}), nil, "", "")
+	err := fam.WithIDs([]string{"cid:abc123", "MV-1"}, nil, false, func() error { return nil })
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"cid:abc123", "MV-1"}, locked)
+
+	err = fam.WithWriteback("", nil, []string{"   ", "MV-2"}, func() error { return nil })
+	require.NoError(t, err)
+
+	_, err = (*movieFamily)(nil).CommitRescrape("/f/a.mp4", nil, 0, nil, nil, nil)
+	require.ErrorContains(t, err, "store not configured")
+	_, err = fam.CommitRescrape("/f/a.mp4", nil, 0, nil, nil, nil)
+	require.ErrorContains(t, err, "store not configured")
+}
