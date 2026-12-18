@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	htmltext "html"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -27,7 +28,12 @@ import (
 
 // supportedLanguages lists the language codes supported by JavLibrary.
 // en = English, ja = Japanese, cn = Chinese (Simplified), tw = Chinese (Traditional)
-var supportedLanguages = []string{"en", "ja", "cn", "tw"}
+var (
+	supportedLanguages = []string{"en", "ja", "cn", "tw"}
+	videoReviewOpenRe  = regexp.MustCompile(`(?i)<div\b[^>]*\s+id=(?:["']video_review["'][^>]*>|video_review(?:\s[^>]*>|>))`)
+	divTagRe           = regexp.MustCompile(`(?i)<(/?)div\b[^>]*>`)
+	scoreSpanRe        = regexp.MustCompile(`(?is)<span\b[^>]*\s+class=(?:["'](?:[^"']*\s)?score(?:\s[^"']*)?["'][^>]*>|score(?:\s[^>]*>|>))([^<]*)</span>`)
+)
 
 // scraper implements the JavLibrary scraper.
 type scraper struct {
@@ -812,29 +818,55 @@ func (s *scraper) extractSeries(doc *goquery.Document) string {
 
 // extractRating extracts the movie rating (score) from the JavLibrary page.
 func (s *scraper) extractRating(html string, doc *goquery.Document) *models.Rating {
-	ratingRegex := regexp.MustCompile(`\$rating\s*=\s*"([\d.]+)"`)
-	if m := ratingRegex.FindStringSubmatch(html); len(m) >= 2 {
-		score, err := strconv.ParseFloat(m[1], 64)
-		if err == nil {
-			return &models.Rating{Score: score}
+	if doc != nil {
+		if sel := doc.Find("#video_review span.score").First(); sel.Length() > 0 {
+			return parseRatingScore(sel.Text())
+		}
+		if sel := doc.Find("#video_rating span.num").First(); sel.Length() > 0 {
+			return parseRatingScore(sel.Text())
+		}
+		return nil
+	}
+
+	section := extractVideoReviewSection(html)
+	if m := scoreSpanRe.FindStringSubmatch(section); len(m) >= 2 {
+		return parseRatingScore(m[1])
+	}
+	return nil
+}
+
+func extractVideoReviewSection(html string) string {
+	loc := videoReviewOpenRe.FindStringIndex(html)
+	if loc == nil {
+		return ""
+	}
+	rest := html[loc[1]:]
+	depth := 1
+	for _, m := range divTagRe.FindAllStringSubmatchIndex(rest, -1) {
+		if rest[m[2]:m[3]] == "/" {
+			depth--
+			if depth == 0 {
+				return rest[:m[0]]
+			}
+		} else {
+			depth++
 		}
 	}
+	return rest
+}
 
-	// HTML parsing can reject excessive nesting while regex metadata remains usable.
-	if doc == nil {
+func parseRatingScore(raw string) *models.Rating {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "(")
+	s = strings.TrimSuffix(s, ")")
+	s = strings.TrimSpace(s)
+	if s == "" {
 		return nil
 	}
-
-	scoreText := strings.TrimSpace(doc.Find("#video_rating span.num").First().Text())
-	if scoreText == "" {
+	score, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(score) || math.IsInf(score, 0) || score <= 0 || score > 10 {
 		return nil
 	}
-
-	score, err := strconv.ParseFloat(scoreText, 64)
-	if err != nil {
-		return nil
-	}
-
 	return &models.Rating{Score: score}
 }
 

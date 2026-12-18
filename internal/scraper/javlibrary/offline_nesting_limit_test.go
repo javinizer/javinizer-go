@@ -33,7 +33,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 			calls := 0
 			s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div><script>$rating = "8.0";</script>` + strings.Repeat("<dl>", 511)))}, nil
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div><script>var $rating = "10";</script><div id="video_review"><table><tr><td class="text"><span class="score">(8.0)</span></td></tr></table></div>` + strings.Repeat("<dl>", 511)))}, nil
 			}))
 			var result *models.ScraperResult
 			if search {
