@@ -186,12 +186,9 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	_, err := client.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 
-	rt := client.Transport.(*adaptiveMediaProxyRoundTripper)
-	direct1 := rt.roundTripperForProfile(nil, false)
-	direct2 := rt.roundTripperForProfile(nil, false)
-	assert.Same(t, direct1, direct2)
-
-	applyTransportHeaderTimeout(nil, time.Second)
+	assert.NotNil(t, NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second))
+	assert.Nil(t, ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
+	require.NoError(t, CheckMediaURL("https://public.example/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, nil))
 }
 
 func TestRuntimeSnapshot_DownloadProxyResolversAndPosterManager(t *testing.T) {
@@ -271,23 +268,6 @@ func TestNewAdaptiveMediaProxyHTTPClient_ProxiedScraperDomainRemoteDNSAndRedirec
 
 	tenVia := make([]*http.Request, 10)
 	require.ErrorContains(t, client.CheckRedirect(dmmReq, tenVia), "too many redirects")
-
-	rt := client.Transport.(*adaptiveMediaProxyRoundTripper)
-	remoteRT := rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true)
-	tr, ok := remoteRT.(*http.Transport)
-	require.True(t, ok, "remote-DNS scraper media proxy must use raw proxy-validated http.Transport")
-	assert.Same(t, remoteRT, rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true))
-	gotProxy, err := tr.Proxy(dmmReq)
-	require.NoError(t, err)
-	require.NotNil(t, gotProxy)
-	assert.Equal(t, proxySrv.URL, gotProxy.String())
-
-	loopReq, err := http.NewRequest(http.MethodGet, "http://localhost/ok.jpg", nil)
-	require.NoError(t, err)
-	resp, err := remoteRT.RoundTrip(loopReq)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.TempDir = t.TempDir()

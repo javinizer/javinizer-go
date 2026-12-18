@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -281,4 +282,185 @@ func TestMediaProxyHelpersAndCheckMediaURL(t *testing.T) {
 	require.ErrorContains(t, CheckMediaURL("https://awsimgsrc.dmm.co.jp/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmResolver}), "SSRF blocked")
 	require.ErrorContains(t, CheckMediaURL("https://evil.example/a.jpg", globalProxy, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmResolver}), "SSRF blocked")
 	require.NoError(t, CheckMediaURL("https://public.example/a.jpg", globalProxy, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmResolver}))
+
+	assert.False(t, isUsableProxyProfile(nil))
+	assert.False(t, isUsableProxyProfile(&models.ProxyProfile{URL: "  "}))
+	assert.False(t, isUsableProxyProfile(&models.ProxyProfile{URL: "://bad"}))
+	assert.True(t, isUsableProxyProfile(&models.ProxyProfile{URL: "http://proxy.example:8080"}))
+
+	badGlobalProxy := models.ProxyConfig{
+		Enabled:        true,
+		DefaultProfile: "bad",
+		Profiles: map[string]models.ProxyProfile{
+			"bad": {URL: "://bad"},
+		},
+	}
+	badDMMResolver := stubDownloadProxyResolver{
+		domains:      []string{"dmm.co.jp"},
+		scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "bad"},
+	}
+	profile, remoteDNS = HostUsesScraperMediaProxy("awsimgsrc.dmm.co.jp", badGlobalProxy, models.ProxyConfig{}, []models.DownloadProxyResolver{badDMMResolver})
+	require.NotNil(t, profile)
+	assert.False(t, remoteDNS)
+	require.ErrorContains(t, CheckMediaURL("https://awsimgsrc.dmm.co.jp/a.jpg", badGlobalProxy, models.ProxyConfig{}, []models.DownloadProxyResolver{badDMMResolver}), "SSRF blocked")
+
+	assert.Nil(t, ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
+	resolvedDefault := ResolveMediaProxyProfile(globalProxy, models.ProxyConfig{})
+	require.NotNil(t, resolvedDefault)
+	assert.Equal(t, "http://default.example:8080", resolvedDefault.URL)
+}
+
+func TestMediaProxyTrustedCIDRsAndHeaderTimeout(t *testing.T) {
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32,not-a-cidr")
+	cidrs := mediaProxyTrustedCIDRs()
+	require.Len(t, cidrs, 1)
+	assert.Equal(t, "127.0.0.1/32", cidrs[0].String())
+
+	ApplyTransportHeaderTimeout(nil, time.Second)
+
+	tr := &http.Transport{}
+	ApplyTransportHeaderTimeout(tr, 0)
+	assert.Zero(t, tr.ResponseHeaderTimeout)
+
+	var dialCalled bool
+	tr = &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialCalled = true
+			_, hasDeadline := ctx.Deadline()
+			assert.True(t, hasDeadline)
+			return nil, fmt.Errorf("dial stopped")
+		},
+	}
+	ApplyTransportHeaderTimeout(tr, 2*time.Second)
+	assert.Equal(t, 2*time.Second, tr.ResponseHeaderTimeout)
+	assert.Equal(t, 2*time.Second, tr.TLSHandshakeTimeout)
+	_, err := tr.DialContext(context.Background(), "tcp", "127.0.0.1:1")
+	require.ErrorContains(t, err, "dial stopped")
+	assert.True(t, dialCalled)
+}
+
+func TestNewMediaProxyAndAdaptiveMediaProxyHTTPClient(t *testing.T) {
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
+
+	var proxyHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("proxied-ok"))
+	}))
+	defer proxySrv.Close()
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		if host == "localhost" {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}
+		return []net.IP{net.ParseIP("10.0.4.41")}, nil
+	}))
+
+	directClient := NewMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, 5*time.Second)
+	_, err := directClient.Get("http://127.0.0.1/blocked")
+	require.ErrorContains(t, err, "SSRF blocked")
+
+	validGlobal := models.ProxyConfig{
+		Enabled:        true,
+		DefaultProfile: "jp",
+		Profiles: map[string]models.ProxyProfile{
+			"jp":  {URL: proxySrv.URL},
+			"bad": {URL: "://bad"},
+		},
+	}
+	proxyClient := NewMediaProxyHTTPClient(validGlobal, models.ProxyConfig{}, 5*time.Second)
+	resp, err := proxyClient.Get("http://localhost/poster.jpg")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	invalidGlobal := models.ProxyConfig{
+		Enabled:        true,
+		DefaultProfile: "bad",
+		Profiles: map[string]models.ProxyProfile{
+			"bad": {URL: "://bad"},
+		},
+	}
+	fallbackClient := NewMediaProxyHTTPClient(invalidGlobal, models.ProxyConfig{}, 5*time.Second)
+	_, err = fallbackClient.Get("http://127.0.0.1/blocked")
+	require.ErrorContains(t, err, "SSRF blocked")
+
+	noResolverAdaptive := NewAdaptiveMediaProxyHTTPClient(validGlobal, models.ProxyConfig{}, nil, 5*time.Second, 2*time.Second)
+	resp, err = noResolverAdaptive.Get("http://localhost/poster.jpg")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resolvers := []models.DownloadProxyResolver{
+		stubDownloadProxyResolver{
+			domains:      []string{"dmm.co.jp", "dmm.com"},
+			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "jp"},
+		},
+		stubDownloadProxyResolver{
+			domains:      []string{"localhost"},
+			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "jp"},
+		},
+		stubDownloadProxyResolver{
+			domains:      []string{"127.0.0.1"},
+			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "bad"},
+		},
+	}
+
+	adaptive := NewAdaptiveMediaProxyHTTPClient(validGlobal, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
+	defer adaptive.CloseIdleConnections()
+
+	beforeHits := proxyHits.Load()
+	for i := 0; i < 2; i++ {
+		resp, err := adaptive.Get("http://localhost/poster.jpg")
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	}
+	assert.Equal(t, beforeHits+2, proxyHits.Load())
+
+	_, err = adaptive.Get("http://127.0.0.1/blocked")
+	require.ErrorContains(t, err, "SSRF blocked")
+
+	dmmReq, err := http.NewRequest(http.MethodGet, "http://pics.dmm.co.jp/ok.jpg", nil)
+	require.NoError(t, err)
+	require.NoError(t, adaptive.CheckRedirect(dmmReq, []*http.Request{dmmReq}))
+
+	privateReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, adaptive.CheckRedirect(privateReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	evilReq, err := http.NewRequest(http.MethodGet, "http://evil.example/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, adaptive.CheckRedirect(evilReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	tenVia := make([]*http.Request, 10)
+	require.ErrorContains(t, adaptive.CheckRedirect(dmmReq, tenVia), "too many redirects")
+
+	rt := adaptive.Transport.(*adaptiveMediaProxyRoundTripper)
+	direct1 := rt.roundTripperForProfile(nil, false)
+	direct2 := rt.roundTripperForProfile(nil, false)
+	assert.Same(t, direct1, direct2)
+
+	badFallback := rt.roundTripperForProfile(&models.ProxyProfile{URL: "://bad"}, true)
+	assert.Same(t, direct1, badFallback)
+
+	remoteRT := rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true)
+	tr, ok := remoteRT.(*http.Transport)
+	require.True(t, ok)
+	assert.Same(t, remoteRT, rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true))
+	gotProxy, err := tr.Proxy(dmmReq)
+	require.NoError(t, err)
+	require.NotNil(t, gotProxy)
+	assert.Equal(t, proxySrv.URL, gotProxy.String())
+
+	loopReq, err := http.NewRequest(http.MethodGet, "http://localhost/ok.jpg", nil)
+	require.NoError(t, err)
+	resp, err = remoteRT.RoundTrip(loopReq)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
