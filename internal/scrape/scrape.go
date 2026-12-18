@@ -88,6 +88,7 @@ type ScrapeResult struct {
 	RequestedMovieID string `json:"-"`
 	// ExpectedContentID captures a known request's owner before source queries.
 	ExpectedContentID string `json:"-"`
+	DirectURL         bool   `json:"-"`
 
 	// Movie is the aggregated result from scraping.
 	// API handlers should use this field instead of calling conversion functions.
@@ -364,7 +365,7 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 		return nil, err
 	}
 	var expectedContentID string
-	if cmd.ForceRefresh && s.movieRepo != nil {
+	if cmd.ForceRefresh && !isURL && s.movieRepo != nil {
 		known, lookupErr := s.movieRepo.FindByID(ctx, cmd.MovieID)
 		if lookupErr == nil {
 			expectedContentID = known.ContentID
@@ -436,6 +437,7 @@ func (s *Scraper) Scrape(ctx context.Context, cmd ScrapeCmd) (*ScrapeResult, err
 	// Phase 3: Post-process
 	result := postProcessScraped(ctx, scraped, results, aggResult, s.cfg, s.translator, actressRepo, cmd, startTime)
 	result.ExpectedContentID = expectedContentID
+	result.DirectURL = isURL
 
 	progress.FromContext(ctx).Report(progress.ProgressStepScrape, 1.0, "Completed")
 	return result, nil

@@ -101,12 +101,11 @@ func (o *scrapeOrchImpl) Execute(ctx context.Context, cmd scrape.ScrapeCmd) (*sc
 
 	// Step 2: Prepare DisplayTitle, retaining its renderer for final persistence.
 	if result != nil && result.Movie != nil {
-		// An explicit fresh content identity must not inherit another movie's
-		// curation just because the scraper reused its display/search ID.
-		result.Movie.RequireExactContentID = cmd.ForceRefresh && strings.TrimSpace(result.Movie.ContentID) != ""
+		enforceRefreshIdentity := cmd.ForceRefresh && !result.DirectURL
+		result.Movie.RequireExactContentID = enforceRefreshIdentity && strings.TrimSpace(result.Movie.ContentID) != ""
 		result.Movie.RefreshMovieID = ""
 		result.Movie.RefreshExpectedContentID = ""
-		if cmd.ForceRefresh {
+		if enforceRefreshIdentity {
 			result.Movie.RefreshExpectedContentID = result.ExpectedContentID
 			result.Movie.RefreshMovieID = result.RequestedMovieID
 			if result.Movie.RefreshMovieID == "" {
