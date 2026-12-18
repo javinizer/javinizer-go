@@ -1,0 +1,74 @@
+name: Author Reopen Issue
+
+on:
+  issue_comment:
+    types: [created]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+permissions:
+  issues: write
+
+concurrency:
+  group: author-reopen-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  reopen:
+    name: Reopen issue on author /reopen command
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      ${{
+        !github.event.issue.pull_request &&
+        github.event.issue.state == 'closed' &&
+        !github.event.issue.locked &&
+        github.event.issue.state_reason != 'not_planned' &&
+        github.event.comment.user.type == 'User' &&
+        github.event.comment.user.id == github.event.issue.user.id &&
+        contains(github.event.comment.body, '/reopen')
+      }}
+    steps:
+      - name: Reopen issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { issue, comment } = context.payload;
+            if (!issue || issue.pull_request || !comment || !comment.user || !issue.user) {
+              return;
+            }
+            if (comment.user.type !== "User" || comment.user.id !== issue.user.id) {
+              return;
+            }
+            const body = comment.body || "";
+            if (!/^\s*\/reopen\s*$/im.test(body)) {
+              core.info("Comment mentions /reopen inline rather than on its own line; skipping.");
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const { data: live } = await github.rest.issues.get({
+              owner,
+              repo,
+              issue_number: issue.number,
+            });
+            if (live.state !== "closed" || live.locked || live.state_reason === "not_planned") {
+              core.info(`Issue #${issue.number} is not eligible for author reopen (state=${live.state}, locked=${live.locked}, reason=${live.state_reason}).`);
+              return;
+            }
+
+            await github.rest.issues.update({
+              owner,
+              repo,
+              issue_number: issue.number,
+              state: "open",
+              state_reason: "reopened",
+            });
+
+            await github.rest.reactions.createForIssueComment({
+              owner,
+              repo,
+              comment_id: comment.id,
+              content: "+1",
+            });
