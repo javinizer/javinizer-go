@@ -95,6 +95,24 @@ func NewSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs [
 	return transport, nil
 }
 
+// NewProxyHostSSRFSafeTransport creates an http.Transport for an explicit proxy
+// profile that enforces SSRF checks on the proxy endpoint itself while
+// delegating target hostname DNS resolution to the proxy.
+func NewProxyHostSSRFSafeTransport(proxyProfile *models.ProxyProfile, allowedProxyCIDRs []*net.IPNet, dialBudget time.Duration) (*http.Transport, error) {
+	if proxyProfile == nil || strings.TrimSpace(proxyProfile.URL) == "" {
+		return NewSSRFSafeTransport(nil, allowedProxyCIDRs, dialBudget)
+	}
+	forward := ssrf.NewPinnedDialer(allowedProxyCIDRs, dialBudget)
+	transport, err := newTransport(proxyProfile, forward)
+	if err != nil {
+		return nil, err
+	}
+	if transport.Proxy != nil {
+		ssrf.WrapTransportWithAllowedCIDRs(transport, allowedProxyCIDRs, dialBudget)
+	}
+	return transport, nil
+}
+
 func newTransport(proxyProfile *models.ProxyProfile, forward proxy.Dialer) (*http.Transport, error) {
 	if proxyProfile != nil && proxyProfile.URL != "" {
 		logging.Debugf("HTTPClient: Creating transport with proxy: %s", SanitizeProxyURL(proxyProfile.URL))

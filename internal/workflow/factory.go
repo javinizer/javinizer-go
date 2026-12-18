@@ -258,8 +258,10 @@ func buildDownloader(httpCfg downloader.HTTPClientConfig, fs afero.Fs, downloadC
 }
 
 // buildPosterGenerator constructs the poster generator from its dependencies.
-func buildPosterGenerator(fs afero.Fs, scrapeCfg *scrape.Config, httpClient httpclient.HTTPClient, idleTimeout time.Duration) poster.PosterGenerator {
-	posterManager := poster.NewPosterManager(fs, scrapeCfg.TempDir, httpClient, idleTimeout)
+func buildPosterGenerator(fs afero.Fs, scrapeCfg *scrape.Config, httpClient httpclient.HTTPClient, idleTimeout time.Duration, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) poster.PosterGenerator {
+	posterManager := poster.NewPosterManager(fs, scrapeCfg.TempDir, httpClient, idleTimeout).WithSSRFCheck(func(rawURL string) error {
+		return httpclient.CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers)
+	})
 	return poster.NewScrapePosterGenerator(posterManager, scrapeCfg.UserAgent, scrapeCfg.Referer)
 }
 
@@ -342,7 +344,9 @@ func NewFactoryConfigFromRepos(cfg *config.Config, registry ScraperResolver, rep
 	fileOrganizer := buildOrganizer(fs, dcs.orgCfg, sharedEngine, fileMatcher)
 	nfoGenerator := buildNFO(fs, dcs.nfoCfg, sharedEngine)
 	mediaDownloader, httpClient := buildDownloader(downloadHTTPCfg, fs, dcs.downloadCfg, sharedEngine)
-	posterGen := buildPosterGenerator(fs, dcs.scrapeCfg, httpClient, time.Duration(dcs.downloadCfg.DownloadTimeout)*time.Second)
+	posterIdleTimeout := time.Duration(dcs.downloadCfg.DownloadTimeout) * time.Second
+	posterHTTPClient := httpclient.NewAdaptiveMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, downloadHTTPCfg.ProxyResolvers, 0, posterIdleTimeout)
+	posterGen := buildPosterGenerator(fs, dcs.scrapeCfg, posterHTTPClient, posterIdleTimeout, cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, downloadHTTPCfg.ProxyResolvers)
 
 	scraperObj, agg, scraperErr := buildScraper(dcs.scrapeCfg, dcs.aggCfg, dcs.translation, registry, repos.ContentRepos, repos.ReplacementRepos)
 	previewCfg, applyCfg := buildOrchestratorConfigs(cfg, dcs, fs, fileMatcher, sharedEngine)

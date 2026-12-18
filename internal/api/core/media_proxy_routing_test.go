@@ -186,12 +186,9 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	_, err := client.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 
-	rt := client.Transport.(*adaptiveMediaProxyRoundTripper)
-	direct1 := rt.roundTripperForProfile(nil)
-	direct2 := rt.roundTripperForProfile(nil)
-	assert.Same(t, direct1, direct2)
-
-	applyTransportHeaderTimeout(nil, time.Second)
+	assert.NotNil(t, NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second))
+	assert.Nil(t, ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
+	require.NoError(t, CheckMediaURL("https://public.example/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, nil))
 }
 
 func TestRuntimeSnapshot_DownloadProxyResolversAndPosterManager(t *testing.T) {
@@ -223,4 +220,66 @@ func TestRuntimeSnapshot_DownloadProxyResolversAndPosterManager(t *testing.T) {
 	require.Len(t, resolvers, 1)
 	assert.NotNil(t, snap.PosterManager())
 	assert.NotNil(t, rt.GetPosterManager())
+}
+
+func TestNewAdaptiveMediaProxyHTTPClient_ProxiedScraperDomainRemoteDNSAndRedirects(t *testing.T) {
+	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
+
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		return []net.IP{net.ParseIP("10.0.4.41")}, nil
+	}))
+
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("dmm-ok"))
+	}))
+	defer proxySrv.Close()
+
+	globalProxy := models.ProxyConfig{
+		Enabled: true,
+		Profiles: map[string]models.ProxyProfile{
+			"jp": {URL: proxySrv.URL},
+		},
+	}
+	resolvers := []models.DownloadProxyResolver{
+		stubMediaProxyResolver{
+			domains:      []string{"dmm.co.jp", "dmm.com"},
+			scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "jp"},
+		},
+	}
+
+	client := NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
+	defer client.CloseIdleConnections()
+
+	dmmReq, err := http.NewRequest(http.MethodGet, "http://pics.dmm.co.jp/ok.jpg", nil)
+	require.NoError(t, err)
+	require.NoError(t, client.CheckRedirect(dmmReq, []*http.Request{dmmReq}))
+
+	privateReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, client.CheckRedirect(privateReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	evilReq, err := http.NewRequest(http.MethodGet, "http://evil.example/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, client.CheckRedirect(evilReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	tenVia := make([]*http.Request, 10)
+	require.ErrorContains(t, client.CheckRedirect(dmmReq, tenVia), "too many redirects")
+
+	cfg := config.DefaultConfig(nil, nil)
+	cfg.System.TempDir = t.TempDir()
+	cfg.Scrapers.Priority = []string{"dmm"}
+	cfg.Scrapers.Proxy = globalProxy
+	reg := scraperutil.NewScraperRegistry()
+	reg.RegisterInstance(&stubResolverScraper{
+		name:         "dmm",
+		domains:      []string{"dmm.co.jp", "dmm.com"},
+		scraperProxy: &models.ProxyConfig{Enabled: true, Profile: "jp"},
+	})
+	pm := newPosterManagerFromConfigWithTempDir(afero.NewMemMapFs(), cfg, reg, cfg.System.TempDir)
+	_, err = pm.DownloadFromURL(context.Background(), "00000000-0000-0000-0000-000000000001", "FSVSS-004", "http://10.0.4.41/blocked.jpg", "ua", "")
+	require.ErrorContains(t, err, "SSRF validation failed")
 }

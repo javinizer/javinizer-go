@@ -166,6 +166,45 @@ func CheckURL(rawURL string) error {
 	return checkURL(context.Background(), rawURL)
 }
 
+// CheckProxiedURL validates rawURL statically without local DNS resolution for
+// requests forwarded through an explicit proxy that performs remote DNS.
+func CheckProxiedURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS {
+		return fmt.Errorf("SSRF blocked: non-http(s) scheme %q", parsed.Scheme)
+	}
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parsed.Hostname())), ".")
+	if host == "" {
+		return fmt.Errorf("SSRF blocked: empty hostname")
+	}
+	ipHost := host
+	if idx := strings.IndexByte(ipHost, '%'); idx >= 0 {
+		ipHost = ipHost[:idx]
+	}
+	if ip := net.ParseIP(ipHost); ip != nil {
+		if isPrivateIP(ip) {
+			return fmt.Errorf("SSRF blocked: %s is a private/internal IP", host)
+		}
+		return nil
+	}
+	if IsLocalHostname(host) {
+		return fmt.Errorf("SSRF blocked: local/internal hostname %q", host)
+	}
+	return nil
+}
+
+// IsLocalHostname reports whether host refers to a local or internal domain name.
+func IsLocalHostname(host string) bool {
+	clean := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return clean == "localhost" ||
+		strings.HasSuffix(clean, ".localhost") ||
+		strings.HasSuffix(clean, ".local") ||
+		strings.HasSuffix(clean, ".internal")
+}
+
 func checkURL(ctx context.Context, rawURL string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {

@@ -86,8 +86,12 @@ func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, regi
 		resolvers = registry.CollectDownloadProxyResolvers(cfg.Scrapers.Priority)
 	}
 	idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
-	httpClient := NewAdaptiveMediaProxyHTTPClient(cfg.Scrapers.Proxy, cfg.Output.Download.DownloadProxy, resolvers, 0, idleTimeout)
-	return poster.NewPosterManager(fs, tempDir, httpClient, idleTimeout)
+	globalProxy := cfg.Scrapers.Proxy
+	downloadProxy := cfg.Output.Download.DownloadProxy
+	httpClient := NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy, resolvers, 0, idleTimeout)
+	return poster.NewPosterManager(fs, tempDir, httpClient, idleTimeout).WithSSRFCheck(func(rawURL string) error {
+		return CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers)
+	})
 }
 
 func workerBatchConfigFromAPIConfig(apiCfg APIConfig) worker.BatchJobConfig {
