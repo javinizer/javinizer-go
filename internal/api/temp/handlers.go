@@ -21,6 +21,8 @@ import (
 	"github.com/spf13/afero"
 )
 
+var newTempImageHTTPClient = core.NewAdaptiveMediaProxyHTTPClient
+
 // serveTempPoster serves temporarily cropped posters from the configured temp directory.
 // These are created during batch scraping for preview in the review page.
 // @Router /api/v1/temp/posters/{jobId}/{filename} [get]
@@ -200,7 +202,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			userAgent = config.DefaultUserAgent
 		}
 		referer := resolveTempImageReferer(fetchURL, tempCfg.ScraperReferer)
-		httpClient := core.NewAdaptiveMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
+		httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
 		defer httpClient.CloseIdleConnections()
 
 		v, ferr, _ := imageCacheGroup.Do(normalizedURL, func() (any, error) {
@@ -301,7 +303,7 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 		return
 	}
 
-	httpClient := core.NewAdaptiveMediaProxyHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
+	httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
 	defer httpClient.CloseIdleConnections()
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, downloadURL, nil)

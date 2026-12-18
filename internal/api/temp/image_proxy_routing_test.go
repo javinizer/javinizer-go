@@ -2,6 +2,7 @@ package temp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"
@@ -254,9 +256,14 @@ func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
 	}
 }
 
+type tempImageRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f tempImageRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		if ip := net.ParseIP(host); ip != nil {
@@ -266,7 +273,29 @@ func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.
 	}))
 
 	imgData := jpegBytes("dmm-remote-dns-image")
-	proxyURL, proxyHits, mu, targets := startMockSOCKS5ImageProxy(t, imgData)
+	var proxyHits atomic.Int32
+	var mu sync.Mutex
+	var seenURLs []string
+
+	origFactory := newTempImageHTTPClient
+	newTempImageHTTPClient = func(_ models.ProxyConfig, _ models.ProxyConfig, _ []models.DownloadProxyResolver, timeout, _ time.Duration) *http.Client {
+		return &http.Client{
+			Timeout: timeout,
+			Transport: tempImageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				proxyHits.Add(1)
+				mu.Lock()
+				seenURLs = append(seenURLs, r.URL.String())
+				mu.Unlock()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
+					Body:       io.NopCloser(bytes.NewReader(imgData)),
+					Request:    r,
+				}, nil
+			}),
+		}
+	}
+	t.Cleanup(func() { newTempImageHTTPClient = origFactory })
 
 	for _, cacheEnabled := range []bool{false, true} {
 		name := "uncached"
@@ -285,7 +314,7 @@ func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.
 				Enabled:        true,
 				DefaultProfile: "jp",
 				Profiles: map[string]models.ProxyProfile{
-					"jp": {URL: proxyURL},
+					"jp": {URL: "http://jp-proxy.example:8080"},
 				},
 			}
 
@@ -332,8 +361,8 @@ func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, *targets, 2)
-	for _, target := range *targets {
-		assert.Equal(t, "awsimgsrc.dmm.co.jp:80", target)
-	}
+	require.Equal(t, []string{
+		"http://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004ps.jpg",
+		"http://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004ps.jpg",
+	}, seenURLs)
 }

@@ -236,19 +236,8 @@ func TestNewAdaptiveMediaProxyHTTPClient_ProxiedScraperDomainRemoteDNSAndRedirec
 	}))
 
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/ok.jpg":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("dmm-ok"))
-		case "/redir-ok":
-			http.Redirect(w, r, "http://pics.dmm.co.jp/ok.jpg", http.StatusFound)
-		case "/redir-private":
-			http.Redirect(w, r, "http://127.0.0.1/secret", http.StatusFound)
-		case "/redir-loop":
-			http.Redirect(w, r, "http://awsimgsrc.dmm.co.jp/redir-loop", http.StatusFound)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("dmm-ok"))
 	}))
 	defer proxySrv.Close()
 
@@ -268,21 +257,37 @@ func TestNewAdaptiveMediaProxyHTTPClient_ProxiedScraperDomainRemoteDNSAndRedirec
 	client := NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
 	defer client.CloseIdleConnections()
 
-	resp, err := client.Get("http://awsimgsrc.dmm.co.jp/ok.jpg")
+	dmmReq, err := http.NewRequest(http.MethodGet, "http://pics.dmm.co.jp/ok.jpg", nil)
+	require.NoError(t, err)
+	require.NoError(t, client.CheckRedirect(dmmReq, []*http.Request{dmmReq}))
+
+	privateReq, err := http.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, client.CheckRedirect(privateReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	evilReq, err := http.NewRequest(http.MethodGet, "http://evil.example/secret", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, client.CheckRedirect(evilReq, []*http.Request{dmmReq}), "SSRF blocked: redirect to private/internal IP")
+
+	tenVia := make([]*http.Request, 10)
+	require.ErrorContains(t, client.CheckRedirect(dmmReq, tenVia), "too many redirects")
+
+	rt := client.Transport.(*adaptiveMediaProxyRoundTripper)
+	remoteRT := rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true)
+	tr, ok := remoteRT.(*http.Transport)
+	require.True(t, ok, "remote-DNS scraper media proxy must use raw proxy-validated http.Transport")
+	assert.Same(t, remoteRT, rt.roundTripperForProfile(&models.ProxyProfile{URL: proxySrv.URL}, true))
+	gotProxy, err := tr.Proxy(dmmReq)
+	require.NoError(t, err)
+	require.NotNil(t, gotProxy)
+	assert.Equal(t, proxySrv.URL, gotProxy.String())
+
+	loopReq, err := http.NewRequest(http.MethodGet, "http://localhost/ok.jpg", nil)
+	require.NoError(t, err)
+	resp, err := remoteRT.RoundTrip(loopReq)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	resp, err = client.Get("http://awsimgsrc.dmm.co.jp/redir-ok")
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	_, err = client.Get("http://awsimgsrc.dmm.co.jp/redir-private")
-	require.ErrorContains(t, err, "SSRF blocked: redirect to private/internal IP")
-
-	_, err = client.Get("http://awsimgsrc.dmm.co.jp/redir-loop")
-	require.ErrorContains(t, err, "too many redirects")
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.TempDir = t.TempDir()

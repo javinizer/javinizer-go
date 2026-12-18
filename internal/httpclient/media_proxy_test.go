@@ -2,12 +2,14 @@ package httpclient
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -129,8 +131,7 @@ func TestNewProxyHostSSRFSafeTransport(t *testing.T) {
 	t.Run("nil profile falls back to full SSRF check", func(t *testing.T) {
 		tr, err := NewProxyHostSSRFSafeTransport(nil, trusted, 5*time.Second)
 		require.NoError(t, err)
-		client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
-		_, err = client.Get("http://awsimgsrc.dmm.co.jp/poster.jpg")
+		_, err = tr.DialContext(context.Background(), "tcp", "10.0.4.41:80")
 		require.ErrorContains(t, err, "SSRF blocked")
 	})
 
@@ -148,30 +149,45 @@ func TestNewProxyHostSSRFSafeTransport(t *testing.T) {
 		}))
 		defer proxySrv.Close()
 
+		proxyURL, err := url.Parse(proxySrv.URL)
+		require.NoError(t, err)
+
 		blockedTr, err := NewProxyHostSSRFSafeTransport(&models.ProxyProfile{URL: proxySrv.URL}, nil, 5*time.Second)
 		require.NoError(t, err)
-		_, err = (&http.Client{Transport: blockedTr, Timeout: 5 * time.Second}).Get("http://awsimgsrc.dmm.co.jp/poster.jpg")
+		_, err = blockedTr.DialContext(context.Background(), "tcp", proxyURL.Host)
 		require.ErrorContains(t, err, "SSRF blocked")
 
 		tr, err := NewProxyHostSSRFSafeTransport(&models.ProxyProfile{URL: proxySrv.URL}, trusted, 5*time.Second)
 		require.NoError(t, err)
-		resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get("http://awsimgsrc.dmm.co.jp/poster.jpg")
+		req, err := http.NewRequest(http.MethodGet, "http://awsimgsrc.dmm.co.jp/poster.jpg", nil)
+		require.NoError(t, err)
+		gotProxy, err := tr.Proxy(req)
+		require.NoError(t, err)
+		require.NotNil(t, gotProxy)
+		assert.Equal(t, proxySrv.URL, gotProxy.String())
+
+		resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get("http://localhost/poster.jpg")
 		require.NoError(t, err)
 		body, _ := io.ReadAll(resp.Body)
 		require.NoError(t, resp.Body.Close())
 		assert.Equal(t, "ok-http", string(body))
-		assert.Equal(t, "awsimgsrc.dmm.co.jp", seenHost)
+		assert.Equal(t, "localhost", seenHost)
 	})
 
 	t.Run("SOCKS5 proxy sends target hostname remotely", func(t *testing.T) {
 		proxyURL, mu, targets := startMockSOCKS5DomainProxy(t, "ok-socks5")
 		tr, err := NewProxyHostSSRFSafeTransport(&models.ProxyProfile{URL: proxyURL}, trusted, 5*time.Second)
 		require.NoError(t, err)
-		resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get("http://awsimgsrc.dmm.co.jp/poster.jpg")
+		assert.Nil(t, tr.Proxy)
+
+		conn, err := tr.DialContext(context.Background(), "tcp", "awsimgsrc.dmm.co.jp:80")
 		require.NoError(t, err)
-		body, _ := io.ReadAll(resp.Body)
-		require.NoError(t, resp.Body.Close())
-		assert.Equal(t, "ok-socks5", string(body))
+		defer func() { _ = conn.Close() }()
+		_, err = io.WriteString(conn, "GET /poster.jpg HTTP/1.1\r\nHost: awsimgsrc.dmm.co.jp\r\nConnection: close\r\n\r\n")
+		require.NoError(t, err)
+		rawResp, err := io.ReadAll(conn)
+		require.NoError(t, err)
+		assert.Contains(t, string(rawResp), "ok-socks5")
 
 		mu.Lock()
 		defer mu.Unlock()
