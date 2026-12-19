@@ -86,7 +86,7 @@ func (s *scraper) getURLCtxWithResolution(ctx context.Context, id string) (strin
 		logging.Debugf("DMM: Trying search query: %s", searchQuery)
 		logging.Debugf("DMM: Search URL: %s", searchURLFormatted)
 		logging.Debugf("DMM: About to make HTTP GET request to: %s", searchURLFormatted)
-		logging.Debugf("DMM: HTTP client transport proxy setting: %v", s.client.GetClient().Transport != nil)
+		logging.Debugf("DMM: HTTP client transport proxy configured: %v", s.proxyProfile != nil && strings.TrimSpace(s.proxyProfile.URL) != "")
 
 		if err := s.rateLimiter.Wait(ctx); err != nil {
 			logging.Debugf("DMM: Context cancelled before search query '%s'", searchQuery)
