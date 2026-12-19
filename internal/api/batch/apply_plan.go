@@ -15,6 +15,12 @@ import (
 // ErrApplyEndpointConflict .
 var ErrApplyEndpointConflict = errors.New("apply endpoint conflicts with persisted plan")
 
+// ErrDirectoryAccessDenied indicates the requested destination directory is outside allowed paths.
+var ErrDirectoryAccessDenied = errors.New("access denied to requested directory")
+
+// ErrPreviewModeNotAllowed indicates preview mode was passed to the organize endpoint.
+var ErrPreviewModeNotAllowed = errors.New("preview mode should use the preview endpoint, not organize")
+
 type planMirrors struct {
 	destinationPresent bool
 	operationPresent   bool
