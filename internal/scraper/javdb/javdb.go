@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/challengedetect"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -50,8 +47,7 @@ type scraper struct {
 	baseURL      string
 	rateLimiter  *ratelimit.Limiter
 	settings     models.ScraperSettings
-	cookieMu     sync.Mutex
-	cookies      map[string]http.Cookie
+	cookies      scraperutil.CookieStore
 }
 
 // New creates a new JavDB scraper.
@@ -538,135 +534,46 @@ func redactLogURL(rawURL string) string {
 	return u.String()
 }
 
-func (s *scraper) storeCookies(cookies []http.Cookie) {
-	if len(cookies) == 0 {
-		return
+func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchOptions {
+	var solver scraperutil.FlareSolverrResolver
+	if !directOnly && s.settings.UseFlareSolverr && s.flaresolverr != nil {
+		solver = s.flaresolverr
 	}
-	s.cookieMu.Lock()
-	if s.cookies == nil {
-		s.cookies = make(map[string]http.Cookie, len(cookies))
+	return scraperutil.SessionFetchOptions{
+		DisplayName:  "JavDB",
+		Client:       s.client,
+		Limiter:      s.rateLimiter,
+		FlareSolverr: solver,
+		Cookies:      &s.cookies,
+		ValidateURL:  s.validateFetchURL,
+		RedactURL:    redactLogURL,
+		CheckBlocked: func(html string) error {
+			if isCountryRestrictionPage(html) {
+				return countryRestrictionError()
+			}
+			return nil
+		},
+		WrapDirectError: func(err error) error {
+			logging.Debugf("JavDB: request failed: %v", err)
+			msg := "request failed: " + err.Error()
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) && urlErr.Err != nil {
+				msg = "request failed: " + urlErr.Err.Error()
+			}
+			se := models.NewScraperStatusError("JavDB", 0, msg)
+			se.Cause = err
+			return se
+		},
+		DirectOnly: directOnly,
 	}
-	for _, c := range cookies {
-		if c.Name != "" {
-			s.cookies[c.Name] = c
-		}
-	}
-	s.cookieMu.Unlock()
-}
-
-func (s *scraper) snapshotCookies() []*http.Cookie {
-	s.cookieMu.Lock()
-	defer s.cookieMu.Unlock()
-	if len(s.cookies) == 0 {
-		return nil
-	}
-	out := make([]*http.Cookie, 0, len(s.cookies))
-	for _, c := range s.cookies {
-		cc := c
-		out = append(out, &cc)
-	}
-	return out
 }
 
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, error) {
-	if err := s.validateFetchURL(targetURL); err != nil {
-		return "", err
-	}
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return "", err
-	}
-
-	req := s.client.R().SetContext(ctx)
-	if cookies := s.snapshotCookies(); len(cookies) > 0 {
-		req.SetCookies(cookies)
-	}
-	resp, err := req.Get(targetURL)
-	if err == nil && resp != nil && resp.StatusCode() == 200 {
-		html := resp.String()
-		if isCountryRestrictionPage(html) {
-			return "", countryRestrictionError()
-		}
-		if !challengedetect.IsCloudflareChallengePage(html) {
-			return html, nil
-		}
-		logging.Warnf("JavDB: Direct request returned Cloudflare challenge, escalating to FlareSolverr: %s", redactLogURL(targetURL))
-	} else if err == nil && resp != nil {
-		logging.Debugf("JavDB: Direct request returned status %d for %s", resp.StatusCode(), redactLogURL(targetURL))
-	}
-
-	if s.settings.UseFlareSolverr && s.flaresolverr != nil {
-		logging.Debugf("JavDB: Resolving via FlareSolverr: %s", targetURL)
-		html, cookies, fsErr := s.flaresolverr.ResolveURLCtx(ctx, targetURL)
-		if fsErr == nil {
-			if isCountryRestrictionPage(html) {
-				return "", countryRestrictionError()
-			}
-			s.storeCookies(cookies)
-			if challengedetect.IsCloudflareChallengePage(html) {
-				return "", models.NewScraperChallengeError(
-					"JavDB",
-					"JavDB returned a Cloudflare challenge page (request blocked; check FlareSolverr/proxy configuration)",
-				)
-			}
-			return html, nil
-		}
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		logging.Warnf("JavDB: FlareSolverr failed, falling back to direct request result: %v", fsErr)
-	}
-
-	return s.fetchPageDirectResponse(resp, err)
+	return scraperutil.FetchSessionPage(ctx, targetURL, s.sessionFetchOptions(false))
 }
 
 func (s *scraper) fetchPageDirectCtx(ctx context.Context, targetURL string) (string, error) {
-	if err := s.validateFetchURL(targetURL); err != nil {
-		return "", err
-	}
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return "", err
-	}
-
-	req := s.client.R().SetContext(ctx)
-	if cookies := s.snapshotCookies(); len(cookies) > 0 {
-		req.SetCookies(cookies)
-	}
-	resp, err := req.Get(targetURL)
-	return s.fetchPageDirectResponse(resp, err)
-}
-
-func (s *scraper) fetchPageDirectResponse(resp *resty.Response, err error) (string, error) {
-	if err != nil {
-		logging.Debugf("JavDB: request failed: %v", err)
-		msg := "request failed: " + err.Error()
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Err != nil {
-			msg = "request failed: " + urlErr.Err.Error()
-		}
-		se := models.NewScraperStatusError("JavDB", 0, msg)
-		se.Cause = err
-		return "", se
-	}
-	if resp.StatusCode() != 200 {
-		return "", models.NewScraperStatusError(
-			"JavDB",
-			resp.StatusCode(),
-			fmt.Sprintf("JavDB returned status code %d", resp.StatusCode()),
-		)
-	}
-
-	html := resp.String()
-	if isCountryRestrictionPage(html) {
-		return "", countryRestrictionError()
-	}
-	if challengedetect.IsCloudflareChallengePage(html) {
-		return "", models.NewScraperChallengeError(
-			"JavDB",
-			"JavDB returned a Cloudflare challenge page (request blocked; enable FlareSolverr or adjust proxy/IP)",
-		)
-	}
-
-	return html, nil
+	return scraperutil.FetchSessionPage(ctx, targetURL, s.sessionFetchOptions(true))
 }
 
 func countryRestrictionError() error {
