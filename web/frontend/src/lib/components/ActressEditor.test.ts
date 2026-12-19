@@ -131,6 +131,7 @@ describe('ActressEditor production persistence', () => {
 		const onUpdate = vi.fn();
 		const view = render(ActressEditor, { movie: cast, onUpdate });
 		await fireEvent.click(view.getAllByRole('button', { name: 'Edit Actress' })[0]);
+		expect(view.getByRole('dialog').getAttribute('aria-modal')).toBe('true');
 		await fireEvent.input(view.getByLabelText(/First Name/), { target: { value: 'Changed' } });
 		await fireEvent.click(view.getByRole('button', { name: 'Save Changes' }));
 		expect(onUpdate).toHaveBeenCalledWith({

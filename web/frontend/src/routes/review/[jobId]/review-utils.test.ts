@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeCropPreview, resolvePosterUrl } from './review-utils';
+import { computeCropPreview, resolveDetailArrowNavDelta, resolvePosterUrl } from './review-utils';
 import type { PosterCropBox, PosterPreviewOverride } from './review-utils';
 
 function box(width: number, height: number): PosterCropBox {
@@ -81,7 +81,9 @@ describe('resolvePosterUrl', () => {
 	const noSession = () => null;
 	const withSession = () => 'sid-abc';
 
-	function overrides(entries: [string, PosterPreviewOverride][] = []): Map<string, PosterPreviewOverride> {
+	function overrides(
+		entries: [string, PosterPreviewOverride][] = [],
+	): Map<string, PosterPreviewOverride> {
 		return new Map(entries);
 	}
 
@@ -101,7 +103,9 @@ describe('resolvePosterUrl', () => {
 
 	it('falls back to poster_url when cropped_poster_url is empty', () => {
 		const movie = { poster_url: 'https://dmm/poster.jpg' };
-		expect(resolvePosterUrl(movie, filePath, overrides(), noSession)).toBe('https://dmm/poster.jpg');
+		expect(resolvePosterUrl(movie, filePath, overrides(), noSession)).toBe(
+			'https://dmm/poster.jpg',
+		);
 	});
 
 	it('appends session query param to /api/v1/ URLs when a session ID is present (desktop WKWebView auth)', () => {
@@ -154,10 +158,58 @@ describe('resolvePosterUrl', () => {
 
 	it('appends session to an override /api/v1/ URL using the correct separator', () => {
 		const movie = { poster_url: 'https://dmm/original.jpg' };
-		const ov = overrides([[filePath, { url: '/api/v1/temp/posters/job-1/GOOD-001.jpg', version: 3 }]]);
+		const ov = overrides([
+			[filePath, { url: '/api/v1/temp/posters/job-1/GOOD-001.jpg', version: 3 }],
+		]);
 		const resolved = resolvePosterUrl(movie, filePath, ov, withSession);
 		// override adds ?v=3, then session appended with &.
 		expect(resolved).toBe('/api/v1/temp/posters/job-1/GOOD-001.jpg?v=3&session=sid-abc');
 		expect((resolved?.match(/\?/g) ?? []).length).toBe(1);
+	});
+});
+
+describe('resolveDetailArrowNavDelta', () => {
+	function keyEvent(
+		key: string,
+		init: KeyboardEventInit = {},
+		target?: EventTarget,
+	): KeyboardEvent {
+		const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+		if (target) {
+			Object.defineProperty(event, 'target', { value: target });
+		}
+		return event;
+	}
+
+	it('maps ArrowLeft to -1 and ArrowRight to +1', () => {
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', {}, document.body))).toBe(-1);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, document.body))).toBe(1);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowUp', {}, document.body))).toBe(0);
+	});
+
+	it('ignores defaultPrevented and modifier-key chords', () => {
+		const prevented = keyEvent('ArrowRight', {}, document.body);
+		prevented.preventDefault();
+		expect(resolveDetailArrowNavDelta(prevented)).toBe(0);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { metaKey: true }))).toBe(0);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { ctrlKey: true }))).toBe(0);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { altKey: true }))).toBe(0);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', { shiftKey: true }))).toBe(0);
+	});
+
+	it('ignores events originating inside editable controls', () => {
+		for (const tag of ['input', 'textarea', 'select']) {
+			const el = document.createElement(tag);
+			expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, el))).toBe(0);
+		}
+		const editable = document.createElement('div');
+		editable.setAttribute('contenteditable', 'true');
+		const inner = document.createElement('span');
+		editable.appendChild(inner);
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowLeft', {}, inner))).toBe(0);
+
+		const combobox = document.createElement('div');
+		combobox.setAttribute('role', 'combobox');
+		expect(resolveDetailArrowNavDelta(keyEvent('ArrowRight', {}, combobox))).toBe(0);
 	});
 });

@@ -32,6 +32,7 @@
 	import type { ScraperResult } from '$lib/api/types';
 	import UnidentifiedFilesCard from './components/UnidentifiedFilesCard.svelte';
 	import { createReviewState } from './stores/review-state.svelte';
+	import { resolveDetailArrowNavDelta } from './review-utils';
 	import { shouldSyncTab, buildReviewUrl, viewModeToUrlParam, type ReviewTabId } from '$lib/utils/review-tab-sync';
 	import * as m from '$lib/paraglide/messages';
 	import {
@@ -137,7 +138,31 @@
 			() => creditGuidanceRegion,
 		);
 	}
+	function handleDetailKeydown(event: KeyboardEvent) {
+		if (activeTab !== 'movies' || s.viewMode !== 'detail' || s.movieResults.length <= 1) return;
+		if (
+			s.showImageManagerModal ||
+			s.showOutputPreviewModal ||
+			s.showTrailerModal ||
+			s.showImageViewer ||
+			s.showPosterCropModal ||
+			s.showRescrapeModal ||
+			s.showDestinationBrowser ||
+			s.showSourceViewerModal ||
+			document.querySelector('[role="dialog"], [aria-modal="true"]')
+		) {
+			return;
+		}
+		const delta = resolveDetailArrowNavDelta(event);
+		if (delta === 0) return;
+		const nextIndex = s.currentMovieIndex + delta;
+		if (nextIndex < 0 || nextIndex >= s.movieResults.length) return;
+		event.preventDefault();
+		s.currentMovieIndex = nextIndex;
+	}
 </script>
+
+<svelte:window onkeydown={handleDetailKeydown} />
 
 <div class="w-full px-4 py-6 lg:px-6">
 	<div class="space-y-6">

@@ -245,4 +245,38 @@ describe('ReviewHeader profile switcher', () => {
 		await fireEvent.click(getByRole('button', { name: m.review_profile_dismiss_destination() }));
 		expect(onDismissSuggestedDestination).toHaveBeenCalledOnce();
 	});
+
+	it('hides the duplicate Options toggle in organize detail view, but keeps it in grid and update views', () => {
+		const organizeDetail = renderHeader({
+			isUpdateMode: false,
+			canOrganize: true,
+			viewMode: 'detail',
+		});
+		expect(organizeDetail.queryByRole('button', { name: m.review_options() })).toBeNull();
+		organizeDetail.unmount();
+
+		const organizeGridPoster = renderHeader({
+			isUpdateMode: false,
+			canOrganize: true,
+			viewMode: 'grid-poster',
+		});
+		expect(organizeGridPoster.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		organizeGridPoster.unmount();
+
+		const organizeGridCover = renderHeader({
+			isUpdateMode: false,
+			canOrganize: true,
+			viewMode: 'grid-cover',
+		});
+		expect(organizeGridCover.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		organizeGridCover.unmount();
+
+		const updateDetail = renderHeader({
+			isUpdateMode: true,
+			canOrganize: false,
+			viewMode: 'detail',
+		});
+		expect(updateDetail.getByRole('button', { name: m.review_options() })).toBeTruthy();
+		updateDetail.unmount();
+	});
 });

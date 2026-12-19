@@ -200,3 +200,27 @@ export function computeCropPreview(
 
 	return { outputWidth, outputHeight, ratioLabel, willResize };
 }
+
+export function resolveDetailArrowNavDelta(event: KeyboardEvent): -1 | 0 | 1 {
+	if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+		return 0;
+	}
+	const target = event.target;
+	if (target instanceof HTMLElement) {
+		const tag = target.tagName;
+		if (
+			tag === 'INPUT' ||
+			tag === 'TEXTAREA' ||
+			tag === 'SELECT' ||
+			target.isContentEditable ||
+			target.closest(
+				'[contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"], [role="slider"]',
+			)
+		) {
+			return 0;
+		}
+	}
+	if (event.key === 'ArrowLeft') return -1;
+	if (event.key === 'ArrowRight') return 1;
+	return 0;
+}
