@@ -134,16 +134,16 @@ func TestIdentityKeysForAddsCanonicalAndContentID(t *testing.T) {
 	})
 	pe := newEditorForStore(store)
 
-	keys := pe.identityKeysFor("ALIAS-9")
+	keys := pe.family().identityForMovieID("ALIAS-9", nil).keys
 	assert.ElementsMatch(t, []string{"ALIAS-9", "CANON-9", "cid:555"}, keys)
 
 	t.Run("canonical alias equal-fold is not duplicated", func(t *testing.T) {
-		keys = pe.identityKeysFor("canon-9")
-		assert.ElementsMatch(t, []string{"canon-9", "cid:555"}, keys)
+		keys = pe.family().identityForMovieID("canon-9", nil).keys
+		assert.ElementsMatch(t, []string{"canon-9", "ALIAS-9", "cid:555"}, keys)
 	})
 
 	t.Run("unresolvable family yields the matcher key only", func(t *testing.T) {
-		assert.Equal(t, []string{"nope-1"}, pe.identityKeysFor("nope-1"))
+		assert.Equal(t, []string{"nope-1"}, pe.family().identityForMovieID("nope-1", nil).keys)
 	})
 }
 

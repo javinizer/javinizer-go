@@ -258,8 +258,6 @@ func TestAcquirePairLexicalOrderAndFoldedDedup(t *testing.T) {
 	rel()
 }
 
-// familyKeyedResultMap.CommitResult locks every identity surface before
-// delegating to the store commit.
 func TestCommitResultLocksAllIdentitySurfaces(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	store.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{
@@ -268,23 +266,26 @@ func TestCommitResultLocksAllIdentitySurfaces(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "AL-1"},
 	})
 	store.SetFileMatchInfo("/f/a.mp4", models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "AL-1"})
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-9"}}
-	require.Error(t, wrapped.CommitResult("/f/a.mp4", incoming, cur.Revision+1), "stale revision rejected")
-	require.NoError(t, wrapped.CommitResult("/f/a.mp4", incoming, cur.Revision), "matching revision commits")
+	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision+1, nil, nil, nil)
+	require.Error(t, err, "stale revision rejected")
+	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, nil, nil, nil)
+	require.NoError(t, err, "matching revision commits")
 }
 
 func TestCommitResultWithProvenanceLockedSection(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/p.mp4"})
 	seedFamilyResult(store, "/f/p.mp4", "res-p", "PROV-1", "")
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 	cur, err := store.GetMovieResult("/f/p.mp4")
 	require.NoError(t, err)
 	prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "r18.dev"}}
 	incoming := &resultstore.MovieResult{ResultID: "res-p", Movie: &models.Movie{ID: "PROV-2"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/p.mp4", MovieID: "PROV-2"}}
-	require.NoError(t, wrapped.CommitResultAndProvenance("/f/p.mp4", incoming, cur.Revision, prov))
+	_, err = fam.CommitRescrape("/f/p.mp4", incoming, cur.Revision, nil, prov, nil)
+	require.NoError(t, err)
 	got, err := store.GetMovieResult("/f/p.mp4")
 	require.NoError(t, err)
 	assert.Equal(t, "PROV-2", got.Movie.ID, "result committed")
@@ -296,12 +297,13 @@ func TestCommitResultWithProvenanceLockedSection(t *testing.T) {
 func TestCommitResultWithProvenanceFailurePublishesNeither(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/q.mp4"})
 	seedFamilyResult(store, "/f/q.mp4", "res-q", "PROV-3", "")
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 	cur, err := store.GetMovieResult("/f/q.mp4")
 	require.NoError(t, err)
 	prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "x"}}
 	incoming := &resultstore.MovieResult{ResultID: "res-q", Movie: &models.Movie{ID: "PROV-9"}}
-	require.Error(t, wrapped.CommitResultAndProvenance("/f/q.mp4", incoming, cur.Revision+99, prov))
+	_, err = fam.CommitRescrape("/f/q.mp4", incoming, cur.Revision+99, nil, prov, nil)
+	require.Error(t, err)
 	assert.Nil(t, store.GetProvenance("/f/q.mp4"), "failed commit publishes no provenance")
 	still, err := store.GetMovieResult("/f/q.mp4")
 	require.NoError(t, err)
@@ -311,11 +313,12 @@ func TestCommitResultWithProvenanceFailurePublishesNeither(t *testing.T) {
 func TestCommitResultWithProvenanceGates(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/g.mp4"})
 	seedFamilyResult(store, "/f/g.mp4", "res-g", "G-1", "")
-	w1 := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 	cur, err := store.GetMovieResult("/f/g.mp4")
 	require.NoError(t, err)
 	in := &resultstore.MovieResult{ResultID: "res-g", Movie: &models.Movie{ID: "G-2"}}
-	require.NoError(t, w1.CommitResultAndProvenance("/f/g.mp4", in, cur.Revision, &resultstore.ProvenanceData{}))
+	_, err = fam.CommitRescrape("/f/g.mp4", in, cur.Revision, nil, &resultstore.ProvenanceData{}, nil)
+	require.NoError(t, err)
 	assert.Nil(t, store.GetProvenance("/f/g.mp4"), "empty provenance is never published")
 }
 
@@ -370,42 +373,40 @@ func TestStartApplyAbortedQueuedLaunchIsCancelledAndPersists(t *testing.T) {
 	rel()
 }
 
-// --- apply write-back family lock keys (codex r37 P2) ---
-
 func TestApplyFamilyLockKeyMatrix(t *testing.T) {
 	locked := [][]string{}
-	fn := func(ids ...string) func() { locked = append(locked, ids); return func() {} }
-	inputs := applyPhaseInputs{EditLockFn: fn}
+	fam := newMovieFamily(nil, lockerFunc(func(keys []string) func() {
+		locked = append(locked, keys)
+		return func() {}
+	}), nil, "", "")
 
-	unlock := applyFamilyLock(inputs, "AL-1", "CAN-1")
-	unlock()
-	assert.Equal(t, [][]string{{"AL-1", "CAN-1"}}, locked, "alias+canonical ride ONE variadic acquisition (registry dedups/folds/sorts)")
-
-	locked = [][]string{}
-	applyFamilyLock(inputs, "SAME-1", "same-1")()
-	assert.Equal(t, [][]string{{"SAME-1", "same-1"}}, locked, "equal identities fold to one mutex inside AcquireMany")
+	_ = fam.WithIDs([]string{"AL-1", "CAN-1"}, nil, false, func() error { return nil })
+	assert.Equal(t, [][]string{{"AL-1", "CAN-1"}}, locked)
 
 	locked = [][]string{}
-	applyFamilyLock(inputs, "", "CAN-2")()
-	assert.Equal(t, [][]string{{"", "CAN-2"}}, locked, "empty alias skipped by AcquireMany")
+	_ = fam.WithIDs([]string{"SAME-1", "same-1"}, nil, false, func() error { return nil })
+	assert.Equal(t, [][]string{{"SAME-1"}}, locked)
 
 	locked = [][]string{}
-	applyFamilyLock(inputs, "AL-2", " ")()
-	assert.Equal(t, [][]string{{"AL-2", " "}}, locked, "blank canonical skipped by AcquireMany")
+	_ = fam.WithIDs([]string{"", "CAN-2"}, nil, false, func() error { return nil })
+	assert.Equal(t, [][]string{{"CAN-2"}}, locked)
 
-	assert.NotPanics(t, func() { applyFamilyLock(applyPhaseInputs{}, "A", "B")() }, "nil EditLockFn is a no-op lock")
+	locked = [][]string{}
+	_ = fam.WithIDs([]string{"AL-2", " "}, nil, false, func() error { return nil })
+	assert.Equal(t, [][]string{{"AL-2"}}, locked)
+
+	assert.NotPanics(t, func() {
+		_ = (*movieFamily)(nil).WithIDs([]string{"A", "B"}, nil, false, func() error { return nil })
+	})
 }
 
-// codex r42 regression: the write-back acquisition rides the registry's
-// FOLDED total order — an edit holding the matcher alias blocks the apply
-// (no slip-through, no deadlock), even for fold-unstable pairs Z/_.
 func TestApplyFamilyLockSharesRegistryTotalOrder(t *testing.T) {
 	reg := newKeyedMutexRegistry()
-	inputs := applyPhaseInputs{EditLockFn: func(ids ...string) func() { return reg.AcquireMany(ids) }}
+	fam := newMovieFamily(nil, reg, nil, "", "")
 	holdEdit := reg.Acquire("Z")
 	done := make(chan struct{})
 	go func() {
-		applyFamilyLock(inputs, "Z", "_")()
+		_ = fam.WithIDs([]string{"Z", "_"}, nil, false, func() error { return nil })
 		close(done)
 	}()
 	select {
@@ -419,21 +420,4 @@ func TestApplyFamilyLockSharesRegistryTotalOrder(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("apply write-back deadlocked against the released edit key")
 	}
-}
-
-func TestApplyFamilyKeyIDs(t *testing.T) {
-	afc := &ApplyFileContext{
-		Match: models.FileMatchInfo{MovieID: "CAN-3"},
-		MovieResult: &resultstore.MovieResult{
-			FileMatchInfo: models.FileMatchInfo{MovieID: "AL-3"},
-		},
-	}
-	alias, canon := applyFamilyKeyIDs(afc)
-	assert.Equal(t, "AL-3", alias, "matcher alias comes from the stored result, not the rewritten cmd")
-	assert.Equal(t, "CAN-3", canon)
-
-	nilMR := &ApplyFileContext{Match: models.FileMatchInfo{MovieID: "CAN-4"}}
-	a2, c2 := applyFamilyKeyIDs(nilMR)
-	assert.Equal(t, "", a2)
-	assert.Equal(t, "CAN-4", c2)
 }

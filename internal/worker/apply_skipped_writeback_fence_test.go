@@ -109,9 +109,8 @@ func TestInterpretSkippedVideoPreservesUnresolvedPromoteWitnessRevision(t *testi
 			require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, f.movie.ID+".jpg.bak"), []byte("old-bytes"), 0o644))
 			editor := newEditorForStore(f.store)
 			editor.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-W1"})
-			require.True(t, editor.hasUnresolvedPromoteWitness(f.movie.ID))
-			f.inputs.PromoteWitnessFn = editor.hasUnresolvedPromoteWitness
-			f.inputs.EditLockFn = func(ids ...string) func() { return editor.lockRegistry().AcquireMany(ids) }
+			require.True(t, editor.family().isPromoteWitnessUnresolved(f.movie.ID))
+			f.inputs.Family = editor.family()
 			updater := &skippedFenceUpdater{Store: f.store}
 			f.inputs.Updater = updater
 			if !failureCallback {
@@ -121,7 +120,7 @@ func TestInterpretSkippedVideoPreservesUnresolvedPromoteWitnessRevision(t *testi
 			f.assertFenced(t, outcome, before, provenance)
 			require.Contains(t, outcome.ErrorMsg, "promote witness for IPX-777 unresolved")
 			require.Zero(t, updater.atomicCalls)
-			require.True(t, editor.hasUnresolvedPromoteWitness(f.movie.ID))
+			require.True(t, editor.family().isPromoteWitnessUnresolved(f.movie.ID))
 
 			payload, err = json.Marshal(f.store.CloneResults())
 			require.NoError(t, err)
@@ -134,7 +133,7 @@ func TestInterpretSkippedVideoPreservesUnresolvedPromoteWitnessRevision(t *testi
 			content, err := afero.ReadFile(fs, filepath.Join(dir, f.movie.ID+".jpg"))
 			require.NoError(t, err)
 			require.Equal(t, "old-bytes", string(content), "skipped failure must not make startup discard the same-URL refresh backup")
-			require.False(t, editor.hasUnresolvedPromoteWitness(f.movie.ID))
+			require.False(t, editor.family().isPromoteWitnessUnresolved(f.movie.ID))
 		})
 	}
 }
@@ -228,19 +227,23 @@ func TestInterpretSkippedVideoSerializesFamilyWitnessCheckAndWrite(t *testing.T)
 			}()
 			requested := make(chan []string, 1)
 			probed := make(chan struct{}, 1)
-			f.inputs.EditLockFn = func(ids ...string) func() {
-				requested <- append([]string(nil), ids...)
-				return reg.AcquireMany(ids)
-			}
 			witnessPending := false
-			f.inputs.PromoteWitnessFn = func(string) bool { probed <- struct{}{}; return witnessPending }
+			fam := &movieFamily{
+				store: f.store,
+				locker: lockerFunc(func(ids []string) func() {
+					requested <- append([]string(nil), ids...)
+					return reg.AcquireMany(ids)
+				}),
+				promoteWitness: func(string) bool { probed <- struct{}{}; return witnessPending },
+			}
+			f.inputs.Family = fam
 			updater := &skippedFenceUpdater{Store: f.store}
 			f.inputs.Updater = updater
 			done := make(chan applyFileOutcome, 1)
 			go func() { done <- f.run(t) }()
 			select {
 			case ids := <-requested:
-				require.Equal(t, []string{"z", "_"}, ids)
+				require.ElementsMatch(t, []string{"z", "_"}, ids)
 			case <-time.After(2 * time.Second):
 				t.Fatal("skip did not request the alias/canonical family acquisition")
 			}
@@ -275,8 +278,11 @@ func TestInterpretSkippedVideoSerializesFamilyWitnessCheckAndWrite(t *testing.T)
 func TestInterpretSkippedVideoHoldsFamilyLockThroughReceiptPublication(t *testing.T) {
 	f := newSkippedFenceFixture(t)
 	reg := newKeyedMutexRegistry()
-	f.inputs.EditLockFn = func(ids ...string) func() { return reg.AcquireMany(ids) }
-	f.inputs.PromoteWitnessFn = func(string) bool { return false }
+	f.inputs.Family = &movieFamily{
+		store:          f.store,
+		locker:         reg,
+		promoteWitness: func(string) bool { return false },
+	}
 	entered, publish := make(chan struct{}), make(chan struct{})
 	updater := &skippedFenceUpdater{Store: f.store, beforeWrite: func() { close(entered); <-publish }}
 	f.inputs.Updater = updater

@@ -23,17 +23,12 @@ type recoverableOutcome interface {
 type recoveryContext struct {
 	filePath   string
 	fmi        models.FileMatchInfo
-	editLockFn func(movieIDs ...string) func() // optional: serializes write-back with review edits (codex r11; variadic per codex r42 total-order rule)
-	movie      *models.Movie                   // optional: prior scrape-phase Movie to preserve on apply panic (mirrors fix in interpretApplyResult's err branch)
-	provenance *resultstore.ProvenanceData     // frozen phase-entry attribution for apply write-back
-	// promoteWitnessFn reports an unresolved .promote- witness for the family
-	// (codex P2: panics never funnel through the interpret failure branch —
-	// this recovery write-back is the ONLY panic publication, so it must
-	// fence or its revision bump flips startup arbitration to committed).
-	promoteWitnessFn func(posterID string) bool
-	updater          resultstore.Store
-	broadcast        func(panicErr string) // optional: send a JobEvent on panic (apply phase uses this)
-	startTime        time.Time             // optional: included in MovieResult if non-zero
+	family     *movieFamily
+	movie      *models.Movie
+	provenance *resultstore.ProvenanceData
+	updater    resultstore.Store
+	broadcast  func(panicErr string)
+	startTime  time.Time
 }
 
 // withFileRecovery wraps a business-logic function with panic recovery.
@@ -66,7 +61,7 @@ func applyRecoveryContext(inputs applyPhaseInputs, filePath string, fileResult *
 		filePath: filePath, fmi: fileResult.FileMatchInfo, movie: fileResult.Movie,
 		provenance: inputs.Provenance[filePath], updater: inputs.Updater,
 		broadcast: broadcastFailure(inputs.Broadcaster, inputs.JobID, movieID, jobEventPhaseApply, "Apply"),
-		startTime: start, editLockFn: inputs.EditLockFn, promoteWitnessFn: inputs.PromoteWitnessFn,
+		startTime: start, family: inputs.family(),
 	}
 }
 
@@ -90,7 +85,7 @@ func publishRecoveryFailure(rc recoveryContext, msg string) {
 	}
 	wb := fileWriteback{
 		path: rc.filePath, movie: rc.movie, fallback: fallback, provenance: rc.provenance,
-		inputs: &applyPhaseInputs{Updater: rc.updater, EditLockFn: rc.editLockFn, PromoteWitnessFn: rc.promoteWitnessFn},
+		inputs: &applyPhaseInputs{Updater: rc.updater, Family: rc.family},
 	}
 	wb.includeID(rc.fmi.MovieID)
 	err := wb.publish(func(current *resultstore.MovieResult, prov *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error) {

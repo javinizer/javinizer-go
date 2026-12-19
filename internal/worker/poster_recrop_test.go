@@ -119,7 +119,7 @@ func TestPosterRecropConcurrentNewCrop(t *testing.T) {
 	pe := NewPosterEditor(store, nil)
 	wf := &blockedRecropWorkflow{started: make(chan struct{}), release: make(chan struct{})}
 	inputs := minimalApplyInputs(t, store, true)
-	inputs.EditLockFn = func(ids ...string) func() { return pe.lockRegistry().AcquireMany(ids) }
+	inputs.Family = pe.family()
 	cfg := ApplyPhaseConfig{}
 	cmd, afc, execute := buildApplyCmd(path, movie, before, inputs, cfg, context.Background())
 	require.True(t, execute)

@@ -201,11 +201,12 @@ func TestCommitResultKeySets(t *testing.T) {
 
 	t.Run("alias-key commit folds stored content-id", func(t *testing.T) {
 		store := makeStore()
-		wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+		fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 		cur, err := store.GetMovieResult("/f/a.mp4")
 		require.NoError(t, err)
 		incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "AL-9"}}
-		require.NoError(t, wrapped.CommitResult("/f/a.mp4", incoming, cur.Revision))
+		_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, nil, nil, nil)
+		require.NoError(t, err)
 	})
 }
 

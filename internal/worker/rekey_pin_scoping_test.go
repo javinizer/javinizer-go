@@ -48,7 +48,7 @@ func TestLockKeysForIncludesStoredCanonicalMovieID(t *testing.T) {
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "ALIAS-1"},
 	})
 	pe := newEditorForStore(store)
-	keys := pe.lockKeysFor("ALIAS-1", &models.Movie{ID: "NEW-1"})
+	keys := pe.family().identityForMovieID("ALIAS-1", &models.Movie{ID: "NEW-1", ContentID: "new-cid"}).keys
 	lower := []string{}
 	for _, k := range keys {
 		lower = append(lower, strings.ToLower(strings.TrimSpace(k)))
@@ -56,10 +56,9 @@ func TestLockKeysForIncludesStoredCanonicalMovieID(t *testing.T) {
 	assert.Contains(t, lower, "alias-1", "matcher alias surfaces")
 	assert.Contains(t, lower, "canon-1", "stored canonical surfaces (F-R12-1)")
 	assert.Contains(t, lower, "new-1", "incoming ID surfaces")
-	assert.Contains(t, lower, "cid:cid-1", "content-id surfaces")
-	_ = keys
-	// Same-case: incoming == stored folds to one logical key.
-	sameKeys := pe.lockKeysFor("ALIAS-1", &models.Movie{ID: "CANON-1"})
+	assert.Contains(t, lower, "cid:cid-1", "stored content-id surfaces")
+	assert.Contains(t, lower, "cid:new-cid", "incoming content-id surfaces")
+	sameKeys := pe.family().identityForMovieID("ALIAS-1", &models.Movie{ID: "CANON-1"}).keys
 	folded := map[string]struct{}{}
 	for _, k := range sameKeys {
 		folded[strings.ToLower(strings.TrimSpace(k))] = struct{}{}
@@ -253,7 +252,7 @@ func TestRescrapeParkFailureAbortsGeneration(t *testing.T) {
 		WF: wf, ResultMap: store, JobID: jobID,
 		PosterGen: &spyPosterGen{},
 		Fs:        wedgedFS, TempDir: "/tmp",
-		EditLockFn: func(ids ...string) func() { return func() {} },
+		Family: newMovieFamily(store, lockerFunc(func([]string) func() { return func() {} }), wedgedFS, "/tmp", jobID.String()),
 	}
 	phase := NewRescrapePhase()
 	_, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "PF-9", FilePath: "/f/a.mp4"})

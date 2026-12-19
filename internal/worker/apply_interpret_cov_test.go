@@ -27,7 +27,7 @@ func minimalApplyInputs(t *testing.T, store resultstore.Store, withLock bool) ap
 		Lifecycle:   &JobLifecycle{Status: models.JobStatusRunning, done: make(chan struct{})},
 	}
 	if withLock {
-		inputs.EditLockFn = func(movieIDs ...string) func() { return func() {} }
+		inputs.Family = newMovieFamily(store, lockerFunc(func([]string) func() { return func() {} }), nil, "", "")
 	}
 	return inputs
 }

@@ -62,11 +62,11 @@ func TestRescrapeCommitLegFencedByWitness(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-RS")
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-CAN-1.json"), []byte("{}"), 0o644))
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), fs, "/tmp", "JOB-RS")
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "INC-1"}}
-	err = wrapped.CommitResult("/f/a.mp4", incoming, cur.Revision)
+	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, nil, nil, nil)
 	require.Error(t, err)
 	var cfe *EditAdmissionConflictError
 	require.ErrorAs(t, err, &cfe)
@@ -74,7 +74,7 @@ func TestRescrapeCommitLegFencedByWitness(t *testing.T) {
 	sibling, err := store.GetMovieResult("/f/b.mp4")
 	require.NoError(t, err)
 	before := store.SnapshotData()
-	err = wrapped.CommitFamilyAndProvenance("/f/a.mp4", incoming, cur.Revision, map[string]uint64{"/f/b.mp4": sibling.Revision}, nil, nil)
+	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, map[string]uint64{"/f/b.mp4": sibling.Revision}, nil, nil)
 	require.ErrorAs(t, err, &cfe)
 	require.Equal(t, before, store.SnapshotData())
 	after, err := store.GetMovieResult("/f/a.mp4")
@@ -90,16 +90,18 @@ func TestRescrapeCommitLegDedupeAndEmptyIDs(t *testing.T) {
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "CAN-1", "")
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JOB-RS", 0o755))
-	wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry(), fs: fs, tempDir: "/tmp", jobID: "JOB-RS"}
+	fam := newMovieFamily(store, newKeyedMutexRegistry(), fs, "/tmp", "JOB-RS")
 	cur, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	same := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "CAN-1", Title: "fresh"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "CAN-1"}}
-	require.NoError(t, wrapped.CommitResult("/f/a.mp4", same, cur.Revision), "same-ID commit with no witness succeeds (dup probe skipped)")
+	_, err = fam.CommitRescrape("/f/a.mp4", same, cur.Revision, nil, nil, nil)
+	require.NoError(t, err, "same-ID commit with no witness succeeds (dup probe skipped)")
 
 	cur2, err := store.GetMovieResult("/f/a.mp4")
 	require.NoError(t, err)
 	noMovie := &resultstore.MovieResult{ResultID: "res-1", Movie: nil, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "CAN-1"}}
-	require.NoError(t, wrapped.CommitResult("/f/a.mp4", noMovie, cur2.Revision), "nil incoming movie skips the probe")
+	_, err = fam.CommitRescrape("/f/a.mp4", noMovie, cur2.Revision, nil, nil, nil)
+	require.NoError(t, err, "nil incoming movie skips the probe")
 }
 
 // audit F1: the err-path rollback must not destroy canonical bytes when the
@@ -221,7 +223,7 @@ func TestWithRescrapeStatusErrPathDeletesOnlyOwned(t *testing.T) {
 // closeout tests.
 func rescrapeLifecycleShim(jobID models.JobID, fs afero.Fs, store resultstore.Store) rescrapeLifecycle {
 	return rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store, EditLockFn: func(ids ...string) func() { return func() {} }},
+		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
 		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "ORIG-1"},
 	}
 }
@@ -239,7 +241,7 @@ func TestWithRescrapeStatusOrphanCleanupRevalidates(t *testing.T) {
 	emptyStore := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(emptyStore, "/f/a.mp4", "res-a", "NEW-9", "")
 	lc := rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: emptyStore, EditLockFn: func(ids ...string) func() { return func() {} }},
+		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: emptyStore},
 		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "OLD-9"},
 	}
 	outcome := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}
@@ -267,7 +269,7 @@ func TestWithRescrapeStatusOrphanCleanupRevalidates(t *testing.T) {
 
 func rescrapeLifecycleShimFor(store resultstore.Store, jobID models.JobID, fs afero.Fs, filePath, oldID string) rescrapeLifecycle {
 	return rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store, EditLockFn: func(ids ...string) func() { return func() {} }},
+		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
 		lookup: &resultstore.FileLookupResult{FilePath: filePath, OldMovieID: oldID},
 	}
 }
@@ -918,7 +920,7 @@ func TestOrphanSweepProbeErrorKeepsOrphan(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-a", "NEW-9", "")
 	lc := rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store, EditLockFn: func(ids ...string) func() { return func() {} }},
+		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
 		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "OLD-9"},
 	}
 	outcome := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}
@@ -970,9 +972,8 @@ func TestRescrapeGenerationFingerprintCapture(t *testing.T) {
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "GEN-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return func() {} },
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "GEN-9", FilePath: "f1.mp4"})
@@ -1090,9 +1091,8 @@ func TestRescrapeCancelledPostGenerationCtxError(t *testing.T) {
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CX-9"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return func() {} },
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	_, err := phase.Rescrape(ctx, inputs, RescrapeCmd{MovieID: "CX-9", FilePath: "f1.mp4"})
@@ -1298,9 +1298,8 @@ func TestRescrapeFingerprintReadFailAbortsAndRestores(t *testing.T) {
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FPR-1"}, Status: scrape.StatusCompleted}}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return func() {} },
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	_, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "FPR-1", FilePath: "f1.mp4"})
@@ -1371,9 +1370,8 @@ func TestRescrapeSentinelBindsPostScrapeRevision(t *testing.T) {
 	}
 	inputs := rescrapePhaseInputs{
 		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return func() {} },
-		Fs:         fs, TempDir: "/tmp",
+		PosterGen: gen,
+		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "PR-1", FilePath: "f1.mp4"})
@@ -1393,14 +1391,16 @@ func TestRescrapeHoldsFamilyKeyThroughParkAndGenerate(t *testing.T) {
 			heldDuringGen = !rhoacquiredAt.IsZero() && rhoReleasedAt.IsZero()
 		},
 	}
+	memFS := afero.NewMemMapFs()
+	jid := models.NewJobID()
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: models.NewJobID(),
+		WF: wf, ResultMap: store, JobID: jid,
 		PosterGen: gen,
-		EditLockFn: func(ids ...string) func() {
+		Family: newMovieFamily(store, lockerFunc(func(ids []string) func() {
 			rhoacquiredAt = time.Now()
 			return func() { rhoReleasedAt = time.Now() }
-		},
-		Fs: afero.NewMemMapFs(), TempDir: "/tmp",
+		}), memFS, "/tmp", jid.String()),
+		Fs: memFS, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "KEY-1", FilePath: "f1.mp4"})
@@ -1430,11 +1430,13 @@ func TestRescrapePanicInHeldSectionReleasesFamilyKey(t *testing.T) {
 	unlock()
 	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "PAN-1"}, Status: scrape.StatusCompleted}}
 	gen := &panicPosterGen{}
+	memFS := afero.NewMemMapFs()
+	jid := models.NewJobID()
 	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: models.NewJobID(),
-		PosterGen:  gen,
-		EditLockFn: func(ids ...string) func() { return reg.AcquireMany(ids) },
-		Fs:         afero.NewMemMapFs(), TempDir: "/tmp",
+		WF: wf, ResultMap: store, JobID: jid,
+		PosterGen: gen,
+		Family:    newMovieFamily(store, reg, memFS, "/tmp", jid.String()),
+		Fs:        memFS, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()
 	panicked := assert.Panics(t, func() {

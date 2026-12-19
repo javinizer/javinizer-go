@@ -36,9 +36,9 @@ func TestProvenanceRescrapeAtomicity(t *testing.T) {
 					store.SetProvenance(path, oldProv)
 					before := store.SnapshotData()
 					rec := &recordingAtomicStore{Store: store}
-					var target resultstore.Store = rec
+					inputs := rescrapePhaseInputs{ResultMap: rec}
 					if family {
-						target = &familyKeyedResultMap{Store: rec, registry: newKeyedMutexRegistry()}
+						inputs.Family = newMovieFamily(rec, newKeyedMutexRegistry(), nil, "", "")
 					}
 					incoming := &resultstore.MovieResult{ResultID: "stable-result", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "MOV-1", Title: "refreshed"}}
 					prov := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "new-source"}}
@@ -46,7 +46,7 @@ func TestProvenanceRescrapeAtomicity(t *testing.T) {
 					if stale {
 						revision++
 					}
-					outcome, err := NewRescrapePhase().CompleteRescrape(rescrapePhaseInputs{ResultMap: target}, path, incoming, revision, "MOV-1", "MOV-1", prov)
+					outcome, err := NewRescrapePhase().CompleteRescrape(inputs, path, incoming, revision, "MOV-1", "MOV-1", prov)
 					require.NoError(t, err)
 					if stale {
 						require.Equal(t, models.RescrapeStatusConflict, outcome.Status)
@@ -86,12 +86,12 @@ func TestFamilyProvenanceEmptyAttributionPreservesHistory(t *testing.T) {
 			seedFamilyResult(store, path, "stable-result", "MOV-1", "")
 			prior := &resultstore.ProvenanceData{FieldSources: map[string]string{"title": "retained"}}
 			store.SetProvenance(path, prior)
-			wrapped := &familyKeyedResultMap{Store: store, registry: newKeyedMutexRegistry()}
+			fam := newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 			before, err := store.GetMovieResult(path)
 			require.NoError(t, err)
 			incoming := before.Clone()
 			incoming.Movie.Title = "updated"
-			revisions, err := wrapped.CommitRescrape(path, incoming, before.Revision, nil, test.prov, nil)
+			revisions, err := fam.CommitRescrape(path, incoming, before.Revision, nil, test.prov, nil)
 			require.NoError(t, err)
 			require.Equal(t, prior, store.GetProvenance(path))
 			got, err := store.GetMovieResult(path)
