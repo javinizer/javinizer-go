@@ -376,7 +376,7 @@ func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var resp wordReplacementListResponse
+	var resp replacementListResponse[models.WordReplacement]
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, int64(1), resp.Total)
 	assert.Empty(t, resp.Replacements)

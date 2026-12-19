@@ -3209,7 +3209,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_api_genre.genreReplacementListResponse"
+                            "$ref": "#/definitions/internal_api_genre.replacementListResponse-github_com_javinizer_javinizer-go_internal_models_GenreReplacement"
                         }
                     },
                     "500": {
@@ -3239,7 +3239,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/internal_api_genre.genreReplacementCreateRequest"
+                            "$ref": "#/definitions/internal_api_genre.wordReplacementCreateRequest"
                         }
                     }
                 ],
@@ -10105,18 +10105,21 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_api_genre.genreReplacementCreateRequest": {
+        "internal_api_genre.ignoredGenresResponse": {
             "type": "object",
             "properties": {
-                "original": {
-                    "type": "string"
+                "count": {
+                    "type": "integer"
                 },
-                "replacement": {
-                    "type": "string"
+                "ignored_genres": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
-        "internal_api_genre.genreReplacementListResponse": {
+        "internal_api_genre.replacementListResponse-github_com_javinizer_javinizer-go_internal_models_GenreReplacement": {
             "type": "object",
             "properties": {
                 "count": {
@@ -10139,17 +10142,17 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_api_genre.ignoredGenresResponse": {
+        "internal_api_genre.wordReplacementCreateRequest": {
             "type": "object",
             "properties": {
-                "count": {
-                    "type": "integer"
+                "match_mode": {
+                    "type": "string"
                 },
-                "ignored_genres": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
+                "original": {
+                    "type": "string"
+                },
+                "replacement": {
+                    "type": "string"
                 }
             }
         },

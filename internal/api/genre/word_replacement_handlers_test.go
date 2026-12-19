@@ -50,7 +50,7 @@ func TestWordReplacementList(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var resp wordReplacementListResponse
+	var resp replacementListResponse[models.WordReplacement]
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, int64(2), resp.Total)
 	assert.Len(t, resp.Replacements, 2)
@@ -77,7 +77,7 @@ func TestWordReplacementListPagination(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
-	var resp wordReplacementListResponse
+	var resp replacementListResponse[models.WordReplacement]
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, int64(5), resp.Total)
 	assert.Len(t, resp.Replacements, 2)

@@ -3670,14 +3670,16 @@ definitions:
           type: string
         type: array
     type: object
-  internal_api_genre.genreReplacementCreateRequest:
+  internal_api_genre.ignoredGenresResponse:
     properties:
-      original:
-        type: string
-      replacement:
-        type: string
+      count:
+        type: integer
+      ignored_genres:
+        items:
+          type: string
+        type: array
     type: object
-  internal_api_genre.genreReplacementListResponse:
+  internal_api_genre.replacementListResponse-github_com_javinizer_javinizer-go_internal_models_GenreReplacement:
     properties:
       count:
         type: integer
@@ -3692,14 +3694,14 @@ definitions:
       total:
         type: integer
     type: object
-  internal_api_genre.ignoredGenresResponse:
+  internal_api_genre.wordReplacementCreateRequest:
     properties:
-      count:
-        type: integer
-      ignored_genres:
-        items:
-          type: string
-        type: array
+      match_mode:
+        type: string
+      original:
+        type: string
+      replacement:
+        type: string
     type: object
   internal_api_history.DeleteHistoryBulkResponse:
     properties:
@@ -6225,7 +6227,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_api_genre.genreReplacementListResponse'
+            $ref: '#/definitions/internal_api_genre.replacementListResponse-github_com_javinizer_javinizer-go_internal_models_GenreReplacement'
         "500":
           description: Internal Server Error
           schema:
@@ -6244,7 +6246,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_api_genre.genreReplacementCreateRequest'
+          $ref: '#/definitions/internal_api_genre.wordReplacementCreateRequest'
       produces:
       - application/json
       responses:
