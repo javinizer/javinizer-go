@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -395,53 +394,6 @@ func fileFirstMovieResult(m *LockedMovieOps, filePaths []string) *resultstore.Mo
 	return nil
 }
 
-func posterWitnessFence(env *posterEditEnv, posterID string) error {
-	if env == nil {
-		return nil
-	}
-	return posterWitnessConflict(env.fs, env.tempDir, env.jobID, posterID)
-}
-
-func posterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string) error {
-	return checkPosterWitnessConflict(fs, tempDir, jobID, posterID, true)
-}
-
-func posterWitnessConflictCore(fs afero.Fs, tempDir, jobID, posterID string) error {
-	return checkPosterWitnessConflict(fs, tempDir, jobID, posterID, false)
-}
-
-func checkPosterWitnessConflict(fs afero.Fs, tempDir, jobID, posterID string, includeParkedRescrape bool) error {
-	if fs == nil || tempDir == "" || jobID == "" || posterID == "" {
-		return nil
-	}
-	dir := poster.TempPosterDir(tempDir, jobID)
-	conflict, err := poster.CheckWitnessConflict(fs, dir, posterID, includeParkedRescrape)
-	if err != nil {
-		return fmt.Errorf("poster %w", err)
-	}
-	if conflict == nil {
-		return nil
-	}
-	return formatPosterWitnessConflict(posterID, conflict.Kind)
-}
-
-func formatPosterWitnessConflict(posterID string, kind poster.WitnessConflictKind) error {
-	switch kind {
-	case poster.ConflictPromote:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s promote witness unresolved: restart to reconcile", posterID)}
-	case poster.ConflictRekey:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey witness unresolved for %s: the previous rekey left stranded moves — restart to reconcile before rekeying again", posterID)}
-	case poster.ConflictCrop:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s crop witness unresolved: restart to reconcile", posterID)}
-	case poster.ConflictEvict:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has unresolved eviction — restart to reconcile", posterID)}
-	case poster.ConflictParkedRescrape:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s has an in-flight rescrape — retry after it completes", posterID)}
-	default:
-		return &EditAdmissionConflictError{Message: fmt.Sprintf("poster %s witness unresolved: restart to reconcile", posterID)}
-	}
-}
-
 func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 	if !poster.IsSafePosterFileID(posterID) {
 		logging.Warnf("stale poster evict skipped: unsafe poster ID %q", posterID)
@@ -464,23 +416,6 @@ func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 			logging.Warnf("stale poster evict witness sweep %s: %v", wpath, err)
 		}
 	}
-}
-
-func sweepEvictionWitness(fs afero.Fs, wpath string) {
-	if err := poster.RemoveWitnessWithRetry(fs, wpath); err != nil {
-		logging.Warnf("eviction witness sweep %s: %v", wpath, err)
-	}
-}
-
-func writeEvictWitness(fs afero.Fs, dir, posterID, newSourceURL, forFilePath string) (string, error) {
-	wpath := filepath.Join(dir, EvictWitnessPrefix+url.PathEscape(posterID)+witnessJSONExt)
-	if mErr := fs.MkdirAll(dir, 0o755); mErr != nil {
-		return "", fmt.Errorf("evict witness dir %s: %w", dir, mErr)
-	}
-	if err := poster.WriteWitnessAtomic(fs, wpath, "evict witness", EvictWitness{OldID: posterID, NewSourceURL: newSourceURL, FilePath: forFilePath}); err != nil {
-		return "", err
-	}
-	return wpath, nil
 }
 
 // --- Cores (exported for adapter + handler composition; must ONLY run under the family key) ---
@@ -741,7 +676,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				// between rename and commit leaves the pair at the NEW identity
 				// while the durable row still references the old one; the startup
 				// reconciler (ReconcileRekeyWitnesses) arbitrates from the job row.
-				witnessPath := filepath.Join(dir, rekeyWitnessPrefix+canonicalOldPosterID+".json")
+				witnessPath := filepath.Join(dir, poster.RekeyWitnessPrefix+canonicalOldPosterID+witnessJSONExt)
 				// codex r50 P2: an UNRESOLVED witness means a past mid-relocation
 				// crash (or incomplete rollback) already moved some legs to another
 				// identity — overwriting it would orphan those bytes beyond
@@ -783,7 +718,7 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 				if err := env.fs.MkdirAll(dir, 0o755); err != nil {
 					return fmt.Errorf("poster rekey witness dir %s: %w", dir, err)
 				}
-				if err := poster.WriteWitnessAtomic(env.fs, witnessPath, "poster rekey witness", rekeyWitness{OldID: canonicalOldPosterID, NewID: newID, PrevRevision: prevRevision, ResultID: ownerResultID}); err != nil {
+				if err := poster.WriteWitnessAtomic(env.fs, witnessPath, "poster rekey witness", poster.RekeyWitness{OldID: canonicalOldPosterID, NewID: newID, PrevRevision: prevRevision, ResultID: ownerResultID}); err != nil {
 					return err
 				}
 				rekeyWitnessPath = witnessPath

@@ -41,7 +41,7 @@ func TestReconcilePromoteWitnessRestoresBackup(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new-uncommitted"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old-bytes"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://new.example/p.jpg", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://new.example/p.jpg", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -64,7 +64,7 @@ func TestReconcilePromoteWitnessRestoresBackup(t *testing.T) {
 func TestReconcilePromoteWitnessCommittedKeeps(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://new.example/p.jpg", ResultID: "res-1", PrevRevision: 1})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://new.example/p.jpg", ResultID: "res-1", PrevRevision: 1})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -87,7 +87,7 @@ func TestReconcilePromoteWitnessSameURLRefreshReverses(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new-uncommitted"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old-bytes"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://same.example/p.jpg", ResultID: "res-1", PrevRevision: 5, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://same.example/p.jpg", ResultID: "res-1", PrevRevision: 5, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -109,7 +109,7 @@ func TestReconcilePromoteWitnessSameURLOtherResult(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://shared.example/p.jpg", ResultID: "res-target", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://shared.example/p.jpg", ResultID: "res-target", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 
 	res := map[string]*resultstore.MovieResult{
@@ -135,7 +135,7 @@ func TestReconcilePromoteWitnessRestoredLegsIdempotent(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg"), []byte("restored-old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new-crop-uncommitted"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old-crop"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{
+	witness, _ := json.Marshal(poster.PromoteWitness{
 		PosterID: "PI-1", URL: "https://new.example/p.jpg", ResultID: "res-1", PrevRevision: 0,
 		OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("restored-old-full")), "crop": poster.SHA256Hex([]byte("old-crop"))},
 	})

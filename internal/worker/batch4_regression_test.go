@@ -176,7 +176,7 @@ func TestReconcileParkedPosterBackups_EvictWitnessAndCaseInsensitiveBelt(t *test
 	dir := "/tmp/posters/JOB-BELT"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 
-	evictPayload, err := json.Marshal(evictWitness{OldID: "MixedCase-1", NewSourceURL: "https://new/p.jpg"})
+	evictPayload, err := json.Marshal(poster.EvictWitness{OldID: "MixedCase-1", NewSourceURL: "https://new/p.jpg"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-mixedcase-1.json"), evictPayload, 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "MIXEDCASE-1.jpg.dlbak"), []byte("evicted-old"), 0o644))
 

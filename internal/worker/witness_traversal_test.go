@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/mocks"
+	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
 // local codex review P1: witness-carried IDs feed filepath.Join inside the
@@ -21,7 +22,7 @@ import (
 func TestReconcileRekeyWitnessUnsafeIDsLeftInPlace(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/evil-full.jpg", []byte("outside"), 0o644))
-	w, _ := json.Marshal(rekeyWitness{OldID: "../evil", NewID: "NEW-1"})
+	w, _ := json.Marshal(poster.RekeyWitness{OldID: "../evil", NewID: "NEW-1"})
 	require.NoError(t, afero.WriteFile(fs, dir+"/.rekey-x1.json", w, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -40,7 +41,7 @@ func TestReconcilePromoteWitnessUnsafePosterIDLeftInPlace(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/evil-full.jpg", []byte("outside-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/evil.jpg", []byte("outside-crop"), 0o644))
-	w, _ := json.Marshal(promoteWitness{PosterID: "../evil", URL: "https://x/p.jpg", ResultID: "res-1"})
+	w, _ := json.Marshal(poster.PromoteWitness{PosterID: "../evil", URL: "https://x/p.jpg", ResultID: "res-1"})
 	require.NoError(t, afero.WriteFile(fs, dir+"/.promote-x1.json", w, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -61,7 +62,7 @@ func TestReconcilePromoteWitnessUnsafePosterIDLeftInPlace(t *testing.T) {
 func TestReconcileCropWitnessUnsafeStageIDLeftInPlace(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/evil.jpg", []byte("outside-staged"), 0o644))
-	w, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "../evil", CroppedURL: "https://x/c.jpg"})
+	w, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "../evil", CroppedURL: "https://x/c.jpg"})
 	require.NoError(t, afero.WriteFile(fs, dir+"/.crop-x1.json", w, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)

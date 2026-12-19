@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,9 +15,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
-	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/spf13/afero"
 )
@@ -261,121 +258,16 @@ func (c *TempDirCleaner) ReconcileRekeyWitnesses(ctx context.Context) (int, erro
 			continue
 		}
 		for _, e := range entries {
-			name := e.Name()
-			isRekey := strings.HasPrefix(name, rekeyWitnessPrefix) && strings.HasSuffix(name, ".json")
-			isPromote := strings.HasPrefix(name, promoteWitnessPrefix) && strings.HasSuffix(name, ".json")
-			isCrop := strings.HasPrefix(name, cropWitnessPrefix) && strings.HasSuffix(name, ".json")
-			isEvict := strings.HasPrefix(name, evictWitnessPrefix) && strings.HasSuffix(name, ".json")
-			if !isRekey && !isPromote && !isCrop && !isEvict {
-				continue
-			}
-			if isPromote {
-				reversed += c.reconcilePromoteWitness(ctx, dir, jobID, filepath.Join(dir, name))
-				continue
-			}
-			if isCrop {
-				reversed += c.reconcileCropWitness(ctx, dir, jobID, filepath.Join(dir, name))
-				continue
-			}
-			if isEvict {
-				reversed += c.reconcileEvictWitness(ctx, dir, jobID, filepath.Join(dir, name))
-				continue
-			}
-			wpath := filepath.Join(dir, name)
-			data, rdErr := afero.ReadFile(c.fs, wpath)
-			var w rekeyWitness
-			if rdErr != nil || json.Unmarshal(data, &w) != nil || w.OldID == "" || w.NewID == "" {
-				logging.Warnf("rekey witness %s unreadable/corrupt — left in place", wpath)
-				continue
-			}
-			if !poster.IsSafePosterFileID(w.OldID) || !poster.IsSafePosterFileID(w.NewID) {
-				logging.Warnf("rekey witness %s carries unsafe id fields — left in place", wpath)
-				continue
-			}
-			job, jerr := c.jobRepo.FindByID(ctx, jobID)
-			switch {
-			case errors.Is(jerr, database.ErrNotFound):
-				// Orphaned directory — the staleness sweep owns whole-dir removal.
-				continue
-			case jerr != nil:
-				logging.Warnf("rekey reconcile: job %s lookup failed: %v", jobID, jerr)
-				continue
-			}
-			oldIDPresent := false
-			newIDCommitted := false
-			var results map[string]*resultstore.MovieResult
-			if job != nil {
-				if res, ok := arbitrateResults(job); ok {
-					results = res
-				} else {
-					continue
-				}
-				for _, r := range results {
-					// codex r52 P2: TWO-GATE committed detection. (1) No result
-					// still carries the OLD spelling — the rekey transitions the
-					// whole family, so any surviving OldID means the commit never
-					// landed. (2) At least one result carries the NEW spelling
-					// with a revision the rekey actually bumped — a case-folded
-					// sibling already at the new spelling has its own (lower)
-					// revision and must not misfire. Together these scope the match
-					// to THIS rekey's transition, not any result that happens to
-					// share the new ID.
-					if r == nil || r.Movie == nil {
-						continue
-					}
-					// audit F-R7-1: a pinned ResultID scopes the committed gates
-					// to the TRANSITIONING result — a sibling family legitimately
-					// sharing the canonical Movie.ID must not flip the OLD
-					// presence gate to false forever. Legacy witnesses (empty
-					// ResultID) keep the global scan.
-					if w.ResultID != "" && r.ResultID != w.ResultID {
-						continue
-					}
-					if r.Movie.ID == w.OldID {
-						oldIDPresent = true
-					}
-					if r.Movie.ID == w.NewID && r.Revision > w.PrevRevision {
-						newIDCommitted = true
-					}
-				}
-			}
-			committed := !oldIDPresent && newIDCommitted
-			if !committed {
-				// codex r41 P2b: the witness is the ONLY recovery marker for a
-				// mid-relocation crash — sweep it only after every required
-				// reverse rename SUCCEEDED; a transient Stat/Rename failure
-				// keeps it for the next startup.
-				reversalClean := true
-				for _, sfx := range []string{fullImageSuffix, jpgExtension} {
-					newPath := filepath.Join(dir, w.NewID+sfx)
-					oldPath := filepath.Join(dir, w.OldID+sfx)
-					if _, err := c.fs.Stat(newPath); err != nil {
-						if !os.IsNotExist(err) {
-							reversalClean = false
-							logging.Warnf("rekey reconcile stat %s: %v", newPath, err)
-						}
-						continue
-					}
-					if _, err := c.fs.Stat(oldPath); err == nil {
-						continue // old bytes still there — nothing to reverse
-					} else if !os.IsNotExist(err) {
-						reversalClean = false
-						logging.Warnf("rekey reconcile stat %s: %v", oldPath, err)
-						continue
-					}
-					if rnErr := c.fs.Rename(newPath, oldPath); rnErr != nil {
-						reversalClean = false
-						logging.Warnf("rekey reconcile rename back %s→%s: %v", newPath, oldPath, rnErr)
-						continue
-					}
-					reversed++
-				}
-				if !reversalClean {
-					continue // witness preserved for the next startup retry
-				}
-			}
-			if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
-				logging.Warnf("rekey witness sweep %s: %v", wpath, rmErr)
+			wpath := filepath.Join(dir, e.Name())
+			switch classifyWitnessFile(e.Name()) {
+			case witnessKindPromote:
+				reversed += c.reconcilePromoteWitness(ctx, dir, jobID, wpath)
+			case witnessKindCrop:
+				reversed += c.reconcileCropWitness(ctx, dir, jobID, wpath)
+			case witnessKindEvict:
+				reversed += c.reconcileEvictWitness(ctx, dir, jobID, wpath)
+			case witnessKindRekey:
+				reversed += c.reconcileRekeyWitness(ctx, dir, jobID, wpath)
 			}
 		}
 		// audit F-R5-2: parked-backup re-homing runs AFTER witness arbitration —
@@ -384,25 +276,6 @@ func (c *TempDirCleaner) ReconcileRekeyWitnesses(ctx context.Context) (int, erro
 		reversed += c.reconcileParkedPosterBackups(ctx, je.Name(), dir)
 	}
 	return reversed, nil
-}
-
-// arbitrateResults decodes the persisted job row through the persistence
-// codec (codex P1): production rows are jobpersist ENVELOPES
-// ({"domain": ..., "provenance": ...}) — a raw ParseResults would "parse" the
-// envelope keys into zero-valued entries, misclassifying EVERY production
-// witness as uncommitted and reversing committed rekeys/promotions/crops.
-// Decode handles the legacy result formats transparently.
-func arbitrateResults(job *models.Job) (map[string]*resultstore.MovieResult, bool) {
-	snap, errs := jobpersist.Decode(job)
-	if len(errs) > 0 {
-		// audit F3: an undecodable Results column must NOT arbitrate — Decode
-		// returns an EMPTY map on failure, which would run every witness's
-		// uncommitted/reversal arm against possibly-committed state. Keep the
-		// witness and defer to manual repair.
-		logging.Warnf("witness arbitration skipped for job %s: results decode failed: %v", job.ID, errs)
-		return nil, false
-	}
-	return snap.Results, true
 }
 
 // reconcileParkedPosterBackups re-homes .rsbak.*/.dlbak legs a crash or
@@ -416,56 +289,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 	if err != nil {
 		return 0
 	}
-	witnessed := map[string]struct{}{}
-	addWitnessed := func(id string) {
-		if k := strings.ToLower(strings.TrimSpace(id)); k != "" {
-			witnessed[k] = struct{}{}
-		}
-	}
-	for _, e := range entries {
-		name := e.Name()
-		switch {
-		case strings.HasPrefix(name, promoteWitnessPrefix) && strings.HasSuffix(name, ".json"):
-			base := strings.TrimSuffix(strings.TrimPrefix(name, promoteWitnessPrefix), ".json")
-			if id, uerr := url.PathUnescape(base); uerr == nil {
-				addWitnessed(id)
-			} else {
-				addWitnessed(base)
-			}
-		case strings.HasPrefix(name, rekeyWitnessPrefix) && strings.HasSuffix(name, ".json"):
-			rawBase := strings.TrimSuffix(strings.TrimPrefix(name, rekeyWitnessPrefix), ".json")
-			addWitnessed(rawBase)
-			if data, rerr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rerr == nil {
-				var w rekeyWitness
-				if json.Unmarshal(data, &w) == nil {
-					addWitnessed(w.OldID)
-					addWitnessed(w.NewID)
-				}
-			}
-		case strings.HasPrefix(name, cropWitnessPrefix) && strings.HasSuffix(name, ".json"):
-			data, rerr := afero.ReadFile(c.fs, filepath.Join(dir, name))
-			if rerr != nil {
-				continue
-			}
-			var cw cropWitness
-			if json.Unmarshal(data, &cw) == nil {
-				addWitnessed(cw.PosterID)
-			}
-		case strings.HasPrefix(name, evictWitnessPrefix) && strings.HasSuffix(name, ".json"):
-			base := strings.TrimSuffix(strings.TrimPrefix(name, evictWitnessPrefix), ".json")
-			if id, uerr := url.PathUnescape(base); uerr == nil {
-				addWitnessed(id)
-			} else {
-				addWitnessed(base)
-			}
-			if data, rerr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rerr == nil {
-				var ew evictWitness
-				if json.Unmarshal(data, &ew) == nil {
-					addWitnessed(ew.OldID)
-				}
-			}
-		}
-	}
+	witnessed := collectWitnessedPosterIDs(c.fs, dir, entries)
 	healed := 0
 	strandedMeta := map[string]inFlightMeta{}
 	var pendingRsbak []pendingPark
@@ -525,7 +349,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			continue // tokens sweep at finalization once no base-parking legs pend
 		}
 		switch {
-		case strings.HasPrefix(name, promoteWitnessPrefix) || strings.HasPrefix(name, rekeyWitnessPrefix) || strings.HasPrefix(name, cropWitnessPrefix) || strings.HasPrefix(name, evictWitnessPrefix):
+		case isWitnessFilename(name):
 			continue // witness files are never parked backups (F-R5-3 belt)
 		case strings.HasSuffix(name, ".dlbak"):
 			var ok bool
@@ -994,7 +818,7 @@ func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, poste
 // reversal succeeded (r48 mirror of the rekey rule).
 func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID, wpath string) int {
 	data, err := afero.ReadFile(c.fs, wpath)
-	var w promoteWitness
+	var w poster.PromoteWitness
 	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.URL == "" {
 		logging.Warnf("promote witness %s unreadable/corrupt — left in place", wpath)
 		return 0
@@ -1139,7 +963,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 // promote completes.
 func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, wpath string) int {
 	data, err := afero.ReadFile(c.fs, wpath)
-	var w cropWitness
+	var w poster.CropWitness
 	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.ResultID == "" || w.StageID == "" || w.CroppedURL == "" {
 		logging.Warnf("crop witness %s unreadable/corrupt — left in place", wpath)
 		return 0

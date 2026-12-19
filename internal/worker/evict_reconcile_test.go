@@ -68,7 +68,7 @@ func TestPendingEvictWitnessCore(t *testing.T) {
 	assert.False(t, hit)
 
 	// content match with fold
-	payload, _ := json.Marshal(evictWitness{OldID: "pe-1", NewSourceURL: "https://n/y.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "pe-1", NewSourceURL: "https://n/y.jpg"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-pe-1.json"), payload, 0o644))
 	hit, err = poster.HasPendingEvictWitness(fs, dir, "PE-1")
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestPosterWitnessConflictCoreFencesPendingEviction(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := "/tmp/posters/J-WP"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	payload, _ := json.Marshal(evictWitness{OldID: "WP-1", NewSourceURL: "https://n/w.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "WP-1", NewSourceURL: "https://n/w.jpg"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-WP-1.json"), payload, 0o644))
 	err := posterWitnessConflictCore(fs, "/tmp", "J-WP", "WP-1")
 	require.Error(t, err)
@@ -123,7 +123,7 @@ func TestReconcileEvictWitnessCompletes(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-1-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-1.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-1", NewSourceURL: "https://new-site/x.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-1", NewSourceURL: "https://new-site/x.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-1.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 
@@ -148,7 +148,7 @@ func TestReconcileEvictWitnessUncommittedSweepOnly(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-9-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-9.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-9", NewSourceURL: "https://new-site/never-committed.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-9", NewSourceURL: "https://new-site/never-committed.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-9.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 
@@ -171,7 +171,7 @@ func TestReconcileEvictWitnessWedgeRetains(t *testing.T) {
 	dir := "/tmp/posters/J-EVW"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "EV-2.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-2", NewSourceURL: "https://new/y.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-2", NewSourceURL: "https://new/y.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-2.json")
 	require.NoError(t, afero.WriteFile(base, wp, payload, 0o644))
 	wedged := selectiveFailRemoveFS{Fs: base, failSuffix: "EV-2.jpg"}
@@ -194,7 +194,7 @@ func TestReconcileEvictWitnessUndecodableResultsRetained(t *testing.T) {
 	dir := "/tmp/posters/J-EVD"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-3.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-3", NewSourceURL: "https://new/z.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-3", NewSourceURL: "https://new/z.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-3.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -216,7 +216,7 @@ func TestReconcileEvictWitnessNilMovieEntriesSkipped(t *testing.T) {
 	dir := "/tmp/posters/J-EVN"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EV-4.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-4", NewSourceURL: "https://new/n.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-4", NewSourceURL: "https://new/n.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-4.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 	res := map[string]*resultstore.MovieResult{
@@ -255,7 +255,7 @@ func TestReconcileEvictWitnessSweepErrorRetains(t *testing.T) {
 	dir := "/tmp/posters/J-EVS"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "EV-5.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EV-5", NewSourceURL: "https://new/s.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-5", NewSourceURL: "https://new/s.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-5.json")
 	require.NoError(t, afero.WriteFile(base, wp, payload, 0o644))
 	wedged := selectiveFailRemoveFS{Fs: base, failSuffix: ".evict-EV-5.json"}
@@ -276,7 +276,7 @@ func TestReconcileEvictWitnessUnsafeIDKept(t *testing.T) {
 	dir := "/tmp/posters/J-EVU"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/tmp/posters/outside.txt", []byte("untouchable"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "../evil", NewSourceURL: "https://x/z.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "../evil", NewSourceURL: "https://x/z.jpg"})
 	wp := filepath.Join(dir, ".evict-evil.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: mocks.NewMockJobRepositoryInterface(t)}
@@ -309,7 +309,7 @@ func TestReconcileEvictWitnessNilRepoKeepsEverything(t *testing.T) {
 	dir := "/tmp/posters/J-ENR"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "ENR-1.jpg"), []byte("x"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "ENR-1", NewSourceURL: "https://n/x.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "ENR-1", NewSourceURL: "https://n/x.jpg"})
 	wp := filepath.Join(dir, ".evict-ENR-1.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: nil}
@@ -325,7 +325,7 @@ func TestReconcileEvictWitnessRepoErrorKeepsEverything(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := "/tmp/posters/J-ERE"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	payload, _ := json.Marshal(evictWitness{OldID: "ERE-1", NewSourceURL: "https://n/x.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "ERE-1", NewSourceURL: "https://n/x.jpg"})
 	wp := filepath.Join(dir, ".evict-ERE-1.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -424,7 +424,7 @@ func TestRouterRoutesEvictWitnesses(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EVT-1-full.jpg"), []byte("of"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "EVT-1.jpg"), []byte("oc"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "EVT-1", NewSourceURL: "https://final/z.jpg"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EVT-1", NewSourceURL: "https://final/z.jpg"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-EVT-1.json"), payload, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -484,7 +484,7 @@ func TestReconcileEvictWitness_ScopedToNamedRow(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "MW-9-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "MW-9.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "MW-9", NewSourceURL: "https://new-site/x.jpg", FilePath: "/f/own-row.mp4"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "MW-9", NewSourceURL: "https://new-site/x.jpg", FilePath: "/f/own-row.mp4"})
 	wp := filepath.Join(dir, ".evict-MW-9.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 
@@ -528,7 +528,7 @@ func TestReconcileEvictWitness_ScopedCompletesWhenOwnRowCommitted(t *testing.T) 
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "MC-2-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "MC-2.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "MC-2", NewSourceURL: "https://new-site/x.jpg", FilePath: "/f/own-row.mp4"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "MC-2", NewSourceURL: "https://new-site/x.jpg", FilePath: "/f/own-row.mp4"})
 	wp := filepath.Join(dir, ".evict-MC-2.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 
@@ -563,7 +563,7 @@ func TestReconcileEvictWitness_LegacyEmptyIDAliasArbitrates(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "LEG-9-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "LEG-9.jpg"), []byte("old-crop"), 0o644))
-	payload, _ := json.Marshal(evictWitness{OldID: "LEG-9", NewSourceURL: "https://new-site/l.jpg", FilePath: "/f/leg.mp4"})
+	payload, _ := json.Marshal(poster.EvictWitness{OldID: "LEG-9", NewSourceURL: "https://new-site/l.jpg", FilePath: "/f/leg.mp4"})
 	wp := filepath.Join(dir, ".evict-LEG-9.json")
 	require.NoError(t, afero.WriteFile(fs, wp, payload, 0o644))
 
