@@ -248,6 +248,16 @@ func TestAcquireManySortsDedupsAndSkipsEmpties(t *testing.T) {
 	noop()
 	rel = rg.AcquireMany([]string{"zyx"})
 	rel()
+
+	relEmpty := rg.Acquire("")
+	relManyEmpty := rg.AcquireMany([]string{"", "  "})
+	relManyEmpty()
+	relEmpty()
+
+	relSingleSlash := rg.Acquire("a/b")
+	relDoubleSlash := rg.Acquire("a//b")
+	relDoubleSlash()
+	relSingleSlash()
 }
 
 func TestAcquirePairLexicalOrderAndFoldedDedup(t *testing.T) {
