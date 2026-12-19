@@ -112,9 +112,7 @@ func (s *ScrapersConfig) marshalScrapersMap(effective bool) map[string]any {
 	m["flaresolverr"] = s.FlareSolverr
 	m["scrape_actress"] = s.ScrapeActress
 	m["browser"] = s.Browser
-	if len(s.TrustedMediaCIDRs) > 0 {
-		m["trusted_media_cidrs"] = s.TrustedMediaCIDRs
-	}
+	m["trusted_media_cidrs"] = s.TrustedMediaCIDRs
 
 	var defaults map[string]models.ScraperSettings
 	if effective && s.resolver != nil {

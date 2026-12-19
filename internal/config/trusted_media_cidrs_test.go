@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +45,7 @@ func TestTrustedMediaCIDRsYAMLRoundTrip(t *testing.T) {
 
 	emptyEncoded, err := yaml.Marshal(&parsed)
 	require.NoError(t, err)
-	assert.NotContains(t, string(emptyEncoded), "trusted_media_cidrs")
+	assert.Contains(t, string(emptyEncoded), "trusted_media_cidrs:")
 
 	err = yaml.Unmarshal([]byte("trusted_media_cidrs: 10.0.3.0/24\n"), &parsed)
 	require.Error(t, err)
@@ -67,9 +68,31 @@ func TestTrustedMediaCIDRsJSONRoundTrip(t *testing.T) {
 	empty := ScrapersConfig{}
 	emptyEncoded, err := json.Marshal(&empty)
 	require.NoError(t, err)
-	assert.NotContains(t, string(emptyEncoded), "trusted_media_cidrs")
+	assert.Contains(t, string(emptyEncoded), `"trusted_media_cidrs":null`)
 
 	err = json.Unmarshal([]byte(`{"trusted_media_cidrs":"10.0.3.0/24"}`), &parsed)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "trusted_media_cidrs must be an array of strings")
+}
+
+func TestTrustedMediaCIDRsSaveSparseClear(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	storage := NewConfigStorage(nil, nil)
+	ctx, err := BuildSparseSaveContextWithScrapers(nil, nil)
+	require.NoError(t, err)
+
+	cfg := DefaultConfig(nil, nil)
+	cfg.Scrapers.TrustedMediaCIDRs = []string{"10.0.3.0/24"}
+	require.NoError(t, storage.SaveSparse(cfg, cfgPath, ctx))
+
+	loaded, err := Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.0.3.0/24"}, loaded.Scrapers.TrustedMediaCIDRs)
+
+	cfg.Scrapers.TrustedMediaCIDRs = nil
+	require.NoError(t, storage.SaveSparse(cfg, cfgPath, ctx))
+
+	cleared, err := Load(cfgPath)
+	require.NoError(t, err)
+	assert.Empty(t, cleared.Scrapers.TrustedMediaCIDRs)
 }
