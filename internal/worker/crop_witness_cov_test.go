@@ -15,6 +15,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
@@ -43,7 +44,7 @@ func seedCropWitness(t *testing.T, fs afero.Fs, dir string, rev uint64) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "stage-c1.jpg"), []byte("staged-crop"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "stage-c1-full.jpg"), []byte("staged-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "CP-1.jpg"), []byte("old-crop"), 0o644))
-	w, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-c1", CroppedURL: cropWitnessFixtureURL, PrevRevision: rev})
+	w, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-c1", CroppedURL: cropWitnessFixtureURL, PrevRevision: rev})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-c1.json"), w, 0o644))
 }
 

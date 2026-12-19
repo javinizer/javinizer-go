@@ -12,6 +12,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
@@ -19,7 +20,7 @@ import (
 // without flipping either gate — legless cases reverse-and-sweep cleanly.
 func TestReconcileRekeySkipsNilRows(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	w, _ := json.Marshal(rekeyWitness{OldID: "OLD-N", NewID: "NEW-N"})
+	w, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-N", NewID: "NEW-N"})
 	require.NoError(t, afero.WriteFile(fs, dir+"/.rekey-nil.json", w, 0o644))
 	res := map[string]*resultstore.MovieResult{
 		"/f/nilrow.mp4": nil,

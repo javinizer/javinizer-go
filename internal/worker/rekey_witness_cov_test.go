@@ -14,6 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
@@ -56,7 +57,7 @@ func TestReconcileRekeyWitnessesPreCommitCrashReverses(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9-full.jpg"), []byte("full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD-9.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -79,7 +80,7 @@ func TestReconcileRekeyWitnessesPreCommitCrashReverses(t *testing.T) {
 func TestReconcileRekeyWitnessesCommittedKeepsNewNames(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD-9.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -101,7 +102,7 @@ func TestReconcileRekeyWitnessesCommittedKeepsNewNames(t *testing.T) {
 func TestReconcileRekeyWitnessesCaseOnlyCrashReverses(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "ABC-123.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "abc-123", NewID: "ABC-123"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "abc-123", NewID: "ABC-123"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-abc-123.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -120,7 +121,7 @@ func TestReconcileRekeyWitnessesCaseOnlyCrashReverses(t *testing.T) {
 func TestReconcileRekeyWitnessesOrphanedJobUntouched(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD-9.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
@@ -160,7 +161,7 @@ func TestReconcileRekeyWitnessesNilGuards(t *testing.T) {
 // previous rekey's stranded moves would lose their only recovery record.
 func TestUpdateMovieFamilyRekeyRejectsUnresolvedWitness(t *testing.T) {
 	store, fs, dir := familyRelocationSetup(t)
-	witness, _ := json.Marshal(rekeyWitness{OldID: "SSNI-R1", NewID: "SSNI-OLD-NEW"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "SSNI-R1", NewID: "SSNI-OLD-NEW"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-SSNI-R1.json"), witness, 0o644))
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
@@ -182,7 +183,7 @@ func TestReconcileRekeyWitnessesCaseFoldedSiblingNotCommitted(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "ABC-123.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "ABC-123.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "abc-123", NewID: "ABC-123", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "abc-123", NewID: "ABC-123", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-abc-123.json"), witness, 0o644))
 
 	res := map[string]*resultstore.MovieResult{

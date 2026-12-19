@@ -169,7 +169,7 @@ func TestFenceMatchesRekeyWitnessNewID(t *testing.T) {
 // pending witness names as its destination.
 func TestRekeyDestinationFencedByPendingWitness(t *testing.T) {
 	store, fs, dir := familyRelocationSetup(t)
-	w, _ := json.Marshal(rekeyWitness{OldID: "OTHER-X", NewID: "SSNI-N9"})
+	w, _ := json.Marshal(poster.RekeyWitness{OldID: "OTHER-X", NewID: "SSNI-N9"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OTHER-X.json"), w, 0o644))
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})

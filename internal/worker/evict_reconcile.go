@@ -19,7 +19,7 @@ import (
 // eternally; the row's effective poster source is the arbiter).
 func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, wpath string) int {
 	data, err := afero.ReadFile(c.fs, wpath)
-	var w evictWitness
+	var w poster.EvictWitness
 	if err != nil || json.Unmarshal(data, &w) != nil || w.OldID == "" {
 		logging.Warnf("evict witness %s unreadable/corrupt — left in place", wpath)
 		return 0

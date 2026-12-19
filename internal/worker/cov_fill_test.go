@@ -85,7 +85,7 @@ func TestReconcilePromoteCorruptWitness(t *testing.T) {
 // reconcilePromoteWitness: job lookup error returns 0.
 func TestReconcilePromoteJobLookupError(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1"})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(nil, errors.New("db down"))
@@ -99,7 +99,7 @@ func TestReconcilePromoteJobLookupError(t *testing.T) {
 // settled, witness swept, nothing reversed.
 func TestReconcilePromoteCommittedNoFiles(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -116,7 +116,7 @@ func TestReconcilePromoteCommittedNoFiles(t *testing.T) {
 func TestReconcilePromoteUncommittedNoBakDropCanon(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -135,7 +135,7 @@ func TestReconcilePromoteUncommittedNoBakDropCanon(t *testing.T) {
 func TestReconcilePromoteUncommittedHashMatchKeepsCanon(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("old-bytes"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -163,7 +163,7 @@ func TestReconcileCropCorruptWitness(t *testing.T) {
 // reconcileCropWitness: job lookup error returns 0.
 func TestReconcileCropJobLookupError(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-x", CroppedURL: "https://x"})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-x", CroppedURL: "https://x"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(nil, errors.New("db down"))
@@ -177,7 +177,7 @@ func TestReconcileCropJobLookupError(t *testing.T) {
 // witness swept.
 func TestReconcileCropCommittedStagedAbsent(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, cropWitnessFixtureURL, 1), nil)
@@ -211,7 +211,7 @@ func TestReconcilePromoteCommittedSweepsBakLegs(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("oldfull"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("oldcrop"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -392,7 +392,7 @@ func TestStartApplyCancelledMidWait(t *testing.T) {
 
 func TestReconcilePromoteCommittedBothLegsSettled(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -405,7 +405,7 @@ func TestReconcilePromoteCommittedBothLegsSettled(t *testing.T) {
 func TestReconcilePromoteUncommittedHashMismatchDropped(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new-uncommitted"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -551,7 +551,7 @@ type noWriteFileFs struct{ afero.Fs }
 // promote reconcile: orphaned dir (NotFound) for promote witness
 func TestReconcilePromoteOrphanedDir(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1"})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(nil, database.ErrNotFound)
@@ -566,7 +566,7 @@ func TestReconcilePromoteOrphanedDir(t *testing.T) {
 // crop reconcile: orphaned dir
 func TestReconcileCropOrphanedDir(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-x", CroppedURL: "https://x"})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-x", CroppedURL: "https://x"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(nil, database.ErrNotFound)
@@ -581,7 +581,7 @@ func TestReconcilePromoteBakExistsCanonHashMatch(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old-full"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -598,7 +598,7 @@ func TestReconcilePromoteCommittedBakSweepFailureRetains(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -617,7 +617,7 @@ func TestReconcileCropUncommittedSweepsFull(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "stage-x.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "stage-x-full.jpg"), []byte("full"), 0o644))
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
@@ -649,7 +649,7 @@ func TestReconcilePromoteBakSweepFailRetains(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -666,7 +666,7 @@ func TestReconcilePromoteBakSweepFailRetains(t *testing.T) {
 func TestReconcilePromoteNoBakCanonHashMatch(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("old-bytes"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old-bytes"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -680,7 +680,7 @@ func TestReconcilePromoteNoBakCanonHashMatch(t *testing.T) {
 func TestReconcilePromoteNoBakCanonHashMismatchDrop(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg"), []byte("new-uncommitted"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -696,7 +696,7 @@ func TestReconcilePromoteNoBakCanonHashMismatchDrop(t *testing.T) {
 func TestReconcileCropUncommittedStagedRemoveFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "stage-x.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
@@ -712,7 +712,7 @@ func TestReconcileCropUncommittedStagedRemoveFail(t *testing.T) {
 // crop reconcile: corrupt crop witness (missing fields)
 func TestReconcileCropWitnessMissingFields(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1"})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
@@ -724,7 +724,7 @@ func TestReconcileCropWitnessMissingFields(t *testing.T) {
 // promote reconcile: corrupt promote witness (missing fields)
 func TestReconcilePromoteWitnessMissingFields(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1"})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
@@ -736,7 +736,7 @@ func TestReconcilePromoteWitnessMissingFields(t *testing.T) {
 // rekey reconcile: job lookup error
 func TestReconcileRekeyJobLookupError(t *testing.T) {
 	fs, dir := witnessFixture(t)
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(nil, errors.New("db down"))
@@ -750,7 +750,7 @@ func TestReconcileRekeyJobLookupError(t *testing.T) {
 func TestReconcileRekeyNewPathStatError(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-full.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
@@ -765,7 +765,7 @@ func TestReconcileRekeyNewPathStatError(t *testing.T) {
 func TestReconcileRekeyRenameBackFails(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-full.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
@@ -783,7 +783,7 @@ func TestReconcileRekeyOldBytesStillThere(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-full.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "OLD-full.jpg"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
@@ -799,7 +799,7 @@ func TestReconcilePromoteCommittedSweepsBothBakLegs(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old-full"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old-crop"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -884,7 +884,7 @@ func TestNewJobStoreReconcileErrorLogsWarn(t *testing.T) {
 	repo.EXPECT().List(mock.Anything).Return([]models.Job{}, nil)
 	fs := afero.NewMemMapFs()
 	fs.MkdirAll("/tmp/posters/J-FAIL", 0o755)
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	afero.WriteFile(fs, "/tmp/posters/J-FAIL/.rekey-OLD.json", witness, 0o644)
 	s := NewJobStore(repo, nil, nil, "/tmp", nil, fs)
 	require.NotNil(t, s)
@@ -918,7 +918,7 @@ func TestReconcileRekeyOldPathStatError(t *testing.T) {
 	dir := "/tmp/posters/JOB-W1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-full.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
@@ -934,7 +934,7 @@ func TestReconcileRekeyWitnessSweepError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/tmp/posters/JOB-W1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "NEW", 1), nil)
@@ -954,7 +954,7 @@ func TestReconcilePromoteCanonStatNonNotExist(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg"), []byte("x"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -972,7 +972,7 @@ func TestReconcilePromoteBakStatNonNotExist(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -989,7 +989,7 @@ func TestReconcilePromoteWitnessSweepError(t *testing.T) {
 	dir := "/tmp/posters/JOB-W1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -1005,7 +1005,7 @@ func TestReconcileCropWitnessSweepError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/tmp/posters/JOB-W1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
@@ -1023,7 +1023,7 @@ func TestReconcileCropStagedFullSweepError(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "stage-x.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "stage-x-full.jpg"), []byte("full"), 0o644))
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
@@ -1115,7 +1115,7 @@ func TestReconcilePromoteCanonReadFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1133,7 +1133,7 @@ func TestReconcilePromoteCanonRemoveFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new-uncommitted"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1149,7 +1149,7 @@ func TestReconcilePromoteBakRenameFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1164,7 +1164,7 @@ func TestReconcilePromoteBakRenameFail(t *testing.T) {
 func TestReconcilePromoteNoBakHashMismatchRemoveFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg"), []byte("new-uncommitted"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1179,7 +1179,7 @@ func TestReconcilePromoteNoBakHashMismatchRemoveFail(t *testing.T) {
 func TestReconcilePromoteNoBakCanonReadFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg"), []byte("new-uncommitted"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full"))}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1194,7 +1194,7 @@ func TestReconcilePromoteNoBakCanonReadFail(t *testing.T) {
 func TestReconcilePromoteNoBakOldSHAEmptyRemoveFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{}})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0, OldSHA: map[string]string{}})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
@@ -1228,7 +1228,7 @@ func TestReconcilePromoteCommittedSweepError(t *testing.T) {
 	dir := "/tmp/posters/JOB-W1"
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -1245,7 +1245,7 @@ func TestStartStaleTempCleanupReconcileSuccess(t *testing.T) {
 	dir := "/tmp/posters/JOB-S"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-full.jpg"), []byte("new"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD", NewID: "NEW", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-S").Return(witnessJobRowRev(t, "OLD", 0), nil)
@@ -1402,7 +1402,7 @@ func TestReconcilePromoteWitnessSweepErrorAfterBakSweepSuccess(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1-full.jpg.bak"), []byte("old"), 0o644))
-	witness, _ := json.Marshal(promoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
+	witness, _ := json.Marshal(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x", ResultID: "res-1", PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
@@ -1419,7 +1419,7 @@ func TestReconcileCropSweepErrorsAfterPromoteSuccess(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "stage-x.jpg"), []byte("new"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "stage-x-full.jpg"), []byte("full"), 0o644))
-	witness, _ := json.Marshal(cropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
+	witness, _ := json.Marshal(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "stage-x", CroppedURL: cropWitnessFixtureURL, PrevRevision: 0})
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, cropWitnessFixtureURL, 1), nil)

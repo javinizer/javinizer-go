@@ -117,7 +117,7 @@ func TestRekeyWitnessPinSkipsMovielessPart(t *testing.T) {
 	require.Error(t, m3.UpdateMovieFamily(context.Background(), &models.Movie{ID: "MIX-N9"}))
 	data, rerr := afero.ReadFile(base3, filepath.Join(dir3, ".rekey-MIX-9.json"))
 	require.NoError(t, rerr, "witness retained")
-	var w rekeyWitness
+	var w poster.RekeyWitness
 	require.NoError(t, json.Unmarshal(data, &w))
 	assert.Equal(t, "res-ok", w.ResultID, "pin follows the MOVIE-bearing part, not the failed sibling")
 	assert.Equal(t, okRevision, w.PrevRevision, "revision matches the pinned part")
@@ -461,7 +461,7 @@ func TestRekeyWitnessPinnedResultID(t *testing.T) {
 	require.Error(t, m3.UpdateMovieFamily(context.Background(), &models.Movie{ID: "SSNI-N7"}))
 	data, rerr := afero.ReadFile(base3, filepath.Join(dir3, ".rekey-SSNI-R7.json"))
 	require.NoError(t, rerr, "witness retained on incomplete rollback")
-	var w rekeyWitness
+	var w poster.RekeyWitness
 	require.NoError(t, json.Unmarshal(data, &w))
 	assert.Equal(t, "res-3", w.ResultID, "initiating result pinned")
 	assert.Equal(t, "SSNI-R7", w.OldID)
@@ -475,7 +475,7 @@ func TestReconcileRekeyScopedToPinnedResult(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9-full.jpg"), []byte("newfull"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-9.jpg"), []byte("newcrop"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "OLD-9.jpg"), []byte("oldcrop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-9", NewID: "NEW-9", PrevRevision: 0, ResultID: "res-a"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9", PrevRevision: 0, ResultID: "res-a"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD-9.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(envelopeRow(t, "JOB-W1", map[string]*resultstore.MovieResult{

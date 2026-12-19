@@ -14,6 +14,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
 // codex r41 P2b: a failed reverse rename must NOT sweep the witness — it is
@@ -26,7 +27,7 @@ func (alwaysFailRenameFS) Rename(string, string) error { return errors.New("simu
 func TestReconcileRekeyWitnessesRetainsWitnessOnReversalFailure(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-9.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})
 	wpath := filepath.Join(dir, ".rekey-OLD-9.json")
 	require.NoError(t, afero.WriteFile(base, wpath, witness, 0o644))
 
@@ -51,7 +52,7 @@ func TestNewJobStoreReconcilesWitnessesAtStartup(t *testing.T) {
 	dir := "/tmp/posters/JOB-W2"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "NEW-22.jpg"), []byte("crop"), 0o644))
-	witness, _ := json.Marshal(rekeyWitness{OldID: "OLD-22", NewID: "NEW-22"})
+	witness, _ := json.Marshal(poster.RekeyWitness{OldID: "OLD-22", NewID: "NEW-22"})
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".rekey-OLD-22.json"), witness, 0o644))
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
