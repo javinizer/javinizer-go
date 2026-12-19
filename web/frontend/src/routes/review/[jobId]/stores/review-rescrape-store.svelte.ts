@@ -1,4 +1,5 @@
 import * as m from '$lib/paraglide/messages';
+import { getErrorMessage } from '$lib/utils';
 import { SvelteMap } from 'svelte/reactivity';
 import type {
 	BatchJobResponse,
@@ -261,7 +262,7 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 			if (deps.isCurrentOperation && !deps.isCurrentOperation(targetJobId, targetGeneration)) {
 				return;
 			}
-			const errorMessage = error instanceof Error ? error.message : String(error);
+			const errorMessage = getErrorMessage(error, String(error));
 			deps.toastError(m.review_bulk_rescrape_failed({ error: errorMessage }));
 		} finally {
 			if (!deps.isCurrentOperation || deps.isCurrentOperation(targetJobId, targetGeneration)) {
@@ -395,7 +396,7 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		} catch (error) {
 			if (deps.isCurrentOperation && !deps.isCurrentOperation(operationJobId, operationGeneration))
 				return;
-			const errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+			const errorMessage = getErrorMessage(error, JSON.stringify(error));
 			deps.toastError(
 				(effectiveManualSearchMode ? 'Manual search failed: ' : 'Rescrape failed: ') + errorMessage,
 			);

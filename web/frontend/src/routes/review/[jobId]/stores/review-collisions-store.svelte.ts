@@ -1,5 +1,6 @@
 import * as m from '$lib/paraglide/messages';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import type {
 	BatchJobResponse,
 	Config,
@@ -124,7 +125,7 @@ export function createReviewCollisionsStore(deps: ReviewCollisionsStoreDeps) {
 			signature = sig;
 		} catch (err) {
 			if (deps.getJobId() === targetJobId && myEpoch === epoch)
-				error = err instanceof Error ? err.message : m.review_video_review_failed();
+				error = getErrorMessage(err, m.review_video_review_failed());
 		} finally {
 			if (myEpoch === epoch) pending = false;
 		}

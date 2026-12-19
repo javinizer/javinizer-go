@@ -13,3 +13,13 @@ export function formatBytes(bytes: number): string {
 	const i = Math.floor(Math.log(bytes) / Math.log(k));
 	return `${formatNumber(parseFloat((bytes / Math.pow(k, i)).toFixed(2)))} ${sizes[i]}`;
 }
+
+export function getErrorMessage(error: unknown, fallback: string): string {
+	return error instanceof Error ? error.message : fallback;
+}
+
+export function formatDiffValue(v: string | number | boolean | null | undefined): string {
+	if (v === null || v === undefined || v === '') return '—';
+	if (typeof v === 'boolean') return v ? 'true' : 'false';
+	return String(v);
+}

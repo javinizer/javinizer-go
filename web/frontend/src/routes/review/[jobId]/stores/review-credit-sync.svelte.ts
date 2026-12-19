@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { BatchJobResponse, FileResult, Movie } from '$lib/api/types';
 import { toastStore } from '$lib/stores/toast';
+import { getErrorMessage } from '$lib/utils';
 import type { BeginCreditMutation } from '$lib/utils/credit-mutation';
 import { getCreditGuidance } from '../logic/credit-guidance';
 import type { FileStatus } from '../logic/organize-controller';
@@ -203,8 +204,7 @@ export function createReviewCreditSync(deps: ReviewCreditSyncDeps) {
 			)
 				return;
 			if (refreshed.error) {
-				collisionRefreshError =
-					refreshed.error instanceof Error ? refreshed.error.message : m.review_refresh_error();
+				collisionRefreshError = getErrorMessage(refreshed.error, m.review_refresh_error());
 				return;
 			}
 			if (!refreshed.data || refreshed.data.id !== targetJobId) {
@@ -249,7 +249,7 @@ export function createReviewCreditSync(deps: ReviewCreditSyncDeps) {
 				refreshToken !== collisionRefreshToken
 			)
 				return;
-			collisionRefreshError = error instanceof Error ? error.message : m.review_refresh_error();
+			collisionRefreshError = getErrorMessage(error, m.review_refresh_error());
 		} finally {
 			if (refreshToken === collisionRefreshToken) collisionRefreshPending = false;
 		}

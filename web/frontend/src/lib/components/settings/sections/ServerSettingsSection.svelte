@@ -7,6 +7,7 @@
 	import FormNumberInput from '$lib/components/settings/FormNumberInput.svelte';
 	import UpgradeAction from '$lib/components/UpgradeAction.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { toastStore } from '$lib/stores/toast';
 	import type { VersionStatusResponse, SettingsConfig } from '$lib/api/types';
 
@@ -41,7 +42,7 @@
 				toastStore.success(m.settings_server_latest_version_toast());
 			}
 		} catch (e) {
-			toastStore.error(m.settings_server_version_check_failed({ error: e instanceof Error ? e.message : m.common_unknown_error() }));
+			toastStore.error(m.settings_server_version_check_failed({ error: getErrorMessage(e, m.common_unknown_error()) }));
 		} finally {
 			isCheckingVersion = false;
 		}

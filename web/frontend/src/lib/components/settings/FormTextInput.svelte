@@ -11,6 +11,7 @@
 		disabled?: boolean;
 		pattern?: string;
 		id?: string;
+		type?: 'text' | 'password';
 	}
 
 	let {
@@ -22,7 +23,8 @@
 		onblur,
 		disabled = false,
 		pattern,
-		id = `text-${generateUUID()}`
+		id = `text-${generateUUID()}`,
+		type = 'text'
 	}: Props = $props();
 
 	function handleInput(event: Event) {
@@ -47,7 +49,7 @@
 	</div>
 	<div class="form-control flex-1">
 		<input
-			type="text"
+			{type}
 			{id}
 			bind:value
 			oninput={handleInput}

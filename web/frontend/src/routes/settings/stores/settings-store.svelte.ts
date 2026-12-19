@@ -2,6 +2,7 @@ import * as m from '$lib/paraglide/messages';
 import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 import { untrack } from 'svelte';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import { createConfigQuery } from '$lib/query/queries';
 import { toastStore } from '$lib/stores/toast';
 import { applySavedLocale } from '$lib/i18n/locale';
@@ -99,7 +100,7 @@ export function createSettingsStore(): SettingsStore {
 			error = null;
 			toastStore.success(m.settings_config_reloaded_toast(), 4000);
 		} catch (e) {
-			const msg = e instanceof Error ? e.message : m.settings_config_reload_failed();
+			const msg = getErrorMessage(e, m.settings_config_reload_failed());
 			error = null;
 			toastStore.error(msg, 5000);
 		} finally {
@@ -166,7 +167,7 @@ export function createSettingsStore(): SettingsStore {
 			});
 			translationModelOptions = data.models || [];
 		} catch (e) {
-			const msg = e instanceof Error ? e.message : m.settings_models_fetch_failed();
+			const msg = getErrorMessage(e, m.settings_models_fetch_failed());
 			toastStore.error(msg, 5000);
 			translationModelOptions = [];
 		} finally {

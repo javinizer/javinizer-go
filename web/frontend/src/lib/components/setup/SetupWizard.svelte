@@ -3,6 +3,7 @@
 	import { cubicOut, quintOut } from 'svelte/easing';
 	import { scale } from 'svelte/transition';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { BaseClient } from '$lib/api/clients/common';
 	import { toastStore } from '$lib/stores/toast';
 	import { getThemeStore } from '$lib/stores/theme.svelte';
@@ -155,7 +156,7 @@
 			credentialsRegistered = true;
 		onSessionCreated?.();
 		} catch (e) {
-			error = e instanceof Error ? e.message : m.setup_err_create_admin();
+			error = getErrorMessage(e, m.setup_err_create_admin());
 		} finally {
 			submitting = false;
 		}
@@ -219,7 +220,7 @@
 			toastStore.success(m.setup_toast_complete(), 4000);
 			onComplete();
 		} catch (e) {
-			error = e instanceof Error ? e.message : m.setup_err_save_config();
+			error = getErrorMessage(e, m.setup_err_save_config());
 		} finally {
 			submitting = false;
 		}

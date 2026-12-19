@@ -27,6 +27,7 @@
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import RevertConfirmationModal from '$lib/components/RevertConfirmationModal.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { retryDmmPreview } from '$lib/utils/dmm-preview';
 	import { toastStore } from '$lib/stores/toast';
 	import { getRevertibleOperationCount } from '$lib/utils/revertible';
@@ -183,7 +184,7 @@
 			const result = await apiClient.deleteHistoryBulk({ older_than_days: olderThanDays });
 			toastStore.success(m.jobs_history_deleted({ deleted: result.deleted, days: olderThanDays }));
 		} catch (e) {
-			toastStore.error(m.jobs_history_clean_failed({ error: e instanceof Error ? e.message : m.common_unknown_error() }));
+			toastStore.error(m.jobs_history_clean_failed({ error: getErrorMessage(e, m.common_unknown_error()) }));
 		} finally {
 			isCleaningHistory = false;
 		}
@@ -199,7 +200,7 @@
 			const result = await apiClient.deleteEvents({ older_than_days: olderThanDays });
 			toastStore.success(m.jobs_events_deleted({ deleted: result.deleted, days: olderThanDays }));
 		} catch (e) {
-			toastStore.error(m.jobs_events_clean_failed({ error: e instanceof Error ? e.message : m.common_unknown_error() }));
+			toastStore.error(m.jobs_events_clean_failed({ error: getErrorMessage(e, m.common_unknown_error()) }));
 		} finally {
 			isCleaningEvents = false;
 		}

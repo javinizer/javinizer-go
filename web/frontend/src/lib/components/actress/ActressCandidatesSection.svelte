@@ -7,6 +7,7 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import type { Actress, CandidateListResponse, CandidatePromotionRequest } from '$lib/api/types';
 
 	let {
@@ -70,7 +71,7 @@
 		},
 		onError: (error, input) => {
 			serverErrors[candidateKey(input.candidate)] =
-				error instanceof Error ? error.message : m.candidates_promotion_failed();
+				getErrorMessage(error, m.candidates_promotion_failed());
 		}
 	}));
 
@@ -106,7 +107,7 @@
 		},
 		onError: (error, input) => {
 			serverErrors[candidateKey(input.candidate)] =
-				error instanceof Error ? error.message : m.candidates_queue_update_failed();
+				getErrorMessage(error, m.candidates_queue_update_failed());
 		}
 	}));
 

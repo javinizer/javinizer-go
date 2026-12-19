@@ -187,10 +187,6 @@
 			await revertOperationMutation.mutateAsync({ ...newRevertAttempt(revertTargetMovieId), movieId: revertTargetMovieId });
 		}
 	}
-
-	function formatDate(dateStr: string) {
-		return formatDateTime(dateStr);
-	}
 </script>
 
 <div class="w-full px-4 py-8 lg:px-6">
@@ -225,9 +221,9 @@
 					<StatusBadge status={getStatusFromJobStatus(jobStatus)} />
 					<span>{m.jobs_file_count_short({ count: operations.length })}</span>
 					{#if job.organized_at}
-						<span>{formatDate(job.organized_at)}</span>
+						<span>{formatDateTime(job.organized_at)}</span>
 					{:else if job.started_at}
-						<span>{formatDate(job.started_at)}</span>
+						<span>{formatDateTime(job.started_at)}</span>
 					{/if}
 				</div>
 			</div>
@@ -253,24 +249,24 @@
 						{/if}
 						<div>
 							<span class="text-muted-foreground">{m.jobs_summary_started()}</span>
-							<span class="ml-2">{formatDate(job.started_at)}</span>
+							<span class="ml-2">{formatDateTime(job.started_at)}</span>
 						</div>
 						{#if job.completed_at}
 							<div>
 								<span class="text-muted-foreground">{m.jobs_summary_completed()}</span>
-								<span class="ml-2">{formatDate(job.completed_at)}</span>
+								<span class="ml-2">{formatDateTime(job.completed_at)}</span>
 							</div>
 						{/if}
 						{#if job.organized_at}
 							<div>
 								<span class="text-muted-foreground">{m.jobs_summary_organized()}</span>
-								<span class="ml-2">{formatDate(job.organized_at)}</span>
+								<span class="ml-2">{formatDateTime(job.organized_at)}</span>
 							</div>
 						{/if}
 						{#if job.reverted_at}
 							<div>
 								<span class="text-muted-foreground">{m.jobs_summary_reverted()}</span>
-								<span class="ml-2">{formatDate(job.reverted_at)}</span>
+								<span class="ml-2">{formatDateTime(job.reverted_at)}</span>
 							</div>
 						{/if}
 					</div>

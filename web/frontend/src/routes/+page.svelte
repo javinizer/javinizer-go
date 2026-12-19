@@ -257,10 +257,6 @@
 		return Math.min(index * 30, 240);
 	}
 
-	function formatDate(dateStr: string): string {
-		return formatDateTime(dateStr);
-	}
-
 	function operationLabel(operation: string): string {
 		const labels: Record<string, string> = {
 			scrape: m.home_op_scrape(),
@@ -495,7 +491,7 @@
 														<span class="text-xs text-muted-foreground truncate max-w-44">{run.movie_id}</span>
 													{/if}
 												</div>
-												<div class="text-xs text-muted-foreground">{formatDate(run.created_at)}</div>
+												<div class="text-xs text-muted-foreground">{formatDateTime(run.created_at)}</div>
 											</div>
 											{#if run.error_message}
 												<p class="text-xs text-red-600 mt-1 line-clamp-1">{run.error_message}</p>

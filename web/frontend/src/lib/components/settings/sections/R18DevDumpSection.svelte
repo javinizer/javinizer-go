@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { formatNumber, formatDateTime } from '$lib/i18n/format';
-	import { formatBytes } from '$lib/utils';
+	import { formatBytes, getErrorMessage } from '$lib/utils';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import { apiClient as api } from '$lib/api/client';
 	import { websocketStore } from '$lib/stores/websocket';
@@ -75,7 +75,7 @@
 			return nextStatus;
 		} catch (e) {
 			if (requestVersion === statusRequestVersion && operationVersion === dumpOperationVersion) {
-				error = e instanceof Error ? e.message : m.settings_r18dev_fetch_status_failed();
+				error = getErrorMessage(e, m.settings_r18dev_fetch_status_failed());
 			}
 		} finally {
 			if (requestVersion === statusRequestVersion) loading = false;
@@ -93,7 +93,7 @@
 			// Poll status to show progress until the dump appears or an error occurs.
 			await pollDownloadProgress();
 		} catch (e) {
-			downloadError = e instanceof Error ? e.message : m.settings_r18dev_download_failed_generic();
+			downloadError = getErrorMessage(e, m.settings_r18dev_download_failed_generic());
 			downloading = false;
 		}
 	}
@@ -113,7 +113,7 @@
 			await api.r18dev.uploadDump(file);
 			await pollDownloadProgress();
 		} catch (e) {
-			downloadError = e instanceof Error ? e.message : m.settings_r18dev_upload_failed();
+			downloadError = getErrorMessage(e, m.settings_r18dev_upload_failed());
 			downloading = false;
 		}
 	}
@@ -262,7 +262,7 @@
 		try {
 			searchResult = await api.r18dev.searchDump(searchQuery.trim());
 		} catch (e) {
-			searchError = e instanceof Error ? e.message : m.settings_r18dev_search_failed();
+			searchError = getErrorMessage(e, m.settings_r18dev_search_failed());
 		}
 	}
 
@@ -277,7 +277,7 @@
 			await api.r18dev.clearDump();
 			await fetchStatus();
 		} catch (e) {
-			downloadError = e instanceof Error ? e.message : m.settings_r18dev_clear_failed();
+			downloadError = getErrorMessage(e, m.settings_r18dev_clear_failed());
 		} finally {
 			clearing = false;
 			showClearConfirm = false;
@@ -299,7 +299,7 @@
 			// Revert on error
 			dumpEnabled = !dumpEnabled;
 			if (dump) dump.enabled = dumpEnabled;
-			downloadError = e instanceof Error ? e.message : m.settings_r18dev_update_config_failed();
+			downloadError = getErrorMessage(e, m.settings_r18dev_update_config_failed());
 		}
 	}
 

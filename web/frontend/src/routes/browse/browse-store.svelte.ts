@@ -3,6 +3,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import { toastStore } from '$lib/stores/toast';
 import { startJob } from '$lib/stores/background-job.svelte';
 import { goto } from '$app/navigation';
@@ -719,10 +720,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		scan: (folder) => scanRequest(folder, true),
 		onResolved: (folder, result) => {
 			if ('error' in result) {
-				toastStore.error(
-					result.error instanceof Error ? result.error.message : m.browse_scan_dir_failed(),
-					5000,
-				);
+				toastStore.error(getErrorMessage(result.error, m.browse_scan_dir_failed()), 5000);
 				return;
 			}
 			rememberMovieIds(result.matched);
@@ -779,7 +777,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				5000,
 			);
 		} catch (error) {
-			toastStore.error(error instanceof Error ? error.message : m.browse_scan_dir_failed(), 5000);
+			toastStore.error(getErrorMessage(error, m.browse_scan_dir_failed()), 5000);
 		} finally {
 			scanning = false;
 		}
@@ -843,7 +841,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 				5000,
 			);
 		} catch (error) {
-			const errorMessage = error instanceof Error ? error.message : m.browse_batch_failed_generic();
+			const errorMessage = getErrorMessage(error, m.browse_batch_failed_generic());
 			toastStore.error(errorMessage, 7000);
 		} finally {
 			scraping = false;

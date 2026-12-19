@@ -25,6 +25,7 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import type { EventItem, EventStatsResponse, HealthResponse } from '$lib/api/types';
 	import { formatDateTime, formatDate } from '$lib/i18n/format';
 
@@ -123,7 +124,7 @@
 			hasLoadedOnce = true;
 		} catch (e) {
 			if (seq !== requestSeq) return;
-			error = e instanceof Error ? e.message : m.logs_load_failed();
+			error = getErrorMessage(e, m.logs_load_failed());
 			if (!hasLoadedOnce) { events = []; }
 		} finally {
 			if (seq === requestSeq) {

@@ -1,3 +1,4 @@
+import { getErrorMessage } from '$lib/utils';
 import type {
 	BatchJobResponse,
 	FileResultErrorCode,
@@ -156,11 +157,11 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		const expectedPaths = new Set(deps.getExpectedOrganizeFilePaths());
 		for (const [filePath, result] of Object.entries(job.results ?? {})) {
 			if (job.excluded?.[filePath] || !result.movie || !expectedPaths.has(filePath)) continue;
-			const recoveryWarning = result.recovery_warning || (
-				activeApplyGeneration !== undefined && job.apply_generation === activeApplyGeneration
+			const recoveryWarning =
+				result.recovery_warning ||
+				(activeApplyGeneration !== undefined && job.apply_generation === activeApplyGeneration
 					? deps.getFileStatuses().get(filePath)?.recovery_warning
-					: undefined
-			);
+					: undefined);
 			// Warning certifies filesystem publication even when its failed receipt
 			// write leaves a prior attempt's Failed status in the result store.
 			if (recoveryWarning) {
@@ -251,7 +252,10 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 					message || `All files ${action} successfully! Redirecting in 5 seconds...`,
 					8000,
 				);
-				organizeRedirectTimer = setTimeout(() => deps.navigateBrowse(completedApplyGeneration), redirectDelayMs);
+				organizeRedirectTimer = setTimeout(
+					() => deps.navigateBrowse(completedApplyGeneration),
+					redirectDelayMs,
+				);
 			}
 		}, completionDelayMs);
 	}
@@ -339,7 +343,7 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 					return;
 				}
 			} catch (e) {
-				lastPollError = e instanceof Error ? e.message : String(e);
+				lastPollError = getErrorMessage(e, String(e));
 			}
 
 			if (Date.now() - startedAt >= pollTimeoutMs) {
@@ -509,7 +513,7 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			deps.setOrganizing(false);
 			clearOrganizePollTimer();
 			deps.onApplyRejected?.();
-			const errorMessage = e instanceof Error ? e.message : 'Failed to start organize';
+			const errorMessage = getErrorMessage(e, 'Failed to start organize');
 			deps.toastError(errorMessage, 7000);
 		}
 	}
@@ -571,7 +575,7 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			deps.setOrganizeStatus('failed');
 			deps.setOrganizing(false);
 			clearOrganizePollTimer();
-			const errorMessage = e instanceof Error ? e.message : 'Failed to start update';
+			const errorMessage = getErrorMessage(e, 'Failed to start update');
 			deps.toastError(errorMessage, 7000);
 		}
 	}
@@ -653,7 +657,8 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			(msg.status === 'organized' || msg.status === 'updated' || msg.status === 'replaced') &&
 			msg.file_path
 		) {
-			const recoveryWarning = msg.recovery_warning || deps.getFileStatuses().get(msg.file_path)?.recovery_warning;
+			const recoveryWarning =
+				msg.recovery_warning || deps.getFileStatuses().get(msg.file_path)?.recovery_warning;
 			updateFileStatus(msg.file_path, {
 				status: msg.status === 'replaced' ? 'replaced' : 'success',
 				...(recoveryWarning ? { recovery_warning: recoveryWarning } : {}),
@@ -694,7 +699,8 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 			lastOrganizeOperation = recovery.organizeOperation;
 			lastRecoveryFailedPaths = Object.keys(recovery.failed);
 			for (const [filePath, result] of Object.entries(job?.results ?? {})) {
-				if (result.status === 'failed' && !result.recovery_warning && result.movie) lastRecoveryFailedPaths.push(filePath);
+				if (result.status === 'failed' && !result.recovery_warning && result.movie)
+					lastRecoveryFailedPaths.push(filePath);
 			}
 			lastRecoveryFailedPaths = Array.from(new Set(lastRecoveryFailedPaths));
 			lastUpdateOptions = structuredClone(recovery.updateOptions);
@@ -717,7 +723,8 @@ export function createOrganizeController(deps: OrganizeControllerDeps) {
 		}
 		for (const [filePath, result] of Object.entries(job?.results ?? {})) {
 			if (
-				result.status === 'failed' && !result.recovery_warning &&
+				result.status === 'failed' &&
+				!result.recovery_warning &&
 				eligiblePaths.has(filePath) &&
 				!recovery?.failed[filePath]
 			) {

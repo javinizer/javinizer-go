@@ -4,6 +4,7 @@ import { browser } from '$app/environment';
 import { beforeNavigate, goto } from '$app/navigation';
 import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import type {
 	BatchJobResponse,
 	FileResult,
@@ -648,8 +649,7 @@ export function createReviewState(
 		getCropBox: () => posterCropController.cropBox,
 		getQueryClient: () => queryClient,
 		onRefreshFailure: (refreshErr) => {
-			creditSync.collisionRefreshError =
-				refreshErr instanceof Error ? refreshErr.message : m.review_refresh_error();
+			creditSync.collisionRefreshError = getErrorMessage(refreshErr, m.review_refresh_error());
 		},
 		onRefreshSuccess: () => {
 			creditSync.collisionRefreshError = null;

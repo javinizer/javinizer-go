@@ -7,6 +7,7 @@
 	import { toastStore } from '$lib/stores/toast';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
 	import { saveJsonFile } from '$lib/utils/download';
+	import { getErrorMessage } from '$lib/utils';
 	import {
 		Trash2,
 		Plus,
@@ -428,7 +429,7 @@
 			});
 		} catch (err) {
 			toastStore.error(
-				labels.invalidJson(err instanceof Error ? err.message : String(err)),
+				labels.invalidJson(getErrorMessage(err, String(err))),
 				4000,
 			);
 		} finally {
