@@ -43,6 +43,8 @@ var (
 	mgstageIDPartsStrict = regexp.MustCompile(`(?i)^([a-z0-9]+)-([0-9]+[a-z]?)$`)
 	mgstageCompactIDRe   = regexp.MustCompile(`^(\d{2,4}[A-Z]{2,8})(\d{3,5}[A-Z]?)$`)
 	mgstageLettersOnlyRe = regexp.MustCompile(`^[A-Z]+$`)
+	mgstageStarRe        = regexp.MustCompile(`star_(\d+)`)
+	mgstageVotesRe       = regexp.MustCompile(`(\d+)`)
 	mgstageDigitsOnlyRe  = regexp.MustCompile(`^\d+$`)
 )
 
@@ -194,10 +196,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 
 // GetURL attempts to find the URL for a given movie ID using MGStage search
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	foundURL, err := s.searchByID(ctx, id)
 	if err == nil && foundURL != "" {
 		return foundURL, nil
@@ -332,7 +330,7 @@ func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (
 
 // Search searches for and scrapes metadata for a given movie ID with context support
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	url, err := s.getURLCtx(ctx, id)
+	url, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -741,10 +739,9 @@ func extractRating(doc *goquery.Document) *models.Rating {
 	// Look for elements with star_ class
 	var rating float64
 
-	starRe := regexp.MustCompile(`star_(\d+)`)
 	doc.Find(".star_, [class*='star']").EachWithBreak(func(i int, sel *goquery.Selection) bool {
 		class, _ := sel.Attr("class")
-		matches := starRe.FindStringSubmatch(class)
+		matches := mgstageStarRe.FindStringSubmatch(class)
 		if len(matches) > 1 {
 			if val, err := strconv.ParseFloat(matches[1], 64); err == nil {
 				rating = val / 5.0
@@ -755,10 +752,9 @@ func extractRating(doc *goquery.Document) *models.Rating {
 	})
 
 	var votes int
-	votesRe := regexp.MustCompile(`(\d+)`)
 	doc.Find(".review_cnt, .evaluator_cnt").EachWithBreak(func(i int, sel *goquery.Selection) bool {
 		text := sel.Text()
-		matches := votesRe.FindStringSubmatch(text)
+		matches := mgstageVotesRe.FindStringSubmatch(text)
 		if len(matches) > 1 {
 			votes, _ = strconv.Atoi(matches[1])
 			return false

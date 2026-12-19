@@ -7,6 +7,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
@@ -89,7 +90,7 @@ func TestOfflineRateLimitCancellationPreventsFetch(t *testing.T) {
 	}))}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	body, status, err := s.fetchPageCtx(ctx, "https://www.jav321.com/video/ABC-123")
+	body, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.jav321.com/video/ABC-123", "Jav321", true)
 	require.Empty(t, body)
 	require.Zero(t, status)
 	require.ErrorIs(t, err, context.Canceled)

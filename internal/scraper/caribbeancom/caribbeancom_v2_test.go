@@ -237,7 +237,7 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	html, status, err := scraper.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/test")
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.caribbeancom.com/test", "Caribbeancom", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "hello")
@@ -258,7 +258,7 @@ func TestFetchPageCtxV2_Non200(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, status, err := scraper.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/nonexistent")
+	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.caribbeancom.com/nonexistent", "Caribbeancom", true)
 	require.NoError(t, err)
 	assert.Equal(t, 404, status)
 }

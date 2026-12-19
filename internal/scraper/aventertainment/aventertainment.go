@@ -33,6 +33,9 @@ var (
 	caribRegex       = regexp.MustCompile(`(?i)^carib(?:bean)?[_-](\d{6})[_-](\d{3})$`)
 	runtimeClockRe   = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::\d{2})?`)
 	runtimeMinuteRe  = regexp.MustCompile(`(?i)(\d{1,3})\s*(?:min|minutes|分)`)
+	runtimeLabelRe   = regexp.MustCompile(`(?is)(?:収録時間|再生時間|runtime|running\s*time)\s*</span>\s*<span class="value">\s*([^<]+)`)
+	runtimeApxRe     = regexp.MustCompile(`(?is)Apx\.?\s*(\d{1,3})\s*Min`)
+	runtimeDigitsRe  = regexp.MustCompile(`(\d{1,3})`)
 	dateRegex        = regexp.MustCompile(`(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2}|\d{4}/\d{2}/\d{2})`)
 )
 
@@ -129,7 +132,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "AVEntertainment", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
 	}
@@ -180,11 +183,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	return "", false
 }
 
-// GetURL resolves a detail page URL from movie ID.
-func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
 func classifyAVEProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -204,7 +202,8 @@ func classifyAVEProbeError(ctx context.Context, status int, err error) (abort bo
 	return false, nil
 }
 
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
+// GetURL resolves a detail page URL from movie ID.
+func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -227,7 +226,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 			return "", ctxErr
 		}
 		searchURL := s.applyLanguage(s.baseURL + endpoint)
-		html, status, err := s.fetchPageCtx(ctx, searchURL)
+		html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, searchURL, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
 			abort, probeErr := classifyAVEProbeError(ctx, status, err)
 			if abort {
@@ -271,7 +270,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 			return "", ctxErr
 		}
 		candidate := candidateOrder[i]
-		html, status, err := s.fetchPageCtx(ctx, candidate)
+		html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, candidate, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
 			abort, probeErr := classifyAVEProbeError(ctx, status, err)
 			if abort {
@@ -308,12 +307,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("AVEntertainment scraper is disabled")
 	}
 
-	detailURL, err := s.getURLCtx(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "AVEntertainment", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
 	}
@@ -504,10 +503,10 @@ func parseDate(raw string) *time.Time {
 
 func findRuntime(html string) string {
 	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`(?is)(?:収録時間|再生時間|runtime|running\s*time)\s*</span>\s*<span class="value">\s*([^<]+)`),
+		runtimeLabelRe,
 		runtimeClockRe,
 		runtimeMinuteRe,
-		regexp.MustCompile(`(?is)Apx\.?\s*(\d{1,3})\s*Min`),
+		runtimeApxRe,
 	} {
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
 			return m[0]
@@ -528,7 +527,7 @@ func parseRuntime(raw string) int {
 			return v
 		}
 	}
-	if m := regexp.MustCompile(`(\d{1,3})`).FindStringSubmatch(raw); len(m) >= 2 {
+	if m := runtimeDigitsRe.FindStringSubmatch(raw); len(m) >= 2 {
 		if v, err := strconv.Atoi(m[1]); err == nil {
 			return v
 		}
@@ -870,10 +869,6 @@ func (s *scraper) applyLanguage(rawURL string) string {
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "AVEntertainment", true)
 }
 
 func matchIDToken(token string) string {

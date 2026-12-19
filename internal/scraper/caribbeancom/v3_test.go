@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,7 +82,7 @@ func TestFetchPageCtxV3_Non200(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, status, err := scraper.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/test")
+	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.caribbeancom.com/test", "Caribbeancom", true)
 	require.NoError(t, err)
 	assert.Equal(t, 404, status)
 }
@@ -141,12 +142,12 @@ func TestGetURLCtxV3(t *testing.T) {
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "")
+		_, err := scraper.GetURL(context.Background(), "")
 		require.Error(t, err)
 	})
 
 	t.Run("URL input", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "https://www.caribbeancom.com/moviepages/012345-001/")
+		url, err := scraper.GetURL(context.Background(), "https://www.caribbeancom.com/moviepages/012345-001/")
 		require.NoError(t, err)
 		assert.Contains(t, url, "012345-001")
 	})

@@ -250,7 +250,7 @@ func TestGetURLCtx_Miss3_ContextCancelledDuringWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := scraper.getURLCtx(ctx, "CTX-001")
+	_, err := scraper.GetURL(ctx, "CTX-001")
 	require.ErrorContains(t, err, context.Canceled.Error())
 	// Should be "DMM search cancelled" since context was cancelled
 	assert.Contains(t, err.Error(), "movie not found")
@@ -292,7 +292,7 @@ func TestGetURLCtx_Miss3_SearchFailsFallsThroughToDirectURLs(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(&dmmTestTransport{server: server})
 
-	url, err := scraper.getURLCtx(context.Background(), "DRCT-001")
+	url, err := scraper.GetURL(context.Background(), "DRCT-001")
 	// Either succeeds with a direct URL or fails with "no scrapable URL"
 	if err != nil {
 		assert.Contains(t, err.Error(), "no scrapable URL")

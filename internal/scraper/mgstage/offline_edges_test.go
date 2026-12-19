@@ -10,8 +10,8 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +35,9 @@ func TestOfflineEdgesSiblingMetadata(t *testing.T) {
 	require.Len(t, cast, 2)
 	require.Equal(t, "山田 花子", cast[0].JapaneseName)
 	require.Equal(t, "佐藤 花子", cast[1].JapaneseName)
-	require.NoError(t, validateScraperSettings(&models.ScraperSettings{}))
+	reg := scraperutil.NewScraperRegistry()
+	Register(reg)
+	require.Nil(t, reg.GetValidateFn("mgstage"))
 }
 
 func TestOfflineEdgesRedirectedDetailAndMissingTrailer(t *testing.T) {

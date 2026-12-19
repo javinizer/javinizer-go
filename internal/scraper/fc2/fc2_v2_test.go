@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -204,7 +205,7 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	html, status, err := scraper.fetchPageCtx(context.Background(), "https://adult.contents.fc2.com/test")
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://adult.contents.fc2.com/test", "FC2", false)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "hello")
@@ -225,7 +226,7 @@ func TestFetchPageCtxV2_Non200(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, status, err := scraper.fetchPageCtx(context.Background(), "https://adult.contents.fc2.com/nonexistent")
+	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://adult.contents.fc2.com/nonexistent", "FC2", false)
 	require.NoError(t, err)
 	assert.Equal(t, 404, status)
 }

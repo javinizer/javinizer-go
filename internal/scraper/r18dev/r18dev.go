@@ -180,33 +180,11 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, fmt.Errorf("failed to extract ID from URL: %w", err)
 	}
 
-	logging.Debugf("R18.dev ScrapeURL: Extracted ID %s from URL %s", id, redactLogURL(urlStr))
+	logging.Debugf("R18.dev ScrapeURL: Extracted ID %s from URL %s", id, scraperutil.RedactSourceURL(urlStr))
 
-	resp, err := s.doRequestWithRetryCtx(ctx, urlStr)
+	data, _, err := s.fetchCombinedJSON(ctx, urlStr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch data from R18.dev: %w", err)
-	}
-
-	if resp.StatusCode() != 200 {
-		return nil, models.NewScraperStatusError(
-			"R18.dev",
-			resp.StatusCode(),
-			fmt.Sprintf("R18.dev returned status code %d", resp.StatusCode()),
-		)
-	}
-
-	contentType := resp.Header().Get("Content-Type")
-	if strings.Contains(contentType, "text/html") {
-		return nil, models.NewScraperNotFoundError("R18.dev", "movie not found on R18.dev (returned HTML)")
-	}
-
-	var data r18Response
-	if err := json.Unmarshal(resp.Body(), &data); err != nil {
-		bodyPreview := string(resp.Body())
-		if len(bodyPreview) > 200 {
-			bodyPreview = bodyPreview[:200]
-		}
-		return nil, fmt.Errorf("failed to parse R18.dev response (preview: %s): %w", bodyPreview, err)
+		return nil, err
 	}
 
 	// A compact ID supplied in the URL has explicit content-ID provenance.
@@ -219,15 +197,11 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	if rawContentIDURL && !remasterid.RawCIDEqual(data.ContentID, id) {
 		return nil, models.NewScraperNotFoundError("R18.dev", "response content ID does not match the requested URL")
 	}
-	res, err := s.parseResponse(ctx, &data, urlStr)
+	res, err := s.parseResponse(ctx, data, urlStr)
 	if err == nil {
 		res, err = guardRemasterResultWithIdentity(id, res, rawContentIDURL || remasterid.IsRawCIDShape(id))
 	}
 	return res, err
-}
-
-func redactLogURL(rawURL string) string {
-	return scraperutil.RedactSourceURL(rawURL)
 }
 
 // ResolveDownloadProxyForHost declares R18.dev-owned media hosts for downloader proxy routing.
@@ -236,10 +210,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	normalized := normalizeID(id)
 	return fmt.Sprintf(apiURL, normalized), nil
 }
@@ -532,7 +502,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		finalURL = resolvedURL
 	} else {
 		// Fallback: use normalized ID URL (normalization is total; it cannot error)
-		finalURL, _ = s.getURLCtx(ctx, id)
+		finalURL, _ = s.GetURL(ctx, id)
 		logging.Debugf("R18: Using normalized ID URL (no content-id found): %s", finalURL)
 	}
 
@@ -568,17 +538,14 @@ func (s *scraper) fetchAndParseCandidate(ctx context.Context, url, wantContentID
 	return res, nil
 }
 
-// fetchAndParseCombined fetches the combined-detail JSON for url and parses it
-// into a ScraperResult. Non-200 status codes, HTML payloads, and malformed
-// JSON all surface as errors so callers can fail over to the next candidate.
-func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string) (*models.ScraperResult, error) {
+func (s *scraper) fetchCombinedJSON(ctx context.Context, url string) (*r18Response, []byte, error) {
 	resp, err := s.doRequestWithRetryCtx(ctx, url)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch data from R18.dev: %w", err)
+		return nil, nil, fmt.Errorf("failed to fetch data from R18.dev: %w", err)
 	}
 
 	if resp.StatusCode() != 200 {
-		return nil, models.NewScraperStatusError(
+		return nil, nil, models.NewScraperStatusError(
 			"R18.dev",
 			resp.StatusCode(),
 			fmt.Sprintf("R18.dev returned status code %d", resp.StatusCode()),
@@ -587,7 +554,7 @@ func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string
 
 	contentType := resp.Header().Get("Content-Type")
 	if strings.Contains(contentType, "text/html") {
-		return nil, models.NewScraperNotFoundError("R18.dev", "movie not found on R18.dev (returned HTML)")
+		return nil, nil, models.NewScraperNotFoundError("R18.dev", "movie not found on R18.dev (returned HTML)")
 	}
 
 	var data r18Response
@@ -596,14 +563,26 @@ func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string
 		if len(bodyPreview) > 200 {
 			bodyPreview = bodyPreview[:200]
 		}
-		return nil, fmt.Errorf("failed to parse R18.dev response (preview: %s): %w", bodyPreview, err)
+		return nil, nil, fmt.Errorf("failed to parse R18.dev response (preview: %s): %w", bodyPreview, err)
 	}
 
-	if marker, series := classifyRemaster(queryID); marker != "" && !remasterid.IsRawCIDShape(queryID) && !markerVariationAccept(resp.Body(), queryID, marker, series) {
+	return &data, resp.Body(), nil
+}
+
+// fetchAndParseCombined fetches the combined-detail JSON for url and parses it
+// into a ScraperResult. Non-200 status codes, HTML payloads, and malformed
+// JSON all surface as errors so callers can fail over to the next candidate.
+func (s *scraper) fetchAndParseCombined(ctx context.Context, url, queryID string) (*models.ScraperResult, error) {
+	data, body, err := s.fetchCombinedJSON(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+
+	if marker, series := classifyRemaster(queryID); marker != "" && !remasterid.IsRawCIDShape(queryID) && !markerVariationAccept(body, queryID, marker, series) {
 		return nil, models.NewScraperNotFoundError("R18.dev", "response conflicts with the requested remaster identity")
 	}
 
-	return s.parseResponse(ctx, &data, url)
+	return s.parseResponse(ctx, data, url)
 }
 
 // parseResponse converts R18 API response to ScraperResult.

@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -270,6 +271,6 @@ func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, err := s.fetchPageCtx(ctx, "http://127.0.0.1:1/nonexistent")
+	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "http://127.0.0.1:1/nonexistent", "FC2", false)
 	assert.Error(t, err)
 }

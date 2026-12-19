@@ -120,7 +120,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		id = ""
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, rawURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "DLgetchu", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
 	}
@@ -134,10 +134,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	return parseDetailPage(doc, html, rawURL, id), nil
-}
-
-func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
 }
 
 func classifyDLGetchuProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
@@ -159,7 +155,7 @@ func classifyDLGetchuProbeError(ctx context.Context, status int, err error) (abo
 	return false, nil
 }
 
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
+func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -175,7 +171,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 			return "", ctxErr
 		}
 		candidate := fmt.Sprintf("%s/i/item%s", s.baseURL, numericID)
-		_, status, err := s.fetchPageCtx(ctx, candidate)
+		_, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, candidate, "DLgetchu", true)
 		if err == nil && status == http.StatusOK {
 			return candidate, nil
 		}
@@ -194,7 +190,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	// The section pages (/, /gcosin/, /gcosl/) ignore search_keyword and
 	// list new arrivals, so only search_list.php searches.
 	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.baseURL, url.QueryEscape(id))
-	html, status, err := s.fetchPageCtx(ctx, searchURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, searchURL, "DLgetchu", true)
 	if err != nil || status != http.StatusOK {
 		if _, probeErr := classifyDLGetchuProbeError(ctx, status, err); probeErr != nil {
 			return "", probeErr
@@ -224,12 +220,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("DLgetchu scraper is disabled")
 	}
 
-	detailURL, err := s.getURLCtx(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "DLgetchu", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
 	}
@@ -390,10 +386,6 @@ func normalizeFullWidthDigits(v string) string {
 		"９", "9",
 	)
 	return replacer.Replace(v)
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "DLgetchu", true)
 }
 
 func stripTags(v string) string {

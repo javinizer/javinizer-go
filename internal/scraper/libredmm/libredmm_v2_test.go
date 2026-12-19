@@ -320,7 +320,7 @@ func TestGetURLCtxV2(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	url, err := scraper.getURLCtx(context.Background(), "IPX-123")
+	url, err := scraper.GetURL(context.Background(), "IPX-123")
 	require.NoError(t, err)
 	assert.Contains(t, url, "IPX-123")
 }
@@ -335,7 +335,7 @@ func TestGetURLCtxV2_EmptyID(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, err := scraper.getURLCtx(context.Background(), "")
+	_, err := scraper.GetURL(context.Background(), "")
 	require.Error(t, err)
 }
 

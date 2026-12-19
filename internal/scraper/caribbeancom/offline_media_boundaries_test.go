@@ -6,6 +6,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
@@ -21,7 +22,7 @@ func TestFetchPageCancellationAndChallenge(t *testing.T) {
 	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	body, status, err := s.fetchPageCtx(ctx, "https://www.caribbeancom.com/")
+	body, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.caribbeancom.com/", "Caribbeancom", true)
 	require.Empty(t, body)
 	require.Zero(t, status)
 	require.ErrorIs(t, err, context.Canceled)
@@ -31,7 +32,7 @@ func TestFetchPageCancellationAndChallenge(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
 	}))
-	body, status, err = s.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/")
+	body, status, err = scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/", "Caribbeancom", true)
 	require.Empty(t, body)
 	require.Equal(t, 200, status)
 	require.Equal(t, 1, calls)

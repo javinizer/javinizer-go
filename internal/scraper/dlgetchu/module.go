@@ -1,6 +1,7 @@
 package dlgetchu
 
 import (
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -11,21 +12,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "dlgetchu",
 		Description: "DLGetchu",
 		Options: []models.ScraperOption{
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds to avoid rate limiting",
-				Type:        "number",
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(5000),
-				Unit:        "ms",
-			},
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "DLGetchu base URL",
-				Type:        "string",
-			},
+			scraperutil.RateLimitOption(),
+			scraperutil.BaseURLOption("DLGetchu base URL", ""),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,
@@ -36,6 +24,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
 			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr), nil
 		},
-		ValidateFn: validateScraperSettings,
+		ValidateFn: func(ss *models.ScraperSettings) error {
+			return config.ValidateHTTPBaseURL("dlgetchu.base_url", ss.BaseURL)
+		},
 	})
 }

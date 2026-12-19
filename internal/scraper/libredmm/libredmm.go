@@ -253,7 +253,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	if normalized, ok := normalizeMovieURL(urlStr, s.baseURL); ok {
 		targetURL = normalized
 	} else {
-		targetURL, err = s.getURLCtx(ctx, id)
+		targetURL, err = s.GetURL(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("failed to normalize URL: %w", err)
 		}
@@ -275,10 +275,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -302,7 +298,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
 	}
 
-	targetURL, err := s.getURLCtx(ctx, id)
+	targetURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}

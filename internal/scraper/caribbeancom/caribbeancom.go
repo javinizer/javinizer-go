@@ -109,7 +109,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Caribbeancom", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Caribbeancom detail page: %w", err)
 	}
@@ -152,10 +152,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -180,12 +176,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("caribbeancom scraper is disabled")
 	}
 
-	detailURL, err := s.getURLCtx(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Caribbeancom", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Caribbeancom detail page: %w", err)
 	}
@@ -635,8 +631,4 @@ func (s *scraper) applyLanguage(rawURL string) string {
 	}
 
 	return u.String()
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "Caribbeancom", true)
 }

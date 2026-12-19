@@ -11,23 +11,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "xcity",
 		Description: "XCITY (high-res images)",
 		Options: []models.ScraperOption{
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "XCITY base URL",
-				Type:        "string",
-				Default:     defaultBaseURL,
-			},
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds",
-				Type:        "number",
-				Default:     1000,
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(60000),
-				Unit:        "ms",
-			},
+			scraperutil.BaseURLOption("XCITY base URL", defaultBaseURL),
+			scraperutil.DefaultRateLimitOption(1000, 60000),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

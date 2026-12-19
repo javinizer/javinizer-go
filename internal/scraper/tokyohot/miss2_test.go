@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -120,7 +121,7 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 
 func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
-	_, err := s.getURLCtx(context.Background(), "")
+	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
@@ -129,7 +130,7 @@ func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
-	url, err := s.getURLCtx(context.Background(), "https://www.tokyo-hot.com/product/N1234/")
+	url, err := s.GetURL(context.Background(), "https://www.tokyo-hot.com/product/N1234/")
 	require.NoError(t, err)
 	assert.Contains(t, url, "tokyo-hot.com")
 }
@@ -140,7 +141,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := s.fetchPageCtx(ctx, "https://www.tokyo-hot.com/product/N1234/")
+	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
 	require.Error(t, err)
 }
 
@@ -159,7 +160,7 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, _, err := s.fetchPageCtx(context.Background(), "https://www.tokyo-hot.com/product/N1234/")
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
 	require.Error(t, err)
 }
 

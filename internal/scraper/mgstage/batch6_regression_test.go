@@ -38,7 +38,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 			}, nil
 		}))
 		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(context.Background(), "GANA-2850")
+		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok)
@@ -63,7 +63,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 			}, nil
 		}))
 		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(context.Background(), "GANA-2850")
+		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok)
@@ -84,7 +84,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 			return nil, errors.New("connection reset")
 		}))
 		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(context.Background(), "GANA-2850")
+		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "connection reset")
 		assert.Equal(t, int32(2), hits.Load())

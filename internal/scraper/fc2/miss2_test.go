@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -198,7 +199,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := s.fetchPageCtx(ctx, "https://adult.contents.fc2.com/article/12345/")
+	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
 	require.Error(t, err)
 }
 
@@ -217,7 +218,7 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, _, err := s.fetchPageCtx(context.Background(), "https://adult.contents.fc2.com/article/12345/")
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
 	require.Error(t, err)
 }
 
@@ -225,7 +226,7 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
-	url, err := s.getURLCtx(context.Background(), "https://adult.contents.fc2.com/article/12345/")
+	url, err := s.GetURL(context.Background(), "https://adult.contents.fc2.com/article/12345/")
 	require.NoError(t, err)
 	assert.Contains(t, url, "12345")
 }

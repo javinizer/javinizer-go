@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,10 +33,14 @@ func TestOfflineEdgesConstructorInvalidProxy(t *testing.T) {
 }
 
 func TestOfflineEdgesSettingsValidation(t *testing.T) {
+	reg := scraperutil.NewScraperRegistry()
+	Register(reg)
+	validate := reg.GetValidateFn("javdb")
+	require.NotNil(t, validate)
 	for _, base := range []string{"", "https://javdb.com", "http://127.0.0.1:8080"} {
-		require.NoError(t, validateScraperSettings(&models.ScraperSettings{BaseURL: base}))
+		require.NoError(t, validate(&models.ScraperSettings{BaseURL: base}))
 	}
-	require.Error(t, validateScraperSettings(&models.ScraperSettings{BaseURL: "ftp://javdb.com"}))
+	require.Error(t, validate(&models.ScraperSettings{BaseURL: "ftp://javdb.com"}))
 }
 
 func TestOfflineEdgesScrapeTransportFailure(t *testing.T) {

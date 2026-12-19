@@ -11,32 +11,12 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "caribbeancom",
 		Description: "Caribbeancom",
 		Options: []models.ScraperOption{
-			{
-				Key:         "language",
-				Label:       "Language",
-				Description: "Language for metadata fields",
-				Type:        "select",
-				Default:     "ja",
-				Choices: []models.ScraperChoice{
-					{Value: "ja", Label: "Japanese"},
-					{Value: "en", Label: "English"},
-				},
-			},
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds to avoid rate limiting",
-				Type:        "number",
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(5000),
-				Unit:        "ms",
-			},
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "Caribbeancom base URL (leave default unless you need a mirror)",
-				Type:        "string",
-			},
+			scraperutil.LanguageOption("ja",
+				models.ScraperChoice{Value: "ja", Label: "Japanese"},
+				models.ScraperChoice{Value: "en", Label: "English"},
+			),
+			scraperutil.RateLimitOption(),
+			scraperutil.BaseURLOption("Caribbeancom base URL (leave default unless you need a mirror)", ""),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

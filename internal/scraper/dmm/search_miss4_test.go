@@ -355,7 +355,7 @@ func TestGetURLCtx_Miss4_RateLimitWaitFailsForQuery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := scraper.getURLCtx(ctx, "RLQ-001")
+	_, err := scraper.GetURL(ctx, "RLQ-001")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
 
@@ -438,7 +438,7 @@ func TestGetURLCtx_Miss4_ContextCancelledMidSearch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := scraper.getURLCtx(ctx, "MID-001")
+	_, err := scraper.GetURL(ctx, "MID-001")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
 
@@ -460,7 +460,7 @@ func TestGetURLCtx_Miss4_SearchRequestFails(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(&errorRoundedTripper{})
 
-	_, err := scraper.getURLCtx(context.Background(), "SRF-001")
+	_, err := scraper.GetURL(context.Background(), "SRF-001")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connection refused")
 }
@@ -587,7 +587,7 @@ func TestGetURLCtx_Miss4_LowPriorityTriggersDirectURLs(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(&dmmTestTransport{server: server})
 
-	url, err := scraper.getURLCtx(context.Background(), "LOWP-001")
+	url, err := scraper.GetURL(context.Background(), "LOWP-001")
 	if err != nil {
 		// Acceptable - may not find a valid URL
 		assert.Contains(t, err.Error(), "no scrapable URL")

@@ -431,7 +431,7 @@ func TestGetURLCtx_Miss_CancelledRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := scraper.getURLCtx(ctx, "CNC-001")
+	_, err := scraper.GetURL(ctx, "CNC-001")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -613,7 +613,7 @@ func TestGetURLCtx_Miss_RateLimitCancelled(t *testing.T) {
 	require.NoError(t, scraper.rateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	_, err := scraper.getURLCtx(ctx, "CNC-001")
+	_, err := scraper.GetURL(ctx, "CNC-001")
 	require.Error(t, err)
 	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)

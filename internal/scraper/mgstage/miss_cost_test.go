@@ -55,7 +55,7 @@ func newSiteScraper(t *testing.T, products ...string) (*scraper, *mgstageSite) {
 func TestGetURL_MissCost(t *testing.T) {
 	s, site := newSiteScraper(t)
 
-	_, err := s.getURLCtx(context.Background(), "EBWH-189")
+	_, err := s.GetURL(context.Background(), "EBWH-189")
 
 	se, ok := models.AsScraperError(err)
 	require.True(t, ok, "error %v", err)
@@ -70,7 +70,7 @@ func TestGetURL_MissCost(t *testing.T) {
 func TestGetURL_GuessedPrefixHit(t *testing.T) {
 	s, site := newSiteScraper(t, "259LUXU-1500")
 
-	got, err := s.getURLCtx(context.Background(), "LUXU-1500")
+	got, err := s.GetURL(context.Background(), "LUXU-1500")
 
 	require.NoError(t, err)
 	assert.Equal(t, "https://www.mgstage.com/product/product_detail/259LUXU-1500/", got)

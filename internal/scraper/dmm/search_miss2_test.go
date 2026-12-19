@@ -276,7 +276,7 @@ func TestGetURLCtx_Miss2_ContentIDResolutionFailure(t *testing.T) {
 		assert.Equal(t, searchURLFor("nomap001"), r.URL.String())
 		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
 	}))
-	_, err := scraper.getURLCtx(context.Background(), "NO-MAP-001")
+	_, err := scraper.GetURL(context.Background(), "NO-MAP-001")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "movie not found")
 	assert.Equal(t, 1, calls)

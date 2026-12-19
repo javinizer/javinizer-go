@@ -1,6 +1,7 @@
 package libredmm
 
 import (
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -11,21 +12,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "libredmm",
 		Description: "LibreDMM (Fanza, MGStage, SOD, FC2)",
 		Options: []models.ScraperOption{
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds to avoid rate limiting",
-				Type:        "number",
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(5000),
-				Unit:        "ms",
-			},
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "LibreDMM base URL (aggregates Fanza, MGStage, SOD, FC2 sources)",
-				Type:        "string",
-			},
+			scraperutil.RateLimitOption(),
+			scraperutil.BaseURLOption("LibreDMM base URL (aggregates Fanza, MGStage, SOD, FC2 sources)", ""),
 			{
 				Key:         "placeholder_threshold",
 				Label:       "Placeholder Threshold",
@@ -52,6 +40,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
 			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr, deps.DownloadProxy), nil
 		},
-		ValidateFn: validateScraperSettings,
+		ValidateFn: func(ss *models.ScraperSettings) error {
+			return config.ValidateHTTPBaseURL("libredmm.base_url", ss.BaseURL)
+		},
 	})
 }

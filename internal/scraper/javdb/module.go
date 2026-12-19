@@ -1,6 +1,7 @@
 package javdb
 
 import (
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -11,21 +12,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "javdb",
 		Description: "JavDB",
 		Options: []models.ScraperOption{
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds to avoid rate limiting",
-				Type:        "number",
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(5000),
-				Unit:        "ms",
-			},
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "JavDB base URL (leave default unless you need a mirror)",
-				Type:        "string",
-			},
+			scraperutil.RateLimitOption(),
+			scraperutil.BaseURLOption("JavDB base URL (leave default unless you need a mirror)", ""),
 			{
 				Key:         "use_flaresolverr",
 				Label:       "Use FlareSolverr",
@@ -42,6 +30,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
 			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr), nil
 		},
-		ValidateFn: validateScraperSettings,
+		ValidateFn: func(ss *models.ScraperSettings) error {
+			return config.ValidateHTTPBaseURL("javdb.base_url", ss.BaseURL)
+		},
 	})
 }

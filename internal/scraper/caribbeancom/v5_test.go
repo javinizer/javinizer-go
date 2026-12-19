@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -623,7 +624,7 @@ func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	body, status, err := s.fetchPageCtx(context.Background(), target)
+	body, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, target, "Caribbeancom", true)
 	require.ErrorIs(t, err, fetchErr)
 	assert.Empty(t, body)
 	assert.Zero(t, status)
