@@ -476,6 +476,58 @@ func (s *organizeStrategy) Plan(match models.FileMatchInfo, movie *models.Movie,
 	}, nil
 }
 
+func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan) (bool, *fsutil.BoundInstallIdentity, error) {
+	overwroteOccupiedDest := false
+	var installedIdentity *fsutil.BoundInstallIdentity
+	move := func() error {
+		if plan.overwriteAuthorized {
+			identical, sameIn, err := classifyAuthorizedDestination(fs, plan.SourcePath, plan.TargetPath)
+			if err != nil {
+				return err
+			}
+			if identical || sameIn {
+				return nil
+			}
+		} else {
+			identical, sameIn, err := refuseExistingDestination(fs, plan.SourcePath, plan.TargetPath)
+			if err != nil {
+				return err
+			}
+			if identical || sameIn {
+				return nil
+			}
+		}
+
+		if err := fs.MkdirAll(plan.TargetDir, config.DirPerm); err != nil {
+			return fmt.Errorf("failed to create directory: %w", err)
+		}
+
+		if !plan.overwriteAuthorized {
+			if plan.verifiedSourceProof != nil {
+				moved, moveErr := fsutil.MoveFileNoReplaceVerifiedMode(fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
+				installedIdentity = moved
+				if moveErr != nil {
+					return mapNoReplaceRefusal(moveErr, plan.TargetPath)
+				}
+				return nil
+			}
+			if err := fsutil.MoveFileNoReplace(fs, plan.SourcePath, plan.TargetPath); err != nil {
+				return mapNoReplaceRefusal(err, plan.TargetPath)
+			}
+			return nil
+		}
+
+		replaced, mErr := moveFileDestReplaced(fs, plan.SourcePath, plan.TargetPath)
+		foldMovePublishCrumb(&overwroteOccupiedDest, replaced)
+		return mErr
+	}
+
+	err := withDestDirSharedLock(plan.TargetDir, func() error {
+		return withDestFileLock(plan.TargetPath, move)
+	})
+	return overwroteOccupiedDest, installedIdentity, err
+}
+
 func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 	result := &OrganizeResult{
 		OriginalPath:           plan.SourcePath,
@@ -486,130 +538,35 @@ func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) 
 		ShouldGenerateMetadata: true,
 	}
 
-	// No-op: source already at target, nothing to do
 	if !plan.WillMove {
 		return result, nil
 	}
 
-	// Move path: moveFiles=true (default) — rename source to target
 	if plan.moveFiles {
-		// overwroteOccupiedDest records that THIS execution replaced a
-		// bytes-bearing destination the authorization suppressed, keyed to
-		// the PUBLISH-BOUND replacement signal of the move's own publish
-		// (PR #249 codex P2): an occupant vacated before the publish never
-		// crumbs, an occupant planted before the publish always does — even
-		// inside the classify → publish window under held (process-local)
-		// locks. The no-op (identical / same-inode) and refused lanes never
-		// set it; a replacement-free failure answers false exactly like
-		// them, while a failed publish that STILL displaced resident bytes
-		// (publish-completed ambiguity; the post-publish identity break /
-		// republish-exhaustion family) keeps the crumb ON the FAILED result
-		// — see foldMovePublishCrumb.
-		overwroteOccupiedDest := false
-		// installedIdentity is the moved object's publish-proven identity: the
-		// verified composite re-proves the object it installed, and the result
-		// carries that proof so the caller never re-derives it from the
-		// destination NAME after a foreign writer could have replanted it
-		// (codex P1, PRRT_kwDORn9KaM6p3Dq1).
-		var installedIdentity *fsutil.BoundInstallIdentity
-		move := func() error {
-			if plan.overwriteAuthorized {
-				// Authorized: still classify (#224 Phase C) — symlink/dir dests
-				// refuse regardless of authorization; file dests replace; self
-				// and same-inode stay no-ops even here. The classification
-				// carries NO crumb evidence anymore: the publish's own bound
-				// replacement signal keys it below.
-				identical, sameIn, err := classifyAuthorizedDestination(s.fs, plan.SourcePath, plan.TargetPath)
-				if err != nil {
-					return err
-				}
-				if identical || sameIn {
-					return nil
-				}
-			} else {
-				identical, sameIn, err := refuseExistingDestination(s.fs, plan.SourcePath, plan.TargetPath)
-				if err != nil {
-					return err
-				}
-				if identical || sameIn {
-					return nil // same path or same file — nothing to move
-				}
-			}
+		return s.executeMove(plan, result)
+	}
+	return s.executeCopyOrLink(plan, result)
+}
 
-			if err := s.fs.MkdirAll(plan.TargetDir, config.DirPerm); err != nil {
-				return fmt.Errorf("failed to create directory: %w", err)
-			}
-
-			if !plan.overwriteAuthorized {
-				// #224: the atomic no-replace composite — a foreign writer
-				// claiming the name after classification conflicts atomically
-				// instead of being replaced by the rename inside the window.
-				// A caller-bound admission proof routes through the verified
-				// twin: the source OBJECT — never merely its pathname — is what
-				// gets consumed, take-aside and re-proven before publication
-				// (codex P1, the validation→publication window).
-				if plan.verifiedSourceProof != nil {
-					moved, moveErr := fsutil.MoveFileNoReplaceVerifiedMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
-					installedIdentity = moved
-					if moveErr != nil {
-						return mapNoReplaceRefusal(moveErr, plan.TargetPath)
-					}
-					return nil
-				}
-				if err := fsutil.MoveFileNoReplace(s.fs, plan.SourcePath, plan.TargetPath); err != nil {
-					return mapNoReplaceRefusal(err, plan.TargetPath)
-				}
-				return nil
-			}
-			// Publish-bound crumb: the move's own publish reports whether an
-			// occupied destination not aliasing the source was displaced AT the
-			// publish instant — the same-device leg probes at rename adjacency,
-			// the cross-device fallback inherits the staged publish's bound
-			// signal — so a foreign plant/vacate after the classification above
-			// can neither forge nor hide it. The retained crumb folds on the
-			// displacement answer ALONE, failure included (see
-			// foldMovePublishCrumb): a failed publish that still displaced
-			// resident bytes keeps its crumb on the FAILED result below.
-			replaced, mErr := moveFileDestReplaced(s.fs, plan.SourcePath, plan.TargetPath)
-			foldMovePublishCrumb(&overwroteOccupiedDest, replaced)
-			if mErr != nil {
-				return mErr
-			}
-			return nil
-		}
-
-		// Shared dir lock: concurrent organizes into one directory proceed in parallel
-		// (only the per-file lock serializes same-file collisions), while an in-place
-		// directory rename elsewhere drains us before it may move the directory.
-		err := withDestDirSharedLock(plan.TargetDir, func() error {
-			return withDestFileLock(plan.TargetPath, move)
-		})
-		result.InstalledIdentity = installedIdentity
-		if err != nil {
-			result.Error = err
-			// A failed publish that displaced resident bytes keeps its crumb in
-			// EVERY failed-with-displacement class (publish-completed ambiguity;
-			// the post-publish identity break / republish-exhaustion family —
-			// see foldMovePublishCrumb): the resident's bytes were destroyed
-			// by a publish that LANDED, so the audit warning rides the FAILED
-			// result's Warnings for the console/history/eventlog consumers.
-			// Moved stays false (the source is retained): this is never
-			// journaled as a clean move/replace — the revert ledger keeps its
-			// single failed row, not a completed-operation row alongside it.
-			if overwroteOccupiedDest {
-				result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
-			}
-			return result, result.Error
-		}
-
-		result.Moved = true
-		// Force-overwrite audit crumb: the replace actually landed — keep the
-		// resident bytes' replacement visible to every audit consumer.
+func (s *organizeStrategy) executeMove(plan *OrganizePlan, result *OrganizeResult) (*OrganizeResult, error) {
+	overwroteOccupiedDest, installedIdentity, err := classifyAndPublishMove(s.fs, plan)
+	result.InstalledIdentity = installedIdentity
+	if err != nil {
+		result.Error = err
 		if overwroteOccupiedDest {
 			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 		}
-		return result, nil
+		return result, result.Error
 	}
+
+	result.Moved = true
+	if overwroteOccupiedDest {
+		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
+	}
+	return result, nil
+}
+
+func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *OrganizeResult) (*OrganizeResult, error) {
 
 	// Copy/link path (absorbed from CopyWithLinkMode)
 	if len(plan.Conflicts) > 0 {
