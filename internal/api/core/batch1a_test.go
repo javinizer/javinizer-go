@@ -14,6 +14,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
@@ -46,7 +47,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 			},
 		}
 		dlSpecific := models.ProxyConfig{Enabled: true, Profile: "dl"}
-		got := ResolveMediaProxyProfile(globalProxy, dlSpecific)
+		got := httpclient.ResolveMediaProxyProfile(globalProxy, dlSpecific)
 		require.NotNil(t, got)
 		assert.Equal(t, "http://dl.example.com:8080", got.URL)
 
@@ -57,15 +58,15 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 				"standalone": {URL: "http://standalone.example.com:8080"},
 			},
 		}
-		got = ResolveMediaProxyProfile(models.ProxyConfig{Enabled: false}, dlStandalone)
+		got = httpclient.ResolveMediaProxyProfile(models.ProxyConfig{Enabled: false}, dlStandalone)
 		require.NotNil(t, got)
 		assert.Equal(t, "http://standalone.example.com:8080", got.URL)
 
-		got = ResolveMediaProxyProfile(globalProxy, models.ProxyConfig{Enabled: false})
+		got = httpclient.ResolveMediaProxyProfile(globalProxy, models.ProxyConfig{Enabled: false})
 		require.NotNil(t, got)
 		assert.Equal(t, "http://global.example.com:8080", got.URL)
 
-		got = ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{})
+		got = httpclient.ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{})
 		assert.Nil(t, got)
 	})
 
@@ -77,7 +78,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 
 		t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "invalid-cidr, 127.0.0.1/32")
 
-		directClient := NewMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, 5*time.Second)
+		directClient := httpclient.NewMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, 5*time.Second)
 		require.NotNil(t, directClient)
 		directTr, ok := directClient.Transport.(*http.Transport)
 		require.True(t, ok)
@@ -90,7 +91,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 				"main": {URL: proxySrv.URL},
 			},
 		}
-		proxiedClient := NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second)
+		proxiedClient := httpclient.NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second)
 		require.NotNil(t, proxiedClient)
 		require.NotNil(t, proxiedClient.Transport)
 		_, isRawTransport := proxiedClient.Transport.(*http.Transport)
@@ -106,7 +107,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 				"main": {URL: "://invalid-url"},
 			},
 		}
-		fallbackClient := NewMediaProxyHTTPClient(badProxy, models.ProxyConfig{}, 5*time.Second)
+		fallbackClient := httpclient.NewMediaProxyHTTPClient(badProxy, models.ProxyConfig{}, 5*time.Second)
 		require.NotNil(t, fallbackClient)
 		fallbackTr, ok := fallbackClient.Transport.(*http.Transport)
 		require.True(t, ok)

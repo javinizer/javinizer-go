@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-var newTempImageHTTPClient = core.NewAdaptiveMediaProxyHTTPClient
+var newTempImageHTTPClient = httpclient.NewAdaptiveMediaProxyHTTPClient
 
 // serveTempPoster serves temporarily cropped posters from the configured temp directory.
 // These are created during batch scraping for preview in the review page.
@@ -188,7 +188,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			defer func() { _ = staleFile.Close() }()
 		}
 
-		if err := core.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
+		if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
 			if staleFile != nil && serveStaleFile(c, staleFile, staleCT) {
 				return
 			}
@@ -297,7 +297,7 @@ func writeImageBody(c *gin.Context, body []byte) {
 }
 
 func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string, resolvers ...models.DownloadProxyResolver) {
-	if err := core.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
+	if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
 		logging.Warnf("image proxy: blocked %s: %v", redactImageURL(downloadURL), err)
 		c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
 		return

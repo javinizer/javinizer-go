@@ -101,23 +101,26 @@ func TestResolveScraperDownloadProxy_NilGlobalProxyConfig(t *testing.T) {
 func TestResolveProfile_NilGlobalProxy_Miss(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
 		httpCfg: HTTPClientConfig{
+			GlobalProxyConfig: &models.ProxyConfig{
+				Enabled:  true,
+				Profiles: map[string]models.ProxyProfile{},
+			},
 			GlobalProxy: nil,
 		},
 	}
-	// When the profile name doesn't exist and GlobalProxy is nil, resolveProfile returns nil
-	result := c.resolveProfile("nonexistent", &models.ProxyConfig{
-		Enabled:  true,
-		Profiles: map[string]models.ProxyProfile{},
-	})
-	// Unknown profile falls back to GlobalProxy, which is nil
+	result := c.resolveScraperDownloadProxy(&models.ProxyConfig{Enabled: true, Profile: "nonexistent"}, nil)
 	assert.Nil(t, result, "unknown profile with nil GlobalProxy should return nil")
 }
-
-// --- resolveProfile: inherits URL and credentials from global ---
 
 func TestResolveProfile_InheritsURLFromGlobal(t *testing.T) {
 	c := &adaptiveDownloaderHTTPClient{
 		httpCfg: HTTPClientConfig{
+			GlobalProxyConfig: &models.ProxyConfig{
+				Enabled: true,
+				Profiles: map[string]models.ProxyProfile{
+					"partial": {Username: "localuser"},
+				},
+			},
 			GlobalProxy: &models.ProxyProfile{
 				URL:      "http://global:8080",
 				Username: "globaluser",
@@ -125,12 +128,7 @@ func TestResolveProfile_InheritsURLFromGlobal(t *testing.T) {
 			},
 		},
 	}
-	result := c.resolveProfile("partial", &models.ProxyConfig{
-		Enabled: true,
-		Profiles: map[string]models.ProxyProfile{
-			"partial": {Username: "localuser"}, // URL missing → inherit from global
-		},
-	})
+	result := c.resolveScraperDownloadProxy(&models.ProxyConfig{Enabled: true, Profile: "partial"}, nil)
 	require.NotNil(t, result)
 	assert.Equal(t, "http://global:8080", result.URL, "should inherit URL from global")
 	assert.Equal(t, "localuser", result.Username, "should keep local username")
