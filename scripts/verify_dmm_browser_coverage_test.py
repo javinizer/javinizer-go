@@ -13,7 +13,7 @@ class NativeBrowserCoverageProofTests(unittest.TestCase):
             "TestNativeBrowserCancellationAfterNavigation/fetch",
             "TestNativeBrowserCancellationAfterNavigation/scrape_url",
         ]
-        lines = {"browser.go": [171, 174, 175, 190, 191, 192, 193, 196, 197, 198, 201], "search.go": [502]}
+        lines = {"browser.go": [146, 149, 150, 165, 166, 167, 168, 171, 172, 173, 176], "search.go": [502]}
         with tempfile.TemporaryDirectory() as root:
             root = pathlib.Path(root)
             log = root / "test.log"
@@ -43,7 +43,7 @@ class NativeBrowserCoverageProofTests(unittest.TestCase):
                 self.assertNotEqual(self.verify(skip_test=test).returncode, 0)
 
     def test_cancellation_error_paths_must_be_covered(self):
-        for missing in [("browser.go", 171), ("search.go", 502)]:
+        for missing in [("browser.go", 146), ("search.go", 502)]:
             with self.subTest(missing=missing):
                 result = self.verify(miss_line=missing)
                 self.assertNotEqual(result.returncode, 0)

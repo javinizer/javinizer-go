@@ -25,7 +25,7 @@ def main() -> None:
     if not rows or rows[0] != "mode: atomic":
         raise SystemExit("expected nonempty atomic coverage profile")
     target = "github.com/javinizer/javinizer-go/internal/scraper/dmm/browser.go"
-    expected = {171, 174, 175, 190, 191, 192, 193, 196, 197, 198, 201}
+    expected = {146, 149, 150, 165, 166, 167, 168, 171, 172, 173, 176}
     public_target = "github.com/javinizer/javinizer-go/internal/scraper/dmm/search.go"
     expected_by_file = {target: expected, public_target: {502}}
     covered = {filename: set() for filename in expected_by_file}
