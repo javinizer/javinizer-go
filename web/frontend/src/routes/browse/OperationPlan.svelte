@@ -25,7 +25,6 @@
 		ScalarMergeStrategy,
 	} from '$lib/api/types';
 	import { arrayStrategyLabel, scalarStrategyLabel } from '$lib/apply-plan';
-	import { STORAGE_KEY_OUTPUT, saveStoredPath } from './browse-helpers';
 	import type { createBrowseStore } from './browse-store.svelte';
 	import VideoOperationSelector from './VideoOperationSelector.svelte';
 
@@ -165,7 +164,7 @@
 									<PathInput
 										id="apply-destination"
 										bind:value={store.destinationPath}
-										onchange={(v) => saveStoredPath(STORAGE_KEY_OUTPUT, v)}
+										onchange={(v) => store.setDestinationPath(v)}
 										placeholder={m.browse_destination_placeholder()}
 										whitelistPaths={store.config?.api?.security?.allowed_directories ?? []}
 										ariaDescribedby={errorId}

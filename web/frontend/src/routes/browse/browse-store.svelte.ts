@@ -250,7 +250,10 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	let selectedVideoOperation: VideoOperation | null = $state(
 		bootstrappedPlan?.video_operation ?? null,
 	);
-	let nfoOverride = $derived(readNFOOverride(selectedProfileId));
+	const nfoOverrides = new SvelteMap<string, NFOOutputPolicy>();
+	let nfoOverride = $derived(
+		nfoOverrides.get(selectedProfileId.trim()) ?? readNFOOverride(selectedProfileId),
+	);
 	let effectiveNFO = $derived(
 		nfoOverride ??
 			selectedProfile?.default_apply_plan?.nfo_output ??
@@ -295,8 +298,13 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 			if (!raw) return;
 			const saved = JSON.parse(raw) as Partial<BrowseScrapeState>;
 			if (saved.version === 2) {
-				if (saved.nfoOverride === 'write' || saved.nfoOverride === 'skip')
-					nfoOverride = saved.nfoOverride;
+				if (saved.nfoOverride === 'write' || saved.nfoOverride === 'skip') {
+					const profileKey =
+						typeof saved.selectedProfileId === 'string'
+							? saved.selectedProfileId.trim()
+							: selectedProfileId.trim();
+					nfoOverrides.set(profileKey, saved.nfoOverride);
+				}
 				try {
 					applyPlan = saved.applyPlan ? normalizeApplyPlan(saved.applyPlan) : null;
 					planMigrationWarning = saved.planMigrationWarning;
@@ -567,7 +575,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 	});
 
 	function setNFOOutput(value: NFOOutputPolicy) {
-		if (applyPlan) nfoOverride = value;
+		if (applyPlan) nfoOverrides.set(selectedProfileId.trim(), value);
 	}
 	function setMediaPolicy(value: MediaPolicy) {
 		if (applyPlan) applyPlan = normalizeApplyPlan({ ...applyPlan, media_policy: value });
@@ -853,9 +861,13 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		tempDestinationPath = path;
 	}
 
+	function setDestinationPath(v: string) {
+		destinationPath = v;
+		saveStoredPath(STORAGE_KEY_OUTPUT, v);
+	}
+
 	function confirmDestination() {
-		destinationPath = tempDestinationPath;
-		saveStoredPath(STORAGE_KEY_OUTPUT, tempDestinationPath);
+		setDestinationPath(tempDestinationPath);
 		showDestinationBrowser = false;
 	}
 
@@ -1030,6 +1042,7 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		openDestinationBrowser,
 		handleDestinationSelect,
 		handleDestinationPathChange,
+		setDestinationPath,
 		confirmDestination,
 		cancelDestination,
 		resetDirectories,
