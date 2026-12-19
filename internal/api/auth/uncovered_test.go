@@ -926,6 +926,12 @@ func TestAuthManager_EnforceSessionLimit_Uncovered(t *testing.T) {
 	require.NoError(t, manager.Setup("admin", "password123"))
 	manager.SetDisableRateLimit(true)
 
+	now := time.Now()
+	manager.nowFn = func() time.Time {
+		now = now.Add(time.Millisecond)
+		return now
+	}
+
 	// Create maxActiveSessions + 1 sessions
 	sessions := make([]string, 0, maxActiveSessions+1)
 	for i := 0; i < maxActiveSessions+1; i++ {
