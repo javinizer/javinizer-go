@@ -214,16 +214,36 @@ func isCacheableMediaType(mediaType string) bool {
 	return false
 }
 
-func fetchAndCache(ctx context.Context, fs afero.Fs, cacheDir, cacheKey, fetchURL string, client *http.Client, userAgent, referer string, maxCacheSizeMB int) fetchResult {
-	fetchCtx := context.WithoutCancel(ctx)
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, fetchURL, nil)
+const imageProxyAcceptHeader = imageTypeAvif + "," + imageTypeWebp + "," + imageTypeApng + "," + imageTypeJpeg + "," + imageTypePng + "," + imageTypeGif
+
+func newTempImageRequest(ctx context.Context, fetchURL, userAgent, referer string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fetchURL, nil)
 	if err != nil {
-		return fetchResult{err: fmt.Errorf("create request: %w", err)}
+		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", imageTypeAvif+","+imageTypeWebp+","+imageTypeApng+","+imageTypeJpeg+","+imageTypePng+","+imageTypeGif)
+	req.Header.Set("Accept", imageProxyAcceptHeader)
 	if referer != "" {
 		req.Header.Set("Referer", referer)
+	}
+	return req, nil
+}
+
+func validateImageMediaType(rawContentType string) (string, error) {
+	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(rawContentType, ";", 2)[0]))
+	if mediaType != "" && mediaType != octetStream && !isCacheableMediaType(mediaType) {
+		if strings.HasPrefix(mediaType, "image/") {
+			return "", fmt.Errorf("unsupported image content type %q", mediaType)
+		}
+		return "", fmt.Errorf("non-image content type %q", mediaType)
+	}
+	return mediaType, nil
+}
+
+func fetchAndCache(ctx context.Context, fs afero.Fs, cacheDir, cacheKey, fetchURL string, client *http.Client, userAgent, referer string, maxCacheSizeMB int) fetchResult {
+	req, err := newTempImageRequest(context.WithoutCancel(ctx), fetchURL, userAgent, referer)
+	if err != nil {
+		return fetchResult{err: fmt.Errorf("create request: %w", err)}
 	}
 
 	resp, err := client.Do(req)
@@ -236,12 +256,9 @@ func fetchAndCache(ctx context.Context, fs afero.Fs, cacheDir, cacheKey, fetchUR
 		return fetchResult{err: fmt.Errorf("image source returned non-200 status (%d)", resp.StatusCode)}
 	}
 
-	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
-	if mediaType != "" && mediaType != octetStream && !isCacheableMediaType(mediaType) {
-		if strings.HasPrefix(mediaType, "image/") {
-			return fetchResult{err: fmt.Errorf("unsupported image content type %q", mediaType)}
-		}
-		return fetchResult{err: fmt.Errorf("non-image content type %q", mediaType)}
+	mediaType, err := validateImageMediaType(resp.Header.Get("Content-Type"))
+	if err != nil {
+		return fetchResult{err: err}
 	}
 	var head []byte
 	if mediaType == "" || mediaType == octetStream {
@@ -379,14 +396,9 @@ func atomicRename(fs afero.Fs, src, dst string) error {
 }
 
 func fetchBodyToMemory(ctx context.Context, client *http.Client, fetchURL, userAgent, referer string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, fetchURL, nil)
+	req, err := newTempImageRequest(context.WithoutCancel(ctx), fetchURL, userAgent, referer)
 	if err != nil {
 		return nil, "", fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", imageTypeAvif+","+imageTypeWebp+","+imageTypeApng+","+imageTypeJpeg+","+imageTypePng+","+imageTypeGif)
-	if referer != "" {
-		req.Header.Set("Referer", referer)
 	}
 
 	resp, err := client.Do(req)
