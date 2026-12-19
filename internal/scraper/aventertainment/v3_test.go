@@ -18,11 +18,13 @@ import (
 // TestSearchV3_Disabled tests Search when disabled
 func TestSearchV3_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "AB-123")
@@ -33,11 +35,13 @@ func TestSearchV3_Disabled(t *testing.T) {
 // TestScrapeURLV3_Disabled tests ScrapeURL when disabled
 func TestScrapeURLV3_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.aventertainment.com/product/AB-123/")
@@ -47,11 +51,13 @@ func TestScrapeURLV3_Disabled(t *testing.T) {
 // TestScrapeURLV3_URLNotHandled tests ScrapeURL with non-AVENTERTAINMENT URL
 func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/product/AB-123/")
@@ -61,11 +67,13 @@ func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 // TestCanHandleURLV3 tests CanHandleURL
 func TestCanHandleURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, scraper.CanHandleURL("https://www.aventertainments.com/product/AB-123/"))
@@ -79,14 +87,16 @@ func TestFetchPageCtxV3(t *testing.T) {
 	httpClient.Transport = &aveMockTransport{statusCode: 200, response: "<html>ok</html>"}
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.aventertainment.com/test", "AVEntertainment", true)
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://www.aventertainment.com/test", "AVEntertainment", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "ok")
@@ -95,11 +105,13 @@ func TestFetchPageCtxV3(t *testing.T) {
 // TestExtractIDFromURLV3 tests ExtractIDFromURL
 func TestExtractIDFromURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.aventertainment.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.aventertainment.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("valid product URL", func(t *testing.T) {

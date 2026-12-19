@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ func TestParseDetailPageRealArchivedDetailPage(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(zr)
 	require.NoError(t, err)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/00Akq", "EYAN-172")
 
 	assert.Equal(t, "EYAN-172", result.ID)

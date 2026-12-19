@@ -15,6 +15,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,7 +136,7 @@ func TestSearch_SearchResultFlow_VideoThumbList(t *testing.T) {
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 	// Direct page fetches and DMM poster probes must both stay on the fixture server.
-	s.client.SetTransport(&urlRewriteTransport{base: server.Client().Transport, rewrite: server.URL})
+	s.Client.SetTransport(&urlRewriteTransport{base: server.Client().Transport, rewrite: server.URL})
 
 	result, err := s.Search(context.Background(), "ONED-025")
 	if err != nil {
@@ -678,11 +679,13 @@ func TestSearch_DirectPageURL(t *testing.T) {
 	})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     server.URL,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     server.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		language: "en",
 	}
 
 	result, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
@@ -724,11 +727,13 @@ func TestSearch_DirectPageURL_FetchError(t *testing.T) {
 	client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     server.URL,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     server.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		language: "en",
 	}
 
 	_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
@@ -746,11 +751,13 @@ func TestSearch_DirectPageURL_NoVideoInfo(t *testing.T) {
 	client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     server.URL,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     server.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		language: "en",
 	}
 
 	_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
@@ -793,7 +800,7 @@ func TestSearch_FlareSolverrFallback(t *testing.T) {
 
 	// Use URL rewrite transport so CanHandleURL passes (javlibrary.com hostname)
 	// but requests go to the test server
-	s.client.SetTransport(&urlRewriteTransport{
+	s.Client.SetTransport(&urlRewriteTransport{
 		base:    http.DefaultTransport,
 		rewrite: server.URL,
 	})
@@ -837,7 +844,7 @@ func TestSearch_FlareSolverrChallenge(t *testing.T) {
 		URL:     server.URL,
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, fsCfg)
-	s.client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
+	s.Client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
 
 	_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
 	require.Error(t, err)

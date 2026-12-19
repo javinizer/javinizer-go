@@ -16,7 +16,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -135,14 +134,10 @@ func (r *apiResponse) errorMessage() string {
 }
 
 type scraper struct {
-	client          *resty.Client
+	scraperutil.BaseScraper
 	mediaClient     *resty.Client
-	enabled         bool
-	baseURL         string
-	rateLimiter     *ratelimit.Limiter
 	pollInterval    time.Duration
 	maxPollAttempts int
-	settings        models.ScraperSettings
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
@@ -159,22 +154,18 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
 	}
 
-	s := &scraper{
-		client:          result.Client,
+	return &scraper{
+		BaseScraper:     scraperutil.NewBaseScraper("LibreDMM", defaultBaseURL, settings, result),
 		mediaClient:     mediaClient,
-		enabled:         settings.Enabled,
-		baseURL:         scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
-		rateLimiter:     ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		pollInterval:    defaultPollInterval,
 		maxPollAttempts: defaultPollAttempts,
-		settings:        *settings,
 	}
+}
 
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("LibreDMM: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
+func (s *scraper) Name() string { return "libredmm" }
 
-	return s
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "libredmm.com")
 }
 
 func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
@@ -188,20 +179,7 @@ func (s *scraper) mediaHTTPClient() *resty.Client {
 	if s.mediaClient != nil {
 		return s.mediaClient
 	}
-	return s.client
-}
-
-func (s *scraper) Name() string { return "libredmm" }
-
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
+	return s.Client
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -240,7 +218,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("LibreDMM", "URL not handled by LibreDMM scraper")
 	}
 
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
 	}
 
@@ -250,7 +228,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	}
 
 	var targetURL string
-	if normalized, ok := normalizeMovieURL(urlStr, s.baseURL); ok {
+	if normalized, ok := normalizeMovieURL(urlStr, s.BaseURL); ok {
 		targetURL = normalized
 	} else {
 		targetURL, err = s.GetURL(ctx, id)
@@ -262,12 +240,8 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return s.pollMovieCtx(ctx, targetURL, id)
 }
 
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "libredmm.com")
-}
-
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
-	normalized, ok := normalizeMovieURL(strings.TrimSpace(input), s.baseURL)
+	normalized, ok := normalizeMovieURL(strings.TrimSpace(input), s.BaseURL)
 	if !ok {
 		return "", false
 	}
@@ -280,21 +254,21 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("movie ID cannot be empty")
 	}
 
-	if normalized, ok := normalizeMovieURL(id, s.baseURL); ok {
+	if normalized, ok := normalizeMovieURL(id, s.BaseURL); ok {
 		return normalized, nil
 	}
 
 	if scraperutil.IsHTTPURL(id) {
 		if extracted := extractIDFromURL(id); extracted != "" {
-			return buildSearchURL(s.baseURL, extracted), nil
+			return buildSearchURL(s.BaseURL, extracted), nil
 		}
 	}
 
-	return buildSearchURL(s.baseURL, id), nil
+	return buildSearchURL(s.BaseURL, id), nil
 }
 
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("LibreDMM scraper is disabled")
 	}
 
@@ -334,7 +308,7 @@ func (s *scraper) pollMovieCtx(ctx context.Context, targetURL, fallbackID string
 			}
 			if !disambiguated {
 				if workCode := selectPreferredWorkCode(resp.Works); workCode != "" {
-					nextURL := buildMovieAPIURL(s.baseURL, workCode)
+					nextURL := buildMovieAPIURL(s.BaseURL, workCode)
 					if nextURL != targetURL {
 						targetURL = nextURL
 						disambiguated = true
@@ -413,11 +387,11 @@ func (s *scraper) pollWaitDuration(retryAfter time.Duration) time.Duration {
 }
 
 func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*apiResponse, string, int, time.Duration, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return nil, "", 0, 0, err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(targetURL)
 	if err != nil {
 		return nil, "", 0, 0, err
 	}
@@ -443,11 +417,11 @@ func (s *scraper) fetchMovieJSONCtx(ctx context.Context, targetURL string) (*api
 		finalURL = raw.Request.URL.String()
 	}
 	if cl := strings.TrimSpace(resp.Header().Get("Content-Location")); cl != "" {
-		if resolved := scraperutil.ResolveURL(s.baseURL, cl); resolved != "" {
+		if resolved := scraperutil.ResolveURL(s.BaseURL, cl); resolved != "" {
 			finalURL = resolved
 		}
 	}
-	if canonical, ok := normalizeMovieURL(finalURL, s.baseURL); ok {
+	if canonical, ok := normalizeMovieURL(finalURL, s.BaseURL); ok {
 		finalURL = canonical
 	}
 
@@ -849,7 +823,7 @@ func (s *scraper) filterPlaceholderScreenshotsCtx(ctx context.Context, result *m
 		return
 	}
 
-	cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
+	cfg := placeholder.ConfigFromSettings(&s.Settings, placeholder.DefaultDMMPlaceholderHashes)
 	filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
 	if count > 0 {
 		logging.Debugf("libredmm: Filtered %d placeholder screenshots", count)

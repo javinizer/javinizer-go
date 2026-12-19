@@ -2,15 +2,17 @@ package r18dev
 
 import (
 	"context"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/require"
 )
 
 type retryCancellationTransport func(*http.Request) (*http.Response, error)
@@ -30,10 +32,17 @@ func TestOfflineRetryBackoffHonorsCancellation(t *testing.T) {
 	defer cancel()
 	consumed := make(chan struct{})
 	calls := 0
-	s := &scraper{maxRetries: 1, respectRetryAfter: true, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(retryCancellationTransport(func(req *http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}, Request: req, Body: &retryResponseBody{Reader: strings.NewReader("busy"), consumed: consumed}}, nil
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client: resty.New().SetTransport(retryCancellationTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}, Request: req, Body: &retryResponseBody{Reader: strings.NewReader("busy"), consumed: consumed}}, nil
+			})),
+		},
+		maxRetries:        1,
+		respectRetryAfter: true,
+	}
 	type outcome struct {
 		response *resty.Response
 		err      error
@@ -83,7 +92,7 @@ func TestOfflineRetryBackoffHonorsCancellation(t *testing.T) {
 func TestOfflineGlobalProxyIsConfigured(t *testing.T) {
 	proxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "fixture", Profiles: map[string]models.ProxyProfile{"fixture": {URL: "http://127.0.0.1:1"}}}
 	s := newScraper(&models.ScraperSettings{Enabled: true}, proxy, models.FlareSolverrConfig{}, nil)
-	transport, ok := s.client.GetClient().Transport.(*http.Transport)
+	transport, ok := s.Client.GetClient().Transport.(*http.Transport)
 	require.True(t, ok)
 	require.NotNil(t, transport.Proxy)
 	request, err := http.NewRequest(http.MethodGet, "https://r18.dev/", nil)

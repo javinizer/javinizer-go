@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,11 +99,13 @@ func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 	client.SetTransport(&errorRTJB{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://www.javbus.com/ABC-123")
@@ -117,11 +120,13 @@ func TestMiss2_Search_FetchError(t *testing.T) {
 	client.SetTransport(&errorRTJB{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.Search(context.Background(), "ABC-123")
@@ -141,7 +146,7 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 // --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 
 	dp, sp, ok := s.ResolveDownloadProxyForHost("javbus.com")
 	assert.True(t, ok)
@@ -197,7 +202,7 @@ func TestMiss2_FindDetailURL_SingleCandidate(t *testing.T) {
 	html := `<html><body>
 		<a class="movie-box" href="/ABC-123" title="ABC-123 Movie"><date>ABC-123</date></a>
 	</body></html>`
-	s := &scraper{baseURL: "https://www.javbus.com", settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com", Settings: models.ScraperSettings{Enabled: true}}}
 	found := s.findDetailURL(html, "https://www.javbus.com", "ABC-123")
 	assert.Contains(t, found, "ABC-123")
 }
@@ -206,7 +211,7 @@ func TestMiss2_FindDetailURL_SingleCandidate(t *testing.T) {
 
 func TestMiss2_FindDetailURL_NoMatch(t *testing.T) {
 	html := `<html><body><p>No results</p></body></html>`
-	s := &scraper{baseURL: "https://www.javbus.com", settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com", Settings: models.ScraperSettings{Enabled: true}}}
 	found := s.findDetailURL(html, "https://www.javbus.com", "ABC-123")
 	assert.Equal(t, "", found)
 }
@@ -311,12 +316,14 @@ func newJBTestScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		baseURL:     "https://www.javbus.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.javbus.com"},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.javbus.com"},
+		},
+		language: "ja",
 	}
 }
 

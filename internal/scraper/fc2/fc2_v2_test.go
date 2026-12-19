@@ -77,11 +77,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://adult.contents.fc2.com/article/12345678/")
@@ -94,11 +96,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-FC2 URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/article/12345678/")
@@ -108,11 +112,13 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestScrapeURLV2_NoArticleID tests ScrapeURL when URL doesn't contain article ID
 func TestScrapeURLV2_NoArticleID(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://adult.contents.fc2.com/other-page")
@@ -146,11 +152,13 @@ func TestSearchV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "FC2-PPV-12345678")
@@ -162,11 +170,13 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_Disabled tests Search when scraper is disabled
 func TestSearchV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "FC2-PPV-12345678")
@@ -177,11 +187,13 @@ func TestSearchV2_Disabled(t *testing.T) {
 // TestSearchV2_InvalidID tests Search with an invalid ID format
 func TestSearchV2_InvalidID(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "INVALID-ID")
@@ -198,14 +210,16 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://adult.contents.fc2.com/test", "FC2", false)
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://adult.contents.fc2.com/test", "FC2", false)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "hello")
@@ -219,14 +233,16 @@ func TestFetchPageCtxV2_Non200(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://adult.contents.fc2.com/nonexistent", "FC2", false)
+	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://adult.contents.fc2.com/nonexistent", "FC2", false)
 	require.NoError(t, err)
 	assert.Equal(t, 404, status)
 }
@@ -243,11 +259,13 @@ func TestSearchV2_NotFoundPage(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "FC2-PPV-99999999")

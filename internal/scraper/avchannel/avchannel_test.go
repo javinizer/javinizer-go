@@ -188,7 +188,7 @@ func TestSearch(t *testing.T) {
 				wantURL := s.imageURL + "/pict/" + tc.wantSite[:1] + "/" + tc.wantSite + "/P/pac_a.jpg"
 				assert.Equal(t, &models.ScraperResult{
 					Source:           "avchannel",
-					SourceURL:        s.baseURL + "/c/" + tc.wantSite + "/",
+					SourceURL:        s.BaseURL + "/c/" + tc.wantSite + "/",
 					ID:               tc.wantID,
 					CoverURL:         wantURL,
 					PosterURL:        wantURL,
@@ -203,7 +203,7 @@ func TestGetURL(t *testing.T) {
 	s := newTestScraper(t, fakeSite{searchStatus: 200, keywords: map[string][]byte{"KMDS-00078": fixture(t, "search_kmds00078.html")}}, 0)
 	got, err := s.GetURL(context.Background(), "KMDS-78")
 	require.NoError(t, err)
-	assert.Equal(t, s.baseURL+"/c/KMDS-00078/", got)
+	assert.Equal(t, s.BaseURL+"/c/KMDS-00078/", got)
 
 	_, err = s.GetURL(context.Background(), "STAR-1")
 	se, ok := models.AsScraperError(err)
@@ -213,7 +213,7 @@ func TestGetURL(t *testing.T) {
 
 func TestSearchDisabled(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{}, nil, models.FlareSolverrConfig{})
-	assert.Equal(t, defaultBaseURL, s.baseURL)
+	assert.Equal(t, defaultBaseURL, s.BaseURL)
 	assert.Equal(t, defaultImageURL, s.imageURL)
 	_, err := s.Search(context.Background(), "STAR-835")
 	assert.Error(t, err)
@@ -233,7 +233,7 @@ func TestContextCancellation(t *testing.T) {
 
 func TestImageWidthSkipsRateLimiter(t *testing.T) {
 	s := newTestScraper(t, fakeSite{imagePath: "/pict/S/STAR-835/P/pac_a.jpg", imageStatus: 200, imageBody: testJPEG(t, 1280, 861)}, 3_600_000)
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	require.NoError(t, s.RateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

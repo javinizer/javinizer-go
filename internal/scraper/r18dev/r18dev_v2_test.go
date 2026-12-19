@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,11 +74,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://r18.dev/videos/vod/movies/detail/-/id=ipx00123/")
@@ -90,11 +93,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-R18.dev URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/videos/test/")
@@ -104,11 +109,13 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestScrapeURLV2_Disabled tests ScrapeURL when disabled
 func TestScrapeURLV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "en",
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://r18.dev/videos/test/")
@@ -138,11 +145,13 @@ func TestSearchV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	result, err := scraper.Search(context.Background(), "IPX-456")
@@ -159,11 +168,13 @@ func TestSearchV2_NotFound(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	_, err := scraper.Search(context.Background(), "NOTFOUND-99999")
@@ -183,11 +194,13 @@ func TestScrapeURLV2_HTMLResponse(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://r18.dev/videos/notfound/")
@@ -197,11 +210,13 @@ func TestScrapeURLV2_HTMLResponse(t *testing.T) {
 // TestCanHandleURLV2 tests CanHandleURL
 func TestCanHandleURLV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	assert.True(t, scraper.CanHandleURL("https://r18.dev/videos/ipx00123/"))
@@ -211,11 +226,13 @@ func TestCanHandleURLV2(t *testing.T) {
 // TestExtractIDFromURLV2 tests ExtractIDFromURL
 func TestExtractIDFromURLV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	id, err := scraper.ExtractIDFromURL("https://r18.dev/videos/vod/movies/detail/-/id=ipx00123/")

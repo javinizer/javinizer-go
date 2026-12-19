@@ -9,6 +9,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,11 +80,13 @@ func TestSearch_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "IPX-123")
@@ -156,11 +159,13 @@ func TestSearch_Success_EnglishLabels(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "SSNI-344")
@@ -210,11 +215,13 @@ func TestSearch_ActorNAIsIgnored(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "GPTPJ-018")
@@ -251,11 +258,13 @@ func TestSearch_ScreenshotSkipsLoginLink(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "ABC-123")
@@ -317,11 +326,13 @@ func TestSearch_PrefersExactIDOverVariant(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "ABP-880")
@@ -376,11 +387,13 @@ func TestSearch_FiltersMaleActorsFromActresses(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "ABP-880")
@@ -430,11 +443,13 @@ func TestSearch_ExtractsActressAvatarFromActorLink(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "IPX-123")
@@ -529,11 +544,13 @@ func TestSearch_PrefersFemaleActressRowOverGenericCast(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "ABP-880")
@@ -587,11 +604,13 @@ func TestSearch_UsesSymbolGenderMarkersForCast(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "ABP-880")

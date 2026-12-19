@@ -53,8 +53,8 @@ func TestRealDumpRawUnderscoreRemasterSingleFetch(t *testing.T) {
 			tr := &candidateAPITransport{body: `{"content_id":"` + cid + `","dvd_id":null,"title_en":"Remaster"}`}
 			cfg := createTestSettings(true)
 			s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, store)
-			s.client.SetRetryCount(0)
-			s.client.SetTransport(tr)
+			s.Client.SetRetryCount(0)
+			s.Client.SetTransport(tr)
 			result, err := s.Search(context.Background(), cid)
 			require.NoError(t, err)
 			assert.Equal(t, cid, result.ContentID)

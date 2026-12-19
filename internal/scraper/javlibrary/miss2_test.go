@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,7 +56,7 @@ func TestMiss2_ExtractIDFromURL_Failed(t *testing.T) {
 // --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 
 	dp, sp, ok := s.ResolveDownloadProxyForHost("javlibrary.com")
 	assert.True(t, ok)
@@ -131,11 +132,13 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client.SetTransport(&errorRTJL{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "http://www.javlibrary.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "http://www.javlibrary.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.fetchPageCtx(context.Background(), "http://www.javlibrary.com/en/?v=12345")

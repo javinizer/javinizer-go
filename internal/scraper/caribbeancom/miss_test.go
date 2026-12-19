@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,12 +38,14 @@ func newCaribHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.caribbeancom.com"},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.caribbeancom.com"},
+		},
+		language: "ja",
 	}
 }
 
@@ -97,12 +100,14 @@ func buildCaribDetailHTML(movieID, title, description, releaseDate, runtime stri
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "ja",
 	}
 	_, err := s.Search(context.Background(), "012345-001")
 	require.Error(t, err)
@@ -390,9 +395,11 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
 	scraperProxy := &models.ProxyConfig{Enabled: true, Profile: "sc"}
 	s := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: dlProxy,
-			Proxy:         scraperProxy,
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: dlProxy,
+				Proxy:         scraperProxy,
+			},
 		},
 	}
 

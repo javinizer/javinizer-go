@@ -7,6 +7,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -229,21 +230,21 @@ func TestApplyLanguageDeep2_English(t *testing.T) {
 }
 
 func TestResolveSearchQueryDeep2_OnePondo(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	result, ok := s.ResolveSearchQuery("1pon_020326_001")
 	assert.True(t, ok)
 	assert.Equal(t, "1pon_020326_001", result)
 }
 
 func TestResolveSearchQueryDeep2_Caribbean(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	result, ok := s.ResolveSearchQuery("carib_020326_001")
 	assert.True(t, ok)
 	assert.Equal(t, "carib_020326_001", result)
 }
 
 func TestResolveSearchQueryDeep2_Empty(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	result, ok := s.ResolveSearchQuery("")
 	assert.False(t, ok)
 	assert.Equal(t, "", result)

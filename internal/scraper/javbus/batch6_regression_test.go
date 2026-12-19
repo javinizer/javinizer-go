@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,9 +29,11 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 			defer srv.Close()
 
 			s := &scraper{
-				client:      resty.New(),
-				baseURL:     srv.URL,
-				rateLimiter: ratelimit.NewLimiter(0),
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      resty.New(),
+					BaseURL:     srv.URL,
+					RateLimiter: ratelimit.NewLimiter(0),
+				},
 			}
 			_, err := s.GetURL(context.Background(), "IPX-535")
 			require.Error(t, err)
@@ -48,9 +51,11 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 		defer srv.Close()
 
 		s := &scraper{
-			client:      resty.New(),
-			baseURL:     srv.URL,
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      resty.New(),
+				BaseURL:     srv.URL,
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 		}
 		_, err := s.GetURL(context.Background(), "IPX-535")
 		require.Error(t, err)
@@ -61,11 +66,13 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 
 	t.Run("transport error surfaced instead of NotFound", func(t *testing.T) {
 		s := &scraper{
-			client: resty.New().SetRetryCount(0).SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
-				return nil, errors.New("dial tcp failed")
-			})),
-			baseURL:     "https://javbus.local",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+					return nil, errors.New("dial tcp failed")
+				})),
+				BaseURL:     "https://javbus.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 		}
 		_, err := s.GetURL(context.Background(), "IPX-535")
 		require.Error(t, err)

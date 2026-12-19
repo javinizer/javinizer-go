@@ -26,7 +26,7 @@ func NewTestClient(server *httptest.Server) *resty.Client {
 }
 
 func TestScraper_Name(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	assert.Equal(t, "javstash", s.Name())
 }
 
@@ -41,7 +41,7 @@ func TestScraper_IsEnabled(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := &scraper{enabled: tt.enabled, rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: tt.enabled, RateLimiter: ratelimit.NewLimiter(0)}}
 			assert.Equal(t, tt.want, s.IsEnabled())
 		})
 	}
@@ -86,9 +86,11 @@ func TestValidateScraperSettings(t *testing.T) {
 
 func TestScraper_Search_MissingAPIKey(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		apiKey: "",
 	}
 	_, err := s.Search(context.Background(), "IPX-535")
 	require.Error(t, err)
@@ -97,9 +99,11 @@ func TestScraper_Search_MissingAPIKey(t *testing.T) {
 
 func TestScraper_Search_EmptyID(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-key",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		apiKey: "test-key",
 	}
 	_, err := s.Search(context.Background(), "")
 	require.Error(t, err)
@@ -112,9 +116,11 @@ func TestScraper_Search_EmptyID(t *testing.T) {
 
 func TestScraper_GetURL_EmptyID(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-key",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		apiKey: "test-key",
 	}
 	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
@@ -157,12 +163,14 @@ func TestScraper_Search_Success(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	result, err := s.Search(context.Background(), "IPX-535")
@@ -243,12 +251,14 @@ func TestScraper_Search_NotFound(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "NOTFOUND-999")
@@ -267,12 +277,14 @@ func TestScraper_Search_Unauthorized(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -299,7 +311,7 @@ func TestNormalizeLanguage(t *testing.T) {
 }
 
 func TestCanHandleURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javstash.org/graphql", rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javstash.org/graphql", RateLimiter: ratelimit.NewLimiter(0)}}
 
 	tests := []struct {
 		name     string
@@ -322,7 +334,7 @@ func TestCanHandleURL(t *testing.T) {
 }
 
 func TestExtractIDFromURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javstash.org/graphql", rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javstash.org/graphql", RateLimiter: ratelimit.NewLimiter(0)}}
 
 	tests := []struct {
 		name     string
@@ -351,7 +363,7 @@ func TestExtractIDFromURL(t *testing.T) {
 }
 
 func TestScrapeURL_ReturnsNotSupported(t *testing.T) {
-	s := &scraper{enabled: true, apiKey: "test-key", rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, RateLimiter: ratelimit.NewLimiter(0)}, apiKey: "test-key"}
 
 	_, err := s.ScrapeURL(context.Background(), "https://javstash.org/scenes/abc123")
 	require.Error(t, err)
@@ -359,7 +371,7 @@ func TestScrapeURL_ReturnsNotSupported(t *testing.T) {
 }
 
 func TestScraperInterfaceCompliance_JavStash(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	var _ models.Scraper = s
 	var _ models.Scraper = s
 }

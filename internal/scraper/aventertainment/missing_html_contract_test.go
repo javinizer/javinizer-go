@@ -43,7 +43,7 @@ func TestMissingHTMLCandidateIdentityUsesMatchingURL(t *testing.T) {
 					resolvedURL:       `<title>Matching movie - AV Entertainment</title>`,
 				}
 				var requests []string
-				s.client.SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+				s.Client.SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
 					requests = append(requests, req.Method+" "+req.URL.String())
 					body, ok := responses[req.URL.String()]
 					if !ok || req.Method != http.MethodGet {
@@ -100,7 +100,7 @@ func TestMissingHTMLAdapterPreservesScriptCover(t *testing.T) {
 	require.Zero(t, doc.Find("a.lightbox, #PlayerCover img, meta[property='og:image']").Length(), "cover exists only in script text, not the DOM")
 	settings := models.ScraperSettings{Language: "ja", ScrapeBonusScreens: true}
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	s.client.SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
+	s.Client.SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
 		t.Error("HTML parsing must not fetch media or pages")
 		return nil, fmt.Errorf("unexpected fixture request")
 	}))
@@ -131,7 +131,7 @@ func TestMissingHTMLAdapterRejectsUnrenderableDocument(t *testing.T) {
 	doc := goquery.NewDocumentFromNode(root)
 	settings := models.ScraperSettings{Language: "en"}
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	s.client.SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
+	s.Client.SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
 		t.Error("a rejected document must not trigger HTTP")
 		return nil, fmt.Errorf("unexpected fixture request")
 	}))

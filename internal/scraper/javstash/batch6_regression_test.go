@@ -9,6 +9,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +38,7 @@ func TestSearchAmbiguousSceneCodes(t *testing.T) {
 				_, _ = w.Write(body)
 			}))
 			defer srv.Close()
-			s := &scraper{enabled: true, client: NewTestClient(srv), apiKey: "key", baseURL: srv.URL + "/graphql", rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: NewTestClient(srv), BaseURL: srv.URL + "/graphql", RateLimiter: ratelimit.NewLimiter(0)}, apiKey: "key"}
 			got, err := s.Search(t.Context(), "LUXU-1500")
 			if tc.want == nil {
 				require.Nil(t, got)
@@ -65,11 +66,13 @@ func TestBatch6_SearchMatchesSceneCodeInsteadOfBlindlyPickingIndexZero(t *testin
 		defer srv.Close()
 
 		s := &scraper{
-			enabled:     true,
-			client:      NewTestClient(srv),
-			apiKey:      "key",
-			baseURL:     srv.URL + "/graphql",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Enabled:     true,
+				Client:      NewTestClient(srv),
+				BaseURL:     srv.URL + "/graphql",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+			apiKey: "key",
 		}
 		res, err := s.Search(context.Background(), "IPX-535")
 		require.NoError(t, err)
@@ -88,11 +91,13 @@ func TestBatch6_SearchMatchesSceneCodeInsteadOfBlindlyPickingIndexZero(t *testin
 		defer srv.Close()
 
 		s := &scraper{
-			enabled:     true,
-			client:      NewTestClient(srv),
-			apiKey:      "key",
-			baseURL:     srv.URL + "/graphql",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Enabled:     true,
+				Client:      NewTestClient(srv),
+				BaseURL:     srv.URL + "/graphql",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+			apiKey: "key",
 		}
 		_, err := s.Search(context.Background(), "IPX-535")
 		require.Error(t, err)

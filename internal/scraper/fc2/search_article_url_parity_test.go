@@ -43,9 +43,9 @@ func TestSearchKeepsArticleURLAndIDContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: tc.base}, nil, models.FlareSolverrConfig{})
-			s.client.SetRetryCount(0)
+			s.Client.SetRetryCount(0)
 			calls := 0
-			s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				require.Equal(t, http.MethodGet, req.Method)
 				require.Equal(t, tc.wantURL, req.URL.String())

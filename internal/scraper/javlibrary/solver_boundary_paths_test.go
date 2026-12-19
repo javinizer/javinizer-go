@@ -3,16 +3,17 @@ package javlibrary
 import (
 	"context"
 	"encoding/json"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type solverBoundaryTransport func(*http.Request) (*http.Response, error)
@@ -64,7 +65,7 @@ func TestSolverFallbackProtocol(t *testing.T) {
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
 			calls := 0
-			s.client = resty.New().SetTransport(solverBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(solverBoundaryTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				status, body := http.StatusForbidden, "blocked direct response"
 				if calls == 2 {

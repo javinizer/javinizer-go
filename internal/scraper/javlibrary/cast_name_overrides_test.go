@@ -91,7 +91,7 @@ func TestCastNameOverrideGuards(t *testing.T) {
 		{"wrong query key", ` href="vl_star.php?other=aa6sc"`, "Yorimoto Shiori", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &scraper{settings: nameOverrideSettings()}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
 			result, applied := s.castNameOverride(tc.attrs, tc.display)
 			require.Equal(t, tc.applied, applied)
 			if applied {
@@ -106,10 +106,10 @@ func TestCastNameOverridesFallbackAndDedup(t *testing.T) {
 	require.NoError(t, err)
 	original := (&scraper{}).extractActresses(string(html))
 	require.Equal(t, models.ActressInfo{FirstName: "Yorimoto", LastName: "Shiori"}, original[0])
-	s := &scraper{settings: nameOverrideSettings()}
-	s.settings.ActressNameOverrides["aa6sc"] = scraperconfig.ActressNameOverride{SourceName: "Yorimoto Shiori", FirstName: "Other", LastName: "Person"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
+	s.Settings.ActressNameOverrides["aa6sc"] = scraperconfig.ActressNameOverride{SourceName: "Yorimoto Shiori", FirstName: "Other", LastName: "Person"}
 	require.Equal(t, original, s.extractActresses(string(html)), "invalid programmatic settings fail closed")
-	s.settings = nameOverrideSettings()
+	s.Settings = nameOverrideSettings()
 	for _, language := range []string{"en", "ja", "cn", "tw"} {
 		s.language = language
 		cast := s.extractActresses(string(html))
@@ -122,21 +122,21 @@ func TestCastNameOverridesFallbackAndDedup(t *testing.T) {
 		require.Len(t, cast, 5, "configured and unconfigured homonyms are distinct, repeated anchors are not")
 	}
 	// Multi-part names are explicitly split, not guessed by first/last token heuristics.
-	s.settings.ActressNameOverrides["compound"] = scraperconfig.ActressNameOverride{SourceName: "de Example Mary Jane", FirstName: "Mary Jane", LastName: "de Example"}
+	s.Settings.ActressNameOverrides["compound"] = scraperconfig.ActressNameOverride{SourceName: "de Example Mary Jane", FirstName: "Mary Jane", LastName: "de Example"}
 	cast := s.extractActresses(`<span class="star"><a href="vl_star.php?s=compound">de Example Mary Jane</a></span>`)
 	require.Equal(t, []models.ActressInfo{{FirstName: "Mary Jane", LastName: "de Example"}}, cast)
 	require.False(t, strings.Contains(cast[0].JapaneseName, "Example"))
 }
 
 func TestCastNameOverrideMatchesDisplayedEntities(t *testing.T) {
-	s := &scraper{settings: nameOverrideSettings()}
-	s.settings.ActressNameOverrides["compound"] = scraperconfig.ActressNameOverride{SourceName: "Mary & Jane Doe", FirstName: "Mary & Jane", LastName: "Doe"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
+	s.Settings.ActressNameOverrides["compound"] = scraperconfig.ActressNameOverride{SourceName: "Mary & Jane Doe", FirstName: "Mary & Jane", LastName: "Doe"}
 	cast := s.extractActresses(`<span class="star"><a href="vl_star.php?s=compound">Mary &amp; Jane Doe</a></span>`)
 	require.Equal(t, []models.ActressInfo{{FirstName: "Mary & Jane", LastName: "Doe"}}, cast)
 }
 
 func TestCastNameOverridesDuplicateHrefFallback(t *testing.T) {
-	s := &scraper{settings: nameOverrideSettings()}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
 	cast := s.extractActresses(`<span class="star"><a href="vl_star.php?s=aa6sc" HREF="vl_star.php?s=other">Yorimoto Shiori</a></span>`)
 	require.Equal(t, []models.ActressInfo{{FirstName: "Yorimoto", LastName: "Shiori"}}, cast)
 }

@@ -2,11 +2,12 @@ package r18dev
 
 import (
 	"context"
-	"github.com/javinizer/javinizer-go/internal/r18devdump"
-	"github.com/stretchr/testify/require"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/r18devdump"
+	"github.com/stretchr/testify/require"
 )
 
 // Normal lookup-only fixture: T and T28 are distinct separator-pinned releases.

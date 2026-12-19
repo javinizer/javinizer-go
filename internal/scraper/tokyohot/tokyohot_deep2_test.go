@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -178,7 +179,7 @@ func TestExtractGenresDeep2(t *testing.T) {
 }
 
 func TestResolveSearchQueryDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	id, ok := s.ResolveSearchQuery("n0678")
 	assert.True(t, ok)
 	assert.Equal(t, "N-0678", id)
@@ -205,7 +206,7 @@ func TestApplyLanguageDeep2(t *testing.T) {
 }
 
 func TestResolveDownloadProxyForHostDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	_, _, ok := s.ResolveDownloadProxyForHost("tokyo-hot.com")
 	assert.True(t, ok)
 	_, _, ok = s.ResolveDownloadProxyForHost("www.tokyo-hot.com")

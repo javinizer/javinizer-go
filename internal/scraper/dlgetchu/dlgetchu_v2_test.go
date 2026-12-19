@@ -60,11 +60,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "http://dl.getchu.com/index.php?action=article&id=12345")
@@ -76,11 +78,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-DLGetchu URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/article/12345")
@@ -90,11 +94,13 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestSearchV2_Disabled tests Search when disabled
 func TestSearchV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "12345")
@@ -105,11 +111,13 @@ func TestSearchV2_Disabled(t *testing.T) {
 // TestCanHandleURLV2 tests CanHandleURL
 func TestCanHandleURLV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, scraper.CanHandleURL("http://dl.getchu.com/index.php?action=article&id=12345"))
@@ -119,11 +127,13 @@ func TestCanHandleURLV2(t *testing.T) {
 // TestExtractIDFromURLV2 tests ExtractIDFromURL
 func TestExtractIDFromURLV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	id, err := scraper.ExtractIDFromURL("http://dl.getchu.com/index.php?action=article&id=12345")
@@ -141,14 +151,16 @@ func TestFetchPageCtxV2(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "http://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "http://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "http://dl.getchu.com/test", "DLgetchu", true)
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "http://dl.getchu.com/test", "DLgetchu", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "hello")

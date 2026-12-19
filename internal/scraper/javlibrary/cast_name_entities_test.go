@@ -5,6 +5,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperconfig"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,7 +43,7 @@ func TestCastNameEntitiesDeduplicateDecodedLabels(t *testing.T) {
 }
 
 func TestCastNameEntityOverrideUsesSameDecodedLabel(t *testing.T) {
-	s := &scraper{settings: nameOverrideSettings()}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
 	for _, tc := range []struct {
 		source, guard string
 		applied       bool
@@ -57,7 +58,7 @@ func TestCastNameEntityOverrideUsesSameDecodedLabel(t *testing.T) {
 			if tc.guard == "Yorimoto &#83;hiori" {
 				parts[0] = "&#83;hiori"
 			}
-			s.settings.ActressNameOverrides["aa6sc"] = scraperconfig.ActressNameOverride{SourceName: tc.guard, FirstName: parts[0], LastName: parts[1]}
+			s.Settings.ActressNameOverrides["aa6sc"] = scraperconfig.ActressNameOverride{SourceName: tc.guard, FirstName: parts[0], LastName: parts[1]}
 			actors, evidence := s.extractActressesWithEvidence(`<span class="star"><a href="vl_star.php?s=aa6sc">` + tc.source + `</a></span>`)
 			require.Len(t, actors, 1)
 			require.Equal(t, tc.applied, evidence[0].ManualOverride)

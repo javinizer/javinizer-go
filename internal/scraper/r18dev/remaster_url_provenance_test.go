@@ -3,8 +3,9 @@ package r18dev
 import (
 	"context"
 	"fmt"
-	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"

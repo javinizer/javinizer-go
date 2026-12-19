@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -580,12 +581,14 @@ func TestMiss2_HttpStatusError_NoProxy(t *testing.T) {
 
 func TestMiss2_CheckDirectURL_CancelledContext(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://www.mgstage.com/product/product_detail/SIRO-5615/": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://www.mgstage.com/product/product_detail/SIRO-5615/": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	assert.False(t, s.checkDirectURL(ctx, "https://www.mgstage.com/product/product_detail/SIRO-5615/"))
@@ -597,7 +600,7 @@ func TestMiss2_FindProductInSearchResults(t *testing.T) {
 	html := `<html><body>
 		<a href="/product/product_detail/SIRO-5615/">SIRO-5615</a>
 	</body></html>`
-	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}}
 	found := s.findProductInSearchResults(html, "SIRO-5615")
 	assert.Contains(t, found, "SIRO-5615")
 }
@@ -606,7 +609,7 @@ func TestMiss2_FindProductInSearchResults(t *testing.T) {
 
 func TestMiss2_FindProductInSearchResults_NoMatch(t *testing.T) {
 	html := `<html><body><a href="/product/product_detail/OTHER-001/">OTHER</a></body></html>`
-	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}}
 	found := s.findProductInSearchResults(html, "SIRO-5615")
 	assert.Equal(t, "", found)
 }
@@ -615,12 +618,14 @@ func TestMiss2_FindProductInSearchResults_NoMatch(t *testing.T) {
 
 func TestMiss2_SearchByID_CancelledContext(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://www.mgstage.com/search/cSearch.php?search_word=SIRO-5615&type=top&page=1&list_cnt=120": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://www.mgstage.com/search/cSearch.php?search_word=SIRO-5615&type=top&page=1&list_cnt=120": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := s.searchByID(ctx, "SIRO-5615")
@@ -719,7 +724,7 @@ func TestMiss2_ExtractIDFromURL_Method(t *testing.T) {
 // --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 
 	dp, sp, ok := s.ResolveDownloadProxyForHost("mgstage.com")
 	assert.True(t, ok)
@@ -758,10 +763,12 @@ func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 	client.SetTransport(&errorRoundTripperMGS{})
 
 	s := &scraper{
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      client,
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      client,
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://www.mgstage.com/product/product_detail/SIRO-5615/")

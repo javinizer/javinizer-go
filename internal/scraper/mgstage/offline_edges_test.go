@@ -42,18 +42,23 @@ func TestOfflineEdgesSiblingMetadata(t *testing.T) {
 
 func TestOfflineEdgesRedirectedDetailAndMissingTrailer(t *testing.T) {
 	calls := 0
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-		calls++
-		require.Equal(t, productURLForTest, req.URL.String())
-		// Model the final response URL after a redirect without contacting a server.
-		final := req.Clone(req.Context())
-		final.URL = &url.URL{Scheme: "https", Host: "www.mgstage.com", Path: "/age-check/"}
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: final, Body: io.NopCloser(strings.NewReader(`<table><tr><th>品番：</th><td>200GANA-123</td></tr></table>`))}, nil
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, productURLForTest, req.URL.String())
+				// Model the final response URL after a redirect without contacting a server.
+				final := req.Clone(req.Context())
+				final.URL = &url.URL{Scheme: "https", Host: "www.mgstage.com", Path: "/age-check/"}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: final, Body: io.NopCloser(strings.NewReader(`<table><tr><th>品番：</th><td>200GANA-123</td></tr></table>`))}, nil
+			})),
+		},
+	}
 	require.False(t, s.checkDirectURL(context.Background(), productURLForTest), "an age-check response must not become a product match")
 	require.Equal(t, 1, calls)
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<iframe title="empty trailer"></iframe>`))
 	require.NoError(t, err)
-	require.Empty(t, extractTrailerURL(doc, s.client))
+	require.Empty(t, extractTrailerURL(doc, s.Client))
 	require.Equal(t, 1, calls, "missing trailer source must not dispatch HTTP")
 }

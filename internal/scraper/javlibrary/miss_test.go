@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,12 +37,14 @@ func newJLHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		baseURL:     "http://www.javlibrary.com",
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled, Language: "en", BaseURL: "http://www.javlibrary.com"},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			BaseURL:     "http://www.javlibrary.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, Language: "en", BaseURL: "http://www.javlibrary.com"},
+		},
+		language: "en",
 	}
 }
 
@@ -104,12 +107,14 @@ func mustAtoi(s string) int {
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "http://www.javlibrary.com",
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "http://www.javlibrary.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "en",
 	}
 	_, err := s.Search(context.Background(), "IPX-535")
 	require.Error(t, err)
@@ -230,9 +235,11 @@ func TestMiss_ScrapeURL_ExtractIDFails(t *testing.T) {
 
 func TestMiss_GetURL(t *testing.T) {
 	s := &scraper{
-		baseURL:  "http://www.javlibrary.com",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL:  "http://www.javlibrary.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "en",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	url, err := s.GetURL(context.Background(), "IPX-535")
@@ -308,9 +315,11 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
 	scraperProxy := &models.ProxyConfig{Enabled: true, Profile: "sc"}
 	s := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: dlProxy,
-			Proxy:         scraperProxy,
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: dlProxy,
+				Proxy:         scraperProxy,
+			},
 		},
 	}
 

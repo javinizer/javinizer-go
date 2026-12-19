@@ -5,6 +5,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -94,7 +95,7 @@ func TestValidateScraperSettingsDeep2(t *testing.T) {
 }
 
 func TestCanHandleURLDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	assert.True(t, s.CanHandleURL("https://r18.dev/videos/vod/movies/detail/-/combined=abc123"))
 	assert.True(t, s.CanHandleURL("https://www.r18.com/videos/abc"))
 	assert.False(t, s.CanHandleURL("https://example.com"))
@@ -102,7 +103,7 @@ func TestCanHandleURLDeep2(t *testing.T) {
 }
 
 func TestExtractIDFromURLDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	id, err := s.ExtractIDFromURL("https://r18.dev/videos/vod/movies/detail/-/combined=abc123")
 	assert.NoError(t, err)
 	assert.Equal(t, "abc123", id)
@@ -116,7 +117,7 @@ func TestExtractIDFromURLDeep2(t *testing.T) {
 }
 
 func TestResolveDownloadProxyForHostDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	_, _, ok := s.ResolveDownloadProxyForHost("r18.dev")
 	assert.True(t, ok)
 	_, _, ok = s.ResolveDownloadProxyForHost("cdn.r18.dev")

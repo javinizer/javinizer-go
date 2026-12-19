@@ -140,7 +140,7 @@ func TestBalancedRegistryPolicy(t *testing.T) {
 			instance, ok := reg.GetInstance("r18dev")
 			require.True(t, ok)
 			tr := &candidateAPITransport{body: `{"content_id":"lulu00441","dvd_id":"LULU-441","title_en":"Live","title_ja":"Live"}`}
-			instance.(*scraper).client.SetTransport(tr)
+			instance.(*scraper).Client.SetTransport(tr)
 			for i := 1; i <= 2; i++ {
 				result, err := instance.Search(t.Context(), "LULU-441")
 				require.NoError(t, err)
@@ -195,7 +195,7 @@ func TestBalancedCandidateOrder(t *testing.T) {
 				}
 				return tc.status, `{"content_id":"lulu00441","title_en":"Live"}`
 			}}
-			s.client.SetTransport(tr)
+			s.Client.SetTransport(tr)
 			got, err := s.Search(t.Context(), "LULU-441")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got.Title)
@@ -249,7 +249,7 @@ func TestBalancedCandidateReadError(t *testing.T) {
 			dump := candidateRows{stubDumpLookup: &stubDumpLookup{matches: []models.DumpMatch{{ContentID: "lulu00441"}}}, err: err}
 			s, _ := newScraperWithBlockedHTTP(t, dump)
 			tr := &candidateAPITransport{body: candidateCombinedJSON}
-			s.client.SetTransport(tr)
+			s.Client.SetTransport(tr)
 			got, gotErr := s.Search(t.Context(), "LULU-441")
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				require.ErrorIs(t, gotErr, err)

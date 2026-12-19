@@ -12,11 +12,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -37,11 +34,7 @@ var (
 
 // scraper implements the DLgetchu scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -53,36 +46,15 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("DLgetchu", defaultBaseURL, settings, result),
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("DLgetchu: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
 func (s *scraper) Name() string { return "dlgetchu" }
 
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
-
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "dl.getchu.com", "getchu.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "dl.getchu.com", "getchu.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -120,7 +92,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		id = ""
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "DLgetchu", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "DLgetchu", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
 	}
@@ -170,8 +142,8 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}
-		candidate := fmt.Sprintf("%s/i/item%s", s.baseURL, numericID)
-		_, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, candidate, "DLgetchu", true)
+		candidate := fmt.Sprintf("%s/i/item%s", s.BaseURL, numericID)
+		_, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, candidate, "DLgetchu", true)
 		if err == nil && status == http.StatusOK {
 			return candidate, nil
 		}
@@ -189,8 +161,8 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	}
 	// The section pages (/, /gcosin/, /gcosl/) ignore search_keyword and
 	// list new arrivals, so only search_list.php searches.
-	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.baseURL, url.QueryEscape(id))
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, searchURL, "DLgetchu", true)
+	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.BaseURL, url.QueryEscape(id))
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "DLgetchu", true)
 	if err != nil || status != http.StatusOK {
 		if _, probeErr := classifyDLGetchuProbeError(ctx, status, err); probeErr != nil {
 			return "", probeErr
@@ -204,7 +176,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 			return "", fmt.Errorf("failed to parse DLgetchu search page: %w", err)
 		}
 		if itemID, ok := pickSearchResult(doc, id); ok {
-			return fmt.Sprintf("%s/i/item%s", s.baseURL, itemID), nil
+			return fmt.Sprintf("%s/i/item%s", s.BaseURL, itemID), nil
 		}
 	}
 
@@ -216,7 +188,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search scrapes metadata from DLgetchu.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("DLgetchu scraper is disabled")
 	}
 
@@ -225,7 +197,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "DLgetchu", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "DLgetchu", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
 	}

@@ -9,18 +9,21 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSearchV4_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.tokyo-hot.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "012345")
@@ -31,8 +34,10 @@ func TestSearchV4_Disabled(t *testing.T) {
 
 func TestCanHandleURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, s.CanHandleURL("https://www.tokyo-hot.com/product/012345/"))
@@ -44,8 +49,10 @@ func TestCanHandleURLV4(t *testing.T) {
 
 func TestExtractIDFromURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	id, err := s.ExtractIDFromURL("https://www.tokyo-hot.com/product/AB123/")
@@ -55,8 +62,10 @@ func TestExtractIDFromURLV4(t *testing.T) {
 
 func TestResolveSearchQueryV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	url, ok := s.ResolveSearchQuery("https://www.tokyo-hot.com/product/AB123/")

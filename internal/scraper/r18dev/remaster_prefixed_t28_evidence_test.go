@@ -3,13 +3,14 @@ package r18dev
 import (
 	"context"
 	"fmt"
-	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/stretchr/testify/require"

@@ -76,11 +76,13 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "FC2-PPV-1234567")
@@ -92,11 +94,13 @@ func TestSearchV5_FullE2E(t *testing.T) {
 // TestSearchV5_Disabled tests Search when disabled
 func TestSearchV5_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "FC2-PPV-1234567")
@@ -107,11 +111,13 @@ func TestSearchV5_Disabled(t *testing.T) {
 // TestSearchV5_InvalidID tests Search with invalid ID format
 func TestSearchV5_InvalidID(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "INVALID-ID")
@@ -122,9 +128,11 @@ func TestSearchV5_InvalidID(t *testing.T) {
 // TestGetURLV5 tests GetURL
 func TestGetURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://adult.contents.fc2.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://adult.contents.fc2.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
@@ -226,17 +234,19 @@ func TestNewScraperV5(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 }
 
 // TestScrapeURLV5_NonFC2URL tests ScrapeURL rejecting non-FC2 URLs
 func TestScrapeURLV5_NonFC2URL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/article/1234567")
@@ -247,8 +257,10 @@ func TestScrapeURLV5_NonFC2URL(t *testing.T) {
 // TestResolveSearchQueryV5 tests ResolveSearchQuery
 func TestResolveSearchQueryV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, ok := s.ResolveSearchQuery("FC2-PPV-1234567")
@@ -262,15 +274,17 @@ func TestResolveSearchQueryV5(t *testing.T) {
 // TestFetchPageCtxV5_NetworkError tests fetchPageCtx with connection error
 func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 	s := &scraper{
-		client:      resty.New().SetBaseURL("http://127.0.0.1:1"),
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL("http://127.0.0.1:1"),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "http://127.0.0.1:1/nonexistent", "FC2", false)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "http://127.0.0.1:1/nonexistent", "FC2", false)
 	assert.Error(t, err)
 }

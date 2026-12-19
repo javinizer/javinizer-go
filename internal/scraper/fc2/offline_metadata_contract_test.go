@@ -53,10 +53,10 @@ func TestOfflineMetadataPublicFetchPropagatesTransportFailure(t *testing.T) {
 	for _, method := range []string{"ScrapeURL", "Search"} {
 		t.Run(method, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-			s.client.SetRetryCount(0)
+			s.Client.SetRetryCount(0)
 			wantErr := errors.New("fixture connection reset")
 			calls := 0
-			s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				assert.Equal(t, http.MethodGet, req.Method)
 				assert.Equal(t, "https://adult.contents.fc2.com/article/1234567/", req.URL.String())
@@ -81,9 +81,9 @@ func TestOfflineMetadataCanceledPublicFetchDoesNotDispatch(t *testing.T) {
 	for _, method := range []string{"ScrapeURL", "Search"} {
 		t.Run(method, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 1000}, nil, models.FlareSolverrConfig{})
-			s.client.SetRetryCount(0)
+			s.Client.SetRetryCount(0)
 			calls := 0
-			s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return nil, errors.New("canceled request reached transport")
 			}))

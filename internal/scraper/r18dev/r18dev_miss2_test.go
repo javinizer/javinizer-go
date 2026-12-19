@@ -12,6 +12,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -352,7 +353,9 @@ func TestResolveDownloadProxyForHost_Miss2_Subdomain(t *testing.T) {
 	downloadProxy := &models.ProxyConfig{Enabled: true}
 	overrideProxy := &models.ProxyConfig{Enabled: true}
 	s := &scraper{
-		settings: models.ScraperSettings{DownloadProxy: downloadProxy, Proxy: overrideProxy},
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{DownloadProxy: downloadProxy, Proxy: overrideProxy},
+		},
 	}
 	dp, op, ok := s.ResolveDownloadProxyForHost("api.r18.dev")
 	assert.True(t, ok)
@@ -388,9 +391,11 @@ func TestDoRequestWithRetryCtx_Miss2_SuccessFirstTry(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		maxRetries:  3,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		maxRetries: 3,
 	}
 
 	resp, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/test")
@@ -402,9 +407,11 @@ func TestDoRequestWithRetryCtx_Miss2_SuccessFirstTry(t *testing.T) {
 
 func TestDoRequestWithRetryCtx_Miss2_RequestError(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		maxRetries:  3,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		maxRetries: 3,
 	}
 
 	_, err := s.doRequestWithRetryCtx(context.Background(), "http://127.0.0.1:1/unreachable")
@@ -433,11 +440,13 @@ func TestDoRequestWithRetryCtx_Miss2_RespectRetryAfter(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        2,
 		respectRetryAfter: true,
 		retryBackoffBase:  time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	resp, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/test")

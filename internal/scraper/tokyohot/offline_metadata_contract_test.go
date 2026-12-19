@@ -20,9 +20,9 @@ func (f metadataContractTransport) RoundTrip(req *http.Request) (*http.Response,
 
 func TestOfflineMetadataScrapeOpaquePathUsesHTMLProductID(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	calls := 0
-	s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, http.MethodGet, req.Method)
 		assert.Equal(t, "https://www.tokyo-hot.com/pages/detail?lang=en", req.URL.String())
@@ -68,9 +68,9 @@ func TestOfflineMetadataSearchLinksNeverBecomeDetailCandidates(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
-			s.client.SetRetryCount(0)
+			s.Client.SetRetryCount(0)
 			calls := 0
-			s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				assert.Equal(t, http.MethodGet, req.Method)
 				assert.Equal(t, "https://www.tokyo-hot.com/product/?q=N1234", req.URL.String())

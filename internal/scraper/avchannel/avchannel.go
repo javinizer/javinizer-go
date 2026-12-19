@@ -9,12 +9,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -30,13 +28,9 @@ const (
 var linkRegex = regexp.MustCompile(`href="/c/([A-Za-z0-9-]+)/"`)
 
 type scraper struct {
-	client      *resty.Client
+	scraperutil.BaseScraper
 	imageClient *resty.Client // image probes, routed like downloads
-	enabled     bool
-	baseURL     string
 	imageURL    string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
@@ -47,35 +41,16 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 	return &scraper{
-		client:      result.Client,
+		BaseScraper: scraperutil.NewBaseScraper("", defaultBaseURL, settings, result),
 		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		imageURL:    defaultImageURL,
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
 }
 
-// Name returns the scraper identifier.
 func (s *scraper) Name() string { return "avchannel" }
 
-// IsEnabled returns whether the scraper is enabled.
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-// Config returns a copy of the scraper's configuration.
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-// Close releases resources held by the scraper.
-func (s *scraper) Close() error { return nil }
-
-// ResolveDownloadProxyForHost routes downloads from AV Channel hosts (including
-// the img2.av-channel.com media host) through this scraper's proxy settings.
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "av-channel.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "av-channel.com")
 }
 
 // ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
@@ -92,7 +67,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search returns the pac_a landscape cover when it is larger than legacy DMM covers.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("AVChannel scraper is disabled")
 	}
 	displayID, siteID, err := s.findSiteID(ctx, id)
@@ -120,7 +95,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 }
 
 func (s *scraper) detailURL(siteID string) string {
-	return s.baseURL + "/c/" + siteID + "/"
+	return s.BaseURL + "/c/" + siteID + "/"
 }
 
 // findSiteID searches AV Channel and returns the normalized requested ID and
@@ -139,7 +114,7 @@ func (s *scraper) findSiteID(ctx context.Context, id string) (displayID, siteID 
 		keywords = append(keywords, strings.ToUpper(label)+"-"+strings.Repeat("0", 5-len(number))+number)
 	}
 	for _, keyword := range keywords {
-		body, err := s.get(ctx, s.baseURL+"/keyword/?searchKeyword="+url.QueryEscape(keyword))
+		body, err := s.get(ctx, s.BaseURL+"/keyword/?searchKeyword="+url.QueryEscape(keyword))
 		if err != nil {
 			return "", "", err
 		}
@@ -153,10 +128,10 @@ func (s *scraper) findSiteID(ctx context.Context, id string) (displayID, siteID 
 }
 
 func (s *scraper) get(ctx context.Context, rawURL string) (string, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
-	resp, err := s.client.R().SetContext(ctx).Get(rawURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(rawURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch AVChannel search page: %w", err)
 	}

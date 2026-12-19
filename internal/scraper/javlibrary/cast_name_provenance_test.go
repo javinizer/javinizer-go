@@ -2,9 +2,11 @@ package javlibrary
 
 import (
 	"encoding/json"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/stretchr/testify/require"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCastNameProvenanceStatesAndCompatibility(t *testing.T) {
@@ -12,7 +14,7 @@ func TestCastNameProvenanceStatesAndCompatibility(t *testing.T) {
 	for _, overridden := range []bool{false, true} {
 		s := &scraper{}
 		if overridden {
-			s.settings = nameOverrideSettings()
+			s.Settings = nameOverrideSettings()
 		}
 		result, err := s.parseDetailPage(html, "TEST", "https://example.invalid/", "en")
 		require.NoError(t, err)
@@ -41,7 +43,7 @@ func TestCastNameProvenanceStatesAndCompatibility(t *testing.T) {
 }
 
 func TestCastNameProvenanceStaleGuardReturnsUnknown(t *testing.T) {
-	s := &scraper{settings: nameOverrideSettings()}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}
 	result, err := s.parseDetailPage(`<span class="star"><a href="vl_star.php?s=aa6sc">Yorimoto New</a></span>`, "TEST", "https://example.invalid/", "en")
 	require.NoError(t, err)
 	require.Equal(t, models.CastNameUnknownOrder, result.CastNameProvenance[0].State)

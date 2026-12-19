@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,10 +38,12 @@ func newMGStageHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled},
+		},
 	}
 }
 
@@ -379,9 +382,11 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
 	scraperProxy := &models.ProxyConfig{Enabled: true, Profile: "sc"}
 	s := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: dlProxy,
-			Proxy:         scraperProxy,
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: dlProxy,
+				Proxy:         scraperProxy,
+			},
 		},
 	}
 
@@ -751,7 +756,7 @@ func TestMiss_IsGenericMGStageDescription(t *testing.T) {
 }
 
 func TestMiss_HTTPStatusError(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}}
 
 	err := s.httpStatusError("detail", 500)
 	require.Error(t, err)
@@ -761,7 +766,7 @@ func TestMiss_HTTPStatusError(t *testing.T) {
 }
 
 func TestMiss_HTTPStatusError_403_WithProxy(t *testing.T) {
-	s := &scraper{usingProxy: true, settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}, usingProxy: true}
 
 	err := s.httpStatusError("detail", 403)
 	require.Error(t, err)

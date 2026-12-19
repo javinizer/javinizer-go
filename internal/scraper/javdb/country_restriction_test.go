@@ -60,8 +60,8 @@ func TestCountryRestrictionStopsSearchAndDetail(t *testing.T) {
 			}))
 			defer solver.Close()
 			s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 1})
-			s.rateLimiter = ratelimit.NewLimiter(0)
-			s.client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.RateLimiter = ratelimit.NewLimiter(0)
+			s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				requests.Add(1)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("<html><body>" + countryNotice + "</body></html>")), Request: req}, nil
 			}))
@@ -113,7 +113,7 @@ func TestCountryRestrictionFromSolver(t *testing.T) {
 	defer solver.Close()
 	s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 2})
 	defer s.Close()
-	s.client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 403, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("blocked")), Request: req}, nil
 	}))
 	page, err := s.fetchPageCtx(context.Background(), "https://javdb.com/v/test")
@@ -127,7 +127,7 @@ func TestCountryRestrictionAfterSearchOrSparseDetail(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-			s.client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				body := "<body>" + countryNotice + "</body>"
 				if calls == 1 {

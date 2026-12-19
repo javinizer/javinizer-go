@@ -33,12 +33,15 @@ func charsetContractUTF16LE(s string) []byte {
 
 func charsetContractScraper(body []byte, contentType string, status int, calls *int) *scraper {
 	return &scraper{
-		enabled: true, baseURL: "https://dl.getchu.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client: resty.New().SetRetryCount(0).SetTransport(charsetContractTransport(func(req *http.Request) (*http.Response, error) {
-			(*calls)++
-			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{contentType}}, Request: req, Body: io.NopCloser(bytes.NewReader(body))}, nil
-		})),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://dl.getchu.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client: resty.New().SetRetryCount(0).SetTransport(charsetContractTransport(func(req *http.Request) (*http.Response, error) {
+				(*calls)++
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{contentType}}, Request: req, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})),
+		},
 	}
 }
 
@@ -102,7 +105,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 		want := " \n<p>雪</p>\t "
 		calls := 0
 		s := charsetContractScraper([]byte(want), "text/html; charset=UTF-8", http.StatusOK, &calls)
-		got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
+		got, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 		require.Equal(t, http.StatusOK, status)
@@ -111,7 +114,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 	t.Run("empty response", func(t *testing.T) {
 		calls := 0
 		s := charsetContractScraper(nil, "text/html; charset=UTF-16LE", http.StatusOK, &calls)
-		got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
+		got, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
 		require.NoError(t, err)
 		require.Empty(t, got)
 		require.Equal(t, http.StatusOK, status)
@@ -123,7 +126,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 	body := append(charsetContractUTF16LE(strings.TrimSuffix(want, "�")), 0x41)
 	calls := 0
 	s := charsetContractScraper(body, "text/html; charset=UTF-16LE", http.StatusOK, &calls)
-	got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
+	got, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, status)
 	// The selected IgnoreBOM decoder retains the BOM as U+FEFF.
@@ -134,7 +137,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 func TestCharsetFallbackContractEmptyBody(t *testing.T) {
 	calls := 0
 	s := charsetContractScraper(nil, "text/html; charset=Shift_JIS", http.StatusOK, &calls)
-	got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
+	got, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
 	require.NoError(t, err)
 	require.Empty(t, got)
 	require.Equal(t, http.StatusOK, status)

@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -49,10 +50,12 @@ func newScriptedMGStageScraper(t *testing.T, enabled bool, routes map[string]moc
 		}
 	})
 	return &scraper{
-		client:      resty.New().SetTransport(transport),
-		enabled:     enabled,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetTransport(transport),
+			Enabled:     enabled,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled},
+		},
 	}
 }
 

@@ -13,11 +13,9 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -41,13 +39,9 @@ var (
 
 // scraper implements the Aventertainment scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
+	scraperutil.BaseScraper
 	language    string
 	scrapeBonus bool
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -59,38 +53,17 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("AVEntertainment", defaultBaseURL, settings, result),
 		language:    scraperutil.NormalizeLanguage(settings.Language),
 		scrapeBonus: settings.ScrapeBonusScreens,
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("AVEntertainment: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
 func (s *scraper) Name() string { return "aventertainment" }
 
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
-
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "aventertainments.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "aventertainments.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -132,7 +105,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "AVEntertainment", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
 	}
@@ -225,8 +198,8 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}
-		searchURL := s.applyLanguage(s.baseURL + endpoint)
-		html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, searchURL, "AVEntertainment", true)
+		searchURL := s.applyLanguage(s.BaseURL + endpoint)
+		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
 			abort, probeErr := classifyAVEProbeError(ctx, status, err)
 			if abort {
@@ -238,7 +211,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 			continue
 		}
 		hadOK = true
-		links := extractDetailLinks(html, s.baseURL)
+		links := extractDetailLinks(html, s.BaseURL)
 		for _, link := range links {
 			if _, exists := candidateSet[link]; exists {
 				continue
@@ -270,7 +243,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 			return "", ctxErr
 		}
 		candidate := candidateOrder[i]
-		html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, candidate, "AVEntertainment", true)
+		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, candidate, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
 			abort, probeErr := classifyAVEProbeError(ctx, status, err)
 			if abort {
@@ -303,7 +276,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search scrapes metadata for an ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("AVEntertainment scraper is disabled")
 	}
 
@@ -312,7 +285,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "AVEntertainment", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
 	}

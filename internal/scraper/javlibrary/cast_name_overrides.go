@@ -17,14 +17,14 @@ var castAttributeToken = regexp.MustCompile("^[ \t\r\n\f]+([A-Za-z_:][A-Za-z0-9_
 // The name argument is already HTML-decoded by the extraction boundary.
 // No profile fetch, catalog lookup, or name/nationality inference is performed.
 func (s *scraper) castNameOverride(anchorAttributes, name string) (models.ActressInfo, bool) {
-	if len(s.settings.ActressNameOverrides) == 0 {
+	if len(s.Settings.ActressNameOverrides) == 0 {
 		return models.ActressInfo{}, false
 	}
 	id := castSourceID(anchorAttributes)
 	if id == "" {
 		return models.ActressInfo{}, false
 	}
-	rule, ok := s.settings.ActressNameOverrides[id]
+	rule, ok := s.Settings.ActressNameOverrides[id]
 	if !ok || !rule.Valid() || strings.Join(strings.Fields(rule.SourceName), " ") != strings.Join(strings.Fields(name), " ") {
 		return models.ActressInfo{}, false
 	}

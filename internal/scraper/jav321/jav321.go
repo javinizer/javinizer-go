@@ -12,11 +12,8 @@ import (
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -40,11 +37,7 @@ var idLabels = []string{"品番", "識別碼", "识别码", "ID"}
 
 // scraper implements the Jav321 scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -56,36 +49,15 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("Jav321", defaultBaseURL, settings, result),
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("Jav321: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
 func (s *scraper) Name() string { return "jav321" }
 
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
-
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "jav321.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "jav321.com")
 }
 
 // GetURL returns the detail page URL for an ID.
@@ -98,11 +70,11 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return id, nil
 	}
 
-	searchURL := s.baseURL + "/search"
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	searchURL := s.BaseURL + "/search"
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
-	resp, err := s.client.R().SetContext(ctx).SetFormData(map[string]string{"sn": id}).Post(searchURL)
+	resp, err := s.Client.R().SetContext(ctx).SetFormData(map[string]string{"sn": id}).Post(searchURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to search Jav321: %w", err)
 	}
@@ -147,7 +119,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if u, err := url.Parse(href); err == nil {
 			pathID = videoIDFromPath(u.Path)
 		}
-		picker.Offer(scraperutil.ResolveURL(s.baseURL, href), cand, pathID)
+		picker.Offer(scraperutil.ResolveURL(s.BaseURL, href), cand, pathID)
 	})
 
 	if found, ok := picker.Pick(); ok {
@@ -226,7 +198,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("Jav321", "URL is not a direct video page")
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "Jav321", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "Jav321", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
 	}
@@ -244,7 +216,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 
 // Search searches and extracts metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("Jav321 scraper is disabled")
 	}
 
@@ -253,7 +225,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Jav321", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "Jav321", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
 	}

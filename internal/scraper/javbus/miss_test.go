@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,11 +33,13 @@ func TestScrapeURL_Miss_Status404(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/NF-001")
@@ -62,11 +65,13 @@ func TestScrapeURL_Miss_Status429(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/RL-001")
@@ -92,11 +97,13 @@ func TestScrapeURL_Miss_Status403(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/BLK-001")
@@ -122,11 +129,13 @@ func TestScrapeURL_Miss_Status451(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/LEG-001")
@@ -152,11 +161,13 @@ func TestScrapeURL_Miss_StatusGeneric(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/GEN-001")
@@ -167,14 +178,16 @@ func TestScrapeURL_Miss_StatusGeneric(t *testing.T) {
 
 func TestScrapeURL_Miss_FetchError(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	scraper.client = newCancelledFixtureClient(t, map[string]int{"GET https://www.javbus.com/CNC-001": 1})
+	scraper.Client = newCancelledFixtureClient(t, map[string]int{"GET https://www.javbus.com/CNC-001": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -186,11 +199,13 @@ func TestScrapeURL_Miss_FetchError(t *testing.T) {
 
 func TestSearch_Miss_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "IPX-535")
@@ -213,11 +228,13 @@ func TestFetchPageCtx_Miss_DriverVerifyChallenge(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, _, err := scraper.fetchPageCtx(context.Background(), "https://www.javbus.com/CHL-001")
@@ -239,11 +256,13 @@ func TestFetchPageCtx_Miss_CloudflareChallenge(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, _, err := scraper.fetchPageCtx(context.Background(), "https://www.javbus.com/CF-001")
@@ -265,11 +284,13 @@ func TestFetchPageCtx_Miss_JavBusChallengeInBody(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, _, err := scraper.fetchPageCtx(context.Background(), "https://www.javbus.com/JVC-001")
@@ -279,7 +300,7 @@ func TestFetchPageCtx_Miss_JavBusChallengeInBody(t *testing.T) {
 // --- CanHandleURL: edge cases ---
 
 func TestCanHandleURL_Miss_EdgeCases(t *testing.T) {
-	scraper := &scraper{baseURL: "https://www.javbus.com"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 
 	assert.True(t, scraper.CanHandleURL("https://www.javbus.com/IPX-535"))
 	assert.True(t, scraper.CanHandleURL("https://www.javbus.org/IPX-535"))
@@ -291,7 +312,7 @@ func TestCanHandleURL_Miss_EdgeCases(t *testing.T) {
 // --- ExtractIDFromURL: various URL formats ---
 
 func TestExtractIDFromURL_Miss_VariousFormats(t *testing.T) {
-	scraper := &scraper{baseURL: "https://www.javbus.com"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 
 	// Valid detail page URL
 	id, err := scraper.ExtractIDFromURL("https://www.javbus.com/IPX-535")
@@ -330,9 +351,11 @@ func TestExtractIDFromURL_Miss_VariousFormats(t *testing.T) {
 
 func TestResolveDownloadProxyForHost_Miss(t *testing.T) {
 	scraper := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl-proxy"},
-			Proxy:         &models.ProxyConfig{Enabled: true, Profile: "scraper-proxy"},
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl-proxy"},
+				Proxy:         &models.ProxyConfig{Enabled: true, Profile: "scraper-proxy"},
+			},
 		},
 	}
 
@@ -360,7 +383,7 @@ func TestResolveDownloadProxyForHost_Miss(t *testing.T) {
 // --- applyLanguageToURL: various URL formats ---
 
 func TestApplyLanguageToURL_Miss(t *testing.T) {
-	scraper := &scraper{baseURL: "https://www.javbus.com", language: "en"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}, language: "en"}
 	assert.Contains(t, scraper.applyLanguageToURL("https://www.javbus.com/IPX-535"), "/en/")
 
 	scraper.language = "ja"
@@ -420,14 +443,16 @@ func TestNormalizeLanguage_Miss(t *testing.T) {
 
 func TestGetURLCtx_Miss_CancelledRequests(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	scraper.client = newCancelledFixtureClient(t, map[string]int{})
+	scraper.Client = newCancelledFixtureClient(t, map[string]int{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -444,7 +469,7 @@ func TestFindDetailURL_Miss_NoMatchMultiple(t *testing.T) {
 	<a class="movie-box" href="/DEF-002" title="DEF-002"><date>DEF-002</date></a>
 </body></html>`
 
-	scraper := &scraper{baseURL: "https://www.javbus.com"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 	result := scraper.findDetailURL(html, "https://www.javbus.com", "XYZ-999")
 	assert.Empty(t, result, "should not find a match when ID doesn't match any candidate")
 }
@@ -457,7 +482,7 @@ func TestFindDetailURL_Miss_SingleFallback(t *testing.T) {
 	<a class="movie-box" href="/ONLY-001" title="ONLY-001"><date>ONLY-001</date></a>
 </body></html>`
 
-	scraper := &scraper{baseURL: "https://www.javbus.com"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 	result := scraper.findDetailURL(html, "https://www.javbus.com", "ONLY-001")
 	assert.Contains(t, result, "/ONLY-001")
 }
@@ -470,7 +495,7 @@ func TestFindDetailURL_Miss_EmptyHref(t *testing.T) {
 	<a class="movie-box" href="" title="EMPTY-001"><date>EMPTY-001</date></a>
 </body></html>`
 
-	scraper := &scraper{baseURL: "https://www.javbus.com"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 	result := scraper.findDetailURL(html, "https://www.javbus.com", "EMPTY-001")
 	assert.Empty(t, result)
 }
@@ -527,12 +552,14 @@ func TestSearch_Miss_Non200DetailStatus(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	_, err := scraper.Search(context.Background(), "STS-001")
@@ -604,13 +631,15 @@ func docFromHTMLMissJavbus(t *testing.T, raw string) *goquery.Document {
 // A primed limiter exercises cancellation while actually waiting, not HTTP failure.
 func TestGetURLCtx_Miss_RateLimitCancelled(t *testing.T) {
 	scraper := &scraper{
-		client:      newCancelledFixtureClient(t, map[string]int{}),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(10 * time.Second),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      newCancelledFixtureClient(t, map[string]int{}),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(10 * time.Second),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
-	require.NoError(t, scraper.rateLimiter.Wait(context.Background()))
+	require.NoError(t, scraper.RateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	_, err := scraper.GetURL(ctx, "CNC-001")

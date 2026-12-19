@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestParseHTMLFinal_FullPage(t *testing.T) {
@@ -26,7 +27,7 @@ func TestParseHTMLFinal_FullPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse HTML: %v", err)
 	}
-	s := &scraper{enabled: true}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true}}
 	result, err := s.parseHTML(doc, "https://www.mgstage.com/product/product_detail/SIRO-5615/")
 	if err != nil {
 		t.Fatalf("parseHTML returned error: %v", err)

@@ -66,9 +66,11 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 	downloadProxy := &models.ProxyConfig{Enabled: true, Profile: "download", Profiles: map[string]models.ProxyProfile{"download": {URL: "http://download.example:8080"}}}
 	overrideProxy := &models.ProxyConfig{Enabled: true, Profile: "override", Profiles: map[string]models.ProxyProfile{"override": {URL: "http://override.example:8080"}}}
 	scraper := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: downloadProxy,
-			Proxy:         overrideProxy,
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: downloadProxy,
+				Proxy:         overrideProxy,
+			},
 		},
 	}
 
@@ -89,7 +91,7 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 }
 
 func TestGetURL_EmptyID(t *testing.T) {
-	scraper := &scraper{baseURL: "https://javdb.test"}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.test"}}
 	if _, err := scraper.GetURL(context.Background(), "   "); err == nil {
 		t.Fatal("expected GetURL to reject empty IDs")
 	}
@@ -105,11 +107,13 @@ func TestFindDetailURL_Fallbacks(t *testing.T) {
 		})
 
 		scraper := &scraper{
-			client:      client,
-			enabled:     true,
-			baseURL:     "https://javdb.test",
-			rateLimiter: ratelimit.NewLimiter(0),
-			settings:    models.ScraperSettings{Enabled: true},
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     "https://javdb.test",
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 		}
 
 		got, _, err := scraper.findDetailSelectionCtx(context.Background(), "XYZ-999")
@@ -130,11 +134,13 @@ func TestFindDetailURL_Fallbacks(t *testing.T) {
 		})
 
 		scraper := &scraper{
-			client:      client,
-			enabled:     true,
-			baseURL:     "https://javdb.test",
-			rateLimiter: ratelimit.NewLimiter(0),
-			settings:    models.ScraperSettings{Enabled: true},
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     "https://javdb.test",
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 		}
 
 		_, _, err := scraper.findDetailSelectionCtx(context.Background(), "XYZ-999")
@@ -234,11 +240,13 @@ func TestFetchPage(t *testing.T) {
 
 		client := resty.New()
 		scraper := &scraper{
-			client:      client,
-			enabled:     true,
-			baseURL:     server.URL,
-			rateLimiter: ratelimit.NewLimiter(0),
-			settings:    models.ScraperSettings{Enabled: true},
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     server.URL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 		}
 
 		html, err := scraper.fetchPageCtx(context.Background(), server.URL)
@@ -255,11 +263,13 @@ func TestFetchPage(t *testing.T) {
 		client.SetTransport(&errorRoundTripper{err: errors.New("boom")})
 
 		scraper := &scraper{
-			client:      client,
-			enabled:     true,
-			baseURL:     "https://javdb.test",
-			rateLimiter: ratelimit.NewLimiter(0),
-			settings:    models.ScraperSettings{Enabled: true},
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     "https://javdb.test",
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 		}
 
 		_, err := scraper.fetchPageCtx(context.Background(), "https://javdb.test/page")
@@ -270,23 +280,23 @@ func TestFetchPage(t *testing.T) {
 }
 
 func TestWaitForRateLimitAndHelpers(t *testing.T) {
-	scraper := &scraper{rateLimiter: ratelimit.NewLimiter(20 * time.Millisecond)}
+	scraper := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(20 * time.Millisecond)}}
 
 	start := time.Now()
-	if err := scraper.rateLimiter.Wait(context.Background()); err != nil {
+	if err := scraper.RateLimiter.Wait(context.Background()); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
 
-	if err := scraper.rateLimiter.Wait(context.Background()); err != nil {
+	if err := scraper.RateLimiter.Wait(context.Background()); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
 	if time.Since(start) < 15*time.Millisecond {
 		t.Fatal("rate limiter did not delay second call")
 	}
 
-	scraper.rateLimiter = ratelimit.NewLimiter(0)
+	scraper.RateLimiter = ratelimit.NewLimiter(0)
 	start = time.Now()
-	if err := scraper.rateLimiter.Wait(context.Background()); err != nil {
+	if err := scraper.RateLimiter.Wait(context.Background()); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
 	if time.Since(start) > 10*time.Millisecond {

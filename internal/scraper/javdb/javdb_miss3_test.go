@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,11 +30,13 @@ func TestClose_Miss3_FlareSolverrError(t *testing.T) {
 
 func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 	s := &scraper{
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
@@ -45,11 +48,13 @@ func TestScrapeURL_Miss3_DisabledScraper(t *testing.T) {
 
 func TestScrapeURL_Miss3_NotHandledURL(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/v/abc123")
@@ -72,11 +77,13 @@ func TestScrapeURL_Miss3_CloudflareChallengeOnSparsePage(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/cftest")
@@ -92,15 +99,17 @@ func TestScrapeURL_Miss3_CloudflareChallengeOnSparsePage(t *testing.T) {
 
 func TestScrapeURL_Miss3_FetchReturnsScraperError(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	// Use a cancelled context to trigger an error from fetchPageCtx
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/abc123": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/abc123": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -112,11 +121,13 @@ func TestScrapeURL_Miss3_FetchReturnsScraperError(t *testing.T) {
 
 func TestSearch_Miss3_DisabledScraper(t *testing.T) {
 	s := &scraper{
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -150,11 +161,13 @@ func TestSearch_Miss3_DirectURLVideoCode(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	// "AbC12" looks like a JavDB video code (alphanumeric, 5 chars)
@@ -212,11 +225,13 @@ func TestSearch_Miss3_DirectURLFailsFallsBackToSearch(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	// "abc12" is a JavDB video code - direct URL will fail, then search succeeds
@@ -239,9 +254,11 @@ func TestFetchPageCtx_Miss3_DirectNon200(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      client,
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      client,
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.fetchPageCtx(context.Background(), "https://javdb.com/v/test")
@@ -264,10 +281,12 @@ func TestFetchPageCtx_Miss3_CloudflarePageNoFlareSolverr(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		rateLimiter:  ratelimit.NewLimiter(0),
-		client:       client,
-		settings:     models.ScraperSettings{Enabled: true, UseFlareSolverr: true},
-		flaresolverr: nil, // No flaresolverr configured
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      client,
+			Settings:    models.ScraperSettings{Enabled: true, UseFlareSolverr: true},
+		},
+		flaresolverr: nil, // No flaresolverr configured,
 	}
 
 	_, err := s.fetchPageCtx(context.Background(), "https://javdb.com/v/test")
@@ -283,12 +302,14 @@ func TestFetchPageCtx_Miss3_CloudflarePageNoFlareSolverr(t *testing.T) {
 
 func TestFetchPageCtx_Miss3_CancelledRequest(t *testing.T) {
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/test": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/test": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -300,13 +321,15 @@ func TestFetchPageCtx_Miss3_CancelledRequest(t *testing.T) {
 
 func TestFindDetailURLCtx_Miss3_CancelledContext(t *testing.T) {
 	s := &scraper{
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/search?q=IPX-535&f=all": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/search?q=IPX-535&f=all": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -317,7 +340,7 @@ func TestFindDetailURLCtx_Miss3_CancelledContext(t *testing.T) {
 // --- GetURL: empty ID ---
 
 func TestGetURL_Miss3_EmptyID(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
@@ -326,7 +349,7 @@ func TestGetURL_Miss3_EmptyID(t *testing.T) {
 // --- GetURL: whitespace-only ID ---
 
 func TestGetURL_Miss3_WhitespaceID(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	_, err := s.GetURL(context.Background(), "   ")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
@@ -348,8 +371,10 @@ func TestFetchPageDirectCtx_Miss3_CloudflarePage(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      client,
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      client,
+		},
 	}
 
 	_, err := s.fetchPageDirectCtx(context.Background(), "https://javdb.com/v/test")
@@ -394,11 +419,13 @@ func TestSearch_Miss3_SparseDetailRetryAlsoSparse(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.Search(context.Background(), "SPA3-001")
@@ -447,11 +474,13 @@ func TestFindDetailURLCtx_Miss3_SingleFallbackLink(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "SNG-001")
@@ -462,7 +491,7 @@ func TestFindDetailURLCtx_Miss3_SingleFallbackLink(t *testing.T) {
 // --- CanHandleURL: with custom base URL ---
 
 func TestCanHandleURL_Miss3_CustomBaseURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.test.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.test.com"}}
 	assert.True(t, s.CanHandleURL("https://javdb.test.com/v/abc123"))
 	assert.False(t, s.CanHandleURL("https://javdb.com/v/abc123"))
 }
@@ -470,7 +499,7 @@ func TestCanHandleURL_Miss3_CustomBaseURL(t *testing.T) {
 // --- CanHandleURL: invalid URL ---
 
 func TestCanHandleURL_Miss3_InvalidURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	assert.False(t, s.CanHandleURL("://not-a-url"))
 }
 
@@ -478,9 +507,11 @@ func TestCanHandleURL_Miss3_InvalidURL(t *testing.T) {
 
 func TestResolveDownloadProxyForHost_Miss3(t *testing.T) {
 	s := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl-proxy"},
-			Proxy:         &models.ProxyConfig{Enabled: true, Profile: "scraper-proxy"},
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "dl-proxy"},
+				Proxy:         &models.ProxyConfig{Enabled: true, Profile: "scraper-proxy"},
+			},
 		},
 	}
 

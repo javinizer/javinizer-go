@@ -17,10 +17,10 @@ func TestDirectPollExhaustionAndTransportFailure(t *testing.T) {
 		t.Run(map[bool]string{false: "processing exhausted", true: "second request fails"}[failed], func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 			s.pollInterval = 0
-			s.client.SetRetryCount(0)
+			s.Client.SetRetryCount(0)
 			calls := 0
 			unavailable := errors.New("fixture transport unavailable")
-			s.client.SetTransport(pollingFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(pollingFixtureTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if failed && calls == 2 {
 					return nil, unavailable
@@ -44,7 +44,7 @@ func TestDirectPollExhaustionAndTransportFailure(t *testing.T) {
 func TestUnsupportedDetailShapeFallsBackToQueryID(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	calls := 0
-	s.client.SetTransport(pollingFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(pollingFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		require.Equal(t, "/api/v1/movies/ABC-123", r.URL.Path)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r, Body: io.NopCloser(strings.NewReader(`{"movie":{"code":"ABC-123","base_code":"ABC-123","title":"Known title"}}`))}, nil
@@ -60,7 +60,7 @@ func TestUnsupportedDetailShapeFallsBackToQueryID(t *testing.T) {
 func TestInvalidPublicInputsFailBeforeTransport(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	calls := 0
-	s.client.SetTransport(pollingFixtureTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, errors.New("unexpected request") }))
+	s.Client.SetTransport(pollingFixtureTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, errors.New("unexpected request") }))
 	result, err := s.ScrapeURL(context.Background(), "https://libredmm.com/")
 	require.Nil(t, result)
 	require.ErrorContains(t, err, "failed to extract ID from URL")

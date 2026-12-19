@@ -193,7 +193,7 @@ func TestSearchCapsDetailPages(t *testing.T) {
 func TestSearchDisabled(t *testing.T) {
 	var calls atomic.Int32
 	s, _ := newTestScraper(t, site{search: "search.html", detailCalls: &calls}, 0)
-	s.enabled = false
+	s.Enabled = false
 	got, err := s.Search(context.Background(), "STAR-835")
 	require.Nil(t, got)
 	require.ErrorContains(t, err, "disabled")
@@ -293,7 +293,7 @@ func TestRegister(t *testing.T) {
 	assert.True(t, imageOnly.ImageOnly())
 
 	s := sc.(*scraper)
-	assert.Equal(t, defaultBaseURL, s.baseURL)
+	assert.Equal(t, defaultBaseURL, s.BaseURL)
 	assert.Equal(t, defaultImageURL, s.imageURL)
 
 	resolver, ok := sc.(models.DownloadProxyResolver)
@@ -313,7 +313,7 @@ func TestDimensionsSkipRateLimiter(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := newScraper(&models.ScraperSettings{Enabled: true, RateLimit: 3_600_000}, nil, models.FlareSolverrConfig{})
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	require.NoError(t, s.RateLimiter.Wait(context.Background()))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

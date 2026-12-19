@@ -27,7 +27,7 @@ func TestMarkerShapedVideoCodeExplicitURLContract(t *testing.T) {
 				searchURL: remasterSearchPage(),
 			}}}
 			s := newMarkerTestScraper(nil)
-			s.client.SetTransport(transport)
+			s.Client.SetTransport(transport)
 			registry := videoCodeContractRegistry{s}
 			parsed, err := matcher.ParseInput(pageURL, registry)
 			require.NoError(t, err)
@@ -82,7 +82,7 @@ func TestMarkerShapedVideoCodeBareAmbiguityContract(t *testing.T) {
 					searchURL: remasterSearchPage(cards...),
 				}}}
 				s := newMarkerTestScraper(nil)
-				s.client.SetTransport(transport)
+				s.Client.SetTransport(transport)
 				engine := scrape.NewQueryOnly(videoCodeContractRegistry{s})
 				result, failure := engine.QueryRaw(context.Background(), code, "javdb")
 				require.NotNil(t, failure)
@@ -107,7 +107,7 @@ func TestVideoCodeOrdinaryBareShortcutContract(t *testing.T) {
 		pageURL: remasterDetailPage("IPX-535"),
 	}}}
 	s := newMarkerTestScraper(nil)
-	s.client.SetTransport(transport)
+	s.Client.SetTransport(transport)
 	result, failure := scrape.NewQueryOnly(videoCodeContractRegistry{s}).QueryRaw(context.Background(), "5aB3d", "javdb")
 	require.Nil(t, failure)
 	require.NotNil(t, result)
@@ -129,7 +129,7 @@ func TestMarkerShapedVideoCodeExplicitURLRequiresMetadata(t *testing.T) {
 				pageURL: tc.body,
 			}}}
 			s := newMarkerTestScraper(nil)
-			s.client.SetTransport(transport)
+			s.Client.SetTransport(transport)
 			result, err := s.ScrapeURL(context.Background(), pageURL)
 			require.Error(t, err)
 			assert.Nil(t, result)

@@ -13,14 +13,12 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -51,14 +49,10 @@ var (
 
 // scraper implements the XCITY image scraper.
 type scraper struct {
-	client      *resty.Client
+	scraperutil.BaseScraper
 	imageClient *resty.Client // image probes, routed like downloads
-	enabled     bool
-	baseURL     string
 	imageURL    string
 	packageURL  string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
 }
 
 // newScraper creates a new XCITY scraper.
@@ -72,39 +66,21 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	)
 
 	return &scraper{
-		client:      result.Client,
+		BaseScraper: scraperutil.NewBaseScraper("", defaultBaseURL, settings, result),
 		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
 		imageURL:    defaultImageURL,
 		packageURL:  defaultPackageURL,
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
 }
 
-// Name returns the scraper identifier.
 func (s *scraper) Name() string { return "xcity" }
 
-// IsEnabled returns whether the scraper is enabled.
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-// Config returns the scraper's configuration.
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "xcity.jp")
 }
-
-// Close cleans up resources held by the scraper.
-func (s *scraper) Close() error { return nil }
 
 // ImageOnly marks this scraper as an artwork-only source (models.ImageOnlyScraper).
 func (s *scraper) ImageOnly() bool { return true }
-
-// ResolveDownloadProxyForHost declares XCITY-owned media hosts for downloader proxy routing.
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "xcity.jp")
-}
 
 // GetURL returns the detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -114,7 +90,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search returns the high-resolution cover and poster for an ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("XCITY scraper is disabled")
 	}
 	detailURL, page, movieID, err := s.findDetail(ctx, id)
@@ -189,8 +165,8 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 	}
 	movieID = strings.ToUpper(label) + "-" + number
 
-	searchURL := s.baseURL + "/result_published/?genre=%2Fresult_published%2F&q=" + url.QueryEscape(label+number) + "&sg=main&num=30"
-	results, err := s.get(ctx, searchURL, s.baseURL+"/")
+	searchURL := s.BaseURL + "/result_published/?genre=%2Fresult_published%2F&q=" + url.QueryEscape(label+number) + "&sg=main&num=30"
+	results, err := s.get(ctx, searchURL, s.BaseURL+"/")
 	if err != nil {
 		return "", "", "", err
 	}
@@ -211,7 +187,7 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 			break
 		}
 		seen[link[1]] = true
-		detailURL = s.baseURL + link[1]
+		detailURL = s.BaseURL + link[1]
 		page, err = s.get(ctx, detailURL, "")
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -241,10 +217,10 @@ func sameProduct(hinban, label, number string) bool {
 
 // get fetches a page after waiting for the rate limiter.
 func (s *scraper) get(ctx context.Context, pageURL, referer string) (string, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
-	req := s.client.R().SetContext(ctx)
+	req := s.Client.R().SetContext(ctx)
 	if referer != "" {
 		req.SetHeader("Referer", referer)
 	}

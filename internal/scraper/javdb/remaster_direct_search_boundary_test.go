@@ -58,7 +58,7 @@ func TestAllMarkerBareInputsUseGuardedSearch(t *testing.T) {
 				}
 				transport := &videoCodeContractTransport{staticRoundTripper: staticRoundTripper{responses: responses}}
 				s := newMarkerTestScraper(nil)
-				s.client.SetTransport(transport)
+				s.Client.SetTransport(transport)
 				result, err := s.Search(context.Background(), query)
 				if mode == "selected" {
 					require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestAllMarkerBareInputsDoNotBypassCompetingInterpretations(t *testing.T) {
 					searchURL:                          remasterSearchPage(cards...),
 				}}}
 				s := newMarkerTestScraper(nil)
-				s.client.SetTransport(transport)
+				s.Client.SetTransport(transport)
 				result, err := s.Search(context.Background(), tc.query)
 				require.Error(t, err)
 				assert.Nil(t, result)

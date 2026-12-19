@@ -9,6 +9,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,7 +37,7 @@ func TestDirectVideoIDMatchesPublicExtraction(t *testing.T) {
 					Request:    req,
 				}, nil
 			}))
-			s := &scraper{client: client, rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 			id, err := s.ExtractIDFromURL(raw)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantID, id)

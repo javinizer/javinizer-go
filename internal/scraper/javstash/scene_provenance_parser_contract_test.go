@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +24,7 @@ func TestSceneParserPreservesCanonicalProvenanceAndProductIdentity(t *testing.T)
 			require.NoError(t, json.Unmarshal([]byte(`{"id":"scene-123","code":"IPX-535","title":"Provider title","details":"Description","duration":600,"urls":`+tc.urls+`}`), &input))
 			before, err := json.Marshal(input)
 			require.NoError(t, err)
-			s := &scraper{baseURL: "https://javstash.org/graphql", language: "ja"}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javstash.org/graphql"}, language: "ja"}
 			got, err := s.parseScene(&input, "different-query")
 			require.NoError(t, err)
 			require.Equal(t, tc.source, got.SourceURL)

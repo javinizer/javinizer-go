@@ -15,6 +15,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,11 +43,13 @@ func TestScrapeURLV3_HTTPStatusErrors(t *testing.T) {
 			}
 			client := resty.New().SetTransport(rt)
 			scraper := &scraper{
-				client:      client,
-				enabled:     true,
-				baseURL:     "https://www.javbus.com",
-				rateLimiter: ratelimit.NewLimiter(0),
-				settings:    models.ScraperSettings{Enabled: true},
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      client,
+					Enabled:     true,
+					BaseURL:     "https://www.javbus.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Settings:    models.ScraperSettings{Enabled: true},
+				},
 			}
 
 			_, err := scraper.ScrapeURL(context.Background(), detailURL)
@@ -75,11 +78,13 @@ func TestFetchPageCtxV3_ChallengePages(t *testing.T) {
 
 		client := resty.New().SetBaseURL(ts.URL)
 		scraper := &scraper{
-			client:      client,
-			enabled:     true,
-			baseURL:     ts.URL,
-			rateLimiter: ratelimit.NewLimiter(0),
-			settings:    models.ScraperSettings{Enabled: true},
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     ts.URL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 		}
 
 		_, _, err := scraper.fetchPageCtx(context.Background(), ts.URL+"/test")
@@ -156,12 +161,14 @@ func TestExtractInfoLinkValueV3(t *testing.T) {
 // TestApplyLanguageToURLV3 tests applyLanguageToURL
 func TestApplyLanguageToURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		language:    "en",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "en",
 	}
 
 	t.Run("add en prefix", func(t *testing.T) {
@@ -228,12 +235,14 @@ func TestParseDetailPageV3_Success(t *testing.T) {
 	rt := &javbusRoundTripper{responses: map[string]string{posterURL: poster.String()}}
 	client := resty.New().SetTransport(rt)
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := scraper.parseDetailPage(doc, "https://www.javbus.com/IPX-789", "IPX-789")

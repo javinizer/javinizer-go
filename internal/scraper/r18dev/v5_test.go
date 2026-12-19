@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,17 +54,19 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:            resty.New().SetBaseURL(ts.URL),
-		enabled:           true,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		language:          "ja",
 		maxRetries:        1,
 		respectRetryAfter: false,
-		rateLimiter:       ratelimit.NewLimiter(0),
-		settings:          models.ScraperSettings{Enabled: true},
 	}
 
 	// Test the fetch + parse path directly since Search uses the baseURL internally
-	resp, err := s.client.R().SetContext(context.Background()).Get(ts.URL + "/videos/vod/movies/detail/-/combined=IPX-999/json")
+	resp, err := s.Client.R().SetContext(context.Background()).Get(ts.URL + "/videos/vod/movies/detail/-/combined=IPX-999/json")
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode())
 	assert.Contains(t, resp.String(), "IPX-999")
@@ -72,10 +75,12 @@ func TestSearchV5_FullE2E(t *testing.T) {
 // TestSearchV5_Disabled tests Search when disabled
 func TestSearchV5_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "IPX-999")
@@ -86,8 +91,10 @@ func TestSearchV5_Disabled(t *testing.T) {
 // TestGetURLV5 tests GetURL
 func TestGetURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("empty ID returns URL anyway", func(t *testing.T) {
@@ -106,8 +113,10 @@ func TestGetURLV5(t *testing.T) {
 // TestCanHandleURLV5 tests CanHandleURL
 func TestCanHandleURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -129,8 +138,10 @@ func TestCanHandleURLV5(t *testing.T) {
 // TestExtractIDFromURLV5 tests URL ID extraction
 func TestExtractIDFromURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -160,10 +171,12 @@ func TestExtractIDFromURLV5(t *testing.T) {
 // TestScrapeURLV5_NonR18URL tests ScrapeURL rejecting non-R18 URLs
 func TestScrapeURLV5_NonR18URL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/movies/123")
@@ -179,7 +192,7 @@ func TestNewScraperV5(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{}, nil)
 	require.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 }
 
 // TestSearchV5_NotFound tests Search with 404
@@ -211,13 +224,15 @@ func TestSearchV5_NotFound(t *testing.T) {
 		}, nil
 	}))
 	s := &scraper{
-		client:            client,
-		enabled:           true,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		language:          "ja",
 		maxRetries:        1,
 		respectRetryAfter: false,
-		rateLimiter:       ratelimit.NewLimiter(0),
-		settings:          models.ScraperSettings{Enabled: true},
 	}
 	result, err := s.Search(context.Background(), "NOTFOUND-999")
 	require.Error(t, err)
@@ -248,8 +263,10 @@ func TestParseContentIDV5(t *testing.T) {
 // TestResolveDownloadProxyForHostV5 tests proxy resolution
 func TestResolveDownloadProxyForHostV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("r18.dev", func(t *testing.T) {

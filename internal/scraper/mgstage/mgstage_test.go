@@ -20,7 +20,7 @@ import (
 )
 
 func TestCanHandleURL(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 
 	tests := []struct {
 		name     string
@@ -61,7 +61,7 @@ func TestExtractIDFromURL_MGStage(t *testing.T) {
 }
 
 func TestScraperInterfaceCompliance_MGStage(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	var _ models.Scraper = s
 	var _ models.Scraper = s
 }
@@ -221,10 +221,12 @@ func TestHTTPStatusError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := resty.New()
 			scraper := &scraper{
-				client:      client,
-				enabled:     true,
-				rateLimiter: ratelimit.NewLimiter(0),
-				usingProxy:  tt.usingProxy,
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      client,
+					Enabled:     true,
+					RateLimiter: ratelimit.NewLimiter(0),
+				},
+				usingProxy: tt.usingProxy,
 			}
 
 			err := scraper.httpStatusError(tt.stage, tt.statusCode)
@@ -609,9 +611,11 @@ func TestGetURLErrorPaths(t *testing.T) {
 			client.SetTransport(rt)
 
 			scraper := &scraper{
-				client:      client,
-				enabled:     true,
-				rateLimiter: ratelimit.NewLimiter(0),
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      client,
+					Enabled:     true,
+					RateLimiter: ratelimit.NewLimiter(0),
+				},
 			}
 
 			url, err := scraper.GetURL(context.Background(), "MIDE-123")
@@ -1233,7 +1237,9 @@ func TestIsEnabled(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scraper := &scraper{
-				enabled: tt.enabled,
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled: tt.enabled,
+				},
 			}
 
 			result := scraper.IsEnabled()
@@ -1284,9 +1290,11 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scraper := &scraper{
-				settings: models.ScraperSettings{
-					DownloadProxy: tt.downloadProxy,
-					Proxy:         tt.proxyOverride,
+				BaseScraper: scraperutil.BaseScraper{
+					Settings: models.ScraperSettings{
+						DownloadProxy: tt.downloadProxy,
+						Proxy:         tt.proxyOverride,
+					},
 				},
 			}
 
@@ -1570,9 +1578,11 @@ func TestGetURL_PrefixExpansion(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	url, err := scraper.GetURL(context.Background(), "GANA-2850")

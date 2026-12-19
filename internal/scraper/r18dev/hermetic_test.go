@@ -45,7 +45,7 @@ func (r *recordingTransport) count() int {
 // transport errors or silently swallowing an unexpected API request.
 func stubR18MetadataRequests(t *testing.T, s *scraper) {
 	t.Helper()
-	s.client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		allowedHost := r.URL.Host == "pics.dmm.co.jp" || r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp" || r.URL.Host == "example.com"
 		if !allowedHost || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !strings.HasSuffix(r.URL.Path, ".jpg") {
 			t.Errorf("unexpected metadata request: %s %s", r.Method, r.URL)
@@ -58,7 +58,7 @@ func stubR18MetadataRequests(t *testing.T, s *scraper) {
 func stubR18EmptyIDRequests(t *testing.T, s *scraper) {
 	t.Helper()
 	calls := make(map[string]int)
-	s.client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		path := r.URL.Path
 		if r.Method != http.MethodGet || r.URL.Host != "r18.dev" || (path != "/videos/vod/movies/detail/-/dvd_id=/json" && path != "/videos/vod/movies/detail/-/combined=/json") {
 			t.Errorf("unexpected empty-ID request: %s %s", r.Method, r.URL)

@@ -81,12 +81,14 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "060924-001")
@@ -99,11 +101,13 @@ func TestSearchV5_FullE2E(t *testing.T) {
 // TestSearchV5_Disabled tests Search when disabled
 func TestSearchV5_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.caribbeancom.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "060924-001")
@@ -115,10 +119,12 @@ func TestSearchV5_Disabled(t *testing.T) {
 // TestGetURLV5 tests GetURL
 func TestGetURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.caribbeancom.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.caribbeancom.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "ja",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
@@ -165,11 +171,13 @@ func TestScrapeURLV5_StatusCodes(t *testing.T) {
 		t.Run(fmt.Sprint(tt.statusCode), func(t *testing.T) {
 			transport := &ccMockTransport{statusCode: tt.statusCode}
 			s := &scraper{
-				client:      resty.New().SetTransport(transport),
-				enabled:     true,
-				baseURL:     "https://www.caribbeancom.com",
-				rateLimiter: ratelimit.NewLimiter(0),
-				settings:    models.ScraperSettings{Enabled: true},
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      resty.New().SetTransport(transport),
+					Enabled:     true,
+					BaseURL:     "https://www.caribbeancom.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Settings:    models.ScraperSettings{Enabled: true},
+				},
 			}
 
 			result, err := s.ScrapeURL(context.Background(), target)
@@ -192,9 +200,11 @@ func TestScrapeURLV5_StatusCodes(t *testing.T) {
 // TestResolveSearchQueryV5 tests ResolveSearchQuery
 func TestResolveSearchQueryV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.caribbeancom.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.caribbeancom.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -387,10 +397,12 @@ func TestParseDetailPageV5(t *testing.T) {
 // TestApplyLanguageV5 tests URL language modification
 func TestApplyLanguageV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.caribbeancom.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.caribbeancom.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "en",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	t.Run("ja language", func(t *testing.T) {
@@ -422,7 +434,7 @@ func TestNewScraperV5(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 }
 
 // TestNewScraperV5_DefaultBaseURL tests default base URL
@@ -434,7 +446,7 @@ func TestNewScraperV5_DefaultBaseURL(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.Equal(t, defaultBaseURL, s.baseURL)
+	assert.Equal(t, defaultBaseURL, s.BaseURL)
 }
 
 // TestExtractMovieIDV5 tests movie ID extraction
@@ -575,10 +587,12 @@ func TestExtractTrailerURLV5(t *testing.T) {
 // TestBuildMoviePageURLV5 tests movie page URL building
 func TestBuildMoviePageURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.caribbeancom.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.caribbeancom.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "ja",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result := s.buildMoviePageURL("060924-001")
@@ -594,12 +608,14 @@ func TestSearchV5_NotFound(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// Search first resolves URL via ResolveSearchQuery, then fetches
@@ -617,14 +633,16 @@ func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 	fetchErr := errors.New("synthetic connection failure")
 	transport := &ccMockTransport{err: fetchErr}
 	s := &scraper{
-		client:      resty.New().SetTransport(transport),
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetTransport(transport),
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	body, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, target, "Caribbeancom", true)
+	body, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, target, "Caribbeancom", true)
 	require.ErrorIs(t, err, fetchErr)
 	assert.Empty(t, body)
 	assert.Zero(t, status)

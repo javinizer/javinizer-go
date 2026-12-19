@@ -16,14 +16,14 @@ func TestNumericPresenceDisablesBothRetryLayers(t *testing.T) {
 	settings.MergeDefaultsFrom(models.ScraperSettings{RateLimit: 500, RetryCount: 3})
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{}, nil)
 	assert.Zero(t, s.maxRetries)
-	assert.Zero(t, s.client.RetryCount)
-	assert.Zero(t, s.settings.RateLimit)
+	assert.Zero(t, s.Client.RetryCount)
+	assert.Zero(t, s.Settings.RateLimit)
 	// A disabled limiter never waits, even if its context is already canceled.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, s.rateLimiter.Wait(ctx))
+	require.NoError(t, s.RateLimiter.Wait(ctx))
 	literal := models.ScraperSettings{}
 	defaulted := newScraper(&literal, nil, models.FlareSolverrConfig{}, nil)
 	assert.Equal(t, 3, defaulted.maxRetries)
-	assert.Equal(t, 3, defaulted.client.RetryCount)
+	assert.Equal(t, 3, defaulted.Client.RetryCount)
 }

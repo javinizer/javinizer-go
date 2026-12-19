@@ -11,11 +11,8 @@ import (
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -38,12 +35,8 @@ var productIDLabels = []string{"Product ID", "品番", "商品番号"}
 
 // scraper implements the TokyoHot scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	language    string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
+	language string
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -55,37 +48,16 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("TokyoHot", defaultBaseURL, settings, result),
 		language:    scraperutil.NormalizeLanguage(settings.Language),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("TokyoHot: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
-// Name returns the scraper identifier.
 func (s *scraper) Name() string { return "tokyohot" }
 
-// IsEnabled returns whether the scraper is enabled.
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-// Config returns the scraper's configuration
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-// Close cleans up resources held by the scraper
-func (s *scraper) Close() error {
-	return nil
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "tokyo-hot.com")
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
@@ -110,10 +82,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	}
 
 	return "", false
-}
-
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "tokyo-hot.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -155,7 +123,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "TokyoHot", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "TokyoHot", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch TokyoHot detail page: %w", err)
 	}
@@ -180,8 +148,8 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return s.applyLanguage(id), nil
 	}
 
-	target := fmt.Sprintf("%s/product/?q=%s", s.baseURL, url.QueryEscape(id))
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, target, "TokyoHot", true)
+	target := fmt.Sprintf("%s/product/?q=%s", s.BaseURL, url.QueryEscape(id))
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, target, "TokyoHot", true)
 	if err != nil {
 		return "", fmt.Errorf("failed to search TokyoHot: %w", err)
 	}
@@ -210,7 +178,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if n := productNumberRe.FindStringSubmatch(a.Text()); n != nil {
 			number = n[1]
 		}
-		picker.Offer(scraperutil.ResolveURL(s.baseURL, href), m[1], number)
+		picker.Offer(scraperutil.ResolveURL(s.BaseURL, href), m[1], number)
 	})
 
 	// A lone result that does not carry the requested ID is another title
@@ -225,7 +193,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search searches TokyoHot and extracts metadata.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("TokyoHot scraper is disabled")
 	}
 
@@ -234,7 +202,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "TokyoHot", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "TokyoHot", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch TokyoHot detail page: %w", err)
 	}

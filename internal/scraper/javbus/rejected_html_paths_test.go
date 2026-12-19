@@ -22,7 +22,7 @@ func TestRejectedHTMLPublicRoutes(t *testing.T) {
 		t.Run(map[bool]string{false: "direct", true: "search"}[search], func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, Language: "ja"}, nil, models.FlareSolverrConfig{})
 			calls := 0
-			s.client.SetTransport(javbusFixtureRoundTripper(func(r *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(javbusFixtureRoundTripper(func(r *http.Request) (*http.Response, error) {
 				calls++
 				require.Equal(t, "/ja/ABC-123", r.URL.Path)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: r, Body: io.NopCloser(strings.NewReader(rejected))}, nil
@@ -67,7 +67,7 @@ func TestLanguageOnlyURLHasNoMovieID(t *testing.T) {
 func TestSearchPropagatesCanceledDetailRequest(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	calls := 0
-	s.client.SetTransport(javbusFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(javbusFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
 		calls++
 		require.ErrorIs(t, req.Context().Err(), context.Canceled)
 		return nil, req.Context().Err()

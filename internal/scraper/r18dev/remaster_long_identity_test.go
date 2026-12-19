@@ -1,10 +1,11 @@
 package r18dev
 
 import (
+	"testing"
+
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func TestLongRawIdentity(t *testing.T) {

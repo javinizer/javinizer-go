@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -27,7 +28,7 @@ func TestParseHTMLDeep2_FullPage(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	assert.NoError(t, err)
 
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	result, err := s.parseHTML(doc, "https://www.mgstage.com/product/product_detail/GANA-2850/")
 	assert.NoError(t, err)
 	assert.Equal(t, "GANA-2850", result.ID)
@@ -49,7 +50,7 @@ func TestParseHTMLDeep2_NoProductSignals(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	assert.NoError(t, err)
 
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	_, err = s.parseHTML(doc, "https://www.mgstage.com/product/product_detail/unknown/")
 	assert.Error(t, err)
 }
@@ -190,13 +191,13 @@ func TestCreateActressInfoDeep2_SingleName(t *testing.T) {
 }
 
 func TestHttpStatusErrorDeep2_ProxyBlocked(t *testing.T) {
-	s := &scraper{usingProxy: true, settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}, usingProxy: true}
 	err := s.httpStatusError("detail", 403)
 	assert.Contains(t, err.Error(), "proxy likely blocked")
 }
 
 func TestHttpStatusErrorDeep2_NoProxy(t *testing.T) {
-	s := &scraper{usingProxy: false, settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}, usingProxy: false}
 	err := s.httpStatusError("detail", 403)
 	assert.Contains(t, err.Error(), "access blocked")
 	assert.NotContains(t, err.Error(), "proxy")

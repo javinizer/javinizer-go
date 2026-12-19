@@ -47,7 +47,7 @@ func newSiteScraper(t *testing.T, products ...string) (*scraper, *mgstageSite) {
 		site.products[p] = true
 	}
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	s.client.SetTransport(site)
+	s.Client.SetTransport(site)
 	s.productClient.SetTransport(site)
 	return s, site
 }
@@ -81,7 +81,7 @@ func TestCheckDirectURL_DefaultsToPageClient(t *testing.T) {
 	site := &mgstageSite{products: map[string]bool{"SIRO-5615": true}}
 	s, _ := newSiteScraper(t)
 	s.productClient = nil
-	s.client = resty.New().SetTransport(site)
+	s.Client = resty.New().SetTransport(site)
 
 	assert.True(t, s.checkDirectURL(context.Background(), "https://www.mgstage.com/product/product_detail/SIRO-5615/"))
 }

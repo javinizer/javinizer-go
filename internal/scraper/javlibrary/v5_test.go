@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,12 +55,14 @@ func buildJavLibDetailHTML(id, title, date, runtime, maker, label, director, ser
 // TestSearchV5_Disabled tests Search when disabled
 func TestSearchV5_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.javlibrary.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.javlibrary.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "IPX-999")
@@ -84,12 +87,14 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "IPX-999")
@@ -101,12 +106,14 @@ func TestSearchV5_FullE2E(t *testing.T) {
 // TestScrapeURLV5_NonJavLibURL tests ScrapeURL rejecting non-JavLibrary URLs
 func TestScrapeURLV5_NonJavLibURL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javlibrary.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javlibrary.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/?v=IPX-999")
@@ -117,10 +124,12 @@ func TestScrapeURLV5_NonJavLibURL(t *testing.T) {
 // TestGetURLV5 tests GetURL
 func TestGetURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javlibrary.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javlibrary.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "ja",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	url, err := s.GetURL(context.Background(), "IPX-999")
@@ -132,9 +141,11 @@ func TestGetURLV5(t *testing.T) {
 // TestCanHandleURLV5 tests CanHandleURL
 func TestCanHandleURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javlibrary.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javlibrary.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -157,8 +168,10 @@ func TestCanHandleURLV5(t *testing.T) {
 // TestExtractIDFromURLV5 tests URL ID extraction
 func TestExtractIDFromURLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -193,7 +206,7 @@ func TestNewScraperV5(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 }
 
 // TestNewScraperV5_DefaultBaseURL tests default base URL
@@ -205,7 +218,7 @@ func TestNewScraperV5_DefaultBaseURL(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.Equal(t, "http://www.javlibrary.com", s.baseURL)
+	assert.Equal(t, "http://www.javlibrary.com", s.BaseURL)
 }
 
 // TestParseDetailPageV5 tests detail page parsing
@@ -213,9 +226,11 @@ func TestParseDetailPageV5(t *testing.T) {
 	html := buildJavLibDetailHTML("IPX-001", "Test Movie", "2024-01-15", "120", "MakerA", "LabelB", "DirC", "SeriesD", "Action", "Actress A", "https://pics.dmm.co.jp/cover.jpg")
 
 	s := &scraper{
-		enabled:  true,
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "ja",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(html, "IPX-001", "https://www.javlibrary.com/ja/?v=IPX-001", "ja")
@@ -233,12 +248,14 @@ func TestSearchV5_NotFound(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "NOTFOUND-999")
@@ -249,9 +266,11 @@ func TestSearchV5_NotFound(t *testing.T) {
 // TestExtractMovieURLFromHTMLV5 tests extracting movie URL from search results
 func TestExtractMovieURLFromHTMLV5(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "ja",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	html := `<div class="video" id="vid_javliat76u"><div class="id">IPX-999</div></div>`

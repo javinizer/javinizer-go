@@ -24,10 +24,17 @@ func (f currentScopeAVETransport) RoundTrip(req *http.Request) (*http.Response, 
 func TestCurrentScopeAVEFetchOutcomes(t *testing.T) {
 	for _, status := range []int{http.StatusUnavailableForLegalReasons, http.StatusBadGateway, http.StatusOK} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			s := &scraper{enabled: true, language: "en", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
-				require.Equal(t, "www.aventertainments.com", req.URL.Host)
-				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+						require.Equal(t, "www.aventertainments.com", req.URL.Host)
+						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
+					})),
+				},
+				language: "en",
+			}
 			result, err := s.ScrapeURL(context.Background(), "https://www.aventertainments.com/ppv/detail/12345/")
 			require.Nil(t, result)
 			require.Error(t, err)
@@ -40,13 +47,18 @@ func TestCurrentScopeAVEFetchOutcomes(t *testing.T) {
 			}
 		})
 	}
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour), client: resty.New().SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
-		t.Error("cancelled limiter must not dispatch HTTP")
-		return nil, context.Canceled
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(time.Hour),
+			Client: resty.New().SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
+				t.Error("cancelled limiter must not dispatch HTTP")
+				return nil, context.Canceled
+			})),
+		},
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	body, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.aventertainments.com/", "AVEntertainment", true)
+	body, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.aventertainments.com/", "AVEntertainment", true)
 	require.Empty(t, body)
 	require.Zero(t, status)
 	require.ErrorIs(t, err, context.Canceled)
@@ -84,19 +96,27 @@ func TestCurrentScopeAVECandidateInspectionBound(t *testing.T) {
 	for _, candidateCount := range []int{4, 13} {
 		t.Run(fmt.Sprint(candidateCount), func(t *testing.T) {
 			searches, details := 0, 0
-			s := &scraper{enabled: true, baseURL: "https://www.aventertainments.com", language: "en", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
-				status, body := http.StatusOK, ""
-				if req.URL.Path == "/ppv/search" {
-					searches++
-					for i := 0; i < candidateCount; i++ {
-						body += fmt.Sprintf(`<a href="/ppv/detail/%d/">candidate</a>`, 10000+i)
-					}
-				} else {
-					details++
-					status = http.StatusNotFound
-				}
-				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					BaseURL:     "https://www.aventertainments.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+						status, body := http.StatusOK, ""
+						if req.URL.Path == "/ppv/search" {
+							searches++
+							for i := 0; i < candidateCount; i++ {
+								body += fmt.Sprintf(`<a href="/ppv/detail/%d/">candidate</a>`, 10000+i)
+							}
+						} else {
+							details++
+							status = http.StatusNotFound
+						}
+						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
+					})),
+				},
+				language: "en",
+			}
 			found, err := s.GetURL(context.Background(), "ABC-123")
 			require.Empty(t, found, "no inspected candidate names ABC-123")
 			classified, ok := models.AsScraperError(err)
@@ -119,13 +139,20 @@ func TestCurrentScopeAVESearchDetailFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := &scraper{enabled: true, language: "en", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
-				calls++
-				if tc.transportErr {
-					return nil, io.ErrUnexpectedEOF
-				}
-				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						if tc.transportErr {
+							return nil, io.ErrUnexpectedEOF
+						}
+						return &http.Response{StatusCode: tc.status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
+					})),
+				},
+				language: "en",
+			}
 			result, err := s.Search(context.Background(), "https://www.aventertainments.com/ppv/detail/12345/")
 			require.Nil(t, result)
 			require.Error(t, err)

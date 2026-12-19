@@ -15,7 +15,7 @@ import (
 )
 
 func TestCanHandleURL(t *testing.T) {
-	s := &scraper{baseURL: "https://jp.jav321.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://jp.jav321.com"}}
 
 	tests := []struct {
 		name     string
@@ -40,7 +40,7 @@ func TestCanHandleURL(t *testing.T) {
 }
 
 func TestExtractIDFromURL(t *testing.T) {
-	s := &scraper{baseURL: "https://jp.jav321.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://jp.jav321.com"}}
 
 	tests := []struct {
 		name     string
@@ -75,7 +75,7 @@ func TestExtractIDFromURL(t *testing.T) {
 }
 
 func TestScraperInterfaceCompliance(t *testing.T) {
-	s := &scraper{baseURL: "https://jp.jav321.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://jp.jav321.com"}}
 	var _ models.Scraper = s
 	var _ models.Scraper = s
 }
@@ -234,7 +234,7 @@ func TestHelpers(t *testing.T) {
 }
 
 func TestScrapeURL_SearchURLReturnsNotFound(t *testing.T) {
-	s := &scraper{baseURL: "https://jp.jav321.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://jp.jav321.com"}}
 	_, err := s.ScrapeURL(context.Background(), "https://jp.jav321.com/search?sn=IPX-123")
 	if err == nil {
 		t.Fatalf("ScrapeURL with search URL expected error, got nil")

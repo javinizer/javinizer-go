@@ -9,6 +9,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,22 +40,24 @@ func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			s := &scraper{
-				client: resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
-					calls++
-					require.Equal(t, http.MethodGet, req.Method)
-					require.Equal(t, tc.wantURL, req.URL.String())
-					require.Equal(t, tc.input, req.URL.Query().Get("keyword"))
-					return &http.Response{
-						Request:    req,
-						StatusCode: http.StatusOK,
-						Header:     http.Header{"Content-Type": []string{"text/html"}},
-						Body:       io.NopCloser(strings.NewReader(tc.html)),
-					}, nil
-				})),
-				enabled:     true,
-				baseURL:     tc.base,
-				language:    tc.lang,
-				rateLimiter: ratelimit.NewLimiter(0),
+				BaseScraper: scraperutil.BaseScraper{
+					Client: resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						require.Equal(t, http.MethodGet, req.Method)
+						require.Equal(t, tc.wantURL, req.URL.String())
+						require.Equal(t, tc.input, req.URL.Query().Get("keyword"))
+						return &http.Response{
+							Request:    req,
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": []string{"text/html"}},
+							Body:       io.NopCloser(strings.NewReader(tc.html)),
+						}, nil
+					})),
+					Enabled:     true,
+					BaseURL:     tc.base,
+					RateLimiter: ratelimit.NewLimiter(0),
+				},
+				language: tc.lang,
 			}
 			u, err := s.GetURL(t.Context(), tc.input)
 			require.NoError(t, err)

@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,12 +28,14 @@ func TestScrapeURLV4_Success(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// Fetch page via test server then parse
@@ -53,11 +56,13 @@ func TestScrapeURLV4_Success(t *testing.T) {
 // TestScrapeURLV4_Disabled tests ScrapeURL when disabled
 func TestScrapeURLV4_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/ABC-123")
@@ -86,12 +91,14 @@ func TestScrapeURLV4_StatusCodes(t *testing.T) {
 			defer ts.Close()
 
 			s := &scraper{
-				client:      resty.New().SetBaseURL(ts.URL),
-				enabled:     true,
-				baseURL:     ts.URL,
-				language:    "ja",
-				rateLimiter: ratelimit.NewLimiter(0),
-				settings:    models.ScraperSettings{Enabled: true},
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      resty.New().SetBaseURL(ts.URL),
+					Enabled:     true,
+					BaseURL:     ts.URL,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Settings:    models.ScraperSettings{Enabled: true},
+				},
+				language: "ja",
 			}
 
 			result, err := s.ScrapeURL(context.Background(), ts.URL+"/ABC-123")
@@ -104,11 +111,13 @@ func TestScrapeURLV4_StatusCodes(t *testing.T) {
 // TestSearchV4_Disabled tests Search when disabled
 func TestSearchV4_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "ABC-123")
@@ -133,12 +142,14 @@ func TestSearchV4_WithSearchAndDetail(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// Test the findDetailURL method with the search HTML
@@ -162,9 +173,11 @@ func TestSearchV4_WithSearchAndDetail(t *testing.T) {
 // TestExtractIDFromURLV4 tests URL ID extraction
 func TestExtractIDFromURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -196,9 +209,11 @@ func TestExtractIDFromURLV4(t *testing.T) {
 // TestGetURLV4 tests GetURL
 func TestGetURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	// Empty ID should error
@@ -214,9 +229,11 @@ func TestGetURLV4(t *testing.T) {
 // TestCanHandleURLV4 tests CanHandleURL
 func TestCanHandleURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {

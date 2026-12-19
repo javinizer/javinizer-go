@@ -11,6 +11,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,12 +26,14 @@ func TestScraper_Search_HTTPUnauthorized(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -48,12 +51,14 @@ func TestScraper_Search_HTTPError(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -72,12 +77,14 @@ func TestScraper_Search_InvalidJSON(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -96,12 +103,14 @@ func TestScraper_Search_GraphQLError(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	_, err := s.Search(context.Background(), "IPX-535")
@@ -113,7 +122,9 @@ func TestScraper_Search_GraphQLError(t *testing.T) {
 
 func TestParseScene_NoCode_NoImages_NoURLs(t *testing.T) {
 	s := &scraper{
-		baseURL:  "https://javstash.org/graphql",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL: "https://javstash.org/graphql",
+		},
 		language: "en",
 	}
 
@@ -156,7 +167,9 @@ func TestParseScene_NoCode_NoImages_NoURLs(t *testing.T) {
 
 func TestParseScene_WithImagesAndURLs(t *testing.T) {
 	s := &scraper{
-		baseURL:  "https://javstash.org/graphql",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL: "https://javstash.org/graphql",
+		},
 		language: "ja",
 	}
 
@@ -192,7 +205,9 @@ func TestParseScene_WithImagesAndURLs(t *testing.T) {
 
 func TestParseScene_EmptyCodeFallback(t *testing.T) {
 	s := &scraper{
-		baseURL:  "https://javstash.org/graphql",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL: "https://javstash.org/graphql",
+		},
 		language: "en",
 	}
 
@@ -213,7 +228,9 @@ func TestParseScene_EmptyCodeFallback(t *testing.T) {
 
 func TestParseScene_ImagesWithPosterKeyword(t *testing.T) {
 	s := &scraper{
-		baseURL:  "https://javstash.org/graphql",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL: "https://javstash.org/graphql",
+		},
 		language: "en",
 	}
 
@@ -238,7 +255,9 @@ func TestParseScene_ImagesWithPosterKeyword(t *testing.T) {
 
 func TestParseScene_NonDMMURLs(t *testing.T) {
 	s := &scraper{
-		baseURL:  "https://javstash.org/graphql",
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL: "https://javstash.org/graphql",
+		},
 		language: "en",
 	}
 
@@ -263,8 +282,10 @@ func TestParseScene_NonDMMURLs(t *testing.T) {
 
 func TestScraper_GetURL_ValidID(t *testing.T) {
 	s := &scraper{
-		baseURL:     "https://javstash.org/graphql",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL:     "https://javstash.org/graphql",
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	url, err := s.GetURL(context.Background(), "scene123")
@@ -276,8 +297,10 @@ func TestScraper_GetURL_ValidID(t *testing.T) {
 
 func TestScraper_GetURL_WhitespaceOnly(t *testing.T) {
 	s := &scraper{
-		baseURL:     "https://javstash.org/graphql",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL:     "https://javstash.org/graphql",
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	_, err := s.GetURL(context.Background(), "   ")
@@ -288,7 +311,7 @@ func TestScraper_GetURL_WhitespaceOnly(t *testing.T) {
 // --- ResolveDownloadProxyForHost ---
 
 func TestScraper_ResolveDownloadProxyForHost(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	_, _, ok := s.ResolveDownloadProxyForHost("any-host.com")
 	assert.False(t, ok, "JAVStash should not claim any hosts")
 }
@@ -298,8 +321,10 @@ func TestScraper_ResolveDownloadProxyForHost(t *testing.T) {
 func TestScraper_Config_MissTest(t *testing.T) {
 	settings := models.ScraperSettings{Enabled: true, Timeout: 30}
 	s := &scraper{
-		settings:    settings,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Settings:    settings,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 	cfg := s.Config()
 	require.NotNil(t, cfg)
@@ -313,7 +338,7 @@ func TestScraper_Config_MissTest(t *testing.T) {
 // --- Close method ---
 
 func TestScraper_Close_MissTest(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(0)}}
 	assert.NoError(t, s.Close())
 }
 
@@ -329,15 +354,17 @@ func TestScraper_Search_RateLimitContextCancelled(t *testing.T) {
 	defer server.Close()
 	// Reserve the first slot so Search must wait rather than immediately fetch.
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(10 * time.Second),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(10 * time.Second),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-key",
 	}
 
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	require.NoError(t, s.RateLimiter.Wait(context.Background()))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
@@ -382,12 +409,14 @@ func TestScraper_Search_FullSceneResult(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		enabled:     true,
-		apiKey:      "test-api-key",
-		baseURL:     server.URL,
-		client:      NewTestClient(server),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     server.URL,
+			Client:      NewTestClient(server),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
+		apiKey: "test-api-key",
 	}
 
 	result, err := s.Search(context.Background(), "SSIS-001")

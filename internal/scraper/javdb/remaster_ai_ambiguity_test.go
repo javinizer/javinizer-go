@@ -2,14 +2,16 @@ package javdb
 
 import (
 	"context"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,7 +103,7 @@ func TestSearchRawAIDetailRetryKeepsSelectedIdentity(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			s := &scraper{client: resty.New(), enabled: true, baseURL: server.URL, rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), Enabled: true, BaseURL: server.URL, RateLimiter: ratelimit.NewLimiter(0), Settings: models.ScraperSettings{Enabled: true}}}
 			result, err := s.Search(context.Background(), "dv00899ai")
 			require.Equal(t, int32(2), requests.Load())
 			if detail == "DV-819AI" {

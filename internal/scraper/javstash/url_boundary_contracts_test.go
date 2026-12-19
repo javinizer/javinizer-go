@@ -109,7 +109,7 @@ func TestJAVStashURLHandlerRejectsMalformedPathWithoutIO(t *testing.T) {
 	concrete, ok := instance.(*scraper)
 	require.True(t, ok)
 	deny := &urlBoundaryDenyTransport{}
-	concrete.client.SetTransport(deny)
+	concrete.Client.SetTransport(deny)
 	before := instance.Config()
 	validControl := func() {
 		for _, tc := range []struct{ raw, id string }{

@@ -15,7 +15,11 @@ import (
 // clientTimeout reads the HTTP timeout of a scraper's Resty client.
 func clientTimeout(t *testing.T, instance models.Scraper) time.Duration {
 	t.Helper()
-	client := reflect.ValueOf(instance).Elem().FieldByName("client")
+	elem := reflect.ValueOf(instance).Elem()
+	client := elem.FieldByName("client")
+	if !client.IsValid() {
+		client = elem.FieldByName("Client")
+	}
 	require.True(t, client.IsValid(), "%s must expose its client to this contract", instance.Name())
 	require.False(t, client.IsNil())
 	return time.Duration(client.Elem().FieldByName("httpClient").Elem().FieldByName("Timeout").Int())

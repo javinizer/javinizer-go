@@ -14,6 +14,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,8 +40,8 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					requests := 0
-					s := &scraper{enabled: true, baseURL: defaultBaseURL, maxPollAttempts: 3, pollInterval: time.Hour, rateLimiter: ratelimit.NewLimiter(0)}
-					s.client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 3, pollInterval: time.Hour}
+					s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
 						require.Less(t, requests, len(tc.statuses), "unexpected extra request")
 						status := tc.statuses[requests]
 						requests++
@@ -67,8 +68,8 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				calls := 0
-				s := &scraper{enabled: true, baseURL: defaultBaseURL, maxPollAttempts: 3, pollInterval: time.Hour, rateLimiter: ratelimit.NewLimiter(0)}
-				s.client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 3, pollInterval: time.Hour}
+				s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
 					calls++
 					return &http.Response{StatusCode: 202, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 				}))
@@ -80,7 +81,7 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 				cancel()
 				require.Equal(t, context.Canceled, <-done)
 				// Fetch cancellation retains its query wrapper, unlike poll-wait cancellation.
-				s.rateLimiter = ratelimit.NewLimiter(time.Hour)
+				s.RateLimiter = ratelimit.NewLimiter(time.Hour)
 				_, err := call(ctx, input)
 				require.ErrorIs(t, err, context.Canceled)
 				require.EqualError(t, err, "failed to query LibreDMM: context canceled")
@@ -101,8 +102,8 @@ func TestSharedPollingKeepsRedirectTarget(t *testing.T) {
 	for _, method := range []string{"Search", "ScrapeURL"} {
 		t.Run(method, func(t *testing.T) {
 			var paths []string
-			s := &scraper{enabled: true, baseURL: defaultBaseURL, maxPollAttempts: 2, rateLimiter: ratelimit.NewLimiter(0)}
-			s.client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 2}
+			s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				paths = append(paths, req.URL.Path)
 				status, body, header := 200, `{"movie":{"code":"resolved","base_code":"resolved","title":"Resolved movie"}}`, make(http.Header)
 				if len(paths) == 1 {

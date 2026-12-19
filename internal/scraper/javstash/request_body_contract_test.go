@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,10 +48,12 @@ func TestSearchSceneRequestWireBody(t *testing.T) {
 	defer server.Close()
 
 	s := &scraper{
-		client:      NewTestClient(server),
-		apiKey:      "fixture-key",
-		baseURL:     server.URL + "/graphql",
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      NewTestClient(server),
+			BaseURL:     server.URL + "/graphql",
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		apiKey: "fixture-key",
 	}
 	got, err := s.Search(context.Background(), "  "+term+"  ")
 	require.NoError(t, err)
