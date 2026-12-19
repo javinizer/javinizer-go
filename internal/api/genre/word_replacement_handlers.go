@@ -2,15 +2,10 @@ package genre
 
 import (
 	"context"
-	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 const maxImportBodySize = 10 << 20
@@ -32,146 +27,51 @@ func validateMatchModeParam(mode string) bool {
 	return mode == "" || models.IsValidMatchMode(mode)
 }
 
-type wordReplacementListResponse struct {
-	Replacements []models.WordReplacement `json:"replacements"`
-	Count        int                      `json:"count"`
-	Total        int64                    `json:"total"`
-	Limit        int                      `json:"limit"`
-	Offset       int                      `json:"offset"`
+func validateWordMatchMode(mode string) string {
+	if !validateMatchModeParam(mode) {
+		return "match_mode must be literal or wildcard"
+	}
+	return ""
 }
 
 func listWordReplacements(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		limit, offset := core.ParsePagination(c, 200, 500)
-
-		replacements, err := deps.WordReplacementRepo.List(c.Request.Context())
-		if err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		total := int64(len(replacements))
-
-		offset, end := core.PaginationBounds(len(replacements), limit, offset)
-
-		paged := replacements[offset:end]
-
-		c.JSON(http.StatusOK, wordReplacementListResponse{
-			Replacements: paged,
-			Count:        len(paged),
-			Total:        total,
-			Limit:        limit,
-			Offset:       offset,
-		})
-	}
+	return listReplacements(200, 500, func(ctx context.Context) ([]models.WordReplacement, error) {
+		return deps.WordReplacementRepo.List(ctx)
+	})
 }
 
 func createWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req wordReplacementCreateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		req.Original = strings.TrimSpace(req.Original)
-		req.Replacement = strings.TrimSpace(req.Replacement)
-
-		if req.Original == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: originalRequiredMessage})
-			return
-		}
-
-		// Validate mode BEFORE the create-when-exists short-circuit so an
-		// invalid mode is a 400 even when the entry already exists. (#228)
-		if !validateMatchModeParam(req.MatchMode) {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "match_mode must be literal or wildcard"})
-			return
-		}
-
-		existing, err := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), req.Original)
-		if err != nil && !database.IsNotFound(err) {
-			core.RespondInternalError(c, err)
-			return
-		}
-		if existing != nil {
-			c.JSON(http.StatusOK, existing)
-			return
-		}
-
-		replacement := &models.WordReplacement{
-			Original:    req.Original,
-			Replacement: req.Replacement,
-			MatchMode:   req.MatchMode,
-		}
-
-		if err := deps.WordReplacementRepo.Create(c.Request.Context(), replacement); err != nil {
-			if database.IsDuplicateKey(err) {
-				if existing, findErr := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), req.Original); findErr == nil && existing != nil {
-					c.JSON(http.StatusOK, existing)
-					return
-				}
-			}
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		invalidate()
-
-		c.JSON(http.StatusCreated, replacement)
-	}
+	return createReplacementHandler(replacementCreateSpec[models.WordReplacement]{
+		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
+			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
+		},
+		create: func(ctx context.Context, r *models.WordReplacement) error {
+			return deps.WordReplacementRepo.Create(ctx, r)
+		},
+		validateMode: validateWordMatchMode,
+		build: func(orig, repl, matchMode string) *models.WordReplacement {
+			return &models.WordReplacement{Original: orig, Replacement: repl, MatchMode: matchMode}
+		},
+	}, invalidate)
 }
 
 func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var req wordReplacementUpdateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		req.Original = strings.TrimSpace(req.Original)
-		req.Replacement = strings.TrimSpace(req.Replacement)
-
-		if req.Original == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: originalRequiredMessage})
-			return
-		}
-
-		if !validateMatchModeParam(req.MatchMode) {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "match_mode must be literal or wildcard"})
-			return
-		}
-
-		existing, err := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), req.Original)
-		if err != nil {
-			if !database.IsNotFound(err) {
-				core.RespondInternalError(c, err)
-				return
+	return updateReplacementHandler(replacementUpdateSpec[models.WordReplacement]{
+		notFoundMessage: "word replacement not found",
+		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
+			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
+		},
+		upsert: func(ctx context.Context, r *models.WordReplacement) error {
+			return deps.WordReplacementRepo.Upsert(ctx, r)
+		},
+		validateMode: validateWordMatchMode,
+		apply: func(existing *models.WordReplacement, repl, matchMode string) {
+			existing.Replacement = repl
+			if matchMode != "" {
+				existing.MatchMode = matchMode
 			}
-		}
-		if existing == nil {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "word replacement not found"})
-			return
-		}
-
-		existing.Replacement = req.Replacement
-		// Omitted mode preserves the stored mode (update-only text edits from
-		// clients that predate mode support must not silently reset wildcard
-		// entries to literal). (#228)
-		if req.MatchMode != "" {
-			existing.MatchMode = req.MatchMode
-		}
-
-		if err := deps.WordReplacementRepo.Upsert(c.Request.Context(), existing); err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		invalidate()
-
-		c.JSON(http.StatusOK, existing)
-	}
+		},
+	}, invalidate)
 }
 
 func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
@@ -206,96 +106,44 @@ type wordReplacementImportRequest struct {
 }
 
 func exportWordReplacements(deps GenreDeps) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		replacements, err := deps.WordReplacementRepo.List(c.Request.Context())
-		if err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		c.JSON(http.StatusOK, replacements)
-	}
+	return exportReplacements(func(ctx context.Context) ([]models.WordReplacement, error) {
+		return deps.WordReplacementRepo.List(ctx)
+	})
 }
 
 func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxImportBodySize)
-
-		var req wordReplacementImportRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		var imported, skipped, errorsCount int
-
-		for _, item := range req.Replacements {
-			orig := strings.TrimSpace(item.Original)
-			repl := strings.TrimSpace(item.Replacement)
-
-			if orig == "" {
-				errorsCount++
-				continue
+	return importReplacementsHandler(replacementImportSpec[models.WordReplacement]{
+		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
+			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
+		},
+		create: func(ctx context.Context, r *models.WordReplacement) error {
+			return deps.WordReplacementRepo.Create(ctx, r)
+		},
+		upsert: func(ctx context.Context, r *models.WordReplacement) error {
+			return deps.WordReplacementRepo.Upsert(ctx, r)
+		},
+		normalizeMode: func(mode string) (string, bool) {
+			if !validateMatchModeParam(mode) {
+				return "", false
 			}
-
-			if !validateMatchModeParam(item.MatchMode) {
-				errorsCount++
-				continue
-			}
-			mode := item.MatchMode
 			if mode == "" {
-				mode = models.MatchModeLiteral
+				return models.MatchModeLiteral, true
 			}
-
-			if !req.IncludeDefaults && database.IsDefaultWordReplacement(orig) {
-				skipped++
-				continue
+			return mode, true
+		},
+		shouldSkip: func(includeDefaults bool, orig string) bool {
+			return !includeDefaults && database.IsDefaultWordReplacement(orig)
+		},
+		build: func(orig, repl, mode string) *models.WordReplacement {
+			return &models.WordReplacement{Original: orig, Replacement: repl, MatchMode: mode}
+		},
+		applyIfChanged: func(existing *models.WordReplacement, repl, mode string) bool {
+			if existing.Replacement == repl && existing.MatchMode == mode {
+				return false
 			}
-
-			existing, err := deps.WordReplacementRepo.FindByOriginal(c.Request.Context(), orig)
-			if err != nil && !database.IsNotFound(err) {
-				errorsCount++
-				continue
-			}
-
-			var changed bool
-
-			if existing == nil {
-				replacement := &models.WordReplacement{
-					Original:    orig,
-					Replacement: repl,
-					MatchMode:   mode,
-				}
-				if err := deps.WordReplacementRepo.Create(c.Request.Context(), replacement); err != nil {
-					errorsCount++
-					continue
-				}
-				changed = true
-			} else if existing.Replacement != repl || existing.MatchMode != mode {
-				existing.Replacement = repl
-				existing.MatchMode = mode
-				if err := deps.WordReplacementRepo.Upsert(c.Request.Context(), existing); err != nil {
-					errorsCount++
-					continue
-				}
-				changed = true
-			}
-
-			if changed {
-				imported++
-			} else {
-				skipped++
-			}
-		}
-
-		if imported > 0 {
-			invalidate()
-		}
-
-		c.JSON(http.StatusOK, importSummaryResponse{
-			Imported: imported,
-			Skipped:  skipped,
-			Errors:   errorsCount,
-		})
-	}
+			existing.Replacement = repl
+			existing.MatchMode = mode
+			return true
+		},
+	}, invalidate)
 }
