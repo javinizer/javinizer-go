@@ -316,24 +316,57 @@ func (c *jobController) Rescrape(ctx context.Context, cmd RescrapeCmd) (*Rescrap
 	}
 
 	inputs := c.buildRescrapeInputs(wf, batchCfg)
+	var teardown func()
+	inputs.onPosterTeardown = func(fn func()) {
+		teardown = fn
+	}
 
-	// Network work runs WITHOUT the family key (codex r20): scraping is a
-	// long network section — holding the key there would stall every edit on
-	// the family until timeout. Serialization lives at the COMMIT leg (see
-	// familyKeyedResultMap in buildRescrapeInputs) and at provenance below.
-	var outcome *RescrapeResult
-	var err error
-	// Rescrape (network + scrape) runs WITHOUT the family key — that section
-	// is too long to hold locks (codex r20). The COMMIT leg serializes via
-	// familyKeyedResultMap on the store side, and provenance publishes inside
-	// the SAME keyed CommitResult section (codex r36 P1): no post-hoc locked
-	// tail, so a concurrent field override can never slip into a
-	// commit/provenance gap and have its attribution clobbered.
-	outcome, err = c.job.rescrapePhase.Rescrape(ctx, inputs, cmd)
+	outcome, err := c.job.rescrapePhase.Rescrape(ctx, inputs, cmd)
 	if err != nil {
 		return outcome, err
 	}
+	if inputs.persister != nil {
+		if perr := inputs.persister.Persist(); perr != nil {
+			return nil, fmt.Errorf("rescrape envelope persist failed: %w", perr)
+		}
+	}
+	if teardown != nil {
+		teardown()
+	}
 	return outcome, nil
+}
+
+func (c *jobController) RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error) {
+	wf := c.resolveWF()
+	batchCfg := c.resolveBatchCfg()
+
+	if wf == nil {
+		return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: "workflow not configured"}, nil
+	}
+
+	inputs := c.buildRescrapeInputs(wf, batchCfg)
+	inputs.onPosterTeardown = func(fn func()) {
+		if fn == nil {
+			return
+		}
+		c.job.teardownMu.Lock()
+		if c.job.pendingPosterTeardowns == nil {
+			c.job.pendingPosterTeardowns = make(map[string][]func())
+		}
+		c.job.pendingPosterTeardowns[batchID] = append(c.job.pendingPosterTeardowns[batchID], fn)
+		c.job.teardownMu.Unlock()
+	}
+	return c.job.rescrapePhase.Rescrape(ctx, inputs, cmd)
+}
+
+func (c *jobController) FinalizeRescrapes(batchID string) {
+	c.job.teardownMu.Lock()
+	pending := c.job.pendingPosterTeardowns[batchID]
+	delete(c.job.pendingPosterTeardowns, batchID)
+	c.job.teardownMu.Unlock()
+	for _, fn := range pending {
+		fn()
+	}
 }
 
 // "Fully settles" means the phase goroutine has RETURNED, including its

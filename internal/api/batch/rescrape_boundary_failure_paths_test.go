@@ -47,6 +47,10 @@ func (j *boundaryJob) SetWorkflow(workflow.WorkflowInterface) { j.setWorkflow = 
 func (j *boundaryJob) Rescrape(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 	return j.run(ctx, cmd)
 }
+func (j *boundaryJob) RescrapeDeferred(ctx context.Context, _ string, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+	return j.run(ctx, cmd)
+}
+func (j *boundaryJob) FinalizeRescrapes(string) {}
 func (j *boundaryJob) GetStatus() *worker.BatchJobStatus {
 	return &worker.BatchJobStatus{Status: models.JobStatusCompleted}
 }
@@ -147,12 +151,11 @@ func TestBulkRescrapePoolRecoversWorkerPanic(t *testing.T) {
 		panic("scraper worker panic")
 	}}
 	var progress []float64
-	results, recovery := bulkRescrapePool(context.Background(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
+	results := bulkRescrapePool(context.Background(), "batch-test", job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
 	require.Len(t, results, 1)
 	require.Equal(t, "TEST-001", results[0].MovieID)
 	require.Equal(t, models.RescrapeStatusFailed, results[0].Status)
 	require.Equal(t, "Rescrape failed unexpectedly", results[0].Error)
 	require.NotContains(t, results[0].Error, "scraper worker panic")
-	require.Empty(t, recovery)
 	require.Equal(t, []float64{100}, progress)
 }

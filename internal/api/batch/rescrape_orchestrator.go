@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -13,6 +14,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
+
+var bulkRescrapeBatchSeq atomic.Uint64
 
 // RescrapeOrchestrator owns the resolve→construct→execute pipeline for rescrape
 // operations. Both the single-movie and bulk rescrape handlers delegate to it;
@@ -115,17 +118,6 @@ func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, fil
 		return nil, err
 	}
 
-	if err := o.persist.PersistJobByID(jobID); err != nil {
-		// codex cloud P1: a 200 with an unpersisted rescrape is data loss —
-		// post-restart the stale envelope revives and the recovery state helps
-		// restore the older poster. Propagate; recovery stays on disk either way.
-		return nil, fmt.Errorf("rescrape envelope persist failed: %w", err)
-	} else if result != nil && result.PosterRecovery != nil {
-		// codex cloud P1: parked-poster teardown belongs AFTER the durable
-		// envelope write, never before it.
-		result.PosterRecovery.Finalize()
-	}
-
 	return &SingleRescrapeResult{
 		RescrapeResult: result,
 		JobID:          jobID,
@@ -188,19 +180,13 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 		}
 	}
 
-	results, recoveryHandles := bulkRescrapePool(workCtx, job, movieIDs, req, progressFn)
+	batchID := fmt.Sprintf("bulk-%d", bulkRescrapeBatchSeq.Add(1))
+	results := bulkRescrapePool(workCtx, batchID, job, movieIDs, req, progressFn)
 
 	if err := o.persist.PersistJobByID(jobID); err != nil {
-		// codex cloud P1: same propagation for bulk — false-success hides an
-		// envelope the next restart would revive over the rescraped batch.
 		return nil, fmt.Errorf("bulk rescrape envelope persist failed: %w", err)
-	} else {
-		// codex cloud P1: recovery teardown belongs after the durable envelope —
-		// per-movie handles ride the pool, finalize happens only here.
-		for _, h := range recoveryHandles {
-			h.Finalize()
-		}
 	}
+	job.FinalizeRescrapes(batchID)
 
 	succeeded := 0
 	failed := 0

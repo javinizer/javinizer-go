@@ -170,35 +170,6 @@ type RescrapeResult struct {
 	// Revisions is the family revision snapshot captured by the same keyed
 	// commit, preventing a release→lookup race in API responses.
 	Revisions map[string]uint64
-	// PosterRecovery is non-nil ONLY on a successful op that generated parked
-	// poster bytes: the trinity (backup pair, in-flight sentinel, commit token)
-	// is intentionally retained past return — the caller MUST invoke Finalize
-	// after the durable envelope write lands; with no finalize (or on process
-	// exit), startup reconciliation arbitrates the leftovers. (codex cloud P1:
-	// the in-memory commit precedes PersistJobByID, so discarding here could
-	// otherwise strand new image bytes under an old durable row.)
-	PosterRecovery *RescrapeRecoveryHandle
-}
-
-// RescrapeRecoveryHandle defers a successful rescrape's parked-poster
-// teardown to the durable-persist boundary; callers only ever .Finalize() it.
-type RescrapeRecoveryHandle struct {
-	finalize func()
-}
-
-// NewRescapeRecoveryHandle binds the deferred teardown (the phase's parked
-// trinity discard internally; a flag in tests).
-func NewRescapeRecoveryHandle(finalize func()) *RescrapeRecoveryHandle {
-	return &RescrapeRecoveryHandle{finalize: finalize}
-}
-
-// Finalize runs the deferred teardown. Safe to call at most once (nil-tolerant).
-func (h *RescrapeRecoveryHandle) Finalize() {
-	if h == nil || h.finalize == nil {
-		return
-	}
-	h.finalize()
-	h.finalize = nil
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +272,8 @@ type PhaseController interface {
 
 	// Rescrape re-scrapes a single movie within the job.
 	Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
+	RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error)
+	FinalizeRescrapes(batchID string)
 
 	// SetWorkflow sets the workflow seam on the job's deps.
 	// Per DEEP-1: moved from *BatchJob — dependency mutation is a controller concern.

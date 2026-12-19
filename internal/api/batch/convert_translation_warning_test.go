@@ -73,16 +73,15 @@ func TestMovieResultToResponse_TranslationWarningOmitted(t *testing.T) {
 // the API contract (populated case), serialized as translation_warning_code.
 func TestProcessBulkRescrapeMovie_TranslationWarningCodePopulated(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
-	mockJob.EXPECT().Rescrape(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{
+	mockJob.EXPECT().RescrapeDeferred(mock.Anything, "batch-test", mock.Anything).Return(&worker.RescrapeResult{
 		Status:                 models.RescrapeStatusSuccess,
 		Movie:                  &models.Movie{ID: "MV-W1"},
 		TranslationWarningCode: "rate_limited",
 	}, nil)
 
-	out, rec := processBulkRescrapeMovie(context.Background(), "MV-W1", mockJob, &contracts.BatchRescrapeRequest{})
+	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-W1", mockJob, &contracts.BatchRescrapeRequest{})
 
 	require.Equal(t, models.RescrapeStatusSuccess, out.Status)
-	assert.Nil(t, rec)
 	assert.Equal(t, "rate_limited", out.TranslationWarningCode)
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)
