@@ -176,15 +176,6 @@ func (bs *browserState) selectedCount() int {
 	return len(bs.selectedFiles)
 }
 
-// getSelectedFiles returns the list of selected file paths.
-func (bs *browserState) getSelectedFiles() []string {
-	selected := make([]string, 0, len(bs.selectedFiles))
-	for path := range bs.selectedFiles {
-		selected = append(selected, path)
-	}
-	return selected
-}
-
 // toggleFileSelection toggles selection of a file path.
 func (bs *browserState) toggleFileSelection(path string) {
 	if bs.selectedFiles[path] {
@@ -619,11 +610,6 @@ func (m *Model) SetDestPath(path string) {
 	m.browserCtl.SetDestPath(path)
 }
 
-// GetDestPath returns the destination path
-func (m *Model) GetDestPath() string {
-	return m.browserCtl.GetDestPath()
-}
-
 // AddConsoleOutput adds output to the console
 func (m *Model) AddConsoleOutput(output string) {
 	if m.console != nil {
@@ -669,11 +655,6 @@ func (m *Model) UpdateStats(stats jobStats) {
 // ToggleFileSelection toggles selection of a file
 func (m *Model) ToggleFileSelection(path string) {
 	m.browserCtl.ToggleFileSelection(path)
-}
-
-// GetSelectedFiles returns the list of selected files
-func (m *Model) GetSelectedFiles() []string {
-	return m.browserCtl.GetSelectedFiles()
 }
 
 // SetSortService sets the sort service and wires the settingsManager

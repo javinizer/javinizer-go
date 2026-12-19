@@ -88,7 +88,7 @@ func TestFlareSolverr_TrawlSessionCompatibility(t *testing.T) {
 				assert.Equal(t, "demo", cookies[0].Name)
 				assert.Equal(t, "1", cookies[0].Value)
 			}
-			require.NoError(t, fs.DestroySession("fixture-session"))
+			require.NoError(t, fs.destroySession(context.Background(), "fixture-session"))
 			require.Len(t, requests, 4)
 			create := <-requests
 			assert.Equal(t, "sessions.create", create["cmd"])
@@ -171,14 +171,14 @@ func TestFlareSolverr_HTTPStatusErrors(t *testing.T) {
 				name string
 				run  func() error
 			}{
-				{"create", func() error { _, err := fs.CreateSession(); return err }},
+				{"create", func() error { _, err := fs.createSession(context.Background()); return err }},
 				{"request", func() error {
-					_, _, err := fs.ResolveURLWithSession("http://fixture.invalid/page", "fixture-session")
+					_, _, err := fs.resolveURLWithSession(context.Background(), "http://fixture.invalid/page", "fixture-session")
 					return err
 				}},
 				{"destroy", func() error {
 					fs.sessions.Store("fixture-session", &flareSolverrSession{})
-					err := fs.DestroySession("fixture-session")
+					err := fs.destroySession(context.Background(), "fixture-session")
 					_, cached := fs.sessions.Load("fixture-session")
 					assert.False(t, cached, "failed destruction must still discard the local cache entry")
 					return err
@@ -233,12 +233,12 @@ func TestFlareSolverr_NoResponsePreservesErrors(t *testing.T) {
 				var err error
 				switch operation {
 				case "create":
-					_, err = fs.CreateSession()
+					_, err = fs.createSession(context.Background())
 				case "request":
-					_, _, err = fs.ResolveURLWithSession("http://fixture.invalid/page", "fixture-session")
+					_, _, err = fs.resolveURLWithSession(context.Background(), "http://fixture.invalid/page", "fixture-session")
 				case "destroy":
 					fs.sessions.Store("fixture-session", &flareSolverrSession{})
-					err = fs.DestroySession("fixture-session")
+					err = fs.destroySession(context.Background(), "fixture-session")
 					_, cached := fs.sessions.Load("fixture-session")
 					assert.False(t, cached)
 				}
@@ -267,10 +267,10 @@ func TestFlareSolverr_SessionEnvelopeErrors(t *testing.T) {
 			}))
 			defer server.Close()
 			fs := newFlareSolverrCompatClient(t, server.URL)
-			_, err := fs.CreateSession()
+			_, err := fs.createSession(context.Background())
 			require.ErrorContains(t, err, tt.want)
 			if tt.name != "missing_session_id" {
-				err = fs.DestroySession("fixture-session")
+				err = fs.destroySession(context.Background(), "fixture-session")
 				require.ErrorContains(t, err, "response did not confirm success")
 			}
 		})

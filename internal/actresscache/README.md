@@ -50,9 +50,8 @@ sources are never collapsed or field-enriched together. Each record must
 contain at least one metadata or external-ID claim.
 
 `Snapshot.Lookup` returns all matching records and marks ambiguity when
-multiple distinct source keys claim that ID. `LookupUnique` reports the same
-ambiguity without copying competing records. `LookupDMMID` accepts only
-positive IDs and uses their exact decimal form, so 7 does not match `07`.
+multiple distinct source keys claim that ID. `LookupUniqueKey` reports the same
+ambiguity without copying competing records.
 A single match does not verify a local identity. There is no name fallback or canonical
 actor-ID field. Later consumers must retain current
 verified/quarantine/alias/credit/override rules and use canonical transactional

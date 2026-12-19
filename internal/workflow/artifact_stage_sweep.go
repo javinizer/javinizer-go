@@ -228,33 +228,38 @@ func artifactStageDirStillNamed(fs afero.Fs, path string) bool {
 // field is forgeable by a filesystem-sharing writer, finding ntCe1), valid
 // version, matching token, same hostname, and either a completed lifecycle
 // stamp or a provably-dead (or provably-reused) owner PID.
-func artifactStageManifestReclaimable(fs afero.Fs, path string) bool {
-	body, err := afero.ReadFile(fs, filepath.Join(path, artifactStageManifestName))
+func loadVerifiedArtifactStageManifest(fs afero.Fs, manifestPath, stagePath string) (artifactStageManifest, bool) {
+	body, err := afero.ReadFile(fs, manifestPath)
 	if err != nil {
-		return false
+		return artifactStageManifest{}, false
 	}
 	var manifest artifactStageManifest
 	if err := json.Unmarshal(body, &manifest); err != nil {
-		return false
+		return artifactStageManifest{}, false
 	}
 	// Authentic ownership FIRST: a fabricated manifest restating the visible
 	// token, local hostname, a positive PID, and a completed stamp is rejected
 	// here before any structural claim is consulted (pre-fix unsealed trees
 	// take the same refusal and are retained, the round-27 precedent).
-	if !artifactStageSealed(&manifest) || !manifest.Directory.matchesPath(fs, path) {
-		return false
+	if !artifactStageSealed(&manifest) || !manifest.Directory.matchesPath(fs, stagePath) {
+		return artifactStageManifest{}, false
 	}
 	if manifest.Version != artifactStageManifestVer || manifest.PID <= 0 {
-		return false
+		return artifactStageManifest{}, false
 	}
-	if manifest.Token == "" || manifest.Token != artifactStageManifestToken(path) {
-		return false
+	if manifest.Token == "" || manifest.Token != artifactStageManifestToken(stagePath) {
+		return artifactStageManifest{}, false
 	}
 	hostname, herr := artifactSweepHostname()
-	if herr != nil || manifest.Hostname == "" {
-		return false
+	if herr != nil || manifest.Hostname == "" || manifest.Hostname != hostname {
+		return artifactStageManifest{}, false
 	}
-	if manifest.Hostname != hostname {
+	return manifest, true
+}
+
+func artifactStageManifestReclaimable(fs afero.Fs, path string) bool {
+	manifest, ok := loadVerifiedArtifactStageManifest(fs, filepath.Join(path, artifactStageManifestName), path)
+	if !ok {
 		return false
 	}
 	if manifest.CompletedUnixNano != 0 {
@@ -337,31 +342,8 @@ func writeArtifactStageProof(fs afero.Fs, path string) {
 // writer sharing the filesystem, so the name+token pairing alone never
 // authorizes the destructive removal this reader gates.
 func readArtifactStageProof(fs afero.Fs, path string) bool {
-	body, err := afero.ReadFile(fs, artifactStageProofPath(path))
-	if err != nil {
-		return false
-	}
-	var manifest artifactStageManifest
-	if err := json.Unmarshal(body, &manifest); err != nil {
-		return false
-	}
-	if !artifactStageSealed(&manifest) || !manifest.Directory.matchesPath(fs, path) {
-		return false
-	}
-	if manifest.Version != artifactStageManifestVer || manifest.PID <= 0 {
-		return false
-	}
-	if manifest.Token == "" || manifest.Token != artifactStageManifestToken(path) {
-		return false
-	}
-	if manifest.CompletedUnixNano == 0 {
-		return false
-	}
-	hostname, herr := artifactSweepHostname()
-	if herr != nil || manifest.Hostname == "" {
-		return false
-	}
-	return manifest.Hostname == hostname
+	manifest, ok := loadVerifiedArtifactStageManifest(fs, artifactStageProofPath(path), path)
+	return ok && manifest.CompletedUnixNano != 0
 }
 
 // removeArtifactTreeWithRetry retries recursive removal with bounded backoff:

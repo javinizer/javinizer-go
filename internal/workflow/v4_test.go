@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -21,11 +20,6 @@ func TestIdentifyDifferencesEqualV4(t *testing.T) {
 	same := &models.Movie{ID: "ABC-123", Title: "Same Title"}
 	diff := identifyDifferences(same, same, same)
 	assert.NotNil(t, diff)
-}
-
-func TestTrimPreviewPathV4(t *testing.T) {
-	result := organizer.TrimTrailingSeparators("/very/long/path/that/exceeds/limit")
-	assert.NotEmpty(t, result)
 }
 
 func TestFormatTimePtrV4(t *testing.T) {

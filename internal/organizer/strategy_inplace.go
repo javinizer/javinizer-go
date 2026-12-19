@@ -362,7 +362,7 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 		result.Moved = true
 		return result, nil
 	} else {
-		overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan)
+		overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan, true)
 		if err != nil {
 			result.Error = fmt.Errorf("failed to move file: %w", err)
 			if overwroteOccupiedDest {

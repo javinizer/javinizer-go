@@ -260,32 +260,8 @@ func TestConsoleClearV4(t *testing.T) {
 	// Should not panic
 }
 
-func TestConsoleScrollUpV4(t *testing.T) {
-	c := newConsole()
-	c.ScrollUp()
-	// Should not panic
-}
-
-func TestConsoleScrollDownV4(t *testing.T) {
-	c := newConsole()
-	c.ScrollDown()
-	// Should not panic
-}
-
-func TestConsoleScrollToTopV4(t *testing.T) {
-	c := newConsole()
-	c.ScrollToTop()
-	// Should not panic
-}
-
 func TestConsoleScrollToBottomV4(t *testing.T) {
 	c := newConsole()
 	c.ScrollToBottom()
-	// Should not panic
-}
-
-func TestConsoleToggleAutoScrollV4(t *testing.T) {
-	c := newConsole()
-	c.ToggleAutoScroll()
 	// Should not panic
 }

@@ -258,7 +258,7 @@ func TestModel_ConfigureAndModalRouting(t *testing.T) {
 
 	assert.Equal(t, "/tmp/config.yaml", m.configPath)
 	assert.Equal(t, "/src", m.browserState.sourcePath)
-	assert.Equal(t, "/dest", m.GetDestPath())
+	assert.Equal(t, "/dest", m.browserState.destPath)
 	assert.True(t, m.recursive)
 	assert.NotNil(t, m.scanSvc)
 	assert.NotNil(t, m.actressRepo)

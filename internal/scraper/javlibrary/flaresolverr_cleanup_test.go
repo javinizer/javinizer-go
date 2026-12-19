@@ -1,6 +1,7 @@
 package javlibrary
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,13 +24,17 @@ func TestClosePropagatesFlareSolverrCleanupFailure(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"ok","session":"owned"}`))
 			return
 		}
+		if req.Cmd == "request.get" {
+			_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"ok"}}`))
+			return
+		}
 		require.Equal(t, "sessions.destroy", req.Cmd)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 	result, err := httpclient.NewRestyClientWithFlareSolverr(nil, models.FlareSolverrConfig{Enabled: true, URL: server.URL, Timeout: 1}, time.Second, 0)
 	require.NoError(t, err)
-	_, err = result.FlareSolverr.CreateSession()
+	_, _, err = result.FlareSolverr.ResolveURLCtx(context.Background(), "https://example.com")
 	require.NoError(t, err)
 	s := &scraper{flaresolverr: result.FlareSolverr}
 	require.ErrorContains(t, s.Close(), "status 500")

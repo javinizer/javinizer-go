@@ -62,10 +62,6 @@ func (b *browser) SetDestPath(path string) {
 	b.destPath = path
 }
 
-func (b *browser) SetPathDisplay(display string) {
-	b.pathDisplay = display
-}
-
 func (b *browser) SetLocalizer(l *localization.Localizer) {
 	b.localizer = l
 }

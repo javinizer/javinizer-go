@@ -653,8 +653,6 @@ func (o *Organizer) ExecuteOrganizePlan(plan *OrganizePlan, moveFiles bool, link
 }
 
 // execute executes an organization plan
-//
-//nolint:unused
 func (o *Organizer) execute(plan *OrganizePlan) (*OrganizeResult, error) {
 	result := &OrganizeResult{
 		OriginalPath:           plan.SourcePath,
