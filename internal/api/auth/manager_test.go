@@ -366,6 +366,12 @@ func TestAuthManager_SessionCountIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, manager.Setup("admin", "password123"))
 
+	now := time.Now()
+	manager.nowFn = func() time.Time {
+		now = now.Add(time.Millisecond)
+		return now
+	}
+
 	firstSession, err := manager.Login("admin", "password123", false)
 	require.NoError(t, err)
 
