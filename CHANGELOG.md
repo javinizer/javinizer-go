@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.5] - 2026-12-19
+
+### Added
+
+- Add configurable `scrapers.trusted_media_cidrs` (YAML/JSON, `JAVINIZER_TRUSTED_MEDIA_CIDRS` env var, and Settings UI) to allow media preview and poster downloads from TUN/fake-IP VPN subnets without configuring a proxy (#852).
+
+### Fixed
+
+- Allow direct URL rescrapes and preserve Jav321 prefixed IDs (#841).
+- Log actual DMM proxy configuration instead of reporting a non-nil transport (#851).
+
+### Changed
+
+- Consolidate internal worker locking/witnesses/snapshots, apply phase and temp-dir cleanup splits, rescrape poster transactions, single-file scrape execution, organizer move publish path, downloader poster phases, batch WebSocket progress helpers, media proxy routing, image proxy request/validation, scraper session fetcher/cookies, URL redaction, r18devdump locking/swap helpers, genre/word replacement handlers, TUI options, browse storage, review session storage, and shared Settings/replacement-rules UI components (#842–#850, #853–#861, #864, #865).
+- Stabilize auth session limit tests on coarse clocks using a monotonic clock (#863).
+- Support GitHub Merge Queue with a required `CI Gate` check (#862).
+
 ## [v1.8.4] - 2026-12-18
 
 ### Fixed
