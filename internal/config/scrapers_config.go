@@ -44,9 +44,10 @@ type ScrapersConfig struct {
 	ScrapeActress         bool                                           `yaml:"scrape_actress" json:"scrape_actress"`                   // Global scrape_actress default (opt-out, default: true)
 	Browser               models.BrowserConfig                           `yaml:"browser" json:"browser"`                                 // Global Browser configuration block
 	Proxy                 models.ProxyConfig                             `yaml:"proxy" json:"proxy"`                                     // Default HTTP/SOCKS5 proxy for scraper requests
-	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"`                                             // Canonical per-scraper settings map
-	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"`                                             // Per-scraper validation functions
-	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"`                                             // Injected by Finalize
+	TrustedMediaCIDRs     []string                                       `yaml:"trusted_media_cidrs,omitempty" json:"trusted_media_cidrs,omitempty"`
+	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"` // Canonical per-scraper settings map
+	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"` // Per-scraper validation functions
+	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"` // Injected by Finalize
 }
 
 // Finalize stores the resolver and normalizes per-scraper settings.

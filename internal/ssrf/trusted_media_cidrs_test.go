@@ -29,3 +29,26 @@ func TestTrustedMediaCIDRsFromEnvAndCheckURL(t *testing.T) {
 	defer otherRestore()
 	assert.Error(t, CheckURLWithAllowedCIDRs("https://awsimgsrc.dmm.co.jp/a.jpg", cidrs))
 }
+
+func TestValidateConfigTrustedMediaCIDRs(t *testing.T) {
+	assert.NoError(t, ValidateConfigTrustedMediaCIDRs(nil))
+	assert.NoError(t, ValidateConfigTrustedMediaCIDRs([]string{"10.0.3.0/24", "198.18.0.0/15", "10.0.3.64", "fc00::/7"}))
+
+	for _, invalid := range [][]string{
+		{""},
+		{"   "},
+		{"10.0.3.0/24, 198.18.0.0/15"},
+		{"not-a-cidr"},
+		{"127.0.0.1/32"},
+		{"126.0.0.0/7"},
+		{"0.0.0.0/0"},
+		{"169.254.169.254"},
+		{"::1"},
+		{"fe80::/10"},
+		{"::/0"},
+		{"::ffff:127.0.0.1/128"},
+		{"::ffff:169.254.1.1/128"},
+	} {
+		assert.Error(t, ValidateConfigTrustedMediaCIDRs(invalid), "expected error for %v", invalid)
+	}
+}

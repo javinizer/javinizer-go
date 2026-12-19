@@ -24,10 +24,17 @@ func mediaProxyTrustedCIDRs() []*net.IPNet {
 	return cidrs
 }
 
-func mediaTrustedCIDRs() []*net.IPNet {
+func mediaTrustedCIDRs(extra ...string) []*net.IPNet {
 	cidrs, invalid := ssrf.TrustedMediaCIDRsFromEnv()
 	for _, entry := range invalid {
 		logging.Warnf("Ignoring invalid CIDR/IP in %s: %s", ssrf.TrustedMediaCIDRsEnv, entry)
+	}
+	if len(extra) > 0 {
+		extraCIDRs, extraInvalid := ssrf.ParseCIDRs(strings.Join(extra, ","))
+		for _, entry := range extraInvalid {
+			logging.Warnf("Ignoring invalid CIDR/IP in scrapers.trusted_media_cidrs: %s", entry)
+		}
+		cidrs = append(cidrs, extraCIDRs...)
 	}
 	return cidrs
 }
@@ -163,7 +170,7 @@ func HostUsesScraperMediaProxy(host string, globalProxy, downloadProxy models.Pr
 // scraper-owned public domain routed through a usable explicit proxy, static
 // URL validation is used so remote proxy DNS resolution is not blocked by
 // local DNS sinkholes or fake-IP pools.
-func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) error {
+func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, extraTrustedMediaCIDRs ...string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return ssrf.CheckURL(rawURL)
@@ -171,7 +178,7 @@ func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig,
 	if _, remoteDNS := HostUsesScraperMediaProxy(parsed.Hostname(), globalProxy, downloadProxy, resolvers); remoteDNS {
 		return ssrf.CheckProxiedURL(rawURL)
 	}
-	if trusted := mediaTrustedCIDRs(); len(trusted) > 0 && hostClaimedByScraper(parsed.Hostname(), resolvers) {
+	if trusted := mediaTrustedCIDRs(extraTrustedMediaCIDRs...); len(trusted) > 0 && hostClaimedByScraper(parsed.Hostname(), resolvers) {
 		return ssrf.CheckURLWithAllowedCIDRs(rawURL, trusted)
 	}
 	return ssrf.CheckURL(rawURL)
@@ -207,7 +214,7 @@ func NewMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, time
 
 // NewAdaptiveMediaProxyHTTPClient builds an SSRF-hardened HTTP client that routes each request host
 // using download_proxy, per-scraper DownloadProxyResolver overrides, or global proxy fallback.
-func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration) *http.Client {
+func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration, extraTrustedMediaCIDRs ...string) *http.Client {
 	trustedCIDRs := mediaProxyTrustedCIDRs()
 	if len(resolvers) == 0 {
 		return newMediaProxyClientForProfile(ResolveMediaProxyProfile(globalProxy, downloadProxy), trustedCIDRs, timeout, idleTimeout)
@@ -218,14 +225,14 @@ func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConf
 		resolvers:         resolvers,
 		idleTimeout:       idleTimeout,
 		trustedCIDRs:      trustedCIDRs,
-		trustedMediaCIDRs: mediaTrustedCIDRs(),
+		trustedMediaCIDRs: mediaTrustedCIDRs(extraTrustedMediaCIDRs...),
 		clients:           make(map[string]http.RoundTripper),
 	}
 	return &http.Client{
 		Transport: rt,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if err := CheckMediaURL(req.URL.String(), globalProxy, downloadProxy, resolvers); err != nil {
+			if err := CheckMediaURL(req.URL.String(), globalProxy, downloadProxy, resolvers, extraTrustedMediaCIDRs...); err != nil {
 				return fmt.Errorf("SSRF blocked: redirect to private/internal IP: %w", err)
 			}
 			if len(via) >= 10 {

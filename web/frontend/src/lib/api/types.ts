@@ -1418,6 +1418,7 @@ export interface ScrapersConfig {
 	scrape_actress?: boolean;
 	browser?: BrowserConfig;
 	proxy?: ProxyConfig;
+	trusted_media_cidrs?: string[];
 	[key: string]:
 		| ScraperSettings
 		| string

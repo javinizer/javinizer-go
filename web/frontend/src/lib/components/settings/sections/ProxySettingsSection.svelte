@@ -74,6 +74,22 @@
 	}: Props = $props();
 	const scraperProxyEnabled = $derived(config?.scrapers?.proxy?.enabled ?? false);
 	const flaresolverrEnabled = $derived(config?.scrapers?.flaresolverr?.enabled ?? false);
+	let trustedMediaCIDRsInput = $state('');
+
+	function parseCIDRList(raw: string): string[] {
+		return raw
+			.split(',')
+			.map((entry) => entry.trim())
+			.filter(Boolean);
+	}
+
+	$effect(() => {
+		const cfgList = config?.scrapers?.trusted_media_cidrs ?? [];
+		const currentList = parseCIDRList(trustedMediaCIDRsInput);
+		if (cfgList.length !== currentList.length || cfgList.some((v, i) => v !== currentList[i])) {
+			trustedMediaCIDRsInput = cfgList.join(', ');
+		}
+	});
 </script>
 
 <SettingsSection title={m.settings_proxy_title()} description={m.settings_proxy_desc()} defaultExpanded={false}>
@@ -245,6 +261,20 @@
 				</p>
 			{/if}
 		</fieldset>
+
+		<FormTextInput
+			id="trusted-media-cidrs"
+			label={m.settings_proxy_trusted_media_cidrs_label()}
+			description={m.settings_proxy_trusted_media_cidrs_desc()}
+			placeholder={m.settings_proxy_trusted_media_cidrs_placeholder()}
+			value={trustedMediaCIDRsInput}
+			onchange={(val) => {
+				trustedMediaCIDRsInput = val;
+				if (!config.scrapers) return;
+				const parsed = parseCIDRList(val);
+				config.scrapers.trusted_media_cidrs = parsed.length > 0 ? parsed : undefined;
+			}}
+		/>
 	</SettingsSubsection>
 
 	<SettingsSubsection title={m.settings_proxy_flaresolverr_subsection()}>

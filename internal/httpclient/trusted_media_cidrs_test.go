@@ -27,9 +27,10 @@ func (r stubMediaResolver) ResolveDownloadProxyForHost(host string) (*models.Pro
 func TestTrustedMediaCIDRs(t *testing.T) {
 	t.Run("logs and ignores invalid entries", func(t *testing.T) {
 		t.Setenv(ssrf.TrustedMediaCIDRsEnv, "not-a-cidr, 127.0.0.1/32")
-		cidrs := mediaTrustedCIDRs()
-		require.Len(t, cidrs, 1)
+		cidrs := mediaTrustedCIDRs("bad-config-cidr", "10.0.3.0/24")
+		require.Len(t, cidrs, 2)
 		assert.Equal(t, "127.0.0.1/32", cidrs[0].String())
+		assert.Equal(t, "10.0.3.0/24", cidrs[1].String())
 	})
 
 	t.Run("allows loopback only for claimed public scraper hosts", func(t *testing.T) {

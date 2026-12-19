@@ -11,6 +11,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
 // validateUILanguage checks that lang is "auto" or a syntactically valid BCP 47
@@ -379,6 +380,9 @@ func validateConfigStructure(cfg *Config) error {
 	// Validate Browser config (global)
 	if err := cfg.Scrapers.Browser.Validate("scrapers.browser"); err != nil {
 		return err
+	}
+	if err := ssrf.ValidateConfigTrustedMediaCIDRs(cfg.Scrapers.TrustedMediaCIDRs); err != nil {
+		return fmt.Errorf("scrapers.trusted_media_cidrs: %w", err)
 	}
 
 	// Validate referer URL format

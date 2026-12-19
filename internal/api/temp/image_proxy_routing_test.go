@@ -278,7 +278,7 @@ func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.
 	var seenURLs []string
 
 	origFactory := newTempImageHTTPClient
-	newTempImageHTTPClient = func(_ models.ProxyConfig, _ models.ProxyConfig, _ []models.DownloadProxyResolver, timeout, _ time.Duration) *http.Client {
+	newTempImageHTTPClient = func(_ models.ProxyConfig, _ models.ProxyConfig, _ []models.DownloadProxyResolver, timeout, _ time.Duration, _ ...string) *http.Client {
 		return &http.Client{
 			Timeout: timeout,
 			Transport: tempImageRoundTripFunc(func(r *http.Request) (*http.Response, error) {

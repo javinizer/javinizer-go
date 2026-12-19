@@ -155,6 +155,7 @@
 //	cfg.Scrapers.Overrides                  → scraper
 //	cfg.Scrapers.Priority                   → aggregator, api/core, scrape, workflow
 //	cfg.Scrapers.Proxy                      → api/core, scraper, workflow
+//	cfg.Scrapers.TrustedMediaCIDRs          → api/core
 //	cfg.Scrapers.ScrapeActress              → scraper, scrape
 //	cfg.Scrapers.TimeoutSeconds             → scraper
 //	cfg.Scrapers.RequestTimeoutSeconds      → scrape
