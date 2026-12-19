@@ -11,23 +11,8 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "avchannel",
 		Description: "AV Channel (high-res covers)",
 		Options: []models.ScraperOption{
-			{
-				Key:         "base_url",
-				Label:       "Base URL",
-				Description: "AV Channel base URL",
-				Type:        "string",
-				Default:     defaultBaseURL,
-			},
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds",
-				Type:        "number",
-				Default:     1000,
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(60000),
-				Unit:        "ms",
-			},
+			scraperutil.BaseURLOption("AV Channel base URL", defaultBaseURL),
+			scraperutil.DefaultRateLimitOption(1000, 60000),
 		},
 		Defaults: models.ScraperSettings{
 			Enabled:   false,

@@ -54,7 +54,7 @@ func buildMGStageDetailHTMLV5(id, title, date, runtime, maker, label, series, ge
 // Search's URL lookup does not check registry enablement directly.
 func TestSearchV5_Disabled(t *testing.T) {
 	s := newMissingMGStageScraper(t, false)
-	_, err := s.getURLCtx(context.Background(), "INVALID-ID")
+	_, err := s.GetURL(context.Background(), "INVALID-ID")
 	require.Error(t, err)
 	scraperErr, ok := models.AsScraperError(err)
 	require.True(t, ok)

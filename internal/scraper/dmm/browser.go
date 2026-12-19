@@ -18,10 +18,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-func redactLogURL(rawURL string) string {
-	return scraperutil.RedactSourceURL(rawURL)
-}
-
 func validateBrowserURL(rawURL string) error {
 	if rawURL == "" {
 		return fmt.Errorf("browser URL is required")
@@ -88,7 +84,7 @@ func fetchWithBrowserConfig(parentCtx context.Context, targetURL string, browser
 		return pageSnapshot{}, err
 	}
 
-	logging.Debugf("DMM Browser: Starting browser for %s (timeout: %ds)", redactLogURL(targetURL), timeout)
+	logging.Debugf("DMM Browser: Starting browser for %s (timeout: %ds)", scraperutil.RedactSourceURL(targetURL), timeout)
 
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),

@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,12 +83,12 @@ func TestGetURLCtxV3(t *testing.T) {
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "")
+		_, err := scraper.GetURL(context.Background(), "")
 		require.Error(t, err)
 	})
 
 	t.Run("URL input", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "https://jp.jav321.com/search?sn=IPX-123")
+		url, err := scraper.GetURL(context.Background(), "https://jp.jav321.com/search?sn=IPX-123")
 		require.NoError(t, err)
 		assert.NotEmpty(t, url)
 	})
@@ -107,7 +108,7 @@ func TestFetchPageCtxV3(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	html, status, err := scraper.fetchPageCtx(context.Background(), "https://jp.jav321.com/test")
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://jp.jav321.com/test", "Jav321", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "ok")

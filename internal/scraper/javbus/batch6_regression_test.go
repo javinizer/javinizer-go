@@ -32,7 +32,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 				baseURL:     srv.URL,
 				rateLimiter: ratelimit.NewLimiter(0),
 			}
-			_, err := s.getURLCtx(context.Background(), "IPX-535")
+			_, err := s.GetURL(context.Background(), "IPX-535")
 			require.Error(t, err)
 			se, ok := models.AsScraperError(err)
 			require.True(t, ok)
@@ -52,7 +52,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 			baseURL:     srv.URL,
 			rateLimiter: ratelimit.NewLimiter(0),
 		}
-		_, err := s.getURLCtx(context.Background(), "IPX-535")
+		_, err := s.GetURL(context.Background(), "IPX-535")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok)
@@ -67,7 +67,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 			baseURL:     "https://javbus.local",
 			rateLimiter: ratelimit.NewLimiter(0),
 		}
-		_, err := s.getURLCtx(context.Background(), "IPX-535")
+		_, err := s.GetURL(context.Background(), "IPX-535")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "dial tcp failed")
 	})

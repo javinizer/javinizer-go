@@ -171,12 +171,12 @@ func TestGetURLCtxV3(t *testing.T) {
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "")
+		_, err := scraper.GetURL(context.Background(), "")
 		require.Error(t, err)
 	})
 
 	t.Run("URL input", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "https://www.tokyo-hot.com/product/KB-123/")
+		url, err := scraper.GetURL(context.Background(), "https://www.tokyo-hot.com/product/KB-123/")
 		require.NoError(t, err)
 		assert.Contains(t, url, "KB-123")
 	})

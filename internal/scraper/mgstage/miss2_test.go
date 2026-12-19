@@ -636,7 +636,7 @@ func TestMiss2_GetURLCtx_SearchFailsThenExpands(t *testing.T) {
 	defer server.Close()
 
 	s := newMGStageHTTPTScraper(server, true)
-	_, err := s.getURLCtx(context.Background(), "GANA-2850")
+	_, err := s.GetURL(context.Background(), "GANA-2850")
 	require.Error(t, err)
 }
 

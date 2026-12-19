@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -149,7 +150,7 @@ func TestFetchPageCtx_MissTest_CloudflareChallenge(t *testing.T) {
 
 	settings := testSettings(server.URL)
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-	_, _, err := s.fetchPageCtx(context.Background(), server.URL)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, server.URL, "DLgetchu", true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Cloudflare")
 }

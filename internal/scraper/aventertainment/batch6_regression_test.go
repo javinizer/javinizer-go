@@ -27,7 +27,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		s := &scraper{client: resty.New(), baseURL: "https://ave.local", language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(ctx, "STARS-123")
+		_, err := s.GetURL(ctx, "STARS-123")
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
@@ -41,7 +41,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			defer srv.Close()
 
 			s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-			_, err := s.getURLCtx(context.Background(), "STARS-123")
+			_, err := s.GetURL(context.Background(), "STARS-123")
 			require.Error(t, err)
 			se, ok := models.AsScraperError(err)
 			require.True(t, ok)
@@ -60,7 +60,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		defer srv.Close()
 
 		s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(context.Background(), "STARS-123")
+		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok)
@@ -75,7 +75,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		defer srv.Close()
 
 		s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-		_, err := s.getURLCtx(context.Background(), "STARS-123")
+		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok)
@@ -91,7 +91,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			language:    "en",
 			rateLimiter: ratelimit.NewLimiter(0),
 		}
-		_, err := s.getURLCtx(context.Background(), "STARS-123")
+		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "network unreachable")
 
@@ -103,7 +103,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			language:    "en",
 			rateLimiter: ratelimit.NewLimiter(0),
 		}
-		_, err = sDeadline.getURLCtx(context.Background(), "STARS-123")
+		_, err = sDeadline.GetURL(context.Background(), "STARS-123")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
@@ -135,7 +135,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 				defer srv.Close()
 
 				s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-				_, err := s.getURLCtx(ctx, "STARS-123")
+				_, err := s.GetURL(ctx, "STARS-123")
 				require.Error(t, err)
 				switch mode {
 				case "403":
@@ -195,7 +195,7 @@ func TestBatch6_GetURLCtxCancelBetweenCandidates(t *testing.T) {
 		}, nil
 	}))
 	s := &scraper{client: client, baseURL: "https://ave.local", language: "en", rateLimiter: ratelimit.NewLimiter(0)}
-	_, err := s.getURLCtx(ctx, "STARS-123")
+	_, err := s.GetURL(ctx, "STARS-123")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, int32(1), detailHits.Load())
 }

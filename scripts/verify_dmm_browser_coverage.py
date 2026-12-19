@@ -25,9 +25,9 @@ def main() -> None:
     if not rows or rows[0] != "mode: atomic":
         raise SystemExit("expected nonempty atomic coverage profile")
     target = "github.com/javinizer/javinizer-go/internal/scraper/dmm/browser.go"
-    expected = {146, 149, 150, 165, 166, 167, 168, 171, 172, 173, 176}
+    expected = {142, 145, 146, 161, 162, 163, 164, 167, 168, 169, 172}
     public_target = "github.com/javinizer/javinizer-go/internal/scraper/dmm/search.go"
-    expected_by_file = {target: expected, public_target: {502}}
+    expected_by_file = {target: expected, public_target: {498}}
     covered = {filename: set() for filename in expected_by_file}
     for row in rows[1:]:
         match = re.fullmatch(r"(.+):(\d+)\.\d+,(\d+)\.\d+ (\d+) (\d+)", row)
@@ -43,7 +43,7 @@ def main() -> None:
     print(json.dumps({
         "test": test, "file": target, "native_lines_hit": sorted(expected),
         "cancellation_tests": cancellation_tests,
-        "public_cancellation_file": public_target, "public_cancellation_lines_hit": [502],
+        "public_cancellation_file": public_target, "public_cancellation_lines_hit": [498],
     }))
 
 

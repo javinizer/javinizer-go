@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -115,7 +116,7 @@ func TestMiss2_Search_Disabled(t *testing.T) {
 
 func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
-	_, err := s.getURLCtx(context.Background(), "")
+	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
@@ -124,7 +125,7 @@ func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
-	url, err := s.getURLCtx(context.Background(), "https://www.aventertainments.com/ppv/detail/123/1/1/new_detail")
+	url, err := s.GetURL(context.Background(), "https://www.aventertainments.com/ppv/detail/123/1/1/new_detail")
 	require.NoError(t, err)
 	assert.Contains(t, url, "aventertainments.com")
 }
@@ -139,7 +140,7 @@ func TestMiss2_GetURLCtx_NotFound(t *testing.T) {
 	defer server.Close()
 
 	s := newAVEHTTPTScraper(server, true)
-	_, err := s.getURLCtx(context.Background(), "NOTFOUND-99999")
+	_, err := s.GetURL(context.Background(), "NOTFOUND-99999")
 	require.Error(t, err)
 }
 
@@ -212,7 +213,7 @@ func TestMiss2_FetchPageCtx_Error(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, _, err := s.fetchPageCtx(context.Background(), "https://www.aventertainments.com/test")
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.aventertainments.com/test", "AVEntertainment", true)
 	require.Error(t, err)
 }
 
@@ -222,7 +223,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := s.fetchPageCtx(ctx, "https://www.aventertainments.com/test")
+	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.aventertainments.com/test", "AVEntertainment", true)
 	require.Error(t, err)
 }
 

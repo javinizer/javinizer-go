@@ -90,10 +90,6 @@ func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig,
 
 // GetURL returns the detail page URL for an ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -230,7 +226,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("Jav321", "URL is not a direct video page")
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, rawURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "Jav321", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
 	}
@@ -252,12 +248,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("Jav321 scraper is disabled")
 	}
 
-	detailURL, err := s.getURLCtx(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Jav321", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
 	}
@@ -602,10 +598,6 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 	}
 
 	return urls
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "Jav321", true)
 }
 
 func extractHyphenID(v string) string {

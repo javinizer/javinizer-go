@@ -299,18 +299,18 @@ func TestGetURLCtxV3_Various(t *testing.T) {
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "")
+		_, err := scraper.GetURL(context.Background(), "")
 		require.Error(t, err)
 	})
 
 	t.Run("libredmm URL input", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "https://www.libredmm.com/movies/AB-123")
+		url, err := scraper.GetURL(context.Background(), "https://www.libredmm.com/movies/AB-123")
 		require.NoError(t, err)
 		assert.Contains(t, url, "AB-123")
 	})
 
 	t.Run("plain ID", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "AB-123")
+		url, err := scraper.GetURL(context.Background(), "AB-123")
 		require.NoError(t, err)
 		assert.Contains(t, url, "AB-123")
 	})

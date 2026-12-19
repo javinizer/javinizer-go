@@ -259,7 +259,7 @@ func TestMiss7_GetURLCtx_ContextCancelledDuringRateLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := s.getURLCtx(ctx, "IPX-535")
+	_, err := s.GetURL(ctx, "IPX-535")
 	require.Error(t, err)
 }
 
@@ -289,7 +289,7 @@ func TestMiss7_GetURLCtx_LowPriorityTriggersDirectURLs(t *testing.T) {
 		settings:    models.ScraperSettings{Enabled: true},
 	}
 
-	_, err := s.getURLCtx(context.Background(), "IPX-535")
+	_, err := s.GetURL(context.Background(), "IPX-535")
 	// May fail or succeed depending on whether direct URLs resolve, but exercises the low-priority path
 	_ = err
 }

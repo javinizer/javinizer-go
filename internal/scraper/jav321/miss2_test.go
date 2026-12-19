@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,7 +57,7 @@ func TestMiss2_Search_CancelledContext(t *testing.T) {
 
 func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
-	_, err := s.getURLCtx(context.Background(), "")
+	_, err := s.GetURL(context.Background(), "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be empty")
 }
@@ -65,7 +66,7 @@ func TestMiss2_GetURLCtx_EmptyID(t *testing.T) {
 
 func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
-	url, err := s.getURLCtx(context.Background(), "https://jp.jav321.com/video/abc123")
+	url, err := s.GetURL(context.Background(), "https://jp.jav321.com/video/abc123")
 	require.NoError(t, err)
 	assert.Equal(t, "https://jp.jav321.com/video/abc123", url)
 }
@@ -77,7 +78,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://jp.jav321.com/video/abc123": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := s.fetchPageCtx(ctx, "https://jp.jav321.com/video/abc123")
+	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://jp.jav321.com/video/abc123", "Jav321", true)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

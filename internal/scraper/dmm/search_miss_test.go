@@ -77,7 +77,7 @@ func TestGetURLCtx_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := scraper.getURLCtx(ctx, "IPX-535")
+	_, err := scraper.GetURL(ctx, "IPX-535")
 	require.ErrorContains(t, err, context.Canceled.Error())
 }
 
@@ -108,7 +108,7 @@ func TestGetURLCtx_AllSearchQueriesFail(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(transport)
 
-	_, err := scraper.getURLCtx(context.Background(), "SSIS-100")
+	_, err := scraper.GetURL(context.Background(), "SSIS-100")
 	require.Error(t, err)
 	se, ok := models.AsScraperError(err)
 	require.True(t, ok)
@@ -144,7 +144,7 @@ func TestGetURLCtx_NoCandidatesAnywhere(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(transport)
 
-	_, err := scraper.getURLCtx(context.Background(), "NOCAND-001")
+	_, err := scraper.GetURL(context.Background(), "NOCAND-001")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no scrapable URL")
 }
@@ -180,7 +180,7 @@ func TestGetURLCtx_LowPrioritySearchSupplementedByDirect(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 	scraper.client.SetTransport(transport)
 
-	url, err := scraper.getURLCtx(context.Background(), "LOWP-001")
+	url, err := scraper.GetURL(context.Background(), "LOWP-001")
 	require.NoError(t, err)
 	// Digital URL (priority 300) should be selected over rental (priority 0)
 	assert.Contains(t, url, "digital/videoa")

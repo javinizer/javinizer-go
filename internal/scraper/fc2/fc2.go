@@ -104,7 +104,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("FC2", "failed to extract article ID from URL")
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, rawURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "FC2", false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
 	}
@@ -132,10 +132,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -169,7 +165,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	detailURL := s.buildArticleURL(expectedArticleID)
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "FC2", false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
 	}
@@ -571,8 +567,4 @@ func normalizeURL(raw, sourceURL string) string {
 
 func (s *scraper) buildArticleURL(articleID string) string {
 	return fmt.Sprintf("%s/article/%s/", s.baseURL, strings.TrimSpace(articleID))
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "FC2", false)
 }

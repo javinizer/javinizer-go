@@ -185,24 +185,24 @@ func TestGetURLCtxV3_Various(t *testing.T) {
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "")
+		_, err := scraper.GetURL(context.Background(), "")
 		require.Error(t, err)
 	})
 
 	t.Run("FC2 PPV ID", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "FC2-PPV-123456")
+		url, err := scraper.GetURL(context.Background(), "FC2-PPV-123456")
 		require.NoError(t, err)
 		assert.Contains(t, url, "123456")
 	})
 
 	t.Run("URL with article ID", func(t *testing.T) {
-		url, err := scraper.getURLCtx(context.Background(), "https://adult.contents.fc2.com/article/123456/")
+		url, err := scraper.GetURL(context.Background(), "https://adult.contents.fc2.com/article/123456/")
 		require.NoError(t, err)
 		assert.Contains(t, url, "123456")
 	})
 
 	t.Run("non-FC2 URL fails", func(t *testing.T) {
-		_, err := scraper.getURLCtx(context.Background(), "https://example.com/not-fc2")
+		_, err := scraper.GetURL(context.Background(), "https://example.com/not-fc2")
 		require.Error(t, err)
 	})
 }

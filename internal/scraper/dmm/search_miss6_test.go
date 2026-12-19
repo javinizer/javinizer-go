@@ -344,7 +344,7 @@ func TestMiss6_GetURLCtx_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := s.getURLCtx(ctx, "IPX-535")
+	_, err := s.GetURL(ctx, "IPX-535")
 	require.Error(t, err)
 }
 

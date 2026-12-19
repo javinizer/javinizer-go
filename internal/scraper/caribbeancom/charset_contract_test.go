@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,7 +102,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 		want := " \n<p>雪</p>\t "
 		calls := 0
 		s := charsetContractScraper([]byte(want), "text/html; charset=UTF-8", http.StatusOK, &calls)
-		got, status, err := s.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+		got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/120614-753/index.html", "Caribbeancom", true)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 		require.Equal(t, http.StatusOK, status)
@@ -110,7 +111,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 	t.Run("empty response", func(t *testing.T) {
 		calls := 0
 		s := charsetContractScraper(nil, "text/html; charset=UTF-16LE", http.StatusOK, &calls)
-		got, status, err := s.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+		got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/120614-753/index.html", "Caribbeancom", true)
 		require.NoError(t, err)
 		require.Empty(t, got)
 		require.Equal(t, http.StatusOK, status)
@@ -122,7 +123,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 	body := append(charsetContractUTF16LE(strings.TrimSuffix(want, "�")), 0x41)
 	calls := 0
 	s := charsetContractScraper(body, "text/html; charset=UTF-16LE", http.StatusOK, &calls)
-	got, status, err := s.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+	got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/120614-753/index.html", "Caribbeancom", true)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, status)
 	// The selected IgnoreBOM decoder retains the BOM as U+FEFF.
@@ -133,7 +134,7 @@ func TestCharsetFallbackContractSuccessfulDecodePreservesWhitespaceAndTail(t *te
 func TestCharsetFallbackContractEmptyBody(t *testing.T) {
 	calls := 0
 	s := charsetContractScraper(nil, "text/html; charset=Shift_JIS", http.StatusOK, &calls)
-	got, status, err := s.fetchPageCtx(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
+	got, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/120614-753/index.html", "Caribbeancom", true)
 	require.NoError(t, err)
 	require.Empty(t, got)
 	require.Equal(t, http.StatusOK, status)

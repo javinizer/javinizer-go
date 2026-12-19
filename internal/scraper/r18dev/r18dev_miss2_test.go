@@ -622,7 +622,7 @@ func TestExtractIDFromURL_Miss2_CombinedParam(t *testing.T) {
 
 func TestGetURLCtx_Miss2_NormalizesID(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
-	url, err := s.getURLCtx(context.Background(), "IPX-535")
+	url, err := s.GetURL(context.Background(), "IPX-535")
 	require.NoError(t, err)
 	assert.Contains(t, url, "ipx535")
 }
@@ -631,7 +631,7 @@ func TestGetURLCtx_Miss2_NormalizesID(t *testing.T) {
 
 func TestGetURLCtx_Miss2_WhitespaceInID(t *testing.T) {
 	s := newR18TestScraper(httptest.NewServer(nil), true, "en")
-	url, err := s.getURLCtx(context.Background(), "IPX\u00a0-535") // non-breaking space
+	url, err := s.GetURL(context.Background(), "IPX\u00a0-535") // non-breaking space
 	require.NoError(t, err)
 	assert.Contains(t, url, "ipx535")
 }

@@ -155,7 +155,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "TokyoHot", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch TokyoHot detail page: %w", err)
 	}
@@ -172,10 +172,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
@@ -185,7 +181,7 @@ func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	}
 
 	target := fmt.Sprintf("%s/product/?q=%s", s.baseURL, url.QueryEscape(id))
-	html, status, err := s.fetchPageCtx(ctx, target)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, target, "TokyoHot", true)
 	if err != nil {
 		return "", fmt.Errorf("failed to search TokyoHot: %w", err)
 	}
@@ -233,12 +229,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("TokyoHot scraper is disabled")
 	}
 
-	detailURL, err := s.getURLCtx(ctx, id)
+	detailURL, err := s.GetURL(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	html, status, err := s.fetchPageCtx(ctx, detailURL)
+	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "TokyoHot", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch TokyoHot detail page: %w", err)
 	}
@@ -570,10 +566,6 @@ func (s *scraper) applyLanguage(rawURL string) string {
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
-}
-
-func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	return scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, targetURL, "TokyoHot", true)
 }
 
 func extractID(v string) string {

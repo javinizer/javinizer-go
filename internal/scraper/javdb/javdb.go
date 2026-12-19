@@ -104,19 +104,14 @@ func (s *scraper) Close() error {
 
 // CanHandleURL returns true if this scraper can handle the given URL
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return false
+	baseURL := s.baseURL
+	if baseURL == "" {
+		baseURL = defaultBaseURL
 	}
-	host := strings.ToLower(u.Hostname())
-	baseURLHost := s.baseURL
-	if baseURLHost == "" {
-		baseURLHost = defaultBaseURL
+	if parsedBase, err := url.Parse(baseURL); err == nil {
+		baseURL = parsedBase.Hostname()
 	}
-	if parsedBase, err := url.Parse(baseURLHost); err == nil {
-		baseURLHost = parsedBase.Hostname()
-	}
-	return host == strings.ToLower(baseURLHost) || strings.HasSuffix(host, "."+strings.ToLower(baseURLHost))
+	return scraperutil.URLMatchesHost(rawURL, baseURL)
 }
 
 // ExtractIDFromURL extracts the movie ID from a JavDB URL
@@ -188,7 +183,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		}
 	}
 
-	logging.Debugf("JavDB ScrapeURL: Successfully scraped %s (ID=%s, Title=%s)", redactLogURL(urlStr), result.ID, result.Title)
+	logging.Debugf("JavDB ScrapeURL: Successfully scraped %s (ID=%s, Title=%s)", scraperutil.RedactSourceURL(urlStr), result.ID, result.Title)
 	return result, nil
 }
 
@@ -504,10 +499,6 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 	return models.NewScraperStatusError("JavDB", 0, "non-JavDB host rejected: "+host)
 }
 
-func redactLogURL(rawURL string) string {
-	return scraperutil.RedactSourceURL(rawURL)
-}
-
 func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchOptions {
 	var solver scraperutil.FlareSolverrResolver
 	if !directOnly && s.settings.UseFlareSolverr && s.flaresolverr != nil {
@@ -520,7 +511,7 @@ func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchO
 		FlareSolverr: solver,
 		Cookies:      &s.cookies,
 		ValidateURL:  s.validateFetchURL,
-		RedactURL:    redactLogURL,
+		RedactURL:    scraperutil.RedactSourceURL,
 		CheckBlocked: func(html string) error {
 			if isCountryRestrictionPage(html) {
 				return countryRestrictionError()

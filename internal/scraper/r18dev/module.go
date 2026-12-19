@@ -12,17 +12,10 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "r18dev",
 		Description: "R18.dev",
 		Options: []models.ScraperOption{
-			{
-				Key:         "language",
-				Label:       "Language",
-				Description: "Language for metadata fields",
-				Type:        "select",
-				Default:     "en",
-				Choices: []models.ScraperChoice{
-					{Value: "en", Label: "English"},
-					{Value: "ja", Label: "Japanese"},
-				},
-			},
+			scraperutil.LanguageOption("en",
+				models.ScraperChoice{Value: "en", Label: "English"},
+				models.ScraperChoice{Value: "ja", Label: "Japanese"},
+			),
 			{
 				Key:         "placeholder_threshold",
 				Label:       "Placeholder Threshold",

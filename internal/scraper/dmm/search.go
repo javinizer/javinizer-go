@@ -36,10 +36,6 @@ func sortCandidates(candidates []urlCandidate) {
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
-	return s.getURLCtx(ctx, id)
-}
-
-func (s *scraper) getURLCtx(ctx context.Context, id string) (string, error) {
 	url, _, err := s.getURLCtxWithResolution(ctx, id)
 	return url, err
 }

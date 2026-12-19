@@ -1,9 +1,8 @@
 package r18dev
 
 import (
-	"fmt"
-
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 // validateScraperSettings performs scraper-specific validation for r18dev.
@@ -11,10 +10,5 @@ import (
 // (which trims and lowercases Language), so this function only checks
 // scraper-specific constraints.
 func validateScraperSettings(ss *models.ScraperSettings) error {
-	switch ss.Language {
-	case "", "en", "ja":
-	default:
-		return fmt.Errorf("r18dev: language must be 'en' or 'ja', got %q", ss.Language)
-	}
-	return nil
+	return scraperutil.ValidateLanguage("r18dev", ss.Language, "en", "ja")
 }

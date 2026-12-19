@@ -11,15 +11,7 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Name:        "mgstage",
 		Description: "MGStage",
 		Options: []models.ScraperOption{
-			{
-				Key:         "rate_limit",
-				Label:       "Rate Limit",
-				Description: "Delay between requests in milliseconds to avoid rate limiting",
-				Type:        "number",
-				Min:         scraperutil.IntPtr(0),
-				Max:         scraperutil.IntPtr(5000),
-				Unit:        "ms",
-			},
+			scraperutil.RateLimitOption(),
 			{
 				Key:         "fallback_only",
 				Label:       "Fallback Only",
@@ -35,6 +27,5 @@ func Register(reg scraperutil.ScraperRegistrar) {
 		Constructor: func(deps scraperutil.ScraperDeps) (models.Scraper, error) {
 			return newScraper(&deps.Settings, deps.GlobalProxy, deps.FlareSolverr), nil
 		},
-		ValidateFn: validateScraperSettings,
 	})
 }
