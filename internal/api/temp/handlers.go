@@ -171,10 +171,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				c.AbortWithStatus(http.StatusBadGateway)
 				return
 			}
-			c.Header("Content-Type", contentType)
-			c.Header("Cache-Control", cacheControlForTTL(remaining))
-			c.Header("X-Content-Type-Options", "nosniff")
-			writeImageBody(c, body)
+			writeImageResponse(c, body, contentType, cacheControlForTTL(remaining))
 			return
 		}
 
@@ -221,10 +218,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 
 		if result.err != nil {
 			if result.persistFailed && len(result.body) > 0 {
-				c.Header("Content-Type", result.contentType)
-				c.Header("Cache-Control", "private, max-age=300")
-				c.Header("X-Content-Type-Options", "nosniff")
-				writeImageBody(c, result.body)
+				writeImageResponse(c, result.body, result.contentType, "private, max-age=300")
 				return
 			}
 			if staleFile != nil && serveStaleFile(c, staleFile, staleCT) {
@@ -241,9 +235,6 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		if result.cachedPath != "" {
-			c.Header("Content-Type", result.contentType)
-			c.Header("Cache-Control", cacheControlForTTL(ttl))
-			c.Header("X-Content-Type-Options", "nosniff")
 			cachedFile, openErr := fs.Open(result.cachedPath)
 			if openErr != nil {
 				c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "failed to open cached image"})
@@ -255,15 +246,12 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 				c.AbortWithStatus(http.StatusBadGateway)
 				return
 			}
-			writeImageBody(c, body)
+			writeImageResponse(c, body, result.contentType, cacheControlForTTL(ttl))
 			return
 		}
 
 		if len(result.body) > 0 {
-			c.Header("Content-Type", result.contentType)
-			c.Header("Cache-Control", "private, max-age=300")
-			c.Header("X-Content-Type-Options", "nosniff")
-			writeImageBody(c, result.body)
+			writeImageResponse(c, result.body, result.contentType, "private, max-age=300")
 		}
 	}
 }
@@ -274,14 +262,18 @@ func serveStaleFile(c *gin.Context, f afero.File, contentType string) bool {
 		logging.Warnf("image cache: failed to serve stale entry: %v", err)
 		return false
 	}
-	c.Header("Content-Type", contentType)
-	c.Header("Cache-Control", "no-cache")
-	c.Header("X-Content-Type-Options", "nosniff")
-	writeImageBody(c, body)
+	writeImageResponse(c, body, contentType, "no-cache")
 	return true
 }
 
 const imageProxyCSP = "default-src 'none'; sandbox"
+
+func writeImageResponse(c *gin.Context, body []byte, contentType, cacheControl string) {
+	c.Header("Content-Type", contentType)
+	c.Header("Cache-Control", cacheControl)
+	c.Header("X-Content-Type-Options", "nosniff")
+	writeImageBody(c, body)
+}
 
 func writeImageBody(c *gin.Context, body []byte) {
 	c.Header("Content-Security-Policy", imageProxyCSP)
@@ -306,20 +298,15 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 	httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
 	defer httpClient.CloseIdleConnections()
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, downloadURL, nil)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "failed to create request"})
-		return
-	}
-
 	userAgent := tempCfg.ScraperUserAgent
 	if userAgent == "" {
 		userAgent = config.DefaultUserAgent
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-	if referer := resolveTempImageReferer(downloadURL, tempCfg.ScraperReferer); referer != "" {
-		req.Header.Set("Referer", referer)
+	referer := resolveTempImageReferer(downloadURL, tempCfg.ScraperReferer)
+	req, err := newTempImageRequest(c.Request.Context(), downloadURL, userAgent, referer)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{errorResponseKey: "failed to create request"})
+		return
 	}
 
 	resp, err := httpClient.Do(req)
@@ -338,8 +325,7 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 		return
 	}
 
-	mediaType := strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
-	if mediaType != "" && mediaType != octetStream && !isCacheableMediaType(mediaType) {
+	if _, err := validateImageMediaType(resp.Header.Get("Content-Type")); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{errorResponseKey: "image source returned unsupported content type"})
 		return
 	}
@@ -363,10 +349,7 @@ func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, down
 		return
 	}
 
-	c.Header("Content-Type", contentTypeForExt(extForContentType(sniffed)))
-	c.Header("Cache-Control", "private, max-age=300")
-	c.Header("X-Content-Type-Options", "nosniff")
-	writeImageBody(c, body)
+	writeImageResponse(c, body, contentTypeForExt(extForContentType(sniffed)), "private, max-age=300")
 }
 
 // resolveTempImageReferer selects a compatible Referer for preview image proxy requests.
