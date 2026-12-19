@@ -211,7 +211,7 @@ func TestIntegration_RescrapePhase_ThroughBatchJob(t *testing.T) {
 	capturedRevision := currentResult.Revision
 
 	// ScrapeSingle should return a result
-	scrapeResult, _, err := job.rescrapePhase.ScrapeSingle(context.Background(), rescrapePhaseInputs{JobID: job.ID, WF: job.deps.WF, ResultMap: job.results, Lifecycle: job.lifecycle}, "/source/INT-003.mp4", scrape.ScrapeCmd{MovieID: "INT-003"})
+	scrapeResult, _, err := executeSingleScrape(context.Background(), job.deps.WF, "/source/INT-003.mp4", scrape.ScrapeCmd{MovieID: "INT-003"}, 0, nil, true)
 	require.NoError(t, err, "ScrapeSingle should not return an error")
 	require.NotNil(t, scrapeResult, "ScrapeSingle should return a result")
 	assert.Equal(t, "INT-003", scrapeResult.Movie.ID)
@@ -538,7 +538,7 @@ func TestIntegration_ScrapePhase_NilWF_SetWorkflowSucceeds(t *testing.T) {
 func TestIntegration_RescrapePhase_NilWF_Error(t *testing.T) {
 	job := newBatchJob([]string{"/source/test.mp4"}) // No JobConfig
 
-	_, _, err := job.rescrapePhase.ScrapeSingle(context.Background(), rescrapePhaseInputs{JobID: job.ID, WF: job.deps.WF, ResultMap: job.results, Lifecycle: job.lifecycle}, "/source/test.mp4", scrape.ScrapeCmd{MovieID: "TEST"})
+	_, err := job.rescrapePhase.Rescrape(context.Background(), rescrapePhaseInputs{JobID: job.ID, WF: job.deps.WF, ResultMap: job.results, Lifecycle: job.lifecycle}, RescrapeCmd{MovieID: "TEST", FilePath: "/source/test.mp4"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "workflow not configured")
 }

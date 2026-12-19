@@ -186,8 +186,7 @@ func TestRescrapePhase_ScrapeSingle_Success(t *testing.T) {
 	}
 	inputs := makeRescrapeInputs(wf)
 
-	phase := NewRescrapePhase()
-	result, _, err := phase.ScrapeSingle(context.Background(), inputs, "/source/IPX-777.mp4", scrape.ScrapeCmd{MovieID: "IPX-777"})
+	result, _, err := executeSingleScrape(context.Background(), inputs.WF, "/source/IPX-777.mp4", scrape.ScrapeCmd{MovieID: "IPX-777"}, inputs.Concurrency.WorkerTimeout, nil, true)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "IPX-777", result.Movie.ID)
@@ -199,8 +198,7 @@ func TestRescrapePhase_ScrapeSingle_Error(t *testing.T) {
 	}
 	inputs := makeRescrapeInputs(wf)
 
-	phase := NewRescrapePhase()
-	result, _, err := phase.ScrapeSingle(context.Background(), inputs, "/source/IPX-777.mp4", scrape.ScrapeCmd{MovieID: "IPX-777"})
+	result, _, err := executeSingleScrape(context.Background(), inputs.WF, "/source/IPX-777.mp4", scrape.ScrapeCmd{MovieID: "IPX-777"}, inputs.Concurrency.WorkerTimeout, nil, true)
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
@@ -288,10 +286,17 @@ func TestRescrapePhase_Rescrape_BackfillsNameAndExtensionOnMapMiss(t *testing.T)
 }
 
 func TestRescrapePhase_ScrapeSingle_NilWorkflow(t *testing.T) {
-	inputs := makeRescrapeInputs(nil) // nil WF
+	inputs := makeRescrapeInputs(nil)
+	inputs.ResultMap = newStubResultMap()
+	inputs.ResultMap.(*stubResultMap).results["/source/IPX-777.mp4"] = &resultstore.MovieResult{
+		FileMatchInfo: models.FileMatchInfo{Path: "/source/IPX-777.mp4", MovieID: "IPX-777"},
+		Status:        models.JobStatusCompleted,
+		Revision:      1,
+		Movie:         &models.Movie{ID: "IPX-777"},
+	}
 
 	phase := NewRescrapePhase()
-	result, _, err := phase.ScrapeSingle(context.Background(), inputs, "/source/IPX-777.mp4", scrape.ScrapeCmd{MovieID: "IPX-777"})
+	result, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "IPX-777", FilePath: "/source/IPX-777.mp4"})
 	require.Error(t, err)
 	assert.Nil(t, result)
 	assert.Contains(t, err.Error(), "workflow not configured")

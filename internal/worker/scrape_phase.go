@@ -170,16 +170,7 @@ func buildScrapeCmd(
 	var manualURL bool
 	origin := scrapeIDExplicit
 	if raw, ok := cfg.RawInputOverride[filePath]; ok && strings.TrimSpace(raw) != "" {
-		trimmed := strings.TrimSpace(raw)
-		rawInput = trimmed
-		// MovieID is surfaced in persisted job state, WebSocket events, and
-		// per-file progress messages. A manual URL may carry a query token
-		// (e.g. ?token=secret); redact it here so the raw URL never reaches
-		// those sinks. RawInput stays unredacted so resolveScrapeInput/ScrapeURL
-		// still see the real URL. RedactURLQuery passes plain IDs through
-		// unchanged, so manual ID inputs are unaffected.
-		movieID = scrape.RedactURLQuery(trimmed)
-		manualURL = isManualURLInput(trimmed)
+		movieID, rawInput, manualURL = resolveManualInput(raw)
 	}
 	if movieID == "" {
 		// MovieIDOverride (per-file rescrape override) takes precedence over the
@@ -209,15 +200,7 @@ func buildScrapeCmd(
 		}
 	}
 
-	scrapersToUse := cfg.SelectedScrapers
-	if manualURL {
-		scrapersToUse = nil
-	} else if len(scrapersToUse) == 0 && len(cfg.PriorityOverride) > 0 {
-		scrapersToUse = cfg.PriorityOverride
-	}
-	if len(scrapersToUse) == 0 {
-		scrapersToUse = nil
-	}
+	scrapersToUse := resolveScraperSelection(cfg.SelectedScrapers, cfg.PriorityOverride, manualURL)
 
 	return scrape.ScrapeCmd{
 		MovieID:          movieID,
@@ -284,25 +267,10 @@ func interpretScrapeResult(
 		return
 	}
 	if result == nil || result.Movie == nil {
-		// The scrape package populates result.Message with a verbose,
-		// per-scraper failure summary (e.g. "No results from any scraper:
-		// fc2: movie PPV-2856053 not found on FC2; javdb: ...") via
-		// buildNoResultsError. When result is nil there is no scrape payload
-		// to lift a message from, so fall back to a generic "no result".
-		errorMsg := "no result"
-		errorCode := string(models.ScraperErrorKindUnknown)
-		var errorScrapers []string
-		if result != nil {
-			if strings.TrimSpace(result.Message) != "" {
-				errorMsg = result.Message
-			}
-			if result.FailureKind != "" {
-				errorCode = string(result.FailureKind)
-			}
-			if len(result.FailureScrapers) > 0 {
-				errorScrapers = append([]string(nil), result.FailureScrapers...)
-			}
-		}
+		failure := classifyNoResultFailure(result, "no result")
+		errorMsg := failure.Message
+		errorCode := string(failure.Kind)
+		errorScrapers := failure.Scrapers
 		inputs.Updater.UpdateFileResult(filePath, &resultstore.MovieResult{
 			FileMatchInfo: fmi,
 			Status:        models.JobStatusFailed,
@@ -409,30 +377,7 @@ func scrapeFile(
 		fmi.MovieID = cmd.MovieID
 	}
 
-	// Mirror main's newFailedFileResult(filePath, ...): the scrape argument is
-	// the authoritative file path. When the in-memory FileMatchInfo map lacks an
-	// entry for this file (scanner miss, nil map, or path-normalization mismatch),
-	// fmi.Path is empty and the API response's file_path field comes back blank —
-	// so the frontend's failed-files list (UnidentifiedFilesCard renders
-	// basename(result.file_path)) shows the error ("no result") with no filename.
-	// Backfill Path so every derived MovieResult (running, failed, no-result,
-	// panic-recovered) carries it. No-op when the scanner already populated it.
-	if fmi.Path == "" {
-		fmi.Path = filePath
-	}
-	// Backfill Name + Extension alongside Path. The organizer's resolveFileName
-	// builds the target filename as `templateOutput + match.Extension`; when
-	// the scanner map misses this file, fmi.Extension is empty and the video
-	// preview row renders as `ABF-346` (no `.mp4` appended) — even though NFO /
-	// poster / fanart rows look correct because they derive from movie.ID, not
-	// from the source extension. Mirror scanner.go's own construction
-	// (Name: filepath.Base(path); Extension: filepath.Ext(path)).
-	if fmi.Name == "" {
-		fmi.Name = filepath.Base(filePath)
-	}
-	if fmi.Extension == "" {
-		fmi.Extension = filepath.Ext(filePath)
-	}
+	fmi = backfillFileMatchInfo(fmi, filePath)
 
 	taskCtx := egCtx
 	if inputs.Concurrency.WorkerTimeout > 0 {
@@ -477,23 +422,7 @@ func scrapeFile(
 			wsHook(filePath, string(step), pct, msg)
 		})
 	}
-	// Inject the reporter into taskCtx (which carries the worker timeout /
-	// errgroup cancellation) so downstream emitters resolve it via
-	// progress.FromContext. Use taskCtx, not the parent egCtx.
-	taskCtx = progress.WithReporter(taskCtx, reporter)
-
-	result, meta, err := inputs.WF.Scrape(taskCtx, cmd)
-
-	// Step 3: Interpret the result.
-	if taskCtx.Err() != nil && err == nil {
-		err = taskCtx.Err()
-		if result == nil {
-			result = &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: scrapeTimeoutMessage}
-		} else {
-			result.Status = scrape.StatusFailed
-			result.Message = scrapeTimeoutMessage
-		}
-	}
+	result, meta, err := executeSingleScrape(taskCtx, inputs.WF, filePath, cmd, inputs.Concurrency.WorkerTimeout, reporter, false)
 	return interpretScrapeResult(filePath, fmi, cmd, startTime, taskCtx, inputs, result, meta, err, movieIDFromMatcher)
 }
 
