@@ -265,14 +265,14 @@ func TestAggregate_WithMockedActressAlias(t *testing.T) {
 	assert.Equal(t, "Mikami", movie.Actresses[0].LastName)
 }
 
-// TestGetResolvedPriorities verifies the interface method returns cached priorities
-func TestGetResolvedPriorities(t *testing.T) {
+// TestResolvedPriorities verifies resolved priorities are populated
+func TestResolvedPriorities(t *testing.T) {
 	cfg := createTestConfig()
 	agg := newAggregatorNoDB(testConfigFromAppConfig(cfg))
 
 	require.NotNil(t, agg)
 
-	priorities := agg.getResolvedPriorities()
+	priorities := agg.resolvedPriorities
 
 	assert.NotNil(t, priorities, "resolved priorities should not be nil")
 	assert.Greater(t, len(priorities), 0, "should have resolved at least some field priorities")

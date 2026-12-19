@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"net/http"
 	"sync"
 	"time"
 
@@ -212,8 +211,3 @@ func (r *RuntimeState) WithConfigUpdateLock(fn func()) {
 	defer r.configUpdateMu.Unlock()
 	fn()
 }
-
-// noopOriginCheck allows all origins, used by tests.
-//
-//nolint:unused // used by same-package tests
-func noopOriginCheck(_ *http.Request) bool { return true }

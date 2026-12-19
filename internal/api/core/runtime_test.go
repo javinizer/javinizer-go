@@ -1,7 +1,6 @@
 package core
 
 import (
-	"net/http"
 	"testing"
 	"time"
 
@@ -121,16 +120,6 @@ func TestRuntimeState_SetWebSocketUpgraderForTesting(t *testing.T) {
 	rt.SetWebSocketUpgraderForTesting(testUpgrader)
 	got := rt.WebSocketUpgrader()
 	assert.Equal(t, testUpgrader.ReadBufferSize, got.ReadBufferSize, "SetWebSocketUpgraderForTesting should set the upgrader")
-}
-
-func TestNoopOriginCheck(t *testing.T) {
-	result := noopOriginCheck(nil)
-	assert.True(t, result, "noopOriginCheck should always return true")
-
-	req, err := http.NewRequest("GET", "http://example.com", nil)
-	require.NoError(t, err)
-	result = noopOriginCheck(req)
-	assert.True(t, result, "noopOriginCheck should return true for any request")
 }
 
 func TestRuntimeState_ConcurrentAccess(t *testing.T) {
