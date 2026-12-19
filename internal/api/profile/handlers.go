@@ -121,27 +121,35 @@ func listProfiles(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
+func loadProfileByKey(c *gin.Context, rt *core.APIRuntime) (*profile.Profile, bool) {
+	repo := profileRepoFromRuntime(rt)
+	if repo == nil {
+		core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		return nil, false
+	}
+
+	row, err := repo.FindByIDOrSlugOrName(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		if database.IsNotFound(err) {
+			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
+			return nil, false
+		}
+		core.RespondInternalError(c, err)
+		return nil, false
+	}
+
+	p, err := profile.DecodeModel(row)
+	if err != nil {
+		core.RespondInternalError(c, err)
+		return nil, false
+	}
+	return p, true
+}
+
 func getProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
-			return
-		}
-
-		row, err := repo.FindByIDOrSlugOrName(c.Request.Context(), c.Param("id"))
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-				return
-			}
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		p, err := profile.DecodeModel(row)
-		if err != nil {
-			core.RespondInternalError(c, err)
+		p, ok := loadProfileByKey(c, rt)
+		if !ok {
 			return
 		}
 
@@ -318,25 +326,8 @@ func deleteProfile(rt *core.APIRuntime) gin.HandlerFunc {
 
 func exportProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
-			return
-		}
-
-		row, err := repo.FindByIDOrSlugOrName(c.Request.Context(), c.Param("id"))
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-				return
-			}
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		p, err := profile.DecodeModel(row)
-		if err != nil {
-			core.RespondInternalError(c, err)
+		p, ok := loadProfileByKey(c, rt)
+		if !ok {
 			return
 		}
 

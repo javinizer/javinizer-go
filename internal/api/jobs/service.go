@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"time"
 
+	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/history"
@@ -97,9 +99,24 @@ func (d JobDeps) GetJobWithStats(ctx context.Context, jobID string) (*JobWithSta
 	}, nil
 }
 
-// ListJobsWithStats returns all jobs with their operation and revert counts.
-func (d JobDeps) ListJobsWithStats(ctx context.Context) ([]JobWithStats, error) {
-	return d.ListJobsWithStatsByStatus(ctx, "", 0)
+func jobWithStatsToListItem(result *JobWithStats) contracts.JobListItem {
+	job := result.Job
+	return contracts.JobListItem{
+		ID:             job.ID,
+		Status:         job.Status,
+		TotalFiles:     job.TotalFiles,
+		Completed:      job.Completed,
+		Failed:         job.Failed,
+		OperationCount: result.OpCount,
+		RevertedCount:  result.RevertedCount,
+		NoopCount:      result.NoopCount,
+		Progress:       job.Progress,
+		Destination:    job.Destination,
+		StartedAt:      job.StartedAt.Format(time.RFC3339),
+		CompletedAt:    contracts.FormatTimePtr(job.CompletedAt),
+		OrganizedAt:    contracts.FormatTimePtr(job.OrganizedAt),
+		RevertedAt:     contracts.FormatTimePtr(job.RevertedAt),
+	}
 }
 
 // jobStatusLister is the narrow optional seam for status-filtered job
@@ -121,7 +138,8 @@ func visitMatchingJobStatus[T any](rows []T, status models.JobStatus, statusOf f
 	}
 }
 
-// ListJobsWithStatsByStatus is ListJobsWithStats filtered by job status in SQL
+// ListJobsWithStatsByStatus returns jobs with their operation and revert counts,
+// filtered by job status in SQL
 // when a non-empty filter is provided. Callers asking for status=running (e.g.
 // the web layout's reload-restore probe that fires on every authenticated page
 // load) can then skip hydrating the full job history (codex P2, PR #253).

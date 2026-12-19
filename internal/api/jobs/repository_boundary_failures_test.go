@@ -51,7 +51,7 @@ func TestJobStatisticsFailWithoutPartialCounts(t *testing.T) {
 					if stage == "reverted" {
 						ops.On("CountRevertedByBatchJobIDs", mock.Anything, []string{"job"}).Return(nil, failure).Once()
 					}
-					result, err := deps.ListJobsWithStats(t.Context())
+					result, err := deps.ListJobsWithStatsByStatus(t.Context(), "", 0)
 					require.ErrorIs(t, err, failure)
 					require.Nil(t, result)
 				}

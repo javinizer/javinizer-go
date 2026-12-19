@@ -3,7 +3,6 @@ package jobs
 import (
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -52,43 +51,17 @@ func listJobs(deps JobDeps) gin.HandlerFunc {
 		visitMatchingJobStatus(results, models.JobStatus(statusFilter), func(result *JobWithStats) models.JobStatus {
 			return result.Job.Status
 		}, func(result *JobWithStats) {
-			job := result.Job
-
-			item := contracts.JobListItem{
-				ID:             job.ID,
-				Status:         job.Status,
-				TotalFiles:     job.TotalFiles,
-				Completed:      job.Completed,
-				Failed:         job.Failed,
-				OperationCount: result.OpCount,
-				RevertedCount:  result.RevertedCount,
-				NoopCount:      result.NoopCount,
-				Progress:       job.Progress,
-				Destination:    job.Destination,
-				StartedAt:      job.StartedAt.Format(time.RFC3339),
-			}
+			item := jobWithStatsToListItem(result)
 
 			// For running jobs, decode the results envelope for the durable phase
 			// marker: status alone cannot distinguish an in-flight scrape from an
 			// apply (organize) phase, which transitions the job back to running
 			// with JobPhaseApply (codex P2, PR #253). Envelope decode failure leaves
 			// the phase empty — callers treat that as non-scrape.
-			if job.Status == models.JobStatusRunning {
+			if result.Job.Status == models.JobStatusRunning {
+				job := result.Job
 				snapshot, _ := jobpersist.Decode(&job)
 				item.CurrentPhase = snapshot.CurrentPhase
-			}
-
-			if job.CompletedAt != nil {
-				s := job.CompletedAt.Format(time.RFC3339)
-				item.CompletedAt = &s
-			}
-			if job.OrganizedAt != nil {
-				s := job.OrganizedAt.Format(time.RFC3339)
-				item.OrganizedAt = &s
-			}
-			if job.RevertedAt != nil {
-				s := job.RevertedAt.Format(time.RFC3339)
-				item.RevertedAt = &s
 			}
 
 			items = append(items, item)
