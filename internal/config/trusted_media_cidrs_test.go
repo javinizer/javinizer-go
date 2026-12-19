@@ -1,10 +1,12 @@
 package config
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestTrustedMediaCIDRsValidationAndClone(t *testing.T) {
@@ -21,4 +23,53 @@ func TestTrustedMediaCIDRsValidationAndClone(t *testing.T) {
 	err := ValidateConfig(badCfg)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "scrapers.trusted_media_cidrs")
+}
+
+func TestTrustedMediaCIDRsYAMLRoundTrip(t *testing.T) {
+	var parsed ScrapersConfig
+	require.NoError(t, yaml.Unmarshal([]byte("trusted_media_cidrs:\n  - 10.0.3.0/24\n  - 198.18.0.0/15\n"), &parsed))
+	assert.Equal(t, []string{"10.0.3.0/24", "198.18.0.0/15"}, parsed.TrustedMediaCIDRs)
+
+	encoded, err := yaml.Marshal(&parsed)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), "trusted_media_cidrs:")
+	assert.Contains(t, string(encoded), "10.0.3.0/24")
+
+	var reloaded ScrapersConfig
+	require.NoError(t, yaml.Unmarshal(encoded, &reloaded))
+	assert.Equal(t, []string{"10.0.3.0/24", "198.18.0.0/15"}, reloaded.TrustedMediaCIDRs)
+
+	require.NoError(t, yaml.Unmarshal([]byte("trusted_media_cidrs: null\n"), &parsed))
+	assert.Nil(t, parsed.TrustedMediaCIDRs)
+
+	emptyEncoded, err := yaml.Marshal(&parsed)
+	require.NoError(t, err)
+	assert.NotContains(t, string(emptyEncoded), "trusted_media_cidrs")
+
+	err = yaml.Unmarshal([]byte("trusted_media_cidrs: 10.0.3.0/24\n"), &parsed)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trusted_media_cidrs must be an array of strings")
+}
+
+func TestTrustedMediaCIDRsJSONRoundTrip(t *testing.T) {
+	var parsed ScrapersConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"trusted_media_cidrs":["10.0.3.0/24","198.18.0.0/15"]}`), &parsed))
+	assert.Equal(t, []string{"10.0.3.0/24", "198.18.0.0/15"}, parsed.TrustedMediaCIDRs)
+
+	encoded, err := json.Marshal(&parsed)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"trusted_media_cidrs":["10.0.3.0/24","198.18.0.0/15"]`)
+
+	var reloaded ScrapersConfig
+	require.NoError(t, json.Unmarshal(encoded, &reloaded))
+	assert.Equal(t, []string{"10.0.3.0/24", "198.18.0.0/15"}, reloaded.TrustedMediaCIDRs)
+
+	empty := ScrapersConfig{}
+	emptyEncoded, err := json.Marshal(&empty)
+	require.NoError(t, err)
+	assert.NotContains(t, string(emptyEncoded), "trusted_media_cidrs")
+
+	err = json.Unmarshal([]byte(`{"trusted_media_cidrs":"10.0.3.0/24"}`), &parsed)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trusted_media_cidrs must be an array of strings")
 }

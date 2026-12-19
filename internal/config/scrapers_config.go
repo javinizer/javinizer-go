@@ -241,6 +241,16 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 			if err := valNode.Decode(&s.Browser); err != nil {
 				return fmt.Errorf("failed to decode browser: %w", err)
 			}
+		case "trusted_media_cidrs":
+			if isNullScalar(valNode) {
+				s.TrustedMediaCIDRs = nil
+				continue
+			}
+			var v []string
+			if err := valNode.Decode(&v); err != nil {
+				return fmt.Errorf("trusted_media_cidrs must be an array of strings: %w", err)
+			}
+			s.TrustedMediaCIDRs = v
 		default:
 			// Scraper entry — decode directly into ScraperSettings.
 			if valNode.Kind == yaml.MappingNode && len(valNode.Content) == 0 {
