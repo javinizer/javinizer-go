@@ -66,8 +66,14 @@ class ProvenanceTests(unittest.TestCase):
     def test_push_event_unchanged(self):
         push = {'checkout': HEAD, 'tree': 'e' * 40, 'parents': [], 'event': 'push', 'head': HEAD, 'base': ''}
         m.validate_provenance(push, HEAD, 'push', HEAD, '', lambda *_: False)
-        with self.assertRaisesRegex(ValueError, 'only bound push or pull_request contexts are admitted'):
+        with self.assertRaisesRegex(ValueError, 'only bound push, merge_group, or pull_request contexts are admitted'):
             m.validate_provenance(dict(push, base=BASE), HEAD, 'push', HEAD, BASE, lambda *_: False)
+
+    def test_merge_group_event_admitted(self):
+        mg = {'checkout': HEAD, 'tree': 'e' * 40, 'parents': [], 'event': 'merge_group', 'head': HEAD, 'base': ''}
+        m.validate_provenance(mg, HEAD, 'merge_group', HEAD, '', lambda *_: False)
+        with self.assertRaisesRegex(ValueError, 'only bound push, merge_group, or pull_request contexts are admitted'):
+            m.validate_provenance(dict(mg, base=BASE), HEAD, 'merge_group', HEAD, BASE, lambda *_: False)
 
 
 if __name__ == '__main__':
