@@ -14,23 +14,21 @@ func TestCreditRepositoriesLifecycle(t *testing.T) {
 	db, service, credit, collision := collisionFixture(t)
 	ctx := context.Background()
 	credits, collisions := service.Credits, service.Collisions
-	found, err := credits.FindByMovieAndActress(ctx, credit.MovieContentID, credit.ActressID)
-	require.NoError(t, err)
+	var found models.MovieCredit
+	require.NoError(t, db.Preload("Actress").First(&found, "movie_content_id = ? AND actress_id = ?", credit.MovieContentID, credit.ActressID).Error)
 	require.Equal(t, credit.ID, found.ID)
-	_, err = credits.FindByMovieAndActress(ctx, "missing", credit.ActressID)
-	require.ErrorIs(t, err, ErrNotFound)
-	_, err = credits.FindByCreditID(ctx, 999)
+	_, err := credits.FindByCreditID(ctx, 999)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NoError(t, credits.UpdateOrderPinned(ctx, credit.ID, 4, true))
 	require.NoError(t, credits.SetDisplayForceCanonical(ctx, credit.ID, true))
-	list, err := credits.ListByActress(ctx, credit.ActressID)
-	require.NoError(t, err)
+	var list []models.MovieCredit
+	require.NoError(t, db.Where("actress_id = ?", credit.ActressID).Order("updated_at DESC").Find(&list).Error)
 	require.Len(t, list, 1)
 	require.True(t, list[0].OrderPinned)
 	require.Equal(t, 4, list[0].OrderIndex)
 	require.True(t, list[0].DisplayForceCanonical)
-	count, err := credits.CountByActress(ctx, credit.ActressID)
-	require.NoError(t, err)
+	var count int64
+	require.NoError(t, db.Model(&models.MovieCredit{}).Where("actress_id = ?", credit.ActressID).Count(&count).Error)
 	require.EqualValues(t, 1, count)
 	open, err := collisions.ListOpenByActress(ctx, credit.ActressID)
 	require.NoError(t, err)
@@ -58,9 +56,12 @@ func TestCreditRepositoriesLifecycle(t *testing.T) {
 	open, err = collisions.ListOpenByMovie(ctx, credit.MovieContentID)
 	require.NoError(t, err)
 	require.Empty(t, open)
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return credits.DeleteTx(tx, credit.MovieContentID, credit.ActressID) }))
-	count, err = credits.CountByActress(ctx, credit.ActressID)
-	require.NoError(t, err)
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		return runCandidateQuarantineMutationTx(tx, func(scoped *gorm.DB) error {
+			return credits.deleteDeferredTx(scoped, credit.MovieContentID, credit.ActressID)
+		})
+	}))
+	require.NoError(t, db.Model(&models.MovieCredit{}).Where("actress_id = ?", credit.ActressID).Count(&count).Error)
 	require.Zero(t, count)
 }
 
@@ -98,12 +99,6 @@ func TestCreditRepositoriesCancellationErrors(t *testing.T) {
 	require.Error(t, err)
 	_, err = r.FindByCreditID(ctx, credit.ID)
 	require.Error(t, err)
-	_, err = r.FindByMovieAndActress(ctx, credit.MovieContentID, credit.ActressID)
-	require.Error(t, err)
-	_, err = r.ListByActress(ctx, credit.ActressID)
-	require.Error(t, err)
-	_, err = r.CountByActress(ctx, credit.ActressID)
-	require.Error(t, err)
 	require.Error(t, r.UpdateOverride(ctx, credit.ID, "x", true))
 	require.Error(t, r.UpdateSuppressed(ctx, credit.ID, true))
 	require.Error(t, r.UpdateOrderPinned(ctx, credit.ID, 1, true))
@@ -123,11 +118,8 @@ func TestCreditRepositoriesCancellationErrors(t *testing.T) {
 	require.Error(t, err)
 	_, err = c.ListOpenByMovieTx(tx, "x")
 	require.Error(t, err)
-	require.Error(t, r.DeleteTx(tx, "x", 1))
-	require.Error(t, r.DeleteByIDTx(tx, credit.ID))
 	require.Error(t, r.UpsertTx(tx, &credit))
 	require.Error(t, c.RecordTx(tx, &collision, "x"))
-	require.Error(t, c.ResolveTx(tx, collision.ID, "keep_identity"))
 }
 
 func TestImportUpsertPromotesDMMlessCandidateByNameKey(t *testing.T) {

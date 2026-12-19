@@ -149,7 +149,7 @@ func TestOfflineNameSyncStorageFailuresPropagateAndRollback(t *testing.T) {
 			var lease *ActressSyncLease
 			applyAt := options.Now
 			if fault.operation != "review" && fault.operation != "submit" {
-				job, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "stored-request", *review, snapshot, options.Now)
+				job, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "stored-request", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 				require.NoError(t, err)
 			}
 			if fault.operation == "expired" {
@@ -167,9 +167,9 @@ func TestOfflineNameSyncStorageFailuresPropagateAndRollback(t *testing.T) {
 			case "review":
 				result, operationErr = repo.ReviewOfflineNameSync(t.Context(), choices, snapshot, options)
 			case "submit", "replace":
-				result, operationErr = repo.SubmitConfirmedOfflineNameSync(t.Context(), "failed-request", *review, snapshot, options.Now)
+				result, operationErr = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "failed-request", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 			case "duplicate":
-				result, operationErr = repo.SubmitConfirmedOfflineNameSync(t.Context(), "stored-request", *review, snapshot, options.Now)
+				result, operationErr = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "stored-request", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 			case "claim":
 				result, operationErr = repo.ClaimOfflineNameSync(t.Context(), job.ID, "storage-worker", options.Now, time.Minute)
 			case "cancel":
@@ -258,7 +258,7 @@ func TestOfflineNameSyncPublicSelectionAndHashRejectionsAreReadOnly(t *testing.T
 			} else {
 				short.Proposals[0].ActorToken = "abc"
 			}
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "short-hash", short, snapshot, options.Now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "short-hash", short, snapshot, options.Now, ActressSyncQueueLimits{})
 			require.ErrorIs(t, err, ErrActressSyncConflict)
 			require.Nil(t, job)
 			require.Equal(t, before, previewDatabaseState(t, db))

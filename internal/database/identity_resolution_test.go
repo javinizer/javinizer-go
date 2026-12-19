@@ -4,8 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 func TestIdentityResolutionAliasAndDMMHierarchy(t *testing.T) {
@@ -145,7 +147,9 @@ func TestCreditUpsertPreservesUserOwnershipAndPinnedOrder(t *testing.T) {
 	require.NoError(t, service.Collisions.TransferTx(db.DB, credit.ID, dest.ID, credit.MovieContentID))
 	require.NoError(t, db.First(&collision, collision.ID).Error)
 	require.Equal(t, dest.ID, collision.CreditID)
-	require.NoError(t, service.Credits.DeleteByIDTx(db.DB, credit.ID))
+	require.NoError(t, runCandidateQuarantineMutationTx(db.DB, func(scoped *gorm.DB) error {
+		return service.Credits.deleteDeferredTx(scoped, credit.MovieContentID, credit.ActressID)
+	}))
 	_, err = service.Credits.FindByCreditID(ctx, credit.ID)
 	require.ErrorIs(t, err, ErrNotFound)
 }

@@ -172,14 +172,6 @@ func (r *CreditCollisionRepository) resolveDeferredTx(tx *gorm.DB, collisionID u
 	return nil
 }
 
-// ResolveTx atomically resolves a collision and finalizes quarantine.
-func (r *CreditCollisionRepository) ResolveTx(tx *gorm.DB, collisionID uint, resolution string) error {
-	updates := map[string]interface{}{colStatus: models.CollisionStatusResolved, colResolution: resolution, colUpdatedAt: time.Now().UTC()}
-	return runCandidateQuarantineMutationTx(tx, func(scoped *gorm.DB) error {
-		return r.resolveDeferredTx(scoped, collisionID, updates)
-	})
-}
-
 // Reopen re-opens a resolved collision and marks it user-pinned so
 // automated reconciliation cannot re-close it.
 func (r *CreditCollisionRepository) Reopen(ctx context.Context, collisionID uint) error {

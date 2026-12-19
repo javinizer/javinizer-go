@@ -497,47 +497,6 @@ func TestGenreTranslationRepository_Delete_Uncovered(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- content_id_mapping.go uncovered ---
-
-func TestContentIDMappingRepository_GetAllPaginated_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewContentIDMappingRepository(db)
-
-	for i := 0; i < 5; i++ {
-		require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
-			SearchID:  "PAG-00" + string(rune('1'+i)),
-			ContentID: "pag" + string(rune('1'+i)),
-			Source:    "test",
-		}))
-	}
-
-	mappings, err := repo.GetAllPaginated(context.TODO(), 3, 0)
-	require.NoError(t, err)
-	assert.LessOrEqual(t, len(mappings), 3)
-}
-
-func TestContentIDMappingRepository_GetAllChunked_Uncovered(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewContentIDMappingRepository(db)
-
-	for i := 0; i < 5; i++ {
-		require.NoError(t, repo.Create(context.TODO(), &models.ContentIDMapping{
-			SearchID:  "CHK-00" + string(rune('1'+i)),
-			ContentID: "chk" + string(rune('1'+i)),
-			Source:    "test",
-		}))
-	}
-
-	mappings, err := repo.GetAllChunked(context.TODO(), 2)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(mappings), 5)
-
-	// Zero/negative chunkSize defaults to 1000
-	mappings2, err := repo.GetAllChunked(context.TODO(), 0)
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(mappings2), 5)
-}
-
 // --- batch_file_operation_repo.go uncovered ---
 
 func TestBatchFileOperationRepository_UpdateUncovered(t *testing.T) {

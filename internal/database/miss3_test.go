@@ -659,7 +659,7 @@ func TestMiss3_MovieTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	}
 	require.NoError(t, repo.Upsert(context.TODO(), translation2))
 
-	found, err := repo.FindByMovieAndLanguage(context.TODO(), "mtrans-dup-test", "en")
+	found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "mtrans-dup-test", "en")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated Title", found.Title)
 }
@@ -674,7 +674,7 @@ func TestMiss3_MovieTranslationFindAllByMovie(t *testing.T) {
 	require.NoError(t, repo.Upsert(context.TODO(), &models.MovieTranslation{MovieID: "batch-trans-1", Language: "en", Title: "English 1"}))
 	require.NoError(t, repo.Upsert(context.TODO(), &models.MovieTranslation{MovieID: "batch-trans-1", Language: "ja", Title: "日本語 1"}))
 
-	result, err := repo.FindAllByMovie(context.TODO(), "batch-trans-1")
+	result, err := repo.base.findAllByOwner(context.TODO(), "batch-trans-1")
 	require.NoError(t, err)
 	assert.Len(t, result, 2)
 }

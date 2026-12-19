@@ -19,10 +19,11 @@ func TestTryCacheLoadsPersistedCredits(t *testing.T) {
 	movie := &models.Movie{ContentID: "cache-credit", ID: "CACHE-CREDIT", Title: "Cached", Credits: []models.MovieCredit{{CreditedName: "Reported", Scraped: models.Actress{FirstName: "Candidate"}}}}
 	_, err = repos.MovieRepo.Upsert(t.Context(), movie)
 	require.NoError(t, err)
-	credits, err := repos.MovieCreditRepo.ListByMovie(t.Context(), movie.ContentID)
+	creditRepo := database.NewMovieCreditRepository(db)
+	credits, err := creditRepo.ListByMovie(t.Context(), movie.ContentID)
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
-	require.NoError(t, repos.MovieCreditRepo.UpdateSuppressed(t.Context(), credits[0].ID, true))
+	require.NoError(t, creditRepo.UpdateSuppressed(t.Context(), credits[0].ID, true))
 
 	s := &Scraper{movieRepo: repos.MovieRepo, cfg: &Config{}}
 	result := s.tryCache(t.Context(), ScrapeCmd{MovieID: movie.ID}, nil, time.Now())

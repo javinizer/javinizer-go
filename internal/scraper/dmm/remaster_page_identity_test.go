@@ -294,15 +294,7 @@ func (f *deleteFailingCIDRepo) Delete(ctx context.Context, searchID string) erro
 	return errors.New("delete failed")
 }
 
-func (f *deleteFailingCIDRepo) GetAllPaginated(ctx context.Context, limit, offset int) ([]models.ContentIDMapping, error) {
-	return nil, nil
-}
-
 func (f *deleteFailingCIDRepo) GetAll(ctx context.Context) ([]models.ContentIDMapping, error) {
-	return nil, nil
-}
-
-func (f *deleteFailingCIDRepo) GetAllChunked(ctx context.Context, chunkSize int) ([]models.ContentIDMapping, error) {
 	return nil, nil
 }
 

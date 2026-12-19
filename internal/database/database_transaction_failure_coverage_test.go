@@ -19,6 +19,8 @@ type cancelOnFenceGuardContext struct {
 	context.Context
 	mu           sync.Mutex
 	guardCalls   int
+	hitCount     int
+	triggerOn    int
 	callerSuffix string
 }
 
@@ -29,6 +31,10 @@ func (c *cancelOnFenceGuardContext) Err() error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.hitCount++
+	if c.triggerOn > 0 && c.hitCount != c.triggerOn {
+		return c.Context.Err()
+	}
 	c.guardCalls++
 	return context.Canceled
 }
@@ -170,44 +176,36 @@ func TestDatabaseFailureBranchesRemainAtomic(t *testing.T) {
 		require.Zero(t, count)
 	})
 
-	for _, tc := range []struct {
-		name   string
-		delete func(*MovieCreditRepository, *gorm.DB, models.MovieCredit) error
-	}{
-		{name: "credit pair delete error preserves row", delete: func(repo *MovieCreditRepository, tx *gorm.DB, credit models.MovieCredit) error {
-			return repo.DeleteTx(tx, credit.MovieContentID, credit.ActressID)
-		}},
-		{name: "credit id delete error preserves row", delete: func(repo *MovieCreditRepository, tx *gorm.DB, credit models.MovieCredit) error {
-			return repo.DeleteByIDTx(tx, credit.ID)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db, _, credit, _ := collisionFixture(t)
-			injectDatabaseCallbackError(t, db, "delete", "movie_credits", 1)
+	t.Run("credit pair delete error preserves row", func(t *testing.T) {
+		db, _, credit, _ := collisionFixture(t)
+		injectDatabaseCallbackError(t, db, "delete", "movie_credits", 1)
 
-			err := tc.delete(NewMovieCreditRepository(db), db.DB, credit)
-			require.ErrorContains(t, err, "delete")
-			var stored models.MovieCredit
-			require.NoError(t, db.First(&stored, credit.ID).Error)
-			require.Equal(t, credit.ActressID, stored.ActressID)
-		})
-	}
+		err := NewMovieCreditRepository(db).deleteDeferredTx(db.DB, credit.MovieContentID, credit.ActressID)
+		require.ErrorContains(t, err, "delete")
+		var stored models.MovieCredit
+		require.NoError(t, db.First(&stored, credit.ID).Error)
+		require.Equal(t, credit.ActressID, stored.ActressID)
+	})
 }
 
 func TestArtifactPublicationCancellationGuardsFailClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		callerSuffix  string
+		triggerOn     int
 		wantPublished int
 	}{
-		{name: "before publisher", callerSuffix: "(*MovieRepository).WithApplyArtifactPublicationFence.func1", wantPublished: 0},
-		{name: "before final clean", callerSuffix: "(*MovieRepository).WithApplyArtifactPublicationFence.func2", wantPublished: 1},
+		{name: "before publisher", triggerOn: 1, wantPublished: 0},
+		{name: "before final clean", triggerOn: 2, wantPublished: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupBaseRepoTestDB(t)
 			contentID := "explicit-context-guard-" + tc.name
 			seedArtifactPublicationMovie(t, db, contentID, 12, true)
-			ctx := &cancelOnFenceGuardContext{Context: context.Background(), callerSuffix: tc.callerSuffix}
+			ctx := &cancelOnFenceGuardContext{
+				Context:      context.Background(),
+				callerSuffix: "(*MovieRepository).verifyArtifactPublicationFenceTx",
+				triggerOn:    tc.triggerOn,
+			}
 			published := 0
 
 			err := NewMovieRepository(db).WithApplyArtifactPublicationFence(ctx, contentID, 12, func(*models.Movie) error {

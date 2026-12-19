@@ -63,7 +63,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		assert.Equal(t, originalID, translation.ID)
 
 		// Verify update
-		found, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-001", "zh")
+		found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-001", "zh")
 		require.NoError(t, err)
 		assert.Equal(t, "Updated Chinese Title", found.Title)
 		assert.Equal(t, "Updated Chinese description", found.Description)
@@ -80,7 +80,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err := repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		found, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-001", "ja")
+		found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-001", "ja")
 		require.NoError(t, err)
 		assert.Equal(t, "IPX-TRANS-001", found.MovieID)
 		assert.Equal(t, "ja", found.Language)
@@ -88,7 +88,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("FindByMovieAndLanguage not found", func(t *testing.T) {
-		_, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-001", "fr")
+		_, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-001", "fr")
 		assert.Error(t, err)
 	})
 
@@ -110,7 +110,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		}
 
 		// Find all translations for this movie
-		results, err := repo.FindAllByMovie(context.TODO(), "IPX-TRANS-002")
+		results, err := repo.base.findAllByOwner(context.TODO(), "IPX-TRANS-002")
 		require.NoError(t, err)
 		assert.Len(t, results, 3)
 
@@ -129,7 +129,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err := movieRepo.Create(context.TODO(), movie3)
 		require.NoError(t, err)
 
-		results, err := repo.FindAllByMovie(context.TODO(), "IPX-TRANS-003")
+		results, err := repo.base.findAllByOwner(context.TODO(), "IPX-TRANS-003")
 		require.NoError(t, err)
 		assert.Len(t, results, 0)
 	})
@@ -153,7 +153,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify deletion
-		_, err = repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-004", "de")
+		_, err = repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-004", "de")
 		assert.Error(t, err)
 	})
 
@@ -188,11 +188,11 @@ func TestMovieTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify each movie has its own translation
-		found1, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-005", "en")
+		found1, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-005", "en")
 		require.NoError(t, err)
 		assert.Equal(t, "Movie 5 English", found1.Title)
 
-		found2, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-006", "en")
+		found2, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-006", "en")
 		require.NoError(t, err)
 		assert.Equal(t, "Movie 6 English", found2.Title)
 	})
@@ -219,7 +219,7 @@ func TestMovieTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify all fields
-		found, err := repo.FindByMovieAndLanguage(context.TODO(), "IPX-TRANS-007", "es")
+		found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-007", "es")
 		require.NoError(t, err)
 		assert.Equal(t, "Spanish Title", found.Title)
 		assert.Equal(t, "Original Spanish Title", found.OriginalTitle)
@@ -232,13 +232,13 @@ func TestMovieTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("FindAllByMovie with nonexistent movie", func(t *testing.T) {
-		results, err := repo.FindAllByMovie(context.TODO(), "NONEXISTENT-MOVIE-999")
+		results, err := repo.base.findAllByOwner(context.TODO(), "NONEXISTENT-MOVIE-999")
 		require.NoError(t, err)
 		assert.Len(t, results, 0)
 	})
 
 	t.Run("FindByMovieAndLanguage with nonexistent movie", func(t *testing.T) {
-		_, err := repo.FindByMovieAndLanguage(context.TODO(), "NONEXISTENT-MOVIE-999", "en")
+		_, err := repo.base.findByOwnerAndLanguage(context.TODO(), "NONEXISTENT-MOVIE-999", "en")
 		assert.Error(t, err)
 	})
 

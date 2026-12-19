@@ -23,7 +23,5 @@ type ContentIDMappingRepositoryInterface interface {
 	FindBySearchID(ctx context.Context, searchID string) (*ContentIDMapping, error)
 	Create(ctx context.Context, mapping *ContentIDMapping) error
 	Delete(ctx context.Context, searchID string) error
-	GetAllPaginated(ctx context.Context, limit, offset int) ([]ContentIDMapping, error)
 	GetAll(ctx context.Context) ([]ContentIDMapping, error)
-	GetAllChunked(ctx context.Context, chunkSize int) ([]ContentIDMapping, error)
 }

@@ -56,8 +56,8 @@ func TestAddUserCreditAdditiveIdempotentAndScrapeResistant(t *testing.T) {
 	scraped := creditMovie(movie.ContentID, []models.MovieCredit{{ActressID: old.ID, CreditedName: old.FullName(), Scraped: old}})
 	_, err = NewMovieRepository(db).UpsertWithTranslations(t.Context(), scraped, nil, nil)
 	require.NoError(t, err)
-	retained, err := repo.FindByMovieAndActress(t.Context(), movie.ContentID, added.ID)
-	require.NoError(t, err)
+	var retained models.MovieCredit
+	require.NoError(t, db.Preload("Actress").First(&retained, "movie_content_id = ? AND actress_id = ?", movie.ContentID, added.ID).Error)
 	require.Equal(t, credit.ID, retained.ID)
 	require.Equal(t, "user", retained.Origin)
 	var count int64

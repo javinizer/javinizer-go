@@ -290,17 +290,9 @@ func (f *failingCIDRepo) Create(ctx context.Context, m *models.ContentIDMapping)
 	return errors.New("write fail")
 }
 
-func (f *failingCIDRepo) GetAllPaginated(ctx context.Context, limit, offset int) ([]models.ContentIDMapping, error) {
-	return nil, nil
-}
-
 func (f *failingCIDRepo) Delete(ctx context.Context, id string) error { return errors.New("nope") }
 
 func (f *failingCIDRepo) GetAll(ctx context.Context) ([]models.ContentIDMapping, error) {
-	return nil, nil
-}
-
-func (f *failingCIDRepo) GetAllChunked(ctx context.Context, chunkSize int) ([]models.ContentIDMapping, error) {
 	return nil, nil
 }
 

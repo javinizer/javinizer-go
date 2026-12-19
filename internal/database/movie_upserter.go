@@ -1099,14 +1099,8 @@ func (u *MovieUpserter) persistCreditsTx(tx *gorm.DB, movie *models.Movie) error
 	for _, s := range movie.TrustedCollisionSources {
 		trusted[strings.TrimSpace(s)] = true
 	}
-	creditRepo := &MovieCreditRepository{BaseRepository: NewBaseRepository[models.MovieCredit, uint](
-		u.repo.GetDB(), "movie credit",
-		movieCreditLabel,
-	)}
-	collisionRepo := &CreditCollisionRepository{BaseRepository: NewBaseRepository[models.CreditCollision, uint](
-		u.repo.GetDB(), "credit collision",
-		creditCollisionLabel,
-	)}
+	creditRepo := NewMovieCreditRepository(u.repo.GetDB())
+	collisionRepo := NewCreditCollisionRepository(u.repo.GetDB())
 
 	existing, err := creditRepo.ListByMovieTx(tx, movie.ContentID)
 	if err != nil {

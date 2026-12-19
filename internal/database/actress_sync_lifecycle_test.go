@@ -41,7 +41,7 @@ func lifecycleSyncConfirm(t *testing.T, repo *ActressRepository, id uint, key, r
 	t.Helper()
 	review, err := repo.ReviewOfflineNameSync(t.Context(), []ActressSyncChoice{{ActressID: id, SourceKey: key}}, snapshot, options)
 	require.NoError(t, err)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), request, *review, snapshot, options.Now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), request, *review, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "lifecycle-worker", options.Now, time.Minute)
 	require.NoError(t, err)
@@ -99,7 +99,7 @@ func TestOfflineNameSyncLifecycleReplacementFencesEveryOldClaim(t *testing.T) {
 
 	// Reconfirming the same source is an explicit new one-shot authority, not
 	// permission for either worker holding an older task to apply it.
-	replacement, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "second-confirmation", *review, snapshot, options.Now.Add(time.Minute))
+	replacement, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "second-confirmation", *review, snapshot, options.Now.Add(time.Minute), ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.NotEqual(t, job.ID, replacement.ID)
 	retired, err := repo.OfflineNameSyncJob(t.Context(), job.ID)
@@ -162,7 +162,7 @@ func TestOfflineNameSyncLifecycleManualIntentCannotBeRegrantedByImport(t *testin
 			lifecycleSyncAssertRetired(t, db, job.ID, actor.ID)
 			_, err = repo.ReviewOfflineNameSync(t.Context(), []ActressSyncChoice{{ActressID: actor.ID, SourceKey: key}}, snapshot, options)
 			require.ErrorIs(t, err, ErrActressSyncProtected)
-			_, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "cannot-regrant", *review, snapshot, options.Now)
+			_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "cannot-regrant", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 			require.ErrorIs(t, err, ErrActressSyncProtected)
 			_, err = repo.ApplyOfflineNameSync(t.Context(), *lease, snapshot, options.Now)
 			require.ErrorIs(t, err, ErrActressSyncLease)
@@ -231,7 +231,7 @@ func TestOfflineNameSyncLifecycleIneligibleFieldsCannotBeConfirmed(t *testing.T)
 			// A caller cannot bypass review eligibility by constructing a matching
 			// token and explicitly confirming an empty protected field.
 			forged := ActressSyncReview{SnapshotDigest: snapshot.Digest(), MaxAge: options.MaxAge, Proposals: []ActressSyncProposal{{ActressID: actor.ID, SourceKey: key, ActorToken: syncActorToken(&actor), BeforeName: "", AfterName: "新しい名前"}}}
-			_, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "forged-review", forged, snapshot, options.Now)
+			_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "forged-review", forged, snapshot, options.Now, ActressSyncQueueLimits{})
 			require.ErrorIs(t, err, ErrActressSyncProtected)
 			require.Equal(t, before, previewDatabaseState(t, db), "rejected eligibility must not create jobs, bindings or grants")
 		})
@@ -402,7 +402,7 @@ func TestOfflineNameSyncLifecycleSourceKeyNeverTransfersToAnotherActor(t *testin
 	assertConflict := func(stage string) {
 		t.Helper()
 		before := previewDatabaseState(t, db)
-		rejected, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "reassign-"+stage, *otherReview, snapshot, options.Now)
+		rejected, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "reassign-"+stage, *otherReview, snapshot, options.Now, ActressSyncQueueLimits{})
 		require.ErrorIs(t, err, ErrActressSyncConflict, stage)
 		require.Nil(t, rejected, stage)
 		require.Equal(t, before, previewDatabaseState(t, db), stage+": failed reassignment must roll back the new job too")
@@ -415,7 +415,7 @@ func TestOfflineNameSyncLifecycleSourceKeyNeverTransfersToAnotherActor(t *testin
 	assertConflict("cancelled")
 	// Cancellation retires work, not source identity. A new explicit confirmation
 	// for the same actor may proceed, but consumption does not free its source key.
-	next, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "owner-reconfirmed", *ownerReview, snapshot, options.Now)
+	next, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "owner-reconfirmed", *ownerReview, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), next.ID, "source-owner-worker", options.Now, time.Minute)
 	require.NoError(t, err)
@@ -456,7 +456,7 @@ func TestOfflineNameSyncLifecycleMalformedConfirmationAdmissionIsReadOnly(t *tes
 			malformed := *review
 			malformed.Proposals = append([]ActressSyncProposal(nil), review.Proposals...)
 			tc.mutate(&malformed)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "malformed-review", malformed, snapshot, options.Now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "malformed-review", malformed, snapshot, options.Now, ActressSyncQueueLimits{})
 			require.Error(t, err)
 			require.Nil(t, job)
 			require.Equal(t, before, previewDatabaseState(t, db))
@@ -483,7 +483,7 @@ func TestOfflineNameSyncLifecycleConcurrentClaimHasOneWinner(t *testing.T) {
 	actor := lifecycleSyncManaged(t, db, 815, "取得前")
 	review, err := repo.ReviewOfflineNameSync(t.Context(), []ActressSyncChoice{{ActressID: actor.ID, SourceKey: key}}, snapshot, options)
 	require.NoError(t, err)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "concurrent-claim", *review, snapshot, options.Now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "concurrent-claim", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	type claimResult struct {
 		lease *ActressSyncLease
@@ -553,7 +553,7 @@ func TestOfflineNameSyncLifecycleBatchSubmitRollbackAndIndependentReceipts(t *te
 			insertedTasks++
 		}
 	}))
-	rejected, submitErr := repo.SubmitConfirmedOfflineNameSync(t.Context(), "batch-confirmation", stale, snapshot, options.Now)
+	rejected, submitErr := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "batch-confirmation", stale, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.NoError(t, db.Callback().Create().Remove("test:lifecycle_batch_task_insert"))
 	require.ErrorIs(t, submitErr, ErrActressSyncStale)
 	require.Nil(t, rejected)
@@ -569,13 +569,13 @@ func TestOfflineNameSyncLifecycleBatchSubmitRollbackAndIndependentReceipts(t *te
 		require.NoError(t, err)
 		oversized.Proposals[i] = proposal
 	}
-	rejected, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "oversized-batch", oversized, snapshot, options.Now)
+	rejected, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "oversized-batch", oversized, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncConflict)
 	require.Nil(t, rejected)
 	require.Equal(t, before, previewDatabaseState(t, db))
 
 	// Reuse the failed request key: no partial request or binding may remain.
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "batch-confirmation", *review, snapshot, options.Now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "batch-confirmation", *review, snapshot, options.Now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Len(t, job.Tasks, 2)
 	require.Less(t, job.Tasks[0].ID, job.Tasks[1].ID)

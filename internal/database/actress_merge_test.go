@@ -288,6 +288,19 @@ func TestMergeActressValues(t *testing.T) {
 	})
 }
 
+func mergeActressValues(target, source *models.Actress, resolutions map[string]string) (models.Actress, error) {
+	conflicts := buildActressMergeConflicts(target, source)
+	normalized := make(map[string]string, len(conflicts))
+	for _, conflict := range conflicts {
+		decision, err := mergeFieldDecision(resolutions[conflict.Field])
+		if err != nil {
+			return models.Actress{}, err
+		}
+		normalized[conflict.Field] = decision
+	}
+	return mergeActressValuesResolved(target, source, mergeDecisionsFromNormalized(normalized)), nil
+}
+
 func TestSplitAliasList(t *testing.T) {
 	tests := []struct {
 		name     string

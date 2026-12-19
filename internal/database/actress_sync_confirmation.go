@@ -137,18 +137,12 @@ func (r *ActressRepository) ReviewOfflineNameSync(ctx context.Context, choices [
 	return review, nil
 }
 
-// SubmitConfirmedOfflineNameSync records one explicitly confirmed batch and its
-// one-shot source bindings atomically. Callers must establish human confirmation;
-// neither an import nor ordinary scrape may call this method automatically.
-// A repeated request key with the exact payload returns its original job even
-// after completion; a different payload conflicts. Binding is not field ownership.
-func (r *ActressRepository) SubmitConfirmedOfflineNameSync(ctx context.Context, requestKey string, review ActressSyncReview, snapshot *actresscache.Snapshot, now time.Time) (*ActressSyncJob, error) {
-	return r.SubmitConfirmedOfflineNameSyncWithLimits(ctx, requestKey, review, snapshot, now, ActressSyncQueueLimits{})
-}
-
-// SubmitConfirmedOfflineNameSyncWithLimits applies atomic global admission only
-// after resolving exact idempotent retries. Queue pressure cannot hide an
-// already-committed request, including one whose evidence is no longer available.
+// SubmitConfirmedOfflineNameSyncWithLimits records one explicitly confirmed batch
+// and its one-shot source bindings atomically, applying global admission only
+// after resolving exact idempotent retries. Callers must establish human
+// confirmation; neither an import nor ordinary scrape may call this method
+// automatically. Queue pressure cannot hide an already-committed request,
+// including one whose evidence is no longer available.
 func (r *ActressRepository) SubmitConfirmedOfflineNameSyncWithLimits(ctx context.Context, requestKey string, review ActressSyncReview, snapshot *actresscache.Snapshot, now time.Time, limits ActressSyncQueueLimits) (*ActressSyncJob, error) {
 	if !syncOpaque(requestKey) || !syncClockValid(now) || !validSyncHash(review.SnapshotDigest) || review.MaxAge <= 0 || len(review.Proposals) == 0 || len(review.Proposals) > actresssync.MaxSelection {
 		return nil, ErrActressSyncConflict

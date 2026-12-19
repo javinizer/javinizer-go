@@ -57,7 +57,7 @@ func TestConfirmedOfflineNameSyncEndToEndAndReopen(t *testing.T) {
 	credit := models.MovieCredit{MovieContentID: "name-job-film", ActressID: actorID, CreditedName: "Reported old name", CreditedJapaneseName: "Reported Japanese", Source: "dmm", Origin: string(models.CreditOriginScrape), UserOverride: true, OverrideName: "Manual display", Suppressed: true}
 	require.NoError(t, db.Create(&credit).Error)
 	require.NoError(t, db.Create(&models.ActressTranslation{ActressID: actorID, Language: "en", DisplayName: "Old translation"}).Error)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "confirm-first", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "confirm-first", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Len(t, job.Tasks, 1)
 	require.Equal(t, "pending", job.Tasks[0].Status)
@@ -70,7 +70,7 @@ func TestConfirmedOfflineNameSyncEndToEndAndReopen(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	require.NoError(t, reopened.RunMigrationsOnStartup(t.Context()))
 	repo = NewActressRepository(reopened)
-	duplicate, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "confirm-first", review, snapshot, now)
+	duplicate, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "confirm-first", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Equal(t, job.ID, duplicate.ID)
 	require.Equal(t, job.Tasks[0].ID, duplicate.Tasks[0].ID)
@@ -106,7 +106,7 @@ func TestConfirmedOfflineNameSyncEndToEndAndReopen(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "applied", finished.Tasks[0].Status)
 	// Idempotency after completion returns the receipt rather than reauthorizing.
-	duplicate, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "confirm-first", review, nil, now.Add(24*time.Hour))
+	duplicate, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "confirm-first", review, nil, now.Add(24*time.Hour), ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Equal(t, "applied", duplicate.Tasks[0].Status)
 }
@@ -120,7 +120,7 @@ func TestConfirmedOfflineNameSyncDedupeConflictAndConcurrentSubmit(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			j, e := repo.SubmitConfirmedOfflineNameSync(t.Context(), "same-request", review, snapshot, now)
+			j, e := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "same-request", review, snapshot, now, ActressSyncQueueLimits{})
 			results <- j
 			errs <- e
 		}()
@@ -145,13 +145,13 @@ func TestConfirmedOfflineNameSyncDedupeConflictAndConcurrentSubmit(t *testing.T)
 	require.EqualValues(t, 1, tasks)
 	changed := review
 	changed.MaxAge = 2 * time.Hour
-	_, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "same-request", changed, snapshot, now)
+	_, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "same-request", changed, snapshot, now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncConflict)
 }
 
 func TestConfirmedOfflineNameSyncLeaseAndCancellation(t *testing.T) {
 	_, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "lease-case", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "lease-case", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	first, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker-a", now, time.Second)
 	require.NoError(t, err)
@@ -190,7 +190,7 @@ func TestConfirmedOfflineNameSyncExpiredEvidenceAndUnchanged(t *testing.T) {
 				require.NoError(t, e)
 				review = *next
 			}
-			job, e := repo.SubmitConfirmedOfflineNameSync(t.Context(), "terminal", review, snapshot, now)
+			job, e := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "terminal", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, e)
 			at := now
 			if !unchanged {
@@ -216,7 +216,7 @@ func TestConfirmedOfflineNameSyncExpiredEvidenceAndUnchanged(t *testing.T) {
 func TestConfirmedOfflineNameSyncAdmissionAndStaleReview(t *testing.T) {
 	_, repo, snapshot, review, now, _ := durableNameFixture(t)
 	for _, key := range []string{"", strings.Repeat("x", 129), " bad"} {
-		j, e := repo.SubmitConfirmedOfflineNameSync(t.Context(), key, review, snapshot, now)
+		j, e := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), key, review, snapshot, now, ActressSyncQueueLimits{})
 		require.Error(t, e)
 		require.Nil(t, j)
 	}
@@ -228,21 +228,21 @@ func TestConfirmedOfflineNameSyncAdmissionAndStaleReview(t *testing.T) {
 	bad := review
 	bad.Proposals = append([]ActressSyncProposal(nil), review.Proposals...)
 	bad.Proposals[0].AfterName = "Not the reviewed evidence"
-	_, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "tampered", bad, snapshot, now)
+	_, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "tampered", bad, snapshot, now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncStale)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = repo.SubmitConfirmedOfflineNameSync(ctx, "cancel-before", review, snapshot, now)
+	_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(ctx, "cancel-before", review, snapshot, now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = repo.ReviewOfflineNameSync(ctx, []ActressSyncChoice{{review.Proposals[0].ActressID, review.Proposals[0].SourceKey}}, snapshot, actresssync.Options{Now: now, MaxAge: time.Hour, MaxActors: 1})
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "old-evidence", review, snapshot, now.Add(2*time.Hour))
+	_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "old-evidence", review, snapshot, now.Add(2*time.Hour), ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncStale)
 }
 
 func TestConfirmedOfflineNameSyncNoOpAssociationAndImportPreserveWork(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "association", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "association", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	actor, err := repo.FindByID(t.Context(), review.Proposals[0].ActressID)
 	require.NoError(t, err)
@@ -262,7 +262,7 @@ func TestConfirmedOfflineNameSyncNoOpAssociationAndImportPreserveWork(t *testing
 
 func TestConfirmedOfflineNameSyncNonAuthorityPreconditionChangeTerminates(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "changed-creation", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "changed-creation", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&models.Actress{}).Where("id = ?", review.Proposals[0].ActressID).Update("created_at", now.Add(-time.Hour)).Error)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)

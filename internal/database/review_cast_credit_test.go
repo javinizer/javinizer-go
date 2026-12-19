@@ -19,7 +19,7 @@ func TestLegacyMovieCastCreatesUserCredits(t *testing.T) {
 	saved, err := repos.MovieRepo.Upsert(t.Context(), movie)
 	require.NoError(t, err)
 	require.Len(t, saved.Actresses, 1)
-	credits, err := repos.MovieCreditRepo.ListByMovie(t.Context(), movie.ContentID)
+	credits, err := NewMovieCreditRepository(db).ListByMovie(t.Context(), movie.ContentID)
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	require.Equal(t, saved.Actresses[0].ID, credits[0].ActressID)
@@ -48,7 +48,7 @@ func TestLegacyCastEditReconcilesCredits(t *testing.T) {
 	require.True(t, added.Verified)
 	require.Equal(t, ActressOriginUser, added.Origin)
 
-	credits, err := repos.MovieCreditRepo.ListByMovie(t.Context(), movie.ContentID)
+	credits, err := NewMovieCreditRepository(db).ListByMovie(t.Context(), movie.ContentID)
 	require.NoError(t, err)
 	require.Len(t, credits, 2)
 	byActress := make(map[uint]models.MovieCredit, len(credits))
@@ -66,8 +66,8 @@ func TestLegacyCastEditReconcilesCredits(t *testing.T) {
 	readded, err := repos.MovieRepo.Upsert(t.Context(), edited)
 	require.NoError(t, err)
 	require.Len(t, readded.Actresses, 2)
-	restored, err := repos.MovieCreditRepo.FindByMovieAndActress(t.Context(), movie.ContentID, original.ID)
-	require.NoError(t, err)
+	var restored models.MovieCredit
+	require.NoError(t, db.Preload("Actress").First(&restored, "movie_content_id = ? AND actress_id = ?", movie.ContentID, original.ID).Error)
 	require.False(t, restored.Suppressed)
 	require.Equal(t, string(models.CreditOriginUser), restored.Origin)
 }

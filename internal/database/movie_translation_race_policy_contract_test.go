@@ -80,7 +80,7 @@ func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects
 		case <-gate.miss:
 			err := ordinary.Upsert(ctx, winner)
 			if err == nil {
-				winnerSnapshot, err = ordinary.FindByMovieAndLanguage(ctx, movie.ContentID, "en")
+				winnerSnapshot, err = ordinary.base.findByOwnerAndLanguage(ctx, movie.ContentID, "en")
 			}
 			writerResult <- err
 		case <-ctx.Done():
@@ -98,7 +98,7 @@ func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects
 	require.ErrorContains(t, err, "movie translation replacement policy")
 	require.Equal(t, winner.ID, loser.ID)
 	require.Equal(t, winner.CreatedAt, loser.CreatedAt)
-	stored, err := ordinary.FindByMovieAndLanguage(ctx, movie.ContentID, "en")
+	stored, err := ordinary.base.findByOwnerAndLanguage(ctx, movie.ContentID, "en")
 	require.NoError(t, err)
 	require.Equal(t, winnerSnapshot, stored, "failed recovery must preserve winner fields, identity, and timestamps")
 	var count int64
@@ -106,7 +106,7 @@ func TestMovieTranslationDuplicateRecoveryPreservesWinnerWhenUpdatePolicyRejects
 	require.EqualValues(t, 1, count)
 	require.NoError(t, db.Exec("DROP TRIGGER reject_movie_translation_replacement").Error)
 	require.NoError(t, competing.Upsert(ctx, loser))
-	stored, err = ordinary.FindByMovieAndLanguage(ctx, movie.ContentID, "en")
+	stored, err = ordinary.base.findByOwnerAndLanguage(ctx, movie.ContentID, "en")
 	require.NoError(t, err)
 	require.Equal(t, winner.ID, stored.ID)
 	require.Equal(t, winner.CreatedAt, stored.CreatedAt)

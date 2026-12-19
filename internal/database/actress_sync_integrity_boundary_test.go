@@ -39,7 +39,7 @@ func TestOfflineNameSyncIntegrityGenerationExhaustion(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			db, repo, snapshot, review, now, _ := durableNameFixture(t)
 			syncIntegrityDependents(t, db, review.Proposals[0].ActressID)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "exhaustion", review, snapshot, now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "exhaustion", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			if target == "lease" {
 				require.NoError(t, db.Model(&ActressSyncTask{}).Where("id = ?", job.Tasks[0].ID).Update("lease_generation", int64(math.MaxInt64)).Error)
@@ -52,7 +52,7 @@ func TestOfflineNameSyncIntegrityGenerationExhaustion(t *testing.T) {
 				require.ErrorIs(t, err, ErrActressSyncLease)
 				require.Nil(t, lease)
 			} else {
-				replacement, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "exhausted-replacement", review, snapshot, now)
+				replacement, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "exhausted-replacement", review, snapshot, now, ActressSyncQueueLimits{})
 				require.ErrorIs(t, err, ErrActressSyncConflict)
 				require.Nil(t, replacement)
 			}
@@ -77,7 +77,7 @@ func TestOfflineNameSyncIntegrityBindingRevalidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, repo, snapshot, review, now, _ := durableNameFixture(t)
 			syncIntegrityDependents(t, db, review.Proposals[0].ActressID)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "binding-integrity", review, snapshot, now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "binding-integrity", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 			require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestOfflineNameSyncIntegrityBindingRevalidation(t *testing.T) {
 func TestOfflineNameSyncIntegrityEvidenceNameMismatchRollsBack(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
 	syncIntegrityDependents(t, db, review.Proposals[0].ActressID)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "evidence-integrity", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "evidence-integrity", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 	require.NoError(t, err)
@@ -160,7 +160,7 @@ func TestOfflineNameSyncIntegrityEvidenceBounds(t *testing.T) {
 
 func TestOfflineNameSyncIntegrityOversizedDurableTaskList(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "oversized-history", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "oversized-history", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	// Historical/corrupt storage is independently bounded even if current public
 	// submission always limits its writes. Keep all real SQLite constraints active.
@@ -181,7 +181,7 @@ func TestOfflineNameSyncIntegrityOversizedDurableTaskList(t *testing.T) {
 
 func TestOfflineNameSyncIntegrityClaimCASRejectsIgnoredWrite(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "claim-cas", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "claim-cas", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	// A real SQLite trigger can reject a write without returning a SQL error.
 	// Never fabricate RowsAffected: the CAS must observe SQLite's actual zero.
@@ -199,7 +199,7 @@ func TestOfflineNameSyncIntegrityClaimCASRejectsIgnoredWrite(t *testing.T) {
 
 func TestOfflineNameSyncIntegrityFinishCASRollsBackBinding(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "finish-cas", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "finish-cas", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestOfflineNameSyncIntegrityUnavailableIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db, repo, snapshot, review, now, _ := durableNameFixture(t)
 			syncIntegrityDependents(t, db, review.Proposals[0].ActressID)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "unavailable", review, snapshot, now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "unavailable", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 			require.NoError(t, err)
@@ -258,7 +258,7 @@ func TestOfflineNameSyncIntegrityCancellationAfterWrites(t *testing.T) {
 			var lease *ActressSyncLease
 			var err error
 			if stage != "submit" {
-				job, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "cancel-writes", review, snapshot, now)
+				job, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "cancel-writes", review, snapshot, now, ActressSyncQueueLimits{})
 				require.NoError(t, err)
 			}
 			if stage == "finish" {
@@ -291,7 +291,7 @@ func TestOfflineNameSyncIntegrityCancellationAfterWrites(t *testing.T) {
 			var result any
 			switch stage {
 			case "submit":
-				result, err = repo.SubmitConfirmedOfflineNameSync(ctx, "cancel-writes", review, snapshot, now)
+				result, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(ctx, "cancel-writes", review, snapshot, now, ActressSyncQueueLimits{})
 			case "claim":
 				result, err = repo.ClaimOfflineNameSync(ctx, job.ID, "worker", now, time.Minute)
 			case "finish":
@@ -312,7 +312,7 @@ func TestOfflineNameSyncIntegrityCanonicalPostconditionsRollback(t *testing.T) {
 			db, repo, snapshot, review, now, _ := durableNameFixture(t)
 			actorID := review.Proposals[0].ActressID
 			syncIntegrityDependents(t, db, actorID)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "canonical-postcondition", review, snapshot, now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "canonical-postcondition", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 			require.NoError(t, err)
@@ -365,7 +365,7 @@ func TestOfflineNameSyncIntegritySubmissionSnapshotMismatch(t *testing.T) {
 	other, _, _ := previewFixture(t)
 	before := previewDatabaseState(t, db)
 	for _, snapshot := range []*actresscache.Snapshot{nil, other} {
-		job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "snapshot-mismatch", review, snapshot, now)
+		job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "snapshot-mismatch", review, snapshot, now, ActressSyncQueueLimits{})
 		require.ErrorIs(t, err, ErrActressSyncStale)
 		require.Nil(t, job)
 		require.Equal(t, before, previewDatabaseState(t, db), "stale snapshot cannot create a job or retire any grant")

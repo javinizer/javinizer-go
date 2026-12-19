@@ -497,7 +497,7 @@ func TestMiss7_MovieTranslationUpsertTx_DupKeySaveErr(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify
-	found, err := repo.FindByMovieAndLanguage(context.TODO(), "mtrans-dup-save-err2", "en")
+	found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "mtrans-dup-save-err2", "en")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated", found.Title)
 }

@@ -58,53 +58,12 @@ func (r *ContentIDMappingRepository) Delete(ctx context.Context, searchID string
 	return nil
 }
 
-// GetAllPaginated returns a page of content ID mappings.
-// Use this instead of GetAll for large tables where loading all mappings
-// into memory at once would be prohibitively expensive.
-func (r *ContentIDMappingRepository) GetAllPaginated(ctx context.Context, limit, offset int) ([]models.ContentIDMapping, error) {
-	var mappings []models.ContentIDMapping
-	err := r.db.WithContext(ctx).Order("search_id ASC").Limit(limit).Offset(offset).Find(&mappings).Error
-	if err != nil {
-		return nil, wrapDBErr("find", "content ID mappings", err)
-	}
-	return mappings, nil
-}
-
-// GetAll loads all content ID mappings from the database.
-//
-// Deprecated: for large tables, use GetAllPaginated with chunked loading
-// to avoid loading the entire table into memory. GetAllChunked provides a
-// drop-in replacement that loads in configurable chunk sizes.
+// GetAll loads all content ID mappings from the database ordered by search_id ASC.
 func (r *ContentIDMappingRepository) GetAll(ctx context.Context) ([]models.ContentIDMapping, error) {
 	var mappings []models.ContentIDMapping
-	// Order by search_id ASC to match GetAllPaginated/GetAllChunked so the
-	// deprecated path and its replacements produce the same row sequence.
 	err := r.db.WithContext(ctx).Order("search_id ASC").Find(&mappings).Error
 	if err != nil {
 		return nil, wrapDBErr("find", "content ID mappings", err)
 	}
 	return mappings, nil
-}
-
-// GetAllChunked loads all content ID mappings using chunked queries.
-// This avoids loading the entire content_id_mappings table into memory at once.
-// A chunkSize of 1000 is recommended for most libraries.
-func (r *ContentIDMappingRepository) GetAllChunked(ctx context.Context, chunkSize int) ([]models.ContentIDMapping, error) {
-	if chunkSize <= 0 {
-		chunkSize = 1000
-	}
-	var all []models.ContentIDMapping
-	offset := 0
-	for {
-		chunk, err := r.GetAllPaginated(ctx, chunkSize, offset)
-		if err != nil {
-			return nil, err
-		}
-		if len(chunk) == 0 {
-			break
-		}
-		all = append(all, chunk...)
-		offset += chunkSize
-	}
-	return all, nil
 }

@@ -50,7 +50,7 @@ func TestMovieTranslationRepositoryUpsertTx_DuplicateCreateRace(t *testing.T) {
 	}
 	require.NoError(t, translationRepo.UpsertTx(db.DB, translation))
 
-	stored, err := translationRepo.FindByMovieAndLanguage(context.TODO(), movie.ContentID, "en")
+	stored, err := translationRepo.base.findByOwnerAndLanguage(context.TODO(), movie.ContentID, "en")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated Title", stored.Title)
 	assert.Equal(t, "Updated Description", stored.Description)

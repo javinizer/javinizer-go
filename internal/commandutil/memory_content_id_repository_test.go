@@ -54,28 +54,3 @@ func TestMemoryContentIDRepository_GetAll(t *testing.T) {
 	assert.Equal(t, "AAA-001", all[0].SearchID)
 	assert.Equal(t, "BBB-001", all[1].SearchID)
 }
-
-func TestMemoryContentIDRepository_GetAllPaginated(t *testing.T) {
-	repo := newMemoryContentIDRepository()
-	ctx := context.Background()
-	for i := 0; i < 5; i++ {
-		require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{SearchID: string(rune('A'+i)) + "-001", ContentID: "c", Source: "dmm"}))
-	}
-	page, err := repo.GetAllPaginated(ctx, 2, 1)
-	require.NoError(t, err)
-	assert.Len(t, page, 2)
-
-	overflow, err := repo.GetAllPaginated(ctx, 10, 100)
-	require.NoError(t, err)
-	assert.Empty(t, overflow)
-}
-
-func TestMemoryContentIDRepository_GetAllChunked(t *testing.T) {
-	repo := newMemoryContentIDRepository()
-	ctx := context.Background()
-	require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{SearchID: "X-1", ContentID: "c1", Source: "dmm"}))
-	require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{SearchID: "X-2", ContentID: "c2", Source: "dmm"}))
-	all, err := repo.GetAllChunked(ctx, 100)
-	require.NoError(t, err)
-	assert.Len(t, all, 2)
-}
