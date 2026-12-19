@@ -317,13 +317,3 @@ linters:
       - path: internal/formatter/movie_formatter\.go
         linters:
           - errcheck
-      - path: internal/update/checker\.go
-        linters:
-          - unused
-          - unparam
-      - path: internal/update/service\.go
-        linters:
-          - unused
-      - path: internal/update/state\.go
-        linters:
-          - unused

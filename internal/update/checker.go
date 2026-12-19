@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"golang.org/x/mod/semver"
 )
 
@@ -271,28 +270,6 @@ func (c *githubChecker) setCommonHeaders(req *http.Request) {
 	}
 }
 
-// parseGitHubReleaseVersion extracts version information from a GitHub tag name.
-func parseGitHubReleaseVersion(tagName string) (*versionInfo, error) {
-	// Ensure tag starts with 'v' for version
-	version := tagName
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
-	}
-
-	// Validate version format (semver-like)
-	// Supports: v1.2.3, v1.2.3-rc1, v1.2.3+build, v1.2.3-rc1+build
-	versionPattern := regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:-?[a-zA-Z0-9.]+)?(?:\+[a-zA-Z0-9.]+)?$`)
-	if !versionPattern.MatchString(version) {
-		return nil, fmt.Errorf("invalid version format: %s", version)
-	}
-
-	return &versionInfo{
-		Version:    version,
-		TagName:    tagName,
-		Prerelease: strings.Contains(version, "-"),
-	}, nil
-}
-
 // IsPrerelease checks if a version string represents a prerelease.
 func IsPrerelease(version string) bool {
 	// Remove leading 'v' if present
@@ -429,75 +406,6 @@ func (c *githubChecker) latestFromReleaseList(ctx context.Context) (*versionInfo
 	return &latest, nil
 }
 
-// getLatestStableVersion checks GitHub and returns the latest stable version.
-// Returns (version, isAvailable, error).
-func getLatestStableVersion(ctx context.Context) (*versionInfo, error) {
-	checker := newGitHubChecker(defaultRepo)
-	return checker.CheckLatestVersion(ctx)
-}
-
-// checkForUpdate checks if an update is available and returns status.
-// If checkPrerelease is true, prereleases will also be considered.
-func checkForUpdate(ctx context.Context, currentVersion string, checkPrerelease bool) (*versionInfo, bool, error) {
-	return checkForUpdateWithChecker(ctx, currentVersion, checkPrerelease, newGitHubChecker(defaultRepo))
-}
-
-// checkForUpdateWithChecker checks if an update is available using a custom checker (for testing).
-func checkForUpdateWithChecker(ctx context.Context, currentVersion string, checkPrerelease bool, chk *githubChecker) (*versionInfo, bool, error) {
-	logging.Debugf("Checking for update (current: %s, checkPrerelease: %v)", currentVersion, checkPrerelease)
-
-	latest, err := chk.CheckLatestVersion(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-
-	if !checkPrerelease && (latest.Prerelease || IsPrerelease(latest.Version)) {
-		foundStable := false
-		if releases, _, err := chk.getRecentReleaseInfos(ctx, 10); err == nil {
-			for i := range releases {
-				if !releases[i].Prerelease {
-					r := releases[i]
-					latest = &r
-					foundStable = true
-					break
-				}
-			}
-		}
-		if !foundStable {
-			return latest, false, nil
-		}
-	}
-
-	// Compare versions
-	cmp := CompareVersions(currentVersion, latest.Version)
-
-	// If current < latest, an update is available
-	if cmp < 0 {
-		logging.Infof("Update available: %s (current: %s)", latest.Version, currentVersion)
-		return latest, true, nil
-	}
-
-	logging.Debugf("No update available (current: %s, latest: %s)", currentVersion, latest.Version)
-	return latest, false, nil
-}
-
-// getRecentReleases fetches recent releases to find a stable version.
-// Uses the checker's apiBaseURL for testing flexibility. Returns the parsed
-// versions plus the response ETag (for subsequent If-None-Match requests).
-// Returns ErrNotModified (with no versions) when GitHub responds 304 — the
-// caller should keep its cached result in that case.
-func (c *githubChecker) getRecentReleases(ctx context.Context, limit int) ([]string, string, error) {
-	releases, etag, err := c.getRecentReleaseInfos(ctx, limit)
-	if err != nil {
-		return nil, "", err
-	}
-	versions := make([]string, 0, len(releases))
-	for _, r := range releases {
-		versions = append(versions, r.Version)
-	}
-	return versions, etag, nil
-}
-
 func (c *githubChecker) getRecentReleaseInfos(ctx context.Context, limit int) ([]versionInfo, string, error) {
 	url := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.apiBaseURL, c.repo, limit)
 
@@ -570,11 +478,4 @@ func (c *githubChecker) getRecentReleaseInfos(ctx context.Context, limit int) ([
 	}
 
 	return infos, resp.Header.Get("ETag"), nil
-}
-
-// getRecentReleases fetches recent releases using the default checker.
-func getRecentReleases(ctx context.Context, limit int) ([]string, error) {
-	checker := newGitHubChecker(defaultRepo)
-	versions, _, err := checker.getRecentReleases(ctx, limit)
-	return versions, err
 }

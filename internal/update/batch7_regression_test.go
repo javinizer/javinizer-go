@@ -134,27 +134,4 @@ func TestGitHubChecker_FiltersDraftsAndReadsPrereleaseFlag(t *testing.T) {
 		assert.Equal(t, "v1.9.0", infos[1].TagName)
 		assert.False(t, infos[1].Prerelease)
 	})
-
-	t.Run("checkForUpdateWithChecker skips prerelease-flagged non-hyphen tag when stable only", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/repos/owner/repo/releases/latest" {
-				http.NotFound(w, r)
-				return
-			}
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"tag_name": "v3.0.0", "draft": true, "prerelease": false},
-				{"tag_name": "v2.0.0", "draft": false, "prerelease": true},
-				{"tag_name": "v1.5.0", "draft": false, "prerelease": false},
-			})
-		}))
-		defer srv.Close()
-
-		chk := newGitHubCheckerWithBaseURL("owner/repo", srv.URL)
-		info, available, err := checkForUpdateWithChecker(context.Background(), "v1.0.0", false, chk)
-		require.NoError(t, err)
-		assert.True(t, available)
-		require.NotNil(t, info)
-		assert.Equal(t, "v1.5.0", info.Version)
-		assert.False(t, info.Prerelease)
-	})
 }

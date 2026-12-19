@@ -14,26 +14,6 @@ import (
 
 // --- checker.go uncovered ---
 
-func TestParseGitHubReleaseVersion_MoreCases_Uncovered(t *testing.T) {
-	t.Run("version without v prefix", func(t *testing.T) {
-		info, err := parseGitHubReleaseVersion("1.2.3")
-		require.NoError(t, err)
-		assert.Equal(t, "v1.2.3", info.Version)
-		assert.False(t, info.Prerelease)
-	})
-
-	t.Run("prerelease with hyphen", func(t *testing.T) {
-		info, err := parseGitHubReleaseVersion("v2.0.0-rc1")
-		require.NoError(t, err)
-		assert.True(t, info.Prerelease)
-	})
-
-	t.Run("invalid version format", func(t *testing.T) {
-		_, err := parseGitHubReleaseVersion("not-a-version")
-		assert.Error(t, err)
-	})
-}
-
 func TestCompareVersions_MoreCases_Uncovered(t *testing.T) {
 	t.Run("equal versions", func(t *testing.T) {
 		assert.Equal(t, 0, CompareVersions("v1.0.0", "v1.0.0"))
@@ -104,12 +84,6 @@ func TestVersionInfo_JSON_Uncovered(t *testing.T) {
 
 // --- state.go uncovered ---
 
-func TestNewDefaultStateStore_Uncovered(t *testing.T) {
-	store := newDefaultStateStore()
-	require.NotNil(t, store)
-	assert.Equal(t, updateStatePath(), store.path)
-}
-
 func TestLoadStateFromFile_NotFound_Uncovered(t *testing.T) {
 	state, err := loadStateFromFile(afero.NewOsFs(), "/nonexistent/path.json")
 	require.NoError(t, err)
@@ -151,23 +125,6 @@ func TestUpdateStatePath_UsesDataDir_Uncovered(t *testing.T) {
 }
 
 // --- service.go uncovered ---
-
-func TestFormatUpdateMessage_Uncovered(t *testing.T) {
-	t.Run("no latest version", func(t *testing.T) {
-		msg := formatUpdateMessage("1.0.0", "")
-		assert.Contains(t, msg, "Current version: 1.0.0")
-	})
-
-	t.Run("up to date", func(t *testing.T) {
-		msg := formatUpdateMessage("1.0.0", "1.0.0")
-		assert.Contains(t, msg, "latest version")
-	})
-
-	t.Run("update available", func(t *testing.T) {
-		msg := formatUpdateMessage("1.0.0", "2.0.0")
-		assert.Contains(t, msg, "Update available")
-	})
-}
 
 func TestNewService_Uncovered(t *testing.T) {
 	t.Run("default interval when zero", func(t *testing.T) {

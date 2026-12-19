@@ -29,7 +29,7 @@ func TestOfflineCheckerMalformedEndpointNeverRequests(t *testing.T) {
 	c.httpClient = &http.Client{Transport: edgeTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, os.ErrPermission })}
 	_, err := c.CheckLatestVersion(context.Background())
 	require.ErrorContains(t, err, "failed to create request")
-	_, _, err = c.getRecentReleases(context.Background(), 10)
+	_, _, err = c.getRecentReleaseInfos(context.Background(), 10)
 	require.ErrorContains(t, err, "failed to create request")
 	require.Zero(t, calls)
 }
@@ -53,9 +53,9 @@ func TestOfflineRecentReleasesRejectsInvalidResponses(t *testing.T) {
 				require.Equal(t, "/repos/owner/repo/releases", r.URL.Path)
 				return &http.Response{StatusCode: tc.status, Body: tc.body, Header: make(http.Header)}, nil
 			})}
-			versions, etag, err := c.getRecentReleases(context.Background(), 10)
+			infos, etag, err := c.getRecentReleaseInfos(context.Background(), 10)
 			require.ErrorContains(t, err, tc.want)
-			require.Nil(t, versions)
+			require.Nil(t, infos)
 			require.Empty(t, etag)
 			require.Equal(t, 1, calls)
 		})
