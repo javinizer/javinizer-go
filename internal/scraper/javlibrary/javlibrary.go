@@ -5,19 +5,16 @@ import (
 	"fmt"
 	htmltext "html"
 	"math"
-	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/challengedetect"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -44,8 +41,7 @@ type scraper struct {
 	language     string
 	rateLimiter  *ratelimit.Limiter
 	settings     models.ScraperSettings
-	cookieMu     sync.Mutex
-	cookies      map[string]http.Cookie
+	cookies      scraperutil.CookieStore
 }
 
 // New creates a new JavLibrary scraper.
@@ -356,101 +352,22 @@ func (s *scraper) parseSearchedPage(html, id, pageURL string) (*models.ScraperRe
 	return result, err
 }
 
-func (s *scraper) storeCookies(cookies []http.Cookie) {
-	if len(cookies) == 0 {
-		return
-	}
-	s.cookieMu.Lock()
-	if s.cookies == nil {
-		s.cookies = make(map[string]http.Cookie, len(cookies))
-	}
-	for _, c := range cookies {
-		if c.Name != "" {
-			s.cookies[c.Name] = c
-		}
-	}
-	s.cookieMu.Unlock()
-}
-
-func (s *scraper) snapshotCookies() []*http.Cookie {
-	s.cookieMu.Lock()
-	defer s.cookieMu.Unlock()
-	if len(s.cookies) == 0 {
-		return nil
-	}
-	out := make([]*http.Cookie, 0, len(s.cookies))
-	for _, c := range s.cookies {
-		cc := c
-		out = append(out, &cc)
-	}
-	return out
-}
-
-// fetchPageCtx fetches a page via FlareSolverr (if enabled) or direct HTTP with context support.
 func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) {
-	// Rate limit before fetching
-	if err := s.rateLimiter.Wait(ctx); err != nil {
-		return "", fmt.Errorf("JavLibrary: rate limit wait failed: %w", err)
-	}
-
-	// The raw URL is used only for the request; logs must carry a redacted copy
-	// so userinfo or signed query parameters never leak.
-	logURL := redactPageURL(url)
-
-	req := s.client.R().SetContext(ctx)
-	if cookies := s.snapshotCookies(); len(cookies) > 0 {
-		req.SetCookies(cookies)
-	}
-	resp, err := req.Get(url)
-	if err == nil && resp != nil && resp.StatusCode() == 200 {
-		html := string(resp.Body())
-		if !challengedetect.IsCloudflareChallengePage(html) {
-			return html, nil
-		}
-		logging.Warnf("JavLibrary: Direct request returned Cloudflare challenge, escalating to FlareSolverr: %s", logURL)
-	} else if err == nil && resp != nil {
-		logging.Debugf("JavLibrary: Direct request returned status %d for %s", resp.StatusCode(), logURL)
-	}
-
-	// Fallback to FlareSolverr if client was created.
-	// The flaresolverr client is only non-nil when it was successfully initialized,
-	// which happens when useFlareSolverr=true (based on scraper/global FlareSolverr config).
+	var solver scraperutil.FlareSolverrResolver
 	if s.flaresolverr != nil {
-		logging.Infof("JavLibrary: Using FlareSolverr for %s", logURL)
-		html, cookies, fsErr := s.flaresolverr.ResolveURLCtx(ctx, url)
-		if fsErr == nil {
-			if challengedetect.IsCloudflareChallengePage(html) {
-				return "", models.NewScraperChallengeError(
-					"JavLibrary",
-					"JavLibrary returned a Cloudflare challenge page (request blocked; check FlareSolverr/proxy configuration)",
-				)
-			}
-			s.storeCookies(cookies)
-			return html, nil
-		}
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		logging.Warnf("JavLibrary: FlareSolverr failed, falling back to direct request result: %v", fsErr)
+		solver = s.flaresolverr
 	}
-
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode() != 200 {
-		return "", models.NewScraperStatusError(
-			"JavLibrary",
-			resp.StatusCode(),
-			fmt.Sprintf("JavLibrary returned status code %d", resp.StatusCode()),
-		)
-	}
-
-	// The earlier direct-success path returns every non-challenge HTTP 200.
-	// The solver did not succeed, so the original direct challenge remains.
-	return "", models.NewScraperChallengeError(
-		"JavLibrary",
-		"JavLibrary returned a Cloudflare challenge page (request blocked; enable FlareSolverr or adjust proxy/IP)",
-	)
+	return scraperutil.FetchSessionPage(ctx, url, scraperutil.SessionFetchOptions{
+		DisplayName:  "JavLibrary",
+		Client:       s.client,
+		Limiter:      s.rateLimiter,
+		FlareSolverr: solver,
+		Cookies:      &s.cookies,
+		RedactURL:    redactPageURL,
+		WrapRateLimitError: func(err error) error {
+			return fmt.Errorf("JavLibrary: rate limit wait failed: %w", err)
+		},
+	})
 }
 
 // parseDetailPage parses a JavLibrary detail page HTML

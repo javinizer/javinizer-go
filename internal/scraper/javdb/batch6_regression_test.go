@@ -35,14 +35,14 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 		rateLimiter: ratelimit.NewLimiter(0),
 	}
 
-	s.storeCookies(nil)
-	assert.Nil(t, s.snapshotCookies())
+	s.cookies.Store(nil)
+	assert.Nil(t, s.cookies.Snapshot())
 
-	s.storeCookies([]http.Cookie{
+	s.cookies.Store([]http.Cookie{
 		{Name: "cf_clearance", Value: "v1"},
 		{Name: "", Value: "ignored"},
 	})
-	s.storeCookies([]http.Cookie{
+	s.cookies.Store([]http.Cookie{
 		{Name: "cf_clearance", Value: "v2"},
 		{Name: "over18", Value: "1"},
 	})
@@ -52,7 +52,7 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			s.storeCookies([]http.Cookie{{Name: "cf_clearance", Value: "v3"}})
+			s.cookies.Store([]http.Cookie{{Name: "cf_clearance", Value: "v3"}})
 		}()
 		go func() {
 			defer wg.Done()
@@ -70,7 +70,7 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 	wg.Wait()
 
 	assert.Empty(t, s.client.Cookies)
-	assert.Len(t, s.snapshotCookies(), 2)
+	assert.Len(t, s.cookies.Snapshot(), 2)
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, seenHeaders, 12)

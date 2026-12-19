@@ -15,8 +15,13 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"golang.org/x/net/html"
 )
+
+func (s *scraper) fetchPageDirectResponse(resp *resty.Response, err error) (string, error) {
+	return scraperutil.ClassifySessionResponse(resp, err, s.sessionFetchOptions(true))
+}
 
 type errorRoundTripper struct {
 	err error
