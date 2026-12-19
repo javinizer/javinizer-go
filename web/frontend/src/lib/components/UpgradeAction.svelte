@@ -2,6 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { RefreshCw, ExternalLink } from 'lucide-svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { toastStore } from '$lib/stores/toast';
 	import type { VersionStatusResponse } from '$lib/api/types';
 
@@ -55,7 +56,7 @@
 		} catch (error) {
 			upgrading = false;
 			notify(false);
-			const message = error instanceof Error ? error.message : m.upgrade_failed();
+			const message = getErrorMessage(error, m.upgrade_failed());
 			toastStore.error(m.update_failed_prefix({ message }));
 		}
 	}

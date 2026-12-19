@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { CircleAlert } from 'lucide-svelte';
+	import { formatDiffValue } from '$lib/utils';
 	import type { FieldDifference } from '$lib/api/types';
 
 	interface Props {
@@ -11,14 +12,8 @@
 
 	let expanded = $state(false);
 
-	const nfoDisplay = $derived(formatValue(diff.nfo_value));
-	const scrapedDisplay = $derived(formatValue(diff.scraped_value));
-
-	function formatValue(v: string | number | boolean | null | undefined): string {
-		if (v === null || v === undefined || v === '') return '—';
-		if (typeof v === 'boolean') return v ? 'true' : 'false';
-		return String(v);
-	}
+	const nfoDisplay = $derived(formatDiffValue(diff.nfo_value));
+	const scrapedDisplay = $derived(formatDiffValue(diff.scraped_value));
 </script>
 
 <button

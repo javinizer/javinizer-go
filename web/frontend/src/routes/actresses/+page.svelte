@@ -9,6 +9,7 @@
 	import { toastStore } from '$lib/stores/toast';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
 	import { saveJsonFile } from '$lib/utils/download';
+	import { getErrorMessage } from '$lib/utils';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { createActressStore } from './stores/actress-store.svelte';
@@ -95,7 +96,7 @@
 
 			importMutation.mutate({ actresses });
 		} catch (err) {
-			toastStore.error(m.actresses_invalid_json({ error: err instanceof Error ? err.message : String(err) }), 4000);
+			toastStore.error(m.actresses_invalid_json({ error: getErrorMessage(err, String(err)) }), 4000);
 		} finally {
 			target.value = '';
 		}

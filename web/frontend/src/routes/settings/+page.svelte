@@ -4,6 +4,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import { toastStore } from '$lib/stores/toast';
+	import { getErrorMessage } from '$lib/utils';
 	import MetadataPriority from '$lib/components/priority/MetadataPriority.svelte';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import ServerSettingsSection from '$lib/components/settings/sections/ServerSettingsSection.svelte';
@@ -484,7 +485,7 @@
 						scraper.setNestedValue(settings.config as Record<string, unknown>, path, value);
 						settings.config = JSON.parse(JSON.stringify(settings.config));
 					} catch (err) {
-						toastStore.error(m.settings_update_setting_failed_toast({ error: err instanceof Error ? err.message : String(err) }));
+						toastStore.error(m.settings_update_setting_failed_toast({ error: getErrorMessage(err, String(err)) }));
 					}
 				}}
 			/>

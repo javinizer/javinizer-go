@@ -17,6 +17,7 @@
 		X
 	} from 'lucide-svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { startJob } from '$lib/stores/background-job.svelte';
 	import { getPendingScrape, setPendingScrape, clearPendingScrape } from '$lib/stores/pending-scrape.svelte';
 	import type { PendingScrape } from '$lib/stores/pending-scrape.svelte';
@@ -196,7 +197,7 @@
 		try {
 			normalizePersistedApplyPlan(snapshot.applyPlan);
 		} catch (error) {
-			errorMsg = error instanceof Error ? error.message : m.manual_plan_required();
+			errorMsg = getErrorMessage(error, m.manual_plan_required());
 			return;
 		}
 		submitting = true;
@@ -217,7 +218,7 @@
 			rows = [];
 			clearManualInputs(batchKey);
 		} catch (e) {
-			errorMsg = e instanceof Error ? e.message : m.manual_scrape_failed();
+			errorMsg = getErrorMessage(e, m.manual_scrape_failed());
 		} finally {
 			submitting = false;
 		}

@@ -2,6 +2,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { pruneStaleFileSelections } from '$lib/utils/file-selection';
 	import { buildPathUp, isRootPath } from '$lib/utils/path';
 	import type { FileInfo, BrowseResponse } from '$lib/api/types';
@@ -325,7 +326,7 @@
 			}
 		} catch (e) {
 			if (request !== browseRequest) return;
-			const msg = e instanceof Error ? e.message : m.filebrowser_browse_failed();
+			const msg = getErrorMessage(e, m.filebrowser_browse_failed());
 			if (scope === 'operation' && (msg.includes('allowed directories') || msg.includes('403'))) {
 				error = m.common_path_outside_allowed();
 			} else {

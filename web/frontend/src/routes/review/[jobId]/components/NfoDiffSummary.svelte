@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { ChevronDown, ChevronRight, ClipboardList } from 'lucide-svelte';
+	import { formatDiffValue } from '$lib/utils';
 	import type { FieldDifference } from '$lib/api/types';
 
 	interface Props {
@@ -51,12 +52,6 @@
 		if (nfoEmpty && !scrapedEmpty) return 'new';
 		if (!nfoEmpty && scrapedEmpty) return 'removed';
 		return 'changed';
-	}
-
-	function formatValue(v: string | number | boolean | null | undefined): string {
-		if (v === null || v === undefined || v === '') return '—';
-		if (typeof v === 'boolean') return v ? 'true' : 'false';
-		return String(v);
 	}
 
 	function fieldLabel(field: string): string {
@@ -121,10 +116,10 @@
 									</span>
 								</td>
 								<td class="py-1.5 pr-3 align-top text-muted-foreground break-all">
-									{formatValue(diff.nfo_value)}
+									{formatDiffValue(diff.nfo_value)}
 								</td>
 								<td class="py-1.5 align-top text-foreground break-all">
-									{formatValue(diff.scraped_value)}
+									{formatDiffValue(diff.scraped_value)}
 								</td>
 							</tr>
 						{/each}

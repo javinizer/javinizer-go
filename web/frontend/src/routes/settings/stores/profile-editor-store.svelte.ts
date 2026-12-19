@@ -5,6 +5,7 @@ import { get } from 'svelte/store';
 import { untrack } from 'svelte';
 import { useQueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import { createProfilesQuery } from '$lib/query/queries';
 import { toastStore } from '$lib/stores/toast';
 import { confirmDialog } from '$lib/stores/dialog.svelte';
@@ -302,7 +303,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			}
 		} catch (err) {
 			if (token !== loadToken || selectedProfileId !== id) return;
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = getErrorMessage(err, String(err));
 			error = msg;
 			toastStore.error(msg, 5000);
 		} finally {
@@ -404,7 +405,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			}
 			toastStore.success(m.settings_profile_reloaded_toast(), 4000);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = getErrorMessage(err, String(err));
 			error = msg;
 			toastStore.error(msg, 5000);
 		} finally {
@@ -474,7 +475,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			void queryClient.invalidateQueries({ queryKey: ['profile-effective', updated.id] });
 			toastStore.success(m.settings_profile_saved_toast(), 4000);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = getErrorMessage(err, String(err));
 			error = msg;
 			toastStore.error(msg, 5000);
 		} finally {
@@ -517,7 +518,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			if (!result.saved) return;
 			toastStore.success(m.settings_profile_exported_toast(), 4000);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = getErrorMessage(err, String(err));
 			toastStore.error(msg, 5000);
 		}
 	}
@@ -540,7 +541,7 @@ export function createProfileEditorStore(deps: ProfileEditorStoreDeps): ProfileE
 			void queryClient.invalidateQueries({ queryKey: ['profile-effective', target.id] });
 			toastStore.success(m.settings_profile_deleted_toast(), 4000);
 		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
+			const msg = getErrorMessage(err, String(err));
 			error = msg;
 			toastStore.error(msg, 5000);
 		}

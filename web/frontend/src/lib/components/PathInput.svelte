@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import type { PathAutocompleteSuggestion } from '$lib/api/types';
 	import { Folder, ChevronRight, LoaderCircle, CornerDownLeft, ArrowUp, ArrowDown } from 'lucide-svelte';
 	import Button from './ui/Button.svelte';
@@ -155,7 +156,7 @@
 			if (requestToken !== autocompleteRequestToken || offset) return;
 			pathSuggestions = [];
 			activeIndex = -1;
-			const msg = e instanceof Error ? e.message : '';
+			const msg = getErrorMessage(e, '');
 			if (scope === 'operation' && (msg.includes('403') || msg.includes('allowed directories'))) {
 				if (msg.includes('no allowed directories configured')) {
 					autocompleteError = m.path_input_no_allowed_dirs();

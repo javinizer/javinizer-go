@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import type { Snippet } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { apiClient } from '$lib/api/client';
@@ -91,22 +92,13 @@
 		},
 	}));
 
-	function handleAddIgnored() {
-		const genre = newIgnored.trim();
+	function submitGenre(value: string, emptyMsg: string, mutate: (genre: string) => void) {
+		const genre = value.trim();
 		if (!genre) {
-			toastStore.error(m.genres_enter_to_ignore(), 3000);
+			toastStore.error(emptyMsg, 3000);
 			return;
 		}
-		addIgnoredMutation.mutate(genre);
-	}
-
-	function handleAddFavorite() {
-		const genre = newFavorite.trim();
-		if (!genre) {
-			toastStore.error(m.genres_enter_to_favorite(), 3000);
-			return;
-		}
-		addFavoriteMutation.mutate(genre);
+		mutate(genre);
 	}
 
 	function parseBulkGenres(input: string): string[] {
@@ -127,20 +119,6 @@
 			if (!merged.includes(g)) merged.push(g);
 		}
 		replaceFavoritesMutation.mutate(merged);
-	}
-
-	function handleAddIgnoredKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			handleAddIgnored();
-		}
-	}
-
-	function handleAddFavoriteKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			handleAddFavorite();
-		}
 	}
 
 	const labels: ReplacementLabels = {
@@ -223,6 +201,136 @@
 	}
 </script>
 
+{#snippet genreListCard(opts: {
+	delay: number;
+	heading: string;
+	countLabel: string;
+	description: string;
+	error: string | null;
+	loading: boolean;
+	genres: string[];
+	emptyText: string;
+	chipClass: string;
+	removeTitle: string;
+	onRemove: (genre: string) => void;
+	removing: boolean;
+	value: string;
+	onValueChange: (val: string) => void;
+	placeholder: string;
+	onAdd: () => void;
+	adding: boolean;
+	addLabel: string;
+	icon: typeof Ban;
+	extra?: Snippet;
+})}
+	{@const Icon = opts.icon}
+	<div in:fly|local={{ y: 8, duration: 180, delay: opts.delay }}>
+		<Card class="p-5">
+			<div class="flex items-center gap-2 mb-1">
+				<Icon class="h-4 w-4 text-primary" />
+				<h2 class="text-lg font-semibold">{opts.heading}</h2>
+				<span class="text-xs text-muted-foreground">{opts.countLabel}</span>
+			</div>
+			<p class="text-xs text-muted-foreground mb-3">
+				{opts.description}
+			</p>
+			{#if opts.error}
+				<p class="text-sm text-destructive mb-2">
+					{m.genres_load_failed({ error: opts.error })}
+				</p>
+			{:else if opts.loading}
+				<div class="flex items-center gap-2 text-sm text-muted-foreground">
+					<Loader2 class="h-4 w-4 animate-spin" />
+					{m.genres_loading()}
+				</div>
+			{:else}
+				<div class="flex flex-wrap gap-2 mb-3">
+					{#if opts.genres.length === 0}
+						<span class="text-sm text-muted-foreground">{opts.emptyText}</span>
+					{:else}
+						{#each opts.genres as genre (genre)}
+							<span
+								class="inline-flex items-center gap-1 rounded-full border border-border py-1 pl-3 pr-1 text-sm {opts.chipClass}"
+							>
+								{genre}
+								<button
+									type="button"
+									class="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+									title={opts.removeTitle}
+									onclick={() => opts.onRemove(genre)}
+									disabled={opts.removing}
+								>
+									<X class="h-3.5 w-3.5" />
+								</button>
+							</span>
+						{/each}
+					{/if}
+				</div>
+				<div class="flex items-center gap-2 {opts.extra ? 'mb-3' : ''}">
+					<input
+						type="text"
+						value={opts.value}
+						oninput={(e) => opts.onValueChange(e.currentTarget.value)}
+						placeholder={opts.placeholder}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								opts.onAdd();
+							}
+						}}
+						class="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+					/>
+					<Button
+						type="button"
+						size="sm"
+						onclick={opts.onAdd}
+						disabled={opts.adding || !opts.value.trim()}
+					>
+						{#if opts.adding}
+							<Loader2 class="h-4 w-4 animate-spin mr-1" />
+						{:else}
+							<Plus class="h-4 w-4 mr-1" />
+						{/if}
+						{opts.addLabel}
+					</Button>
+				</div>
+				{#if opts.extra}
+					{@render opts.extra()}
+				{/if}
+			{/if}
+		</Card>
+	</div>
+{/snippet}
+
+{#snippet bulkFavoritesSection()}
+	<div class="rounded-md border border-border/60 bg-muted/20 p-3">
+		<p class="text-xs font-medium text-muted-foreground mb-2">
+			{m.genres_bulk_heading()}
+		</p>
+		<textarea
+			bind:value={bulkFavorites}
+			placeholder={m.genres_bulk_ph()}
+			rows="2"
+			class="w-full rounded border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y"
+		></textarea>
+		<div class="flex justify-end mt-2">
+			<Button
+				type="button"
+				size="sm"
+				onclick={handleBulkAddFavorites}
+				disabled={replaceFavoritesMutation.isPending || !bulkFavorites.trim()}
+			>
+				{#if replaceFavoritesMutation.isPending}
+					<Loader2 class="h-4 w-4 animate-spin mr-1" />
+				{:else}
+					<Check class="h-4 w-4 mr-1" />
+				{/if}
+				{m.genres_save_favorites()}
+			</Button>
+		</div>
+	</div>
+{/snippet}
+
 <ReplacementRulesManager
 	idPrefix="genre"
 	pageSize={500}
@@ -240,175 +348,49 @@
 		<Tags class="h-6 w-6 text-primary" />
 	{/snippet}
 	{#snippet beforeRules()}
-		<div in:fly|local={{ y: 8, duration: 180, delay: 40 }}>
-			<Card class="p-5">
-				<div class="flex items-center gap-2 mb-1">
-					<Ban class="h-4 w-4 text-primary" />
-					<h2 class="text-lg font-semibold">{m.genres_ignored_heading()}</h2>
-					<span class="text-xs text-muted-foreground"
-						>{m.genres_ignored_excluded({ count: ignoredGenres.length })}</span
-					>
-				</div>
-				<p class="text-xs text-muted-foreground mb-3">
-					{m.genres_ignored_desc()}
-				</p>
-				{#if ignoredError}
-					<p class="text-sm text-destructive mb-2">
-						{m.genres_load_failed({ error: ignoredError })}
-					</p>
-				{:else if ignoredLoading}
-					<div class="flex items-center gap-2 text-sm text-muted-foreground">
-						<Loader2 class="h-4 w-4 animate-spin" />
-						{m.genres_loading()}
-					</div>
-				{:else}
-					<div class="flex flex-wrap gap-2 mb-3">
-						{#if ignoredGenres.length === 0}
-							<span class="text-sm text-muted-foreground"
-								>{m.genres_ignored_empty()}</span
-							>
-						{:else}
-							{#each ignoredGenres as genre (genre)}
-								<span
-									class="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 py-1 pl-3 pr-1 text-sm"
-								>
-									{genre}
-									<button
-										type="button"
-										class="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-										title={m.genres_stop_ignoring()}
-										onclick={() => deleteIgnoredMutation.mutate(genre)}
-										disabled={deleteIgnoredMutation.isPending}
-									>
-										<X class="h-3.5 w-3.5" />
-									</button>
-								</span>
-							{/each}
-						{/if}
-					</div>
-					<div class="flex items-center gap-2">
-						<input
-							type="text"
-							bind:value={newIgnored}
-							placeholder={m.genres_genre_to_ignore_ph()}
-							onkeydown={handleAddIgnoredKeydown}
-							class="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-						/>
-						<Button
-							type="button"
-							size="sm"
-							onclick={handleAddIgnored}
-							disabled={addIgnoredMutation.isPending || !newIgnored.trim()}
-						>
-							{#if addIgnoredMutation.isPending}
-								<Loader2 class="h-4 w-4 animate-spin mr-1" />
-							{:else}
-								<Plus class="h-4 w-4 mr-1" />
-							{/if}
-							{m.genres_ignore()}
-						</Button>
-					</div>
-				{/if}
-			</Card>
-		</div>
+		{@render genreListCard({
+			delay: 40,
+			heading: m.genres_ignored_heading(),
+			countLabel: m.genres_ignored_excluded({ count: ignoredGenres.length }),
+			description: m.genres_ignored_desc(),
+			error: ignoredError,
+			loading: ignoredLoading,
+			genres: ignoredGenres,
+			emptyText: m.genres_ignored_empty(),
+			chipClass: 'bg-muted/40',
+			removeTitle: m.genres_stop_ignoring(),
+			onRemove: (genre) => deleteIgnoredMutation.mutate(genre),
+			removing: deleteIgnoredMutation.isPending,
+			value: newIgnored,
+			onValueChange: (val) => (newIgnored = val),
+			placeholder: m.genres_genre_to_ignore_ph(),
+			onAdd: () => submitGenre(newIgnored, m.genres_enter_to_ignore(), (g) => addIgnoredMutation.mutate(g)),
+			adding: addIgnoredMutation.isPending,
+			addLabel: m.genres_ignore(),
+			icon: Ban,
+		})}
 
-		<div in:fly|local={{ y: 8, duration: 180, delay: 80 }}>
-			<Card class="p-5">
-				<div class="flex items-center gap-2 mb-1">
-					<Star class="h-4 w-4 text-primary" />
-					<h2 class="text-lg font-semibold">{m.genres_favorites_heading()}</h2>
-					<span class="text-xs text-muted-foreground"
-						>{m.genres_favorites_saved({ count: favoriteGenres.length })}</span
-					>
-				</div>
-				<p class="text-xs text-muted-foreground mb-3">
-					{m.genres_favorites_desc()}
-				</p>
-				{#if favoritesError}
-					<p class="text-sm text-destructive mb-2">
-						{m.genres_load_failed({ error: favoritesError })}
-					</p>
-				{:else if favoritesLoading}
-					<div class="flex items-center gap-2 text-sm text-muted-foreground">
-						<Loader2 class="h-4 w-4 animate-spin" />
-						{m.genres_loading()}
-					</div>
-				{:else}
-					<div class="flex flex-wrap gap-2 mb-3">
-						{#if favoriteGenres.length === 0}
-							<span class="text-sm text-muted-foreground"
-								>{m.genres_favorites_empty()}</span
-							>
-						{:else}
-							{#each favoriteGenres as genre (genre)}
-								<span
-									class="inline-flex items-center gap-1 rounded-full border border-border bg-primary/10 py-1 pl-3 pr-1 text-sm"
-								>
-									{genre}
-									<button
-										type="button"
-										class="ml-0.5 rounded-full p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-										title={m.genres_remove_favorite()}
-										onclick={() => deleteFavoriteMutation.mutate(genre)}
-										disabled={deleteFavoriteMutation.isPending}
-									>
-										<X class="h-3.5 w-3.5" />
-									</button>
-								</span>
-							{/each}
-						{/if}
-					</div>
-					<div class="flex items-center gap-2 mb-3">
-						<input
-							type="text"
-							bind:value={newFavorite}
-							placeholder={m.genres_favorite_ph()}
-							onkeydown={handleAddFavoriteKeydown}
-							class="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-						/>
-						<Button
-							type="button"
-							size="sm"
-							onclick={handleAddFavorite}
-							disabled={addFavoriteMutation.isPending || !newFavorite.trim()}
-						>
-							{#if addFavoriteMutation.isPending}
-								<Loader2 class="h-4 w-4 animate-spin mr-1" />
-							{:else}
-								<Plus class="h-4 w-4 mr-1" />
-							{/if}
-							{m.common_add()}
-						</Button>
-					</div>
-					<div class="rounded-md border border-border/60 bg-muted/20 p-3">
-						<p class="text-xs font-medium text-muted-foreground mb-2">
-							{m.genres_bulk_heading()}
-						</p>
-						<textarea
-							bind:value={bulkFavorites}
-							placeholder={m.genres_bulk_ph()}
-							rows="2"
-							class="w-full rounded border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring resize-y"
-						></textarea>
-						<div class="flex justify-end mt-2">
-							<Button
-								type="button"
-								size="sm"
-								onclick={handleBulkAddFavorites}
-								disabled={replaceFavoritesMutation.isPending ||
-									!bulkFavorites.trim()}
-							>
-								{#if replaceFavoritesMutation.isPending}
-									<Loader2 class="h-4 w-4 animate-spin mr-1" />
-								{:else}
-									<Check class="h-4 w-4 mr-1" />
-								{/if}
-								{m.genres_save_favorites()}
-							</Button>
-						</div>
-					</div>
-				{/if}
-			</Card>
-		</div>
+		{@render genreListCard({
+			delay: 80,
+			heading: m.genres_favorites_heading(),
+			countLabel: m.genres_favorites_saved({ count: favoriteGenres.length }),
+			description: m.genres_favorites_desc(),
+			error: favoritesError,
+			loading: favoritesLoading,
+			genres: favoriteGenres,
+			emptyText: m.genres_favorites_empty(),
+			chipClass: 'bg-primary/10',
+			removeTitle: m.genres_remove_favorite(),
+			onRemove: (genre) => deleteFavoriteMutation.mutate(genre),
+			removing: deleteFavoriteMutation.isPending,
+			value: newFavorite,
+			onValueChange: (val) => (newFavorite = val),
+			placeholder: m.genres_favorite_ph(),
+			onAdd: () => submitGenre(newFavorite, m.genres_enter_to_favorite(), (g) => addFavoriteMutation.mutate(g)),
+			adding: addFavoriteMutation.isPending,
+			addLabel: m.common_add(),
+			icon: Star,
+			extra: bulkFavoritesSection,
+		})}
 	{/snippet}
 </ReplacementRulesManager>

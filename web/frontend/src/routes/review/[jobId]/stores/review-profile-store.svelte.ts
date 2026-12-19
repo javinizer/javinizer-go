@@ -1,5 +1,6 @@
 import { createQuery, type QueryClient } from '@tanstack/svelte-query';
 import { apiClient } from '$lib/api/client';
+import { getErrorMessage } from '$lib/utils';
 import { createConfigQuery } from '$lib/query/queries';
 import type {
 	BatchJobResponse,
@@ -148,7 +149,7 @@ export function createReviewProfileStore(deps: ReviewProfileStoreDeps) {
 			if (deps.getJobId() !== targetJobId || deps.getRouteGeneration() !== targetGeneration) return;
 			toastStore.error(
 				m.review_profile_swap_failed({
-					error: err instanceof Error ? err.message : String(err),
+					error: getErrorMessage(err, String(err)),
 				}),
 			);
 		} finally {

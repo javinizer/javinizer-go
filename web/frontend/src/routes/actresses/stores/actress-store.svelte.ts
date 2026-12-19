@@ -12,6 +12,7 @@ import type {
 	ActressFilter,
 } from '$lib/api/types';
 import { formatActressName } from '$lib/utils/actress';
+import { getErrorMessage } from '$lib/utils';
 import { loadActressSortPreferences, saveActressSortPreferences } from '../sort-preferences';
 import * as m from '$lib/paraglide/messages';
 
@@ -30,7 +31,7 @@ class MergePreviewError extends Error {
 	readonly previewKey: string;
 
 	constructor(error: unknown, previewKey: string) {
-		super(error instanceof Error ? error.message : m.actresses_merge_preview_failed());
+		super(getErrorMessage(error, m.actresses_merge_preview_failed()));
 		this.previewKey = previewKey;
 	}
 }

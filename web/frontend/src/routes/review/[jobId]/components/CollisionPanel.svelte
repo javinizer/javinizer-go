@@ -8,6 +8,7 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { ApiError } from '$lib/api/clients/common';
 	import type { Actress, CreditCollision, CollisionResolution } from '$lib/api/types';
 	import { formatActressName } from '$lib/utils/actress';
@@ -158,7 +159,7 @@
 			);
 		} catch (error) {
 			if (requestId === searchRequestId) {
-				searchError = error instanceof Error ? error.message : 'Actress search failed';
+				searchError = getErrorMessage(error, 'Actress search failed');
 				searchResults = [];
 			}
 		} finally {

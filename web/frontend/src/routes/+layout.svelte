@@ -9,6 +9,7 @@
 	import BackgroundJobIndicator from '$lib/components/BackgroundJobIndicator.svelte';
 	import ProgressModal from '$lib/components/ProgressModal.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import { BaseClient } from '$lib/api/clients/common';
 	import { websocketStore } from '$lib/stores/websocket';
 	import { getBackgroundJobState, reopenModal, dismiss, closeModal, restoreJob } from '$lib/stores/background-job.svelte';
@@ -54,7 +55,7 @@
 		if (error instanceof ApiError && error.code) {
 			return translateErrorCode(error.code, error.params ?? null, error.message || fallback);
 		}
-		return error instanceof Error ? error.message : fallback;
+		return getErrorMessage(error, fallback);
 	}
 
 	function syncWebSocketAuthState() {

@@ -4,6 +4,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fade, scale } from 'svelte/transition';
 	import { portalToBody } from '$lib/actions/portal';
+	import { getErrorMessage } from '$lib/utils';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { X, CircleAlert } from 'lucide-svelte';
@@ -74,7 +75,7 @@
 			await onSubmit(payload);
 			onClose();
 		} catch (err) {
-			error = err instanceof Error ? err.message : String(err);
+			error = getErrorMessage(err, String(err));
 		} finally {
 			submitting = false;
 		}

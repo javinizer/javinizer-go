@@ -8,10 +8,10 @@
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import SettingsSubsection from '$lib/components/settings/SettingsSubsection.svelte';
 	import FormNumberInput from '$lib/components/settings/FormNumberInput.svelte';
-	import FormPasswordInput from '$lib/components/settings/FormPasswordInput.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import { apiClient } from '$lib/api/client';
+	import { getErrorMessage } from '$lib/utils';
 	import type { DeepLUsageResponse, SettingsConfig, TranslationConfig as TranslationConfigType, OpenAICompatibleTranslationConfig as OpenAICompatibleTranslationConfigType, AnthropicTranslationConfig as AnthropicTranslationConfigType, DeepLTranslationConfig as DeepLTranslationConfigType, GoogleTranslationConfig as GoogleTranslationConfigType, TranslationFieldsConfig as TranslationFieldsConfigType } from '$lib/api/types';
 
 	interface Props {
@@ -77,7 +77,7 @@
 				api_key: apiKey
 			});
 		} catch (err: unknown) {
-			deeplUsageError = err instanceof Error ? err.message : m.settings_translation_deepl_fetch_failed();
+			deeplUsageError = getErrorMessage(err, m.settings_translation_deepl_fetch_failed());
 		} finally {
 			fetchingDeepLUsage = false;
 		}
@@ -158,7 +158,8 @@
 					}}
 				/>
 
-				<FormPasswordInput
+				<FormTextInput
+					type="password"
 					label={m.settings_translation_api_key_label()}
 					description="OpenAI API key"
 					value={config.metadata.translation?.openai?.api_key ?? ''}
@@ -211,7 +212,8 @@
 					}}
 				/>
 
-				<FormPasswordInput
+				<FormTextInput
+					type="password"
 					label={m.settings_translation_openai_compatible_api_key_label()}
 					description={m.settings_translation_openai_compatible_api_key_desc()}
 					value={config.metadata.translation?.['openai_compatible']?.api_key ?? ''}
@@ -277,7 +279,8 @@
 					}}
 				/>
 
-				<FormPasswordInput
+				<FormTextInput
+					type="password"
 					label={m.settings_translation_api_key_label()}
 					description={m.settings_translation_anthropic_api_key_desc()}
 					value={config.metadata.translation?.anthropic?.api_key ?? ''}
@@ -315,7 +318,8 @@
 					}}
 				/>
 
-				<FormPasswordInput
+				<FormTextInput
+					type="password"
 					label={m.settings_translation_api_key_label()}
 					description={m.settings_translation_deepl_api_key_desc()}
 					value={config.metadata.translation?.deepl?.api_key ?? ''}
@@ -405,7 +409,8 @@
 					}}
 				/>
 
-				<FormPasswordInput
+				<FormTextInput
+					type="password"
 					label={m.settings_translation_api_key_label()}
 					description={m.settings_translation_google_api_key_desc()}
 					value={config.metadata.translation?.google?.api_key ?? ''}
