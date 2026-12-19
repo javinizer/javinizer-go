@@ -8,8 +8,6 @@ import {
 	readInitialSelectedProfileId,
 	readStoredPath,
 	readStoredProfile,
-	resolveEffectiveBrowseMode,
-	resolveSettingsOperationMode,
 	sameSelection,
 	saveStoredPath,
 	saveStoredProfile,
@@ -55,13 +53,10 @@ describe('browse-helpers', () => {
 		expect(sameSelection(['/a.mp4'], ['/c.mp4'])).toBe(false);
 	});
 
-	it('resolves operation mode and implied in-place mode', () => {
+	it('detects implied in-place mode', () => {
 		const baseConfig = {
 			output: { operation_mode: 'in-place', folder_format: '', subfolder_format: [] },
 		} as unknown as Config;
-
-		expect(resolveSettingsOperationMode(null)).toBe('organize');
-		expect(resolveSettingsOperationMode(baseConfig)).toBe('in-place');
 
 		expect(isBrowseInPlaceImplied('/media', '/media', baseConfig)).toBe(true);
 		expect(isBrowseInPlaceImplied('/out', '/media', baseConfig)).toBe(false);
@@ -70,23 +65,5 @@ describe('browse-helpers', () => {
 				output: { folder_format: '<ID>' },
 			} as unknown as Config),
 		).toBe(false);
-
-		expect(
-			resolveEffectiveBrowseMode({
-				isInPlaceImplied: true,
-				operationModeOverride: 'organize',
-				operationModeOverrideTouched: true,
-				config: baseConfig,
-			}),
-		).toBe('in-place-norenamefolder');
-
-		expect(
-			resolveEffectiveBrowseMode({
-				isInPlaceImplied: false,
-				operationModeOverride: 'preview',
-				operationModeOverrideTouched: false,
-				config: baseConfig,
-			}),
-		).toBe('in-place');
 	});
 });

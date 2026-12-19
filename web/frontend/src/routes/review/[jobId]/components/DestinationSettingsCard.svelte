@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { OrganizePreviewResponse } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import { FolderOpen } from 'lucide-svelte';
@@ -29,9 +28,6 @@
 
 	let opMode = $derived(effectiveOperationMode || 'organize');
 	let needsDestination = $derived(opMode === 'organize');
-	let isInPlaceImplied = $derived(
-		effectiveOperationMode === 'organize' && opMode === 'in-place-norenamefolder'
-	);
 
 	function getOperationLabel(mode?: string): string {
 		switch (mode) {
@@ -90,7 +86,7 @@
 				</select>
 				<p class="text-xs text-muted-foreground">
 					{#if organizeOperation === 'hardlink'}
-						Hard links require source and destination on the same filesystem.
+						{m.review_op_hardlink_desc()}
 					{:else if organizeOperation === 'softlink'}
 						{m.review_op_softlink_desc()}
 					{:else if organizeOperation === 'copy'}
@@ -104,11 +100,6 @@
 			<p class="text-xs text-muted-foreground">
 				{m.review_files_stay_in_place({ label: getOperationLabel(opMode) })}
 			</p>
-			{#if isInPlaceImplied}
-				<p class="text-xs text-primary mt-1">
-					{m.review_auto_switched_organize()}
-				</p>
-			{/if}
 		{/if}
 
 		<div class="grid gap-3 md:grid-cols-2">

@@ -1,4 +1,4 @@
-import type { BatchApplyPlan, Config, NFOOutputPolicy, OperationMode } from '$lib/api/types';
+import type { BatchApplyPlan, Config, NFOOutputPolicy } from '$lib/api/types';
 import { hasNoOutput, normalizeApplyPlan, normalizePersistedApplyPlan } from '$lib/apply-plan';
 import type { BrowseBootstrap } from '$lib/browse-bootstrap';
 
@@ -7,7 +7,7 @@ export const STORAGE_KEY_PROFILE = 'javinizer_selected_profile';
 export const STORAGE_KEY_INPUT = 'javinizer_input_path';
 export const STORAGE_KEY_OUTPUT = 'javinizer_output_path';
 export const STORAGE_KEY_RECURSIVE = 'javinizer_filebrowser_recursive';
-export const STORAGE_KEY_PLANS = 'javinizer_browse_plans';
+const STORAGE_KEY_PLANS = 'javinizer_browse_plans';
 
 type RememberedPlan = BatchApplyPlan & { nfoOverride?: NFOOutputPolicy };
 
@@ -108,16 +108,6 @@ export function sameSelection(a: string[], b: string[]): boolean {
 	return a.every((f) => setB.has(f));
 }
 
-export function resolveSettingsOperationMode(config: Config | null | undefined): OperationMode {
-	if (config) {
-		const mode = config.output?.operation_mode;
-		if (mode && typeof mode === 'string') {
-			return mode as OperationMode;
-		}
-	}
-	return 'organize';
-}
-
 export function isBrowseInPlaceImplied(
 	destinationPath: string,
 	initialPath: string,
@@ -128,22 +118,4 @@ export function isBrowseInPlaceImplied(
 	if (output?.folder_format) return false;
 	if (output?.subfolder_format && output.subfolder_format.length > 0) return false;
 	return true;
-}
-
-export function resolveEffectiveBrowseMode(params: {
-	isInPlaceImplied: boolean;
-	operationModeOverride: OperationMode;
-	operationModeOverrideTouched: boolean;
-	config: Config | null | undefined;
-}): OperationMode {
-	const { isInPlaceImplied, operationModeOverride, operationModeOverrideTouched, config } = params;
-	if (
-		isInPlaceImplied &&
-		(operationModeOverride === 'organize' || operationModeOverride === 'in-place')
-	) {
-		return 'in-place-norenamefolder';
-	}
-	return operationModeOverrideTouched
-		? operationModeOverride
-		: resolveSettingsOperationMode(config);
 }

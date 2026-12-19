@@ -21,19 +21,13 @@ export interface ProxyStore {
 	globalProxyTestResult: TestResult | null;
 	globalFlareSolverrTestResult: TestResult | null;
 	verificationTokens: Record<string, string>;
-	proxyConfigBaseline: string;
-	flaresolverrConfigBaseline: string;
 	canSaveProfile: (profileName: string) => boolean;
-	canSaveGlobalProxy: () => boolean;
-	canSaveGlobalFlareSolverr: () => boolean;
 	updateProxyConfigBaseline: () => void;
 	checkProxyConfigDirty: () => boolean;
 	hasUnsavedProxyChanges: () => boolean;
 	canSafelySave: () => boolean;
 	buildVerificationTokenPayload: () => Record<string, string>;
 	isTestExpired: (result: TestResult | null | undefined) => boolean;
-	hasPendingProxyTests: () => boolean;
-	invalidateProfileTest: (profileName: string) => void;
 	invalidateGlobalProxyTest: () => void;
 	invalidateGlobalFlareSolverrTest: () => void;
 	getProxyProfileNames: () => string[];
@@ -48,7 +42,6 @@ export interface ProxyStore {
 	saveProxyProfile: (profileName: string) => Promise<void>;
 	runNamedProxyProfileTest: (profileName: string) => Promise<void>;
 	runProxyTest: (mode: 'direct' | 'flaresolverr') => Promise<void>;
-	updateScraperProfileRefs: (oldName: string, newName: string) => void;
 	clearTestResults: () => void;
 }
 
@@ -160,28 +153,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 
 	function isTestExpired(result: TestResult | null | undefined): boolean {
 		return !isTestValid(result, undefined, TEST_VALIDITY_MS);
-	}
-
-	function hasPendingProxyTests(): boolean {
-		const config = deps.getConfig();
-		const globalProxyEnabled = config?.scrapers?.proxy?.enabled ?? false;
-		const flaresolverrEnabled = config?.scrapers?.flaresolverr?.enabled ?? false;
-
-		if (
-			!globalProxyEnabled &&
-			!flaresolverrEnabled &&
-			Object.keys(profileTestResults).length === 0
-		) {
-			return false;
-		}
-
-		if (globalProxyEnabled && !canSaveGlobalProxy()) return true;
-		if (flaresolverrEnabled && !canSaveGlobalFlareSolverr()) return true;
-		for (const name of Object.keys(profileTestResults)) {
-			if (!canSaveProfile(name)) return true;
-		}
-
-		return false;
 	}
 
 	function invalidateProfileTest(profileName: string): void {
@@ -584,23 +555,13 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		get verificationTokens() {
 			return verificationTokens;
 		},
-		get proxyConfigBaseline() {
-			return proxyConfigBaseline;
-		},
-		get flaresolverrConfigBaseline() {
-			return flaresolverrConfigBaseline;
-		},
 		canSaveProfile,
-		canSaveGlobalProxy,
-		canSaveGlobalFlareSolverr,
 		updateProxyConfigBaseline,
 		checkProxyConfigDirty,
 		hasUnsavedProxyChanges,
 		canSafelySave,
 		buildVerificationTokenPayload,
 		isTestExpired,
-		hasPendingProxyTests,
-		invalidateProfileTest,
 		invalidateGlobalProxyTest,
 		invalidateGlobalFlareSolverrTest,
 		getProxyProfileNames,
@@ -611,7 +572,6 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		saveProxyProfile,
 		runNamedProxyProfileTest,
 		runProxyTest,
-		updateScraperProfileRefs,
 		clearTestResults,
 	};
 }

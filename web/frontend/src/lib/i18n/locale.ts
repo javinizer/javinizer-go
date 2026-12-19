@@ -153,7 +153,7 @@ export function resolveLocaleTag(raw: string): string | null {
 // and returns the first supported tag, falling back to the base locale.
 // Browsers send region-based tags (zh-CN, zh-TW); map to script-based tags
 // (zh-Hans, zh-Hant) which are what our catalogs use.
-export function resolveBrowserLocale(): string {
+function resolveBrowserLocale(): string {
 	if (!browser) return baseLocale;
 	const candidates = navigator.languages ?? [navigator.language];
 	for (const raw of candidates) {

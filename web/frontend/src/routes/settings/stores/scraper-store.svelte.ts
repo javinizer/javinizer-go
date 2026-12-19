@@ -26,13 +26,10 @@ export interface ScraperStore {
 	scraperSupportsProxyOptions: (scraper: ScraperItem) => boolean;
 	getRenderableScraperOptions: (scraper: ScraperItem) => ScraperOption[];
 	getScraperConfigNames: () => string[];
-	stripLegacyDownloadProxyFields: () => void;
 	getScraperProxyMode: (scraperName: string) => ScraperProxyMode;
 	setScraperProxyMode: (scraperName: string, mode: ScraperProxyMode) => void;
 	toggleExpanded: (index: number) => void;
-	toggleScraperRow: (index: number) => void;
 	onScraperRowKeydown: (event: KeyboardEvent, index: number) => void;
-	isInteractiveRowTarget: (target: EventTarget | null) => boolean;
 	onScraperRowClick: (event: MouseEvent, index: number) => void;
 	getOptionValue: (scraperName: string, optionKey: string) => string | number | boolean | undefined;
 	setOptionValue: (
@@ -40,15 +37,10 @@ export interface ScraperStore {
 		optionKey: string,
 		value: string | number | boolean,
 	) => void;
-	getNestedValue: (obj: Record<string, unknown> | undefined, path: string) => unknown;
 	setNestedValue: (obj: Record<string, unknown>, path: string, value: unknown) => void;
 	parseOptionNumber: (value: string) => number | undefined;
-	sanitizeHeaderValue: (value: string) => string;
 	handleScraperUserAgentInput: (e: Event) => void;
 	handleScraperRefererInput: (e: Event) => void;
-	updateConfigFromScrapers: () => void;
-	moveScraperUp: (index: number) => void;
-	moveScraperDown: (index: number) => void;
 	toggleScraper: (index: number) => void;
 	selectAllScrapers: () => void;
 	clearAllScrapers: () => void;
@@ -379,18 +371,6 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 		}
 	}
 
-	function moveScraperUp(index: number) {
-		if (index === 0) return;
-		[scrapers[index], scrapers[index - 1]] = [scrapers[index - 1], scrapers[index]];
-		updateConfigFromScrapers();
-	}
-
-	function moveScraperDown(index: number) {
-		if (index === scrapers.length - 1) return;
-		[scrapers[index], scrapers[index + 1]] = [scrapers[index + 1], scrapers[index]];
-		updateConfigFromScrapers();
-	}
-
 	async function toggleScraper(index: number) {
 		const scraper = scrapers[index];
 		const wasEnabled = scraper.enabled;
@@ -582,25 +562,17 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 		scraperSupportsProxyOptions,
 		getRenderableScraperOptions,
 		getScraperConfigNames,
-		stripLegacyDownloadProxyFields,
 		getScraperProxyMode,
 		setScraperProxyMode,
 		toggleExpanded,
-		toggleScraperRow,
 		onScraperRowKeydown,
-		isInteractiveRowTarget,
 		onScraperRowClick,
 		getOptionValue,
 		setOptionValue,
-		getNestedValue,
 		setNestedValue,
 		parseOptionNumber,
-		sanitizeHeaderValue,
 		handleScraperUserAgentInput,
 		handleScraperRefererInput,
-		updateConfigFromScrapers,
-		moveScraperUp,
-		moveScraperDown,
 		toggleScraper,
 		selectAllScrapers,
 		clearAllScrapers,

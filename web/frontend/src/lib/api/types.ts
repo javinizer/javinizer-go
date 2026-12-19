@@ -430,21 +430,6 @@ export interface BulkRescrapeResponse {
 	job: BatchJobResponse;
 }
 
-export interface DataSource {
-	source: string; // "scraper" or "nfo"
-	confidence: number; // 0.0-1.0
-	last_updated?: string; // ISO 8601 timestamp
-}
-
-export interface MergeStatistics {
-	total_fields: number;
-	from_scraper: number;
-	from_nfo: number;
-	merged_arrays: number;
-	conflicts_resolved: number;
-	empty_fields: number;
-}
-
 export interface FieldDifference {
 	field: string;
 	nfo_value?: string | number | boolean | null;
@@ -456,31 +441,6 @@ export interface FieldDifference {
 export interface ExistingNFOResponse {
 	existing_nfo?: Movie;
 	nfo_differences?: FieldDifference[];
-}
-
-export interface NFOComparisonRequest {
-	nfo_path?: string;
-	preset?: 'conservative' | 'gap-fill' | 'aggressive';
-	scalar_strategy?:
-		| 'prefer-nfo'
-		| 'prefer-scraper'
-		| 'preserve-existing'
-		| 'fill-missing-only'
-		| 'merge-arrays';
-	array_strategy?: 'merge' | 'replace';
-	selected_scrapers?: string[];
-}
-
-export interface NFOComparisonResponse {
-	movie_id: string;
-	nfo_exists: boolean;
-	nfo_path?: string;
-	nfo_data?: Movie;
-	scraped_data?: Movie;
-	merged_data?: Movie;
-	provenance?: Record<string, DataSource>;
-	merge_stats?: MergeStatistics;
-	differences?: FieldDifference[];
 }
 
 export interface BatchScrapeResponse {
@@ -738,8 +698,6 @@ export interface Actress {
 	thumb_edited?: boolean;
 }
 
-export type CreditOrigin = 'scrape' | 'user';
-
 export interface MovieCredit {
 	id?: number;
 	movie_content_id?: string;
@@ -800,8 +758,6 @@ export interface CollisionResolveRequest {
 	resolution: CollisionResolution;
 	target_actress_id?: number;
 }
-
-export type CollisionPolicy = 'block' | 'auto_keep' | 'auto_alias';
 
 export type ActressFilter =
 	| 'missing_dmm'
@@ -1685,21 +1641,6 @@ export interface DesktopUpgradeRequest {
 export interface DesktopUpgradeResponse {
 	status: 'up-to-date' | 'relaunching';
 	version?: string;
-}
-
-export type DesktopUpgradeState =
-	| 'idle'
-	| 'downloading'
-	| 'verifying'
-	| 'staging'
-	| 'swapping'
-	| 'relaunching'
-	| 'failed';
-
-export interface DesktopUpgradeStatus {
-	state: DesktopUpgradeState;
-	version?: string;
-	error?: string;
 }
 
 // Import/Export types

@@ -142,9 +142,6 @@ body {
 @utility bg-primary-faint {
 	background-color: hsl(var(--primary) / 0.04);
 }
-@utility bg-primary-soft {
-	background-color: hsl(var(--primary) / 0.07);
-}
 @utility bg-primary-tint {
 	background-color: hsl(var(--primary) / 0.1);
 }
@@ -174,9 +171,6 @@ body {
 }
 @utility border-primary-soft {
 	border-color: hsl(var(--primary) / 0.35);
-}
-@utility border-primary-strong {
-	border-color: hsl(var(--primary) / 0.6);
 }
 @utility border-destructive-soft {
 	border-color: hsl(var(--destructive) / 0.4);
