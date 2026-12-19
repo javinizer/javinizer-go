@@ -166,14 +166,8 @@ func (h *dumpHandler) startUpdate(c *gin.Context) {
 }
 
 func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
-	if !h.tryAcquireDumpOp() {
-		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "another dump operation is already in progress"})
-		return
-	}
-	taskDone := h.rt.TrackServerTask()
-	if taskDone == nil {
-		h.releaseDumpOp()
-		c.JSON(http.StatusServiceUnavailable, gin.H{errorResponseKey: "server is shutting down"})
+	taskDone, ok := h.beginDumpOp(c)
+	if !ok {
 		return
 	}
 	h.mu.Lock()
@@ -215,23 +209,12 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 
 	watchdog := newStallWatchdog(stallTimeout)
 
-	var (
-		progressMu     sync.Mutex
-		lastProgressAt time.Time
-		progressSeen   bool
-	)
+	throttledBroadcast := newThrottledProgress(500*time.Millisecond, func(bytes, total int64) {
+		h.broadcastProgress("downloading", bytes, total, "")
+	})
 	progress := func(bytes, total int64) {
 		watchdog.Ping()
-		progressMu.Lock()
-		now := time.Now()
-		if progressSeen && now.Sub(lastProgressAt) < 500*time.Millisecond {
-			progressMu.Unlock()
-			return
-		}
-		progressSeen = true
-		lastProgressAt = now
-		progressMu.Unlock()
-		h.broadcastProgress("downloading", bytes, total, "")
+		throttledBroadcast(bytes, total)
 	}
 
 	// Run the download in a background goroutine. The HTTP response is already
@@ -287,23 +270,23 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 				watchdog.Stop()
 				close(streamConsumed)
 			})}
-			var unlockReload func()
+			var releaseSwap func()
+			swapStarted := false
 			impRes, importErr := r18devdump.Import(ctx, r, path, r18devdump.ImportOptions{
 				SourceURL:  d.FinalURL,
 				SourceDate: d.SourceDate,
 				BeforeSwap: func() error {
-					h.dumpMu.Lock()
-					unlockReload = h.rt.LockReload()
-					old := h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(nil)
-					if old != nil {
-						_ = old.Close()
+					release, err := h.acquireDumpSwapLock(ctx)
+					if err != nil {
+						return err
 					}
+					releaseSwap = release
+					swapStarted = true
 					return nil
 				},
 				AfterSwap: func() {
-					defer h.dumpMu.Unlock()
-					defer unlockReload()
-					unlockReload = nil
+					defer releaseSwap()
+					releaseSwap = nil
 					if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 						logging.Warnf("r18dev dump downloaded but hot-swap failed: %v", reloadErr)
 					}
@@ -311,14 +294,11 @@ func (h *dumpHandler) startDownloadOrUpdate(c *gin.Context, updateOnly bool) {
 			})
 			_ = impRes
 			if importErr != nil {
-				// Import failed — restore the old dump handle so the scraper
-				// can keep using the existing dump. The old file is intact
-				// (Import writes to .tmp and only renames on success). Skip the
-				// rebuild when no dump exists yet — reloading would only log a
-				// bogus "hot-swapped" line for a missing file.
-				if _, statErr := os.Stat(path); statErr == nil {
-					if reloadErr := h.reloadDump(path); reloadErr != nil {
-						logging.Warnf("r18dev dump: failed to restore handle after import error: %v", reloadErr)
+				if swapStarted || ctx.Err() == nil {
+					if _, statErr := os.Stat(path); statErr == nil {
+						if reloadErr := h.reloadDump(path); reloadErr != nil {
+							logging.Warnf("r18dev dump: failed to restore handle after import error: %v", reloadErr)
+						}
 					}
 				}
 				return importErr
@@ -545,11 +525,8 @@ func (h *dumpHandler) clearDump(c *gin.Context) {
 
 	// Close the active dump handle before deleting so the SQLite file can
 	// be removed on Windows (which blocks deletion of open files).
-	unlockReload := h.rt.LockReload()
+	unlockReload := h.detachActiveDumpLocked()
 	defer unlockReload()
-	if old := h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(nil); old != nil {
-		_ = old.Close()
-	}
 
 	// Remove the dump DB and its WAL/SHM sidecars. Report failure if the
 	// main DB file can't be deleted (sidecar failures are non-fatal).
