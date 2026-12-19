@@ -1604,8 +1604,6 @@
   "review_field_title": "标题",
   "review_field_trailer_url": "预告片 URL",
   "review_fields_aria": "字段",
-  "review_fields_will_change": "将更改 {count} 个字段",
-  "review_fields_will_change_one": "将更改 {count} 个字段",
   "review_file_operation_label": "文件操作",
   "review_files_organized_in_dir": "文件将连同元数据、图片和 NFO 文件整理到此目录中",
   "review_files_stay_in_place": "{label} — 文件保留在当前位置。",

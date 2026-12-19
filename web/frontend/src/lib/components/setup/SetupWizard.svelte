@@ -645,6 +645,45 @@
 			0 24px 60px -28px hsl(222 84% 4% / 0.25);
 	}
 
+	.content-card :global(.step-head) {
+		margin-bottom: 1.5rem;
+	}
+
+	.content-card :global(.step-badge) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		border-radius: 12px;
+		background: hsl(var(--primary) / 0.12);
+		color: hsl(var(--primary));
+		margin-bottom: 0.85rem;
+	}
+
+	.content-card :global(.step-title) {
+		font-size: 1.6rem;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+		line-height: 1.15;
+	}
+
+	.content-card :global(.step-sub) {
+		margin-top: 0.4rem;
+		color: hsl(var(--muted-foreground));
+		font-size: 0.92rem;
+		line-height: 1.5;
+	}
+
+	.content-card :global(.alert) {
+		border: 1px solid hsl(var(--destructive) / 0.4);
+		background: hsl(var(--destructive) / 0.1);
+		color: hsl(var(--destructive));
+		padding: 0.55rem 0.75rem;
+		border-radius: 0.5rem;
+		font-size: 0.85rem;
+	}
+
 	.stage-card {
 		position: absolute;
 		top: 0;

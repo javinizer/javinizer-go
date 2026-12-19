@@ -18,12 +18,6 @@ export interface ProxyProfile {
 	password?: string;
 }
 
-export interface GlobalProxyConfig {
-	enabled: boolean;
-	default_profile?: string;
-	profiles?: Record<string, ProxyProfile>;
-}
-
 /**
  * Determine proxy mode for a scraper based on global and scraper-specific config.
  * This must match backend ResolveScraperProxyMode logic exactly.

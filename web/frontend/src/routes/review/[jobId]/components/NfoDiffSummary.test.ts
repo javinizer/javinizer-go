@@ -19,10 +19,10 @@ vi.mock('$lib/paraglide/messages', () => ({
 	movie_field_trailer: () => 'Trailer URL',
 	movie_field_actresses: () => 'Actresses',
 	movie_field_genres: () => 'Genres',
-	review_fields_will_change: ({ count }: { count: number }) => `${count} fields will change`,
-	review_fields_will_change_one: ({ count }: { count: number }) => `${count} field will change`,
-	review_nfo_diff_fields: ({ count }: { count: number }) => `${count} fields differ from the existing NFO`,
-	review_nfo_diff_fields_one: ({ count }: { count: number }) => `${count} field differs from the existing NFO`,
+	review_nfo_diff_fields: ({ count }: { count: number }) =>
+		`${count} fields differ from the existing NFO`,
+	review_nfo_diff_fields_one: ({ count }: { count: number }) =>
+		`${count} field differs from the existing NFO`,
 	review_hide_unchanged_fields: () => 'Hide unchanged fields',
 	review_show_unchanged_fields: ({ count }: { count: number }) => `Show ${count} unchanged fields`,
 	review_nfo_value_label: () => 'Current NFO',

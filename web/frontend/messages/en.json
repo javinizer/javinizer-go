@@ -1633,8 +1633,6 @@
   "review_field_title": "Title",
   "review_field_trailer_url": "Trailer URL",
   "review_fields_aria": "Fields",
-  "review_fields_will_change": "{count} fields will change",
-  "review_fields_will_change_one": "{count} field will change",
   "review_file_operation_label": "File operation",
   "review_files_organized_in_dir": "Files will be organized with metadata, artwork, and NFO files in this directory",
   "review_files_stay_in_place": "{label} — files stay in their current location.",
