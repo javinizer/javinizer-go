@@ -5,6 +5,7 @@ on:
     branches: [ master, main, develop ]
   pull_request:
     branches: [ master, main, develop ]
+  merge_group:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
@@ -15,7 +16,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:
@@ -2049,3 +2050,51 @@ jobs:
 
     - name: Run CLI E2E suite
       run: make test-e2e-cli
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs:
+      - changes
+      - test
+      - coverage-gate
+      - linux-contracts
+      - race-tests
+      - lint
+      - vuln
+      - test-windows
+      - windows-owned-console
+      - windows-contracts
+      - windows-contracts-regressions
+      - primary-undo-macos
+      - frontend-tests
+      - build
+      - docker-build
+      - i18n-check
+      - fullstack-e2e
+      - offline-sync-e2e
+      - frontend-e2e
+      - static-e2e
+      - cli-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Check required job results
+      env:
+        NEEDS_JSON: ${{ toJson(needs) }}
+      run: |
+        python3 - <<'PY'
+        import json, os, sys
+
+        needs = json.loads(os.environ["NEEDS_JSON"])
+        failed = {
+            name: info.get("result")
+            for name, info in sorted(needs.items())
+            if info.get("result") not in ("success", "skipped")
+        }
+        for name, info in sorted(needs.items()):
+            print(f"{name}: {info.get('result')}")
+        if failed:
+            print(f"Failing jobs: {failed}", file=sys.stderr)
+            sys.exit(1)
+        PY

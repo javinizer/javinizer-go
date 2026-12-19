@@ -212,8 +212,8 @@ def validate_provenance(info, checkout, event, head, base, is_ancestor):
             raise ValueError('tested merge must contain declared head as second parent')
         if parents[0] != base and not is_ancestor(base, parents[0]):
             raise ValueError('tested merge must descend from declared base')
-    elif event != 'push' or checkout != head or base:
-        raise ValueError('only bound push or pull_request contexts are admitted')
+    elif event not in ('push', 'merge_group') or checkout != head or base:
+        raise ValueError('only bound push, merge_group, or pull_request contexts are admitted')
 
 
 def inventory(root):
