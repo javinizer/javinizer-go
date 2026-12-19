@@ -15,6 +15,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
@@ -101,24 +102,24 @@ func TestResolveMediaProxyProfileForHost(t *testing.T) {
 	}
 
 	t.Run("routes DMM artwork through per-scraper proxy when global default_profile is empty", func(t *testing.T) {
-		got := ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalNoDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{otherResolver, dmmProxyOnly})
+		got := httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalNoDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{otherResolver, dmmProxyOnly})
 		require.NotNil(t, got)
 		assert.Equal(t, "http://jp.example:8080", got.URL)
 	})
 
 	t.Run("prefers per-scraper download_proxy override over scraper proxy", func(t *testing.T) {
-		got := ResolveMediaProxyProfileForHost("pics.dmm.co.jp", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDownloadOverride})
+		got := httpclient.ResolveMediaProxyProfileForHost("pics.dmm.co.jp", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDownloadOverride})
 		require.NotNil(t, got)
 		assert.Equal(t, "http://dl.example:8080", got.URL)
 	})
 
 	t.Run("honors explicit direct per-scraper download_proxy and scraper proxy", func(t *testing.T) {
-		assert.Nil(t, ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDirectDownload}))
-		assert.Nil(t, ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDirectScraper}))
+		assert.Nil(t, httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDirectDownload}))
+		assert.Nil(t, httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmDirectScraper}))
 	})
 
 	t.Run("falls back to global default when matching scraper has nil overrides", func(t *testing.T) {
-		got := ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmInheritBoth})
+		got := httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmInheritBoth})
 		require.NotNil(t, got)
 		assert.Equal(t, "http://default.example:8080", got.URL)
 	})
@@ -126,11 +127,11 @@ func TestResolveMediaProxyProfileForHost(t *testing.T) {
 	t.Run("returns direct when global proxy circuit breaker is disabled", func(t *testing.T) {
 		disabledGlobal := globalWithDefault
 		disabledGlobal.Enabled = false
-		assert.Nil(t, ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", disabledGlobal, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmProxyOnly}))
+		assert.Nil(t, httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", disabledGlobal, models.ProxyConfig{}, []models.DownloadProxyResolver{dmmProxyOnly}))
 	})
 
 	t.Run("global output download_proxy takes precedence over per-scraper resolvers", func(t *testing.T) {
-		got := ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{Enabled: true, Profile: "dl"}, []models.DownloadProxyResolver{dmmProxyOnly})
+		got := httpclient.ResolveMediaProxyProfileForHost("awsimgsrc.dmm.com", globalWithDefault, models.ProxyConfig{Enabled: true, Profile: "dl"}, []models.DownloadProxyResolver{dmmProxyOnly})
 		require.NotNil(t, got)
 		assert.Equal(t, "http://dl.example:8080", got.URL)
 	})
@@ -172,7 +173,7 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 		},
 	}
 
-	client := NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
+	client := httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
 	defer client.CloseIdleConnections()
 
 	for i := 0; i < 2; i++ {
@@ -186,9 +187,9 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	_, err := client.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 
-	assert.NotNil(t, NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second))
-	assert.Nil(t, ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
-	require.NoError(t, CheckMediaURL("https://public.example/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, nil))
+	assert.NotNil(t, httpclient.NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second))
+	assert.Nil(t, httpclient.ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
+	require.NoError(t, httpclient.CheckMediaURL("https://public.example/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, nil))
 }
 
 func TestRuntimeSnapshot_DownloadProxyResolversAndPosterManager(t *testing.T) {
@@ -251,7 +252,7 @@ func TestNewAdaptiveMediaProxyHTTPClient_ProxiedScraperDomainRemoteDNSAndRedirec
 		},
 	}
 
-	client := NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
+	client := httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, resolvers, 5*time.Second, 2*time.Second)
 	defer client.CloseIdleConnections()
 
 	dmmReq, err := http.NewRequest(http.MethodGet, "http://pics.dmm.co.jp/ok.jpg", nil)

@@ -1,10 +1,8 @@
 package downloader
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,77 +112,35 @@ func (c *adaptiveDownloaderHTTPClient) selectProxyForRequest(req *http.Request) 
 	return nil
 }
 
-// resolveScraperDownloadProxy resolves per-scraper proxy settings using the global proxy config
-// provided in HTTPClientConfig. This mirrors models.ResolveScraperProxy but uses models.ProxyConfig
-// so the downloader does not import internal/config.
-//
-// Resolution order:
-//  1. If downloadOverride is enabled with a specific profile → use that profile
-//  2. If downloadOverride is enabled with no profile (Inherit) → use global proxy
-//  3. If no downloadOverride applies, check scraperProxy:
-//     a. If scraperProxy is enabled with a specific profile → use that profile
-//     b. If scraperProxy is enabled with no profile (Inherit) → use global proxy
-//     c. If scraperProxy is explicitly disabled → direct mode (no proxy)
-//     d. If scraperProxy is nil → use global proxy
 func (c *adaptiveDownloaderHTTPClient) resolveScraperDownloadProxy(downloadOverride, scraperProxy *models.ProxyConfig) *models.ProxyProfile {
 	globalCfg := c.httpCfg.GlobalProxyConfig
 	if globalCfg == nil || !globalCfg.Enabled {
-		// Global proxy disabled → direct mode
 		return nil
 	}
-
-	// Step 1-2: Check download override
-	if downloadOverride != nil {
-		if !downloadOverride.Enabled {
-			// Explicitly disabled → direct mode (no proxy)
-			return nil
+	effective := *globalCfg
+	if c.httpCfg.GlobalProxy != nil && effective.DefaultProfile == "" {
+		profiles := make(map[string]models.ProxyProfile, len(globalCfg.Profiles)+1)
+		for k, v := range globalCfg.Profiles {
+			profiles[k] = v
 		}
-		if downloadOverride.Profile != "" {
-			// Specific profile → use it
-			return c.resolveProfile(downloadOverride.Profile, globalCfg)
-		}
-		// Inherit mode → use global proxy (NOT scraper-level proxy)
-		return c.httpCfg.GlobalProxy
+		profiles["__global__"] = *c.httpCfg.GlobalProxy
+		effective.Profiles = profiles
+		effective.DefaultProfile = "__global__"
 	}
-
-	// Step 3: Check scraper proxy
-	if scraperProxy != nil {
-		if !scraperProxy.Enabled {
-			// Explicitly disabled → direct mode (no proxy)
-			return nil
-		}
-		if scraperProxy.Profile != "" {
-			// Specific profile → use it
-			return c.resolveProfile(scraperProxy.Profile, globalCfg)
-		}
-		// Inherit mode → use global proxy
-		return c.httpCfg.GlobalProxy
+	override := downloadOverride
+	if override == nil {
+		override = scraperProxy
 	}
-
-	// No override applies → return global proxy
-	return c.httpCfg.GlobalProxy
-}
-
-// resolveProfile looks up a named profile from the global config and fills in
-// missing credentials from the pre-resolved global proxy.
-func (c *adaptiveDownloaderHTTPClient) resolveProfile(profileName string, globalCfg *models.ProxyConfig) *models.ProxyProfile {
-	profile, ok := globalCfg.Profiles[profileName]
-	if !ok {
-		// Unknown profile → fall back to global proxy
-		return c.httpCfg.GlobalProxy
+	var resolved *models.ProxyProfile
+	if override != nil {
+		resolved = models.ResolveScraperProxy(effective, override)
+	} else {
+		resolved = models.ResolveGlobalProxy(effective)
 	}
-	resolved := profile
-	// Inherit credentials from global if omitted
-	if resolved.URL == "" && c.httpCfg.GlobalProxy != nil {
-		resolved.URL = c.httpCfg.GlobalProxy.URL
+	if resolved == nil || strings.TrimSpace(resolved.URL) == "" {
+		return nil
 	}
-	if resolved.Username == "" && c.httpCfg.GlobalProxy != nil {
-		resolved.Username = c.httpCfg.GlobalProxy.Username
-	}
-	if resolved.Password == "" && c.httpCfg.GlobalProxy != nil {
-		resolved.Password = c.httpCfg.GlobalProxy.Password
-	}
-	return &resolved
+	return resolved
 }
 
 func (c *adaptiveDownloaderHTTPClient) getOrCreateProxyClient(proxyProfile *models.ProxyProfile) (httpclient.HTTPClient, error) {
@@ -211,20 +167,7 @@ func (c *adaptiveDownloaderHTTPClient) getOrCreateProxyClient(proxyProfile *mode
 func setDownloadResponseHeaderTimeout(client httpclient.HTTPClient, idleTimeout time.Duration) {
 	if dc, ok := unwrapClient(client); ok {
 		if t, ok := dc.Transport.(*http.Transport); ok {
-			if idleTimeout > 0 {
-				t.ResponseHeaderTimeout = idleTimeout
-				t.TLSHandshakeTimeout = idleTimeout
-				if t.DialContext != nil {
-					origDial := t.DialContext
-					t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-						dialCtx, cancel := context.WithTimeout(ctx, idleTimeout)
-						defer cancel()
-						return origDial(dialCtx, network, addr)
-					}
-				} else {
-					t.DialContext = (&net.Dialer{Timeout: idleTimeout}).DialContext
-				}
-			}
+			httpclient.ApplyTransportHeaderTimeout(t, idleTimeout)
 		}
 	}
 }
@@ -238,16 +181,7 @@ func unwrapClient(client httpclient.HTTPClient) (*http.Client, bool) {
 
 func newFallbackDownloadClient(idleTimeout time.Duration) *http.Client {
 	base := http.DefaultTransport.(*http.Transport).Clone()
-	if idleTimeout > 0 {
-		base.ResponseHeaderTimeout = idleTimeout
-		base.TLSHandshakeTimeout = idleTimeout
-		origDial := base.DialContext
-		base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			dialCtx, cancel := context.WithTimeout(ctx, idleTimeout)
-			defer cancel()
-			return origDial(dialCtx, network, addr)
-		}
-	}
+	httpclient.ApplyTransportHeaderTimeout(base, idleTimeout)
 	base.Proxy = nil
 	return &http.Client{
 		Transport: base,

@@ -63,6 +63,10 @@ func ApplyTransportHeaderTimeout(t *http.Transport, idleTimeout time.Duration) {
 	}
 	t.ResponseHeaderTimeout = idleTimeout
 	t.TLSHandshakeTimeout = idleTimeout
+	if t.DialContext == nil {
+		t.DialContext = (&net.Dialer{Timeout: idleTimeout}).DialContext
+		return
+	}
 	origDial := t.DialContext
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		dialCtx, cancel := context.WithTimeout(ctx, idleTimeout)
