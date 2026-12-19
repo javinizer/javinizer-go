@@ -42,8 +42,9 @@ func TestCompareNFO_ScalarDiffAndBareCodeTitleContract(t *testing.T) {
 	})
 	runtime := testkit.GetTestRuntime(deps)
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), NewMovieDeps(deps.Repos.MovieRepo,
-		WithWorkflow(runtime.GetWorkflow), WithAllowedDirs(runtime.GetAPIConfig().AllowedDirectories)))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(runtime.GetWorkflow))
+	movieDeps.AllowedDirs = runtime.GetAPIConfig().AllowedDirectories
+	RegisterRoutes(router.Group("/api/v1"), movieDeps)
 
 	for _, tt := range []struct {
 		strategy string

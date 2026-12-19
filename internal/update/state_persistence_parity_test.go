@@ -34,7 +34,7 @@ func TestStatePersistencePathsKeepIdenticalFormat(t *testing.T) {
 			var decoded *updateState
 			require.NoError(t, json.Unmarshal(storeBytes, &decoded))
 			require.Equal(t, tc.state, decoded)
-			require.Equal(t, tc.state, store.GetState())
+			require.Equal(t, tc.state, getTestState(store))
 			for _, path := range []string{storePath, helperPath} {
 				_, err := fs.Stat(path + ".tmp")
 				require.True(t, os.IsNotExist(err))

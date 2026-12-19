@@ -35,7 +35,7 @@ func TestPathValidatorUnavailableSystemDirectoriesPreserveAccessPolicy(t *testin
 		}
 		return original(path)
 	}
-	validator := NewPathValidator(afero.NewOsFs(), []string{allowed}, []string{denied})
+	validator := NewPathValidatorWithUNC(afero.NewOsFs(), []string{allowed}, []string{denied}, false, nil)
 	canonical, err := validator.ValidateDir(allowed)
 	require.NoError(t, err)
 	expected, err := original(allowed)

@@ -5,7 +5,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/history"
-	"github.com/javinizer/javinizer-go/internal/models"
 
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/worker"
@@ -114,37 +113,9 @@ func (d *APIDeps) GetJobRepo() database.JobRepositoryInterface {
 	return d.Repos.JobRepo
 }
 
-// GetEventEmitter returns the event emitter used for batch progress events.
-func (d *APIDeps) GetEventEmitter() eventlog.EventEmitter {
-	return d.EventEmitter
-}
-
 // GetJobStore returns the in-memory batch job store.
 func (d *APIDeps) GetJobStore() worker.JobStoreInterface {
 	return d.JobStore
-}
-
-// ---------------------------------------------------------------------------
-// APIDeps — Scraper options helper
-// ---------------------------------------------------------------------------
-
-// scraperOptionsResult holds the display title and option entries for a scraper.
-type scraperOptionsResult struct {
-	DisplayTitle string
-	Options      []models.ScraperOption
-}
-
-// GetScraperOptions returns the display title and configurable options for the named scraper.
-// Returns (result, true) if found, or (zero, false) if the scraper is not registered.
-func (d *APIDeps) GetScraperOptions(name string) (scraperOptionsResult, bool) {
-	provider, exists := d.GetScraperLister().GetOptions(name)
-	if !exists {
-		return scraperOptionsResult{}, false
-	}
-	return scraperOptionsResult{
-		DisplayTitle: provider.DisplayTitle,
-		Options:      provider.Options,
-	}, true
 }
 
 // ---------------------------------------------------------------------------

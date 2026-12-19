@@ -74,9 +74,7 @@ type aviStreamHeader struct {
 	Frame               [4]uint16
 }
 
-// analyzeAVI parses AVI/RIFF container.
-// The ChunkReader-based parsing is available via analyzeAVIFromChunks for testability.
-// The primary implementation uses direct file seeking for compatibility with
+// analyzeAVI parses AVI/RIFF container using direct file seeking for compatibility with
 // AVI files that have mismatched chunk size declarations.
 func analyzeAVI(f FileReader) (*VideoInfo, error) {
 	_, err := f.Seek(0, io.SeekStart)
@@ -201,18 +199,6 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 
 	return info, nil
 }
-
-// analyzeAVIFromChunks parses AVI metadata from pre-read RIFF chunks.
-// This is the ChunkReader-based path for testability — it receives []byte
-// chunk data instead of *os.File, enabling unit tests without filesystem
-// dependencies. Production code uses analyzeAVI which handles real AVI files
-// with potential size declaration mismatches via file-level seeking.
-
-// parseAvihFromData parses the avih (main AVI header) from chunk data.
-
-// parseHdrlFromData parses the hdrl LIST chunk data (after the list type identifier).
-
-// parseStrlFromData parses a stream list (strl) from chunk data (after list type).
 
 // streamInfo holds parsed stream information
 type streamInfo struct {

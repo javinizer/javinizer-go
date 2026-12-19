@@ -27,10 +27,6 @@ const imageAcceptHeader = "image/avif,image/webp,image/apng,image/svg+xml,image/
 
 const defaultMediaMaxRetries = 2
 
-func (d *Downloader) download(ctx context.Context, url, destPath string, mediaType MediaType, options ...any) (*DownloadResult, error) {
-	return d.downloadAttempts(ctx, url, destPath, mediaType, 0, options...)
-}
-
 func (d *Downloader) downloadWithRetry(ctx context.Context, url, destPath string, mediaType MediaType, options ...any) (*DownloadResult, error) {
 	return d.downloadAttempts(ctx, url, destPath, mediaType, defaultMediaMaxRetries, options...)
 }
@@ -743,22 +739,6 @@ func (ro *retryableOperation) ExecuteWithRetry(ctx context.Context, attemptFn fu
 	}
 
 	return fmt.Errorf("download failed after %d attempt(s): %s returned %w", totalAttempts, url, lastErr)
-}
-
-// DownloadWithRetry downloads a file with exponential backoff retry logic for transient errors
-// It retries on HTTP 503, 500, 429 and network errors, but fails immediately on 404, 403, 401, 400
-// Exponential backoff formula: delay = min(100ms * 2^(retryAttempt-1), 10s) where retryAttempt starts at 1
-// Context cancellation is respected during backoff delays and HTTP requests
-func (d *Downloader) DownloadWithRetry(ctx context.Context, url, destPath string, maxRetries int) error {
-	op := &retryableOperation{
-		initialDelay: 100 * time.Millisecond,
-		maxDelay:     10 * time.Second,
-	}
-
-	return op.ExecuteWithRetry(ctx, func() error {
-		_, err := d.download(ctx, url, destPath, "")
-		return err
-	}, maxRetries, url)
 }
 
 // statusError represents an HTTP status code error

@@ -79,7 +79,7 @@ func TestPathValidator_Validate_Miss_StatNonNotExistError(t *testing.T) {
 	// Use a custom fs that returns a non-NotExist error on Stat
 	fs := &statErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
 
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.Error(t, err)
 	// The error should be ErrPathInvalid (not ErrPathNotExist)
@@ -93,7 +93,7 @@ func TestPathValidator_Validate_Miss_FileNotDir(t *testing.T) {
 	tempFile := filepath.Join(tempDir, "testfile.txt")
 	require.NoError(t, os.WriteFile(tempFile, []byte("test"), 0644))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempFile)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotDir))
@@ -106,7 +106,7 @@ func TestPathValidator_Validate_Miss_DirNotFile(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateFile(subDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotFile))
@@ -121,7 +121,7 @@ func TestPathValidator_Validate_Miss_DeniedPath(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(deniedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{deniedDir})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{deniedDir}, false, nil)
 	_, err := v.ValidateDir(deniedDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathInDenylist))
@@ -136,7 +136,7 @@ func TestPathValidator_Validate_Miss_OutsideAllowed(t *testing.T) {
 
 	otherDir := t.TempDir()
 
-	v := NewPathValidator(afero.NewOsFs(), []string{allowedDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{allowedDir}, nil, false, nil)
 	_, err := v.ValidateDir(otherDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathOutsideAllowed))
@@ -146,7 +146,7 @@ func TestPathValidator_Validate_Miss_OutsideAllowed(t *testing.T) {
 
 func TestPathValidator_Validate_Miss_NotExist(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 
 	nonExistent := filepath.Join(tempDir, "nonexistent")
 	_, err := v.ValidateDir(nonExistent)
@@ -162,7 +162,7 @@ func TestPathValidator_Miss_AllowEntryUnresolvable(t *testing.T) {
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
 	// Include an unresolvable allow entry alongside a valid one
-	v := NewPathValidator(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil, false, nil)
 
 	result, err := v.ValidateDir(subDir)
 	require.NoError(t, err)
@@ -176,7 +176,7 @@ func TestPathValidator_Miss_DenyEntryUnresolvable(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"}, false, nil)
 
 	result, err := v.ValidateDir(subDir)
 	require.NoError(t, err)
@@ -225,7 +225,7 @@ func TestPathValidator_CanonicalizePath_Miss_LstatError(t *testing.T) {
 	// Use a fs that returns a non-NotExist error on Stat/Lstat
 	fs := &statErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
 
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 	// canonicalizePath with a non-existent child path under an existing parent
 	// will call LstatIfPossible and get an error
 	nonExistent := filepath.Join(tempDir, "nonexistent", "child")
@@ -275,7 +275,7 @@ func TestPathValidator_Validate_RelativeCanonicalAbsError(t *testing.T) {
 		return origAbs(path)
 	}
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.ErrorIs(t, err, apperrors.ErrPathInvalid)
 }

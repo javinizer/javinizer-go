@@ -22,7 +22,7 @@ func TestPathValidatorRejectsSymlinkLoopAndSkipsUnresolvableDenyEntry(t *testing
 	}
 	valid := filepath.Join(root, "valid")
 	require.NoError(t, os.Mkdir(valid, 0700))
-	validator := NewPathValidator(afero.NewOsFs(), []string{root}, []string{loop})
+	validator := NewPathValidatorWithUNC(afero.NewOsFs(), []string{root}, []string{loop}, false, nil)
 	require.False(t, validator.IsDirAllowed(loop), "an unresolvable requested path must fail closed")
 	canonical, err := validator.ValidateDir(loop)
 	require.Empty(t, canonical)
@@ -41,8 +41,8 @@ func TestRuntimeBatchFactoryUnavailableAfterInvalidMatcherConfig(t *testing.T) {
 	cfg.Matching.RegexPattern = "["
 	rt := NewAPIRuntime(&APIDeps{})
 	rt.ReplaceReloadable(cfg, scraperutil.NewScraperRegistry())
-	require.Nil(t, rt.GetBatchJobFactory(), "invalid matcher must not produce a partially wired job factory")
-	require.Nil(t, rt.GetBatchJobFactory(), "repeated access remains safely unavailable")
+	require.Nil(t, rt.Snapshot().BatchJobFactory(), "invalid matcher must not produce a partially wired job factory")
+	require.Nil(t, rt.Snapshot().BatchJobFactory(), "repeated access remains safely unavailable")
 }
 
 func TestPathValidatorRejectsRelativePathAfterWorkingDirectoryRemoved(t *testing.T) {

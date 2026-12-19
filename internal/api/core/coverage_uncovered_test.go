@@ -282,22 +282,6 @@ func TestAPIDeps_GetBatchWorkflow(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// APIDeps.GetEventEmitter
-// ---------------------------------------------------------------------------
-
-func TestAPIDeps_GetEventEmitter(t *testing.T) {
-	cfg := &config.Config{System: config.SystemConfig{TempDir: "/tmp"}}
-	deps := &APIDeps{}
-	rt := NewAPIRuntime(deps)
-	rt.SetConfig(cfg)
-	rt.InitAPIConfig()
-
-	emitter := deps.GetEventEmitter()
-	assert.Nil(t, emitter, "EventEmitter is nil when not set on APIDeps")
-	_ = rt
-}
-
-// ---------------------------------------------------------------------------
 // APIDeps.GetWorkflow (scrape-only)
 // ---------------------------------------------------------------------------
 
@@ -328,55 +312,6 @@ func TestAPIDeps_GetWorkflow_WithValidConfig(t *testing.T) {
 
 	wf := rt.GetWorkflow()
 	assert.NotNil(t, wf)
-}
-
-// ---------------------------------------------------------------------------
-// APIDeps.GetScanOnlyWorkflow
-// ---------------------------------------------------------------------------
-
-func TestAPIDeps_GetScanOnlyWorkflow(t *testing.T) {
-	t.Run("creates scan-only workflow with valid config", func(t *testing.T) {
-		cfg := config.DefaultConfig(nil, nil)
-		cfg.Database.DSN = ":memory:"
-		db, err := database.New(database.ConfigFromAppConfig(cfg))
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = db.Close() })
-		require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-
-		_, err = config.Prepare(cfg)
-		require.NoError(t, err)
-
-		registry := scraperutil.NewScraperRegistry()
-		repos := db.Repositories()
-
-		deps := &APIDeps{
-			CoreDeps: &commandutil.CoreDeps{
-				ScraperRegistry: registry,
-				DB:              db,
-			},
-			Repos: repos,
-		}
-		rt := NewAPIRuntime(deps)
-		rt.SetConfig(cfg)
-		rt.InitAPIConfig()
-
-		wf, err := rt.GetScanOnlyWorkflow()
-		require.NoError(t, err)
-		assert.NotNil(t, wf)
-	})
-}
-
-// ---------------------------------------------------------------------------
-// APIDeps.GetScraperOptions — uncovered paths
-// ---------------------------------------------------------------------------
-
-func TestAPIDeps_GetScraperOptions_WithRegistry(t *testing.T) {
-	t.Run("returns false when scraper not found in populated registry", func(t *testing.T) {
-		registry := scraperutil.NewScraperRegistry()
-		deps := &APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: registry}}
-		_, ok := deps.GetScraperOptions("nonexistent_scraper_xyz")
-		assert.False(t, ok)
-	})
 }
 
 // ---------------------------------------------------------------------------
@@ -915,7 +850,7 @@ func TestPathValidator_Validate_StatPermissionError(t *testing.T) {
 	// We use a custom Fs that returns a permission error on Stat
 	fs := &statErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
 
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.Error(t, err)
 	// The error should be ErrPathInvalid (not ErrPathNotExist)

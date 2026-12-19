@@ -55,18 +55,6 @@ type PathValidator struct {
 	enforceAllowlist bool
 }
 
-// NewPathValidator creates a PathValidator with the given filesystem and access lists.
-// The fs parameter enables testable path operations (use afero.NewOsFs() in production).
-// An empty allow list denies all access (secure by default).
-func NewPathValidator(fs afero.Fs, allow, deny []string) *PathValidator {
-	return &PathValidator{
-		fs:               fs,
-		allow:            allow,
-		deny:             deny,
-		enforceAllowlist: true,
-	}
-}
-
 // NewPathValidatorWithUNC creates a PathValidator with UNC path settings for Windows.
 func NewPathValidatorWithUNC(fs afero.Fs, allow, deny []string, allowUNC bool, allowedUNCServers []string) *PathValidator {
 	return &PathValidator{
@@ -453,12 +441,6 @@ func isPathWithinCanonical(path, base string) bool {
 	// Block parent traversal (".." and "../foo"), cross-drive references,
 	// but allow filenames starting with ".." (like "..hidden" or "..dotfile")
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
-// IsPathWithin is the exported version of isPathWithinCanonical for use by
-// packages that need the unified path-within check.
-func IsPathWithin(path, base string) bool {
-	return isPathWithinCanonical(path, base)
 }
 
 // IsFilesystemRoot is the exported version of isFilesystemRoot for use by

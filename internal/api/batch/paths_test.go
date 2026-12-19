@@ -11,31 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestIsPathWithin(t *testing.T) {
-	tests := []struct {
-		name string
-		path string
-		base string
-		want bool
-	}{
-		{"same path", "/media/videos", "/media/videos", true},
-		{"direct child", "/media/videos/anime", "/media/videos", true},
-		{"deep child", "/media/videos/anime/2024", "/media/videos", true},
-		{"sibling is not within", "/media/photos", "/media/videos", false},
-		{"parent is not within", "/media", "/media/videos", false},
-		{"traversal attempt", "/media/../etc/passwd", "/media", false},
-		{"dot-prefixed child is within", "/media/videos/.Others", "/media/videos", true},
-		{"dot-dot child is within", "/media/videos/..hidden", "/media/videos", true},
-		{"dot-dot-slash traversal is not within", "/media/../etc", "/media", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, core.IsPathWithin(tt.path, tt.base))
-		})
-	}
-}
-
 func TestIsDirAllowed_OsFs(t *testing.T) {
 	fs := afero.NewOsFs()
 	dir := t.TempDir()

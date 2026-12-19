@@ -100,13 +100,13 @@ func TestNativeWindowsReparseFallbackContracts(t *testing.T) {
 		}
 		return filepath.EvalSymlinks(path)
 	})
-	validator := NewPathValidator(fs, []string{root}, nil)
+	validator := NewPathValidatorWithUNC(fs, []string{root}, nil, false, nil)
 	got, err := validator.ValidateDir(existing)
 	require.NoError(t, err)
 	require.Equal(t, existing, got)
 	require.Positive(t, seamCalls, "public validation must exercise the reparse fallback")
 	beforeDeny := seamCalls
-	denied := NewPathValidator(fs, []string{root}, []string{existing})
+	denied := NewPathValidatorWithUNC(fs, []string{root}, []string{existing}, false, nil)
 	_, err = denied.ValidateDir(existing)
 	require.ErrorIs(t, err, apperrors.ErrPathInDenylist, "reparse fallback must not bypass the configured denylist")
 	require.Greater(t, seamCalls, beforeDeny)

@@ -381,18 +381,6 @@ func (s *Service) StartBackgroundCheck(ctx context.Context, interval time.Durati
 	return done
 }
 
-// IsUpdateAvailable checks if an update is available without modifying state.
-func (s *Service) IsUpdateAvailable(ctx context.Context) (bool, error) {
-	state, _ := s.GetStatus(ctx)
-	return state.Available, nil
-}
-
-// GetLatestVersion returns the latest version without checking availability.
-func (s *Service) GetLatestVersion(ctx context.Context) (string, error) {
-	state, _ := s.GetStatus(ctx)
-	return state.Version, nil
-}
-
 // formatUpdateMessage creates a user-friendly message about an update.
 func formatUpdateMessage(current, latest string) string {
 	if latest == "" {

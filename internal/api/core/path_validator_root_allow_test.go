@@ -62,7 +62,7 @@ func TestEffectiveAllowedBase_RootResolvingDotUnderRootCWD(t *testing.T) {
 
 	t.Chdir("/")
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"."}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
 
 	canonicalBase, usable := v.effectiveAllowedBase(".")
 	assert.False(t, usable, "\".\" under CWD \"/\" should resolve to root and be unusable")
@@ -73,7 +73,7 @@ func TestEffectiveAllowedBase_DotUnderRealCWD(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Chdir(tempDir)
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"."}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
 
 	canonicalBase, usable := v.effectiveAllowedBase(".")
 	assert.True(t, usable, "\".\" under a real CWD should resolve to a non-root absolute path")
@@ -82,7 +82,7 @@ func TestEffectiveAllowedBase_DotUnderRealCWD(t *testing.T) {
 }
 
 func TestEffectiveAllowedBase_ExplicitRoot(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 
 	_, usable := v.effectiveAllowedBase("/")
 	assert.False(t, usable, "explicit \"/\" should be unusable")
@@ -154,7 +154,7 @@ func TestIsDirAllowed_DotUnderRootCWD_ReturnsFalse(t *testing.T) {
 	t.Chdir("/")
 
 	outsideDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"."}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
 
 	assert.False(t, v.IsDirAllowed(outsideDir),
 		"IsDirAllowed should return false for outside dir when \".\" resolves to root")
@@ -164,14 +164,14 @@ func TestIsDirAllowed_DotUnderRealCWD_ReturnsTrue(t *testing.T) {
 	tempDir := t.TempDir()
 	t.Chdir(tempDir)
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"."}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"."}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(tempDir),
 		"IsDirAllowed should return true for CWD dir when \".\" resolves to a real CWD")
 }
 
 func TestIsDirAllowed_ExplicitRoot_ReturnsFalse(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 
 	assert.False(t, v.IsDirAllowed(tempDir),
 		"IsDirAllowed should return false when allowlist is [\"/\"] (root = unusable)")
@@ -186,7 +186,7 @@ func TestIsDirAllowed_MixedRootAndValid(t *testing.T) {
 
 	validDir := t.TempDir()
 	outsideDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{".", validDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{".", validDir}, nil, false, nil)
 
 	assert.True(t, v.IsDirAllowed(validDir), "valid entry should allow its dir")
 	assert.False(t, v.IsDirAllowed(outsideDir), "outside dir should be denied")
@@ -217,7 +217,7 @@ func TestEffectiveAllowedBase_CanonicalizeError(t *testing.T) {
 	fs := afero.NewOsFs()
 	_, statErr := fs.Stat(base)
 	require.ErrorIs(t, statErr, os.ErrNotExist)
-	v := NewPathValidator(fs, []string{base}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{base}, nil, false, nil)
 
 	origEval := evalSymlinksFunc
 	t.Cleanup(func() { evalSymlinksFunc = origEval })
@@ -250,7 +250,7 @@ func TestIsFilesystemRoot_Exported(t *testing.T) {
 }
 
 func TestEffectiveAllowedBase_FilepathAbsError(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{"/tmp"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/tmp"}, nil, false, nil)
 
 	origAbs := filepathAbs
 	t.Cleanup(func() { filepathAbs = origAbs })

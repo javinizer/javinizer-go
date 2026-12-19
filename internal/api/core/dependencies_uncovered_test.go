@@ -8,7 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,37 +136,6 @@ func TestAPIDeps_GetPosterManager_NilConfig(t *testing.T) {
 	rt := NewAPIRuntime(deps)
 	pm := rt.GetPosterManager()
 	assert.Nil(t, pm)
-}
-
-func TestAPIDeps_GetScraperOptions(t *testing.T) {
-	t.Run("panics when CoreDeps is nil", func(t *testing.T) {
-		deps := &APIDeps{}
-		assert.Panics(t, func() {
-			deps.GetScraperOptions("r18dev")
-		}, "GetScraperOptions should panic when CoreDeps is nil")
-	})
-
-	t.Run("returns false when scraper not found", func(t *testing.T) {
-		registry := scraperutil.NewScraperRegistry()
-		deps := &APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: registry}}
-		_, ok := deps.GetScraperOptions("nonexistent")
-		assert.False(t, ok)
-	})
-
-	t.Run("returns display title and options when scraper is registered", func(t *testing.T) {
-		registry := scraperutil.NewScraperRegistry()
-		opts := []models.ScraperOption{{Key: "language", Label: "Language", Type: "select"}}
-		registry.Register(scraperutil.ScraperRegistration{
-			Name:        "r18dev",
-			Description: "R18.dev",
-			Options:     opts,
-		})
-		deps := &APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: registry}}
-		res, ok := deps.GetScraperOptions("r18dev")
-		require.True(t, ok)
-		assert.Equal(t, "R18.dev", res.DisplayTitle)
-		assert.Equal(t, opts, res.Options)
-	})
 }
 
 func TestAPIDeps_InvalidateWorkflowCaches(t *testing.T) {

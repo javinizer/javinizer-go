@@ -29,9 +29,9 @@ func TestMovieDeps_LiveHotReloadGetters(t *testing.T) {
 	var pg poster.PosterGenerator = first
 
 	deps := NewMovieDeps(nil,
-		WithAllowedDirs([]string{"/static"}),
-		WithAllowedDirsFn(func() []string { return dirs }),
-		WithPosterGen(&stubPosterGen{id: "static"}),
+		func(d *MovieDeps) { d.AllowedDirs = []string{"/static"} },
+		func(d *MovieDeps) { d.AllowedDirsFn = func() []string { return dirs } },
+		func(d *MovieDeps) { d.PosterGen = &stubPosterGen{id: "static"} },
 		WithPosterGenFn(func() poster.PosterGenerator { return pg }),
 	)
 

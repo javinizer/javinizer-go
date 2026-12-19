@@ -118,8 +118,7 @@ func (s *stateStore) SaveState(state *updateState) error {
 		return nil
 	}
 	// Cache a defensive copy so caller-owned *updateState values cannot mutate
-	// store state outside the lock (matches LoadState/GetState/SetState copy
-	// semantics).
+	// store state outside the lock (matches LoadState copy semantics).
 	cached := *state
 	s.state = &cached
 	return nil
@@ -140,39 +139,6 @@ func (s *stateStore) ShouldCheck() bool {
 	}
 
 	return time.Since(checkedAt) >= s.interval
-}
-
-// ClearState clears the cached state.
-func (s *stateStore) ClearState() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.state = nil
-	return s.fs.Remove(s.path)
-}
-
-// SetState sets the state directly without file I/O (for testing).
-func (s *stateStore) SetState(state *updateState) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// Store a copy to prevent external mutation
-	copy := *state
-	s.state = &copy
-}
-
-// GetState returns the current state (thread-safe).
-// Returns a copy to prevent race conditions.
-func (s *stateStore) GetState() *updateState {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.state == nil {
-		return nil
-	}
-	// Return a copy to prevent race conditions
-	copy := *s.state
-	return &copy
 }
 
 // loadStateFromFile loads state from file using the provided filesystem.
@@ -217,41 +183,6 @@ func saveStateToFile(fs afero.Fs, path string, state *updateState) error {
 	}
 
 	return nil
-}
-
-// writeTestState writes an update state file for testing using the OS filesystem.
-func writeTestState(path, ver, checkedAt string, available, prerelease bool, source UpdateSource) error {
-	return writeTestStateWithFs(afero.NewOsFs(), path, ver, checkedAt, available, prerelease, source)
-}
-
-// writeTestStateWithFs writes an update state file for testing using the provided filesystem.
-func writeTestStateWithFs(fs afero.Fs, path, ver, checkedAt string, available, prerelease bool, source UpdateSource) error {
-	state := &updateState{
-		Version:    ver,
-		CheckedAt:  checkedAt,
-		Available:  available,
-		Prerelease: prerelease,
-		Source:     source,
-	}
-	return saveStateToFile(fs, path, state)
-}
-
-// writeTestStateWithError writes an update state file with an error message for testing using the OS filesystem.
-func writeTestStateWithError(path, ver, checkedAt string, available, prerelease bool, source UpdateSource, errMsg string) error {
-	return writeTestStateWithErrorFs(afero.NewOsFs(), path, ver, checkedAt, available, prerelease, source, errMsg)
-}
-
-// writeTestStateWithErrorFs writes an update state file with an error message for testing using the provided filesystem.
-func writeTestStateWithErrorFs(fs afero.Fs, path, ver, checkedAt string, available, prerelease bool, source UpdateSource, errMsg string) error {
-	state := &updateState{
-		Version:    ver,
-		CheckedAt:  checkedAt,
-		Available:  available,
-		Prerelease: prerelease,
-		Source:     source,
-		Error:      errMsg,
-	}
-	return saveStateToFile(fs, path, state)
 }
 
 // defaultCheckInterval is the default interval between update checks.

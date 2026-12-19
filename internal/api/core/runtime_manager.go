@@ -563,24 +563,6 @@ func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 	)
 }
 
-// GetBatchJobFactory returns a cached BatchJobFactoryInterface for constructing batch jobs
-// and phase configurations. The factory is lazily initialized on first access using the
-// current APIConfig snapshot, matcher, and poster manager. Invalidated on config reload
-// so the next call rebuilds from fresh config.
-//
-// Per DEEP-4: previously, GetBatchJobFactory on APIDeps constructed a fresh factory on
-// every call, re-reading APIConfig and creating a new ScrapePosterGenerator each time.
-// Caching in APIRuntime avoids repeated construction for the same config/matcher/posterGen.
-func (r *APIRuntime) GetBatchJobFactory() worker.BatchJobFactoryInterface {
-	r.reloadMu.RLock()
-	defer r.reloadMu.RUnlock()
-	f := r.batchJobFactory.Get()
-	if f == nil {
-		return nil
-	}
-	return f.(worker.BatchJobFactoryInterface)
-}
-
 // NewMatcher constructs a matcher.MatcherInterface from the current APIConfig snapshot.
 // This keeps matcher construction knowledge in the deps layer so that API handlers
 // don't need to import the matcher package directly.
@@ -598,16 +580,6 @@ func (r *APIRuntime) GetBatchWorkflow(jobID string) (workflow.WorkflowInterface,
 		return nil, err
 	}
 	return factory.NewWorkflow(jobID)
-}
-
-// GetScanOnlyWorkflow constructs a scan-only workflow from the cached factory.
-// Per DEEP-8: uses the single cached factory instead of a separate scan-only factory.
-func (r *APIRuntime) GetScanOnlyWorkflow() (workflow.WorkflowInterface, error) {
-	factory, err := r.getWorkflowFactory()
-	if err != nil {
-		return nil, err
-	}
-	return factory.NewScanOnlyWorkflow(), nil
 }
 
 // GetPosterGen returns the cached PosterGenerator from the workflow factory's

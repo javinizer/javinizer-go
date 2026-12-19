@@ -53,15 +53,6 @@ func (noopJobPersistence) DeleteJobFromDB(_ string) error                   { re
 func (noopJobPersistence) LoadJobs(_ context.Context) ([]models.Job, error) { return nil, nil }
 func (noopJobPersistence) UpsertJob(_ *models.Job) error                    { return nil }
 
-// NewDBJobPersistence returns a database-backed JobPersistencer.
-// jobRepo may be nil; the implementation handles nil-checks internally
-// (returning errors for operations that require a repo).
-func NewDBJobPersistence(jobRepo database.JobRepositoryInterface) JobPersistencer {
-	return &dbJobPersistence{
-		jobRepo: jobRepo,
-	}
-}
-
 // dbJobPersistence is the database-backed implementation of JobPersistencer.
 type dbJobPersistence struct {
 	jobRepo database.JobRepositoryInterface

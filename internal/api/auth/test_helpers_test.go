@@ -56,8 +56,8 @@ func NewServer(deps *core.APIDeps) *gin.Engine {
 	jobsDeps := jobs.NewJobDeps(deps.Repos.JobRepo, deps.Repos.BatchFileOpRepo, deps.JobStore, deps.Reverter, deps.EventEmitter, testkit.GetTestRuntime(deps).GetAPIConfig().AllowRevert)
 	movieDeps := movie.NewMovieDeps(deps.Repos.MovieRepo,
 		movie.WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow),
-		movie.WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories),
 	)
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 	tokenSvc := token.NewTokenService(deps.Repos.ApiTokenRepo)
 
 	movie.RegisterRoutes(protected, movieDeps)

@@ -50,84 +50,6 @@ func TestMockExecRunner_OutputError(t *testing.T) {
 	assert.Equal(t, "command not found", err.Error())
 }
 
-// --- readChunk: error path (non-EOF read error during data) ---
-
-func TestReadChunk_ReadDataError(t *testing.T) {
-	// Create a reader that returns a specific error on Read (not EOF/UnexpectedEOF)
-	cr := NewChunkReader(&partialErrorReader{
-		headerErr: nil, // header reads fine
-		dataErr:   errors.New("disk read error"),
-	})
-
-	_, err := cr.readChunk()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read")
-	assert.Contains(t, err.Error(), "disk read error")
-}
-
-// --- readChunk: padding read error (non-EOF) ---
-
-func TestReadChunk_PaddingReadError(t *testing.T) {
-	var buf bytes.Buffer
-	// Write chunk header with odd size
-	buf.Write([]byte("avih"))
-	binary.Write(&buf, binary.LittleEndian, uint32(3))
-	buf.Write([]byte{0x01, 0x02, 0x03})
-	// No padding byte — and the reader will error when trying to read it
-
-	cr := NewChunkReader(&errorAfterDataReader{
-		data:        buf.Bytes(),
-		paddingErr:  errors.New("padding read error"),
-		bytesToRead: len(buf.Bytes()),
-	})
-
-	chunk, err := cr.readChunk()
-	// If the padding read returns a non-EOF error, it should propagate
-	if err != nil {
-		assert.Contains(t, err.Error(), "failed to skip word-alignment byte")
-	} else {
-		// If chunk was returned, the padding EOF was treated gracefully
-		assert.Equal(t, "avih", chunk.FourCC)
-	}
-}
-
-// --- readChunk: even-sized chunk with full data ---
-
-func TestReadChunk_FullDataRead(t *testing.T) {
-	var buf bytes.Buffer
-	buf.Write([]byte("strh"))
-	binary.Write(&buf, binary.LittleEndian, uint32(6))
-	buf.Write([]byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06})
-
-	cr := NewChunkReader(bytes.NewReader(buf.Bytes()))
-	chunk, err := cr.readChunk()
-	require.NoError(t, err)
-	assert.Equal(t, "strh", chunk.FourCC)
-	assert.Equal(t, uint32(6), chunk.Size)
-	assert.Equal(t, []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}, chunk.Data)
-}
-
-// --- ReadChunks: error reading chunk data (non-EOF) propagates up ---
-
-func TestReadChunks_ChunkReadError(t *testing.T) {
-	// Build RIFF header + form type, then a chunk header that claims data
-	// but the data reader will error
-	var buf bytes.Buffer
-	buf.Write([]byte("RIFF"))
-	binary.Write(&buf, binary.LittleEndian, uint32(100))
-	buf.Write([]byte("AVI "))
-	buf.Write([]byte("avih"))
-	binary.Write(&buf, binary.LittleEndian, uint32(50))
-	// Only a few bytes instead of 50 — will cause UnexpectedEOF which is handled gracefully
-
-	cr := NewChunkReader(bytes.NewReader(buf.Bytes()))
-	formType, chunks, err := cr.ReadChunks()
-	// UnexpectedEOF in chunk data returns partial data, not error
-	require.NoError(t, err)
-	assert.Equal(t, "AVI ", formType)
-	require.Len(t, chunks, 1)
-}
-
 // --- MKV: parseSegment with zero size (uses er.r directly) ---
 
 func TestParseSegment_ZeroSize(t *testing.T) {
@@ -908,51 +830,6 @@ func TestAnalyzeAVI_NonAVIFormType(t *testing.T) {
 }
 
 // --- Helper types ---
-
-// partialErrorReader returns a valid chunk header then errors on data read.
-type partialErrorReader struct {
-	headerErr  error
-	dataErr    error
-	headerRead bool
-}
-
-func (r *partialErrorReader) Read(p []byte) (int, error) {
-	if !r.headerRead {
-		// Return a valid chunk header first
-		var buf bytes.Buffer
-		buf.Write([]byte("avih"))
-		binary.Write(&buf, binary.LittleEndian, uint32(10))
-		n := copy(p, buf.Bytes())
-		r.headerRead = true
-		return n, nil
-	}
-	return 0, r.dataErr
-}
-
-func (r *partialErrorReader) Seek(_ int64, _ int) (int64, error) {
-	return 0, nil
-}
-
-// errorAfterDataReader returns valid data up to a point, then errors on padding read.
-type errorAfterDataReader struct {
-	data        []byte
-	paddingErr  error
-	bytesToRead int
-	readPos     int
-}
-
-func (r *errorAfterDataReader) Read(p []byte) (int, error) {
-	if r.readPos < len(r.data) {
-		n := copy(p, r.data[r.readPos:])
-		r.readPos += n
-		return n, nil
-	}
-	return 0, r.paddingErr
-}
-
-func (r *errorAfterDataReader) Seek(_ int64, _ int) (int64, error) {
-	return 0, nil
-}
 
 // namelessFileReader implements FileReader but not fileReaderStat.
 type namelessFileReader struct{}

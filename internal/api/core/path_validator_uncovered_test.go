@@ -20,7 +20,7 @@ func TestPathValidator_ValidateFile_Uncovered_ValidFile(t *testing.T) {
 	tempFile := filepath.Join(tempDir, "testfile.txt")
 	require.NoError(t, os.WriteFile(tempFile, []byte("test"), 0644))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	validPath, err := v.ValidateFile(tempFile)
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(validPath))
@@ -31,7 +31,7 @@ func TestPathValidator_ValidateFile_Uncovered_DirInsteadOfFile(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateFile(subDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotFile))
@@ -39,7 +39,7 @@ func TestPathValidator_ValidateFile_Uncovered_DirInsteadOfFile(t *testing.T) {
 
 func TestPathValidator_ValidateFile_Uncovered_EmptyAllowlist(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{}, nil, false, nil)
 	_, err := v.ValidateFile(tempDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrAllowedDirsEmpty))
@@ -48,18 +48,18 @@ func TestPathValidator_ValidateFile_Uncovered_EmptyAllowlist(t *testing.T) {
 // --- PathValidator.IsDirAllowed uncovered ---
 
 func TestPathValidator_IsDirAllowed_Uncovered_EmptyAllowlist(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed("/any/path"))
 }
 
 func TestPathValidator_IsDirAllowed_Uncovered_NilAllowDeny(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), nil, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), nil, nil, false, nil)
 	assert.False(t, v.IsDirAllowed("/any/path"))
 }
 
 func TestPathValidator_IsDirAllowed_Uncovered_ValidPath(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(tempDir))
 }
 
@@ -70,7 +70,7 @@ func TestPathValidator_IsDirAllowed_Uncovered_DeniedPath(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(deniedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{deniedDir})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{deniedDir}, false, nil)
 	assert.False(t, v.IsDirAllowed(deniedDir))
 	assert.True(t, v.IsDirAllowed(allowedDir))
 }
@@ -83,7 +83,7 @@ func TestPathValidator_IsDirAllowed_Uncovered_SystemDeniedPath(t *testing.T) {
 		t.Skip("/proc doesn't exist on this system")
 	}
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed("/proc"))
 }
 
@@ -91,7 +91,7 @@ func TestPathValidator_IsDirAllowed_Uncovered_SystemDeniedPath(t *testing.T) {
 
 func TestPathValidator_IsAllowed_Uncovered_BlankAllowEntry(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"", "  ", tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  ", tempDir}, nil, false, nil)
 	// The validate() method checks for valid entries in the allowlist,
 	// but isAllowed() operates on already-resolved paths. Blank entries are skipped.
 	// With a valid entry present, the tempDir should be allowed.
@@ -102,7 +102,7 @@ func TestPathValidator_IsAllowed_Uncovered_BlankAllowEntry(t *testing.T) {
 }
 
 func TestPathValidator_IsAllowed_Uncovered_AllBlankEntries(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{"", "  "}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  "}, nil, false, nil)
 	assert.False(t, v.isAllowed("/any/path"))
 }
 
@@ -113,7 +113,7 @@ func TestPathValidator_IsDenied_Uncovered_CustomDenyList(t *testing.T) {
 	deniedDir := filepath.Join(tempDir, "denied")
 	require.NoError(t, os.Mkdir(deniedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{deniedDir})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{deniedDir}, false, nil)
 	// Test via ValidateDir which exercises the full pipeline including denylist
 	_, err := v.ValidateDir(deniedDir)
 	require.Error(t, err, "Denied dir should be rejected by ValidateDir")
@@ -124,7 +124,7 @@ func TestPathValidator_IsDenied_Uncovered_NotDenied(t *testing.T) {
 	allowedDir := filepath.Join(tempDir, "allowed")
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{}, false, nil)
 	assert.False(t, v.isDenied(allowedDir))
 }
 
@@ -132,7 +132,7 @@ func TestPathValidator_IsDenied_Uncovered_NotDenied(t *testing.T) {
 
 func TestPathValidator_Validate_Uncovered_OnlyBlankAllowEntries(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"", "  "}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  "}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrAllowedDirsEmpty))
@@ -140,7 +140,7 @@ func TestPathValidator_Validate_Uncovered_OnlyBlankAllowEntries(t *testing.T) {
 
 func TestPathValidator_Validate_Uncovered_PathNotExist(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(filepath.Join(tempDir, "nonexistent"))
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotExist))
@@ -151,7 +151,7 @@ func TestPathValidator_Validate_Uncovered_PathOutsideAllowed(t *testing.T) {
 	allowedDir := filepath.Join(tempDir, "allowed")
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{allowedDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{allowedDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir) // Parent of allowed, not inside allowed
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathOutsideAllowed))
@@ -220,7 +220,7 @@ func TestExpandHomeDir_Uncovered_EmptyString(t *testing.T) {
 
 func TestPathValidator_CanonicalizePath_Uncovered_ExistingPath(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	result, err := v.canonicalizePath(tempDir)
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(result))
@@ -228,7 +228,7 @@ func TestPathValidator_CanonicalizePath_Uncovered_ExistingPath(t *testing.T) {
 
 func TestPathValidator_CanonicalizePath_Uncovered_NonExistentUnderExisting(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	missingPath := filepath.Join(tempDir, "nonexistent", "child")
 	result, err := v.canonicalizePath(missingPath)
 	require.NoError(t, err)
@@ -240,7 +240,7 @@ func TestPathValidator_CanonicalizePath_Uncovered_NonExistentUnderExisting(t *te
 // --- GetDeniedDirectories uncovered ---
 
 func TestGetDeniedDirectories_Uncovered_ReturnsExpected(t *testing.T) {
-	denied := GetDeniedDirectories()
+	denied := getDeniedDirectories()
 	assert.Contains(t, denied, "/proc")
 	assert.Contains(t, denied, "/sys")
 	assert.Contains(t, denied, "/dev")
@@ -249,22 +249,22 @@ func TestGetDeniedDirectories_Uncovered_ReturnsExpected(t *testing.T) {
 // --- IsPathWithin uncovered ---
 
 func TestIsPathWithin_Uncovered_WithinParent(t *testing.T) {
-	assert.True(t, IsPathWithin("/home/user/file.txt", "/home/user"))
+	assert.True(t, isPathWithinCanonical("/home/user/file.txt", "/home/user"))
 }
 
 func TestIsPathWithin_Uncovered_OutsideParent(t *testing.T) {
-	assert.False(t, IsPathWithin("/etc/passwd", "/home/user"))
+	assert.False(t, isPathWithinCanonical("/etc/passwd", "/home/user"))
 }
 
 func TestIsPathWithin_Uncovered_SamePath(t *testing.T) {
-	assert.True(t, IsPathWithin("/home/user", "/home/user"))
+	assert.True(t, isPathWithinCanonical("/home/user", "/home/user"))
 }
 
 // --- PathValidator.ValidateDir uncovered: valid directory ---
 
 func TestPathValidator_ValidateDir_Uncovered_ValidDir(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	validPath, err := v.ValidateDir(tempDir)
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(validPath))
@@ -277,7 +277,7 @@ func TestPathValidator_ValidateDir_Uncovered_FileInsteadOfDir(t *testing.T) {
 	tempFile := filepath.Join(tempDir, "testfile.txt")
 	require.NoError(t, os.WriteFile(tempFile, []byte("test"), 0644))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempFile)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathNotDir))
@@ -289,7 +289,7 @@ func TestPathValidator_IsDenied_Uncovered_BuiltInDenied(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix-specific test")
 	}
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 	// /proc is in the built-in denylist
 	assert.True(t, v.isDenied("/proc"))
 }
@@ -297,7 +297,7 @@ func TestPathValidator_IsDenied_Uncovered_BuiltInDenied(t *testing.T) {
 // --- PathValidator canonicalizePath uncovered: non-existent root ---
 
 func TestPathValidator_CanonicalizePath_Uncovered_NonExistentRoot(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 	// A completely non-existent path should still return something
 	result, err := v.canonicalizePath("/nonexistent/path/that/does/not/exist")
 	// Should succeed or return the path as-is
@@ -329,7 +329,7 @@ func TestPathValidator_IsDirAllowed_Uncovered_SubPathOfAllowed(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -339,7 +339,7 @@ func TestPathValidator_IsDirAllowed_Uncovered_OutsideAllowed(t *testing.T) {
 	tempDir := t.TempDir()
 	otherDir := t.TempDir()
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(otherDir))
 }
 
@@ -360,7 +360,7 @@ func TestPathValidator_Validate_Uncovered_ReservedDeviceName(t *testing.T) {
 		t.Skip("Windows-specific test")
 	}
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(filepath.Join(tempDir, "CON"))
 	require.Error(t, err)
 }

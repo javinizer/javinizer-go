@@ -280,7 +280,7 @@ func TestProvenanceData_Clone_DeepCopiesScraperResults(t *testing.T) {
 }
 
 func TestApplyFieldOverride_AllFields(t *testing.T) {
-	for _, key := range SupportedFieldOverrideKeys() {
+	for _, key := range supportedFieldOverrideKeys {
 		t.Run(key, func(t *testing.T) {
 			movie, prov := overrideFixture()
 			err := applyFieldOverride(movie, prov, key, "dmm")

@@ -2223,7 +2223,7 @@ func TestDownloader_Do_ErrorPaths(t *testing.T) {
 			downloader := NewDownloader(server.Client(), afero.NewOsFs(), &Config{DownloadCover: true, UserAgent: "test-agent"}, nil)
 
 			// Perform download - should fail for error status codes
-			err := downloader.DownloadWithRetry(context.Background(), server.URL, destPath, 0)
+			_, err := downloader.downloadAttempts(context.Background(), server.URL, destPath, "", 0)
 
 			assert.Error(t, err, "Expected error for status code %d", tt.statusCode)
 			if tt.errContains != "" {
@@ -2231,4 +2231,8 @@ func TestDownloader_Do_ErrorPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (d *Downloader) download(ctx context.Context, url, destPath string, mediaType MediaType, options ...any) (*DownloadResult, error) {
+	return d.downloadAttempts(ctx, url, destPath, mediaType, 0, options...)
 }

@@ -859,17 +859,3 @@ func TestNewChecker_DefaultRepo(t *testing.T) {
 		Version: "v9.9.9", TagName: "v9.9.9", PublishedAt: "2026-01-01T00:00:00Z", ETag: `"fixture-release"`,
 	}, info)
 }
-
-func TestNewCheckerWithBaseURL(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"tag_name": "v1.2.3", "name": "v1.2.3", "html_url": "https://example.com", "prerelease": false}`))
-	}))
-	defer server.Close()
-
-	chk := NewCheckerWithBaseURL("javinizer/javinizer-go", server.URL)
-	require.NotNil(t, chk)
-
-	info, err := chk.CheckLatestVersion(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "v1.2.3", info.Version)
-}

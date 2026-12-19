@@ -81,7 +81,7 @@ func TestOfflineFreshCheckPreservesCacheWhenPublicationFails(t *testing.T) {
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	require.Equal(t, old, s.store.GetState())
+	require.Equal(t, old, getTestState(s.store))
 }
 
 func TestOfflineStateRenameFailureCleansStageAndPreservesTarget(t *testing.T) {
@@ -101,7 +101,7 @@ func TestOfflineStateRenameFailureCleansStageAndPreservesTarget(t *testing.T) {
 			}
 			require.Error(t, err)
 			require.NoFileExists(t, path+".tmp")
-			require.Nil(t, store.GetState())
+			require.Nil(t, getTestState(store))
 			data, err := os.ReadFile(sentinel)
 			require.NoError(t, err)
 			require.Equal(t, "original", string(data))

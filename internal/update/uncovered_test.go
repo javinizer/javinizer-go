@@ -104,80 +104,6 @@ func TestVersionInfo_JSON_Uncovered(t *testing.T) {
 
 // --- state.go uncovered ---
 
-func TestStateStore_SetState_GetState_Uncovered(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "state.json")
-	store := newStateStore(path, 24*time.Hour)
-
-	state := &updateState{
-		Version:   "v2.0.0",
-		CheckedAt: nowISO8601(),
-		Available: true,
-		Source:    UpdateSourceFresh,
-	}
-
-	store.SetState(state)
-
-	got := store.GetState()
-	require.NotNil(t, got)
-	assert.Equal(t, "v2.0.0", got.Version)
-	assert.True(t, got.Available)
-}
-
-func TestStateStore_GetState_Nil_Uncovered(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "state.json")
-	store := newStateStore(path, 24*time.Hour)
-
-	assert.Nil(t, store.GetState())
-}
-
-func TestStateStore_ClearState_Uncovered(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "state.json")
-
-	state := &updateState{Version: "v1.0.0", CheckedAt: nowISO8601(), Source: UpdateSourceFresh}
-	require.NoError(t, saveStateToFile(afero.NewOsFs(), path, state))
-
-	store := newStateStore(path, 24*time.Hour)
-	// Load first so state is cached
-	_, err := store.LoadState()
-	require.NoError(t, err)
-
-	require.NoError(t, store.ClearState())
-	assert.Nil(t, store.GetState())
-}
-
-func TestWriteTestState_Uncovered(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "test_state.json")
-
-	require.NoError(t, writeTestState(path, "v1.0.0", nowISO8601(), true, false, UpdateSourceFresh))
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-
-	var state updateState
-	require.NoError(t, json.Unmarshal(data, &state))
-	assert.Equal(t, "v1.0.0", state.Version)
-	assert.True(t, state.Available)
-}
-
-func TestWriteTestStateWithError_Uncovered(t *testing.T) {
-	tmpDir := t.TempDir()
-	path := filepath.Join(tmpDir, "test_state_err.json")
-
-	require.NoError(t, writeTestStateWithError(path, "v1.0.0", nowISO8601(), false, false, UpdateSourceError, "connection failed"))
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-
-	var state updateState
-	require.NoError(t, json.Unmarshal(data, &state))
-	assert.Equal(t, "connection failed", state.Error)
-	assert.Equal(t, UpdateSourceError, state.Source)
-}
-
 func TestNewDefaultStateStore_Uncovered(t *testing.T) {
 	store := newDefaultStateStore()
 	require.NotNil(t, store)
@@ -260,20 +186,6 @@ func TestService_GetStatus_Disabled_Uncovered(t *testing.T) {
 	state, err := s.GetStatus(nil)
 	require.NoError(t, err)
 	assert.Equal(t, UpdateSourceDisabled, state.Source)
-}
-
-func TestService_IsUpdateAvailable_Uncovered(t *testing.T) {
-	s := NewService(UpdateConfig{Enabled: false})
-	available, err := s.IsUpdateAvailable(nil)
-	require.NoError(t, err)
-	assert.False(t, available)
-}
-
-func TestService_GetLatestVersion_Uncovered(t *testing.T) {
-	s := NewService(UpdateConfig{Enabled: false})
-	version, err := s.GetLatestVersion(nil)
-	require.NoError(t, err)
-	assert.Empty(t, version)
 }
 
 func TestService_StartBackgroundCheck_Disabled_Uncovered(t *testing.T) {

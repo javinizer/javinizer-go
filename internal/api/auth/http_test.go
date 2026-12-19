@@ -1050,18 +1050,6 @@ func TestTokenAuth_LastUsedAtNotUpdatedForSession(t *testing.T) {
 	assert.Nil(t, tokens[0].LastUsedAt)
 }
 
-func TestRequireAuthenticated_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	testRouter := gin.New()
-	called := false
-	testRouter.GET("/test", requireAuthenticated(nil), func(c *gin.Context) { called = true })
-	req := httptest.NewRequest(http.MethodGet, "/test", nil)
-	w := httptest.NewRecorder()
-	testRouter.ServeHTTP(w, req)
-	assert.False(t, called, "handler must not run when auth is unavailable")
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-}
-
 func TestRequireTokenOrSession_ExportedWrapper(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	testRouter := gin.New()

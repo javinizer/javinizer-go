@@ -94,7 +94,7 @@ func TestCompareNFOReportsUnsupportedWorkflow(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{root}
 	deps := createTestDeps(t, cfg, "")
 	// A real scan-only workflow rejects Compare without scraping or parsing.
-	wf, err := testkit.GetTestRuntime(deps).GetScanOnlyWorkflow()
+	wf, err := testkit.GetTestRuntime(deps).Snapshot().ScanOnlyWorkflow()
 	require.NoError(t, err)
 	workflowCalls := 0
 	movieDeps := MovieDeps{

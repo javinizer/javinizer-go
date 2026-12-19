@@ -512,7 +512,7 @@ func TestDeleteJob_InFlightPersistDoesNotResurrect_PersistWins(t *testing.T) {
 	enterUps := make(chan struct{})
 	releaseUps := make(chan struct{})
 	gated := &gatedPersistencer{
-		inner:    NewDBJobPersistence(repos.JobRepo),
+		inner:    &dbJobPersistence{jobRepo: repos.JobRepo},
 		enterUps: enterUps,
 		release:  releaseUps,
 	}

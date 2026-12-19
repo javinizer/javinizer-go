@@ -53,29 +53,9 @@ func WithWorkflow(fn WorkflowFunc) MovieDepsOption {
 	return func(d *MovieDeps) { d.WorkflowFn = fn }
 }
 
-// WithAllowedDirs sets the allowed directories for NFO path validation.
-func WithAllowedDirs(dirs []string) MovieDepsOption {
-	return func(d *MovieDeps) { d.AllowedDirs = dirs }
-}
-
-// WithAllowedDirsFn sets a live getter for allowed directories so config reloads take effect immediately.
-func WithAllowedDirsFn(fn func() []string) MovieDepsOption {
-	return func(d *MovieDeps) { d.AllowedDirsFn = fn }
-}
-
-// WithSecurityConfig sets the full security configuration for NFO path validation.
-func WithSecurityConfig(cfg *core.SecurityNarrowConfig) MovieDepsOption {
-	return func(d *MovieDeps) { d.SecurityCfg = cfg }
-}
-
 // WithSecurityConfigFn sets a live getter for the full security configuration so config reloads take effect immediately.
 func WithSecurityConfigFn(fn func() *core.SecurityNarrowConfig) MovieDepsOption {
 	return func(d *MovieDeps) { d.SecurityCfgFn = fn }
-}
-
-// WithPosterGen sets the poster generator for temp poster creation during scrape/rescrape.
-func WithPosterGen(pg poster.PosterGenerator) MovieDepsOption {
-	return func(d *MovieDeps) { d.PosterGen = pg }
 }
 
 // WithPosterGenFn sets a live getter for the poster generator so config reloads take effect immediately.

@@ -58,31 +58,7 @@ func TestMiss4_RequireTokenOrSession_NilAuth(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
 
-// --- requireAuthenticated: nil auth fails closed (503) ---
-
-func TestMiss4_RequireAuthenticated_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	cfg := config.DefaultConfig(nil, nil)
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	deps := createTestDeps(t, cfg, configFile)
-	rt := testkit.GetTestRuntime(deps)
-	deps.Auth = nil
-
-	called := false
-	router := gin.New()
-	router.GET("/test", requireAuthenticated(rt), func(c *gin.Context) { called = true })
-
-	req := httptest.NewRequest("GET", "/test", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.False(t, called, "handler must not run when auth is unavailable")
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-}
-
-// --- requireAuthenticated: NoOpAuth satisfies authDisabler, so the middleware short-circuits to c.Next() before the credentials check ---
-
-func TestMiss4_RequireAuthenticated_NoOpAuthPassesThrough(t *testing.T) {
+func TestMiss4_RequireTokenOrSession_NoOpAuthPassesThrough(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -92,7 +68,7 @@ func TestMiss4_RequireAuthenticated_NoOpAuthPassesThrough(t *testing.T) {
 
 	called := false
 	router := gin.New()
-	router.GET("/test", requireAuthenticated(rt), func(c *gin.Context) {
+	router.GET("/test", requireTokenOrSession(rt), func(c *gin.Context) {
 		called = true
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
