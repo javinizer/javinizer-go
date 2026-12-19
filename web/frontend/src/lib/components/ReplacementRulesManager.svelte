@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { cubicOut } from 'svelte/easing';
 	import { fade, fly } from 'svelte/transition';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
@@ -145,12 +145,10 @@
 
 	let currentPage = $state(1);
 
-	const replacementsQuery = $derived.by(() =>
-		createListQuery(() => ({
-			limit: pageSize,
-			offset: (currentPage - 1) * pageSize,
-		})),
-	);
+	const replacementsQuery = untrack(() => createListQuery)(() => ({
+		limit: pageSize,
+		offset: (currentPage - 1) * pageSize,
+	}));
 	let replacements = $derived<ReplacementRule[]>(
 		replacementsQuery.data?.replacements ?? [],
 	);
