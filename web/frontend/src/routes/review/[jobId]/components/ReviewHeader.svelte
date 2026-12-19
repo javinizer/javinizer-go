@@ -390,7 +390,7 @@
 	</div>
 {/if}
 
-{#if isUpdateMode || canOrganize}
+{#if isUpdateMode || (canOrganize && viewMode !== 'detail')}
 	<div class="mb-4">
 		<button
 			onclick={() => (showOptions = !showOptions)}

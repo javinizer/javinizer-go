@@ -61,7 +61,7 @@
 			onclick={() => (currentMovieIndex = Math.max(0, currentMovieIndex - 1))}
 			disabled={currentMovieIndex === 0}
 			aria-label={m.review_previous()}
-			title={m.review_previous()}
+			title="{m.review_previous()} (←)"
 			class="h-8 w-8"
 		>
 			{#snippet children()}<ChevronLeft class="h-4 w-4" />{/snippet}
@@ -122,7 +122,7 @@
 			onclick={() => (currentMovieIndex = Math.min(movieResultsLength - 1, currentMovieIndex + 1))}
 			disabled={currentMovieIndex === movieResultsLength - 1}
 			aria-label={m.review_next()}
-			title={m.review_next()}
+			title="{m.review_next()} (→)"
 			class="h-8 w-8"
 		>
 			{#snippet children()}<ChevronRight class="h-4 w-4" />{/snippet}

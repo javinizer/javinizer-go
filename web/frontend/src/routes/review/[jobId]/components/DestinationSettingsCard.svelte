@@ -102,6 +102,10 @@
 			</p>
 		{/if}
 
+		{#if opMode === 'metadata-artwork' && skipNfo && skipDownload}
+			<p class="text-sm text-destructive" role="alert">{m.review_choose_output_alert()}</p>
+		{/if}
+
 		<div class="grid gap-3 md:grid-cols-2">
 			<label
 				class="flex items-center gap-3 p-3 rounded-lg border border-border bg-background hover:bg-accent/50 cursor-pointer transition-colors"
