@@ -214,7 +214,7 @@ func TestAtomicReplaceFile_WriteFailure(t *testing.T) {
 	// triggers the "failed to create temp config file" path.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "subdir", "config.yaml") // subdir doesn't exist
-	err := atomicReplaceFile(path, []byte("data"), 0o644)
+	err := defaultStorage().atomicReplace(path, []byte("data"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp config file")
 
@@ -232,7 +232,7 @@ func TestAtomicReplaceFile_SyncDirFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 
-	err := atomicReplaceFile(path, []byte("sync-test"), 0o644)
+	err := defaultStorage().atomicReplace(path, []byte("sync-test"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -365,7 +365,7 @@ func TestReplaceFile_PermissionError(t *testing.T) {
 	require.NoError(t, os.Chmod(subdir, 0o000))
 	defer os.Chmod(subdir, 0o755)
 
-	err := replaceFile(blockedPath, tmpPath)
+	err := defaultStorage().replaceFile(blockedPath, tmpPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
 	assert.ErrorIs(t, err, os.ErrPermission)
@@ -455,7 +455,7 @@ func TestLoadOrCreate_StatErrorNotPermission(t *testing.T) {
 
 func TestCreateConfigFromEmbedded_Success(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := createConfigFromEmbedded(p)
+	cfg, err := defaultStorage().createFromEmbedded(p)
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)

@@ -593,41 +593,6 @@ func TestPriorityConfig_UnmarshalYAML_KindZero(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestPriorityConfig_GetFieldPriority_NilReceiver(t *testing.T) {
-	var p *PriorityConfig
-	result := p.GetFieldPriority("title")
-	assert.Nil(t, result)
-}
-
-func TestPriorityConfig_GetFieldPriority_EmptyOverride(t *testing.T) {
-	p := &PriorityConfig{
-		Priority: []string{"dmm", "r18dev"},
-		Fields:   map[string][]string{"title": {}},
-	}
-	result := p.GetFieldPriority("title")
-	// A PRESENT empty override ([]string{}) inherits the global priority list —
-	// it is NOT a deliberate empty field. This matches commit 9f882f22's
-	// documented intent ("[] still means 'inherit global'") and keeps configs
-	// carrying [] (common from the merge era) upgrade-safe. Deliberate
-	// suppression uses the ["__skip__"] sentinel (matches no scraper) instead.
-	assert.Equal(t, []string{"dmm", "r18dev"}, result)
-}
-
-func TestPriorityConfig_GetFieldPriority_NilOverride(t *testing.T) {
-	p := &PriorityConfig{
-		Priority: []string{"dmm"},
-		Fields:   map[string][]string{"title": nil},
-	}
-	result := p.GetFieldPriority("title")
-	assert.Equal(t, []string{"dmm"}, result)
-}
-
-func TestPriorityConfig_GetFieldPriority_NoGlobalOrOverride(t *testing.T) {
-	p := &PriorityConfig{}
-	result := p.GetFieldPriority("title")
-	assert.Nil(t, result)
-}
-
 // ---------------------------------------------------------------------------
 // SettingsHash (84.6% → target: 95%+)
 // ---------------------------------------------------------------------------
@@ -1079,7 +1044,7 @@ func TestValidateTranslationConfig_DeepLValidBaseURL(t *testing.T) {
 	cfg.Metadata.Translation.DeepL.APIKey = "test-key"
 	cfg.Metadata.Translation.DeepL.BaseURL = "https://api.deepl.com/v2"
 
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.NoError(t, err)
 }
 
@@ -1090,7 +1055,7 @@ func TestValidateTranslationConfig_DeepLInvalidBaseURL(t *testing.T) {
 	cfg.Metadata.Translation.DeepL.APIKey = "test-key"
 	cfg.Metadata.Translation.DeepL.BaseURL = "not-a-url"
 
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "base_url")
 }
@@ -1106,7 +1071,7 @@ func TestValidateTranslationConfig_GoogleValidBaseURL(t *testing.T) {
 	cfg.Metadata.Translation.Google.Mode = "free"
 	cfg.Metadata.Translation.Google.BaseURL = "https://translate.googleapis.com"
 
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.NoError(t, err)
 }
 
@@ -1117,7 +1082,7 @@ func TestValidateTranslationConfig_GoogleInvalidBaseURL(t *testing.T) {
 	cfg.Metadata.Translation.Google.Mode = "free"
 	cfg.Metadata.Translation.Google.BaseURL = "bad-url"
 
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "base_url")
 }
@@ -1181,7 +1146,7 @@ func TestValidateTranslationConfig_DisabledBypassesAll(t *testing.T) {
 	cfg.Metadata.Translation.Provider = "totally-invalid"
 	cfg.Metadata.Translation.TimeoutSeconds = 1
 
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.NoError(t, err, "disabled translation should not validate provider/timeout")
 }
 

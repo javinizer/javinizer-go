@@ -184,7 +184,6 @@ func TestValidationParity_Translation(t *testing.T) {
 			}{
 				{validateTranslationProviderExcludingCredentials, tc.structuralError},
 				{ValidateTranslationProvider, runtimeError},
-				{(*Config).validateTranslationConfig, runtimeError},
 			} {
 				err := entry.validate(cfg)
 				if entry.want == "" {

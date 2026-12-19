@@ -134,19 +134,6 @@ func TestResolvedSettings_ResolverUnknownScraperButUserOverrideReturnsClone(t *t
 	assert.True(t, resolved.Enabled)
 }
 
-func TestIsScraperRegistered_WithResolver(t *testing.T) {
-	resolver := &staticTestConfigResolver{registered: map[string]bool{"dmm": true}}
-	sc := &ScrapersConfig{}
-	require.NoError(t, sc.Finalize(resolver))
-	assert.True(t, sc.IsScraperRegistered("dmm"))
-	assert.False(t, sc.IsScraperRegistered("nope"))
-}
-
-func TestIsScraperRegistered_NilResolverPermissive(t *testing.T) {
-	sc := &ScrapersConfig{}
-	assert.True(t, sc.IsScraperRegistered("anything"))
-}
-
 func TestNormalize_RebuildsValidateFns(t *testing.T) {
 	validateFn := func(ss *models.ScraperSettings) error { return nil }
 	resolver := &validatorTestResolver{

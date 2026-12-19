@@ -78,7 +78,7 @@ func TestCreateConfigFromEmbedded(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "new-config.yaml")
 
-	cfg, err := createConfigFromEmbedded(configPath)
+	cfg, err := defaultStorage().createFromEmbedded(configPath)
 	require.NoError(t, err, "createConfigFromEmbedded should succeed")
 	require.NotNil(t, cfg, "config should not be nil")
 

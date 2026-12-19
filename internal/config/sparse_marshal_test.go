@@ -30,7 +30,7 @@ func schemaDoc(t *testing.T) *yaml.Node {
 }
 
 func TestDiffYAMLDocuments_DefaultConfig(t *testing.T) {
-	doc, err := diffYAMLDocuments(DefaultConfig(nil, nil), nil)
+	doc, err := diffYAMLDocumentsWith(DefaultConfig(nil, nil), nil, configToYAMLDocument)
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 
@@ -45,7 +45,7 @@ func TestDiffYAMLDocuments_OneScalarChanged(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Scrapers.RequestTimeoutSeconds = 120
 
-	doc, err := diffYAMLDocuments(cfg, nil)
+	doc, err := diffYAMLDocumentsWith(cfg, nil, configToYAMLDocument)
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 
@@ -71,7 +71,7 @@ func TestDiffYAMLDocuments_RoundTrip(t *testing.T) {
 	cfg.Logging.Level = "debug"
 	cfg.Output.Template.FolderFormat = "custom/<ID>"
 
-	doc, err := diffYAMLDocuments(cfg, nil)
+	doc, err := diffYAMLDocumentsWith(cfg, nil, configToYAMLDocument)
 	require.NoError(t, err)
 
 	data := mustEncode(t, doc)

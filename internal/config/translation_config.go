@@ -126,37 +126,6 @@ type PriorityConfig struct {
 	Fields map[string][]string `yaml:"-" json:"-"`
 }
 
-// GetFieldPriority returns the EFFECTIVE priority list for a metadata field:
-// the per-field override when one is present AND non-empty, else the global
-// Priority list. Returns nil when neither is set.
-//
-// The three field states map cleanly:
-//
-//	key ABSENT / nil / [] (present-empty) → inherit the global Priority list
-//	key present = ["__skip__"]           → consult NO scrapers → field left empty
-//	key present = [a,b]                   → consult a then b exclusively, no global fallback
-//
-// A present-empty slice ([]string{} or []) is treated as "inherit global",
-// matching commit 9f882f22's documented intent ("[] ... still means 'inherit
-// global'") and the pre-9f882f22 behavior where [] was merged with global. This
-// keeps configs carrying [] (common from the merge era) upgrade-safe — they
-// inherit the global priority instead of wiping the field. Deliberate
-// suppression uses the ["__skip__"] sentinel, which matches no real scraper so
-// assignString leaves the field empty. Callers that need to distinguish
-// "present" from "absent" should use PerFieldOverride.
-func (p *PriorityConfig) GetFieldPriority(fieldKey string) []string {
-	if p == nil {
-		return nil
-	}
-	if override := p.PerFieldOverride(fieldKey); len(override) > 0 {
-		return override
-	}
-	if len(p.Priority) > 0 {
-		return p.Priority
-	}
-	return nil
-}
-
 // PerFieldOverride returns the raw per-field override stored under fieldKey,
 // WITHOUT falling back to the global Priority list. This is the raw
 // "is there an override key?" accessor: it returns the raw value for a PRESENT
@@ -165,7 +134,7 @@ func (p *PriorityConfig) GetFieldPriority(fieldKey string) []string {
 //
 // NOTE: this is a RAW accessor — it does NOT decide resolution. A present-empty
 // [] is returned as a non-nil empty slice here, but resolution sites
-// (GetFieldPriority, aggregator.resolvePriorities/getFieldPriorityFromConfig,
+// (aggregator.resolvePriorities/getFieldPriorityFromConfig,
 // AggregateWithPriority) guard with `len(fp) > 0`, so a present [] inherits the
 // global priority (commit 9f882f22's documented intent: "[] still means 'inherit
 // global'"); deliberate suppression uses the ["__skip__"] sentinel (matches no
@@ -174,8 +143,7 @@ func (p *PriorityConfig) GetFieldPriority(fieldKey string) []string {
 // even though both now resolve to inherit.
 //
 // A nil slice stored under a present key is returned as nil, matching the
-// null/undefined = inherit contract. Callers that want the EFFECTIVE priority
-// (with global fallback) should use GetFieldPriority, not this accessor.
+// null/undefined = inherit contract.
 func (p *PriorityConfig) PerFieldOverride(fieldKey string) []string {
 	if p == nil {
 		return nil

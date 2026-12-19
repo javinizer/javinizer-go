@@ -15,7 +15,7 @@ import (
 // for the "is there an override?" question: a PRESENT key (even with an
 // explicit empty slice) returns a non-nil value, while an ABSENT key returns
 // nil. This is the RAW accessor — it does NOT decide resolution. Resolution
-// sites (GetFieldPriority, aggregator.resolvePriorities) use `len(fp) > 0`, so
+// sites (aggregator.resolvePriorities) use `len(fp) > 0`, so
 // a present-empty [] inherits the global priority (commit 9f882f22's documented
 // intent: "[] still means 'inherit global'"); deliberate suppression uses the
 // ["__skip__"] sentinel. PerFieldOverride is kept as a raw accessor so callers
@@ -82,16 +82,16 @@ func TestPriorityConfig_EmptySliceRoundTrip_JSON(t *testing.T) {
 	require.NotNil(t, series, "present [] must remain a non-nil empty slice, not nil (nil ⇒ inherit)")
 	assert.Equal(t, []string{}, series)
 
-	// And it resolves as the inherited global priority (present [] ⇒ inherit,
-	// NOT "consult no scrapers").
-	assert.Equal(t, []string{"r18dev", "dmm"}, rt.GetFieldPriority("series"))
-	assert.NotNil(t, rt.GetFieldPriority("series"), "present [] inherits global (non-nil), not an empty override")
+	// Present empty override stays non-empty-free so resolution inherits global priority.
+	assert.Empty(t, rt.PerFieldOverride("series"))
+	assert.NotNil(t, rt.PerFieldOverride("series"))
+	assert.Equal(t, []string{"r18dev", "dmm"}, rt.Priority)
 
 	// Non-empty override survives too.
-	assert.Equal(t, []string{"dmm"}, rt.GetFieldPriority("title"))
+	assert.Equal(t, []string{"dmm"}, rt.PerFieldOverride("title"))
 
-	// Absent key still inherits global.
-	assert.Equal(t, []string{"r18dev", "dmm"}, rt.GetFieldPriority("maker"))
+	// Absent key stays nil (inherits global).
+	assert.Nil(t, rt.PerFieldOverride("maker"))
 }
 
 // TestPriorityConfig_EmptySliceRoundTrip_YAML proves a present `[]` survives the
@@ -120,7 +120,8 @@ func TestPriorityConfig_EmptySliceRoundTrip_YAML(t *testing.T) {
 	require.NotNil(t, series, "present [] must remain a non-nil empty slice after YAML round-trip")
 	assert.Equal(t, []string{}, series)
 	// Present [] inherits global (commit 9f882f22: "[] still means 'inherit global'").
-	assert.Equal(t, []string{"r18dev", "dmm"}, rt.GetFieldPriority("series"))
+	assert.Empty(t, rt.PerFieldOverride("series"))
+	assert.Equal(t, []string{"r18dev", "dmm"}, rt.Priority)
 }
 
 // TestConfig_EmptySliceRoundTrip_SaveLoad exercises the REAL persistence path
@@ -164,11 +165,11 @@ func TestConfig_EmptySliceRoundTrip_SaveLoad(t *testing.T) {
 	require.NotNil(t, series, "present [] must reload as a non-nil empty slice (nil ⇒ inherit)")
 	assert.Equal(t, []string{}, series)
 
-	// Effective priority for series inherits global (present [] ⇒ inherit, not
-	// a deliberate empty field).
-	assert.Equal(t, []string{"r18dev", "dmm"}, loaded.Metadata.Priority.GetFieldPriority("series"))
+	// Present [] stays empty so resolution inherits global priority.
+	assert.Empty(t, loaded.Metadata.Priority.PerFieldOverride("series"))
+	assert.Equal(t, []string{"r18dev", "dmm"}, loaded.Metadata.Priority.Priority)
 
 	// Non-empty override and global priority survive too.
-	assert.Equal(t, []string{"dmm"}, loaded.Metadata.Priority.GetFieldPriority("title"))
-	assert.Equal(t, []string{"r18dev", "dmm"}, loaded.Metadata.Priority.GetFieldPriority("maker"))
+	assert.Equal(t, []string{"dmm"}, loaded.Metadata.Priority.PerFieldOverride("title"))
+	assert.Nil(t, loaded.Metadata.Priority.PerFieldOverride("maker"))
 }

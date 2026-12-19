@@ -284,7 +284,7 @@ func TestAtomicReplaceFile_CreateNewFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "newfile.yaml")
 
-	err := atomicReplaceFile(path, []byte("content"), 0644)
+	err := defaultStorage().atomicReplace(path, []byte("content"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -299,7 +299,7 @@ func TestAtomicReplaceFile_ReplaceExistingFile(t *testing.T) {
 	// Write initial content.
 	require.NoError(t, os.WriteFile(path, []byte("old content"), 0644))
 
-	err := atomicReplaceFile(path, []byte("new content"), 0644)
+	err := defaultStorage().atomicReplace(path, []byte("new content"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -309,7 +309,7 @@ func TestAtomicReplaceFile_ReplaceExistingFile(t *testing.T) {
 
 func TestAtomicReplaceFile_NonexistentDirectory(t *testing.T) {
 	configPath := unreachableConfigPath(t)
-	err := atomicReplaceFile(configPath, []byte("data"), 0644)
+	err := defaultStorage().atomicReplace(configPath, []byte("data"))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp config file")
 }
@@ -324,7 +324,7 @@ func TestAtomicReplaceFile_LargeContent(t *testing.T) {
 		content[i] = 'A' + byte(i%26)
 	}
 
-	err := atomicReplaceFile(path, content, 0644)
+	err := defaultStorage().atomicReplace(path, content)
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -347,7 +347,7 @@ func TestAtomicReplaceFile_ConcurrentWrites(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			payload := fmt.Sprintf("writer-%d", idx)
-			err := atomicReplaceFile(path, []byte(payload), 0644)
+			err := defaultStorage().atomicReplace(path, []byte(payload))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -390,7 +390,7 @@ func TestAtomicReplaceFile_EmptyData(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "empty.yaml")
 
-	err := atomicReplaceFile(path, []byte{}, 0644)
+	err := defaultStorage().atomicReplace(path, []byte{})
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)

@@ -15,7 +15,7 @@ import (
 
 func TestAtomicReplace_WindowsSharingViolationPreservesCommittedConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, atomicReplaceFile(path, []byte("committed"), FilePerm))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("committed")))
 	before, err := publicationFileInfo(path)
 	require.NoError(t, err)
 	name, err := windows.UTF16PtrFromString(path)
@@ -33,7 +33,7 @@ func TestAtomicReplace_WindowsSharingViolationPreservesCommittedConfig(t *testin
 		}
 	})
 
-	err = atomicReplaceFile(path, []byte("pending"), FilePerm)
+	err = defaultStorage().atomicReplace(path, []byte("pending"))
 	require.Error(t, err)
 	var renameErr *os.LinkError
 	require.ErrorAs(t, err, &renameErr)
@@ -58,7 +58,7 @@ func TestAtomicReplace_WindowsSharingViolationPreservesCommittedConfig(t *testin
 
 	require.NoError(t, windows.CloseHandle(handle))
 	closed = true
-	require.NoError(t, atomicReplaceFile(path, []byte("published"), FilePerm))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("published")))
 	got, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "published", string(got))

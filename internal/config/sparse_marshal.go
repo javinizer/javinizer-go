@@ -27,11 +27,6 @@ var alwaysEmitPaths = map[string]bool{
 
 type configDocumentFunc func(*Config) (*yaml.Node, error)
 
-//nolint:unused // public API wrapper for diffYAMLDocumentsWith
-func diffYAMLDocuments(actual, defaults *Config) (*yaml.Node, error) {
-	return diffYAMLDocumentsWith(actual, defaults, configToYAMLDocument)
-}
-
 func diffYAMLDocumentsWith(actual, defaults *Config, toDocument configDocumentFunc) (*yaml.Node, error) {
 	if actual == nil {
 		return nil, nil

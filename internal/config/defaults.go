@@ -3,11 +3,12 @@ package config
 import "github.com/javinizer/javinizer-go/internal/models"
 
 // defaultScraperPriority mirrors the priority order documented in
-// configs/config.yaml.example so DefaultConfig(nil, nil) and the embedded
-// example agree on scraper ordering (and thus on rating_source). Previously
-// this started with "dmm" while the example started with "r18dev", causing
-// getFirstScraperPriorityStatic() and DefaultConfig to set rating_source to
-// "dmm" despite the example documenting "r18dev".
+// configs/config.yaml.example (the single source of truth) so
+// DefaultConfig(nil, nil) and the example agree on scraper ordering (and thus
+// on rating_source). Previously this started with "dmm" while the example
+// started with "r18dev", causing getFirstScraperPriorityStatic() and
+// DefaultConfig to set rating_source to "dmm" despite the example documenting
+// "r18dev".
 var defaultScraperPriority = []string{
 	"r18dev", "libredmm", "dmm", "javlibrary",
 	"javdb", "javbus", "jav321", "mgstage", "tokyohot", "aventertainment",

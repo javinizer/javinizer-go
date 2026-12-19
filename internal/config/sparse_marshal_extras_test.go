@@ -30,7 +30,7 @@ func TestBuildScraperSettingsSchema_NonNilWithExpectedKeys(t *testing.T) {
 }
 
 func TestDiffYAMLDocuments_NilActualReturnsNil(t *testing.T) {
-	doc, err := diffYAMLDocuments(nil, nil)
+	doc, err := diffYAMLDocumentsWith(nil, nil, configToYAMLDocument)
 	require.NoError(t, err)
 	assert.Nil(t, doc)
 }
@@ -38,7 +38,7 @@ func TestDiffYAMLDocuments_NilActualReturnsNil(t *testing.T) {
 func TestDiffYAMLDocuments_NilDefaultsFallsBackToDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Logging.Level = "debug"
-	doc, err := diffYAMLDocuments(cfg, nil)
+	doc, err := diffYAMLDocumentsWith(cfg, nil, configToYAMLDocument)
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 	root := mappingRoot(doc)

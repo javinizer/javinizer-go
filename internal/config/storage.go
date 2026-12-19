@@ -197,7 +197,7 @@ func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile fu
 	if readErr == nil && bytes.Equal(existingData, data) {
 		return nil
 	}
-	if err := cs.atomicReplace(path, data, FilePerm); err != nil {
+	if err := cs.atomicReplace(path, data); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 	return nil
@@ -229,7 +229,7 @@ func (cs *ConfigStorage) writeConfigFreshLocked(cfg *Config, path string, toYAML
 	if err := encodeYAMLDocumentWith(&buf, doc, factory); err != nil {
 		return err
 	}
-	if err := cs.atomicReplace(path, buf.Bytes(), FilePerm); err != nil {
+	if err := cs.atomicReplace(path, buf.Bytes()); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 	return nil
@@ -385,7 +385,7 @@ func (cs *ConfigStorage) createFromEmbeddedLocked(path string) (*Config, error) 
 
 	embeddedData := minimalInitStub()
 
-	if err := cs.atomicReplace(stagePath, embeddedData, FilePerm); err != nil {
+	if err := cs.atomicReplace(stagePath, embeddedData); err != nil {
 		return nil, fmt.Errorf("failed to save default config: %w", err)
 	}
 
@@ -479,7 +479,7 @@ func (cs *ConfigStorage) saveSparseLockedWith(cfg *Config, path string, ctx Spar
 	if readErr == nil && bytes.Equal(existingData, data) {
 		return nil
 	}
-	if err := cs.atomicReplace(path, data, FilePerm); err != nil {
+	if err := cs.atomicReplace(path, data); err != nil {
 		return fmt.Errorf("failed to write sparse config: %w", err)
 	}
 	return nil
@@ -496,10 +496,10 @@ func (cs *ConfigStorage) acquireLock(path string) (func(), error) {
 
 // atomicReplace stages and syncs data before publishing it with Rename.
 // Replacement is atomic where the configured filesystem supports atomic Rename.
-func (cs *ConfigStorage) atomicReplace(path string, data []byte, perm os.FileMode) error {
+func (cs *ConfigStorage) atomicReplace(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.tmp-%d-%d", filepath.Base(path), time.Now().UnixNano(), os.Getpid()))
-	tmpFile, err := cs.fs.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	tmpFile, err := cs.fs.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, FilePerm)
 	if err != nil {
 		return fmt.Errorf("failed to create temp config file: %w", err)
 	}
@@ -699,17 +699,7 @@ func applyInitDefaultsFromEnv(cfg *Config, envLookup ...func(key string) string)
 	return changed
 }
 
-// createConfigFromEmbedded creates a new config file from the embedded example.
-// Package-level convenience for backward compatibility.
-//
-//nolint:unused // used by same-package tests
-func createConfigFromEmbedded(path string) (*Config, error) {
-	return defaultStorage().createFromEmbedded(path)
-}
-
 // syncDir syncs a directory to disk for durability.
-//
-//nolint:unused // used by same-package tests
 func syncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {
@@ -725,18 +715,4 @@ func syncDir(dir string) error {
 	}
 
 	return nil
-}
-
-// atomicReplaceFile stages and replaces data using the real OS filesystem.
-//
-//nolint:unused // used by same-package tests
-func atomicReplaceFile(path string, data []byte, perm os.FileMode) error {
-	return defaultStorage().atomicReplace(path, data, perm)
-}
-
-// replaceFile publishes a staged file using the real OS filesystem.
-//
-//nolint:unused // used by same-package tests
-func replaceFile(path string, tmpPath string) error {
-	return defaultStorage().replaceFile(path, tmpPath)
 }

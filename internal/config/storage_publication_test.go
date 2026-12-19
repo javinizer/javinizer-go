@@ -83,13 +83,13 @@ func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.yaml")
 			previous := []byte(fmt.Sprintf("config_version: %d\n# committed bytes\n", CurrentConfigVersion))
-			require.NoError(t, atomicReplaceFile(path, previous, FilePerm))
+			require.NoError(t, defaultStorage().atomicReplace(path, previous))
 			before, err := publicationFileInfo(path)
 			require.NoError(t, err)
 			failure := errors.New("injected " + stage + " failure")
 			fs := &publicationFaultFs{Fs: afero.NewOsFs(), stage: stage, failure: failure}
 
-			err = NewConfigStorage(fs, nil).atomicReplace(path, []byte("uncommitted"), FilePerm)
+			err = NewConfigStorage(fs, nil).atomicReplace(path, []byte("uncommitted"))
 			require.ErrorIs(t, err, failure)
 			got, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
@@ -139,7 +139,7 @@ func TestAtomicReplace_LeavesDestinationVisibleUntilPublication(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("old"), FilePerm))
 	fs := &pausedPublicationFs{Fs: afero.NewOsFs(), target: path, pauseAt: 1, ready: make(chan struct{}), resume: make(chan struct{})}
 	done := make(chan error, 1)
-	go func() { done <- NewConfigStorage(fs, nil).atomicReplace(path, []byte("new"), FilePerm) }()
+	go func() { done <- NewConfigStorage(fs, nil).atomicReplace(path, []byte("new")) }()
 	waitPublicationSignal(t, fs.ready)
 	old, readErr := os.ReadFile(path)
 	close(fs.resume)

@@ -153,14 +153,14 @@ func TestMiss3_SyncDir_ExistingDir(t *testing.T) {
 // --- atomicReplaceFile: 57.7% ---
 
 func TestMiss3_AtomicReplaceFile_MissingDir(t *testing.T) {
-	err := atomicReplaceFile(filepath.Join(t.TempDir(), "missing", "config.yaml"), []byte("x"), 0o644)
+	err := defaultStorage().atomicReplace(filepath.Join(t.TempDir(), "missing", "config.yaml"), []byte("x"))
 	require.Error(t, err)
 }
 
 func TestMiss3_AtomicReplaceFile_Valid(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "valid.yaml")
-	require.NoError(t, atomicReplaceFile(path, []byte("content"), 0o644))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("content")))
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "content", string(data))
@@ -182,7 +182,7 @@ func TestMiss3_ReplaceFile_PermissionDenied(t *testing.T) {
 	require.NoError(t, os.Chmod(subdir, 0o000))
 	defer os.Chmod(subdir, 0o755)
 
-	err := replaceFile(filepath.Join(subdir, "dest.yaml"), tmpPath)
+	err := defaultStorage().replaceFile(filepath.Join(subdir, "dest.yaml"), tmpPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
 	assert.ErrorIs(t, err, os.ErrPermission)
@@ -193,7 +193,7 @@ func TestMiss3_ReplaceFile_PreservesDestinationAfterFailedRename(t *testing.T) {
 	destPath := filepath.Join(dir, "dest.yaml")
 	require.NoError(t, os.WriteFile(destPath, []byte("original"), 0o644))
 
-	err := replaceFile(destPath, filepath.Join(dir, "nonexistent-tmp.yaml"))
+	err := defaultStorage().replaceFile(destPath, filepath.Join(dir, "nonexistent-tmp.yaml"))
 	require.Error(t, err)
 
 	data, err := os.ReadFile(destPath)
@@ -323,7 +323,7 @@ func TestMiss3_CreateConfigFromEmbedded_EnvOverrides(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://app.example.com")
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := createConfigFromEmbedded(path)
+	cfg, err := defaultStorage().createFromEmbedded(path)
 	require.NoError(t, err)
 	assert.Equal(t, "10.0.0.1", cfg.Server.Host)
 	assert.Equal(t, []string{"/media", "/data"}, cfg.API.Security.AllowedDirectories)
@@ -332,7 +332,7 @@ func TestMiss3_CreateConfigFromEmbedded_EnvOverrides(t *testing.T) {
 
 func TestMiss3_CreateConfigFromEmbedded_NoEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := createConfigFromEmbedded(path)
+	cfg, err := defaultStorage().createFromEmbedded(path)
 	require.NoError(t, err)
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
 }
