@@ -21,6 +21,12 @@ import {
 	type PosterCropMetrics,
 } from '../review-utils';
 import { overlayFieldOverride } from './overlay-field-override';
+import {
+	editedMoviesKey,
+	persistStoredEditedMovies,
+	posterPreviewOverridesKey,
+	removeStoredOverlayPaths,
+} from './review-overlay-storage.svelte';
 import { reconcilePosterSuccess } from './poster-success-reconciliation';
 import {
 	applyCropEcho,
@@ -101,34 +107,6 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 
 	function isCurrentJob(jobId: string, generation: number): boolean {
 		return deps.isCurrentOperation?.(jobId, generation) ?? true;
-	}
-
-	function removeStoredOverlayPaths(storageKey: string, paths: string[]) {
-		if (paths.length === 0 || typeof sessionStorage === 'undefined') return;
-
-		try {
-			const raw = sessionStorage.getItem(storageKey);
-			if (raw === null) return;
-			const parsed = JSON.parse(raw) as Record<string, unknown>;
-			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-
-			let changed = false;
-			for (const filePath of new Set(paths)) {
-				if (Object.prototype.hasOwnProperty.call(parsed, filePath)) {
-					delete parsed[filePath];
-					changed = true;
-				}
-			}
-			if (!changed) return;
-
-			if (Object.keys(parsed).length === 0) {
-				sessionStorage.removeItem(storageKey);
-			} else {
-				sessionStorage.setItem(storageKey, JSON.stringify(parsed));
-			}
-		} catch {
-			// Storage may be unavailable or malformed. Leave it intact for recovery.
-		}
 	}
 
 	function invalidateJobQueries(jobId = deps.getJobId()) {
@@ -263,11 +241,8 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				editedMovies.delete(filePath);
 				previewOverrides.delete(filePath);
 			}
-			removeStoredOverlayPaths(`javinizer.review.editedMovies.${mutationJobId}`, excludedPathList);
-			removeStoredOverlayPaths(
-				`javinizer.review.posterPreviewOverrides.${mutationJobId}`,
-				excludedPathList,
-			);
+			removeStoredOverlayPaths(editedMoviesKey(mutationJobId), excludedPathList);
+			removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), excludedPathList);
 			deps.toastSuccess(m.review_movie_excluded());
 			void invalidateJobQueries(mutationJobId);
 
@@ -420,11 +395,8 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				// The mutation may finish after navigation. Reconcile only job-scoped
 				// storage for the old route; never mutate the new route's UI state.
 				const succeededPaths = succeeded.flatMap((row) => row.paths);
-				removeStoredOverlayPaths(`javinizer.review.editedMovies.${mutationJobId}`, succeededPaths);
-				removeStoredOverlayPaths(
-					`javinizer.review.posterPreviewOverrides.${mutationJobId}`,
-					succeededPaths,
-				);
+				removeStoredOverlayPaths(editedMoviesKey(mutationJobId), succeededPaths);
+				removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), succeededPaths);
 				return;
 			}
 			const post = queryClient.getQueryState(qk);
@@ -479,19 +451,7 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 			// surviving rejected set back to sessionStorage instead of
 			// clearEditStorage()'s blanket wipe.
 			if (failed.length > 0) {
-				const remaining: Record<string, Movie> = {};
-				for (const [fp, mv] of deps.getEditedMovies()) remaining[fp] = mv;
-				try {
-					if (Object.keys(remaining).length > 0) {
-						sessionStorage.setItem(
-							`javinizer.review.editedMovies.${mutationJobId}`,
-							JSON.stringify(remaining),
-						);
-					} else {
-						sessionStorage.removeItem(`javinizer.review.editedMovies.${mutationJobId}`);
-					}
-				} catch {
-					// storage full → fall back to clearEditStorage behavior
+				if (!persistStoredEditedMovies(mutationJobId, deps.getEditedMovies())) {
 					deps.clearEditStorage();
 				}
 			} else if (refreshed) {
@@ -650,11 +610,8 @@ export function createReviewMutations(deps: ReviewMutationsDeps) {
 				editedMovies.delete(filePath);
 				previewOverrides.delete(filePath);
 			}
-			removeStoredOverlayPaths(`javinizer.review.editedMovies.${mutationJobId}`, excludedPathList);
-			removeStoredOverlayPaths(
-				`javinizer.review.posterPreviewOverrides.${mutationJobId}`,
-				excludedPathList,
-			);
+			removeStoredOverlayPaths(editedMoviesKey(mutationJobId), excludedPathList);
+			removeStoredOverlayPaths(posterPreviewOverridesKey(mutationJobId), excludedPathList);
 
 			deps.clearSelectedMovieIds();
 
