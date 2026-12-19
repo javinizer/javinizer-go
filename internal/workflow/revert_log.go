@@ -980,7 +980,7 @@ func noopJournal(result *ApplyResult) bool {
 
 // ctx is accepted for future use when repository methods support context propagation
 func (l *dbRevertLog) Complete(ctx context.Context, opID OperationID, result *ApplyResult) error {
-	if err := l.complete(ctx, opID, result); err != nil {
+	if err := l.completeOperation(ctx, opID, result, false); err != nil {
 		return err
 	}
 	// Only the final checkpoint, outside the publication fence, may discard
@@ -1003,7 +1003,15 @@ func (l *dbRevertLog) Complete(ctx context.Context, opID OperationID, result *Ap
 // artifact could not yet be removed. The ledger is retained for startup retry.
 var ErrBackupCleanupPending = errors.New("operation succeeded; transaction backup cleanup pending")
 
-func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *ApplyResult) error {
+// CompleteFailed records a failed apply while preserving any filesystem
+// mutations already performed. It reuses the success-path persistence logic
+// so NewPath and generated files are retained (keeping the record revertable),
+// then marks the record RevertStatusFailed.
+func (l *dbRevertLog) CompleteFailed(ctx context.Context, opID OperationID, result *ApplyResult) error {
+	return l.completeOperation(ctx, opID, result, true)
+}
+
+func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, result *ApplyResult, failed bool) error {
 	if opID == "" {
 		return nil
 	}
@@ -1018,9 +1026,14 @@ func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *Ap
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
 
+	caller := "Complete"
+	if failed {
+		caller = "CompleteFailed"
+	}
+
 	preRecord, err := l.repo.FindByID(ctx, recordID)
 	if err != nil {
-		return fmt.Errorf("revert log Complete: find record %s: %w", opID, err)
+		return fmt.Errorf("revert log %s: find record %s: %w", caller, opID, err)
 	}
 	if preRecord == nil {
 		return nil // genuinely not found — no error
@@ -1039,10 +1052,12 @@ func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *Ap
 		return nil
 	}
 
+	noop := noopJournal(result)
 	sourceDir := preRecord.OriginalDirPath
 	var newPath string
 	var inPlaceRenamed bool
 	var subtitles []models.SubtitleMove
+	var folderRoot string
 	// codex P1 (PR #241): an authorized intra-batch duplicate skip is a true
 	// NO-OP for journal purposes — its OrganizeResult.NewPath names the
 	// WINNER's shared destination for display only. Persisting it would make
@@ -1051,7 +1066,7 @@ func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *Ap
 	// later removed). The winner's own operation row stays the sole subject.
 	// codex batch-2 F1/F2: pre-publication failure terminals obey the same
 	// rule — the destination was never published by this operation.
-	if org := result.OrganizeResult; org != nil && !noopJournal(result) {
+	if org := result.OrganizeResult; org != nil && !noop {
 		if !org.PrimaryResident {
 			newPath = org.NewPath
 		}
@@ -1067,6 +1082,7 @@ func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *Ap
 		if org.FolderPath != "" && sourceDir == "" {
 			sourceDir = org.OldDirectoryPath
 		}
+		folderRoot = org.FolderPath
 	}
 
 	// codex P1 (PR #241): a skipped duplicate generates NOTHING — its apply
@@ -1077,124 +1093,43 @@ func (l *dbRevertLog) complete(ctx context.Context, opID OperationID, result *Ap
 	// same strict gate covers pre-publication terminals (batch-2 F1/F2): no
 	// subtitle/extras/NFO finger of the failed row may name a shared path.
 	nfoPath, foundNFOPath, downloadPaths := result.NFOPath, result.FoundNFOPath, result.DownloadPaths
-	if noopJournal(result) {
+	if noop {
 		nfoPath, foundNFOPath, downloadPaths = "", "", nil
 	}
 
-	// Publish the authoritative journal and its path/status metadata together.
-	folderRoot := ""
-	if org := result.OrganizeResult; org != nil && !noopJournal(result) {
-		folderRoot = org.FolderPath
-	}
 	raw := buildResultGeneratedFilesJSON(resolveLogger(l.logger), nfoPath, subtitles, downloadPaths, result.OrganizeResult)
-	request := applyJournalRequest{}
-	if result.PublicationFinalized || noopJournal(result) {
-		outcome := "success"
-		if noopJournal(result) {
-			outcome = "noop"
-		}
-		request = terminalJournalRequest(outcome, raw, []string{newPath, sourceDir, folderRoot, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noopJournal(result))}, nil)
-	}
-	request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath}
-	if noopJournal(result) {
-		request.columns.RevertStatus = models.RevertStatusNoOp
-	}
-	_, err = l.mergePublicationJournalInTx(ctx, recordID, opID, "Complete", raw, folderRoot, true, result.PublicationPending, result.PublicationFinalized, request)
-	if err != nil {
-		return err
-	}
+	var request applyJournalRequest
+	var mergeFolderRoot string
+	var pending, finalized bool
+	var recovery []*models.PublicationRecovery
 
-	return nil
-}
-
-// CompleteFailed records a failed apply while preserving any filesystem
-// mutations already performed. It reuses the success-path persistence logic
-// so NewPath and generated files are retained (keeping the record revertable),
-// then marks the record RevertStatusFailed.
-func (l *dbRevertLog) CompleteFailed(ctx context.Context, opID OperationID, result *ApplyResult) error {
-	if opID == "" {
-		return nil
-	}
-	recordID64, err := strconv.ParseUint(opID, 10, 64)
-	if err != nil || recordID64 == 0 {
-		//nolint:nilerr // non-parseable opID is not an error (e.g. noOpRevertLog returns "")
-		return nil
-	}
-	recordID := uint(recordID64)
-
-	release := replacementLedgerLocks.Acquire(opID)
-	defer release()
-
-	preRecord, err := l.repo.FindByID(ctx, recordID)
-	if err != nil {
-		return fmt.Errorf("revert log CompleteFailed: find record %s: %w", opID, err)
-	}
-	if preRecord == nil {
-		return nil // genuinely not found — no error
-	}
-	// Fall back to a nil-result failure when there is no partial state to preserve.
-	if result == nil {
-		request := terminalJournalRequest("failure", "", nil, nil)
-		request.columns = &database.JournalCompletionColumns{OriginalDirPath: preRecord.OriginalDirPath, RevertStatus: models.RevertStatusFailed}
-		_, closeErr := l.updateApplyJournal(ctx, recordID, request, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
-			return models.GeneratedFilesJSON{}, false, nil
-		})
-		if closeErr != nil {
-			return closeErr
-		}
-		resolveLogger(l.logger).Warnf("[revert-log] Apply failed for %s — pre-record marked as incomplete", opID)
-		return nil
-	}
-
-	sourceDir := preRecord.OriginalDirPath
-	var newPath string
-	var inPlaceRenamed bool
-	var subtitles []models.SubtitleMove
-	// codex P1 (PR #241): same duplicate-skip no-op journal rule as Complete —
-	// a skipped duplicate persists NO primary-move NewPath even when a later
-	// pipeline step fails, so reverting the failed loser row can never rename
-	// the winner's video. Batch-2 F1 adds the PRE-PUBLICATION terminal: a
-	// strategy execute failure before any publish (the released-claim class —
-	// e.g. ForceUpdate with a vanished source) journals NO target fields
-	// either, so reverting the failed owner is a pure no-op that can never
-	// drag a promoted claimant's published bytes onto the owner's source.
-	if org := result.OrganizeResult; org != nil && !noopJournal(result) {
-		if !org.PrimaryResident {
-			newPath = org.NewPath
-		}
-		inPlaceRenamed = org.InPlaceRenamed
-		for _, sr := range org.Subtitles {
-			// A successor-refused seat owns nothing at the destination (codex P1,
-			// PRRT_kwDORn9KaM6p3Dq8): graduating it would put the explicitly
-			// unproven occupant into the unconditional delete ledger.
-			if (sr.Moved || sr.Copied) && !sr.SuccessorRefused {
-				subtitles = append(subtitles, sr.SubtitleMove)
+	if failed {
+		request = terminalJournalRequest("failure", raw, []string{newPath, sourceDir, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noop)}, result.PublicationRecovery)
+		request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath, RevertStatus: models.RevertStatusFailed}
+		finalized = result.PublicationRecovery != nil
+		recovery = []*models.PublicationRecovery{result.PublicationRecovery}
+	} else {
+		if result.PublicationFinalized || noop {
+			outcome := "success"
+			if noop {
+				outcome = "noop"
 			}
+			request = terminalJournalRequest(outcome, raw, []string{newPath, sourceDir, folderRoot, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noop)}, nil)
 		}
-		if org.FolderPath != "" && sourceDir == "" {
-			sourceDir = org.OldDirectoryPath
-		}
+		request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath}
+		mergeFolderRoot = folderRoot
+		pending = result.PublicationPending
+		finalized = result.PublicationFinalized
 	}
-	// codex P1 (PR #241): same generated-artifact gate as Complete — a skipped
-	// duplicate owns no NFO/download paths; a populated one would be the
-	// winner's shared artifact, never safe to journal onto the loser's row.
-	// Batch-2 F1/F2: pre-publication terminals own none either.
-	nfoPath, foundNFOPath, downloadPaths := result.NFOPath, result.FoundNFOPath, result.DownloadPaths
-	if noopJournal(result) {
-		nfoPath, foundNFOPath, downloadPaths = "", "", nil
-	}
-	// Failed completion and recovery metadata share the journal transaction.
-	raw := buildResultGeneratedFilesJSON(resolveLogger(l.logger), nfoPath, subtitles, downloadPaths, result.OrganizeResult)
-	request := terminalJournalRequest("failure", raw, []string{newPath, sourceDir, nfoPath, foundNFOPath, strconv.FormatBool(inPlaceRenamed), strconv.FormatBool(noopJournal(result))}, result.PublicationRecovery)
-	request.columns = &database.JournalCompletionColumns{NewPath: newPath, InPlaceRenamed: inPlaceRenamed, OriginalDirPath: sourceDir, FoundNFOPath: foundNFOPath, NFOPath: nfoPath, RevertStatus: models.RevertStatusFailed}
-	if noopJournal(result) {
+	if noop {
 		request.columns.RevertStatus = models.RevertStatusNoOp
 	}
-	_, err = l.mergePublicationJournalInTx(ctx, recordID, opID, "CompleteFailed", raw, "", true, false, result.PublicationRecovery != nil, request, result.PublicationRecovery)
+
+	_, err = l.mergePublicationJournalInTx(ctx, recordID, opID, caller, raw, mergeFolderRoot, true, pending, finalized, request, recovery...)
 	if err != nil {
 		return err
 	}
-	if request.columns.RevertStatus == models.RevertStatusFailed {
+	if failed && request.columns.RevertStatus == models.RevertStatusFailed {
 		resolveLogger(l.logger).Warnf("[revert-log] Apply failed for %s after filesystem mutation — record kept revertable (NewPath=%q)", opID, newPath)
 	}
 

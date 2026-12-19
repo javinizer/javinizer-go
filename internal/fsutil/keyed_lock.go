@@ -27,8 +27,10 @@ import (
 // ID's case variants contend on the same mutex. Locks are evicted once the
 // last holder releases, keeping the registry bounded.
 type KeyedLockRegistry struct {
-	mu    sync.Mutex
-	locks map[string]*keyedLock
+	mu        sync.Mutex
+	locks     map[string]*keyedLock
+	fold      func(string) string
+	skipEmpty bool
 }
 
 type keyedLock struct {
@@ -39,6 +41,23 @@ type keyedLock struct {
 // NewKeyedLockRegistry returns an empty registry.
 func NewKeyedLockRegistry() *KeyedLockRegistry {
 	return &KeyedLockRegistry{locks: make(map[string]*keyedLock)}
+}
+
+// NewKeyedLockRegistryWithNormalizer returns an empty registry using fold to
+// normalize keys and, when skipEmpty is true, ignoring empty folded keys in AcquireMany.
+func NewKeyedLockRegistryWithNormalizer(fold func(string) string, skipEmpty bool) *KeyedLockRegistry {
+	return &KeyedLockRegistry{
+		locks:     make(map[string]*keyedLock),
+		fold:      fold,
+		skipEmpty: skipEmpty,
+	}
+}
+
+func (r *KeyedLockRegistry) foldKey(s string) string {
+	if r.fold != nil {
+		return r.fold(s)
+	}
+	return foldKeyedLock(s)
 }
 
 func foldKeyedLock(s string) string {
@@ -837,7 +856,10 @@ func probeCaseSensitive(ops caseProbeOps, root string) (bool, error) {
 // Acquire blocks until the mutex for key is held and returns a release
 // function. The release function MUST be called exactly once.
 func (r *KeyedLockRegistry) Acquire(key string) func() {
-	folded := foldKeyedLock(key)
+	return r.acquireFolded(r.foldKey(key))
+}
+
+func (r *KeyedLockRegistry) acquireFolded(folded string) func() {
 	r.mu.Lock()
 	kl, ok := r.locks[folded]
 	if !ok {
@@ -872,7 +894,10 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 	folded := make([]string, 0, len(keys))
 	seen := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
-		fk := foldKeyedLock(k)
+		fk := r.foldKey(k)
+		if r.skipEmpty && fk == "" {
+			continue
+		}
 		if _, ok := seen[fk]; ok {
 			continue
 		}
@@ -885,7 +910,7 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 	}
 	releases := make([]func(), 0, len(folded))
 	for _, k := range folded {
-		releases = append(releases, r.Acquire(k))
+		releases = append(releases, r.acquireFolded(k))
 	}
 	return func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -901,7 +926,7 @@ func (r *KeyedLockRegistry) AcquireMany(keys []string) func() {
 // re-entrancy, and writer preference deadlocks even read-read recursion once
 // a writer queues. The release function MUST be called exactly once.
 func (r *KeyedLockRegistry) AcquireShared(key string) func() {
-	folded := foldKeyedLock(key)
+	folded := r.foldKey(key)
 	r.mu.Lock()
 	kl, ok := r.locks[folded]
 	if !ok {

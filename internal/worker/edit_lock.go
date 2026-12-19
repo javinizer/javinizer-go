@@ -3,90 +3,24 @@ package worker
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
-	"sync"
 
 	"github.com/spf13/afero"
 
+	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-type keyedMutexRegistry struct {
-	mu    sync.Mutex
-	locks map[string]*keyedMutex
-}
-
-type keyedMutex struct {
-	mu   sync.Mutex
-	refs int
-}
+type keyedMutexRegistry = fsutil.KeyedLockRegistry
 
 func newKeyedMutexRegistry() *keyedMutexRegistry {
-	return &keyedMutexRegistry{locks: make(map[string]*keyedMutex)}
+	return fsutil.NewKeyedLockRegistryWithNormalizer(foldLockKey, true)
 }
 
 func foldLockKey(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
-}
-
-func (r *keyedMutexRegistry) Acquire(key string) func() {
-	folded := foldLockKey(key)
-	r.mu.Lock()
-	km, ok := r.locks[folded]
-	if !ok {
-		km = &keyedMutex{}
-		r.locks[folded] = km
-	}
-	km.refs++
-	r.mu.Unlock()
-
-	km.mu.Lock()
-
-	return func() {
-		km.mu.Unlock()
-		r.mu.Lock()
-		km.refs--
-		if km.refs == 0 {
-			delete(r.locks, folded)
-		}
-		r.mu.Unlock()
-	}
-}
-
-func (r *keyedMutexRegistry) AcquirePair(a, b string) func() {
-	return r.AcquireMany([]string{a, b})
-}
-
-func (r *keyedMutexRegistry) AcquireMany(keys []string) func() {
-	folded := make([]string, 0, len(keys))
-	seen := make(map[string]struct{}, len(keys))
-	for _, k := range keys {
-		fk := foldLockKey(k)
-		if fk == "" {
-			continue
-		}
-		if _, ok := seen[fk]; ok {
-			continue
-		}
-		seen[fk] = struct{}{}
-		folded = append(folded, fk)
-	}
-	sort.Strings(folded)
-	if len(folded) == 0 {
-		return func() {}
-	}
-	releases := make([]func(), 0, len(folded))
-	for _, k := range folded {
-		releases = append(releases, r.Acquire(k))
-	}
-	return func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
-		}
-	}
 }
 
 type familyLocker interface {
