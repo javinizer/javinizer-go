@@ -135,9 +135,9 @@ func organizeJob(rt *core.APIRuntime) gin.HandlerFunc {
 		if resolveErr != nil {
 			if errors.Is(resolveErr, ErrApplyEndpointConflict) {
 				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: resolveErr.Error()})
-			} else if resolveErr.Error() == "access denied to requested directory" {
+			} else if errors.Is(resolveErr, ErrDirectoryAccessDenied) {
 				c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Access denied to requested directory"})
-			} else if resolveErr.Error() == "preview mode should use the preview endpoint, not organize" {
+			} else if errors.Is(resolveErr, ErrPreviewModeNotAllowed) {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Preview mode should use the preview endpoint, not organize"})
 			} else {
 				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: resolveErr.Error()})
