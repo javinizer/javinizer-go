@@ -68,7 +68,13 @@ func (m *mockRescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseIn
 	} else {
 		queryOverride = cmd.MovieID
 	}
-	scrapeResult, _, err := m.ScrapeSingle(ctx, inputs, filePath, scrape.ScrapeCmd{MovieID: queryOverride, RawInput: rawInput, ForceRefresh: cmd.Force, SelectedScrapers: cmd.SelectedScrapers})
+	var scrapeResult *scrape.ScrapeResult
+	var err error
+	if m.scrapeSingleFn != nil {
+		scrapeResult, _, err = m.scrapeSingleFn(ctx, inputs, filePath, scrape.ScrapeCmd{MovieID: queryOverride, RawInput: rawInput, ForceRefresh: cmd.Force, SelectedScrapers: cmd.SelectedScrapers})
+	} else {
+		scrapeResult, _, err = executeSingleScrape(ctx, inputs.WF, filePath, scrape.ScrapeCmd{MovieID: queryOverride, RawInput: rawInput, ForceRefresh: cmd.Force, SelectedScrapers: cmd.SelectedScrapers}, inputs.Concurrency.WorkerTimeout, nil, true)
+	}
 	if err != nil {
 		return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: err.Error()}, nil
 	}
@@ -679,11 +685,9 @@ func TestBatchJob_ScrapeSingle_BackwardCompatibility(t *testing.T) {
 		}, nil, nil
 	}
 
-	// ScrapeSingle reads job.deps.WF directly — no override
-	result, _, err := job.rescrapePhase.ScrapeSingle(context.Background(), rescrapePhaseInputs{JobID: job.ID, WF: job.deps.WF, ResultMap: job.results, Lifecycle: job.lifecycle}, "/path/to/file1.mp4", scrape.ScrapeCmd{MovieID: "ABC-001"})
+	result, _, err := mockPhase.scrapeSingleFn(context.Background(), rescrapePhaseInputs{JobID: job.ID, WF: job.deps.WF, ResultMap: job.results, Lifecycle: job.lifecycle}, "/path/to/file1.mp4", scrape.ScrapeCmd{MovieID: "ABC-001"})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "ABC-001", result.Movie.ID)
-	// Verify that job.deps.WF was passed through (not nil)
-	assert.Same(t, jobWF, capturedInputs.WF, "job.deps.WF should be passed to ScrapeSingle via scrapeSingleWithWF")
+	assert.Same(t, jobWF, capturedInputs.WF)
 }

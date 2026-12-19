@@ -51,7 +51,7 @@ func TestRescrapeSingleConvertsLateSuccessToTimeoutPR260(t *testing.T) {
 		wf := &timeoutSuccessWorkflowPR260{result: result}
 		inputs := makeRescrapeInputs(wf)
 		inputs.Concurrency.WorkerTimeout = time.Millisecond
-		got, _, err := NewRescrapePhase().ScrapeSingle(context.Background(), inputs, "movie.mp4", scrape.ScrapeCmd{MovieID: "MOVIE"})
+		got, _, err := executeSingleScrape(context.Background(), inputs.WF, "movie.mp4", scrape.ScrapeCmd{MovieID: "MOVIE"}, inputs.Concurrency.WorkerTimeout, nil, true)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.NotNil(t, got)
 		assert.Equal(t, scrape.StatusFailed, got.Status)

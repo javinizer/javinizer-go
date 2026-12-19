@@ -9,19 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
 type stubPosterTeardownRescrapePhase struct {
 	outcome  *RescrapeResult
 	err      error
 	teardown func()
-}
-
-func (s *stubPosterTeardownRescrapePhase) ScrapeSingle(context.Context, rescrapePhaseInputs, string, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
 }
 
 func (s *stubPosterTeardownRescrapePhase) CompleteRescrape(rescrapePhaseInputs, string, *resultstore.MovieResult, uint64, string, string, *resultstore.ProvenanceData) (*RescrapeResult, error) {

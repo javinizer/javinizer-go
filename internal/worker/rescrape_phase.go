@@ -11,7 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
-	"github.com/javinizer/javinizer-go/internal/panicutil"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -22,10 +21,7 @@ import (
 // Rescrape owns the full rescrape sequence (scrape + poster gen +
 // commit + cleanup). ScrapeSingle and CompleteRescrape remain for backward compat.
 type RescrapePhase interface {
-	ScrapeSingle(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error)
 	CompleteRescrape(inputs rescrapePhaseInputs, filePath string, result *resultstore.MovieResult, capturedRevision uint64, movieID string, oldMovieID string, prov *resultstore.ProvenanceData) (*RescrapeResult, error)
-	// Rescrape performs the full rescrape lifecycle: file lookup, scrape, poster generation,
-	// result commit, and cleanup.
 	Rescrape(ctx context.Context, inputs rescrapePhaseInputs, cmd RescrapeCmd) (*RescrapeResult, error)
 }
 
@@ -34,47 +30,6 @@ type rescrapePhase struct{}
 // NewRescrapePhase returns the default RescrapePhase implementation.
 func NewRescrapePhase() RescrapePhase {
 	return &rescrapePhase{}
-}
-
-func (p *rescrapePhase) ScrapeSingle(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	wf := inputs.WF
-
-	if wf == nil {
-		return nil, nil, fmt.Errorf("job %s: cannot scrape — workflow not configured", inputs.JobID.String())
-	}
-
-	// direct scrape call with panic recovery, replacing the
-	// errgroup+callback+mutex pattern. Same recovery semantics as scrape phase.
-	workerTimeout := inputs.Concurrency.WorkerTimeout
-	taskCtx := ctx
-	if workerTimeout > 0 {
-		var taskCancel context.CancelFunc
-		taskCtx, taskCancel = context.WithTimeout(ctx, workerTimeout)
-		defer taskCancel()
-	}
-
-	result, meta, scrapeErr := func() (r *scrape.ScrapeResult, m *workflow.OrchestrationMeta, err error) {
-		defer func() {
-			if rec := recover(); rec != nil {
-				panicErr := panicutil.FormatRecover(rec)
-				logging.Errorf("ScrapeSingle %s %v", filePath, panicErr)
-				err = panicErr
-			}
-		}()
-		result, meta, err := wf.Scrape(taskCtx, cmd)
-		if taskCtx.Err() != nil && err == nil {
-			if result == nil {
-				result = &scrape.ScrapeResult{Status: scrape.StatusFailed, Message: scrapeTimeoutMessage}
-			} else {
-				result.Status = scrape.StatusFailed
-				result.Message = scrapeTimeoutMessage
-			}
-			err = taskCtx.Err()
-		}
-		return result, meta, err
-	}()
-
-	return result, meta, scrapeErr
 }
 
 func familySiblingRevisions(rm resultstore.Store, filePath, fallbackMovieID string) map[string]uint64 {
@@ -300,23 +255,15 @@ func replaceRescrapeResult(outcome *RescrapeResult, filePath string, movieResult
 func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs, cmd RescrapeCmd) (*RescrapeResult, error) {
 	var queryOverride string
 	var rawInput string
+	var manualURL bool
 
-	if cmd.ManualSearchInput != "" {
-		rawInput = cmd.ManualSearchInput
-		if strings.HasPrefix(strings.ToLower(cmd.ManualSearchInput), "http://") ||
-			strings.HasPrefix(strings.ToLower(cmd.ManualSearchInput), "https://") {
-			queryOverride = cmd.ManualSearchInput
-		} else {
-			queryOverride = strings.TrimSpace(cmd.ManualSearchInput)
-		}
+	if strings.TrimSpace(cmd.ManualSearchInput) != "" {
+		queryOverride, rawInput, manualURL = resolveManualInput(cmd.ManualSearchInput)
 	} else {
 		queryOverride = cmd.MovieID
 	}
 
-	var selectedScrapers []string
-	if len(cmd.SelectedScrapers) > 0 {
-		selectedScrapers = cmd.SelectedScrapers
-	}
+	selectedScrapers := resolveScraperSelection(cmd.SelectedScrapers, nil, manualURL)
 
 	scrapeCmd := scrape.ScrapeCmd{
 		MovieID:          queryOverride,
@@ -357,8 +304,10 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 	lc := rescrapeLifecycle{inputs: inputs, lookup: lookup}
 
 	outcome, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		// Scrape
-		scrapeResult, meta, scrapeErr := p.ScrapeSingle(ctx, inputs, lookup.FilePath, scrapeCmd)
+		if inputs.WF == nil {
+			return nil, nil, fmt.Errorf("job %s: cannot scrape — workflow not configured", inputs.JobID.String())
+		}
+		scrapeResult, meta, scrapeErr := executeSingleScrape(ctx, inputs.WF, lookup.FilePath, scrapeCmd, inputs.Concurrency.WorkerTimeout, nil, true)
 		if scrapeErr != nil {
 			return nil, nil, scrapeErr
 		}
@@ -366,35 +315,14 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 			return &RescrapeResult{Status: models.RescrapeStatusFailed, Error: "scrape produced no result"}, nil, nil
 		}
 		if scrapeResult.Status == scrape.StatusFailed {
-			// The scrape package populates scrapeResult.Message with a verbose,
-			// per-scraper failure summary via buildNoResultsError (e.g.
-			// "No results from any scraper: fc2: movie PPV-2856053 not found on FC2").
-			// Surface it verbatim so callers see why the rescrape failed;
-			// fall back to the generic label only when the scrape returned
-			// no payload. Mirrors the fix applied to ScrapePhase's no-result
-			// branch (commit 42d89e65).
-			errMsg := fmt.Sprintf("scrape failed for %s", queryOverride)
-			if strings.TrimSpace(scrapeResult.Message) != "" {
-				errMsg = scrapeResult.Message
-			}
+			failure := classifyNoResultFailure(scrapeResult, fmt.Sprintf("scrape failed for %s", queryOverride))
 			return &RescrapeResult{
 				Status: models.RescrapeStatusFailed,
-				Error:  errMsg,
+				Error:  failure.Message,
 			}, nil, nil
 		}
 
-		// Construct the post-rescrape MovieResult. The authoritative FileMatchInfo
-		// is the tracker's stored entry (the scanner output), which
-		// CompleteRescrape.CommitResult restores onto this result.
-		// Build a fallback here that carries Name + Extension so a tracker map-miss
-		// (nil map or path-normalization mismatch) doesn't leak a MovieResult
-		// with empty Extension — which would make the organize preview render the
-		// video row without `.mp4`. Mirrors scrape_phase.go's backfill.
-		fallbackFMI := models.FileMatchInfo{
-			Path:      lookup.FilePath,
-			Name:      filepath.Base(lookup.FilePath),
-			Extension: filepath.Ext(lookup.FilePath),
-		}
+		fallbackFMI := backfillFileMatchInfo(models.FileMatchInfo{}, lookup.FilePath)
 		movieResult, prov = scrapeResultToMovieResult(fallbackFMI, scrapeResult, meta, false)
 
 		// Honor cancellation before any poster generation/commit work: ScrapeSingle
