@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -77,11 +78,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://www.javbus.com/IPX-123")
@@ -93,11 +96,13 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-JavBus URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/IPX-123")
@@ -142,12 +147,14 @@ func TestSearchV2_Success(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := scraper.Search(context.Background(), "IPX-456")
@@ -160,11 +167,13 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_Disabled tests Search when disabled
 func TestSearchV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "IPX-456")
@@ -182,11 +191,13 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	html, status, err := scraper.fetchPageCtx(context.Background(), "https://www.javbus.com/test")

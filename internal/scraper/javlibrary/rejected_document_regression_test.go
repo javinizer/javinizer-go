@@ -36,7 +36,7 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 			t.Run(tc.name+"/"+map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 				s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 				calls := 0
-				s.client = resty.New().SetTransport(rejectedDocumentTransport(func(req *http.Request) (*http.Response, error) {
+				s.Client = resty.New().SetTransport(rejectedDocumentTransport(func(req *http.Request) (*http.Response, error) {
 					calls++
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div>` + tc.snippet + strings.Repeat("<dl>", 511)))}, nil
 				}))

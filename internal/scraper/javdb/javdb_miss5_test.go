@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,11 +30,13 @@ func TestMiss5_ParseDetailPage_MaleActorRow(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-500")
@@ -55,11 +58,13 @@ func TestMiss5_ParseDetailPage_GenericCastFallback(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-501")
@@ -82,11 +87,13 @@ func TestMiss5_ParseDetailPage_GenericCastSkippedWhenFemaleExists(t *testing.T) 
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-502")
@@ -154,11 +161,13 @@ func TestMiss5_ParseDetailPage_OGTitleFallback(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-503")
@@ -178,11 +187,13 @@ func TestMiss5_ParseDetailPage_DescriptionItemprop(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-504")
@@ -203,11 +214,13 @@ func TestMiss5_ParseDetailPage_DescriptionFromClass(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABP-505")
@@ -250,11 +263,13 @@ func TestMiss5_IsJavDBVideoCode(t *testing.T) {
 
 func TestMiss5_ScrapeURL_DisabledScraper(t *testing.T) {
 	s := &scraper{
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
@@ -266,12 +281,14 @@ func TestMiss5_ScrapeURL_DisabledScraper(t *testing.T) {
 
 func TestMiss5_FetchPageDirectCtx_CancelledContext(t *testing.T) {
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/abc123": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/v/abc123": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -282,7 +299,7 @@ func TestMiss5_FetchPageDirectCtx_CancelledContext(t *testing.T) {
 // --- ExtractIDFromURL: valid and invalid URLs ---
 
 func TestMiss5_ExtractIDFromURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 
 	id, err := s.ExtractIDFromURL("https://javdb.com/v/abc123")
 	assert.NoError(t, err)
@@ -298,7 +315,7 @@ func TestMiss5_ExtractIDFromURL(t *testing.T) {
 // --- CanHandleURL: various inputs ---
 
 func TestMiss5_CanHandleURL(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 
 	assert.True(t, s.CanHandleURL("https://javdb.com/v/abc123"))
 	assert.False(t, s.CanHandleURL("https://www.dmm.co.jp/digital/"))
@@ -443,5 +460,5 @@ func TestMiss5_NewScraper_WithProxy(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	assert.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 }

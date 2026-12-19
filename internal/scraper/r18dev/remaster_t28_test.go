@@ -2,11 +2,12 @@ package r18dev
 
 import (
 	"context"
-	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"

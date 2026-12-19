@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestParseDetailPageFinal_FullJapanesePage(t *testing.T) {
@@ -324,7 +325,7 @@ func TestExtractGenresFinal(t *testing.T) {
 }
 
 func TestApplyLanguageFinal_EnglishURL(t *testing.T) {
-	s := &scraper{baseURL: "https://www.caribbeancom.com", language: "en"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.caribbeancom.com"}, language: "en"}
 	result := s.applyLanguage("https://www.caribbeancom.com/moviepages/010122-001/index.html")
 	if !strings.Contains(result, "en.caribbeancom.com") {
 		t.Errorf("expected English host in URL, got %s", result)
@@ -335,7 +336,7 @@ func TestApplyLanguageFinal_EnglishURL(t *testing.T) {
 }
 
 func TestApplyLanguageFinal_JapaneseURL(t *testing.T) {
-	s := &scraper{baseURL: "https://www.caribbeancom.com", language: "ja"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.caribbeancom.com"}, language: "ja"}
 	result := s.applyLanguage("https://en.caribbeancom.com/eng/moviepages/010122-001/index.html")
 	if strings.Contains(result, "en.caribbeancom.com") {
 		t.Errorf("expected Japanese host in URL, got %s", result)

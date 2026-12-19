@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,11 +58,13 @@ func TestSearchV3_SuccessWithMockServer(t *testing.T) {
 	}
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "KB-123")
@@ -72,11 +75,13 @@ func TestSearchV3_SuccessWithMockServer(t *testing.T) {
 // TestSearchV3_Disabled tests Search when disabled
 func TestSearchV3_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "KB-123")
@@ -111,11 +116,13 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 	}
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://www.tokyo-hot.com/product/KB-456/")
@@ -126,11 +133,13 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 // TestScrapeURLV3_URLNotHandled tests ScrapeURL with non-TokyoHot URL
 func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/product/KB-123/")
@@ -144,11 +153,13 @@ func TestScrapeURLV3_FetchError(t *testing.T) {
 	fetchErr := errors.New("synthetic detail fetch failure")
 	transport := &thMockTransport{err: fetchErr}
 	scraper := &scraper{
-		client:      resty.New().SetTransport(transport),
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetTransport(transport),
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), target)
@@ -163,11 +174,13 @@ func TestScrapeURLV3_FetchError(t *testing.T) {
 // TestGetURLCtxV3 tests getURLCtx with various inputs
 func TestGetURLCtxV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
@@ -185,11 +198,13 @@ func TestGetURLCtxV3(t *testing.T) {
 // TestResolveSearchQueryV3 tests ResolveSearchQuery
 func TestResolveSearchQueryV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("valid TokyoHot URL", func(t *testing.T) {
@@ -207,11 +222,13 @@ func TestResolveSearchQueryV3(t *testing.T) {
 // TestCanHandleURLV3 tests CanHandleURL
 func TestCanHandleURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, scraper.CanHandleURL("https://www.tokyo-hot.com/product/KB-123/"))

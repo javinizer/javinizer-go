@@ -3,16 +3,17 @@ package dlgetchu
 import (
 	"context"
 	"fmt"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/javinizer/javinizer-go/internal/scraperutil"
-	"github.com/stretchr/testify/require"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/require"
 )
 
 type offlineFixtureTransport func(*http.Request) (*http.Response, error)
@@ -29,15 +30,22 @@ func TestOfflineDetailFailureClassification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := &scraper{enabled: true, baseURL: "https://dl.getchu.com", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-				calls++
-				require.Equal(t, "dl.getchu.com", req.URL.Host)
-				require.Equal(t, "/i/item12345", req.URL.Path)
-				if tc.transportErr {
-					return nil, io.ErrUnexpectedEOF
-				}
-				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					BaseURL:     "https://dl.getchu.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						require.Equal(t, "dl.getchu.com", req.URL.Host)
+						require.Equal(t, "/i/item12345", req.URL.Path)
+						if tc.transportErr {
+							return nil, io.ErrUnexpectedEOF
+						}
+						return &http.Response{StatusCode: tc.status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
+					})),
+				},
+			}
 			result, err := s.ScrapeURL(context.Background(), "https://dl.getchu.com/i/item12345")
 			require.Nil(t, result)
 			require.Error(t, err)
@@ -64,13 +72,20 @@ func TestOfflineDetailSearchPropagatesFetchFailure(t *testing.T) {
 	for _, status := range []int{0, 502} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			calls := 0
-			s := &scraper{enabled: true, baseURL: "https://dl.getchu.com", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-				calls++
-				if status == 0 {
-					return nil, io.ErrUnexpectedEOF
-				}
-				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					BaseURL:     "https://dl.getchu.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						if status == 0 {
+							return nil, io.ErrUnexpectedEOF
+						}
+						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
+					})),
+				},
+			}
 			result, err := s.Search(context.Background(), "https://dl.getchu.com/i/item12345")
 			require.Nil(t, result)
 			require.Error(t, err)
@@ -87,13 +102,18 @@ func TestOfflineDetailSearchPropagatesFetchFailure(t *testing.T) {
 	}
 }
 func TestOfflineRateLimitCancellationPreventsFetch(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour), client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
-		t.Error("cancelled limiter must not dispatch HTTP")
-		return nil, context.Canceled
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(time.Hour),
+			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+				t.Error("cancelled limiter must not dispatch HTTP")
+				return nil, context.Canceled
+			})),
+		},
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	body, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
+	body, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://dl.getchu.com/i/item12345", "DLgetchu", true)
 	require.Empty(t, body)
 	require.Zero(t, status)
 	require.ErrorIs(t, err, context.Canceled)

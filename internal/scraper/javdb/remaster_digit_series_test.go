@@ -105,7 +105,7 @@ func TestSearchCompactDigitSeriesRejectsAmbiguousDisplays(t *testing.T) {
 					slug := strings.ToLower(strings.ReplaceAll(card, "-", ""))
 					responses["https://javdb.test/v/"+slug] = remasterDetailPage(card)
 				}
-				s.client.SetTransport(&staticRoundTripper{responses: responses})
+				s.Client.SetTransport(&staticRoundTripper{responses: responses})
 				_, _, err := s.findDetailSelectionCtx(context.Background(), query)
 				require.Error(t, err, "both display interpretations must miss before fetching any detail")
 				result, err := s.Search(context.Background(), query)

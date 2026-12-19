@@ -7,6 +7,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -30,7 +31,7 @@ func TestParseDetailPageDeep2_FullPage(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Use a scraper with a proper resty client to avoid nil pointer
-	s := &scraper{language: "ja", settings: models.ScraperSettings{}, client: resty.New()}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}, Client: resty.New()}, language: "ja"}
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/ABC-123", "ABC-123")
 	assert.NoError(t, err)
 	assert.Equal(t, "ABC-123", result.ID)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -27,7 +28,7 @@ func TestParseDetailPageDeep2_FullHTML(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	assert.NoError(t, err)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "ABC-123")
 	assert.Equal(t, "ABC-123", result.ID)
 	assert.Contains(t, result.Title, "Test Movie Title")
@@ -48,7 +49,7 @@ func TestParseDetailPageDeep2_EmptyPage(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	assert.NoError(t, err)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/abc123", "fallback-id")
 	assert.Equal(t, "fallback-id", result.ID)
 	assert.Equal(t, "fallback-id", result.Title)

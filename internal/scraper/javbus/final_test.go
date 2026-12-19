@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestParseDetailPageFinal_FullPage(t *testing.T) {
@@ -26,7 +27,7 @@ func TestParseDetailPageFinal_FullPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse HTML: %v", err)
 	}
-	s := &scraper{language: "ja", client: resty.New()}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New()}, language: "ja"}
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/ABC-123", "ABC-123")
 	if err != nil {
 		t.Fatalf("parseDetailPage returned error: %v", err)

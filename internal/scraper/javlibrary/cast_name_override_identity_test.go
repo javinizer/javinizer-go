@@ -5,6 +5,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +22,7 @@ func overrideIdentityDB(t *testing.T) *database.DB {
 
 func overriddenActress(t *testing.T) models.Actress {
 	t.Helper()
-	info := (&scraper{settings: nameOverrideSettings()}).extractActresses(overrideCast)[0]
+	info := (&scraper{BaseScraper: scraperutil.BaseScraper{Settings: nameOverrideSettings()}}).extractActresses(overrideCast)[0]
 	require.Equal(t, "Shiori", info.FirstName)
 	return models.Actress{FirstName: info.FirstName, LastName: info.LastName}
 }

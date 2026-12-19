@@ -6,6 +6,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -188,14 +189,14 @@ func TestNormalizeLanguageDeep2(t *testing.T) {
 }
 
 func TestApplyLanguageDeep2_English(t *testing.T) {
-	s := &scraper{language: "en", baseURL: "https://www.caribbeancom.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.caribbeancom.com"}, language: "en"}
 	result := s.applyLanguage("https://www.caribbeancom.com/moviepages/123456-001/index.html")
 	assert.Contains(t, result, "en.caribbeancom.com")
 	assert.Contains(t, result, "/eng/")
 }
 
 func TestApplyLanguageDeep2_Japanese(t *testing.T) {
-	s := &scraper{language: "ja", baseURL: "https://www.caribbeancom.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.caribbeancom.com"}, language: "ja"}
 	result := s.applyLanguage("https://en.caribbeancom.com/eng/moviepages/123456-001/index.html")
 	assert.Contains(t, result, "www.caribbeancom.com")
 	assert.NotContains(t, result, "/eng/")
@@ -219,7 +220,7 @@ func TestExtractCoverURLDeep2_FallbackFromID(t *testing.T) {
 }
 
 func TestResolveSearchQueryDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	id, ok := s.ResolveSearchQuery("123456-001")
 	assert.True(t, ok)
 	assert.Equal(t, "123456-001", id)

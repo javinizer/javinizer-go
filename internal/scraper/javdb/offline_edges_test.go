@@ -24,12 +24,12 @@ func TestOfflineEdgesConstructorInvalidProxy(t *testing.T) {
 	proxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "broken", Profiles: map[string]models.ProxyProfile{"broken": {URL: "http://%invalid"}}}
 	s := newScraper(&models.ScraperSettings{Enabled: true, Timeout: 3}, proxy, models.FlareSolverrConfig{})
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	require.NotNil(t, s.client)
+	require.NotNil(t, s.Client)
 	require.Nil(t, s.flaresolverr)
-	transport, ok := s.client.GetClient().Transport.(*http.Transport)
+	transport, ok := s.Client.GetClient().Transport.(*http.Transport)
 	require.True(t, ok)
 	require.Nil(t, transport.Proxy, "invalid configured proxy must not fall back to environment proxy")
-	require.Equal(t, int64(3), int64(s.client.GetClient().Timeout.Seconds()))
+	require.Equal(t, int64(3), int64(s.Client.GetClient().Timeout.Seconds()))
 }
 
 func TestOfflineEdgesSettingsValidation(t *testing.T) {
@@ -46,7 +46,7 @@ func TestOfflineEdgesSettingsValidation(t *testing.T) {
 func TestOfflineEdgesScrapeTransportFailure(t *testing.T) {
 	calls := 0
 	s := newMarkerTestScraper(nil)
-	s.client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		require.Equal(t, "/v/fixture", req.URL.Path)
 		return nil, io.ErrUnexpectedEOF
@@ -62,8 +62,8 @@ func TestOfflineEdgesScrapeTransportFailure(t *testing.T) {
 
 func TestOfflineEdgesVideoLookupFallsBackToSearch(t *testing.T) {
 	var paths []string
-	s := &scraper{enabled: true, baseURL: "https://javdb.test", rateLimiter: ratelimit.NewLimiter(0)}
-	s.client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: "https://javdb.test", RateLimiter: ratelimit.NewLimiter(0)}}
+	s.Client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
 		paths = append(paths, req.URL.Path)
 		body := ""
 		switch req.URL.Path {
@@ -92,8 +92,8 @@ func TestOfflineEdgesScrapeCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := newMarkerTestScraper(nil)
-	s.rateLimiter = ratelimit.NewLimiter(time.Hour)
-	s.client.SetTransport(offlineEdgesTransport(func(*http.Request) (*http.Response, error) {
+	s.RateLimiter = ratelimit.NewLimiter(time.Hour)
+	s.Client.SetTransport(offlineEdgesTransport(func(*http.Request) (*http.Response, error) {
 		t.Error("cancelled request dispatched")
 		return nil, io.ErrUnexpectedEOF
 	}))

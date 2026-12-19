@@ -14,6 +14,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("cancelled context before search", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		s := &scraper{client: resty.New(), baseURL: "https://ave.local", language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: "https://ave.local", RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 		_, err := s.GetURL(ctx, "STARS-123")
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -40,7 +41,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 			_, err := s.GetURL(context.Background(), "STARS-123")
 			require.Error(t, err)
 			se, ok := models.AsScraperError(err)
@@ -59,7 +60,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -74,7 +75,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -84,24 +85,28 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 
 	t.Run("search transport and deadline errors", func(t *testing.T) {
 		s := &scraper{
-			client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
-				return nil, errors.New("network unreachable")
-			})),
-			baseURL:     "https://ave.local",
-			language:    "en",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
+					return nil, errors.New("network unreachable")
+				})),
+				BaseURL:     "https://ave.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+			language: "en",
 		}
 		_, err := s.GetURL(context.Background(), "STARS-123")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "network unreachable")
 
 		sDeadline := &scraper{
-			client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
-				return nil, context.DeadlineExceeded
-			})),
-			baseURL:     "https://ave.local",
-			language:    "en",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
+					return nil, context.DeadlineExceeded
+				})),
+				BaseURL:     "https://ave.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
+			language: "en",
 		}
 		_, err = sDeadline.GetURL(context.Background(), "STARS-123")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -134,7 +139,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 				}))
 				defer srv.Close()
 
-				s := &scraper{client: resty.New(), baseURL: srv.URL, language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+				s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 				_, err := s.GetURL(ctx, "STARS-123")
 				require.Error(t, err)
 				switch mode {
@@ -194,7 +199,7 @@ func TestBatch6_GetURLCtxCancelBetweenCandidates(t *testing.T) {
 			Request: r,
 		}, nil
 	}))
-	s := &scraper{client: client, baseURL: "https://ave.local", language: "en", rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, BaseURL: "https://ave.local", RateLimiter: ratelimit.NewLimiter(0)}, language: "en"}
 	_, err := s.GetURL(ctx, "STARS-123")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, int32(1), detailHits.Load())

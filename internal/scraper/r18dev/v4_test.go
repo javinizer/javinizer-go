@@ -4,13 +4,16 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestCanHandleURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, s.CanHandleURL("https://r18.dev/videos/vod/movies/detail/-/id=ABC123"))
@@ -34,8 +37,10 @@ func TestNormalizeIDV4(t *testing.T) {
 
 func TestScrapeURLV4_Disabled(t *testing.T) {
 	s := &scraper{
-		enabled:  false,
-		settings: models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  false,
+			Settings: models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.ScrapeURL(nil, "https://r18.dev/videos/vod/movies/detail/-/id=ABC123")

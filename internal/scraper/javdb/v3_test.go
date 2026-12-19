@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,11 +40,13 @@ func TestSearchV3_VideoCodeDirectURL(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "AbJEe")
@@ -95,11 +98,13 @@ func TestSearchV3_FallbackToSearchPage(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := scraper.Search(context.Background(), "AB-456")
@@ -119,11 +124,13 @@ func TestScrapeURLV3_CloudflareChallenge(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), ts.URL+"/v/abc123")
@@ -139,11 +146,13 @@ func TestFetchPageCtxV3_Non200Status(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.fetchPageCtx(context.Background(), ts.URL+"/test")
@@ -159,11 +168,13 @@ func TestFetchPageDirectCtxV3(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	html, err := scraper.fetchPageDirectCtx(context.Background(), ts.URL+"/direct")
@@ -180,11 +191,13 @@ func TestFetchPageDirectCtxV3_Non200(t *testing.T) {
 	defer ts.Close()
 
 	scraper := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.fetchPageDirectCtx(context.Background(), ts.URL+"/missing")
@@ -194,11 +207,13 @@ func TestFetchPageDirectCtxV3_Non200(t *testing.T) {
 // TestScrapeURLV3_DisabledScraper tests ScrapeURL with disabled scraper
 func TestScrapeURLV3_DisabledScraper(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
@@ -209,11 +224,13 @@ func TestScrapeURLV3_DisabledScraper(t *testing.T) {
 // TestSearchV3_DisabledScraper tests Search with disabled scraper
 func TestSearchV3_DisabledScraper(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "AB-123")

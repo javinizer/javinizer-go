@@ -33,7 +33,7 @@ func TestSearchGalleryNormalizationExcludesPoster(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	var requests []string
 	var bodies []*galleryBody
-	s.client.SetTransport(nestingLimitTransport(func(r *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(nestingLimitTransport(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r.Method+" "+r.URL.String())
 		status, content := http.StatusOK, html
 		switch {

@@ -62,10 +62,10 @@ func newTestScraperWithServer(t *testing.T, ts *httptest.Server) *scraper {
 	transport := ts.Client().Transport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	t.Cleanup(transport.CloseIdleConnections)
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	// A server's ordinary transport does not redirect absolute JavBus URLs.
 	// Route only the expected fixture requests to loopback and reject the rest.
-	s.client.SetTransport(javbusFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(javbusFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodGet ||
 			!((req.URL.Scheme == "https" && req.URL.Host == "www.javbus.com") ||
 				(req.URL.Scheme == target.Scheme && req.URL.Host == target.Host)) {

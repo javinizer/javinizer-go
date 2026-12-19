@@ -111,7 +111,7 @@ func TestSearchNeverReturnsAnotherTitle(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			rt := &detailCountingRoundTripper{base: &staticRoundTripper{responses: tt.responses}}
 			s := newMarkerTestScraper(tt.responses)
-			s.client.SetTransport(rt)
+			s.Client.SetTransport(rt)
 
 			result, err := s.Search(t.Context(), tt.query)
 			require.Equal(t, tt.wantDetailReqs, rt.detailRequests.Load())

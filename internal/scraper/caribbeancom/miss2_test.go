@@ -100,7 +100,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newCaribHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/012425-001/", "Caribbeancom", true)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.caribbeancom.com/moviepages/012425-001/", "Caribbeancom", true)
 	require.Error(t, err)
 }
 
@@ -112,14 +112,16 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client.SetTransport(&errorRTCarib{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/moviepages/012425-001/", "Caribbeancom", true)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://www.caribbeancom.com/moviepages/012425-001/", "Caribbeancom", true)
 	require.Error(t, err)
 }
 

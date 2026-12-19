@@ -34,7 +34,11 @@ func TestNumericPresenceAllRegisteredClients(t *testing.T) {
 					}
 					// Inspect the actual module-owned Resty client without adding production
 					// accessors or unsafe access just for tests. Int reads need no Interface conversion.
-					client := reflect.ValueOf(instance).Elem().FieldByName("client")
+					elem := reflect.ValueOf(instance).Elem()
+					client := elem.FieldByName("client")
+					if !client.IsValid() {
+						client = elem.FieldByName("Client")
+					}
 					require.True(t, client.IsValid(), "every registered HTTP scraper must expose its client to this contract")
 					require.False(t, client.IsNil())
 					require.EqualValues(t, tc.retries, client.Elem().FieldByName("RetryCount").Int())

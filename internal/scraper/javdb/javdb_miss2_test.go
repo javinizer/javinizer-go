@@ -2,27 +2,31 @@ package javdb
 
 import (
 	"context"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // --- ScrapeURL: extract ID failure (URL without /v/ path) ---
 
 func TestScrapeURL_Miss2_ExtractIDFailure(t *testing.T) {
 	s := &scraper{
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	const target = "https://javdb.com/search?q=test"
@@ -31,7 +35,7 @@ func TestScrapeURL_Miss2_ExtractIDFailure(t *testing.T) {
 <div class="movie-panel-info"><div class="panel-block"><strong>片商:</strong><span class="value"><a>Fixture maker</a></span></div></div>
 </body></html>`
 	requests := 0
-	s.client.SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		requests++
 		assert.Equal(t, http.MethodGet, req.Method)
 		assert.Equal(t, target, req.URL.String())
@@ -83,11 +87,13 @@ func TestScrapeURL_Miss2_SparseDetailRetrySuccess(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/ipx888")
@@ -114,11 +120,13 @@ func TestScrapeURL_Miss2_SparseRetryAlsoFails(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/sparse2")
@@ -175,11 +183,13 @@ func TestSearch_Miss2_SparseDetailRetry(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "RET-001")
@@ -222,11 +232,13 @@ func TestSearch_Miss2_RetryAlsoSparse(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.Search(context.Background(), "SPA-001")
@@ -237,11 +249,13 @@ func TestSearch_Miss2_RetryAlsoSparse(t *testing.T) {
 
 func TestFetchPageDirectCtx_Miss2_CancelledContext(t *testing.T) {
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      resty.New(),
+		},
 	}
 
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/test": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/test": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -262,8 +276,10 @@ func TestFetchPageDirectCtx_Miss2_Non200Status(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      client,
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client:      client,
+		},
 	}
 
 	_, err := s.fetchPageDirectCtx(context.Background(), "https://javdb.com/test")
@@ -347,7 +363,7 @@ func TestIsJavDBVideoCode_Miss2_EdgeCases(t *testing.T) {
 // --- ExtractIDFromURL: parse error ---
 
 func TestExtractIDFromURL_Miss2_ParseError(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	_, err := s.ExtractIDFromURL("://not-a-valid-url")
 	require.Error(t, err)
 }
@@ -355,7 +371,7 @@ func TestExtractIDFromURL_Miss2_ParseError(t *testing.T) {
 // --- ExtractIDFromURL: no /v/ path ---
 
 func TestExtractIDFromURL_Miss2_NoVPath(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	_, err := s.ExtractIDFromURL("https://javdb.com/search?q=test")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "extract ID")
@@ -434,7 +450,7 @@ func TestParseDetailPage_Miss2_GenericCastFallback(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "GEN-001")
 	assert.Len(t, result.Actresses, 1)
 }
@@ -456,7 +472,7 @@ func TestParseDetailPage_Miss2_GenericCastSkippedWhenFemaleExists(t *testing.T) 
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "MIX-001")
 	// Female row should be used, generic should be skipped
 	assert.Len(t, result.Actresses, 1)
@@ -477,7 +493,7 @@ func TestParseDetailPage_Miss2_MaleOnlyRowExcluded(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "MAL-001")
 	assert.Len(t, result.Actresses, 0)
 }
@@ -560,7 +576,7 @@ func TestHasWordToken_Miss2(t *testing.T) {
 // --- GetURL: trims whitespace ---
 
 func TestGetURL_Miss2_TrimsWhitespace(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	url, err := s.GetURL(context.Background(), "  IPX-535  ")
 	require.NoError(t, err)
 	assert.Contains(t, url, "IPX-535")

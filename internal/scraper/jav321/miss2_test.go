@@ -46,7 +46,7 @@ func TestMiss2_Search_Disabled(t *testing.T) {
 
 func TestMiss2_Search_CancelledContext(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
-	s.client = newCancelledFixtureClient(t, map[string]int{"POST https://jp.jav321.com/search": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"POST https://jp.jav321.com/search": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := s.Search(ctx, "ABC-123")
@@ -75,10 +75,10 @@ func TestMiss2_GetURLCtx_URLInput(t *testing.T) {
 
 func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newScraper(testSettings("https://jp.jav321.com"), nil, models.FlareSolverrConfig{})
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://jp.jav321.com/video/abc123": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://jp.jav321.com/video/abc123": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://jp.jav321.com/video/abc123", "Jav321", true)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://jp.jav321.com/video/abc123", "Jav321", true)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

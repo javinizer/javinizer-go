@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,11 +38,13 @@ func newFC2HTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://adult.contents.fc2.com"},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://adult.contents.fc2.com"},
+		},
 	}
 }
 
@@ -91,11 +94,13 @@ func buildFC2DetailHTMLFull(articleID, title, description, releaseDate, runtime,
 
 func TestMiss_Search_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 	_, err := s.Search(context.Background(), "FC2-PPV-1234567")
 	require.Error(t, err)
@@ -444,9 +449,11 @@ func TestMiss_ResolveDownloadProxyForHost(t *testing.T) {
 	dlProxy := &models.ProxyConfig{Enabled: true, Profile: "dl"}
 	scraperProxy := &models.ProxyConfig{Enabled: true, Profile: "sc"}
 	s := &scraper{
-		settings: models.ScraperSettings{
-			DownloadProxy: dlProxy,
-			Proxy:         scraperProxy,
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{
+				DownloadProxy: dlProxy,
+				Proxy:         scraperProxy,
+			},
 		},
 	}
 
@@ -808,7 +815,7 @@ func TestMiss_ToInt(t *testing.T) {
 }
 
 func TestMiss_BuildArticleURL(t *testing.T) {
-	s := &scraper{baseURL: "https://adult.contents.fc2.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://adult.contents.fc2.com"}}
 	url := s.buildArticleURL("1234567")
 	assert.Equal(t, "https://adult.contents.fc2.com/article/1234567/", url)
 }

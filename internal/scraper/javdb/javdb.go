@@ -8,15 +8,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
@@ -41,12 +38,8 @@ var (
 
 // scraper implements the JavDB scraper.
 type scraper struct {
-	client       *resty.Client
+	scraperutil.BaseScraper
 	flaresolverr *httpclient.FlareSolverr
-	enabled      bool
-	baseURL      string
-	rateLimiter  *ratelimit.Limiter
-	settings     models.ScraperSettings
 	cookies      scraperutil.CookieStore
 }
 
@@ -59,18 +52,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	)
 
+	base := scraperutil.NewBaseScraper("JavDB", defaultBaseURL, settings, result)
+	base.Settings = settings.Clone()
 	s := &scraper{
-		client:       result.Client,
+		BaseScraper:  base,
 		flaresolverr: result.FlareSolverr,
-		enabled:      settings.Enabled,
-		baseURL:      scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
-		rateLimiter:  ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:     settings.Clone(),
 	}
 
-	if result.ProxyEnabled && result.ProxyProfile != nil && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("JavDB: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
 	if settings.UseFlareSolverr && result.FlareSolverr == nil {
 		logging.Warn("JavDB: use_flaresolverr=true but no FlareSolverr client is configured")
 	}
@@ -78,20 +66,10 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	return s
 }
 
-// Name returns the scraper identifier.
-func (s *scraper) Name() string {
-	return "javdb"
-}
+func (s *scraper) Name() string { return "javdb" }
 
-// IsEnabled returns whether the scraper is enabled.
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-// Config returns the scraper's configuration
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "jdbstatic.com", "javdb.com")
 }
 
 // Close cleans up resources held by the scraper (HTTP client, FlareSolverr).
@@ -104,7 +82,7 @@ func (s *scraper) Close() error {
 
 // CanHandleURL returns true if this scraper can handle the given URL
 func (s *scraper) CanHandleURL(rawURL string) bool {
-	baseURL := s.baseURL
+	baseURL := s.BaseURL
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
@@ -135,7 +113,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("JavDB", "URL not handled by JavDB scraper")
 	}
 
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("JavDB scraper is disabled")
 	}
 
@@ -187,16 +165,12 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return result, nil
 }
 
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "jdbstatic.com", "javdb.com")
-}
-
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	_ = ctx // pure URL formatter — no I/O to cancel, ctx accepted for interface compliance
 	if strings.TrimSpace(id) == "" {
 		return "", fmt.Errorf("movie ID cannot be empty")
 	}
-	return fmt.Sprintf(s.baseURL+searchPath, url.QueryEscape(strings.TrimSpace(id))), nil
+	return fmt.Sprintf(s.BaseURL+searchPath, url.QueryEscape(strings.TrimSpace(id))), nil
 }
 
 // isJavDBVideoCode checks if an ID looks like a JavDB video code
@@ -217,7 +191,7 @@ func isJavDBVideoCode(id string) bool {
 // Search looks up a movie by ID and scrapes metadata.
 // Search looks up a movie by ID and scrapes metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("JavDB scraper is disabled")
 	}
 
@@ -229,7 +203,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	// A guessed detail page's fallback ID is not evidence of its identity.
 	// Explicit video URLs remain available through ScrapeURL.
 	if isJavDBVideoCode(cleanID) && remasterMarkerSuffix(cleanID) == "" {
-		directURL := fmt.Sprintf("%s/v/%s", s.baseURL, cleanID)
+		directURL := fmt.Sprintf("%s/v/%s", s.BaseURL, cleanID)
 		logging.Debugf("JavDB: ID '%s' looks like video code, trying direct URL: %s", cleanID, directURL)
 
 		html, err := s.fetchPageCtx(ctx, directURL)
@@ -412,13 +386,13 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 					// Require one interpretation; only a literal compact raw card,
 					// not another stripped catalog/channel prefix, stays exact.
 					match = idMatchNormalized
-					key := candidateKey.series + ":" + remasterid.TrimNumberZeros(candidateKey.number) + ":" + candidateKey.catalogSuffix + ":" + scraperutil.ResolveURL(s.baseURL, href)
+					key := candidateKey.series + ":" + remasterid.TrimNumberZeros(candidateKey.number) + ":" + candidateKey.catalogSuffix + ":" + scraperutil.ResolveURL(s.BaseURL, href)
 					bridgedCandidates[key] = true
 				}
 			}
 			if match > bestMatch {
 				bestMatch = match
-				foundURL = scraperutil.ResolveURL(s.baseURL, href)
+				foundURL = scraperutil.ResolveURL(s.BaseURL, href)
 				if markerQuery {
 					selectedID = c
 				}
@@ -444,7 +418,7 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 		if href, ok := sel.Attr("href"); ok && strings.Contains(href, "/v/") {
 			uid := strings.TrimSpace(sel.Closest(".item").Find(".uid").First().Text())
 			detailLinks = append(detailLinks, fallbackDetailLink{
-				url: scraperutil.ResolveURL(s.baseURL, href),
+				url: scraperutil.ResolveURL(s.BaseURL, href),
 				uid: uid,
 			})
 		}
@@ -486,8 +460,8 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 	if host == "javdb.com" || strings.HasSuffix(host, ".javdb.com") {
 		return nil
 	}
-	if s.baseURL != "" {
-		if base, perr := url.Parse(s.baseURL); perr == nil && strings.ToLower(base.Hostname()) == host {
+	if s.BaseURL != "" {
+		if base, perr := url.Parse(s.BaseURL); perr == nil && strings.ToLower(base.Hostname()) == host {
 			return nil
 		}
 	}
@@ -501,13 +475,13 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 
 func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchOptions {
 	var solver scraperutil.FlareSolverrResolver
-	if !directOnly && s.settings.UseFlareSolverr && s.flaresolverr != nil {
+	if !directOnly && s.Settings.UseFlareSolverr && s.flaresolverr != nil {
 		solver = s.flaresolverr
 	}
 	return scraperutil.SessionFetchOptions{
 		DisplayName:  "JavDB",
-		Client:       s.client,
-		Limiter:      s.rateLimiter,
+		Client:       s.Client,
+		Limiter:      s.RateLimiter,
 		FlareSolverr: solver,
 		Cookies:      &s.cookies,
 		ValidateURL:  s.validateFetchURL,
@@ -747,11 +721,11 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 		".column-video-cover img.video-cover",
 		".column-video-cover img",
 		".video-meta-panel img.video-cover",
-	}, s.baseURL)
+	}, s.BaseURL)
 	result.PosterURL = result.CoverURL
 	result.ShouldCropPoster = true
-	result.TrailerURL = extractTrailerURL(doc, s.baseURL)
-	result.ScreenshotURL = extractScreenshotURLs(doc, s.baseURL)
+	result.TrailerURL = extractTrailerURL(doc, s.BaseURL)
+	result.ScreenshotURL = extractScreenshotURLs(doc, s.BaseURL)
 
 	description := scraperutil.CleanString(doc.Find("span[itemprop='description']").First().Text())
 	if description == "" {

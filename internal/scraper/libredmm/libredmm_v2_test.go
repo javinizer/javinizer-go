@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -86,13 +87,15 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/IPX-123")
@@ -105,13 +108,15 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_Disabled tests ScrapeURL when disabled
 func TestScrapeURLV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:          resty.New(),
-		enabled:         false,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: false},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/IPX-123")
@@ -122,11 +127,13 @@ func TestScrapeURLV2_Disabled(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-LibreDMM URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/movies/IPX-123")
@@ -142,13 +149,15 @@ func TestScrapeURLV2_404(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/NOTFOUND-999")
@@ -168,13 +177,15 @@ func TestScrapeURLV2_502(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/IPX-502")
@@ -207,13 +218,15 @@ func TestSearchV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := scraper.Search(context.Background(), "IPX-123")
@@ -226,11 +239,13 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_Disabled tests Search when scraper is disabled
 func TestSearchV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "IPX-123")
@@ -246,13 +261,15 @@ func TestSearchV2_404(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	_, err := scraper.Search(context.Background(), "NOTFOUND-999")
@@ -272,11 +289,13 @@ func TestFetchMovieJSONCtxV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	p, _, status, _, err := scraper.fetchMovieJSONCtx(context.Background(), "https://www.libredmm.com/api/v1/movies/IPX-123")
@@ -296,13 +315,15 @@ func TestScrapeURLV2_PayloadError(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/IPX-ERR")
@@ -313,11 +334,13 @@ func TestScrapeURLV2_PayloadError(t *testing.T) {
 // TestGetURLCtxV2 tests getURLCtx
 func TestGetURLCtxV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	url, err := scraper.GetURL(context.Background(), "IPX-123")
@@ -328,11 +351,13 @@ func TestGetURLCtxV2(t *testing.T) {
 // TestGetURLCtxV2_EmptyID tests getURLCtx with empty ID
 func TestGetURLCtxV2_EmptyID(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.GetURL(context.Background(), "")
@@ -342,11 +367,13 @@ func TestGetURLCtxV2_EmptyID(t *testing.T) {
 // TestExtractIDFromURLV2 tests ExtractIDFromURL with various URL formats
 func TestExtractIDFromURLV2(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -388,11 +415,13 @@ func TestFilterPlaceholderScreenshotsCtxV2(t *testing.T) {
 		return nil, fmt.Errorf("synthetic image service failure")
 	}))
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.libredmm.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 	result := &models.ScraperResult{ScreenshotURL: append([]string(nil), urls...)}
 	scraper.filterPlaceholderScreenshotsCtx(context.Background(), result)
@@ -459,13 +488,15 @@ func TestScrapeURLV2_202Processing(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         "https://www.libredmm.com",
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.libredmm.com/movies/IPX-202")

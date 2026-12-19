@@ -9,6 +9,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,9 +45,11 @@ func TestSearchV4_ParseHTML(t *testing.T) {
 	detailHTML := buildMGStageDetailHTML("SIRO-1234", "Test Movie Title", "2024/01/15", "120 min", "TestMaker", "TestLabel", "TestSeries", "Drama, Romance", "Actress A")
 
 	s := &scraper{
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(detailHTML))
@@ -64,8 +67,10 @@ func TestSearchV4_ParseHTML(t *testing.T) {
 // TestCanHandleURLV4 tests CanHandleURL
 func TestCanHandleURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -88,8 +93,10 @@ func TestCanHandleURLV4(t *testing.T) {
 // TestExtractIDFromURLV4 tests ExtractIDFromURL
 func TestExtractIDFromURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -119,8 +126,10 @@ func TestExtractIDFromURLV4(t *testing.T) {
 // TestResolveSearchQueryV4 tests ResolveSearchQuery
 func TestResolveSearchQueryV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	// MGStage URL input should resolve

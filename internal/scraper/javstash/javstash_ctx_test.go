@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestSearch_PropagatesContextCancellation(t *testing.T) {
@@ -23,11 +24,13 @@ func TestSearch_PropagatesContextCancellation(t *testing.T) {
 	defer srv.Close()
 
 	s := &scraper{
-		enabled:     true,
-		baseURL:     srv.URL,
-		apiKey:      "test-key",
-		client:      NewTestClient(srv),
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     srv.URL,
+			Client:      NewTestClient(srv),
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
+		apiKey: "test-key",
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

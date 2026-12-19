@@ -278,7 +278,7 @@ func TestFetchPage(t *testing.T) {
 			settings := testSettings(server.URL)
 			s := newScraper(settings, nil, models.FlareSolverrConfig{})
 
-			result, status, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, server.URL, "DLgetchu", true)
+			result, status, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, server.URL, "DLgetchu", true)
 
 			if tt.expectError {
 				assert.Error(t, err)

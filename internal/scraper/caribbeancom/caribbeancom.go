@@ -10,11 +10,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -37,12 +34,8 @@ var (
 
 // scraper implements the Caribbeancom scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	language    string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
+	language string
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -54,37 +47,16 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("Caribbeancom", defaultBaseURL, settings, result),
 		language:    normalizeLanguage(settings.Language),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("Caribbeancom: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
 func (s *scraper) Name() string { return "caribbeancom" }
 
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
-
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "caribbeancom.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "caribbeancom.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -109,7 +81,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Caribbeancom", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "Caribbeancom", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Caribbeancom detail page: %w", err)
 	}
@@ -172,7 +144,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search scrapes metadata from Caribbeancom.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("caribbeancom scraper is disabled")
 	}
 
@@ -181,7 +153,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "Caribbeancom", true)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "Caribbeancom", true)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch Caribbeancom detail page: %w", err)
 	}
@@ -593,7 +565,7 @@ func (s *scraper) buildMoviePageURL(movieID string) string {
 	// swap the hostname and inject the /eng/ prefix when language == "en".
 	// This fixes the 500 error caused by requesting /eng/moviepages/... on
 	// www.caribbeancom.com, which only serves English content on en.caribbeancom.com.
-	rawURL := strings.TrimRight(s.baseURL, "/") + "/moviepages/" + movieID + "/index.html"
+	rawURL := strings.TrimRight(s.BaseURL, "/") + "/moviepages/" + movieID + "/index.html"
 	return s.applyLanguage(rawURL)
 }
 

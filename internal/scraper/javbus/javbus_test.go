@@ -6,10 +6,11 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestCanHandleURL(t *testing.T) {
-	s := &scraper{baseURL: "https://www.javbus.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 
 	tests := []struct {
 		name     string
@@ -35,7 +36,7 @@ func TestCanHandleURL(t *testing.T) {
 }
 
 func TestExtractIDFromURL(t *testing.T) {
-	s := &scraper{baseURL: "https://www.javbus.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 
 	tests := []struct {
 		name     string
@@ -70,7 +71,7 @@ func TestExtractIDFromURL(t *testing.T) {
 }
 
 func TestScraperInterfaceCompliance(t *testing.T) {
-	s := &scraper{baseURL: "https://www.javbus.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.javbus.com"}}
 	var _ models.Scraper = s
 	var _ models.Scraper = s
 }

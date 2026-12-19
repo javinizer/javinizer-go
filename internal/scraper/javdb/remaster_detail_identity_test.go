@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -218,11 +219,13 @@ func TestSearchMarkerQueryRejectsForeignDetailAfterSparseRetry(t *testing.T) {
 	defer server.Close()
 
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     server.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     server.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 	res, err := scraper.Search(context.Background(), "RCT-156H")
 	require.Error(t, err, "a retried page publishing RCT-157-HD must not satisfy the RCT-156H query")
@@ -265,11 +268,13 @@ func TestSearchDetailRetryFetchErrorAfterSparsePage(t *testing.T) {
 	defer server.Close()
 
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     server.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     server.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 	_, err := scraper.Search(context.Background(), "SSIS-001")
 	require.Error(t, err)

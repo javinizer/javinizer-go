@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,7 +54,7 @@ func TestScrapeURL_PreservesPrefixedVideoPathID(t *testing.T) {
 			Request:    req,
 		}, nil
 	}))
-	s := &scraper{client: client, rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 
 	got, err := s.ScrapeURL(context.Background(), raw)
 	require.NoError(t, err)

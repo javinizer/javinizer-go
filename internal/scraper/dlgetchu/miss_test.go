@@ -150,7 +150,7 @@ func TestFetchPageCtx_MissTest_CloudflareChallenge(t *testing.T) {
 
 	settings := testSettings(server.URL)
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, server.URL, "DLgetchu", true)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, server.URL, "DLgetchu", true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Cloudflare")
 }

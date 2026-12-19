@@ -15,7 +15,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -27,14 +26,11 @@ const (
 
 // scraper implements the MGStage scraper.
 type scraper struct {
-	client *resty.Client
+	scraperutil.BaseScraper
 	// productClient checks product pages without following redirects (a
-	// missing product redirects to the home page); nil uses client.
+	// missing product redirects to the home page); nil uses Client.
 	productClient *resty.Client
-	enabled       bool
 	usingProxy    bool
-	rateLimiter   *ratelimit.Limiter
-	settings      models.ScraperSettings
 }
 
 var (
@@ -64,45 +60,19 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)
 	}
 	result := newClient()
-	client := result.Client
-
 	usingProxy := result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != ""
 
-	scraper := &scraper{
-		client:        client,
+	return &scraper{
+		BaseScraper:   scraperutil.NewBaseScraper("", "", settings, result),
 		productClient: newClient().Client.SetRedirectPolicy(httpclient.KeepRedirectResponse),
-		enabled:       settings.Enabled,
 		usingProxy:    usingProxy,
-		rateLimiter:   ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:      *settings,
 	}
-
-	return scraper
 }
 
-// Name returns the scraper identifier
-func (s *scraper) Name() string {
-	return "mgstage"
-}
-
-// IsEnabled returns whether the scraper is enabled
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-// Config returns the scraper's configuration
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-// Close cleans up resources held by the scraper
-func (s *scraper) Close() error {
-	return nil
-}
+func (s *scraper) Name() string { return "mgstage" }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "mgstage.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "mgstage.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -126,10 +96,10 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, fmt.Errorf("failed to extract ID from URL: %w", err)
 	}
 
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return nil, err
 	}
-	resp, err := s.client.R().SetContext(ctx).Get(rawURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(rawURL)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch data from MGStage: %w", err)
@@ -229,11 +199,11 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 func (s *scraper) searchByID(ctx context.Context, id string) (string, error) {
 	searchReqURL := fmt.Sprintf(searchURL, url.QueryEscape(id))
 
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(searchReqURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(searchReqURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to search MGStage: %w", err)
 	}
@@ -293,13 +263,13 @@ func (s *scraper) findProductInSearchResults(html string, id string) string {
 // MGStage redirects nonexistent IDs to the home page; that redirect is not
 // followed, so a miss costs no page download.
 func (s *scraper) checkDirectURLWithErr(ctx context.Context, directURL string) (bool, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return false, err
 	}
 
 	client := s.productClient
 	if client == nil {
-		client = s.client
+		client = s.Client
 	}
 	resp, err := client.R().SetContext(ctx).Get(directURL)
 	if err != nil {
@@ -335,11 +305,11 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, err
 	}
 
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return nil, err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(url)
+	resp, err := s.Client.R().SetContext(ctx).Get(url)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch data from MGStage: %w", err)
@@ -450,7 +420,7 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 	result.ScreenshotURL = extractScreenshots(doc)
 
 	// Extract trailer URL
-	result.TrailerURL = extractTrailerURL(doc, s.client)
+	result.TrailerURL = extractTrailerURL(doc, s.Client)
 
 	// Guard against generic MGStage landing/search pages that can return 200
 	// with site-wide title/description and no product metadata.

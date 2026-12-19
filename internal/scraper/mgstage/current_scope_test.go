@@ -11,16 +11,22 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCurrentScopeMGStageCancellationBeforeRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour), client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
-		t.Error("cancelled rate-limit wait must not dispatch HTTP")
-		return nil, context.Canceled
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(time.Hour),
+			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+				t.Error("cancelled rate-limit wait must not dispatch HTTP")
+				return nil, context.Canceled
+			})),
+		},
+	}
 	result, err := s.ScrapeURL(ctx, productURLForTest)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, context.Canceled)
@@ -36,12 +42,17 @@ func TestCurrentScopeMGStageCancellationBetweenSearchAndDetail(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	requests := 0
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-		requests++
-		require.Equal(t, "/search/cSearch.php", req.URL.Path)
-		cancel()
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<a href="` + productURLForTest + `">matched</a>`))}, nil
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(time.Hour),
+			Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				requests++
+				require.Equal(t, "/search/cSearch.php", req.URL.Path)
+				cancel()
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<a href="` + productURLForTest + `">matched</a>`))}, nil
+			})),
+		},
+	}
 	result, err := s.Search(ctx, "200GANA-123")
 	require.Nil(t, result)
 	require.ErrorIs(t, err, context.Canceled)
@@ -97,20 +108,25 @@ func TestCurrentScopeMGStageSearchDetailFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := &scraper{rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-				calls++
-				status, body := http.StatusOK, `<a href="`+productURLForTest+`">matched</a>`
-				if calls == 1 {
-					require.Equal(t, "/search/cSearch.php", req.URL.Path)
-				} else {
-					require.Equal(t, "/product/product_detail/200GANA-123/", req.URL.Path)
-					if tc.transportErr {
-						return nil, io.ErrUnexpectedEOF
-					}
-					status, body = tc.status, tc.body
-				}
-				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						status, body := http.StatusOK, `<a href="`+productURLForTest+`">matched</a>`
+						if calls == 1 {
+							require.Equal(t, "/search/cSearch.php", req.URL.Path)
+						} else {
+							require.Equal(t, "/product/product_detail/200GANA-123/", req.URL.Path)
+							if tc.transportErr {
+								return nil, io.ErrUnexpectedEOF
+							}
+							status, body = tc.status, tc.body
+						}
+						return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+					})),
+				},
+			}
 			result, err := s.Search(context.Background(), "200GANA-123")
 			require.Nil(t, result)
 			require.Error(t, err)

@@ -13,6 +13,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,9 +31,11 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 	defer srv.Close()
 
 	s := &scraper{
-		client:      resty.New(),
-		baseURL:     srv.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			BaseURL:     srv.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	s.cookies.Store(nil)
@@ -69,7 +72,7 @@ func TestBatch6_CookieStoreDedupAndConcurrentRequests(t *testing.T) {
 	}
 	wg.Wait()
 
-	assert.Empty(t, s.client.Cookies)
+	assert.Empty(t, s.Client.Cookies)
 	assert.Len(t, s.cookies.Snapshot(), 2)
 	mu.Lock()
 	defer mu.Unlock()
@@ -110,11 +113,11 @@ func TestBatch6_NewScraperInvalidProxyFallbackPreservesTimeoutAndHeaders(t *test
 		Profiles:       map[string]models.ProxyProfile{"bad": {URL: "http://proxy.invalid/%zz"}},
 	}
 	s := newScraper(&models.ScraperSettings{Enabled: true, UserAgent: "JDB-Test-UA"}, globalProxy, models.FlareSolverrConfig{})
-	require.NotNil(t, s.client)
-	assert.Equal(t, httpclient.DefaultTimeout, s.client.GetClient().Timeout)
-	assert.Equal(t, httpclient.DefaultRetryCount, s.client.RetryCount)
-	assert.Equal(t, "JDB-Test-UA", s.client.Header.Get("User-Agent"))
-	assert.Equal(t, "gzip", s.client.Header.Get("Accept-Encoding"))
+	require.NotNil(t, s.Client)
+	assert.Equal(t, httpclient.DefaultTimeout, s.Client.GetClient().Timeout)
+	assert.Equal(t, httpclient.DefaultRetryCount, s.Client.RetryCount)
+	assert.Equal(t, "JDB-Test-UA", s.Client.Header.Get("User-Agent"))
+	assert.Equal(t, "gzip", s.Client.Header.Get("Accept-Encoding"))
 }
 
 func TestBatch6_NewScraperProxyRoutingAndOptOut(t *testing.T) {
@@ -125,7 +128,7 @@ func TestBatch6_NewScraperProxyRoutingAndOptOut(t *testing.T) {
 	}
 
 	proxied := newScraper(&models.ScraperSettings{Enabled: true}, globalProxy, models.FlareSolverrConfig{})
-	transport, ok := proxied.client.GetClient().Transport.(*http.Transport)
+	transport, ok := proxied.Client.GetClient().Transport.(*http.Transport)
 	require.True(t, ok)
 	assert.NotNil(t, transport.Proxy)
 
@@ -133,7 +136,7 @@ func TestBatch6_NewScraperProxyRoutingAndOptOut(t *testing.T) {
 		Enabled: true,
 		Proxy:   &models.ProxyConfig{Enabled: false},
 	}, globalProxy, models.FlareSolverrConfig{})
-	directTransport, ok := direct.client.GetClient().Transport.(*http.Transport)
+	directTransport, ok := direct.Client.GetClient().Transport.(*http.Transport)
 	require.True(t, ok)
 	assert.Nil(t, directTransport.Proxy)
 }

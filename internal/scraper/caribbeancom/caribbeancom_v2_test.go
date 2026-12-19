@@ -75,12 +75,14 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := scraper.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")
@@ -93,12 +95,14 @@ func TestScrapeURLV2_Success(t *testing.T) {
 // TestScrapeURLV2_NotHandled tests ScrapeURL with non-Caribbeancom URL
 func TestScrapeURLV2_NotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/moviepages/120614-753/index.html")
@@ -113,12 +117,14 @@ func TestScrapeURLV2_404(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://www.caribbeancom.com/moviepages/120614-999/index.html")
@@ -133,12 +139,14 @@ func TestScrapeURLV2_429(t *testing.T) {
 	client.SetTransport(rt)
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// ScrapeURL calls fetchPageCtx which returns status code, then checks it
@@ -174,12 +182,14 @@ func TestSearchV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := scraper.Search(context.Background(), "120614-753")
@@ -192,12 +202,14 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_Disabled tests Search when scraper is disabled
 func TestSearchV2_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
+		language: "ja",
 	}
 
 	_, err := scraper.Search(context.Background(), "120614-753")
@@ -208,12 +220,14 @@ func TestSearchV2_Disabled(t *testing.T) {
 // TestSearchV2_InvalidID tests Search with an ID that doesn't match format
 func TestSearchV2_InvalidID(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	_, err := scraper.Search(context.Background(), "INVALID-ID")
@@ -230,14 +244,16 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.caribbeancom.com/test", "Caribbeancom", true)
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://www.caribbeancom.com/test", "Caribbeancom", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "hello")
@@ -251,14 +267,16 @@ func TestFetchPageCtxV2_Non200(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://www.caribbeancom.com/nonexistent", "Caribbeancom", true)
+	_, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://www.caribbeancom.com/nonexistent", "Caribbeancom", true)
 	require.NoError(t, err)
 	assert.Equal(t, 404, status)
 }
@@ -303,12 +321,14 @@ func TestSearchV2_WithHTTPURL(t *testing.T) {
 	})
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.caribbeancom.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.caribbeancom.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := scraper.Search(context.Background(), "https://www.caribbeancom.com/moviepages/120614-753/index.html")

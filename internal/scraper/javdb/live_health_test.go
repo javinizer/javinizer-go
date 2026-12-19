@@ -47,13 +47,13 @@ func runJavDBHealth(ctx context.Context, s *scraper, id string) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	outcome := ""
-	s.client.SetRetryCount(0)
-	s.client.OnError(func(_ *resty.Request, _ error) {
+	s.Client.SetRetryCount(0)
+	s.Client.OnError(func(_ *resty.Request, _ error) {
 		if outcome == "" {
 			outcome = "transport_failure"
 		}
 	})
-	s.client.OnAfterResponse(func(_ *resty.Client, resp *resty.Response) error {
+	s.Client.OnAfterResponse(func(_ *resty.Client, resp *resty.Response) error {
 		if category := javdbHealthResponse(resp.StatusCode(), resp.String()); category != "" {
 			outcome = category
 			cancel()
@@ -87,7 +87,7 @@ func TestJavDBLiveHealth(t *testing.T) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
-	s.client.SetTransport(transport)
+	s.Client.SetTransport(transport)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if outcome := runJavDBHealth(ctx, s, "EYAN-172"); outcome != "healthy" {
@@ -147,7 +147,7 @@ func TestJavDBHealthNoFalseGreen(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, Timeout: 1}, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 			defer s.Close()
 			calls := 0
-			s.client.SetTransport(javdbHealthTransport(func(r *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(javdbHealthTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if tc.transportError {
 					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("fixture unavailable")}

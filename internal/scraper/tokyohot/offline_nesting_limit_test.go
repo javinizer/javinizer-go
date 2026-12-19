@@ -28,7 +28,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 			calls := 0
-			s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 			}))
@@ -48,7 +48,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 func TestOfflineNestingLimitTokyoSearch(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	calls := 0
-	s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 	}))

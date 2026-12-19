@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -95,12 +96,14 @@ func TestSearchV5_FullE2E(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "IPX-999")
@@ -132,12 +135,14 @@ func TestSearchV5_NotFound(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "NOTFOUND-999")
@@ -156,12 +161,14 @@ func TestScrapeURLV5_FullParse(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// Use Search which goes through getURLCtx (using baseURL) then fetches the detail page
@@ -204,12 +211,14 @@ func TestScrapeURLV5_ChallengePage(t *testing.T) {
 			defer ts.Close()
 
 			s := &scraper{
-				client:      resty.New().SetBaseURL(ts.URL),
-				enabled:     true,
-				baseURL:     ts.URL,
-				language:    "ja",
-				rateLimiter: ratelimit.NewLimiter(0),
-				settings:    models.ScraperSettings{Enabled: true},
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      resty.New().SetBaseURL(ts.URL),
+					Enabled:     true,
+					BaseURL:     ts.URL,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Settings:    models.ScraperSettings{Enabled: true},
+				},
+				language: "ja",
 			}
 
 			_, err := s.ScrapeURL(context.Background(), ts.URL+"/ABC-123")
@@ -231,12 +240,14 @@ func TestGetURLV5_WithSearch(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	detailURL, err := s.GetURL(context.Background(), "IPX-100")
@@ -247,11 +258,13 @@ func TestGetURLV5_WithSearch(t *testing.T) {
 // TestGetURLV5_EmptyID tests GetURL with empty ID
 func TestGetURLV5_EmptyID(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.GetURL(context.Background(), "")
@@ -262,12 +275,14 @@ func TestGetURLV5_EmptyID(t *testing.T) {
 // TestGetURLV5_DirectURL tests GetURL with direct URL input
 func TestGetURLV5_DirectURL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	url, err := s.GetURL(context.Background(), "https://www.javbus.com/IPX-999")
@@ -290,11 +305,13 @@ func TestParseDetailPageV5_Minimal(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		client:   resty.New(),
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Client:   resty.New(),
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "zh",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/XYZ-001", "XYZ-001")
@@ -319,11 +336,13 @@ func TestParseDetailPageV5_WithTitleFallback(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		client:   resty.New(),
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Client:   resty.New(),
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "zh",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/FALLBACK-001", "FALLBACK-001")
@@ -346,11 +365,13 @@ func TestParseDetailPageV5_NoIDInHTML(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		client:   resty.New(),
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
+		BaseScraper: scraperutil.BaseScraper{
+			Client:   resty.New(),
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "zh",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/URLID-123", "URLID-123")
@@ -751,8 +772,10 @@ func TestApplyLanguageToURLV5(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Settings: models.ScraperSettings{Enabled: true},
+				},
 				language: tt.language,
-				settings: models.ScraperSettings{Enabled: true},
 			}
 			result := s.applyLanguageToURL(tt.input)
 			assert.Equal(t, tt.expected, result)
@@ -815,11 +838,14 @@ func TestIsInvalidActressNameV5(t *testing.T) {
 // TestFetchPageCtxV5_NetworkError tests fetchPageCtx with connection error
 func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 	s := &scraper{
-		client:      resty.New().SetBaseURL("http://127.0.0.1:1"), // Port 1 should be unreachable
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client: resty.New().SetBaseURL("http://127.0.0.1:1"),
+			// Port 1 should be unreachable
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -845,10 +871,12 @@ func TestParseDetailPageV5_WithRuntime(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		client:   resty.New(),
-		enabled:  true,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:   resty.New(),
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "zh",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/RT-001", "RT-001")
@@ -872,10 +900,12 @@ func TestParseDetailPageV5_WithDate(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &scraper{
-		client:   resty.New(),
-		enabled:  true,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:   resty.New(),
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 		language: "zh",
-		settings: models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.parseDetailPage(doc, "https://www.javbus.com/DT-001", "DT-001")
@@ -890,9 +920,11 @@ func TestFindDetailURLV5_SingleCandidate(t *testing.T) {
 </body></html>`
 
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.findDetailURL(html, "https://www.javbus.com", "SINGLE-001")
@@ -907,9 +939,11 @@ func TestFindDetailURLV5_MultipleCandidates(t *testing.T) {
 </body></html>`
 
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://www.javbus.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://www.javbus.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result := s.findDetailURL(html, "https://www.javbus.com", "TARGET-999")
@@ -919,8 +953,10 @@ func TestFindDetailURLV5_MultipleCandidates(t *testing.T) {
 // TestExtractIDFromURLV5_EdgeCases tests additional URL ID extraction cases
 func TestExtractIDFromURLV5_EdgeCases(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("zh prefix", func(t *testing.T) {
@@ -950,11 +986,13 @@ func TestExtractIDFromURLV5_EdgeCases(t *testing.T) {
 // TestScrapeURLV5_NonJavBusURL tests ScrapeURL rejecting non-JavBus URLs
 func TestScrapeURLV5_NonJavBusURL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://www.javbus.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://www.javbus.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/ABC-123")
@@ -973,7 +1011,7 @@ func TestNewScraperV5_WithProxy(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.True(t, s.enabled)
+	assert.True(t, s.Enabled)
 	assert.Equal(t, "ja", s.language)
 }
 
@@ -986,7 +1024,7 @@ func TestNewScraperV5_CustomBaseURL(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.Equal(t, "https://www.javbus.org", s.baseURL)
+	assert.Equal(t, "https://www.javbus.org", s.BaseURL)
 }
 
 // TestNewScraperV5_DefaultBaseURL tests scraper gets default base URL
@@ -998,7 +1036,7 @@ func TestNewScraperV5_DefaultBaseURL(t *testing.T) {
 
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.Equal(t, defaultBaseURL, s.baseURL)
+	assert.Equal(t, defaultBaseURL, s.BaseURL)
 }
 
 // TestSearchV5_WithHTTPError tests Search when detail page returns error
@@ -1021,12 +1059,14 @@ func TestSearchV5_WithHTTPError(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	result, err := s.Search(context.Background(), "ERR-001")
@@ -1048,12 +1088,14 @@ func TestGetURLV5_BlockedError(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	// Should search and eventually return not found (blocked errors are skipped)
@@ -1074,12 +1116,14 @@ func TestGetURLV5_SearchReturnsResult(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		language:    "ja",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
+		language: "ja",
 	}
 
 	url, err := s.GetURL(context.Background(), "FOUND-001")

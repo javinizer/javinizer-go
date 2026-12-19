@@ -18,11 +18,13 @@ import (
 // TestSearchV3_Disabled tests Search when disabled
 func TestSearchV3_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.Search(context.Background(), "IPX-123")
@@ -33,11 +35,13 @@ func TestSearchV3_Disabled(t *testing.T) {
 // TestScrapeURLV3_Disabled tests ScrapeURL when disabled
 func TestScrapeURLV3_Disabled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://jp.jav321.com/search?sn=IPX-123")
@@ -47,11 +51,13 @@ func TestScrapeURLV3_Disabled(t *testing.T) {
 // TestScrapeURLV3_URLNotHandled tests ScrapeURL with non-jav321 URL
 func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := scraper.ScrapeURL(context.Background(), "https://example.com/search?sn=IPX-123")
@@ -61,11 +67,13 @@ func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 // TestCanHandleURLV3 tests CanHandleURL
 func TestCanHandleURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	assert.True(t, scraper.CanHandleURL("https://jp.jav321.com/search?sn=IPX-123"))
@@ -75,11 +83,13 @@ func TestCanHandleURLV3(t *testing.T) {
 // TestGetURLCtxV3 tests getURLCtx
 func TestGetURLCtxV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("empty ID", func(t *testing.T) {
@@ -101,14 +111,16 @@ func TestFetchPageCtxV3(t *testing.T) {
 	httpClient.Transport = &j321MockTransport{statusCode: 200, response: "<html>ok</html>"}
 
 	scraper := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.rateLimiter, scraper.client, "https://jp.jav321.com/test", "Jav321", true)
+	html, status, err := scraperutil.FetchHTML(context.Background(), scraper.RateLimiter, scraper.Client, "https://jp.jav321.com/test", "Jav321", true)
 	require.NoError(t, err)
 	assert.Equal(t, 200, status)
 	assert.Contains(t, html, "ok")
@@ -117,11 +129,13 @@ func TestFetchPageCtxV3(t *testing.T) {
 // TestExtractIDFromURLV3 tests ExtractIDFromURL
 func TestExtractIDFromURLV3(t *testing.T) {
 	scraper := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://jp.jav321.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://jp.jav321.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	t.Run("video URL", func(t *testing.T) {

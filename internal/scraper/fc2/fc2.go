@@ -11,11 +11,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -35,11 +32,7 @@ var (
 
 // scraper implements the FC2 scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -51,36 +44,15 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		)),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("FC2", defaultBaseURL, settings, result),
 	}
-
-	if result.ProxyEnabled && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("FC2: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
 func (s *scraper) Name() string { return "fc2" }
 
-func (s *scraper) IsEnabled() bool { return s.enabled }
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
-
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "fc2.com")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "fc2.com")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -104,7 +76,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("FC2", "failed to extract article ID from URL")
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, rawURL, "FC2", false)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "FC2", false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
 	}
@@ -155,7 +127,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 
 // Search scrapes metadata for a given FC2 ID.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("FC2 scraper is disabled")
 	}
 
@@ -165,7 +137,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	}
 
 	detailURL := s.buildArticleURL(expectedArticleID)
-	html, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, detailURL, "FC2", false)
+	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "FC2", false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
 	}
@@ -566,5 +538,5 @@ func normalizeURL(raw, sourceURL string) string {
 }
 
 func (s *scraper) buildArticleURL(articleID string) string {
-	return fmt.Sprintf("%s/article/%s/", s.baseURL, strings.TrimSpace(articleID))
+	return fmt.Sprintf("%s/article/%s/", s.BaseURL, strings.TrimSpace(articleID))
 }

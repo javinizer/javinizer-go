@@ -24,9 +24,9 @@ func newScraperWithBlockedHTTP(t *testing.T, dump models.R18DevDumpLookup) (*scr
 	// The httpclient builder floors RetryCount=0 up to DefaultRetryCount (3),
 	// which would make every blocked request wait through resty's retry
 	// backoff. Disable resty retries directly so the fallback path is fast.
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	rt := &recordingTransport{err: errHTTPBlocked}
-	s.client.SetTransport(rt)
+	s.Client.SetTransport(rt)
 	return s, rt
 }
 

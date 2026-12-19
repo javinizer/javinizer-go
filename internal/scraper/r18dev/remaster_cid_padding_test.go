@@ -1,8 +1,9 @@
 package r18dev
 
 import (
-	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 
 	"github.com/stretchr/testify/assert"
 )

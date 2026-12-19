@@ -1,9 +1,10 @@
 package r18dev
 
 import (
+	"testing"
+
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/stretchr/testify/assert"
-	"testing"
 )
 
 func TestPaddedRemasterDisplayComparison(t *testing.T) {

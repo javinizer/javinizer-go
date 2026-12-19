@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -207,7 +208,7 @@ func TestIsValidLanguageDeep2(t *testing.T) {
 }
 
 func TestResolveDownloadProxyForHostDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	_, _, ok := s.ResolveDownloadProxyForHost("javlibrary.com")
 	assert.True(t, ok)
 	_, _, ok = s.ResolveDownloadProxyForHost("c.impact.jp")

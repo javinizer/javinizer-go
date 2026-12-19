@@ -21,7 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -43,15 +42,12 @@ var (
 
 // scraper implements the R18.dev scraper.
 type scraper struct {
-	client            *resty.Client
+	scraperutil.BaseScraper
 	mediaClient       *resty.Client
-	enabled           bool
 	language          string
 	maxRetries        int
 	respectRetryAfter bool
 	retryBackoffBase  time.Duration
-	rateLimiter       *ratelimit.Limiter
-	settings          models.ScraperSettings
 	dumpLookup        models.R18DevDumpLookup
 	legacyDump        bool
 	dumpMaxAgeDays    int
@@ -81,10 +77,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	client.SetHeader("Accept-Encoding", "gzip")
 	client.SetHeader("Connection", "keep-alive")
 
-	if result.ProxyEnabled && result.ProxyProfile.URL != "" {
-		logging.Infof("R18Dev: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
 	// Set defaults for rate limiting if not configured
 	maxRetries := settings.RetryCount
 	if maxRetries == 0 && !settings.HasExplicitRetryCount() {
@@ -98,15 +90,12 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		mediaClient = httpclient.NewImageClient(settings, globalProxy, downloadProxy...)
 	}
 
-	scraper := &scraper{
-		client:            client,
+	s := &scraper{
+		BaseScraper:       scraperutil.NewBaseScraper("R18Dev", "", settings, result),
 		mediaClient:       mediaClient,
-		enabled:           settings.Enabled,
 		language:          language,
-		rateLimiter:       ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
 		maxRetries:        maxRetries,
 		respectRetryAfter: respectRetryAfter,
-		settings:          *settings,
 		dumpLookup:        dumpLookup,
 	}
 
@@ -114,7 +103,13 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		logging.Infof("R18Dev: Rate limiting enabled with %v delay between requests", time.Duration(settings.RateLimit)*time.Millisecond)
 	}
 
-	return scraper
+	return s
+}
+
+func (s *scraper) Name() string { return "r18dev" }
+
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "r18.dev")
 }
 
 func hasDownloadProxy(settings *models.ScraperSettings, downloadProxy []*models.ProxyConfig) bool {
@@ -128,28 +123,7 @@ func (s *scraper) mediaHTTPClient() *resty.Client {
 	if s.mediaClient != nil {
 		return s.mediaClient
 	}
-	return s.client
-}
-
-// Name returns the scraper identifier
-func (s *scraper) Name() string {
-	return "r18dev"
-}
-
-// IsEnabled returns whether the scraper is enabled
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-// Config returns the scraper's configuration
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-// Close cleans up resources held by the scraper
-func (s *scraper) Close() error {
-	return nil
+	return s.Client
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -171,7 +145,7 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("R18.dev", "URL not handled by R18.dev scraper")
 	}
 
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("R18.dev scraper is disabled")
 	}
 
@@ -205,10 +179,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 }
 
 // ResolveDownloadProxyForHost declares R18.dev-owned media hosts for downloader proxy routing.
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "r18.dev")
-}
-
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	normalized := normalizeID(id)
 	return fmt.Sprintf(apiURL, normalized), nil
@@ -247,11 +217,11 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 	var err error
 
 	for attempt := 0; attempt <= s.maxRetries; attempt++ {
-		if err := s.rateLimiter.Wait(ctx); err != nil {
+		if err := s.RateLimiter.Wait(ctx); err != nil {
 			return nil, err
 		}
 
-		resp, err = s.client.R().
+		resp, err = s.Client.R().
 			SetContext(ctx).
 			SetHeader("Accept-Encoding", "").
 			Get(url)
@@ -263,7 +233,7 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 			}
 			retryAfter := resp.Header().Get("Retry-After")
 			waitTime := s.computeRateLimitWait(attempt, retryAfter)
-			s.rateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
+			s.RateLimiter.Cooldown(waitTime, min(waitTime, 500*time.Millisecond))
 
 			if attempt < s.maxRetries {
 				logging.Warnf("R18: Rate limited (%d), retrying in %v (attempt %d/%d)", resp.StatusCode(), waitTime, attempt+1, s.maxRetries)
@@ -444,7 +414,7 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 
 // Search searches for and scrapes metadata for a given movie ID with context support
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("R18.dev scraper is disabled")
 	}
 
@@ -752,7 +722,7 @@ func resolveMediaURLs(ctx context.Context, s *scraper, data *r18Response, result
 
 	// Filter placeholder screenshots using DMM default hashes
 	if len(result.ScreenshotURL) > 0 {
-		cfg := placeholder.ConfigFromSettings(&s.settings, placeholder.DefaultDMMPlaceholderHashes)
+		cfg := placeholder.ConfigFromSettings(&s.Settings, placeholder.DefaultDMMPlaceholderHashes)
 		if cfg.Enabled {
 			filtered, count := placeholder.FilterURLs(ctx, s.mediaHTTPClient(), result.ScreenshotURL, cfg)
 			if count > 0 {

@@ -141,7 +141,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newTHHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
 	require.Error(t, err)
 }
 
@@ -153,14 +153,16 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client.SetTransport(&errorRTTH{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://www.tokyo-hot.com/product/N1234/", "TokyoHot", true)
 	require.Error(t, err)
 }
 
@@ -217,7 +219,7 @@ func TestMiss2_ExtractTrailerURL_None(t *testing.T) {
 // --- ResolveDownloadProxyForHost ---
 
 func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 
 	dp, sp, ok := s.ResolveDownloadProxyForHost("tokyo-hot.com")
 	assert.True(t, ok)
@@ -237,11 +239,13 @@ func newTHHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:      client,
-		enabled:     enabled,
-		baseURL:     "https://www.tokyo-hot.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://www.tokyo-hot.com"},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			BaseURL:     "https://www.tokyo-hot.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://www.tokyo-hot.com"},
+		},
 	}
 }
 

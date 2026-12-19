@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 func TestDoRequestWithRetryCtx_SharedCooldownBlocksConcurrentWorkers(t *testing.T) {
@@ -38,11 +39,13 @@ func TestDoRequestWithRetryCtx_SharedCooldownBlocksConcurrentWorkers(t *testing.
 	client.SetTransport(&missRoundTripper{server: server})
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        2,
 		respectRetryAfter: false,
 		retryBackoffBase:  60 * time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	var wg sync.WaitGroup

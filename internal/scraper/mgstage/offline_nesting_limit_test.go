@@ -27,11 +27,11 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	t.Run("direct detail", func(t *testing.T) {
 		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 		calls := 0
-		s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+		s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 			calls++
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 		}))
-		s.productClient = s.client
+		s.productClient = s.Client
 		result, err := s.ScrapeURL(context.Background(), "https://www.mgstage.com/product/product_detail/200GANA-1234/")
 		require.Nil(t, result)
 		require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
@@ -44,7 +44,7 @@ func TestOfflineNestingLimitSearchAndDirectProbe(t *testing.T) {
 	deep := strings.Repeat("<dl>", 511)
 	require.Empty(t, s.findProductInSearchResults(deep, "200GANA-1234"))
 	calls := 0
-	s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		body := deep
 		if strings.Contains(req.URL.Path, "search") {
@@ -52,7 +52,7 @@ func TestOfflineNestingLimitSearchAndDirectProbe(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
-	s.productClient = s.client
+	s.productClient = s.Client
 	require.False(t, s.checkDirectURL(context.Background(), "https://www.mgstage.com/product/product_detail/200GANA-1234/"))
 	require.Equal(t, 1, calls)
 	calls = 0

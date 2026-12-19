@@ -92,9 +92,9 @@ func TestResolveURL_PureHTTPNoDumpConsult(t *testing.T) {
 	// Dump is configured with a hit, but ResolveURL must NOT use it.
 	dump := &stubDumpLookup{dvdToContent: map[string]string{"ipx535": "118ipx00535"}}
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
-	s.client.SetRetryCount(0) // see newScraperWithBlockedHTTP: builder floors 0 -> 3
+	s.Client.SetRetryCount(0) // see newScraperWithBlockedHTTP: builder floors 0 -> 3
 	rt := &recordingTransport{err: errHTTPBlocked}
-	s.client.SetTransport(rt)
+	s.Client.SetTransport(rt)
 
 	resolver := &r18ContentIDResolver{scraper: s}
 	_, ok := resolver.ResolveURL(context.Background(), "IPX-535")

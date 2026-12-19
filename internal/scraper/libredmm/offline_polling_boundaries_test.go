@@ -2,15 +2,17 @@ package libredmm
 
 import (
 	"context"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/require"
 )
 
 type pollingFixtureTransport func(*http.Request) (*http.Response, error)
@@ -23,11 +25,20 @@ func TestScrapeURLCancellationDuringPendingPoll(t *testing.T) {
 	responseRead := make(chan struct{})
 	calls := 0
 	requestedPath := ""
-	s := &scraper{enabled: true, baseURL: "https://www.libredmm.com", maxPollAttempts: 2, pollInterval: time.Hour, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
-		calls++
-		requestedPath = req.URL.Path
-		return &http.Response{StatusCode: 202, Header: make(http.Header), Request: req, Body: &pollingResponseBody{Reader: strings.NewReader(`{"err":"queued"}`), closed: responseRead}}, nil
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			BaseURL:     "https://www.libredmm.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Client: resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				requestedPath = req.URL.Path
+				return &http.Response{StatusCode: 202, Header: make(http.Header), Request: req, Body: &pollingResponseBody{Reader: strings.NewReader(`{"err":"queued"}`), closed: responseRead}}, nil
+			})),
+		},
+		maxPollAttempts: 2,
+		pollInterval:    time.Hour,
+	}
 	type outcome struct {
 		result *models.ScraperResult
 		err    error
@@ -79,7 +90,7 @@ func TestScrapeURLCancellationDuringPendingPoll(t *testing.T) {
 func TestPollingLimiterCancellationPreventsRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour)}}
 	payload, final, status, retryAfter, err := s.fetchMovieJSONCtx(ctx, "https://www.libredmm.com/api/v1/movies/abc00123")
 	require.Nil(t, payload)
 	require.Empty(t, final)

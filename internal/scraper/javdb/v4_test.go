@@ -10,6 +10,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,11 +26,13 @@ func TestScrapeURLV4_Success(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), ts.URL+"/v/abcde")
@@ -46,11 +49,13 @@ func TestScrapeURLV4_Success(t *testing.T) {
 // TestScrapeURLV4_Disabled tests ScrapeURL when scraper is disabled
 func TestScrapeURLV4_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/abcde")
@@ -62,11 +67,13 @@ func TestScrapeURLV4_Disabled(t *testing.T) {
 // TestScrapeURLV4_NotFoundURL tests ScrapeURL with a URL not handled
 func TestScrapeURLV4_NotFoundURL(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://example.com/v/abcde")
@@ -77,11 +84,13 @@ func TestScrapeURLV4_NotFoundURL(t *testing.T) {
 // TestSearchV4_Disabled tests Search when disabled
 func TestSearchV4_Disabled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		enabled:     false,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: false},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			Enabled:     false,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: false},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "ABC-123")
@@ -109,11 +118,13 @@ func TestSearchV4_SearchPageFallback(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "ABC-123")
@@ -136,11 +147,13 @@ func TestSearchV4_NotFound(t *testing.T) {
 	defer ts.Close()
 
 	s := &scraper{
-		client:      resty.New().SetBaseURL(ts.URL),
-		enabled:     true,
-		baseURL:     ts.URL,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New().SetBaseURL(ts.URL),
+			Enabled:     true,
+			BaseURL:     ts.URL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "ZZZ-999")
@@ -151,9 +164,11 @@ func TestSearchV4_NotFound(t *testing.T) {
 // TestCanHandleURLV4_EdgeCases tests CanHandleURL edge cases
 func TestCanHandleURLV4_EdgeCases(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://javdb.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://javdb.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {
@@ -177,8 +192,10 @@ func TestCanHandleURLV4_EdgeCases(t *testing.T) {
 // TestCloseV4_WithFlareSolverr tests Close with a FlareSolverr that returns an error
 func TestCloseV4_WithFlareSolverr(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 	// Close with nil flaresolverr should not panic
 	assert.NoError(t, s.Close())
@@ -187,9 +204,11 @@ func TestCloseV4_WithFlareSolverr(t *testing.T) {
 // TestGetURLV4 tests the GetURL method
 func TestGetURLV4(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://javdb.com",
-		settings: models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://javdb.com",
+			Settings: models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	tests := []struct {

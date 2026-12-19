@@ -12,6 +12,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,13 +115,15 @@ func TestSearch_APIv1_FullResponse(t *testing.T) {
 	}))
 
 	s := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         defaultBaseURL,
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     defaultBaseURL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.Search(context.Background(), "ipx00535")
@@ -181,13 +184,15 @@ func TestSearch_APIv1_WorksDisambiguation(t *testing.T) {
 	}))
 
 	s := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         defaultBaseURL,
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     defaultBaseURL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.Search(context.Background(), "MIDV-001")
@@ -216,13 +221,15 @@ func TestSearch_APIv1_WorksDisambiguationLoopGuard(t *testing.T) {
 	}))
 
 	s := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         defaultBaseURL,
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     defaultBaseURL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 1,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.Search(context.Background(), "MIDV-001")
@@ -263,13 +270,15 @@ func TestSearch_APIv1_RejectsHTMLShell(t *testing.T) {
 			}))
 
 			s := &scraper{
-				client:          client,
-				enabled:         true,
-				baseURL:         defaultBaseURL,
-				rateLimiter:     ratelimit.NewLimiter(0),
+				BaseScraper: scraperutil.BaseScraper{
+					Client:      client,
+					Enabled:     true,
+					BaseURL:     defaultBaseURL,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Settings:    models.ScraperSettings{Enabled: true},
+				},
 				pollInterval:    0,
 				maxPollAttempts: 1,
-				settings:        models.ScraperSettings{Enabled: true},
 			}
 
 			result, err := s.Search(context.Background(), "IPX-535")
@@ -292,13 +301,15 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		}))
 
 		s := &scraper{
-			client:          client,
-			enabled:         true,
-			baseURL:         defaultBaseURL,
-			rateLimiter:     ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     defaultBaseURL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 			pollInterval:    0,
 			maxPollAttempts: 1,
-			settings:        models.ScraperSettings{Enabled: true},
 		}
 
 		_, err := s.Search(context.Background(), "MISSING-999")
@@ -319,13 +330,15 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		}))
 
 		s := &scraper{
-			client:          client,
-			enabled:         true,
-			baseURL:         defaultBaseURL,
-			rateLimiter:     ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     defaultBaseURL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 			pollInterval:    0,
 			maxPollAttempts: 1,
-			settings:        models.ScraperSettings{Enabled: true},
 		}
 
 		_, err := s.Search(context.Background(), "IPX-535")
@@ -347,13 +360,15 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		}))
 
 		s := &scraper{
-			client:          client,
-			enabled:         true,
-			baseURL:         defaultBaseURL,
-			rateLimiter:     ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     defaultBaseURL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 			pollInterval:    0,
 			maxPollAttempts: 1,
-			settings:        models.ScraperSettings{Enabled: true},
 		}
 
 		result, err := s.Search(context.Background(), "IPX-535")
@@ -373,13 +388,15 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		}))
 
 		s := &scraper{
-			client:          client,
-			enabled:         true,
-			baseURL:         defaultBaseURL,
-			rateLimiter:     ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     defaultBaseURL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 			pollInterval:    0,
 			maxPollAttempts: 1,
-			settings:        models.ScraperSettings{Enabled: true},
 		}
 
 		_, err := s.Search(context.Background(), "IPX-535")
@@ -402,13 +419,15 @@ func TestSearch_APIv1_ProblemJSONErrors(t *testing.T) {
 		}))
 
 		s := &scraper{
-			client:          client,
-			enabled:         true,
-			baseURL:         defaultBaseURL,
-			rateLimiter:     ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client:      client,
+				Enabled:     true,
+				BaseURL:     defaultBaseURL,
+				RateLimiter: ratelimit.NewLimiter(0),
+				Settings:    models.ScraperSettings{Enabled: true},
+			},
 			pollInterval:    0,
 			maxPollAttempts: 1,
-			settings:        models.ScraperSettings{Enabled: true},
 		}
 
 		result, err := s.Search(context.Background(), "IPX-535")
@@ -449,13 +468,15 @@ func TestSearch_APIv1_202NullBodyAndRetryAfter(t *testing.T) {
 	}))
 
 	s := &scraper{
-		client:          client,
-		enabled:         true,
-		baseURL:         defaultBaseURL,
-		rateLimiter:     ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     defaultBaseURL,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 		pollInterval:    0,
 		maxPollAttempts: 3,
-		settings:        models.ScraperSettings{Enabled: true},
 	}
 
 	result, err := s.Search(context.Background(), "IPX-535")

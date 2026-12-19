@@ -71,9 +71,9 @@ func TestE2E_RegistryConstruction_DumpInjected(t *testing.T) {
 	// Search must resolve via the dump with ZERO HTTP. A recording transport
 	// proves no request was issued — the dump fast-path (searchFromDump) is
 	// the sole entry point now, not ResolveURL.
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	rt := &recordingTransport{err: errHTTPBlocked}
-	s.client.SetTransport(rt)
+	s.Client.SetTransport(rt)
 	result, err := s.Search(context.Background(), "IPX-535")
 	require.NoError(t, err, "Search should resolve from the dump")
 	require.NotNil(t, result)
@@ -110,9 +110,9 @@ func TestE2E_RegistryConstruction_NilDumpIsHTTPFallback(t *testing.T) {
 	// With no dump, Search falls straight through to HTTP. A recording
 	// transport proves HTTP is attempted (count > 0) and, with every request
 	// blocked, Search returns an error — hermetically, no real network.
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	rt := &recordingTransport{err: errHTTPBlocked}
-	s.client.SetTransport(rt)
+	s.Client.SetTransport(rt)
 	_, err := s.Search(context.Background(), "NOPE-999")
 	assert.Error(t, err, "nil dump should fall back to HTTP which fails")
 	assert.Greater(t, rt.count(), 0, "nil dump should attempt HTTP")

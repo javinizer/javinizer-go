@@ -206,14 +206,16 @@ func TestMiss2_FetchPageCtx_Error(t *testing.T) {
 	client.SetTransport(&errorRTAVE{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://www.aventertainments.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://www.aventertainments.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.aventertainments.com/test", "AVEntertainment", true)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://www.aventertainments.com/test", "AVEntertainment", true)
 	require.Error(t, err)
 }
 
@@ -223,18 +225,18 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newAVEHTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.aventertainments.com/test", "AVEntertainment", true)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.aventertainments.com/test", "AVEntertainment", true)
 	require.Error(t, err)
 }
 
 // --- applyLanguage: modifies URL ---
 
 func TestMiss2_ApplyLanguage(t *testing.T) {
-	s := &scraper{language: "en", baseURL: "https://www.aventertainments.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.aventertainments.com"}, language: "en"}
 	result := s.applyLanguage("https://www.aventertainments.com/ppv/detail/123/1/1/new_detail")
 	assert.Contains(t, result, "lang=1")
 
-	s2 := &scraper{language: "ja", baseURL: "https://www.aventertainments.com"}
+	s2 := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.aventertainments.com"}, language: "ja"}
 	result2 := s2.applyLanguage("https://www.aventertainments.com/ppv/detail/123/1/1/new_detail")
 	assert.Contains(t, result2, "lang=2")
 }

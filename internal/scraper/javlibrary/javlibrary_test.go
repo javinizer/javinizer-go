@@ -257,7 +257,7 @@ func TestScraper_LanguageNormalization(t *testing.T) {
 			}
 
 			scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{})
-			assert.Equal(t, tt.wantLang, scraper.getLanguage())
+			assert.Equal(t, tt.wantLang, scraper.language)
 		})
 	}
 }

@@ -65,9 +65,9 @@ func TestSearchFromDump_CandidateHitSingleFetch(t *testing.T) {
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	tr := &candidateAPITransport{body: candidateCombinedJSON}
-	s.client.SetTransport(tr)
+	s.Client.SetTransport(tr)
 
 	result, err := s.Search(context.Background(), "LULU-441")
 	require.NoError(t, err)
@@ -89,9 +89,9 @@ func TestSearchFromDump_CandidateHitIgnoresDumpRowMetadata(t *testing.T) {
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	tr := &candidateAPITransport{body: candidateCombinedJSON}
-	s.client.SetTransport(tr)
+	s.Client.SetTransport(tr)
 
 	result, err := s.Search(context.Background(), "LULU-441")
 	require.NoError(t, err)
@@ -128,8 +128,8 @@ func newCandidateScraper(dump *stubDumpLookup, transport http.RoundTripper) *scr
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
-	s.client.SetRetryCount(0)
-	s.client.SetTransport(transport)
+	s.Client.SetRetryCount(0)
+	s.Client.SetTransport(transport)
 	return s
 }
 
@@ -209,8 +209,8 @@ func TestSearchFromDump_CandidateEmptyJSONRejected(t *testing.T) {
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, dump)
-	s.client.SetRetryCount(0)
-	s.client.SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetRetryCount(0)
+	s.Client.SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.Contains(req.URL.Path, "combined=lulu00441") {
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: req}, nil
 		}
@@ -272,7 +272,7 @@ func TestSearchDigitBearingContentID(t *testing.T) {
 				return 404, ""
 			}}
 			s, _ := newScraperWithBlockedHTTP(t, nil)
-			s.client.SetTransport(tr)
+			s.Client.SetTransport(tr)
 			got, err := s.Search(t.Context(), strings.ToUpper(id))
 			require.NoError(t, err)
 			require.Equal(t, id, got.ContentID)
@@ -297,7 +297,7 @@ func TestRejectPartialResolutionNumber(t *testing.T) {
 				return 404, ""
 			}}
 			s, _ := newScraperWithBlockedHTTP(t, nil)
-			s.client.SetTransport(tr)
+			s.Client.SetTransport(tr)
 			result, err := s.Search(t.Context(), input)
 			require.Error(t, err)
 			require.Nil(t, result)
@@ -388,8 +388,8 @@ func TestFetchAndParseCombined_TransportError(t *testing.T) {
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	s.client.SetRetryCount(0)
-	s.client.SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetRetryCount(0)
+	s.Client.SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, nil
 	}))
 	_, err := s.fetchAndParseCombined(context.Background(), "https://example.invalid/x", "")

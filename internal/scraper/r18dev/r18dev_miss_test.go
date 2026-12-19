@@ -36,13 +36,15 @@ func newR18TestScraper(server *httptest.Server, enabled bool, language string) *
 	client.SetTimeout(5 * time.Second)
 
 	return &scraper{
-		client:            client,
-		enabled:           enabled,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     enabled,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: enabled, Language: language},
+		},
 		language:          language,
-		rateLimiter:       ratelimit.NewLimiter(0),
 		maxRetries:        0,
 		respectRetryAfter: false,
-		settings:          models.ScraperSettings{Enabled: enabled, Language: language},
 	}
 }
 
@@ -337,11 +339,13 @@ func TestDoRequestWithRetryCtx_RateLimited429(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        3,
 		respectRetryAfter: true,
 		retryBackoffBase:  time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	resp, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/test")
@@ -369,11 +373,13 @@ func TestDoRequestWithRetryCtx_RateLimited503(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        2,
 		respectRetryAfter: false,
 		retryBackoffBase:  time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	resp, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/test")
@@ -392,11 +398,13 @@ func TestDoRequestWithRetryCtx_MaxRetriesExceeded(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        1,
 		respectRetryAfter: false,
 		retryBackoffBase:  time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	_, err := s.doRequestWithRetryCtx(context.Background(), "https://r18.dev/test")
@@ -419,10 +427,12 @@ func TestDoRequestWithRetryCtx_ContextCancelled(t *testing.T) {
 	cancel()
 
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        2,
 		respectRetryAfter: false,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	_, err := s.doRequestWithRetryCtx(ctx, "https://r18.dev/test")
@@ -844,7 +854,7 @@ func TestNewScraper_WithRateLimit(t *testing.T) {
 // --- buildTranslations edge cases ---
 
 func TestBuildTranslations_JapaneseWithDirectors(t *testing.T) {
-	s := &scraper{language: "ja", settings: models.ScraperSettings{Enabled: true}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{Enabled: true}}, language: "ja"}
 
 	data := &r18Response{
 		TitleJA:      "日本語タイトル",

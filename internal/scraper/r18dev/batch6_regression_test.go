@@ -26,7 +26,7 @@ func (f batch6R18RT) RoundTrip(r *http.Request) (*http.Response, error) { return
 
 func TestBatch6_AcceptEncodingIsGzip(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, nil)
-	assert.Equal(t, "gzip", s.client.Header.Get("Accept-Encoding"))
+	assert.Equal(t, "gzip", s.Client.Header.Get("Accept-Encoding"))
 }
 
 func TestBatch6_MaxRetriesZeroStillTriggersCooldownOn429(t *testing.T) {
@@ -38,11 +38,13 @@ func TestBatch6_MaxRetriesZeroStillTriggersCooldownOn429(t *testing.T) {
 
 	client := resty.New().SetRetryCount(0)
 	s := &scraper{
-		client:            client,
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        0,
 		respectRetryAfter: true,
 		retryBackoffBase:  250 * time.Millisecond,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	_, err := s.doRequestWithRetryCtx(context.Background(), srv.URL+"/test")
@@ -53,7 +55,7 @@ func TestBatch6_MaxRetriesZeroStillTriggersCooldownOn429(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	waitErr := s.rateLimiter.Wait(ctx)
+	waitErr := s.RateLimiter.Wait(ctx)
 	assert.ErrorIs(t, waitErr, context.DeadlineExceeded)
 }
 
@@ -69,7 +71,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 				Request:    r,
 			}, nil
 		}))
-		s := &scraper{enabled: true, client: client, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 		res := &r18ContentIDResolver{scraper: s}
 		_, ok, err := res.resolveURLWithErr(context.Background(), "IPX-535")
 		assert.False(t, ok)
@@ -86,7 +88,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 			hits.Add(1)
 			return nil, errors.New("connection refused")
 		}))
-		s := &scraper{enabled: true, client: client, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 		res := &r18ContentIDResolver{scraper: s}
 		_, ok, err := res.resolveURLWithErr(context.Background(), "IPX-535")
 		assert.False(t, ok)
@@ -98,7 +100,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 	t.Run("dvd_id loop aborts on cancelled ctx", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		s := &scraper{enabled: true, client: resty.New(), rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: resty.New(), RateLimiter: ratelimit.NewLimiter(0)}}
 		res := &r18ContentIDResolver{scraper: s}
 		_, ok, err := res.resolveURLWithErr(ctx, "IPX-535")
 		assert.False(t, ok)
@@ -126,7 +128,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 						Request:    r,
 					}, nil
 				}))
-				s := &scraper{enabled: true, client: client, rateLimiter: ratelimit.NewLimiter(0)}
+				s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 				_, err := s.resolveByContentIDVariations(ctx, "ABF-030")
 				require.Error(t, err)
 				switch mode {

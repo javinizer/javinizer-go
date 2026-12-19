@@ -20,14 +20,14 @@ import (
 // --- ScrapeURL tests (69.4% → higher) ---
 
 func TestScrapeURL_Disabled(t *testing.T) {
-	s := &scraper{enabled: false}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: false}}
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
 
 func TestScrapeURL_WrongHost(t *testing.T) {
-	s := &scraper{enabled: true, baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: "https://javdb.com"}}
 	_, err := s.ScrapeURL(context.Background(), "https://example.com/page")
 	require.Error(t, err)
 	scraperErr, ok := models.AsScraperError(err)
@@ -65,11 +65,13 @@ func TestScrapeURL_Success(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/test99")
@@ -99,11 +101,13 @@ func TestScrapeURL_NonDetailPage(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/sparse")
@@ -124,9 +128,11 @@ func TestFetchPageCtx_Success(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
 	}
 
 	html, err := s.fetchPageCtx(context.Background(), "https://javdb.com/test")
@@ -145,9 +151,11 @@ func TestFetchPageCtx_Non200(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
 	}
 
 	_, err := s.fetchPageCtx(context.Background(), "https://javdb.com/missing")
@@ -156,12 +164,14 @@ func TestFetchPageCtx_Non200(t *testing.T) {
 
 func TestFetchPageCtx_ContextCancelled(t *testing.T) {
 	s := &scraper{
-		client:      resty.New(),
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      resty.New(),
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{},
+		},
 	}
 
-	s.client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/test": 1})
+	s.Client = newCancelledFixtureClient(t, map[string]int{"GET https://javdb.com/test": 1})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -183,8 +193,10 @@ func TestFetchPageDirectCtx_Success(t *testing.T) {
 	client.SetTimeout(5 * time.Second)
 
 	s := &scraper{
-		client:      client,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	html, err := s.fetchPageDirectCtx(context.Background(), "https://javdb.com/test")
@@ -208,9 +220,11 @@ func TestClose_WithFlareSolverr(t *testing.T) {
 
 func TestCanHandleURL_CustomBaseURL(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "https://custom.javdb.example.com",
-		settings: models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "https://custom.javdb.example.com",
+			Settings: models.ScraperSettings{},
+		},
 	}
 
 	assert.True(t, s.CanHandleURL("https://custom.javdb.example.com/v/abc123"))
@@ -219,9 +233,11 @@ func TestCanHandleURL_CustomBaseURL(t *testing.T) {
 
 func TestCanHandleURL_EmptyBaseURL(t *testing.T) {
 	s := &scraper{
-		enabled:  true,
-		baseURL:  "",
-		settings: models.ScraperSettings{},
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:  true,
+			BaseURL:  "",
+			Settings: models.ScraperSettings{},
+		},
 	}
 
 	assert.True(t, s.CanHandleURL("https://javdb.com/v/abc123"))
@@ -232,7 +248,7 @@ func TestCanHandleURL_EmptyBaseURL(t *testing.T) {
 func TestNewScraper_WithBaseURL(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: "https://custom.javdb.test"}, nil, models.FlareSolverrConfig{})
 	require.NotNil(t, s)
-	assert.Equal(t, "https://custom.javdb.test", s.baseURL)
+	assert.Equal(t, "https://custom.javdb.test", s.BaseURL)
 }
 
 func TestNewScraper_WithFlareSolverr(t *testing.T) {
@@ -272,7 +288,7 @@ func TestParseDetailPage_FallbackTitle(t *testing.T) {
 	html := `<html><head><meta property="og:title" content="OG Title Fallback" /></head><body></body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "FALLBACK-001")
 	assert.Equal(t, "FALLBACK-001", result.ID)
 }
@@ -287,7 +303,7 @@ func TestParseDetailPage_ReleaseDateLabel(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "ABC-123")
 	require.NotNil(t, result.ReleaseDate)
 	assert.Equal(t, "2024-06-01", result.ReleaseDate.Format("2006-01-02"))
@@ -309,7 +325,7 @@ func TestParseDetailPage_EnglishLabels(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "DEF-456")
 	assert.Equal(t, 90, result.Runtime)
 	assert.Equal(t, "Director Name", result.Director)
@@ -331,7 +347,7 @@ func TestParseDetailPage_IDLabel(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "FALLBACK")
 	// ID is extracted from the value text
 	assert.Equal(t, "GHI-789", result.ID)
@@ -341,7 +357,7 @@ func TestParseDetailPage_NoMetadata(t *testing.T) {
 	html := `<html><body></body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "FALLBACK-001")
 	assert.Equal(t, "FALLBACK-001", result.ID)
 	assert.Equal(t, "FALLBACK-001", result.Title)
@@ -358,7 +374,7 @@ func TestParseDetailPage_WithDescription(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "JKL-012")
 	assert.Equal(t, "This is the movie description.", result.Description)
 }
@@ -374,7 +390,7 @@ func TestParseDetailPage_FallbackDescription(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "MNO-345")
 	assert.Equal(t, "Fallback description text.", result.Description)
 }
@@ -391,7 +407,7 @@ func TestParseDetailPage_Screenshots(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "PQR-678")
 	assert.Len(t, result.ScreenshotURL, 2)
 }
@@ -405,7 +421,7 @@ func TestParseDetailPage_Trailer(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "STU-901")
 	assert.Equal(t, "https://video.example.com/trailer.mp4", result.TrailerURL)
 }
@@ -431,11 +447,13 @@ func TestSearch_VideoCodeDirectURL(t *testing.T) {
 	})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "abc12")
@@ -445,7 +463,7 @@ func TestSearch_VideoCodeDirectURL(t *testing.T) {
 }
 
 func TestSearch_DisabledScraper(t *testing.T) {
-	s := &scraper{enabled: false}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: false}}
 	_, err := s.Search(context.Background(), "IPX-123")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
@@ -486,11 +504,13 @@ func TestSearch_DirectURLFails_FallbackToSearch(t *testing.T) {
 	})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	result, err := s.Search(context.Background(), "FBK-001")
@@ -512,11 +532,13 @@ func TestFindDetailURLCtx_EmptySearchResults(t *testing.T) {
 	})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	_, _, err := s.findDetailSelectionCtx(context.Background(), "NOTFOUND-999")
@@ -545,11 +567,13 @@ func TestFindDetailURLCtx_VariantMatch(t *testing.T) {
 	})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://javdb.test",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://javdb.test",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
 	url, _, err := s.findDetailSelectionCtx(context.Background(), "VAR-123")
@@ -573,7 +597,7 @@ func TestExtractActresses_MaleActorExcluded(t *testing.T) {
 </body></html>`
 	doc := docFromHTMLMiss(t, html)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/test", "TEST-001")
 	// Male actors should not be included in actresses
 	assert.Len(t, result.Actresses, 0)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,7 +106,7 @@ func TestParseDetailPageRealCastMarkupExcludesMaleActors(t *testing.T) {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(page))
 	require.NoError(t, err)
 
-	s := &scraper{baseURL: "https://javdb.com"}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.com"}}
 	result := s.parseDetailPage(doc, "https://javdb.com/v/00Akq", "EYAN-172")
 
 	require.Len(t, result.Actresses, 1, "got %v", actressNames(result.Actresses))

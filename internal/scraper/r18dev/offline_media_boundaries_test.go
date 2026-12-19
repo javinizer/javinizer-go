@@ -5,10 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"github.com/go-resty/resty/v2"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
-	"github.com/stretchr/testify/require"
 	"image"
 	"image/png"
 	"io"
@@ -16,6 +12,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
+	"github.com/stretchr/testify/require"
 )
 
 type mediaBoundaryTransport func(*http.Request) (*http.Response, error)
@@ -26,9 +28,15 @@ func TestR18OfflineMalformedResponsePreviewAndCancellation(t *testing.T) {
 	for _, direct := range []bool{true, false} {
 		t.Run(fmt.Sprint(direct), func(t *testing.T) {
 			body := strings.Repeat("x", 200) + "private-tail-not-in-preview"
-			s := &scraper{enabled: true, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+						return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
+					})),
+				},
+			}
 			var result *models.ScraperResult
 			var err error
 			if direct {
@@ -44,7 +52,7 @@ func TestR18OfflineMalformedResponsePreviewAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour)}}
 	resp, err := s.doRequestWithRetryCtx(ctx, "https://r18.dev/")
 	require.Nil(t, resp)
 	require.ErrorIs(t, err, context.Canceled)
@@ -59,24 +67,29 @@ func TestR18OfflinePosterFallbackAndScreenshotDiscovery(t *testing.T) {
 	placeholderBody := []byte("custom placeholder")
 	hash := fmt.Sprintf("%x", sha256.Sum256(placeholderBody))
 	calls := map[string]int{}
-	s := &scraper{settings: models.ScraperSettings{ExtraPlaceholderHashes: []string{hash}}, client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
-		key := req.Method + " " + req.URL.String()
-		calls[key]++
-		status, body := http.StatusNotFound, []byte(nil)
-		switch key {
-		case "GET https://awsimgsrc.dmm.com/dig/digital/video/zzqq001/zzqq001ps.jpg": // Cover-derived candidate unavailable; series fallback remains usable.
-		case "GET https://awsimgsrc.dmm.com/dig/mono/movie/zzqq001/zzqq001ps.jpg":
-			status, body = http.StatusOK, img.Bytes()
-		case "GET https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg":
-			status, body = http.StatusOK, placeholderBody
-		case "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg", "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-1.jpg":
-			status = http.StatusOK
-		case "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-2.jpg":
-		default:
-			t.Errorf("unexpected offline media request: %s", key)
-		}
-		return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(bytes.NewReader(body))}, nil
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			Settings: models.ScraperSettings{ExtraPlaceholderHashes: []string{hash}},
+			Client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+				key := req.Method + " " + req.URL.String()
+				calls[key]++
+				status, body := http.StatusNotFound, []byte(nil)
+				switch key {
+				case "GET https://awsimgsrc.dmm.com/dig/digital/video/zzqq001/zzqq001ps.jpg": // Cover-derived candidate unavailable; series fallback remains usable.
+				case "GET https://awsimgsrc.dmm.com/dig/mono/movie/zzqq001/zzqq001ps.jpg":
+					status, body = http.StatusOK, img.Bytes()
+				case "GET https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg":
+					status, body = http.StatusOK, placeholderBody
+				case "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg", "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-1.jpg":
+					status = http.StatusOK
+				case "HEAD https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-2.jpg":
+				default:
+					t.Errorf("unexpected offline media request: %s", key)
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})),
+		},
+	}
 	data := &r18Response{ContentID: "zzqq001", JacketFullURL: "https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001pl.jpg"}
 	data.Images.SampleImages = []string{"https://pics.dmm.co.jp/digital/video/zzqq001/zzqq001jp-99.jpg"}
 	result := &models.ScraperResult{ID: "ZZQQ-001"}
@@ -103,7 +116,7 @@ func TestR18OfflineConfigurationCloneAndRetryRecovery(t *testing.T) {
 	require.Equal(t, "original", s.Config().ExtraPlaceholderHashes[0])
 	require.Equal(t, "http://127.0.0.1:1", s.Config().Proxy.Profiles["fixture"].URL)
 	attempts := 0
-	s.client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
 		attempts++
 		status := http.StatusOK
 		if attempts == 1 {

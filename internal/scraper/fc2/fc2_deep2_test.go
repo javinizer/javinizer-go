@@ -8,6 +8,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -223,7 +224,7 @@ func TestToFloat64Deep2_JSONNumber(t *testing.T) {
 }
 
 func TestResolveSearchQueryDeep2(t *testing.T) {
-	s := &scraper{settings: models.ScraperSettings{}}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	id, ok := s.ResolveSearchQuery("FC2-PPV-1234567")
 	assert.True(t, ok)
 	assert.Equal(t, "FC2-PPV-1234567", id)

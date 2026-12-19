@@ -14,12 +14,10 @@ import (
 	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -34,13 +32,9 @@ var (
 
 // scraper implements the JavLibrary scraper.
 type scraper struct {
-	client       *resty.Client
+	scraperutil.BaseScraper
 	flaresolverr *httpclient.FlareSolverr
-	enabled      bool
-	baseURL      string
 	language     string
-	rateLimiter  *ratelimit.Limiter
-	settings     models.ScraperSettings
 	cookies      scraperutil.CookieStore
 }
 
@@ -53,11 +47,6 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	)
 
-	baseURL := settings.BaseURL
-	if baseURL == "" {
-		baseURL = "http://www.javlibrary.com"
-	}
-
 	language := settings.Language
 	if language == "" {
 		language = "en"
@@ -67,42 +56,19 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		language = "en"
 	}
 
-	if result.ProxyEnabled && result.ProxyProfile != nil && strings.TrimSpace(result.ProxyProfile.URL) != "" {
-		logging.Infof("JavLibrary: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
+	base := scraperutil.NewBaseScraper("JavLibrary", "http://www.javlibrary.com", settings, result)
+	base.Settings = settings.Clone()
 	return &scraper{
-		client:       result.Client,
+		BaseScraper:  base,
 		flaresolverr: result.FlareSolverr,
-		enabled:      settings.Enabled,
-		baseURL:      baseURL,
 		language:     language,
-		rateLimiter:  ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:     settings.Clone(),
 	}
 }
 
-// Name returns the scraper name
-func (s *scraper) Name() string {
-	return "javlibrary"
-}
+func (s *scraper) Name() string { return "javlibrary" }
 
-// getLanguage returns the configured language
-//
-//nolint:unused // used by same-package tests
-func (s *scraper) getLanguage() string {
-	return s.language
-}
-
-// IsEnabled returns whether the scraper is enabled
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-// Config returns the scraper's configuration
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
+func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "javlibrary.com", "c.impact.jp")
 }
 
 // Close cleans up resources held by the scraper (HTTP client, FlareSolverr).
@@ -111,10 +77,6 @@ func (s *scraper) Close() error {
 		return s.flaresolverr.Close()
 	}
 	return nil
-}
-
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "javlibrary.com", "c.impact.jp")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -276,12 +238,12 @@ func (s *scraper) GetURL(_ context.Context, id string) (string, error) {
 }
 
 func (s *scraper) keywordSearchURL(id string) string {
-	return fmt.Sprintf("%s/%s/vl_searchbyid.php?keyword=%s", s.baseURL, s.language, url.QueryEscape(id))
+	return fmt.Sprintf("%s/%s/vl_searchbyid.php?keyword=%s", s.BaseURL, s.language, url.QueryEscape(id))
 }
 
 // Search searches for a movie by ID with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("JavLibrary scraper is disabled")
 	}
 
@@ -326,9 +288,9 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if !strings.HasPrefix(detailPath, "http") {
 		trimmed := strings.TrimPrefix(detailPath, "/")
 		if strings.HasPrefix(trimmed, s.language+"/") || strings.HasPrefix(trimmed, s.language+"?") {
-			detailURL = s.baseURL + "/" + trimmed
+			detailURL = s.BaseURL + "/" + trimmed
 		} else {
-			detailURL = s.baseURL + "/" + s.language + "/" + trimmed
+			detailURL = s.BaseURL + "/" + s.language + "/" + trimmed
 		}
 	}
 
@@ -359,8 +321,8 @@ func (s *scraper) fetchPageCtx(ctx context.Context, url string) (string, error) 
 	}
 	return scraperutil.FetchSessionPage(ctx, url, scraperutil.SessionFetchOptions{
 		DisplayName:  "JavLibrary",
-		Client:       s.client,
-		Limiter:      s.rateLimiter,
+		Client:       s.Client,
+		Limiter:      s.RateLimiter,
 		FlareSolverr: solver,
 		Cookies:      &s.cookies,
 		RedactURL:    redactPageURL,
@@ -477,7 +439,7 @@ func (s *scraper) parseDetailPage(html string, id string, sourceURL string, lang
 	}
 
 	if result.CoverURL != "" {
-		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.client.GetClient())
+		posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.Client.GetClient())
 		result.ShouldCropPoster = shouldCrop
 		if shouldCrop {
 			result.PosterURL = result.CoverURL

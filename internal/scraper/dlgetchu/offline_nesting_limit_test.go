@@ -26,7 +26,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
 	t.Run("keyword search page", func(t *testing.T) {
 		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-		s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+		s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 		}))
 		result, err := s.Search(context.Background(), "ABP-123")
@@ -37,7 +37,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 		t.Run(map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 			calls := 0
-			s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 			}))

@@ -17,6 +17,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraper/image/placeholder"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
 type cancelAfter429Transport struct {
@@ -35,9 +36,11 @@ func (tr cancelAfter429Transport) RoundTrip(req *http.Request) (*http.Response, 
 
 func TestDoRequestWithRetryCtx_CapsHugeRetryAfterCooldown(t *testing.T) {
 	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 		maxRetries:        100,
 		respectRetryAfter: true,
-		rateLimiter:       ratelimit.NewLimiter(0),
 	}
 
 	assert.Equal(t, maxRateLimitWait, s.computeRateLimitWait(0, "3600"))
@@ -47,13 +50,13 @@ func TestDoRequestWithRetryCtx_CapsHugeRetryAfterCooldown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := resty.New()
 	client.SetTransport(cancelAfter429Transport{cancel: cancel})
-	s.client = client
+	s.Client = client
 
 	_, err := s.doRequestWithRetryCtx(ctx, "https://r18.dev/test")
 	require.ErrorIs(t, err, context.Canceled)
 
 	start := time.Now()
-	require.NoError(t, s.rateLimiter.Wait(context.Background()))
+	require.NoError(t, s.RateLimiter.Wait(context.Background()))
 	assert.Less(t, time.Since(start), 50*time.Millisecond, "cancelled request must not poison shared limiter cooldown")
 }
 
@@ -70,12 +73,14 @@ func TestSearch_AbortsVariationLoopsOnExhausted429(t *testing.T) {
 		client.SetTransport(&missRoundTripper{server: server})
 
 		s := &scraper{
-			enabled:           true,
-			client:            client,
+			BaseScraper: scraperutil.BaseScraper{
+				Enabled:     true,
+				Client:      client,
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 			maxRetries:        1,
 			respectRetryAfter: false,
 			retryBackoffBase:  time.Millisecond,
-			rateLimiter:       ratelimit.NewLimiter(0),
 		}
 
 		_, err := s.Search(context.Background(), "DASD-026")
@@ -99,12 +104,14 @@ func TestSearch_AbortsVariationLoopsOnExhausted429(t *testing.T) {
 		client.SetTransport(&missRoundTripper{server: server})
 
 		s := &scraper{
-			enabled:           true,
-			client:            client,
+			BaseScraper: scraperutil.BaseScraper{
+				Enabled:     true,
+				Client:      client,
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 			maxRetries:        1,
 			respectRetryAfter: false,
 			retryBackoffBase:  time.Millisecond,
-			rateLimiter:       ratelimit.NewLimiter(0),
 		}
 
 		_, err := s.Search(context.Background(), "DASD-026")
@@ -124,12 +131,14 @@ func TestSearch_AbortsVariationLoopsOnExhausted429(t *testing.T) {
 		client.SetTransport(&missRoundTripper{server: server})
 
 		s := &scraper{
-			enabled:           true,
-			client:            client,
+			BaseScraper: scraperutil.BaseScraper{
+				Enabled:     true,
+				Client:      client,
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 			maxRetries:        1,
 			respectRetryAfter: false,
 			retryBackoffBase:  time.Millisecond,
-			rateLimiter:       ratelimit.NewLimiter(0),
 			dumpLookup: &stubDumpLookup{
 				matches: []models.DumpMatch{
 					{ContentID: "dasd00026"},
@@ -158,9 +167,11 @@ func TestParseResponse_SkipsDiscoverScreenshotsWhenPlaceholderFilterSkipped(t *t
 	client.SetTransport(&missRoundTripper{server: server})
 
 	s := &scraper{
-		enabled:     true,
-		client:      client,
-		rateLimiter: ratelimit.NewLimiter(0),
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled:     true,
+			Client:      client,
+			RateLimiter: ratelimit.NewLimiter(0),
+		},
 	}
 
 	respData := &r18Response{
@@ -187,7 +198,7 @@ func TestResolveAwsimgsrcPoster_StopsOnCancelledContext(t *testing.T) {
 	client := resty.New()
 	client.SetTransport(&missRoundTripper{server: server})
 
-	s := &scraper{client: client, rateLimiter: ratelimit.NewLimiter(0)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

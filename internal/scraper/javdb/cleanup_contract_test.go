@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +22,7 @@ func TestCleanupParseHTMLPreservesSparseAndPublishedMetadata(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := goquery.NewDocumentFromReader(strings.NewReader(tc.html))
 			require.NoError(t, err)
-			s := &scraper{baseURL: "https://javdb.example"}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://javdb.example"}}
 			got, err := s.ParseHTML(doc, "https://javdb.example/v/abc123")
 			require.NoError(t, err)
 			require.NotNil(t, got)

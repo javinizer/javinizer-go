@@ -5,12 +5,15 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 )
 
 func newTestScraper() *scraper {
 	return &scraper{
-		enabled:  true,
+		BaseScraper: scraperutil.BaseScraper{
+			Enabled: true,
+		},
 		language: "en",
 	}
 }

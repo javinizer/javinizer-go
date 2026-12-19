@@ -13,6 +13,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +38,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 				Request:    r,
 			}, nil
 		}))
-		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}, productClient: client}
 		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -62,7 +63,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 				Request:    r,
 			}, nil
 		}))
-		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}, productClient: client}
 		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -83,7 +84,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 			}
 			return nil, errors.New("connection reset")
 		}))
-		s := &scraper{client: client, productClient: client, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: client, RateLimiter: ratelimit.NewLimiter(0)}, productClient: client}
 		_, err := s.GetURL(context.Background(), "GANA-2850")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "connection reset")

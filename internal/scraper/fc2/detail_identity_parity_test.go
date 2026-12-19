@@ -16,9 +16,9 @@ func TestFC2DetailIdentityPrecedenceAcrossCallers(t *testing.T) {
 	const htmlBody = `<title>Fixture title</title><p>商品ID: FC2 PPV 7654321</p>`
 	settings := &models.ScraperSettings{Enabled: true, BaseURL: "https://mirror.invalid/catalog"}
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-	s.client.SetRetryCount(0)
+	s.Client.SetRetryCount(0)
 	var requests []string
-	s.client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, http.MethodGet, req.Method)
 		requests = append(requests, req.URL.String())
 		return &http.Response{

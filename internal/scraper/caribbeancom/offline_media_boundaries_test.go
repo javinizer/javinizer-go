@@ -2,37 +2,38 @@ package caribbeancom
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/require"
-	"io"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
 )
 
 type mediaBoundaryTransport func(*http.Request) (*http.Response, error)
 
 func (f mediaBoundaryTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 func TestFetchPageCancellationAndChallenge(t *testing.T) {
-	s := &scraper{rateLimiter: ratelimit.NewLimiter(time.Hour)}
+	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	body, status, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://www.caribbeancom.com/", "Caribbeancom", true)
+	body, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://www.caribbeancom.com/", "Caribbeancom", true)
 	require.Empty(t, body)
 	require.Zero(t, status)
 	require.ErrorIs(t, err, context.Canceled)
 	calls := 0
-	s.rateLimiter = ratelimit.NewLimiter(0)
-	s.client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+	s.RateLimiter = ratelimit.NewLimiter(0)
+	s.Client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
 	}))
-	body, status, err = scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://www.caribbeancom.com/", "Caribbeancom", true)
+	body, status, err = scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://www.caribbeancom.com/", "Caribbeancom", true)
 	require.Empty(t, body)
 	require.Equal(t, 200, status)
 	require.Equal(t, 1, calls)

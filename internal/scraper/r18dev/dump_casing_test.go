@@ -111,7 +111,7 @@ func TestDumpCasing_UniqueCandidatePreservesSourceCaseOnWire(t *testing.T) {
 		}
 		return 404, ""
 	}}
-	s.client.SetTransport(transport)
+	s.Client.SetTransport(transport)
 	result, err := s.Search(context.Background(), "LULU-441")
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -134,7 +134,7 @@ func TestDumpCasing_MixedCanonicalPrefixRetainsOrder(t *testing.T) {
 			require.Equal(t, []models.DumpMatch{{ContentID: "118ABf00030"}, {ContentID: "118aBF030"}}, candidates)
 
 			var paths []string
-			s.client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
+			s.Client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
 				paths = append(paths, path)
 				if strings.Contains(path, "combined=118aBF030/json") {
 					return 200, `{"content_id":"118aBF030","dvd_id":"ABF-030","title_en":"Verified second candidate"}`
@@ -251,7 +251,7 @@ func TestDumpCasing_CandidateResponseMustMatchExactStoredIdentity(t *testing.T) 
 			}, false)
 			s, _ := newScraperWithBlockedHTTP(t, store)
 			var paths []string
-			s.client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
+			s.Client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
 				paths = append(paths, path)
 				switch {
 				case strings.Contains(path, "combined=LuLu00441/json"):
@@ -311,7 +311,7 @@ func TestDumpCasing_RejectedRawCandidateAllowsIndependentHTTPFallback(t *testing
 			store := scraperCasingStore(t, []string{"LuLu00441\t\\N\t\\N"}, false)
 			s, _ := newScraperWithBlockedHTTP(t, store)
 			var paths []string
-			s.client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
+			s.Client.SetTransport(&byURLTransport{responder: func(_ int, path string) (int, string) {
 				paths = append(paths, path)
 				switch path {
 				case "/videos/vod/movies/detail/-/combined=LuLu00441/json":

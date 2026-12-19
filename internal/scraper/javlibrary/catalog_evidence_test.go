@@ -15,7 +15,7 @@ func TestCatalogNameEvidencePreservesRawContract(t *testing.T) {
 	for _, overridden := range []bool{false, true} {
 		s := &scraper{}
 		if overridden {
-			s.settings = nameOverrideSettings()
+			s.Settings = nameOverrideSettings()
 		}
 		result, err := s.parseDetailPage(string(html), "HJMO-732", "https://www.javlibrary.com/en/javme3q25q.html", "en")
 		require.NoError(t, err)

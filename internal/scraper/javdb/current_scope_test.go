@@ -15,6 +15,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,7 +66,7 @@ func TestCurrentScopeJavDBSolverProtocol(t *testing.T) {
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
 			calls := 0
-			s.client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				calls++
 				status, body := http.StatusForbidden, "blocked direct response"
 				if calls == 2 {
@@ -110,10 +111,16 @@ func TestCurrentScopeJavDBSolverProtocol(t *testing.T) {
 }
 
 func TestCurrentScopeJavDBFetchBoundary(t *testing.T) {
-	s := &scraper{baseURL: "https://javdb.com", rateLimiter: ratelimit.NewLimiter(time.Hour), client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
-		t.Error("invalid or cancelled request must not reach transport")
-		return nil, context.Canceled
-	}))}
+	s := &scraper{
+		BaseScraper: scraperutil.BaseScraper{
+			BaseURL:     "https://javdb.com",
+			RateLimiter: ratelimit.NewLimiter(time.Hour),
+			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+				t.Error("invalid or cancelled request must not reach transport")
+				return nil, context.Canceled
+			})),
+		},
+	}
 	for _, raw := range []string{"http://%", "file:///tmp/movie", "https:///missing-host", "http://127.0.0.1/private", "https://192.0.2.1/movie"} {
 		t.Run(raw, func(t *testing.T) {
 			for _, fetch := range []func(context.Context, string) (string, error){s.fetchPageCtx, s.fetchPageDirectCtx} {
@@ -164,17 +171,24 @@ func TestCurrentScopeJavDBScrapeURLSparseRetry(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			s := &scraper{enabled: true, baseURL: "https://javdb.com", rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
-				calls++
-				status, body := http.StatusOK, "<html></html>"
-				if calls == 2 {
-					status = tc.status
-					if tc.rich {
-						body = `<h2 class="title is-4"><strong>ABC-123</strong> A meaningful title</h2>`
-					}
-				}
-				return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
-			}))}
+			s := &scraper{
+				BaseScraper: scraperutil.BaseScraper{
+					Enabled:     true,
+					BaseURL:     "https://javdb.com",
+					RateLimiter: ratelimit.NewLimiter(0),
+					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+						calls++
+						status, body := http.StatusOK, "<html></html>"
+						if calls == 2 {
+							status = tc.status
+							if tc.rich {
+								body = `<h2 class="title is-4"><strong>ABC-123</strong> A meaningful title</h2>`
+							}
+						}
+						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
+					})),
+				},
+			}
 			result, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/fixture")
 			require.Equal(t, 2, calls)
 			if tc.rich {

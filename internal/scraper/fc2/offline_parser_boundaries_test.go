@@ -1,11 +1,12 @@
 package fc2
 
 import (
+	"strings"
+	"testing"
+
 	"github.com/PuerkitoBio/goquery"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
 )
 
 func TestRatingSkipsMalformedAndIncompleteStructuredData(t *testing.T) {

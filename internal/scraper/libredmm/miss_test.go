@@ -308,7 +308,7 @@ func TestSearch_MissTest_FullPayload(t *testing.T) {
 
 	settings := testSettings(server.URL)
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	s.client.SetTransport(fixtureTransport(t, server, posterURL))
+	s.Client.SetTransport(fixtureTransport(t, server, posterURL))
 	result, err := s.Search(context.Background(), "IPX-535")
 	require.NoError(t, err)
 	assert.Equal(t, "IPX-535", result.ID)
@@ -395,7 +395,7 @@ func TestFilterPlaceholderScreenshotsCtx_WithScreenshots(t *testing.T) {
 	settings.PlaceholderThresholdKB = 10
 	settings.ExtraPlaceholderHashes = []string{fmt.Sprintf("%x", hash)}
 	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	s.client.SetTransport(fixtureTransport(t, server))
+	s.Client.SetTransport(fixtureTransport(t, server))
 	result := &models.ScraperResult{
 		ScreenshotURL: []string{
 			server.URL + "/large-z.png",

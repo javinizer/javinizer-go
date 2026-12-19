@@ -9,11 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -23,13 +21,9 @@ const (
 
 // scraper implements the JAVStash scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	apiKey      string
-	baseURL     string
-	language    string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
+	apiKey   string
+	language string
 }
 
 type searchSceneRequest struct {
@@ -96,28 +90,15 @@ type urlEntry struct {
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	apiKey := strings.TrimSpace(settings.APIKey)
 
-	baseURL := strings.TrimSpace(settings.BaseURL)
-	if baseURL == "" {
-		baseURL = defaultBaseURL
-	}
-	baseURL = strings.TrimSuffix(baseURL, "/")
-
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
 		httpclient.WithHeaders(httpclient.JSONAPIHeaders()),
 		httpclient.WithHeaders(httpclient.UserAgentHeader(settings.UserAgent)),
 	)
-	client := result.Client
-
-	lang := scraperutil.NormalizeLanguage(settings.Language)
 
 	s := &scraper{
-		client:      client,
-		enabled:     settings.Enabled,
+		BaseScraper: scraperutil.NewBaseScraper("", defaultBaseURL, settings, result),
 		apiKey:      apiKey,
-		baseURL:     baseURL,
-		language:    lang,
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
+		language:    scraperutil.NormalizeLanguage(settings.Language),
 	}
 
 	if settings.RateLimit > 0 {
@@ -127,21 +108,10 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 	return s
 }
 
-func (s *scraper) Name() string {
-	return "javstash"
-}
+func (s *scraper) Name() string { return "javstash" }
 
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
+func (s *scraper) ResolveDownloadProxyForHost(string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
+	return nil, nil, false
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -167,15 +137,11 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	return nil, models.NewScraperNotFoundError("JAVStash", "JAVStash is a GraphQL-based API and does not support direct URL scraping. Use ID-based search instead.")
 }
 
-func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return nil, nil, false
-}
-
 func (s *scraper) GetURL(_ context.Context, id string) (string, error) {
 	if strings.TrimSpace(id) == "" {
 		return "", fmt.Errorf("javstash: id cannot be empty or whitespace")
 	}
-	return fmt.Sprintf("%s/scenes/%s", strings.TrimSuffix(s.baseURL, "/graphql"), id), nil
+	return fmt.Sprintf("%s/scenes/%s", strings.TrimSuffix(s.BaseURL, "/graphql"), id), nil
 }
 
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
@@ -186,7 +152,7 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		return nil, fmt.Errorf("javstash: api_key is required (set in config or JAVSTASH_API_KEY env var)")
 	}
 
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return nil, fmt.Errorf("javstash: rate limit wait failed: %w", err)
 	}
 
@@ -214,12 +180,12 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 		Variables: searchSceneInput{Limit: 5, Term: searchTerm},
 	}
 
-	resp, err := s.client.R().
+	resp, err := s.Client.R().
 		SetContext(ctx).
 		SetHeader("Content-Type", "application/json").
 		SetHeader("ApiKey", s.apiKey).
 		SetBody(req).
-		Post(s.baseURL)
+		Post(s.BaseURL)
 
 	if err != nil {
 		return nil, fmt.Errorf("javstash: request failed: %w", err)
@@ -283,7 +249,7 @@ func (s *scraper) parseScene(scene *scene, searchID string) (*models.ScraperResu
 
 	result := &models.ScraperResult{
 		Source:      s.Name(),
-		SourceURL:   fmt.Sprintf("%s/scenes/%s", strings.TrimSuffix(s.baseURL, "/graphql"), scene.ID),
+		SourceURL:   fmt.Sprintf("%s/scenes/%s", strings.TrimSuffix(s.BaseURL, "/graphql"), scene.ID),
 		Language:    s.language,
 		ID:          movieID,
 		ContentID:   movieID,

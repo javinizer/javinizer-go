@@ -10,16 +10,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/challengedetect"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
@@ -37,12 +33,8 @@ var (
 
 // scraper implements the JavBus scraper.
 type scraper struct {
-	client      *resty.Client
-	enabled     bool
-	baseURL     string
-	language    string
-	rateLimiter *ratelimit.Limiter
-	settings    models.ScraperSettings
+	scraperutil.BaseScraper
+	language string
 }
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -59,41 +51,16 @@ func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfi
 		}),
 	)
 
-	s := &scraper{
-		client:      result.Client,
-		enabled:     settings.Enabled,
-		baseURL:     scraperutil.ResolveBaseURL(settings.BaseURL, defaultBaseURL),
+	return &scraper{
+		BaseScraper: scraperutil.NewBaseScraper("JavBus", defaultBaseURL, settings, result),
 		language:    normalizeLanguage(settings.Language),
-		rateLimiter: ratelimit.NewLimiter(time.Duration(settings.RateLimit) * time.Millisecond),
-		settings:    *settings,
 	}
-
-	if result.ProxyEnabled && result.ProxyProfile.URL != "" {
-		logging.Infof("JavBus: Using proxy %s", httpclient.SanitizeProxyURL(result.ProxyProfile.URL))
-	}
-
-	return s
 }
 
-func (s *scraper) Name() string {
-	return "javbus"
-}
-
-func (s *scraper) IsEnabled() bool {
-	return s.enabled
-}
-
-func (s *scraper) Config() *models.ScraperSettings {
-	cloned := s.settings.Clone()
-	return &cloned
-}
-
-func (s *scraper) Close() error {
-	return nil
-}
+func (s *scraper) Name() string { return "javbus" }
 
 func (s *scraper) ResolveDownloadProxyForHost(host string) (*models.ProxyConfig, *models.ProxyConfig, bool) {
-	return scraperutil.ResolveDownloadProxyForHost(host, &s.settings, "javbus.com", "javbus.org")
+	return scraperutil.ResolveDownloadProxyForHost(host, &s.Settings, "javbus.com", "javbus.org")
 }
 
 func (s *scraper) CanHandleURL(rawURL string) bool {
@@ -161,8 +128,8 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		return s.applyLanguageToURL(id), nil
 	}
 
-	searchHosts := []string{s.baseURL}
-	if strings.Contains(s.baseURL, "javbus.com") && !strings.Contains(s.baseURL, "javbus.org") {
+	searchHosts := []string{s.BaseURL}
+	if strings.Contains(s.BaseURL, "javbus.com") && !strings.Contains(s.BaseURL, "javbus.org") {
 		searchHosts = append(searchHosts, "https://www.javbus.org")
 	}
 
@@ -217,7 +184,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 // Search searches JavBus for a movie and extracts metadata.
 // Search searches JavBus for a movie and extracts metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	if !s.enabled {
+	if !s.Enabled {
 		return nil, fmt.Errorf("JavBus scraper is disabled")
 	}
 
@@ -311,7 +278,7 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 	result.CoverURL = imageutil.NormalizeDMMScreenshotURL(extractCoverURL(doc, sourceURL))
 	result.CoverURL = imageutil.UpgradeCoverResolution(result.CoverURL)
 	result.CoverURL = imageutil.UpgradeDMMCoverCDN(result.CoverURL)
-	posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.client.GetClient())
+	posterURL, shouldCrop := imageutil.GetOptimalPosterURL(result.CoverURL, s.Client.GetClient())
 	result.ShouldCropPoster = shouldCrop
 	if shouldCrop {
 		result.PosterURL = result.CoverURL
@@ -325,11 +292,11 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 }
 
 func (s *scraper) fetchPageCtx(ctx context.Context, targetURL string) (string, int, error) {
-	if err := s.rateLimiter.Wait(ctx); err != nil {
+	if err := s.RateLimiter.Wait(ctx); err != nil {
 		return "", 0, err
 	}
 
-	resp, err := s.client.R().SetContext(ctx).Get(targetURL)
+	resp, err := s.Client.R().SetContext(ctx).Get(targetURL)
 	if err != nil {
 		return "", 0, err
 	}

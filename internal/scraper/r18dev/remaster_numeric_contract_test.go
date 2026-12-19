@@ -3,10 +3,11 @@ package r18dev
 import (
 	"context"
 	"fmt"
-	"github.com/javinizer/javinizer-go/internal/remasterid"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/remasterid"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/r18devdump"
@@ -35,8 +36,8 @@ func numericContractScraper(lookup models.R18DevDumpLookup, transport *byURLTran
 	cfg.Enabled = true
 	cfg.RetryCount = 0
 	s := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, lookup)
-	s.client.SetRetryCount(0)
-	s.client.SetTransport(transport)
+	s.Client.SetRetryCount(0)
+	s.Client.SetTransport(transport)
 	return s
 }
 

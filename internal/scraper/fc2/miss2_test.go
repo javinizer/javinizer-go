@@ -199,7 +199,7 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 	s := newFC2HTTPTScraper(httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})), true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := scraperutil.FetchHTML(ctx, s.rateLimiter, s.client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
+	_, _, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
 	require.Error(t, err)
 }
 
@@ -211,14 +211,16 @@ func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client.SetTransport(&errorRTFC2{})
 
 	s := &scraper{
-		client:      client,
-		enabled:     true,
-		baseURL:     "https://adult.contents.fc2.com",
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
+		BaseScraper: scraperutil.BaseScraper{
+			Client:      client,
+			Enabled:     true,
+			BaseURL:     "https://adult.contents.fc2.com",
+			RateLimiter: ratelimit.NewLimiter(0),
+			Settings:    models.ScraperSettings{Enabled: true},
+		},
 	}
 
-	_, _, err := scraperutil.FetchHTML(context.Background(), s.rateLimiter, s.client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
+	_, _, err := scraperutil.FetchHTML(context.Background(), s.RateLimiter, s.Client, "https://adult.contents.fc2.com/article/12345/", "FC2", false)
 	require.Error(t, err)
 }
 

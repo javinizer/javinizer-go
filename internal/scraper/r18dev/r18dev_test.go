@@ -97,8 +97,8 @@ func TestNew(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			scraper := newScraper(&tt.settings, testGlobalProxy, testGlobalFlareSolverr, nil)
 			assert.NotNil(t, scraper)
-			assert.NotNil(t, scraper.client)
-			assert.Equal(t, tt.enabled, scraper.enabled)
+			assert.NotNil(t, scraper.Client)
+			assert.Equal(t, tt.enabled, scraper.Enabled)
 		})
 	}
 }
@@ -1793,7 +1793,7 @@ func TestSearch_Success(t *testing.T) {
 	calls := make(map[string]int)
 	cfg := createTestSettings(true)
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	scraper.client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+	scraper.Client.SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		body, ok := responses[r.URL.String()]
@@ -1808,7 +1808,7 @@ func TestSearch_Success(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
 	}))
-	scraper.client.SetRetryCount(0)
+	scraper.Client.SetRetryCount(0)
 	result, err := scraper.Search(context.Background(), "ipx-535")
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -1854,10 +1854,10 @@ func TestWaitForRateLimit(t *testing.T) {
 	}
 
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
-	_ = scraper.rateLimiter.Wait(context.Background())
+	_ = scraper.RateLimiter.Wait(context.Background())
 
 	start := time.Now()
-	_ = scraper.rateLimiter.Wait(context.Background())
+	_ = scraper.RateLimiter.Wait(context.Background())
 	elapsed := time.Since(start)
 
 	assert.GreaterOrEqual(t, elapsed.Milliseconds(), int64(90))
@@ -1873,7 +1873,7 @@ func TestWaitForRateLimit_NoDelay(t *testing.T) {
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 
 	start := time.Now()
-	_ = scraper.rateLimiter.Wait(context.Background())
+	_ = scraper.RateLimiter.Wait(context.Background())
 	elapsed := time.Since(start)
 
 	assert.Less(t, elapsed.Milliseconds(), int64(10))
@@ -1883,7 +1883,7 @@ func TestUpdateLastRequestTime(t *testing.T) {
 	cfg := createTestSettings(true)
 	scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 
-	_ = scraper.rateLimiter.Wait(context.Background())
+	_ = scraper.RateLimiter.Wait(context.Background())
 }
 
 func TestNormalizeIDWithoutStripping(t *testing.T) {
@@ -2159,7 +2159,7 @@ func TestSearch_BlankDVDIDIntegration(t *testing.T) {
 			scraper := newScraper(&cfg, testGlobalProxy, testGlobalFlareSolverr, nil)
 
 			dvdIDURL := fmt.Sprintf("%s/videos/vod/movies/detail/-/%s/json", server.URL, tt.dvdIDPath)
-			resp, err := scraper.client.R().Get(dvdIDURL)
+			resp, err := scraper.Client.R().Get(dvdIDURL)
 			require.NoError(t, err)
 			require.Equal(t, 200, resp.StatusCode())
 

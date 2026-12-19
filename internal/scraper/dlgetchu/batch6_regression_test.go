@@ -11,6 +11,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +24,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("cancelled context before direct check", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		s := &scraper{client: resty.New(), baseURL: "http://dl.getchu.local", rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: "http://dl.getchu.local", RateLimiter: ratelimit.NewLimiter(0)}}
 		_, err := s.GetURL(ctx, "12345")
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -31,7 +32,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("cancelled context before search loop", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		s := &scraper{client: resty.New(), baseURL: "http://dl.getchu.local", rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: "http://dl.getchu.local", RateLimiter: ratelimit.NewLimiter(0)}}
 		_, err := s.GetURL(ctx, "non-numeric")
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -45,7 +46,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			s := &scraper{client: resty.New(), baseURL: srv.URL, rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
 			_, err := s.GetURL(context.Background(), "12345")
 			require.Error(t, err)
 			se, ok := models.AsScraperError(err)
@@ -62,7 +63,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			s := &scraper{client: resty.New(), baseURL: srv.URL, rateLimiter: ratelimit.NewLimiter(0)}
+			s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
 			_, err := s.GetURL(context.Background(), "non-numeric")
 			require.Error(t, err)
 			se, ok := models.AsScraperError(err)
@@ -81,7 +82,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		s := &scraper{client: resty.New(), baseURL: srv.URL, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
 		_, err := s.GetURL(context.Background(), "12345")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -96,7 +97,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		s := &scraper{client: resty.New(), baseURL: srv.URL, rateLimiter: ratelimit.NewLimiter(0)}
+		s := &scraper{BaseScraper: scraperutil.BaseScraper{Client: resty.New(), BaseURL: srv.URL, RateLimiter: ratelimit.NewLimiter(0)}}
 		_, err := s.GetURL(context.Background(), "12345")
 		require.Error(t, err)
 		se, ok := models.AsScraperError(err)
@@ -106,22 +107,26 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 
 	t.Run("transport error surfaced and ctx canceled during fetch aborts", func(t *testing.T) {
 		s := &scraper{
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
-				return nil, errors.New("connection refused")
-			})),
-			baseURL:     "http://dl.getchu.local",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
+					return nil, errors.New("connection refused")
+				})),
+				BaseURL:     "http://dl.getchu.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 		}
 		_, err := s.GetURL(context.Background(), "non-numeric")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "connection refused")
 
 		sCancel := &scraper{
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
-				return nil, context.DeadlineExceeded
-			})),
-			baseURL:     "http://dl.getchu.local",
-			rateLimiter: ratelimit.NewLimiter(0),
+			BaseScraper: scraperutil.BaseScraper{
+				Client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
+					return nil, context.DeadlineExceeded
+				})),
+				BaseURL:     "http://dl.getchu.local",
+				RateLimiter: ratelimit.NewLimiter(0),
+			},
 		}
 		_, err = sCancel.GetURL(context.Background(), "12345")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
