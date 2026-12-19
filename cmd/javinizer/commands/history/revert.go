@@ -107,121 +107,117 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		}
 	}
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		// Create repositories
+		jobRepo := database.NewJobRepository(db)
+		batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
-	// Create repositories
-	jobRepo := database.NewJobRepository(db)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+		// Validate job exists
+		job, err := jobRepo.FindByID(ctx, batchID)
+		if err != nil {
+			return fmt.Errorf("batch job not found: %s", batchID)
+		}
 
-	// Validate job exists
-	job, err := jobRepo.FindByID(ctx, batchID)
-	if err != nil {
-		return fmt.Errorf("batch job not found: %s", batchID)
-	}
+		// Validate job status is "organized" — T-04-05: prevents reverting non-organized jobs
+		if job.Status != models.JobStatusOrganized {
+			return fmt.Errorf("job is not in organized status (current: %s). Only organized jobs can be reverted", job.Status)
+		}
 
-	// Validate job status is "organized" — T-04-05: prevents reverting non-organized jobs
-	if job.Status != models.JobStatusOrganized {
-		return fmt.Errorf("job is not in organized status (current: %s). Only organized jobs can be reverted", job.Status)
-	}
+		// codex P2 (R18 CLI): sweep for any leftover replacement backups from an
+		// interrupted CLI apply before revert — but BOUNDED: scoped to the target
+		// batch's roots and time-capped, so a hung network root can never block
+		// the revert forever (a deadline logs and the revert proceeds).
+		runPreRevertReplacementSweep(ctx, batchFileOpRepo, batchID)
 
-	// codex P2 (R18 CLI): sweep for any leftover replacement backups from an
-	// interrupted CLI apply before revert — but BOUNDED: scoped to the target
-	// batch's roots and time-capped, so a hung network root can never block
-	// the revert forever (a deadline logs and the revert proceeds).
-	runPreRevertReplacementSweep(ctx, batchFileOpRepo, batchID)
+		// Create Reverter
+		reverter := historypkg.NewReverter(afero.NewOsFs(), batchFileOpRepo)
 
-	// Create Reverter
-	reverter := historypkg.NewReverter(afero.NewOsFs(), batchFileOpRepo)
+		var totalSucceeded, totalFailed, totalSkipped int
+		var allOutcomes []historypkg.RevertFileResult
+		var scrapeErrs []error
 
-	var totalSucceeded, totalFailed, totalSkipped int
-	var allOutcomes []historypkg.RevertFileResult
-	var scrapeErrs []error
-
-	if len(scrapeIDs) > 0 {
-		// Revert individual movies by scrape IDs (D-05, HIST-09)
-		for _, movieID := range scrapeIDs {
-			result, err := reverter.RevertScrape(ctx, batchID, movieID)
-			if err != nil {
-				if errors.Is(err, historypkg.ErrBatchAlreadyReverted) {
-					fmt.Printf("⚠️  Movie %s in batch %s is already reverted\n", movieID, batchID)
+		if len(scrapeIDs) > 0 {
+			// Revert individual movies by scrape IDs (D-05, HIST-09)
+			for _, movieID := range scrapeIDs {
+				result, err := reverter.RevertScrape(ctx, batchID, movieID)
+				if err != nil {
+					if errors.Is(err, historypkg.ErrBatchAlreadyReverted) {
+						fmt.Printf("⚠️  Movie %s in batch %s is already reverted\n", movieID, batchID)
+						continue
+					}
+					totalFailed++
+					scrapeErrs = append(scrapeErrs, fmt.Errorf("movie %s: %w", movieID, err))
+					fmt.Printf("❌ Failed to revert movie %s: %v\n", movieID, err)
 					continue
 				}
-				totalFailed++
-				scrapeErrs = append(scrapeErrs, fmt.Errorf("movie %s: %w", movieID, err))
-				fmt.Printf("❌ Failed to revert movie %s: %v\n", movieID, err)
-				continue
+
+				fmt.Printf("Reverting %s: %d succeeded, %d failed\n", movieID, result.Succeeded, result.Failed)
+				totalSucceeded += result.Succeeded
+				totalSkipped += result.Skipped
+				totalFailed += result.Failed
+				allOutcomes = append(allOutcomes, result.Outcomes...)
 			}
 
-			fmt.Printf("Reverting %s: %d succeeded, %d failed\n", movieID, result.Succeeded, result.Failed)
-			totalSucceeded += result.Succeeded
-			totalSkipped += result.Skipped
-			totalFailed += result.Failed
-			allOutcomes = append(allOutcomes, result.Outcomes...)
+			hasPending, err := historypkg.HasPendingRevertOperations(ctx, batchFileOpRepo, batchID)
+			if err != nil {
+				fmt.Printf("⚠️  Failed to verify revert completion: %v\n", err)
+			} else if !hasPending {
+				if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
+					fmt.Printf("⚠️  Failed to update job status: %v\n", err)
+				}
+			}
+		} else {
+			// Batch revert (D-04, HIST-08)
+			result, err := reverter.RevertBatch(ctx, batchID)
+			if err != nil {
+				if errors.Is(err, historypkg.ErrBatchAlreadyReverted) {
+					fmt.Printf("⚠️  Batch %s is already reverted\n", batchID)
+					return nil
+				}
+				if errors.Is(err, historypkg.ErrNoOperationsFound) {
+					fmt.Printf("❌ No operations found for batch %s\n", batchID)
+					return nil
+				}
+				return fmt.Errorf("failed to revert batch: %w", err)
+			}
+
+			totalSucceeded = result.Succeeded
+			totalSkipped = result.Skipped
+			totalFailed = result.Failed
+			allOutcomes = result.Outcomes
+
+			if totalFailed == 0 && totalSkipped == 0 {
+				if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
+					fmt.Printf("⚠️  Failed to update job status: %v\n", err)
+				}
+			}
 		}
 
-		hasPending, err := historypkg.HasPendingRevertOperations(ctx, batchFileOpRepo, batchID)
-		if err != nil {
-			fmt.Printf("⚠️  Failed to verify revert completion: %v\n", err)
-		} else if !hasPending {
-			if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
-				fmt.Printf("⚠️  Failed to update job status: %v\n", err)
-			}
-		}
-	} else {
-		// Batch revert (D-04, HIST-08)
-		result, err := reverter.RevertBatch(ctx, batchID)
-		if err != nil {
-			if errors.Is(err, historypkg.ErrBatchAlreadyReverted) {
-				fmt.Printf("⚠️  Batch %s is already reverted\n", batchID)
-				return nil
-			}
-			if errors.Is(err, historypkg.ErrNoOperationsFound) {
-				fmt.Printf("❌ No operations found for batch %s\n", batchID)
-				return nil
-			}
-			return fmt.Errorf("failed to revert batch: %w", err)
-		}
-
-		totalSucceeded = result.Succeeded
-		totalSkipped = result.Skipped
-		totalFailed = result.Failed
-		allOutcomes = result.Outcomes
-
+		// Print summary
 		if totalFailed == 0 && totalSkipped == 0 {
-			if err := historypkg.MarkJobReverted(ctx, jobRepo, job); err != nil {
-				fmt.Printf("⚠️  Failed to update job status: %v\n", err)
+			fmt.Printf("✅ Reverted batch %s: %d file(s) reverted successfully\n", batchID, totalSucceeded)
+		} else if totalFailed == 0 {
+			fmt.Printf("⚠️  Reverted batch %s: %d succeeded, %d skipped\n", batchID, totalSucceeded, totalSkipped)
+		} else {
+			fmt.Printf("⚠️  Reverted batch %s: %d succeeded, %d skipped, %d failed\n", batchID, totalSucceeded, totalSkipped, totalFailed)
+			for _, o := range allOutcomes {
+				if o.Outcome == models.RevertOutcomeFailed || o.Error != "" {
+					fmt.Printf("  ❌ Movie %s: %s\n", o.MovieID, o.Error)
+				} else if o.Outcome == models.RevertOutcomeSkipped {
+					fmt.Printf("  ⏭️  Movie %s: skipped (%s)\n", o.MovieID, o.Reason)
+				}
 			}
 		}
-	}
 
-	// Print summary
-	if totalFailed == 0 && totalSkipped == 0 {
-		fmt.Printf("✅ Reverted batch %s: %d file(s) reverted successfully\n", batchID, totalSucceeded)
-	} else if totalFailed == 0 {
-		fmt.Printf("⚠️  Reverted batch %s: %d succeeded, %d skipped\n", batchID, totalSucceeded, totalSkipped)
-	} else {
-		fmt.Printf("⚠️  Reverted batch %s: %d succeeded, %d skipped, %d failed\n", batchID, totalSucceeded, totalSkipped, totalFailed)
-		for _, o := range allOutcomes {
-			if o.Outcome == models.RevertOutcomeFailed || o.Error != "" {
-				fmt.Printf("  ❌ Movie %s: %s\n", o.MovieID, o.Error)
-			} else if o.Outcome == models.RevertOutcomeSkipped {
-				fmt.Printf("  ⏭️  Movie %s: skipped (%s)\n", o.MovieID, o.Reason)
-			}
+		if len(scrapeErrs) > 0 {
+			return fmt.Errorf("failed to revert %d movie(s): %w", len(scrapeErrs), errors.Join(scrapeErrs...))
 		}
-	}
 
-	if len(scrapeErrs) > 0 {
-		return fmt.Errorf("failed to revert %d movie(s): %w", len(scrapeErrs), errors.Join(scrapeErrs...))
-	}
-
-	return nil
+		return nil
+	})
 }

@@ -2,11 +2,7 @@ package genre
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"sort"
-	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -79,162 +75,100 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 	replacement := args[1]
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewGenreReplacementRepository(db)
 
-	repo := database.NewGenreReplacementRepository(db)
+		genreReplacement := &models.GenreReplacement{
+			Original:    original,
+			Replacement: replacement,
+		}
 
-	genreReplacement := &models.GenreReplacement{
-		Original:    original,
-		Replacement: replacement,
-	}
+		if err := repo.Upsert(context.Background(), genreReplacement); err != nil {
+			return fmt.Errorf("failed to add genre replacement: %w", err)
+		}
 
-	if err := repo.Upsert(context.Background(), genreReplacement); err != nil {
-		return fmt.Errorf("failed to add genre replacement: %w", err)
-	}
+		fmt.Printf("✅ Genre replacement added: '%s' → '%s'\n", original, replacement)
 
-	fmt.Printf("✅ Genre replacement added: '%s' → '%s'\n", original, replacement)
-
-	return nil
+		return nil
+	})
 }
 
 func runList(cmd *cobra.Command, args []string, configFile string) error {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewGenreReplacementRepository(db)
 
-	repo := database.NewGenreReplacementRepository(db)
+		replacements, err := repo.List(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to list genre replacements: %w", err)
+		}
 
-	replacements, err := repo.List(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to list genre replacements: %w", err)
-	}
+		commandutil.PrintReplacementList(
+			replacements,
+			"No genre replacements configured",
+			"=== Genre Replacements ===",
+			fmt.Sprintf("%-30s → %s", "Original", "Replacement"),
+			func(r models.GenreReplacement) {
+				fmt.Printf("%-30s → %s\n", r.Original, r.Replacement)
+			},
+		)
 
-	if len(replacements) == 0 {
-		fmt.Println("No genre replacements configured")
 		return nil
-	}
-
-	fmt.Println("=== Genre Replacements ===")
-	fmt.Printf("%-30s → %s\n", "Original", "Replacement")
-	fmt.Println(strings.Repeat("-", 65))
-
-	for _, r := range replacements {
-		fmt.Printf("%-30s → %s\n", r.Original, r.Replacement)
-	}
-
-	fmt.Printf("\nTotal: %d replacements\n", len(replacements))
-
-	return nil
+	})
 }
 
 func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewGenreReplacementRepository(db)
 
-	repo := database.NewGenreReplacementRepository(db)
+		if err := repo.Delete(context.Background(), original); err != nil {
+			return fmt.Errorf("failed to remove genre replacement: %w", err)
+		}
 
-	if err := repo.Delete(context.Background(), original); err != nil {
-		return fmt.Errorf("failed to remove genre replacement: %w", err)
-	}
+		fmt.Printf("✅ Genre replacement removed: '%s'\n", original)
 
-	fmt.Printf("✅ Genre replacement removed: '%s'\n", original)
-
-	return nil
+		return nil
+	})
 }
 
 func runGenreExport(cmd *cobra.Command, args []string, configFile string) error {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewGenreReplacementRepository(db)
 
-	repo := database.NewGenreReplacementRepository(db)
-
-	replacements, err := repo.List(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to list genre replacements: %w", err)
-	}
-
-	sort.Slice(replacements, func(i, j int) bool {
-		return replacements[i].Original < replacements[j].Original
-	})
-
-	data, err := json.MarshalIndent(replacements, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal JSON: %w", err)
-	}
-
-	if len(args) == 0 {
-		_, _ = cmd.OutOrStdout().Write(data)
-		_, _ = cmd.OutOrStdout().Write([]byte("\n"))
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exported %d genre replacement(s) to stdout\n", len(replacements))
-	} else {
-		if err := os.WriteFile(args[0], data, 0644); err != nil {
-			return fmt.Errorf("failed to write file: %w", err)
+		replacements, err := repo.List(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to list genre replacements: %w", err)
 		}
-		fmt.Printf("Exported %d genre replacement(s) to %s\n", len(replacements), args[0])
-	}
 
-	return nil
+		return commandutil.ExportSortedJSON(cmd, args, replacements, func(r models.GenreReplacement) string {
+			return r.Original
+		}, "genre replacement(s)")
+	})
 }
 
 func runGenreImport(cmd *cobra.Command, args []string, configFile string) error {
-	fileData, err := os.ReadFile(args[0])
-	if err != nil {
-		return fmt.Errorf("failed to read file: %w", err)
-	}
-
-	var replacements []models.GenreReplacement
-	if err := json.Unmarshal(fileData, &replacements); err != nil {
-		return fmt.Errorf("failed to parse JSON: %w", err)
-	}
-
-	if len(replacements) == 0 {
-		return fmt.Errorf("no genre replacements found in import file")
-	}
-
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
+	replacements, err := commandutil.ReadJSONImport[models.GenreReplacement](args[0], "genre replacements")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
 
-	repo := database.NewGenreReplacementRepository(db)
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewGenreReplacementRepository(db)
 
-	imported := 0
-	skipped := 0
-	errorsCount := 0
+		commandutil.ImportReplacements(
+			context.Background(),
+			replacements,
+			nil,
+			func(ctx context.Context, r *models.GenreReplacement) (*models.GenreReplacement, error) {
+				return repo.FindByOriginal(ctx, r.Original)
+			},
+			func(existing, incoming *models.GenreReplacement) bool {
+				return existing.Replacement == incoming.Replacement
+			},
+			repo.Upsert,
+		)
 
-	for i := range replacements {
-		r := &replacements[i]
-		existing, err := repo.FindByOriginal(context.Background(), r.Original)
-		if err == nil {
-			if existing.Replacement == r.Replacement {
-				skipped++
-				continue
-			}
-		}
-
-		if err := repo.Upsert(context.Background(), r); err != nil {
-			errorsCount++
-			continue
-		}
-		imported++
-	}
-
-	fmt.Printf("Imported: %d, Skipped: %d, Errors: %d\n", imported, skipped, errorsCount)
-
-	return nil
+		return nil
+	})
 }

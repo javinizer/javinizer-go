@@ -35,12 +35,9 @@ func newCatalogCommand(search bool) *cobra.Command {
 				return fmt.Errorf("search name must not be empty")
 			}
 		}
-		db, err := openActressDB(cmd)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = db.Close() }()
-		return runActressCatalog(cmd, database.NewActressRepository(db), search, query, limit, offset)
+		return commandutil.WithCLIDB(cmd.Context(), commandutil.ResolveConfigPath(cmd), func(db *database.DB) error {
+			return runActressCatalog(cmd, database.NewActressRepository(db), search, query, limit, offset)
+		})
 	}
 	return cmd
 }
@@ -90,26 +87,18 @@ func newCreditCommand() *cobra.Command {
 			if actressID == 0 || movieID == "" {
 				return fmt.Errorf("movie ID must not be empty and --actress-id must be greater than zero")
 			}
-			db, err := openActressDB(cmd)
-			if err != nil {
+			return commandutil.WithCLIDB(cmd.Context(), commandutil.ResolveConfigPath(cmd), func(db *database.DB) error {
+				credit, err := database.NewMovieCreditRepository(db).AddUserCredit(cmd.Context(), movieID, actressID)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Saved user-owned credit: movie %s, actress ID %d (credit ID %d).\nDatabase updated only. Existing NFO files have not been rewritten.\n", credit.MovieContentID, credit.ActressID, credit.ID)
 				return err
-			}
-			defer func() { _ = db.Close() }()
-			credit, err := database.NewMovieCreditRepository(db).AddUserCredit(cmd.Context(), movieID, actressID)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Saved user-owned credit: movie %s, actress ID %d (credit ID %d).\nDatabase updated only. Existing NFO files have not been rewritten.\n", credit.MovieContentID, credit.ActressID, credit.ID)
-			return err
+			})
 		},
 	}
 	add.Flags().Uint("actress-id", 0, "Verified actress database ID (from actress list/search, not DMM ID)")
 	_ = add.MarkFlagRequired("actress-id")
 	cmd.AddCommand(add)
 	return cmd
-}
-
-func openActressDB(cmd *cobra.Command) (*database.DB, error) {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), commandutil.ResolveConfigPath(cmd))
-	return db, err
 }

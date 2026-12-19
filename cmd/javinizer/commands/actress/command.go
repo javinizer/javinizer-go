@@ -3,9 +3,7 @@ package actress
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
@@ -87,61 +85,57 @@ func runMerge(cmd *cobra.Command, configFile string) error {
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewActressRepository(db)
-	preview, err := repo.PreviewMergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
-	if err != nil {
-		return err
-	}
-
-	if nonInteractive {
-		prefer = strings.ToLower(strings.TrimSpace(prefer))
-		if prefer != database.MergeResolutionTarget && prefer != database.MergeResolutionSource {
-			return fmt.Errorf("invalid --prefer value: %s (expected target or source)", prefer)
-		}
-		for _, conflict := range preview.Conflicts {
-			if _, explicit := resolutions[conflict.Field]; !explicit {
-				resolutions[conflict.Field] = prefer
-			}
-		}
-	} else if !dryRun {
-		if err := promptMergeResolutions(cmd, preview, resolutions); err != nil {
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewActressRepository(db)
+		preview, err := repo.PreviewMergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
+		if err != nil {
 			return err
 		}
-	}
 
-	preview, err = repo.PreviewMergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
-	if err != nil {
-		return err
-	}
-	printMergeOutcome(cmd, preview)
-	if dryRun {
-		return nil
-	}
+		if nonInteractive {
+			prefer = strings.ToLower(strings.TrimSpace(prefer))
+			if prefer != database.MergeResolutionTarget && prefer != database.MergeResolutionSource {
+				return fmt.Errorf("invalid --prefer value: %s (expected target or source)", prefer)
+			}
+			for _, conflict := range preview.Conflicts {
+				if _, explicit := resolutions[conflict.Field]; !explicit {
+					resolutions[conflict.Field] = prefer
+				}
+			}
+		} else if !dryRun {
+			if err := promptMergeResolutions(cmd, preview, resolutions); err != nil {
+				return err
+			}
+		}
 
-	if !skipConfirm && !nonInteractive {
-		if !promptConfirmation(cmd) {
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Merge cancelled")
+		preview, err = repo.PreviewMergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
+		if err != nil {
+			return err
+		}
+		printMergeOutcome(cmd, preview)
+		if dryRun {
 			return nil
 		}
-	}
 
-	result, err := repo.MergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
-	if err != nil {
-		return err
-	}
+		if !skipConfirm && !nonInteractive {
+			if !promptConfirmation(cmd) {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Merge cancelled")
+				return nil
+			}
+		}
 
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Merged actress #%d into #%d\n", result.MergedFromID, result.MergedActress.ID)
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated movies: %d\n", result.UpdatedMovies)
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Conflicts resolved: %d\n", result.ConflictsResolved)
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Aliases added: %d\n", result.AliasesAdded)
+		result, err := repo.MergeWithOptions(context.Background(), targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
+		if err != nil {
+			return err
+		}
 
-	return nil
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Merged actress #%d into #%d\n", result.MergedFromID, result.MergedActress.ID)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated movies: %d\n", result.UpdatedMovies)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Conflicts resolved: %d\n", result.ConflictsResolved)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Aliases added: %d\n", result.AliasesAdded)
+
+		return nil
+	})
 }
 
 func promptMergeResolutions(cmd *cobra.Command, preview *database.ActressMergePreview, resolutions map[string]string) error {
@@ -213,67 +207,23 @@ func promptConfirmation(cmd *cobra.Command) bool {
 }
 
 func runActressExport(cmd *cobra.Command, args []string, configFile string) error {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewActressRepository(db)
-	actresses, err := repo.List(context.Background(), 0, 0)
-	if err != nil {
-		return fmt.Errorf("failed to list actresses: %w", err)
-	}
-
-	data, err := json.MarshalIndent(actresses, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal JSON: %w", err)
-	}
-
-	if len(args) == 0 {
-		_, _ = cmd.OutOrStdout().Write(data)
-		_, _ = cmd.OutOrStdout().Write([]byte("\n"))
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exported %d actress(es) to stdout\n", len(actresses))
-	} else {
-		if err := os.WriteFile(args[0], data, 0644); err != nil {
-			return fmt.Errorf("failed to write file: %w", err)
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewActressRepository(db)
+		actresses, err := repo.List(context.Background(), 0, 0)
+		if err != nil {
+			return fmt.Errorf("failed to list actresses: %w", err)
 		}
-		fmt.Printf("Exported %d actress(es) to %s\n", len(actresses), args[0])
-	}
-
-	return nil
+		return commandutil.WriteJSONExport(cmd, args, actresses, len(actresses), "actress(es)")
+	})
 }
 
-type actressImportSummary struct {
-	Imported, Skipped, Errors                          int
-	Created, Updated, Unchanged, Protected, Conflicted int
-}
+type actressImportSummary = database.ActressImportSummary
 
 func importActressRecordsWithOptions(ctx context.Context, repo *database.ActressRepository, actresses []models.Actress, options database.ActressImportOptions) actressImportSummary {
 	var summary actressImportSummary
 	for i := range actresses {
 		result, err := repo.ImportUpsertWithOptions(ctx, &actresses[i], options)
-		if err != nil {
-			summary.Errors++
-			if result != nil && result.Outcome == "conflicted" {
-				summary.Conflicted++
-			}
-			continue
-		}
-		switch result.Outcome {
-		case "created":
-			summary.Created++
-			summary.Imported++
-		case "updated":
-			summary.Updated++
-			summary.Imported++
-		case "unchanged":
-			summary.Unchanged++
-			summary.Skipped++
-		case "protected":
-			summary.Protected++
-			summary.Skipped++
-		}
+		summary.Record(result, err)
 	}
 	return summary
 }
@@ -285,30 +235,17 @@ func runActressImport(cmd *cobra.Command, args []string, configFile string) erro
 		return fmt.Errorf("--overwrite-legacy-names requires --overwrite-names")
 	}
 
-	fileData, err := os.ReadFile(args[0])
-	if err != nil {
-		return fmt.Errorf("failed to read file: %w", err)
-	}
-
-	var actresses []models.Actress
-	if err := json.Unmarshal(fileData, &actresses); err != nil {
-		return fmt.Errorf("failed to parse JSON: %w", err)
-	}
-
-	if len(actresses) == 0 {
-		return fmt.Errorf("no actresses found in import file")
-	}
-
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
+	actresses, err := commandutil.ReadJSONImport[models.Actress](args[0], "actresses")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
 
-	repo := database.NewActressRepository(db)
-	summary := importActressRecordsWithOptions(cmd.Context(), repo, actresses, database.ActressImportOptions{OverwriteNames: overwriteNames, OverwriteLegacyNames: overwriteLegacyNames})
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewActressRepository(db)
+		summary := importActressRecordsWithOptions(cmd.Context(), repo, actresses, database.ActressImportOptions{OverwriteNames: overwriteNames, OverwriteLegacyNames: overwriteLegacyNames})
 
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported: %d, Skipped: %d, Errors: %d\nCreated: %d, Updated: %d, Unchanged: %d, Protected: %d, Conflicted: %d\n", summary.Imported, summary.Skipped, summary.Errors, summary.Created, summary.Updated, summary.Unchanged, summary.Protected, summary.Conflicted)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported: %d, Skipped: %d, Errors: %d\nCreated: %d, Updated: %d, Unchanged: %d, Protected: %d, Conflicted: %d\n", summary.Imported, summary.Skipped, summary.Errors, summary.Created, summary.Updated, summary.Unchanged, summary.Protected, summary.Conflicted)
 
-	return nil
+		return nil
+	})
 }
