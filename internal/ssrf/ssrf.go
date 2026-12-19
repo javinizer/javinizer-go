@@ -22,6 +22,8 @@ import (
 const (
 	// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
 	ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+	// TrustedMediaCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private IPs returned by DNS for claimed scraper media hosts (e.g. TUN/fake-IP VPN pools).
+	TrustedMediaCIDRsEnv = "JAVINIZER_TRUSTED_MEDIA_CIDRS"
 	schemeHTTP           = "http"
 	schemeHTTPS          = "https"
 )
@@ -29,6 +31,11 @@ const (
 // ProxyTrustedCIDRsFromEnv parses ProxyTrustedCIDRsEnv into allowed IP networks and any invalid entries.
 func ProxyTrustedCIDRsFromEnv() ([]*net.IPNet, []string) {
 	return ParseCIDRs(os.Getenv(ProxyTrustedCIDRsEnv))
+}
+
+// TrustedMediaCIDRsFromEnv parses TrustedMediaCIDRsEnv into allowed IP networks and any invalid entries.
+func TrustedMediaCIDRsFromEnv() ([]*net.IPNet, []string) {
+	return ParseCIDRs(os.Getenv(TrustedMediaCIDRsEnv))
 }
 
 var (
@@ -163,7 +170,13 @@ func isPrivateIP(ip net.IP) bool {
 
 // CheckURL validates that rawURL uses an http(s) scheme and does not resolve to a private or internal IP address.
 func CheckURL(rawURL string) error {
-	return checkURL(context.Background(), rawURL)
+	return checkURLWithAllowedCIDRs(context.Background(), rawURL, nil)
+}
+
+// CheckURLWithAllowedCIDRs validates that rawURL uses an http(s) scheme and that any resolved
+// private or internal IP addresses fall within allowedCIDRs.
+func CheckURLWithAllowedCIDRs(rawURL string, allowedCIDRs []*net.IPNet) error {
+	return checkURLWithAllowedCIDRs(context.Background(), rawURL, allowedCIDRs)
 }
 
 // CheckProxiedURL validates rawURL statically without local DNS resolution for
@@ -206,6 +219,10 @@ func IsLocalHostname(host string) bool {
 }
 
 func checkURL(ctx context.Context, rawURL string) error {
+	return checkURLWithAllowedCIDRs(ctx, rawURL, nil)
+}
+
+func checkURLWithAllowedCIDRs(ctx context.Context, rawURL string, allowedCIDRs []*net.IPNet) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
@@ -217,7 +234,11 @@ func checkURL(ctx context.Context, rawURL string) error {
 	if host == "" {
 		return fmt.Errorf("SSRF blocked: empty hostname")
 	}
-	_, err = resolvePublicIPs(ctx, host)
+	if len(allowedCIDRs) == 0 {
+		_, err = resolvePublicIPs(ctx, host)
+		return err
+	}
+	_, err = resolveAllowedIPs(ctx, host, allowedCIDRs)
 	return err
 }
 
