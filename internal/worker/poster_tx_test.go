@@ -29,7 +29,7 @@ func (s *stubPosterTeardownRescrapePhase) CompleteRescrape(rescrapePhaseInputs, 
 }
 
 func (s *stubPosterTeardownRescrapePhase) Rescrape(_ context.Context, inputs rescrapePhaseInputs, _ RescrapeCmd) (*RescrapeResult, error) {
-	if s.teardown != nil && inputs.onPosterTeardown != nil {
+	if inputs.onPosterTeardown != nil {
 		inputs.onPosterTeardown(s.teardown)
 	}
 	return s.outcome, s.err
@@ -105,4 +105,24 @@ func TestPosterTxNilReceiverNoops(t *testing.T) {
 	tx.Discard()
 	tx.RestoreBlind()
 	assert.Nil(t, tx.FinalizeSuccess(nil, nil))
+}
+
+func TestJobControllerRescrapeDeferredEdgeCases(t *testing.T) {
+	job := newBatchJob([]string{"/f/a.mp4"})
+	job.SetWorkflow(nil)
+	res, err := job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-NIL"})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.Equal(t, models.RescrapeStatusFailed, res.Status)
+
+	job.SetWorkflow(&stubWorkflow{})
+	job.rescrapePhase = &stubPosterTeardownRescrapePhase{
+		outcome:  &RescrapeResult{Status: models.RescrapeStatusSuccess},
+		teardown: nil,
+	}
+	res, err = job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-NO-TD"})
+	require.NoError(t, err)
+	assert.Equal(t, models.RescrapeStatusSuccess, res.Status)
+	job.FinalizeRescrapes()
+	assert.Empty(t, job.pendingPosterTeardowns)
 }
