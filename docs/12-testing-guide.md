@@ -1196,13 +1196,11 @@ The project provides a shared test utilities package at `internal/testutil/` wit
 | `InvalidConfigPath(t)` | `string` | Returns a path to a config file containing invalid YAML (file exists but fails to parse) |
 | `UnreachableConfigPath(t)` | `string` | Deprecated alias for `InvalidConfigPath` (kept for legacy callers) |
 
-The package also provides fluent test-data **builders** in `internal/testutil/builders.go`:
+The package also provides a fluent test-data **builder** in `internal/testutil/builders.go`:
 
 | Builder | Purpose |
 |---------|---------|
 | `NewMovieBuilder()` | Build a `*models.Movie` with chained setters |
-| `NewActressBuilder()` | Build a `*models.Actress` with chained setters |
-| `NewScraperResultBuilder()` | Build a `*models.ScraperResult` with chained setters |
 
 For a database example, see [the scrape cache tests](../cmd/javinizer/commands/scrape/command_test.go). Pass a `*database.Config` to `database.New`, then call `db.RunMigrationsOnStartup(ctx)`.
 
