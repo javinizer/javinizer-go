@@ -99,3 +99,10 @@ func TestJobControllerRescrapeDeferredAndFinalize(t *testing.T) {
 	job.FinalizeRescrapes()
 	assert.Equal(t, []string{"first", "second"}, finalized)
 }
+
+func TestPosterTxNilReceiverNoops(t *testing.T) {
+	var tx *posterTx
+	tx.Discard()
+	tx.RestoreBlind()
+	assert.Nil(t, tx.FinalizeSuccess(nil, nil))
+}
