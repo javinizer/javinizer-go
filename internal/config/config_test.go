@@ -196,7 +196,7 @@ func TestResolveScraperUserAgent(t *testing.T) {
 func TestValidateTranslationConfig_Disabled(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.Enabled = false
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.NoError(t, err)
 }
 
@@ -207,7 +207,7 @@ func TestValidateTranslationConfig_OpenAI(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai"
 		cfg.Metadata.Translation.OpenAI.APIKey = "sk-test-key"
 		cfg.Metadata.Translation.OpenAI.Model = "gpt-4o-mini"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.NoError(t, err)
 	})
 
@@ -216,7 +216,7 @@ func TestValidateTranslationConfig_OpenAI(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "openai"
 		cfg.Metadata.Translation.OpenAI.APIKey = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "api_key")
 	})
@@ -227,7 +227,7 @@ func TestValidateTranslationConfig_OpenAI(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai"
 		cfg.Metadata.Translation.OpenAI.APIKey = "sk-test"
 		cfg.Metadata.Translation.OpenAI.BaseURL = "not-a-url"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "base_url")
 	})
@@ -239,7 +239,7 @@ func TestValidateTranslationConfig_DeepL(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "deepl"
 		cfg.Metadata.Translation.DeepL.APIKey = "test-key"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.NoError(t, err)
 	})
 
@@ -249,7 +249,7 @@ func TestValidateTranslationConfig_DeepL(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "deepl"
 		cfg.Metadata.Translation.DeepL.APIKey = "test-key"
 		cfg.Metadata.Translation.DeepL.Mode = "invalid"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "mode")
 	})
@@ -259,7 +259,7 @@ func TestValidateTranslationConfig_DeepL(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "deepl"
 		cfg.Metadata.Translation.DeepL.APIKey = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "api_key")
 	})
@@ -271,7 +271,7 @@ func TestValidateTranslationConfig_Google(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "google"
 		cfg.Metadata.Translation.Google.Mode = "free"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.NoError(t, err)
 	})
 
@@ -281,7 +281,7 @@ func TestValidateTranslationConfig_Google(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "google"
 		cfg.Metadata.Translation.Google.Mode = "paid"
 		cfg.Metadata.Translation.Google.APIKey = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "api_key")
 	})
@@ -291,7 +291,7 @@ func TestValidateTranslationConfig_Google(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "google"
 		cfg.Metadata.Translation.Google.Mode = "invalid"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "mode")
 	})
@@ -303,7 +303,7 @@ func TestValidateTranslationConfig_OpenAICompatible(t *testing.T) {
 		cfg.Metadata.Translation.Enabled = true
 		cfg.Metadata.Translation.Provider = "openai-compatible"
 		cfg.Metadata.Translation.OpenAICompatible.BaseURL = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "base_url")
 	})
@@ -314,7 +314,7 @@ func TestValidateTranslationConfig_OpenAICompatible(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai-compatible"
 		cfg.Metadata.Translation.OpenAICompatible.BaseURL = "http://localhost:11434"
 		cfg.Metadata.Translation.OpenAICompatible.Model = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "model")
 	})
@@ -325,7 +325,7 @@ func TestValidateTranslationConfig_OpenAICompatible(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai-compatible"
 		cfg.Metadata.Translation.OpenAICompatible.BaseURL = "http://localhost:11434"
 		cfg.Metadata.Translation.OpenAICompatible.Model = "llama3"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.NoError(t, err)
 	})
 
@@ -335,7 +335,7 @@ func TestValidateTranslationConfig_OpenAICompatible(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai-compatible"
 		cfg.Metadata.Translation.OpenAICompatible.BaseURL = "not-a-url"
 		cfg.Metadata.Translation.OpenAICompatible.Model = "llama3"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "base_url")
 	})
@@ -347,7 +347,7 @@ func TestValidateTranslationConfig_OpenAICompatible(t *testing.T) {
 		cfg.Metadata.Translation.OpenAICompatible.BaseURL = "http://localhost:11434"
 		cfg.Metadata.Translation.OpenAICompatible.Model = "llama3"
 		cfg.Metadata.Translation.OpenAICompatible.BackendType = "invalid-backend"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "backend_type")
 	})
@@ -361,7 +361,7 @@ func TestValidateTranslationConfig_Anthropic(t *testing.T) {
 		cfg.Metadata.Translation.Anthropic.APIKey = "sk-ant-test"
 		cfg.Metadata.Translation.Anthropic.BaseURL = "https://api.anthropic.com"
 		cfg.Metadata.Translation.Anthropic.Model = "claude-3-haiku"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.NoError(t, err)
 	})
 
@@ -372,7 +372,7 @@ func TestValidateTranslationConfig_Anthropic(t *testing.T) {
 		cfg.Metadata.Translation.Anthropic.APIKey = "sk-ant-test"
 		cfg.Metadata.Translation.Anthropic.Model = "claude-3-haiku"
 		cfg.Metadata.Translation.Anthropic.BaseURL = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "base_url")
 	})
@@ -384,7 +384,7 @@ func TestValidateTranslationConfig_Anthropic(t *testing.T) {
 		cfg.Metadata.Translation.Anthropic.APIKey = "sk-ant-test"
 		cfg.Metadata.Translation.Anthropic.BaseURL = "https://api.anthropic.com"
 		cfg.Metadata.Translation.Anthropic.Model = ""
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "model")
 	})
@@ -396,7 +396,7 @@ func TestValidateTranslationConfig_Anthropic(t *testing.T) {
 		cfg.Metadata.Translation.Anthropic.APIKey = ""
 		cfg.Metadata.Translation.Anthropic.BaseURL = "https://api.anthropic.com"
 		cfg.Metadata.Translation.Anthropic.Model = "claude-3"
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "api_key")
 	})
@@ -406,7 +406,7 @@ func TestValidateTranslationConfig_InvalidProvider(t *testing.T) {
 	cfg := DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.Enabled = true
 	cfg.Metadata.Translation.Provider = "nonexistent"
-	err := cfg.validateTranslationConfig()
+	err := ValidateTranslationProvider(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "provider")
 }
@@ -418,7 +418,7 @@ func TestValidateTranslationConfig_Timeout(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai"
 		cfg.Metadata.Translation.OpenAI.APIKey = "sk-test"
 		cfg.Metadata.Translation.TimeoutSeconds = 1
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "timeout")
 	})
@@ -429,7 +429,7 @@ func TestValidateTranslationConfig_Timeout(t *testing.T) {
 		cfg.Metadata.Translation.Provider = "openai"
 		cfg.Metadata.Translation.OpenAI.APIKey = "sk-test"
 		cfg.Metadata.Translation.TimeoutSeconds = 500
-		err := cfg.validateTranslationConfig()
+		err := ValidateTranslationProvider(cfg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "timeout")
 	})

@@ -17,7 +17,7 @@ func TestMiss4_AtomicReplaceFile_Success(t *testing.T) {
 	path := filepath.Join(dir, "test_config.yaml")
 	data := []byte("key: value\n")
 
-	err := atomicReplaceFile(path, data, 0644)
+	err := defaultStorage().atomicReplace(path, data)
 	require.NoError(t, err)
 
 	readData, err := os.ReadFile(path)
@@ -36,7 +36,7 @@ func TestMiss4_AtomicReplaceFile_OverwriteExisting(t *testing.T) {
 
 	// Overwrite
 	newData := []byte("new: data\n")
-	err := atomicReplaceFile(path, newData, 0644)
+	err := defaultStorage().atomicReplace(path, newData)
 	require.NoError(t, err)
 
 	readData, err := os.ReadFile(path)
@@ -52,7 +52,7 @@ func TestMiss4_AtomicReplaceFile_CreatesParentDir(t *testing.T) {
 	data := []byte("key: value\n")
 
 	// This should fail because subdir doesn't exist
-	err := atomicReplaceFile(path, data, 0644)
+	err := defaultStorage().atomicReplace(path, data)
 	// atomicReplaceFile doesn't create parent dirs, it uses os.OpenFile which requires them
 	assert.Error(t, err)
 }

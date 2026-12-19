@@ -134,7 +134,7 @@ func TestMiss5_AtomicReplaceFile_WriteToReadOnlyDir(t *testing.T) {
 	defer os.Chmod(roDir, 0755) // restore for cleanup
 
 	targetPath = filepath.Join(roDir, "target.yaml")
-	err := atomicReplaceFile(targetPath, []byte("data"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("data"))
 	require.Error(t, err)
 }
 

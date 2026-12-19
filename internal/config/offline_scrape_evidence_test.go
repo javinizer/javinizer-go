@@ -16,12 +16,10 @@ func TestOfflineScrapeEvidenceDefaultsAndIndependence(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, cfg.Metadata.OfflineScrapeEvidence)
 	}
-	for _, path := range []string{"config.yaml.example", filepath.Join("..", "..", "configs", "config.yaml.example")} {
-		cfg, err := Load(path)
-		require.NoError(t, err)
-		require.Equal(t, want, cfg.Metadata.OfflineScrapeEvidence)
-	}
-	cfg := DefaultConfig(nil, nil)
+	cfg, err := Load(filepath.Join("..", "..", "configs", "config.yaml.example"))
+	require.NoError(t, err)
+	require.Equal(t, want, cfg.Metadata.OfflineScrapeEvidence)
+	cfg = DefaultConfig(nil, nil)
 	cfg.Metadata.OfflineScrapeEvidence.Enabled = true
 	cfg.Metadata.OfflineScrapeEvidence.ArtifactDirectory = filepath.Join(t.TempDir(), "not-provisioned")
 	cfg.Metadata.ActressDatabase.Enabled = false

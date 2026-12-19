@@ -409,10 +409,3 @@ func ValidateConfig(cfg *Config) error {
 	}
 	return ValidateTranslationProvider(cfg)
 }
-
-// validateTranslationConfig is the internal implementation for ValidateTranslationProvider.
-//
-//nolint:unused
-func (c *Config) validateTranslationConfig() error {
-	return validateTranslationProviderInternal(c)
-}

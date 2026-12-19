@@ -165,15 +165,6 @@ func (c *ScrapersConfig) UserOverride(name string) (*models.ScraperSettings, boo
 	return s, ok && s != nil
 }
 
-// IsScraperRegistered reports whether a scraper name is known to the resolver.
-// Returns true when no resolver is set (permissive default for standalone configs).
-func (c *ScrapersConfig) IsScraperRegistered(name string) bool {
-	if c.resolver != nil {
-		return c.resolver.IsRegistered(name)
-	}
-	return true
-}
-
 // UnmarshalYAML implements custom YAML unmarshaling for ScrapersConfig.
 // Uses yaml.Node walk for direct decoding into ScraperSettings — no map[string]any
 // intermediary or bytes round-trip.

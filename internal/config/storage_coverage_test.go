@@ -14,7 +14,7 @@ func TestAtomicReplaceFile_Success(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "testfile.yaml")
 
-	err := atomicReplaceFile(path, []byte("hello world"), 0644)
+	err := defaultStorage().atomicReplace(path, []byte("hello world"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -27,10 +27,10 @@ func TestAtomicReplaceFile_Overwrite(t *testing.T) {
 	path := filepath.Join(dir, "testfile.yaml")
 
 	// Write initial content
-	require.NoError(t, atomicReplaceFile(path, []byte("initial"), 0644))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("initial")))
 
 	// Overwrite
-	require.NoError(t, atomicReplaceFile(path, []byte("updated"), 0644))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("updated")))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -39,7 +39,7 @@ func TestAtomicReplaceFile_Overwrite(t *testing.T) {
 
 func TestAtomicReplaceFile_InvalidPath(t *testing.T) {
 	configPath := unreachableConfigPath(t)
-	err := atomicReplaceFile(configPath, []byte("data"), 0644)
+	err := defaultStorage().atomicReplace(configPath, []byte("data"))
 	assert.Error(t, err)
 }
 

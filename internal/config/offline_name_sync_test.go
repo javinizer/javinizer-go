@@ -16,11 +16,9 @@ func TestOfflineNameSyncDefaultsAndDecode(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, cfg.Metadata.ActressDatabase.OfflineNameSync)
 	}
-	for _, path := range []string{"config.yaml.example", filepath.Join("..", "..", "configs", "config.yaml.example")} {
-		cfg, err := Load(path)
-		require.NoError(t, err)
-		require.Equal(t, want, cfg.Metadata.ActressDatabase.OfflineNameSync)
-	}
+	cfg, err := Load(filepath.Join("..", "..", "configs", "config.yaml.example"))
+	require.NoError(t, err)
+	require.Equal(t, want, cfg.Metadata.ActressDatabase.OfflineNameSync)
 }
 
 func TestOfflineNameSyncAbsentLegacyProgrammaticSettings(t *testing.T) {

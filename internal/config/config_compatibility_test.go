@@ -208,7 +208,7 @@ func TestReplaceFile_PreservesDestinationWhenReplaceFails(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(targetPath, []byte("old-config"), 0644))
 
-	err := replaceFile(targetPath, missingTempPath)
+	err := defaultStorage().replaceFile(targetPath, missingTempPath)
 	require.Error(t, err)
 
 	data, readErr := os.ReadFile(targetPath)

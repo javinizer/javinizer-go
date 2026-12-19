@@ -260,7 +260,7 @@ func TestAtomicReplaceFile_Success_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "testfile.yaml")
 
-	err := atomicReplaceFile(targetPath, []byte("hello world"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("hello world"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(targetPath)
@@ -275,7 +275,7 @@ func TestAtomicReplaceFile_OverwriteExisting_Partial(t *testing.T) {
 	// Create existing file
 	require.NoError(t, os.WriteFile(targetPath, []byte("old content"), 0644))
 
-	err := atomicReplaceFile(targetPath, []byte("new content"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("new content"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(targetPath)
@@ -294,7 +294,7 @@ func TestAtomicReplaceFile_WriteToReadOnlyDir_Partial(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(readonlyDir, 0o755) })
 
 	targetPath := filepath.Join(readonlyDir, "testfile.yaml")
-	err := atomicReplaceFile(targetPath, []byte("hello"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("hello"))
 	require.Error(t, err)
 }
 
@@ -311,7 +311,7 @@ func TestReplaceFile_MissingSource_Partial(t *testing.T) {
 	tmpPath := filepath.Join(tmpDir, "tmp.yaml")
 
 	// No existing target file, no tmp file
-	err := replaceFile(path, tmpPath)
+	err := defaultStorage().replaceFile(path, tmpPath)
 	require.Error(t, err) // Rename of nonexistent tmpPath should fail
 }
 
@@ -329,7 +329,7 @@ func TestReplaceFile_PreservesDestination_Partial(t *testing.T) {
 	// Do NOT create tmp file - this will cause Rename(tmpPath, path) to fail
 	// without disturbing the existing destination
 
-	err := replaceFile(path, tmpPath)
+	err := defaultStorage().replaceFile(path, tmpPath)
 	require.Error(t, err)
 
 	// Original file should remain in place
@@ -351,7 +351,7 @@ func TestReplaceFile_Success_Partial(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0644))
 	require.NoError(t, os.WriteFile(tmpPath, []byte("replacement"), 0644))
 
-	err := replaceFile(path, tmpPath)
+	err := defaultStorage().replaceFile(path, tmpPath)
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -708,7 +708,7 @@ func TestAtomicReplaceFile_SyncDirError_Partial(t *testing.T) {
 	tmpDir := t.TempDir()
 	targetPath := filepath.Join(tmpDir, "test.yaml")
 
-	err := atomicReplaceFile(targetPath, []byte("test"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("test"))
 	require.NoError(t, err)
 }
 
@@ -817,7 +817,7 @@ func TestAtomicReplaceFile_CleanupOnError_Partial(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(readonlyDir, 0o755) })
 
 	targetPath := filepath.Join(readonlyDir, "test.yaml")
-	err := atomicReplaceFile(targetPath, []byte("test"), 0644)
+	err := defaultStorage().atomicReplace(targetPath, []byte("test"))
 	require.Error(t, err)
 
 	// Temp file should have been cleaned up

@@ -12,7 +12,7 @@ func TestAtomicReplaceFile_V5_NewFile(t *testing.T) {
 	path := filepath.Join(dir, "test.yaml")
 	data := []byte("key: value\n")
 
-	if err := atomicReplaceFile(path, data, 0644); err != nil {
+	if err := defaultStorage().atomicReplace(path, data); err != nil {
 		t.Fatalf("atomicReplaceFile failed: %v", err)
 	}
 
@@ -34,7 +34,7 @@ func TestAtomicReplaceFile_V5_Overwrite(t *testing.T) {
 	}
 
 	newData := []byte("new: data\n")
-	if err := atomicReplaceFile(path, newData, 0644); err != nil {
+	if err := defaultStorage().atomicReplace(path, newData); err != nil {
 		t.Fatalf("atomicReplaceFile failed: %v", err)
 	}
 
@@ -52,7 +52,7 @@ func TestAtomicReplaceFile_V5_NonExistentDir(t *testing.T) {
 	path := filepath.Join(dir, "nonexistent", "subdir", "test.yaml")
 	data := []byte("key: value\n")
 
-	if err := atomicReplaceFile(path, data, 0644); err == nil {
+	if err := defaultStorage().atomicReplace(path, data); err == nil {
 		t.Error("expected error for non-existent directory")
 	}
 }
@@ -61,7 +61,7 @@ func TestAtomicReplaceFile_V5_EmptyData(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "empty.yaml")
 
-	if err := atomicReplaceFile(path, []byte{}, 0644); err != nil {
+	if err := defaultStorage().atomicReplace(path, []byte{}); err != nil {
 		t.Fatalf("atomicReplaceFile with empty data failed: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestReplaceFile_V5_NewFile(t *testing.T) {
 		t.Fatalf("failed to write tmp file: %v", err)
 	}
 
-	if err := replaceFile(path, tmpPath); err != nil {
+	if err := defaultStorage().replaceFile(path, tmpPath); err != nil {
 		t.Fatalf("replaceFile failed: %v", err)
 	}
 
@@ -108,7 +108,7 @@ func TestReplaceFile_V5_ExistingFile(t *testing.T) {
 		t.Fatalf("failed to write tmp file: %v", err)
 	}
 
-	if err := replaceFile(path, tmpPath); err != nil {
+	if err := defaultStorage().replaceFile(path, tmpPath); err != nil {
 		t.Fatalf("replaceFile failed: %v", err)
 	}
 
@@ -141,7 +141,7 @@ func TestReplaceFile_V5_PreservesDestinationOnFailure(t *testing.T) {
 	}
 	// Don't create tmp file - the rename will fail
 
-	err := replaceFile(path, tmpPath)
+	err := defaultStorage().replaceFile(path, tmpPath)
 	if err == nil {
 		t.Error("expected error for missing tmp file")
 	}

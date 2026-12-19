@@ -189,22 +189,16 @@ func TestSyncAndAtomicReplaceFile(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to open directory for sync")
 	})
 
-	t.Run("atomicReplaceFile writes data and reports temp file create errors", func(t *testing.T) {
+	t.Run("atomicReplace writes data and reports temp file create errors", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.yaml")
-		require.NoError(t, atomicReplaceFile(path, []byte("hello"), 0o640))
+		require.NoError(t, defaultStorage().atomicReplace(path, []byte("hello")))
 
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, "hello", string(got))
 
-		if runtime.GOOS != "windows" {
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
-		}
-
-		err = atomicReplaceFile(filepath.Join(dir, "missing", "config.yaml"), []byte("x"), 0o600)
+		err = defaultStorage().atomicReplace(filepath.Join(dir, "missing", "config.yaml"), []byte("x"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to create temp config file")
 	})
@@ -217,7 +211,7 @@ func TestReplaceFileHelper(t *testing.T) {
 		tmpPath := filepath.Join(dir, "tmp.yaml")
 		require.NoError(t, os.WriteFile(tmpPath, []byte("new"), 0o644))
 
-		require.NoError(t, replaceFile(path, tmpPath))
+		require.NoError(t, defaultStorage().replaceFile(path, tmpPath))
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, "new", string(got))
@@ -228,7 +222,7 @@ func TestReplaceFileHelper(t *testing.T) {
 		path := filepath.Join(dir, "dest.yaml")
 		require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
 
-		err := replaceFile(path, filepath.Join(dir, "missing-tmp.yaml"))
+		err := defaultStorage().replaceFile(path, filepath.Join(dir, "missing-tmp.yaml"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to atomically replace config file")
 
@@ -244,7 +238,7 @@ func TestReplaceFileHelper(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
 		require.NoError(t, os.WriteFile(tmpPath, []byte("new"), 0o644))
 
-		require.NoError(t, replaceFile(path, tmpPath))
+		require.NoError(t, defaultStorage().replaceFile(path, tmpPath))
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, "new", string(got))

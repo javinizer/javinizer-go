@@ -142,7 +142,7 @@ func TestAtomicReplaceFile_CreateTempInMissingDir(t *testing.T) {
 	dir := t.TempDir()
 	// Target path in non-existent subdirectory → temp file creation fails
 	path := filepath.Join(dir, "missing", "config.yaml")
-	err := atomicReplaceFile(path, []byte("data"), 0o644)
+	err := defaultStorage().atomicReplace(path, []byte("data"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp config file")
 }
@@ -155,7 +155,7 @@ func TestAtomicReplaceFile_OverwriteExisting(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
 
 	// Overwrite with new content via atomic replace
-	err := atomicReplaceFile(path, []byte("new"), 0o644)
+	err := defaultStorage().atomicReplace(path, []byte("new"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -389,7 +389,7 @@ func TestReplaceFile_PermissionDenied(t *testing.T) {
 	defer os.Chmod(subdir, 0o755)
 
 	destPath := filepath.Join(subdir, "dest.yaml")
-	err := replaceFile(destPath, tmpPath)
+	err := defaultStorage().replaceFile(destPath, tmpPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
 	assert.ErrorIs(t, err, os.ErrPermission)
@@ -403,7 +403,7 @@ func TestReplaceFile_PreservesDestinationOnFailure(t *testing.T) {
 
 	// Use a non-existent tmp file to trigger rename failure
 	missingTmp := filepath.Join(dir, "nonexistent-tmp.yaml")
-	err := replaceFile(destPath, missingTmp)
+	err := defaultStorage().replaceFile(destPath, missingTmp)
 	require.Error(t, err)
 
 	// Original content should be preserved
@@ -465,7 +465,7 @@ func TestCreateConfigFromEmbedded_WithEnvOverrides(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://app.example.com")
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := createConfigFromEmbedded(path)
+	cfg, err := defaultStorage().createFromEmbedded(path)
 	require.NoError(t, err)
 	require.NotNil(t, cfg)
 	assert.Equal(t, "192.168.1.1", cfg.Server.Host)
@@ -478,7 +478,7 @@ func TestCreateConfigFromEmbedded_LoadFailure(t *testing.T) {
 	// The branch at lines 587-589 is effectively unreachable in practice.
 	// We verify the happy path works.
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := createConfigFromEmbedded(path)
+	cfg, err := defaultStorage().createFromEmbedded(path)
 	require.NoError(t, err)
 	assert.Equal(t, CurrentConfigVersion, cfg.ConfigVersion)
 }
@@ -664,7 +664,7 @@ func TestAtomicReplaceFile_WindowsPathViaReplaceFile(t *testing.T) {
 
 	// Test case: destination doesn't exist, tmp exists
 	require.NoError(t, os.WriteFile(tmpPath, []byte("new-content"), 0o644))
-	require.NoError(t, replaceFile(destPath, tmpPath))
+	require.NoError(t, defaultStorage().replaceFile(destPath, tmpPath))
 
 	data, err := os.ReadFile(destPath)
 	require.NoError(t, err)
@@ -933,7 +933,7 @@ func TestAtomicReplaceFile_CleanupOnWriteError(t *testing.T) {
 	// We can't easily trigger a write error, but we can verify the
 	// cleanup logic by checking no temp files remain after a create error.
 	dir := t.TempDir()
-	_ = atomicReplaceFile(filepath.Join(dir, "missing", "config.yaml"), []byte("x"), 0o600)
+	_ = defaultStorage().atomicReplace(filepath.Join(dir, "missing", "config.yaml"), []byte("x"))
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -1078,7 +1078,7 @@ func TestAtomicReplaceFile_ValidPath(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "valid.yaml")
 
-	require.NoError(t, atomicReplaceFile(path, []byte("content"), 0o644))
+	require.NoError(t, defaultStorage().atomicReplace(path, []byte("content")))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)

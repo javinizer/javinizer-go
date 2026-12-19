@@ -105,7 +105,7 @@ func TestCovAtomicReplace_OpenFileError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
 	cs := NewConfigStorage(&openFileErrFs{Fs: base, err: errors.New("openfile boom")}, noopLockFactory)
-	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"), 0o600)
+	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp config file")
 }
@@ -114,7 +114,7 @@ func TestCovAtomicReplace_WriteError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
 	cs := NewConfigStorage(&failFileFs{Fs: base, writeErr: errors.New("write boom")}, noopLockFactory)
-	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"), 0o600)
+	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write temp config file")
 }
@@ -123,7 +123,7 @@ func TestCovAtomicReplace_SyncError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
 	cs := NewConfigStorage(&failFileFs{Fs: base, syncErr: errors.New("sync boom")}, noopLockFactory)
-	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"), 0o600)
+	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to sync temp config file")
 }
@@ -132,7 +132,7 @@ func TestCovAtomicReplace_RenameError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
 	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}, noopLockFactory)
-	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"), 0o600)
+	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
 }

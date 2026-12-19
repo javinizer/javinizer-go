@@ -218,7 +218,7 @@ func TestAtomicReplaceFileV5(t *testing.T) {
 	require.NoError(t, err)
 
 	// Replace it
-	err = atomicReplaceFile(filePath, []byte("replaced"), 0644)
+	err = defaultStorage().atomicReplace(filePath, []byte("replaced"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(filePath)
@@ -231,7 +231,7 @@ func TestAtomicReplaceFileV5_NewFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	filePath := filepath.Join(tmpDir, "new.txt")
 
-	err := atomicReplaceFile(filePath, []byte("new content"), 0644)
+	err := defaultStorage().atomicReplace(filePath, []byte("new content"))
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(filePath)

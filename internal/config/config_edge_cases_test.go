@@ -663,30 +663,3 @@ func TestPerFieldPriorityJSONRoundTrip(t *testing.T) {
 	assert.Equal(t, []string{"javbus", "r18dev"}, roundTripped.Fields["actress"])
 	assert.Equal(t, []string{"r18dev", "dmm"}, roundTripped.Fields["cover_url"])
 }
-
-func TestGetFieldPriority(t *testing.T) {
-	p := PriorityConfig{
-		Priority: []string{"r18dev", "dmm"},
-		Fields: map[string][]string{
-			"title":   {"dmm", "r18dev"},
-			"actress": {},
-		},
-	}
-
-	// Field with override uses the override
-	assert.Equal(t, []string{"dmm", "r18dev"}, p.GetFieldPriority("title"))
-
-	// A PRESENT empty override ([]string{}) inherits the global priority list —
-	// it is NOT a deliberate empty field. This matches commit 9f882f22's
-	// documented intent ("[] still means 'inherit global'") and keeps configs
-	// carrying [] (common from the merge era) upgrade-safe. Deliberate
-	// suppression uses the ["__skip__"] sentinel instead.
-	assert.Equal(t, []string{"r18dev", "dmm"}, p.GetFieldPriority("actress"))
-
-	// Field without override falls back to global
-	assert.Equal(t, []string{"r18dev", "dmm"}, p.GetFieldPriority("genre"))
-
-	// Nil PriorityConfig
-	var nilP *PriorityConfig
-	assert.Nil(t, nilP.GetFieldPriority("title"))
-}

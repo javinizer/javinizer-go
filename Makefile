@@ -51,7 +51,7 @@ help:
 	@echo "  make ci                 - Run full CI suite (vet + lint + coverage + race + drift)"
 	@echo "  make ci-full            - Run full CI suite including frontend tests"
 	@echo "  make config-drift       - Validate config synchronization (no hardcoded values)"
-	@echo "  make config-sync        - Sync configs/config.yaml.example from the embedded master copy"
+	@echo "  make config-sync        - Validate configs/config.yaml.example (single source of truth)"
 	@echo "  make check-import-guard - Enforce models→config dependency direction"
 	@echo "  make i18n-check         - Validate i18n catalogs (missing keys, placeholders, coverage)"
 	@echo "  make simulate-ci        - Simulate GitHub Actions CI locally"
@@ -227,14 +227,8 @@ test-coverage: coverage
 config-drift:
 	@./scripts/validate-config-sync.sh
 
-# Sync configs/config.yaml.example from the embedded master copy
-# (internal/config/config.yaml.example). The embedded copy is the source of
-# truth — it is what the binary reads at runtime via //go:embed. Run this
-# after editing the embedded copy, then commit both files together.
-config-sync:
-	@echo "Syncing configs/config.yaml.example from internal/config/config.yaml.example..."
-	@cp internal/config/config.yaml.example configs/config.yaml.example
-	@echo "✓ Synced. Review and commit: git add configs/config.yaml.example internal/config/config.yaml.example"
+# configs/config.yaml.example is the single source of truth; validate it stays in sync with defaults.go.
+config-sync: config-drift
 
 # Check that internal/models does not import internal/config (enforces dependency direction)
 check-import-guard:

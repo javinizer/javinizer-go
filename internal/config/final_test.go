@@ -121,7 +121,7 @@ func TestAtomicReplaceFileFinal(t *testing.T) {
 	path := filepath.Join(dir, "test_file.yaml")
 
 	// Write initial content
-	if err := atomicReplaceFile(path, []byte("initial content"), 0644); err != nil {
+	if err := defaultStorage().atomicReplace(path, []byte("initial content")); err != nil {
 		t.Fatalf("atomicReplaceFile failed: %v", err)
 	}
 
@@ -134,7 +134,7 @@ func TestAtomicReplaceFileFinal(t *testing.T) {
 	}
 
 	// Overwrite
-	if err := atomicReplaceFile(path, []byte("updated content"), 0644); err != nil {
+	if err := defaultStorage().atomicReplace(path, []byte("updated content")); err != nil {
 		t.Fatalf("second atomicReplaceFile failed: %v", err)
 	}
 
