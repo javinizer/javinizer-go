@@ -18,7 +18,7 @@ const presetStrategies: Record<MergePreset, [ScalarMergeStrategy, ArrayMergeStra
 	aggressive: ['prefer-scraper', 'replace'],
 };
 
-export function operationFromMode(mode?: OperationMode): VideoOperation | null {
+function operationFromMode(mode?: OperationMode): VideoOperation | null {
 	switch (mode) {
 		case 'organize':
 			return 'organize';
@@ -260,11 +260,7 @@ export function applyPlanSummary(plan: BatchApplyPlan): string[] {
 	return lines;
 }
 
-export function compactApplyPlanSummary(plan: BatchApplyPlan): string {
-	return applyPlanSummary(plan).join(' · ');
-}
-
-export interface LegacyPlanState {
+interface LegacyPlanState {
 	browseMode?: 'scrape' | 'update';
 	update?: boolean;
 	effectiveOperationMode?: OperationMode;

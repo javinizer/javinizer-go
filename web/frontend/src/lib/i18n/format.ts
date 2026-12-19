@@ -1,7 +1,7 @@
 import { browser } from '$app/environment';
 import { getLocale } from '$lib/paraglide/runtime';
 
-export function activeLocale(): string {
+function activeLocale(): string {
 	if (!browser) return 'en';
 	return getLocale() ?? 'en';
 }
@@ -17,7 +17,7 @@ function toDate(input: Date | string | number): Date | null {
 
 export function formatDate(
 	input: Date | string | number,
-	options?: Intl.DateTimeFormatOptions
+	options?: Intl.DateTimeFormatOptions,
 ): string {
 	const date = toDate(input);
 	if (!date) return '';
@@ -31,7 +31,7 @@ export function formatDate(
 
 export function formatDateTime(
 	input: Date | string | number,
-	options?: Intl.DateTimeFormatOptions
+	options?: Intl.DateTimeFormatOptions,
 ): string {
 	return formatDate(input, options ?? { dateStyle: 'medium', timeStyle: 'short' });
 }
@@ -56,7 +56,7 @@ export function formatRelativeTime(input: Date | string | number): string {
 		{ unit: 'hour', limit: 86400 },
 		{ unit: 'day', limit: 2592000 },
 		{ unit: 'month', limit: 31536000 },
-		{ unit: 'year', limit: Infinity }
+		{ unit: 'year', limit: Infinity },
 	];
 	let unit: Intl.RelativeTimeFormatUnit = 'second';
 	let value = seconds;
@@ -91,17 +91,4 @@ export function formatRelativeTime(input: Date | string | number): string {
 		const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 		return rtf.format(value, unit);
 	}
-}
-
-export function formatDuration(seconds: number): string {
-	if (!Number.isFinite(seconds) || seconds < 0) return '';
-	const s = Math.floor(seconds);
-	const hours = Math.floor(s / 3600);
-	const minutes = Math.floor((s % 3600) / 60);
-	const secs = s % 60;
-	const parts: string[] = [];
-	if (hours > 0) parts.push(`${formatNumber(hours)}h`);
-	if (minutes > 0 || hours > 0) parts.push(`${formatNumber(minutes)}m`);
-	parts.push(`${formatNumber(secs)}s`);
-	return parts.join(' ');
 }

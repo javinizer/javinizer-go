@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	applyPlanSummary,
 	applyPreset,
-	compactApplyPlanSummary,
 	defaultApplyPlan,
 	migrateLegacyPlan,
 	normalizeApplyPlan,
@@ -139,10 +138,5 @@ describe('apply plan', () => {
 		expect(
 			migrateLegacyPlan({ browseMode: 'scrape', update: true, effectiveOperationMode: 'organize' }),
 		).toMatchObject({ plan: null });
-	});
-
-	it('derives detailed and compact summaries from the same projection', () => {
-		const plan = defaultApplyPlan('organize', '/library');
-		expect(compactApplyPlanSummary(plan)).toBe(applyPlanSummary(plan).join(' · '));
 	});
 });
