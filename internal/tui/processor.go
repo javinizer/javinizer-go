@@ -233,33 +233,12 @@ func (pc *processingCoordinator) SetConfig(cfg TUIProcessorConfig) {
 	})
 }
 
-// SetCustomScrapers sets custom scraper priority for manual search
-// Makes a defensive copy to prevent data races with worker goroutines
-func (pc *processingCoordinator) SetCustomScrapers(scrapers []string) {
-	pc.applyOptions(func(o *ProcessorOptions) {
-		if scrapers == nil {
-			o.CustomScraperPriority = nil
-			return
-		}
-		o.CustomScraperPriority = append([]string(nil), scrapers...)
-	})
-}
-
-// GetCustomScrapers returns the current custom scraper priority
-// Returns a copy to prevent external mutation
-func (pc *processingCoordinator) GetCustomScrapers() []string {
-	s := pc.loadOptions().CustomScraperPriority
-	if s == nil {
-		return nil
-	}
-	return append([]string(nil), s...)
-}
-
-// ProcessFiles processes the selected files with matched JAV IDs
+// ProcessFiles processes the selected files with matched JAV IDs using opts.
 func (pc *processingCoordinator) ProcessFiles(
 	ctx context.Context,
 	files []fileItem,
 	matches map[string]models.FileMatchInfo,
+	opts ProcessorOptions,
 ) error {
 	// Validate critical dependencies to prevent deep panics in worker package
 	if pc.runner == nil {
@@ -292,7 +271,7 @@ func (pc *processingCoordinator) ProcessFiles(
 		return nil
 	}
 
-	optsSnapshot := pc.loadOptions()
+	optsSnapshot := opts
 	if optsSnapshot.ScraperPriority != nil {
 		optsSnapshot.ScraperPriority = append([]string(nil), optsSnapshot.ScraperPriority...)
 	}

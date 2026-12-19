@@ -229,7 +229,7 @@ func TestProcessFiles_PreservesMultipartFileMatchInfo(t *testing.T) {
 		},
 	}
 
-	require.NoError(t, pc.ProcessFiles(context.Background(), files, matches))
+	require.NoError(t, pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions()))
 	require.NoError(t, pc.Wait())
 
 	job.mu.Lock()

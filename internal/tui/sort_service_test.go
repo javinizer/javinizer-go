@@ -30,13 +30,17 @@ func (s *fakeJobEventSub) Close() {
 
 type fakeStandaloneJob struct {
 	worker.StandaloneJob
-	sub    *fakeJobEventSub
-	events []worker.JobEvent
-	runErr error
+	sub       *fakeJobEventSub
+	events    []worker.JobEvent
+	runErr    error
+	scrapeCfg worker.ScrapePhaseConfig
+	applyCfg  worker.ApplyPhaseConfig
 }
 
 func (j *fakeStandaloneJob) Subscribe() worker.JobEventSubscriber { return j.sub }
-func (j *fakeStandaloneJob) SetRunOptions(worker.ScrapePhaseConfig, worker.ApplyPhaseConfig) {
+func (j *fakeStandaloneJob) SetRunOptions(sc worker.ScrapePhaseConfig, ac worker.ApplyPhaseConfig) {
+	j.scrapeCfg = sc
+	j.applyCfg = ac
 }
 func (j *fakeStandaloneJob) Run(context.Context) error {
 	for _, evt := range j.events {
@@ -131,7 +135,7 @@ func TestNewSortService_ForwardsTranslatedEventsAndStopsIdempotently(t *testing.
 
 	files := []fileItem{{Path: "/src/IPX-123.mp4", Matched: true}}
 	matches := map[string]models.FileMatchInfo{"/src/IPX-123.mp4": {MovieID: "IPX-123"}}
-	require.NoError(t, svc.ProcessFiles(context.Background(), files, matches))
+	require.NoError(t, svc.ProcessFiles(context.Background(), files, matches, svc.LoadOptions()))
 	require.NoError(t, svc.Wait())
 
 	var got []SortEvent
@@ -313,4 +317,66 @@ func TestModel_ConfigureAndModalRouting(t *testing.T) {
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
 	m = updated.(*Model)
 	assert.True(t, m.folderPicker.showing)
+}
+
+func TestModel_NFOEnabledPreservedAcrossSetSortService(t *testing.T) {
+	nfoFalse := false
+	m := New(TUIModelConfig{NFOEnabled: &nfoFalse})
+	runner := NewSimpleRunner(context.Background())
+	registry := scraperutil.NewScraperRegistry()
+	svc, _, err := NewSortService(
+		runner,
+		factoryJobBuilder(&fakeBatchJobFactory{job: &fakeStandaloneJob{}}),
+		registry,
+		TUIProcessorConfig{BatchJobConfig: worker.BatchJobConfig{NFOEnabled: false}},
+		"/dest",
+		false,
+	)
+	require.NoError(t, err)
+	defer svc.Stop()
+
+	m.SetSortService(svc)
+	assert.False(t, svc.LoadOptions().NFOEnabled)
+	assert.False(t, m.settingsMgr.get().NFOEnabled)
+}
+
+func TestManualSearch_DoesNotMutateSortServiceOptions(t *testing.T) {
+	job := &fakeStandaloneJob{sub: &fakeJobEventSub{ch: make(chan worker.JobEvent)}}
+	runner := NewSimpleRunner(context.Background())
+	registry := scraperutil.NewScraperRegistry()
+	svc, _, err := NewSortService(
+		runner,
+		factoryJobBuilder(&fakeBatchJobFactory{job: job}),
+		registry,
+		TUIProcessorConfig{BatchJobConfig: worker.BatchJobConfig{NFOEnabled: true}},
+		"/dest",
+		false,
+	)
+	require.NoError(t, err)
+	defer svc.Stop()
+
+	initialOpts := svc.LoadOptions()
+	initialOpts.OrganizeEnabled = true
+	initialOpts.NFOEnabled = true
+	initialOpts.CustomScraperPriority = []string{"orig"}
+	svc.SetOptions(initialOpts)
+
+	ms := newManualSearchModal(manualSearchDeps{
+		AddLog:         func(string, string) {},
+		SortSvc:        svc,
+		SetCurrentView: func(viewMode) {},
+	})
+	ms.showing = true
+	ms.input.SetValue("IPX-123")
+	ms.scraperList = []string{"r18dev"}
+	ms.scraperCheckboxes = map[string]bool{"r18dev": true}
+	ms.executeManualSearch()
+	require.NoError(t, svc.Wait())
+
+	after := svc.LoadOptions()
+	assert.True(t, after.OrganizeEnabled)
+	assert.True(t, after.NFOEnabled)
+	assert.Equal(t, []string{"orig"}, after.CustomScraperPriority)
+	assert.False(t, job.applyCfg.GenerateNFO)
+	assert.True(t, job.applyCfg.OrganizeOptions.Skip)
 }
