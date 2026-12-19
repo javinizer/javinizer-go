@@ -504,34 +504,8 @@ func (s *scraper) validateFetchURL(targetURL string) error {
 	return models.NewScraperStatusError("JavDB", 0, "non-JavDB host rejected: "+host)
 }
 
-// redactLogURL strips userinfo and secret query parameters from a URL for
-// safe logging. Non-secret identifiers (id, v, sn, keyword) are preserved.
 func redactLogURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	u.User = nil
-	u.Fragment = ""
-	q := u.Query()
-	for k := range q {
-		lk := strings.ToLower(k)
-		if lk == "keyword" {
-			continue
-		}
-		for _, frag := range []string{"sign", "secret", "token", "pass", "pwd", "cred", "auth", "session", "oauth", "key"} {
-			if strings.Contains(lk, frag) {
-				q.Del(k)
-				break
-			}
-		}
-	}
-	if len(q) > 0 {
-		u.RawQuery = q.Encode()
-	} else {
-		u.RawQuery = ""
-	}
-	return u.String()
+	return scraperutil.RedactSourceURL(rawURL)
 }
 
 func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchOptions {
