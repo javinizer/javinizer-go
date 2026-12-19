@@ -49,14 +49,8 @@ const (
 // @Failure 500 {object} map[string]string "deadline lift unsupported, staging failure, or panic"
 // @Router /api/v1/r18dev/dump/upload [post]
 func (h *dumpHandler) startUpload(c *gin.Context) {
-	if !h.tryAcquireDumpOp() {
-		c.JSON(http.StatusConflict, gin.H{errorResponseKey: "another dump operation is already in progress"})
-		return
-	}
-	taskDone := h.rt.TrackServerTask()
-	if taskDone == nil {
-		h.releaseDumpOp()
-		c.JSON(http.StatusServiceUnavailable, gin.H{errorResponseKey: "server is shutting down"})
+	taskDone, ok := h.beginDumpOp(c)
+	if !ok {
 		return
 	}
 	path := resolveDumpPath(h.rt.Deps().CoreDeps.GetConfig())
@@ -108,22 +102,14 @@ func (h *dumpHandler) startUpload(c *gin.Context) {
 	// The stall watchdog pings on every read, but WebSocket broadcasts are
 	// throttled: a fast LAN upload produces thousands of body reads per second,
 	// and the hub disconnects clients whose bounded send queue overflows.
-	var progressMu sync.Mutex
-	var lastProgress time.Time
+	throttledBroadcast := newThrottledProgress(500*time.Millisecond, func(bytes, total int64) {
+		h.broadcastProgress("downloading", bytes, total, "")
+	})
 	wrapped := newReceiveWrapper(
 		http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes),
 		watchdog,
 		func(n int64) {
-			bodyBytes.Add(n)
-			progressMu.Lock()
-			now := time.Now()
-			if now.Sub(lastProgress) < 500*time.Millisecond {
-				progressMu.Unlock()
-				return
-			}
-			lastProgress = now
-			progressMu.Unlock()
-			h.broadcastProgress("downloading", bodyBytes.Load(), c.Request.ContentLength, "")
+			throttledBroadcast(bodyBytes.Add(n), c.Request.ContentLength)
 		},
 	)
 	c.Request.Body = wrapped
@@ -397,7 +383,7 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 
 	gzFault := &atomic.Bool{}
 	taggedGz := &fsTagReader{inner: bounded, failed: gzFault}
-	var unlockReload func()
+	var releaseSwap func()
 	swapStarted := false
 
 	impRes, importErr := r18devdump.Import(ctx, taggedGz, path, r18devdump.ImportOptions{
@@ -405,25 +391,16 @@ func (h *dumpHandler) runRawDumpJob(ctx context.Context, br *bufio.Reader, path 
 		SourceURL:      token,
 		SourceDate:     date,
 		BeforeSwap: func() error {
-			h.dumpMu.Lock()
-			unlockReload = h.rt.LockReload()
-			// Lock acquisition can outlive shutdown cancellation. Leave the
-			// working handle attached until this install is still admitted.
-			if err := ctx.Err(); err != nil {
-				unlockReload()
-				h.dumpMu.Unlock()
+			release, err := h.acquireDumpSwapLock(ctx)
+			if err != nil {
 				return err
 			}
+			releaseSwap = release
 			swapStarted = true
-			old := h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(nil)
-			if old != nil {
-				_ = old.Close()
-			}
 			return nil
 		},
 		AfterSwap: func() {
-			defer h.dumpMu.Unlock()
-			defer unlockReload()
+			defer releaseSwap()
 			if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 				logging.Warnf("r18dev dump upload: hot-swap failed after install: %v", reloadErr)
 				*failKind = kindReload
@@ -470,21 +447,12 @@ func (h *dumpHandler) runSidecarJob(ctx context.Context, staged, path string, fa
 	// error semantics elsewhere in the codebase are best-effort too.
 	_ = store.Close()
 
-	h.dumpMu.Lock()
-	unlockReload := h.rt.LockReload()
-	// Validation may finish before shutdown, then wait for either install
-	// lock. Recheck before detaching the working handle or replacing its file.
-	if err := ctx.Err(); err != nil {
-		unlockReload()
-		h.dumpMu.Unlock()
+	releaseSwap, err := h.acquireDumpSwapLock(ctx)
+	if err != nil {
 		*failKind = kindStaging
 		*failErr = fmt.Errorf("install upload: %w", err)
 		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
 		return
-	}
-	old := h.rt.Deps().CoreDeps.ReplaceR18DevDumpCloser(nil)
-	if old != nil {
-		_ = old.Close()
 	}
 	renameFn := h.renameFn
 	if renameFn == nil {
@@ -492,22 +460,17 @@ func (h *dumpHandler) runSidecarJob(ctx context.Context, staged, path string, fa
 	}
 	renameErr := renameFn(staged, path)
 	if renameErr != nil {
-		// Original file intact; restore the previous handle.
 		if reloadErr := h.reloadDumpLocked(path); reloadErr != nil {
 			logging.Warnf("r18dev dump upload: failed to restore handle after failed rename: %v", reloadErr)
 		}
-		unlockReload()
-		h.dumpMu.Unlock()
+		releaseSwap()
 		*failKind = kindStaging
 		*failErr = fmt.Errorf("install upload: %w", renameErr)
 		h.broadcastProgress(errorResponseKey, 0, 0, (*failErr).Error())
 		return
 	}
 	reloadErr := h.reloadDumpLocked(path)
-	if unlockReload != nil {
-		unlockReload()
-	}
-	h.dumpMu.Unlock()
+	releaseSwap()
 	if reloadErr != nil {
 		*failKind = kindReload
 		*failErr = fmt.Errorf("dump installed but registry reload failed: %v", reloadErr)
