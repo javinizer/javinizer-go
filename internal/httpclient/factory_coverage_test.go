@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -154,7 +155,7 @@ func TestFlareSolverr_DestroySession_APIError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = fs.DestroySession("test-session")
+	err = fs.destroySession(context.Background(), "test-session")
 	// Transport error from hijacked connection
 	assert.Error(t, err)
 }
@@ -172,6 +173,6 @@ func TestFlareSolverr_CreateSession_APIError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = fs.CreateSession()
+	_, err = fs.createSession(context.Background())
 	assert.Error(t, err)
 }

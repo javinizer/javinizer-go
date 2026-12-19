@@ -360,7 +360,7 @@ func TestNewMediaProxyAndAdaptiveMediaProxyHTTPClient(t *testing.T) {
 		return []net.IP{net.ParseIP("10.0.4.41")}, nil
 	}))
 
-	directClient := NewMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, 5*time.Second)
+	directClient := NewAdaptiveMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, nil, 5*time.Second, 0)
 	_, err := directClient.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 
@@ -372,7 +372,7 @@ func TestNewMediaProxyAndAdaptiveMediaProxyHTTPClient(t *testing.T) {
 			"bad": {URL: "://bad"},
 		},
 	}
-	proxyClient := NewMediaProxyHTTPClient(validGlobal, models.ProxyConfig{}, 5*time.Second)
+	proxyClient := NewAdaptiveMediaProxyHTTPClient(validGlobal, models.ProxyConfig{}, nil, 5*time.Second, 0)
 	resp, err := proxyClient.Get("http://localhost/poster.jpg")
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
@@ -385,7 +385,7 @@ func TestNewMediaProxyAndAdaptiveMediaProxyHTTPClient(t *testing.T) {
 			"bad": {URL: "://bad"},
 		},
 	}
-	fallbackClient := NewMediaProxyHTTPClient(invalidGlobal, models.ProxyConfig{}, 5*time.Second)
+	fallbackClient := NewAdaptiveMediaProxyHTTPClient(invalidGlobal, models.ProxyConfig{}, nil, 5*time.Second, 0)
 	_, err = fallbackClient.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 

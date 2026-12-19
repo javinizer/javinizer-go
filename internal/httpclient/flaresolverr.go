@@ -307,15 +307,6 @@ func (fs *FlareSolverr) resolveURLRequest(ctx context.Context, targetURL, sessio
 	return resp.Solution.Response, cookies, nil
 }
 
-// CreateSession creates a new FlareSolverr session for cookie persistence
-func (fs *FlareSolverr) CreateSession() (string, error) {
-	if !fs.beginOperation() {
-		return "", errFlareSolverrClosed
-	}
-	defer fs.endOperation()
-	return fs.createSession(context.Background())
-}
-
 func (fs *FlareSolverr) createSession(ctx context.Context) (string, error) {
 	req := flareSolverrRequest{
 		Cmd: "sessions.create",
@@ -363,15 +354,6 @@ func (fs *FlareSolverr) createSession(ctx context.Context) (string, error) {
 	return resp.Session, nil
 }
 
-// DestroySession destroys a FlareSolverr session via HTTP and removes it from local cache.
-func (fs *FlareSolverr) DestroySession(sessionID string) error {
-	if !fs.beginOperation() {
-		return errFlareSolverrClosed
-	}
-	defer fs.endOperation()
-	return fs.destroySession(context.Background(), sessionID)
-}
-
 func (fs *FlareSolverr) destroySession(ctx context.Context, sessionID string) error {
 	req := flareSolverrRequest{
 		Cmd:     "sessions.destroy",
@@ -406,15 +388,6 @@ func (fs *FlareSolverr) destroySession(ctx context.Context, sessionID string) er
 	delete(fs.ownedSessions, sessionID)
 	fs.persistentSessionMu.Unlock()
 	return nil
-}
-
-// ResolveURLWithSession resolves a URL using a specific session
-func (fs *FlareSolverr) ResolveURLWithSession(targetURL, sessionID string) (string, []http.Cookie, error) {
-	if !fs.beginOperation() {
-		return "", nil, errFlareSolverrClosed
-	}
-	defer fs.endOperation()
-	return fs.resolveURLWithSession(context.Background(), targetURL, sessionID)
 }
 
 func (fs *FlareSolverr) resolveURLWithSession(ctx context.Context, targetURL, sessionID string) (string, []http.Cookie, error) {

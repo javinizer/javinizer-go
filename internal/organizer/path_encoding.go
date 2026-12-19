@@ -281,12 +281,6 @@ func uncShareRoot(path string) string {
 	return path[:2+idx+1+shareEnd]
 }
 
-// TrimTrailingSeparators removes trailing path separators (both / and \).
-// Exported for use by consumers that need to normalize paths.
-func TrimTrailingSeparators(path string) string {
-	return trimTrailingSeparator(path)
-}
-
 func trimTrailingSeparator(path string) string {
 	return strings.TrimRight(path, `/\`)
 }

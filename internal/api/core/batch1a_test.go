@@ -70,7 +70,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 		assert.Nil(t, got)
 	})
 
-	t.Run("NewMediaProxyHTTPClient configures proxy transport, parses trusted CIDRs, and falls back on invalid proxy URL", func(t *testing.T) {
+	t.Run("NewAdaptiveMediaProxyHTTPClient configures proxy transport, parses trusted CIDRs, and falls back on invalid proxy URL", func(t *testing.T) {
 		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -78,7 +78,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 
 		t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "invalid-cidr, 127.0.0.1/32")
 
-		directClient := httpclient.NewMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, 5*time.Second)
+		directClient := httpclient.NewAdaptiveMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, nil, 5*time.Second, 0)
 		require.NotNil(t, directClient)
 		directTr, ok := directClient.Transport.(*http.Transport)
 		require.True(t, ok)
@@ -91,7 +91,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 				"main": {URL: proxySrv.URL},
 			},
 		}
-		proxiedClient := httpclient.NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second)
+		proxiedClient := httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, nil, 5*time.Second, 0)
 		require.NotNil(t, proxiedClient)
 		require.NotNil(t, proxiedClient.Transport)
 		_, isRawTransport := proxiedClient.Transport.(*http.Transport)
@@ -107,7 +107,7 @@ func TestResolveMediaProxyProfile_AndNewMediaProxyHTTPClient(t *testing.T) {
 				"main": {URL: "://invalid-url"},
 			},
 		}
-		fallbackClient := httpclient.NewMediaProxyHTTPClient(badProxy, models.ProxyConfig{}, 5*time.Second)
+		fallbackClient := httpclient.NewAdaptiveMediaProxyHTTPClient(badProxy, models.ProxyConfig{}, nil, 5*time.Second, 0)
 		require.NotNil(t, fallbackClient)
 		fallbackTr, ok := fallbackClient.Transport.(*http.Transport)
 		require.True(t, ok)

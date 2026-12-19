@@ -347,14 +347,8 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 			// the user's prior bytes at the backup path with the row no longer
 			// retryable.
 			if primaryReplacement {
-				primaryRestored, restoreErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
-					return filepath.Clean(destination) == filepath.Clean(op.NewPath)
-				})
-				if restoreErr != nil {
-					return rejectedRevert(op, restoreErr).withRetryable(restoreErr), nil
-				}
-				for path := range primaryRestored {
-					restored[path] = true
+				if res := r.restorePrimaryReplacementJournal(ctx, op, restored); res != nil {
+					return res, nil
 				}
 			}
 			if uerr := r.batchFileOpRepo.UpdateRevertStatus(ctx, op.ID, models.RevertStatusNoOp); uerr != nil {
@@ -405,14 +399,8 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 	if !primaryUndoComplete && !primaryResident && (op.OperationType == models.OperationTypeMove || isUpdate) {
 		if primaryReplacement {
 			if _, statErr := r.fs.Stat(op.NewPath); os.IsNotExist(statErr) {
-				primaryRestored, restoreErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
-					return filepath.Clean(destination) == filepath.Clean(op.NewPath)
-				})
-				if restoreErr != nil {
-					return rejectedRevert(op, restoreErr).withRetryable(restoreErr), nil
-				}
-				for path := range primaryRestored {
-					restored[path] = true
+				if res := r.restorePrimaryReplacementJournal(ctx, op, restored); res != nil {
+					return res, nil
 				}
 				primaryMissingRestored = true
 			}
@@ -441,14 +429,8 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 			}
 		}
 		if primaryReplacement && !primaryMissingRestored {
-			primaryRestored, restoreErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
-				return filepath.Clean(destination) == filepath.Clean(op.NewPath)
-			})
-			if restoreErr != nil {
-				return rejectedRevert(op, restoreErr).withRetryable(restoreErr), nil
-			}
-			for path := range primaryRestored {
-				restored[path] = true
+			if res := r.restorePrimaryReplacementJournal(ctx, op, restored); res != nil {
+				return res, nil
 			}
 		}
 		destRoot := filepath.Dir(filepath.Dir(op.NewPath))

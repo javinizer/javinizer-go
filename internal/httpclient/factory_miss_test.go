@@ -149,7 +149,7 @@ func TestMiss_FlareSolverr_CreateSession_StatusNotOk(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = fs.CreateSession()
+	_, err = fs.createSession(context.Background())
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "session creation failed")
 }
@@ -229,7 +229,7 @@ func TestMiss_FlareSolverr_ResolveURLWithSession_CachedCookies(t *testing.T) {
 		Cookies: []http.Cookie{{Name: "cached", Value: "cookie"}},
 	})
 
-	html, cookies, err := fs.ResolveURLWithSession("https://example.com", "test-session")
+	html, cookies, err := fs.resolveURLWithSession(context.Background(), "https://example.com", "test-session")
 	require.NoError(t, err)
 	assert.Equal(t, "<html>content</html>", html)
 	// Should return cached cookies since response had none

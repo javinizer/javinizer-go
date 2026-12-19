@@ -69,7 +69,7 @@ func TestFlareSolverr_RealConnection(t *testing.T) {
 
 	// Test 2: Create a session
 	t.Run("CreateSession", func(t *testing.T) {
-		sessionID, err := fs.CreateSession()
+		sessionID, err := fs.createSession(context.Background())
 
 		t.Logf("Session ID: %s", sessionID)
 		t.Logf("Error: %v", err)
@@ -82,22 +82,22 @@ func TestFlareSolverr_RealConnection(t *testing.T) {
 			t.Logf("Successfully created session: %s", sessionID)
 
 			// Clean up the session
-			err = fs.DestroySession(sessionID)
+			err = fs.destroySession(context.Background(), sessionID)
 			t.Logf("Destroy session error: %v", err)
 		}
 	})
 
 	// Test 3: Resolve with session
 	t.Run("ResolveWithSession", func(t *testing.T) {
-		sessionID, err := fs.CreateSession()
+		sessionID, err := fs.createSession(context.Background())
 		if err != nil {
 			t.Skip("cannot test session-based resolution without session creation")
 			return
 		}
-		defer func() { _ = fs.DestroySession(sessionID) }()
+		defer func() { _ = fs.destroySession(context.Background(), sessionID) }()
 
 		targetURL := "https://httpbin.org/get"
-		html, cookies, err := fs.ResolveURLWithSession(targetURL, sessionID)
+		html, cookies, err := fs.resolveURLWithSession(context.Background(), targetURL, sessionID)
 
 		t.Logf("Target URL: %s", targetURL)
 		t.Logf("Session ID: %s", sessionID)

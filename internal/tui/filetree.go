@@ -113,68 +113,45 @@ func buildFileItems(absBasePath string, dirFiles map[string][]models.FileMatchIn
 
 		// Add files in this directory
 		if fileList, ok := dirFiles[dir]; ok {
-			sort.Slice(fileList, func(i, j int) bool {
-				return fileList[i].Name < fileList[j].Name
-			})
-
-			for _, file := range fileList {
-				item := fileItem{
-					Path:     file.Path,
-					Name:     file.Name,
-					Size:     file.Size,
-					IsDir:    false,
-					Selected: false,
-					Matched:  false,
-					Depth:    depth + 1,
-					Parent:   dir,
-				}
-
-				lookupPath := file.Path
-				normalizedLookup := filepath.FromSlash(file.Path)
-				if match, found := matchMap[lookupPath]; found {
-					item.Matched = true
-					item.ID = match.MovieID
-				} else if match, found := matchMap[normalizedLookup]; found {
-					item.Matched = true
-					item.ID = match.MovieID
-				}
-
-				result = append(result, item)
-			}
+			result = appendDirFiles(result, fileList, dir, depth+1, matchMap)
 		}
 	}
 
 	// Add files in the base directory itself
 	if baseFiles, ok := dirFiles[absBasePath]; ok {
-		sort.Slice(baseFiles, func(i, j int) bool {
-			return baseFiles[i].Name < baseFiles[j].Name
-		})
-
-		for _, file := range baseFiles {
-			item := fileItem{
-				Path:     file.Path,
-				Name:     file.Name,
-				Size:     file.Size,
-				IsDir:    false,
-				Selected: false,
-				Matched:  false,
-				Depth:    0,
-				Parent:   absBasePath,
-			}
-
-			lookupPath := file.Path
-			normalizedLookup := filepath.FromSlash(file.Path)
-			if match, found := matchMap[lookupPath]; found {
-				item.Matched = true
-				item.ID = match.MovieID
-			} else if match, found := matchMap[normalizedLookup]; found {
-				item.Matched = true
-				item.ID = match.MovieID
-			}
-
-			result = append(result, item)
-		}
+		result = appendDirFiles(result, baseFiles, absBasePath, 0, matchMap)
 	}
 
+	return result
+}
+
+func appendDirFiles(result []fileItem, fileList []models.FileMatchInfo, parentDir string, depth int, matchMap map[string]models.FileMatchInfo) []fileItem {
+	sort.Slice(fileList, func(i, j int) bool {
+		return fileList[i].Name < fileList[j].Name
+	})
+
+	for _, file := range fileList {
+		item := fileItem{
+			Path:     file.Path,
+			Name:     file.Name,
+			Size:     file.Size,
+			IsDir:    false,
+			Selected: false,
+			Matched:  false,
+			Depth:    depth,
+			Parent:   parentDir,
+		}
+
+		match, found := matchMap[file.Path]
+		if !found {
+			match, found = matchMap[filepath.FromSlash(file.Path)]
+		}
+		if found {
+			item.Matched = true
+			item.ID = match.MovieID
+		}
+
+		result = append(result, item)
+	}
 	return result
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"strconv"
 	"sync"
 	"sync/atomic"
 )
@@ -135,33 +134,10 @@ func NewExternalIDLookupKey(namespace, value string) (ExternalIDLookupKey, error
 	return ExternalIDLookupKey{claim: ExternalID{namespace, value}}, nil
 }
 
-// LookupUnique returns an owned record only when exactly one source key claims
-// this exact external ID. It does not infer or verify a local actor's identity.
-// Ambiguity is checked before freshness/source preference, so filtering cannot
-// turn contradictory evidence into permission to choose an identity.
-func (s *Snapshot) LookupUnique(namespace, value string) (UniqueLookupResult, error) {
-	key, err := NewExternalIDLookupKey(namespace, value)
-	if err != nil {
-		return UniqueLookupResult{}, err
-	}
-	return s.LookupUniqueKey(key), nil
-}
-
-// LookupUniqueKey applies the same ambiguity and ownership rules to a previously
+// LookupUniqueKey applies ambiguity and ownership rules to a previously
 // checked claim. Callers that already checked input need not validate it again.
 func (s *Snapshot) LookupUniqueKey(key ExternalIDLookupKey) UniqueLookupResult {
 	return s.lookupUnique(key.claim)
-}
-
-// LookupDMMID returns unique evidence for a positive numeric DMM identifier.
-// It looks up the exact decimal key: claims such as "07" never match 7.
-// Nonpositive values have no evidence. The result provides no authority to
-// select a local identity or change it.
-func (s *Snapshot) LookupDMMID(id int) UniqueLookupResult {
-	if id <= 0 {
-		return UniqueLookupResult{}
-	}
-	return s.lookupUnique(ExternalID{"dmm", strconv.Itoa(id)})
 }
 
 func (s *Snapshot) lookupUnique(key ExternalID) UniqueLookupResult {

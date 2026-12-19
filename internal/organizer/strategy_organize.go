@@ -476,7 +476,7 @@ func (s *organizeStrategy) Plan(match models.FileMatchInfo, movie *models.Movie,
 	}, nil
 }
 
-func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan) (bool, *fsutil.BoundInstallIdentity, error) {
+func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan, ensureDir bool) (bool, *fsutil.BoundInstallIdentity, error) {
 	overwroteOccupiedDest := false
 	var installedIdentity *fsutil.BoundInstallIdentity
 	move := func() error {
@@ -498,8 +498,10 @@ func classifyAndPublishMove(fs afero.Fs, plan *OrganizePlan) (bool, *fsutil.Boun
 			}
 		}
 
-		if err := fs.MkdirAll(plan.TargetDir, config.DirPerm); err != nil {
-			return fmt.Errorf("failed to create directory: %w", err)
+		if ensureDir {
+			if err := fs.MkdirAll(plan.TargetDir, config.DirPerm); err != nil {
+				return fmt.Errorf("failed to create directory: %w", err)
+			}
 		}
 
 		if !plan.overwriteAuthorized {
@@ -549,7 +551,7 @@ func (s *organizeStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) 
 }
 
 func (s *organizeStrategy) executeMove(plan *OrganizePlan, result *OrganizeResult) (*OrganizeResult, error) {
-	overwroteOccupiedDest, installedIdentity, err := classifyAndPublishMove(s.fs, plan)
+	overwroteOccupiedDest, installedIdentity, err := classifyAndPublishMove(s.fs, plan, true)
 	result.InstalledIdentity = installedIdentity
 	if err != nil {
 		result.Error = err

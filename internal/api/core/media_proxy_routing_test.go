@@ -187,7 +187,7 @@ func TestNewAdaptiveMediaProxyHTTPClient_PerHostRoutingAndCaching(t *testing.T) 
 	_, err := client.Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")
 
-	assert.NotNil(t, httpclient.NewMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, 5*time.Second))
+	assert.NotNil(t, httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, models.ProxyConfig{}, nil, 5*time.Second, 0))
 	assert.Nil(t, httpclient.ResolveMediaProxyProfile(models.ProxyConfig{}, models.ProxyConfig{}))
 	require.NoError(t, httpclient.CheckMediaURL("https://public.example/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, nil))
 }

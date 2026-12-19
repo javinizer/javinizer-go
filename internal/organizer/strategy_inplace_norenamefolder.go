@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/template"
@@ -99,62 +98,9 @@ func (s *inPlaceNoRenameFolderStrategy) Execute(plan *OrganizePlan) (*OrganizeRe
 		ShouldGenerateMetadata: true,
 	}
 
-	// overwroteOccupiedDest records that THIS execution replaced a
-	// bytes-bearing destination the authorization suppressed — keyed to the
-	// PUBLISH-BOUND replacement signal of the move's own publish (PR #249
-	// codex P2): no-op and refused lanes never set it, and a
-	// replacement-free failure answers false exactly like them — while a
-	// failed publish that STILL displaced resident bytes keeps the crumb ON
-	// the FAILED result (see foldMovePublishCrumb).
-	overwroteOccupiedDest := false
-	// Shared parent-directory lock + target-file lock (dir before file): an in-place
-	// rename elsewhere drains shared holders before moving the directory, so this move
-	// never lands inside a renamed (possibly about-to-rollback) directory — while
-	// concurrent copies into the same directory stay parallel.
-	err := withDestDirSharedLock(plan.TargetDir, func() error {
-		return withDestFileLock(plan.TargetPath, func() error {
-			if plan.overwriteAuthorized {
-				identical, sameIn, err := classifyAuthorizedDestination(s.fs, plan.SourcePath, plan.TargetPath)
-				if err != nil {
-					return err
-				}
-				if identical || sameIn {
-					return nil
-				}
-			} else {
-				lexicalSelf, sameIn, err := refuseExistingDestination(s.fs, plan.SourcePath, plan.TargetPath)
-				if err != nil {
-					return err
-				}
-				if lexicalSelf || sameIn {
-					return nil
-				}
-			}
-			if !plan.overwriteAuthorized {
-				if err := fsutil.MoveFileNoReplace(s.fs, plan.SourcePath, plan.TargetPath); err != nil {
-					return mapNoReplaceRefusal(err, plan.TargetPath)
-				}
-				return nil
-			}
-			// Publish-bound crumb: the move's own publish reports whether
-			// resident bytes were displaced AT the publish instant; the
-			// retained crumb folds on the displacement answer ALONE, failure
-			// included (see foldMovePublishCrumb).
-			replaced, mErr := moveFileDestReplaced(s.fs, plan.SourcePath, plan.TargetPath)
-			foldMovePublishCrumb(&overwroteOccupiedDest, replaced)
-			if mErr != nil {
-				return mErr
-			}
-			return nil
-		})
-	})
+	overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan, false)
 	if err != nil {
 		result.Error = fmt.Errorf("failed to rename file: %w", err)
-		// A failed publish that displaced resident bytes keeps its crumb on
-		// the FAILED result (every failed-with-displacement class — see
-		// foldMovePublishCrumb); Moved stays false, so the failure
-		// journals ONCE as the failed-and-retained row, never
-		// double-journaled as a clean replace.
 		if overwroteOccupiedDest {
 			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 		}
@@ -162,7 +108,6 @@ func (s *inPlaceNoRenameFolderStrategy) Execute(plan *OrganizePlan) (*OrganizeRe
 	}
 
 	result.Moved = true
-	// Force-overwrite audit crumb: the replace actually landed.
 	if overwroteOccupiedDest {
 		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 	}

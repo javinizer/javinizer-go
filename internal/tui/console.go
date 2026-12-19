@@ -73,36 +73,12 @@ func (c *console) Clear() {
 	c.scroll = 0
 }
 
-func (c *console) ScrollUp() {
-	if c.scroll > 0 {
-		c.scroll--
-	}
-}
-
-func (c *console) ScrollDown() {
-	maxScroll := len(c.entries) - c.height + 3
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
-	if c.scroll < maxScroll {
-		c.scroll++
-	}
-}
-
-func (c *console) ScrollToTop() {
-	c.scroll = 0
-}
-
 func (c *console) ScrollToBottom() {
 	maxScroll := len(c.entries) - c.height + 3
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
 	c.scroll = maxScroll
-}
-
-func (c *console) ToggleAutoScroll() {
-	c.autoScroll = !c.autoScroll
 }
 
 func (c *console) View() string {

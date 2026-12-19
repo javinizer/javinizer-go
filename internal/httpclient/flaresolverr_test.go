@@ -517,12 +517,12 @@ func TestFlareSolverr_DestroySession(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create a session first
-	sessionID, err := fs.CreateSession()
+	sessionID, err := fs.createSession(context.Background())
 	require.NoError(t, err)
 	require.NotEmpty(t, sessionID)
 
 	// Destroy the session
-	err = fs.DestroySession(sessionID)
+	err = fs.destroySession(context.Background(), sessionID)
 	assert.NoError(t, err)
 	assert.Equal(t, "sessions.destroy", capturedCmd)
 }
@@ -614,11 +614,11 @@ func TestFlareSolverr_SessionCacheAfterDestroy(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create session
-	sessionID, err := fs.CreateSession()
+	sessionID, err := fs.createSession(context.Background())
 	require.NoError(t, err)
 
 	// Destroy session
-	err = fs.DestroySession(sessionID)
+	err = fs.destroySession(context.Background(), sessionID)
 	assert.NoError(t, err)
 
 	// Session should be removed from cache

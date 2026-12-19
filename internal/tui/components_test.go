@@ -37,12 +37,6 @@ func TestBrowser_SetItems(t *testing.T) {
 	assert.Equal(t, 2, len(b.items))
 }
 
-func TestBrowser_SetPathDisplay(t *testing.T) {
-	b := newBrowser()
-	b.SetPathDisplay("/custom/display")
-	assert.Equal(t, "/custom/display", b.pathDisplay)
-}
-
 func TestBrowser_CursorUp(t *testing.T) {
 	b := newBrowser()
 	b.SetItems([]fileItem{

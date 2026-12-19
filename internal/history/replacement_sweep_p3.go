@@ -59,32 +59,29 @@ var replacementBackupName = regexp.MustCompile(`\.dlbak\.[0-9a-f]{16}(\.[0-9a-f]
 // leg is only reachable through this seam.
 var acquireReplacementBusyExFn = fsutil.AcquireReplacementBusyEx
 
+func findJournalEntry(row *models.BatchFileOperation, backupSlash string) (models.ReplacementEntry, bool) {
+	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
+	if err != nil {
+		return models.ReplacementEntry{}, false
+	}
+	for _, rep := range gf.Replacements {
+		if sweepSlash(rep.Backup) == backupSlash {
+			return rep, true
+		}
+	}
+	return models.ReplacementEntry{}, false
+}
+
 // journalEntryInstalled reports whether the row journals this backup with
 // the install-confirm marker set.
 func journalEntryInstalled(row *models.BatchFileOperation, backupSlash string) bool {
-	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err != nil {
-		return false // unparseable row — treat as armed (conservative restore posture)
-	}
-	for _, rep := range gf.Replacements {
-		if sweepSlash(rep.Backup) == backupSlash {
-			return rep.Installed
-		}
-	}
-	return false
+	rep, ok := findJournalEntry(row, backupSlash)
+	return ok && rep.Installed
 }
 
 func journalEntryRestorePending(row *models.BatchFileOperation, backupSlash string) bool {
-	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err != nil {
-		return false
-	}
-	for _, rep := range gf.Replacements {
-		if sweepSlash(rep.Backup) == backupSlash {
-			return rep.RestorePending
-		}
-	}
-	return false
+	rep, ok := findJournalEntry(row, backupSlash)
+	return ok && rep.RestorePending
 }
 
 // journalEntryPendingKind reports the journaled entry's NORMALIZED
@@ -92,16 +89,11 @@ func journalEntryRestorePending(row *models.BatchFileOperation, backupSlash stri
 // legs route on this: the wave-19 rearm-refused kind must never drive any
 // path operation against the (unowned) backup name.
 func journalEntryPendingKind(row *models.BatchFileOperation, backupSlash string) string {
-	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err != nil {
+	rep, ok := findJournalEntry(row, backupSlash)
+	if !ok {
 		return ""
 	}
-	for _, rep := range gf.Replacements {
-		if sweepSlash(rep.Backup) == backupSlash {
-			return rep.PendingKind()
-		}
-	}
-	return ""
+	return rep.PendingKind()
 }
 
 // sweepSlash normalizes a path for journal comparison via the probe-aware
@@ -163,17 +155,11 @@ func refuseReplacementBackupRemoval(backup, phase, reason string) error {
 // time and never rewritten, so an index-time snapshot's facts stay valid for
 // a later removal gate (wave-25).
 func journaledEntryFacts(row *models.BatchFileOperation, backupSlash string) *models.ReplacementEntry {
-	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err != nil {
+	rep, ok := findJournalEntry(row, backupSlash)
+	if !ok {
 		return nil
 	}
-	for _, rep := range gf.Replacements {
-		if sweepSlash(rep.Backup) == backupSlash {
-			entry := rep
-			return &entry
-		}
-	}
-	return nil
+	return &rep
 }
 
 // quarantineReplacementBackupForRemoval runs removeReplacementBackup's
@@ -1027,16 +1013,11 @@ func (s *ReplacementSweeper) sweepPruneQuarantine(ctx context.Context, idx *repl
 }
 
 func journalEntryDestination(row *models.BatchFileOperation, backupSlash string) string {
-	gf, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err != nil {
+	rep, ok := findJournalEntry(row, backupSlash)
+	if !ok {
 		return ""
 	}
-	for _, rep := range gf.Replacements {
-		if sweepSlash(rep.Backup) == backupSlash {
-			return rep.Destination
-		}
-	}
-	return ""
+	return rep.Destination
 }
 
 // Sweep runs a full startup sweep: every directory that holds a journaled

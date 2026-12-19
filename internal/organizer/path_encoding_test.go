@@ -328,32 +328,6 @@ func TestUncShareRoot_ForwardSlashUNC(t *testing.T) {
 	assert.Equal(t, "//server/share", result)
 }
 
-// --- TrimTrailingSeparators ---
-
-func TestTrimTrailingSeparators_Slashes(t *testing.T) {
-	assert.Equal(t, "/home/user", TrimTrailingSeparators("/home/user/"))
-}
-
-func TestTrimTrailingSeparators_Backslashes(t *testing.T) {
-	assert.Equal(t, `C:\path`, TrimTrailingSeparators(`C:\path\`))
-}
-
-func TestTrimTrailingSeparators_Mixed(t *testing.T) {
-	assert.Equal(t, "/path", TrimTrailingSeparators("/path/\\"))
-}
-
-func TestTrimTrailingSeparators_None(t *testing.T) {
-	assert.Equal(t, "/path", TrimTrailingSeparators("/path"))
-}
-
-func TestTrimTrailingSeparators_Empty(t *testing.T) {
-	assert.Equal(t, "", TrimTrailingSeparators(""))
-}
-
-func TestTrimTrailingSeparators_AllSeparators(t *testing.T) {
-	assert.Equal(t, "", TrimTrailingSeparators("///\\\\"))
-}
-
 // --- trimTrailingSeparator (internal) ---
 
 func TestTrimTrailingSeparator_Basic(t *testing.T) {

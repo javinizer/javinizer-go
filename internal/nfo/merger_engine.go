@@ -526,22 +526,15 @@ func mergeSlice[T any](fieldName string, scraped, nfo []T, strategy MergeStrateg
 		merged := make([]T, 0, len(scraped)+len(nfo))
 		seen := make(map[string]bool)
 
-		for _, item := range scraped {
-			key := dedupKey(item)
-			if key == "" {
-				merged = append(merged, item)
-			} else if !seen[key] {
-				merged = append(merged, item)
-				seen[key] = true
-			}
-		}
-		for _, item := range nfo {
-			key := dedupKey(item)
-			if key == "" {
-				merged = append(merged, item)
-			} else if !seen[key] {
-				merged = append(merged, item)
-				seen[key] = true
+		for _, list := range [2][]T{scraped, nfo} {
+			for _, item := range list {
+				key := dedupKey(item)
+				if key == "" {
+					merged = append(merged, item)
+				} else if !seen[key] {
+					merged = append(merged, item)
+					seen[key] = true
+				}
 			}
 		}
 

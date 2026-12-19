@@ -207,11 +207,6 @@ func newMediaProxyClientForProfile(proxyProfile *models.ProxyProfile, trustedCID
 	return ssrf.NewSSRFSafeClientWithTransport(transport, timeout)
 }
 
-// NewMediaProxyHTTPClient builds an SSRF-hardened HTTP client that honors configured download/global proxy profiles.
-func NewMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, timeout time.Duration) *http.Client {
-	return newMediaProxyClientForProfile(ResolveMediaProxyProfile(globalProxy, downloadProxy), mediaProxyTrustedCIDRs(), timeout, 0)
-}
-
 // NewAdaptiveMediaProxyHTTPClient builds an SSRF-hardened HTTP client that routes each request host
 // using download_proxy, per-scraper DownloadProxyResolver overrides, or global proxy fallback.
 func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration, extraTrustedMediaCIDRs ...string) *http.Client {

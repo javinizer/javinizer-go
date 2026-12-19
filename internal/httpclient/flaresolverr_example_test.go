@@ -76,17 +76,8 @@ func (s *ExampleScraper) fetchMultiplePages(urls []string) (map[string]string, e
 	results := make(map[string]string)
 
 	if s.flaresolverr != nil {
-		// Create a session for cookie persistence
-		sessionID, err := s.flaresolverr.CreateSession()
-		if err != nil {
-			// Fall back to individual requests
-			return s.fetchMultiplePagesDirect(urls)
-		}
-		defer func() { _ = s.flaresolverr.DestroySession(sessionID) }()
-
-		// Fetch all pages using the same session
 		for _, url := range urls {
-			html, cookies, err := s.flaresolverr.ResolveURLWithSession(url, sessionID)
+			html, cookies, err := s.flaresolverr.ResolveURLCtx(context.Background(), url)
 			if err != nil {
 				return nil, err
 			}

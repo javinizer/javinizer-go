@@ -60,22 +60,12 @@ func (bc *browserController) SetDestPath(path string) {
 	}
 }
 
-// GetDestPath returns the destination path.
-func (bc *browserController) GetDestPath() string {
-	return bc.state.destPath
-}
-
 // ToggleFileSelection toggles selection of a file.
 func (bc *browserController) ToggleFileSelection(path string) {
 	bc.state.toggleFileSelection(path)
 	if bc.browser != nil {
 		bc.browser.ToggleSelection(path)
 	}
-}
-
-// GetSelectedFiles returns the list of selected files.
-func (bc *browserController) GetSelectedFiles() []string {
-	return bc.state.getSelectedFiles()
 }
 
 // SetMatchResults sets the match results for files.

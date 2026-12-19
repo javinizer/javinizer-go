@@ -103,6 +103,19 @@ func replacementJournalContainsDestination(op *models.BatchFileOperation, destin
 	return false
 }
 
+func (r *Reverter) restorePrimaryReplacementJournal(ctx context.Context, op *models.BatchFileOperation, restored map[string]bool) *RevertFileResult {
+	primaryRestored, restoreErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
+		return filepath.Clean(destination) == filepath.Clean(op.NewPath)
+	})
+	if restoreErr != nil {
+		return rejectedRevert(op, restoreErr).withRetryable(restoreErr)
+	}
+	for path := range primaryRestored {
+		restored[path] = true
+	}
+	return nil
+}
+
 // restoreReplacementJournal replays an operation's replacement journal in
 // true reverse destination-sequence order (per destination, highest DestSeq
 // first — the sequence is assigned inside the downloader's destination lock,
@@ -1085,18 +1098,8 @@ func restoreOSPath(p string) string {
 //
 //nolint:unused // test-facing error-only shape pinned across waves 7–30; production restore legs ride the wave-31 identity variant.
 func copyRestoreBytes(fs afero.Fs, backup, dest string) error {
-	_, err := copyRestoreBytesIdentity(fs, backup, dest)
+	_, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 	return err
-}
-
-// copyRestoreBytesIdentity is copyRestoreBytes with the restored object's
-// publish-time identity handed back (wave-31, codex local round 1, PR#215
-// finding L1): the caller revalidates that dest still names THAT object
-// before any backup deletion or journal consumption runs.
-//
-//nolint:unused // test-facing identity shape; production restore legs ride the wave-62 facts variant (copyRestoreBytesIdentityFacts) which authenticates the opened backup against the journaled arm-time facts before any bytes reach dest.
-func copyRestoreBytesIdentity(fs afero.Fs, backup, dest string) (restoredDestIdentity, error) {
-	return copyRestoreBytesPublish(fs, backup, dest, fsutil.ReplaceFile, false, nil)
 }
 
 // copyRestoreBytesNoReplace is copyRestoreBytes whose staged publish NEVER
@@ -1117,14 +1120,10 @@ func copyRestoreBytesIdentity(fs afero.Fs, backup, dest string) (restoredDestIde
 // restore refuses rather than falling back to replacing semantics, the
 // backup stays retained, and the journal entry stays unconsumed.
 func copyRestoreBytesNoReplace(fs afero.Fs, backup, dest string) error {
-	_, err := copyRestoreBytesNoReplaceIdentity(fs, backup, dest)
+	_, err := copyRestoreBytesNoReplaceIdentityFacts(fs, backup, dest, nil)
 	return err
 }
 
-// copyRestoreBytesNoReplaceIdentity is copyRestoreBytesNoReplace with the
-// restored object's publish-time identity handed back (wave-31): the sweep's
-// restore-and-consume leg revalidates dest against it before the backup
-// removals and journal consumptions below ever run.
 // copyRestoreBytesNoReplaceIdentityFacts is copyRestoreBytesNoReplaceIdentity
 // with the journaled entry's arm-time facts threaded in (wave-62, finding F1):
 // the sweep's armed restore-and-consume leg authenticates the opened backup
@@ -1132,10 +1131,6 @@ func copyRestoreBytesNoReplace(fs afero.Fs, backup, dest string) error {
 // copyRestoreBytesIdentityFacts for the refusal posture.
 func copyRestoreBytesNoReplaceIdentityFacts(fs afero.Fs, backup, dest string, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
 	return copyRestoreBytesPublish(fs, backup, dest, fsutil.PublishNoReplace, true, entry)
-}
-
-func copyRestoreBytesNoReplaceIdentity(fs afero.Fs, backup, dest string) (restoredDestIdentity, error) {
-	return copyRestoreBytesPublish(fs, backup, dest, fsutil.PublishNoReplace, true, nil)
 }
 
 // copyRestoreBytesIdentityFacts is copyRestoreBytesIdentity with the

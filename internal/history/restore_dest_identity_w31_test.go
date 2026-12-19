@@ -114,7 +114,7 @@ func TestRestoredDestIdentityW31_OSIdentityLegs(t *testing.T) {
 	require.NoError(t, os.WriteFile(backup, []byte("original poster bytes"), 0o644))
 	require.NoError(t, os.Chtimes(backup, fixedW31Time(), fixedW31Time()))
 
-	id, err := copyRestoreBytesIdentity(fs, backup, dest)
+	id, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 	require.NoError(t, err)
 	require.True(t, id.known, "the OsFs publish reports a proven destination identity")
 	require.True(t, restoredDestStillOurs(fs, dest, id), "the untouched destination verifies")
@@ -132,13 +132,13 @@ func TestRestoredDestIdentityW31_OSIdentityLegs(t *testing.T) {
 		"a same-size re-mtimed foreign inode mismatches via dev/inode")
 
 	// Absent destination.
-	id2, err := copyRestoreBytesIdentity(fs, backup, dest)
+	id2, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(dest))
 	require.False(t, restoredDestStillOurs(fs, dest, id2), "a vanished destination never matches")
 
 	// Symlink occupant: the no-follow classifier refuses it outright.
-	id3, err := copyRestoreBytesIdentity(fs, backup, dest)
+	id3, err := copyRestoreBytesIdentityFacts(fs, backup, dest, nil)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(dest))
 	require.NoError(t, os.Symlink(filepath.Join(dir, "nowhere"), dest))
