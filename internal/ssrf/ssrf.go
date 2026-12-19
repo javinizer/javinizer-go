@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -22,6 +23,8 @@ import (
 const (
 	// ProxyTrustedCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private proxy hosts.
 	ProxyTrustedCIDRsEnv = "JAVINIZER_PROXY_TRUSTED_CIDRS"
+	// TrustedMediaCIDRsEnv is the environment variable listing comma-separated CIDRs/IPs allowed for private IPs returned by DNS for claimed scraper media hosts (e.g. TUN/fake-IP VPN pools).
+	TrustedMediaCIDRsEnv = "JAVINIZER_TRUSTED_MEDIA_CIDRS"
 	schemeHTTP           = "http"
 	schemeHTTPS          = "https"
 )
@@ -29,6 +32,47 @@ const (
 // ProxyTrustedCIDRsFromEnv parses ProxyTrustedCIDRsEnv into allowed IP networks and any invalid entries.
 func ProxyTrustedCIDRsFromEnv() ([]*net.IPNet, []string) {
 	return ParseCIDRs(os.Getenv(ProxyTrustedCIDRsEnv))
+}
+
+// TrustedMediaCIDRsFromEnv parses TrustedMediaCIDRsEnv into allowed IP networks and any invalid entries.
+func TrustedMediaCIDRsFromEnv() ([]*net.IPNet, []string) {
+	return ParseCIDRs(os.Getenv(TrustedMediaCIDRsEnv))
+}
+
+var forbiddenConfigMediaCIDRs = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("::ffff:0.0.0.0/104"),
+	netip.MustParsePrefix("::ffff:127.0.0.0/104"),
+	netip.MustParsePrefix("::ffff:169.254.0.0/112"),
+}
+
+// ValidateConfigTrustedMediaCIDRs validates user-configured trusted media CIDRs/IPs,
+// rejecting invalid entries and any range overlapping loopback, link-local, or unspecified networks.
+func ValidateConfigTrustedMediaCIDRs(entries []string) error {
+	for _, raw := range entries {
+		token := strings.TrimSpace(raw)
+		if token == "" || strings.Contains(token, ",") {
+			return fmt.Errorf("invalid CIDR or IP %q", raw)
+		}
+		cidrs, invalid := ParseCIDRs(token)
+		if len(invalid) > 0 || len(cidrs) != 1 {
+			return fmt.Errorf("invalid CIDR or IP %q", raw)
+		}
+		ones, _ := cidrs[0].Mask.Size()
+		addr, _ := netip.AddrFromSlice(cidrs[0].IP)
+		prefix := netip.PrefixFrom(addr, ones).Masked()
+		for _, forbidden := range forbiddenConfigMediaCIDRs {
+			if prefix.Addr().Is4() == forbidden.Addr().Is4() && prefix.Overlaps(forbidden) {
+				return fmt.Errorf("CIDR or IP %q overlaps forbidden range %s (set %s env var to override)", raw, forbidden, TrustedMediaCIDRsEnv)
+			}
+		}
+	}
+	return nil
 }
 
 var (
@@ -163,7 +207,13 @@ func isPrivateIP(ip net.IP) bool {
 
 // CheckURL validates that rawURL uses an http(s) scheme and does not resolve to a private or internal IP address.
 func CheckURL(rawURL string) error {
-	return checkURL(context.Background(), rawURL)
+	return checkURLWithAllowedCIDRs(context.Background(), rawURL, nil)
+}
+
+// CheckURLWithAllowedCIDRs validates that rawURL uses an http(s) scheme and that any resolved
+// private or internal IP addresses fall within allowedCIDRs.
+func CheckURLWithAllowedCIDRs(rawURL string, allowedCIDRs []*net.IPNet) error {
+	return checkURLWithAllowedCIDRs(context.Background(), rawURL, allowedCIDRs)
 }
 
 // CheckProxiedURL validates rawURL statically without local DNS resolution for
@@ -206,6 +256,10 @@ func IsLocalHostname(host string) bool {
 }
 
 func checkURL(ctx context.Context, rawURL string) error {
+	return checkURLWithAllowedCIDRs(ctx, rawURL, nil)
+}
+
+func checkURLWithAllowedCIDRs(ctx context.Context, rawURL string, allowedCIDRs []*net.IPNet) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
@@ -217,7 +271,11 @@ func checkURL(ctx context.Context, rawURL string) error {
 	if host == "" {
 		return fmt.Errorf("SSRF blocked: empty hostname")
 	}
-	_, err = resolvePublicIPs(ctx, host)
+	if len(allowedCIDRs) == 0 {
+		_, err = resolvePublicIPs(ctx, host)
+		return err
+	}
+	_, err = resolveAllowedIPs(ctx, host, allowedCIDRs)
 	return err
 }
 

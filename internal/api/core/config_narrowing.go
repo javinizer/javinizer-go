@@ -33,6 +33,7 @@ type APIConfig struct {
 	ScraperUserAgent    string                    // cfg.Scrapers.UserAgent
 	ScraperReferer      string                    // cfg.Scrapers.Referer
 	ProxyConfig         models.ProxyConfig        // cfg.Scrapers.Proxy — whole struct for proxy test/validation
+	TrustedMediaCIDRs   []string                  // cfg.Scrapers.TrustedMediaCIDRs — opt-in CIDR allowlist for claimed scraper media hosts
 	FlareSolverrConfig  models.FlareSolverrConfig // cfg.Scrapers.FlareSolverr — whole struct for proxy test/validation
 	DownloadProxyConfig models.ProxyConfig        // cfg.Output.Download.DownloadProxy — download-proxy profiles surfaced as download_proxy.profile choices
 	DownloadPoster      bool                      // cfg.Output.Download.DownloadPoster — governs whether apply downloads posters
@@ -116,6 +117,7 @@ type TempNarrowConfig struct {
 	ScraperUserAgent    string             // user-agent for proxied image requests
 	ScraperReferer      string             // referer for proxied image requests
 	ProxyConfig         models.ProxyConfig // scraper proxy config for proxied image fetches
+	TrustedMediaCIDRs   []string           // opt-in CIDR allowlist for claimed scraper media hosts
 	DownloadProxyConfig models.ProxyConfig // download proxy config for proxied image fetches
 	ImageCacheEnabled   bool               // server-side image cache on/off
 	ImageCacheTTLHours  int                // cache TTL in hours
@@ -178,6 +180,7 @@ func (c APIConfig) TempConfig() *TempNarrowConfig {
 		ScraperUserAgent:    c.ScraperUserAgent,
 		ScraperReferer:      c.ScraperReferer,
 		ProxyConfig:         c.ProxyConfig,
+		TrustedMediaCIDRs:   c.TrustedMediaCIDRs,
 		DownloadProxyConfig: c.DownloadProxyConfig,
 		ImageCacheEnabled:   c.ImageCacheEnabled,
 		ImageCacheTTLHours:  c.ImageCacheTTLHours,
@@ -204,7 +207,7 @@ func (c APIConfig) MatcherConfig() *MatcherNarrowConfig {
 // cfg.API.Security.TrustedProxies, cfg.API.Security.ForceSecureCookies,
 // cfg.Server.Host, cfg.Server.Port,
 // cfg.Scrapers.Priority, cfg.Scrapers.UserAgent, cfg.Scrapers.Referer,
-// cfg.Scrapers.Proxy, cfg.Scrapers.FlareSolverr,
+// cfg.Scrapers.Proxy, cfg.Scrapers.TrustedMediaCIDRs, cfg.Scrapers.FlareSolverr,
 // cfg.Metadata.NFO.Feature.Enabled, cfg.Metadata.NFO.Format.FilenameTemplate,
 // cfg.Metadata.NFO.Feature.PerFile, cfg.Metadata.NFO.Format.DisplayTitle,
 // cfg.Metadata.Translation,
@@ -239,6 +242,7 @@ func ConfigFromAppConfig(cfg *config.Config) APIConfig {
 		ScraperUserAgent:    cfg.Scrapers.UserAgent,
 		ScraperReferer:      cfg.Scrapers.Referer,
 		ProxyConfig:         cfg.Scrapers.Proxy,
+		TrustedMediaCIDRs:   cfg.Scrapers.TrustedMediaCIDRs,
 		FlareSolverrConfig:  cfg.Scrapers.FlareSolverr,
 		DownloadProxyConfig: cfg.Output.Download.DownloadProxy,
 		DownloadPoster:      cfg.Output.Download.DownloadPoster,

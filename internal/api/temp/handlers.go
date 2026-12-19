@@ -185,7 +185,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			defer func() { _ = staleFile.Close() }()
 		}
 
-		if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
+		if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, tempCfg.TrustedMediaCIDRs...); err != nil {
 			if staleFile != nil && serveStaleFile(c, staleFile, staleCT) {
 				return
 			}
@@ -199,7 +199,7 @@ func serveTempImage(rt *core.APIRuntime) gin.HandlerFunc {
 			userAgent = config.DefaultUserAgent
 		}
 		referer := resolveTempImageReferer(fetchURL, tempCfg.ScraperReferer)
-		httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
+		httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0, tempCfg.TrustedMediaCIDRs...)
 		defer httpClient.CloseIdleConnections()
 
 		v, ferr, _ := imageCacheGroup.Do(normalizedURL, func() (any, error) {
@@ -289,13 +289,13 @@ func writeImageBody(c *gin.Context, body []byte) {
 }
 
 func serveTempImageUncached(c *gin.Context, tempCfg *core.TempNarrowConfig, downloadURL, rawURL string, resolvers ...models.DownloadProxyResolver) {
-	if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers); err != nil {
+	if err := httpclient.CheckMediaURL(rawURL, tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, tempCfg.TrustedMediaCIDRs...); err != nil {
 		logging.Warnf("image proxy: blocked %s: %v", redactImageURL(downloadURL), err)
 		c.JSON(http.StatusForbidden, gin.H{errorResponseKey: err.Error()})
 		return
 	}
 
-	httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0)
+	httpClient := newTempImageHTTPClient(tempCfg.ProxyConfig, tempCfg.DownloadProxyConfig, resolvers, 60*time.Second, 0, tempCfg.TrustedMediaCIDRs...)
 	defer httpClient.CloseIdleConnections()
 
 	userAgent := tempCfg.ScraperUserAgent

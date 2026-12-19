@@ -58,6 +58,10 @@ func (s *ScrapersConfig) UnmarshalJSON(data []byte) error {
 			if err := json.Unmarshal(rawVal, &s.Browser); err != nil {
 				return fmt.Errorf("failed to unmarshal browser: %w", err)
 			}
+		case "trusted_media_cidrs":
+			if err := json.Unmarshal(rawVal, &s.TrustedMediaCIDRs); err != nil {
+				return fmt.Errorf("trusted_media_cidrs must be an array of strings: %w", err)
+			}
 		default:
 			trimmed := bytes.TrimSpace(rawVal)
 			if bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
@@ -108,6 +112,7 @@ func (s *ScrapersConfig) marshalScrapersMap(effective bool) map[string]any {
 	m["flaresolverr"] = s.FlareSolverr
 	m["scrape_actress"] = s.ScrapeActress
 	m["browser"] = s.Browser
+	m["trusted_media_cidrs"] = s.TrustedMediaCIDRs
 
 	var defaults map[string]models.ScraperSettings
 	if effective && s.resolver != nil {

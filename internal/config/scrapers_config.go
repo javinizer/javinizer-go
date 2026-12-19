@@ -44,9 +44,10 @@ type ScrapersConfig struct {
 	ScrapeActress         bool                                           `yaml:"scrape_actress" json:"scrape_actress"`                   // Global scrape_actress default (opt-out, default: true)
 	Browser               models.BrowserConfig                           `yaml:"browser" json:"browser"`                                 // Global Browser configuration block
 	Proxy                 models.ProxyConfig                             `yaml:"proxy" json:"proxy"`                                     // Default HTTP/SOCKS5 proxy for scraper requests
-	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"`                                             // Canonical per-scraper settings map
-	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"`                                             // Per-scraper validation functions
-	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"`                                             // Injected by Finalize
+	TrustedMediaCIDRs     []string                                       `yaml:"trusted_media_cidrs,omitempty" json:"trusted_media_cidrs,omitempty"`
+	Overrides             map[string]*models.ScraperSettings             `yaml:"-" json:"-"` // Canonical per-scraper settings map
+	validateFns           map[string]func(*models.ScraperSettings) error `yaml:"-" json:"-"` // Per-scraper validation functions
+	resolver              models.ScraperConfigResolverInterface          `yaml:"-" json:"-"` // Injected by Finalize
 }
 
 // Finalize stores the resolver and normalizes per-scraper settings.
@@ -240,6 +241,16 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 			if err := valNode.Decode(&s.Browser); err != nil {
 				return fmt.Errorf("failed to decode browser: %w", err)
 			}
+		case "trusted_media_cidrs":
+			if isNullScalar(valNode) {
+				s.TrustedMediaCIDRs = nil
+				continue
+			}
+			var v []string
+			if err := valNode.Decode(&v); err != nil {
+				return fmt.Errorf("trusted_media_cidrs must be an array of strings: %w", err)
+			}
+			s.TrustedMediaCIDRs = v
 		default:
 			// Scraper entry — decode directly into ScraperSettings.
 			if valNode.Kind == yaml.MappingNode && len(valNode.Content) == 0 {

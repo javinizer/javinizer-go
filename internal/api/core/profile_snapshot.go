@@ -89,9 +89,10 @@ func newPosterManagerFromConfigWithTempDir(fs afero.Fs, cfg *config.Config, regi
 	idleTimeout := time.Duration(cfg.Output.Download.DownloadTimeout) * time.Second
 	globalProxy := cfg.Scrapers.Proxy
 	downloadProxy := cfg.Output.Download.DownloadProxy
-	httpClient := httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy, resolvers, 0, idleTimeout)
+	trustedMediaCIDRs := cfg.Scrapers.TrustedMediaCIDRs
+	httpClient := httpclient.NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy, resolvers, 0, idleTimeout, trustedMediaCIDRs...)
 	return poster.NewPosterManager(fs, tempDir, httpClient, idleTimeout).WithSSRFCheck(func(rawURL string) error {
-		return httpclient.CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers)
+		return httpclient.CheckMediaURL(rawURL, globalProxy, downloadProxy, resolvers, trustedMediaCIDRs...)
 	})
 }
 

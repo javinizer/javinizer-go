@@ -24,6 +24,34 @@ func mediaProxyTrustedCIDRs() []*net.IPNet {
 	return cidrs
 }
 
+func mediaTrustedCIDRs(extra ...string) []*net.IPNet {
+	cidrs, invalid := ssrf.TrustedMediaCIDRsFromEnv()
+	for _, entry := range invalid {
+		logging.Warnf("Ignoring invalid CIDR/IP in %s: %s", ssrf.TrustedMediaCIDRsEnv, entry)
+	}
+	if len(extra) > 0 {
+		extraCIDRs, extraInvalid := ssrf.ParseCIDRs(strings.Join(extra, ","))
+		for _, entry := range extraInvalid {
+			logging.Warnf("Ignoring invalid CIDR/IP in scrapers.trusted_media_cidrs: %s", entry)
+		}
+		cidrs = append(cidrs, extraCIDRs...)
+	}
+	return cidrs
+}
+
+func hostClaimedByScraper(host string, resolvers []models.DownloadProxyResolver) bool {
+	cleanHost := normalizeMediaHost(host)
+	if !isRemoteProxyDNSAllowedHost(cleanHost) {
+		return false
+	}
+	for _, resolver := range resolvers {
+		if _, _, handled := resolver.ResolveDownloadProxyForHost(cleanHost); handled {
+			return true
+		}
+	}
+	return false
+}
+
 func nonEmptyProxyProfile(profile *models.ProxyProfile) *models.ProxyProfile {
 	if profile == nil || strings.TrimSpace(profile.URL) == "" {
 		return nil
@@ -142,7 +170,7 @@ func HostUsesScraperMediaProxy(host string, globalProxy, downloadProxy models.Pr
 // scraper-owned public domain routed through a usable explicit proxy, static
 // URL validation is used so remote proxy DNS resolution is not blocked by
 // local DNS sinkholes or fake-IP pools.
-func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver) error {
+func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, extraTrustedMediaCIDRs ...string) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return ssrf.CheckURL(rawURL)
@@ -150,13 +178,16 @@ func CheckMediaURL(rawURL string, globalProxy, downloadProxy models.ProxyConfig,
 	if _, remoteDNS := HostUsesScraperMediaProxy(parsed.Hostname(), globalProxy, downloadProxy, resolvers); remoteDNS {
 		return ssrf.CheckProxiedURL(rawURL)
 	}
+	if trusted := mediaTrustedCIDRs(extraTrustedMediaCIDRs...); len(trusted) > 0 && hostClaimedByScraper(parsed.Hostname(), resolvers) {
+		return ssrf.CheckURLWithAllowedCIDRs(rawURL, trusted)
+	}
 	return ssrf.CheckURL(rawURL)
 }
 
-func newDirectMediaTransport(idleTimeout time.Duration) *http.Transport {
+func newDirectMediaTransport(idleTimeout time.Duration, allowedCIDRs ...*net.IPNet) *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	ssrf.WrapTransportWithSSRFCheck(tr, 30*time.Second)
+	ssrf.WrapTransportWithAllowedCIDRs(tr, allowedCIDRs, 30*time.Second)
 	ApplyTransportHeaderTimeout(tr, idleTimeout)
 	return tr
 }
@@ -183,24 +214,25 @@ func NewMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, time
 
 // NewAdaptiveMediaProxyHTTPClient builds an SSRF-hardened HTTP client that routes each request host
 // using download_proxy, per-scraper DownloadProxyResolver overrides, or global proxy fallback.
-func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration) *http.Client {
+func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConfig, resolvers []models.DownloadProxyResolver, timeout, idleTimeout time.Duration, extraTrustedMediaCIDRs ...string) *http.Client {
 	trustedCIDRs := mediaProxyTrustedCIDRs()
 	if len(resolvers) == 0 {
 		return newMediaProxyClientForProfile(ResolveMediaProxyProfile(globalProxy, downloadProxy), trustedCIDRs, timeout, idleTimeout)
 	}
 	rt := &adaptiveMediaProxyRoundTripper{
-		globalProxy:   globalProxy,
-		downloadProxy: downloadProxy,
-		resolvers:     resolvers,
-		idleTimeout:   idleTimeout,
-		trustedCIDRs:  trustedCIDRs,
-		clients:       make(map[string]http.RoundTripper),
+		globalProxy:       globalProxy,
+		downloadProxy:     downloadProxy,
+		resolvers:         resolvers,
+		idleTimeout:       idleTimeout,
+		trustedCIDRs:      trustedCIDRs,
+		trustedMediaCIDRs: mediaTrustedCIDRs(extraTrustedMediaCIDRs...),
+		clients:           make(map[string]http.RoundTripper),
 	}
 	return &http.Client{
 		Transport: rt,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if err := CheckMediaURL(req.URL.String(), globalProxy, downloadProxy, resolvers); err != nil {
+			if err := CheckMediaURL(req.URL.String(), globalProxy, downloadProxy, resolvers, extraTrustedMediaCIDRs...); err != nil {
 				return fmt.Errorf("SSRF blocked: redirect to private/internal IP: %w", err)
 			}
 			if len(via) >= 10 {
@@ -212,15 +244,17 @@ func NewAdaptiveMediaProxyHTTPClient(globalProxy, downloadProxy models.ProxyConf
 }
 
 type adaptiveMediaProxyRoundTripper struct {
-	globalProxy   models.ProxyConfig
-	downloadProxy models.ProxyConfig
-	resolvers     []models.DownloadProxyResolver
-	idleTimeout   time.Duration
-	trustedCIDRs  []*net.IPNet
-	mu            sync.Mutex
-	direct        http.RoundTripper
-	clients       map[string]http.RoundTripper
-	transports    []*http.Transport
+	globalProxy       models.ProxyConfig
+	downloadProxy     models.ProxyConfig
+	resolvers         []models.DownloadProxyResolver
+	idleTimeout       time.Duration
+	trustedCIDRs      []*net.IPNet
+	trustedMediaCIDRs []*net.IPNet
+	mu                sync.Mutex
+	direct            http.RoundTripper
+	directTrusted     http.RoundTripper
+	clients           map[string]http.RoundTripper
+	transports        []*http.Transport
 }
 
 func (a *adaptiveMediaProxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -229,7 +263,22 @@ func (a *adaptiveMediaProxyRoundTripper) RoundTrip(req *http.Request) (*http.Res
 		host = req.URL.Hostname()
 	}
 	profile, remoteDNS := HostUsesScraperMediaProxy(host, a.globalProxy, a.downloadProxy, a.resolvers)
+	if profile == nil && len(a.trustedMediaCIDRs) > 0 && hostClaimedByScraper(host, a.resolvers) {
+		return a.directTrustedLocked().RoundTrip(req)
+	}
 	return a.roundTripperForProfile(profile, remoteDNS).RoundTrip(req)
+}
+
+func (a *adaptiveMediaProxyRoundTripper) directTrustedLocked() http.RoundTripper {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.directTrusted != nil {
+		return a.directTrusted
+	}
+	tr := newDirectMediaTransport(a.idleTimeout, a.trustedMediaCIDRs...)
+	a.transports = append(a.transports, tr)
+	a.directTrusted = tr
+	return a.directTrusted
 }
 
 func (a *adaptiveMediaProxyRoundTripper) roundTripperForProfile(profile *models.ProxyProfile, remoteDNS bool) http.RoundTripper {
