@@ -62,157 +62,118 @@ func getTranslationModels(deps *core.APIDeps) gin.HandlerFunc {
 		baseURL := strings.TrimSpace(req.BaseURL)
 		apiKey := resolveTranslationAPIKey(deps, provider, req.APIKey)
 
+		var fetchFn func(context.Context, string, string) ([]string, error)
+		requireAPIKey := true
 		switch provider {
 		case "openai", "openai-compatible":
-			if !isValidBaseHTTPURL(baseURL) {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
-				return
-			}
-			if provider == "openai" && apiKey == "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required for model discovery"})
-				return
-			}
-			models, err := fetchOpenAICompatibleModels(c.Request.Context(), baseURL, apiKey)
-			if err != nil {
-				c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: "Failed to fetch models: " + err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, contracts.TranslationModelsResponse{Models: models})
+			requireAPIKey = provider == "openai"
+			fetchFn = fetchOpenAICompatibleModels
 		case "anthropic":
-			if !isValidBaseHTTPURL(baseURL) {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
-				return
-			}
-			if apiKey == "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required for model discovery"})
-				return
-			}
-			models, err := fetchAnthropicModels(c.Request.Context(), baseURL, apiKey)
-			if err != nil {
-				c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: "Failed to fetch models: " + err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, contracts.TranslationModelsResponse{Models: models})
+			fetchFn = fetchAnthropicModels
 		default:
 			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Only provider=openai, openai-compatible, or anthropic are supported for model discovery"})
 			return
 		}
+		if !isValidBaseHTTPURL(baseURL) {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "base_url must be a valid http(s) URL"})
+			return
+		}
+		if requireAPIKey && apiKey == "" {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "api_key is required for model discovery"})
+			return
+		}
+		models, err := fetchFn(c.Request.Context(), baseURL, apiKey)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, contracts.ErrorResponse{Error: "Failed to fetch models: " + err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, contracts.TranslationModelsResponse{Models: models})
 	}
+}
+
+func fetchTranslationJSON(ctx context.Context, endpoint string, headers map[string]string, timeout time.Duration, upstreamName string) ([]byte, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range headers {
+		httpReq.Header.Set(key, value)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := newTranslationHTTPClient(timeout)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = httpclient.DrainAndClose(resp.Body)
+	}()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationAPIResponseSize))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s returned status %d", upstreamName, resp.StatusCode)
+	}
+	return body, nil
+}
+
+func parseTranslationModels(body []byte) ([]string, error) {
+	var decoded struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return nil, fmt.Errorf("invalid upstream response payload")
+	}
+
+	modelSet := make(map[string]struct{})
+	for _, item := range decoded.Data {
+		model := strings.TrimSpace(item.ID)
+		if model == "" {
+			continue
+		}
+		modelSet[model] = struct{}{}
+	}
+
+	models := make([]string, 0, len(modelSet))
+	for model := range modelSet {
+		models = append(models, model)
+	}
+	sort.Strings(models)
+	if len(models) == 0 {
+		return nil, fmt.Errorf("no models found")
+	}
+
+	return models, nil
 }
 
 func fetchOpenAICompatibleModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
 	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/models"
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	headers := map[string]string{
+		"Authorization": "Bearer " + strings.TrimSpace(apiKey),
+	}
+	body, err := fetchTranslationJSON(ctx, endpoint, headers, 20*time.Second, "upstream")
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := newTranslationHTTPClient(20 * time.Second)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationAPIResponseSize))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream returned status %d", resp.StatusCode)
-	}
-
-	var decoded struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("invalid upstream response payload")
-	}
-
-	modelSet := make(map[string]struct{})
-	for _, item := range decoded.Data {
-		model := strings.TrimSpace(item.ID)
-		if model == "" {
-			continue
-		}
-		modelSet[model] = struct{}{}
-	}
-
-	models := make([]string, 0, len(modelSet))
-	for model := range modelSet {
-		models = append(models, model)
-	}
-	sort.Strings(models)
-	if len(models) == 0 {
-		return nil, fmt.Errorf("no models found")
-	}
-
-	return models, nil
+	return parseTranslationModels(body)
 }
 
 func fetchAnthropicModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
 	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/v1/models"
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	headers := map[string]string{
+		"x-api-key":         strings.TrimSpace(apiKey),
+		"anthropic-version": "2023-06-01",
+	}
+	body, err := fetchTranslationJSON(ctx, endpoint, headers, 20*time.Second, "upstream")
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("x-api-key", strings.TrimSpace(apiKey))
-	httpReq.Header.Set("anthropic-version", "2023-06-01")
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := newTranslationHTTPClient(20 * time.Second)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationAPIResponseSize))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream returned status %d", resp.StatusCode)
-	}
-
-	var decoded struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("invalid upstream response payload")
-	}
-
-	modelSet := make(map[string]struct{})
-	for _, item := range decoded.Data {
-		model := strings.TrimSpace(item.ID)
-		if model == "" {
-			continue
-		}
-		modelSet[model] = struct{}{}
-	}
-
-	models := make([]string, 0, len(modelSet))
-	for model := range modelSet {
-		models = append(models, model)
-	}
-	sort.Strings(models)
-	if len(models) == 0 {
-		return nil, fmt.Errorf("no models found")
-	}
-
-	return models, nil
+	return parseTranslationModels(body)
 }
 
 // getDeepLUsage godoc
@@ -296,29 +257,12 @@ func resolveTranslationAPIKey(deps *core.APIDeps, provider, requestedKey string)
 
 func fetchDeepLUsage(ctx context.Context, baseURL, apiKey string) (*DeepLUsageResponse, error) {
 	endpoint := baseURL + "/v2/usage"
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	headers := map[string]string{
+		"Authorization": "DeepL-Auth-Key " + strings.TrimSpace(apiKey),
+	}
+	body, err := fetchTranslationJSON(ctx, endpoint, headers, 15*time.Second, "deepl")
 	if err != nil {
 		return nil, err
-	}
-	httpReq.Header.Set("Authorization", "DeepL-Auth-Key "+strings.TrimSpace(apiKey))
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	client := newTranslationHTTPClient(15 * time.Second)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTranslationAPIResponseSize))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("deepl returned status %d", resp.StatusCode)
 	}
 
 	var decoded DeepLUsageResponse

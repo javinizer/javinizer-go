@@ -132,17 +132,22 @@ func movieResultToSlimResponse(mr *resultstore.MovieResult, prov *resultstore.Pr
 	return result
 }
 
-// buildBatchJobResponse converts a BatchJobStatus into a full API response with
-// movie data, provenance, and all metadata fields.
-func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobResponse {
-	results := make(map[string]*contracts.BatchFileResult, len(job.Results))
+func convertJobResults[T any](job *worker.BatchJobStatus, convert func(*resultstore.MovieResult, *resultstore.ProvenanceData) *T) map[string]*T {
+	results := make(map[string]*T, len(job.Results))
 	for filePath, fileResult := range job.Results {
 		var prov *resultstore.ProvenanceData
 		if job.Provenance != nil {
 			prov = job.Provenance[filePath]
 		}
-		results[filePath] = movieResultToResponse(fileResult, prov)
+		results[filePath] = convert(fileResult, prov)
 	}
+	return results
+}
+
+// buildBatchJobResponse converts a BatchJobStatus into a full API response with
+// movie data, provenance, and all metadata fields.
+func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobResponse {
+	results := convertJobResults(job, movieResultToResponse)
 
 	base := toBaseResponse(job)
 
@@ -172,14 +177,7 @@ func buildBatchJobResponse(job *worker.BatchJobStatus) *contracts.BatchJobRespon
 // buildBatchJobSlimResponse converts a BatchJobStatus into a slim API response
 // without full movie data, suitable for polling/progress endpoints.
 func buildBatchJobSlimResponse(job *worker.BatchJobStatus) *contracts.BatchJobResponseSlim {
-	results := make(map[string]*contracts.BatchFileResultSlim, len(job.Results))
-	for filePath, fileResult := range job.Results {
-		var prov *resultstore.ProvenanceData
-		if job.Provenance != nil {
-			prov = job.Provenance[filePath]
-		}
-		results[filePath] = movieResultToSlimResponse(fileResult, prov)
-	}
+	results := convertJobResults(job, movieResultToSlimResponse)
 
 	base := toBaseResponse(job)
 

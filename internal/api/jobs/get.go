@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -34,34 +33,6 @@ func getJob(deps JobDeps) gin.HandlerFunc {
 			return
 		}
 
-		job := result.Job
-		item := contracts.JobListItem{
-			ID:             job.ID,
-			Status:         job.Status,
-			TotalFiles:     job.TotalFiles,
-			Completed:      job.Completed,
-			Failed:         job.Failed,
-			OperationCount: result.OpCount,
-			RevertedCount:  result.RevertedCount,
-			NoopCount:      result.NoopCount,
-			Progress:       job.Progress,
-			Destination:    job.Destination,
-			StartedAt:      job.StartedAt.Format(time.RFC3339),
-		}
-
-		if job.CompletedAt != nil {
-			s := job.CompletedAt.Format(time.RFC3339)
-			item.CompletedAt = &s
-		}
-		if job.OrganizedAt != nil {
-			s := job.OrganizedAt.Format(time.RFC3339)
-			item.OrganizedAt = &s
-		}
-		if job.RevertedAt != nil {
-			s := job.RevertedAt.Format(time.RFC3339)
-			item.RevertedAt = &s
-		}
-
-		c.JSON(http.StatusOK, item)
+		c.JSON(http.StatusOK, jobWithStatsToListItem(result))
 	}
 }

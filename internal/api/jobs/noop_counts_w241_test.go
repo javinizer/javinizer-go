@@ -181,7 +181,7 @@ func TestJobStatsW241_NoopCountErrorPropagates(t *testing.T) {
 	require.ErrorContains(t, err, "w241 outage")
 	assert.Nil(t, got)
 
-	listed, err := deps.ListJobsWithStats(context.Background())
+	listed, err := deps.ListJobsWithStatsByStatus(context.Background(), "", 0)
 	require.ErrorContains(t, err, "w241 outage")
 	assert.Nil(t, listed)
 }
