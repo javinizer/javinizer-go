@@ -9,6 +9,61 @@ import {
 	type PosterPreviewOverride,
 } from '../review-utils';
 
+export function editedMoviesKey(jobId: string): string {
+	return `javinizer.review.editedMovies.${jobId}`;
+}
+
+export function posterPreviewOverridesKey(jobId: string): string {
+	return `javinizer.review.posterPreviewOverrides.${jobId}`;
+}
+
+export function removeStoredOverlayPaths(storageKey: string, paths: string[]) {
+	if (paths.length === 0 || typeof sessionStorage === 'undefined') return;
+
+	try {
+		const raw = sessionStorage.getItem(storageKey);
+		if (raw === null) return;
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+
+		let changed = false;
+		for (const filePath of new Set(paths)) {
+			if (Object.prototype.hasOwnProperty.call(parsed, filePath)) {
+				delete parsed[filePath];
+				changed = true;
+			}
+		}
+		if (!changed) return;
+
+		if (Object.keys(parsed).length === 0) {
+			sessionStorage.removeItem(storageKey);
+		} else {
+			sessionStorage.setItem(storageKey, JSON.stringify(parsed));
+		}
+	} catch {
+		// Storage may be unavailable or malformed. Leave it intact for recovery.
+	}
+}
+
+export function persistStoredEditedMovies(
+	jobId: string,
+	editedMovies: ReadonlyMap<string, Movie>,
+): boolean {
+	const remaining: Record<string, Movie> = {};
+	for (const [fp, mv] of editedMovies) remaining[fp] = mv;
+	const key = editedMoviesKey(jobId);
+	try {
+		if (Object.keys(remaining).length > 0) {
+			sessionStorage.setItem(key, JSON.stringify(remaining));
+		} else {
+			sessionStorage.removeItem(key);
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export interface ReviewOverlayStorageDeps {
 	getJobId: () => string;
 	getCurrentResult: () => FileResult | undefined;
@@ -18,10 +73,8 @@ export function createReviewOverlayStorage(deps: ReviewOverlayStorageDeps) {
 	const editedMovies = new SvelteMap<string, Movie>();
 	const posterPreviewOverrides = new SvelteMap<string, PosterPreviewOverride>();
 
-	const editedMoviesStorageKey = $derived(`javinizer.review.editedMovies.${deps.getJobId()}`);
-	const posterPreviewOverridesStorageKey = $derived(
-		`javinizer.review.posterPreviewOverrides.${deps.getJobId()}`,
-	);
+	const editedMoviesStorageKey = $derived(editedMoviesKey(deps.getJobId()));
+	const posterPreviewOverridesStorageKey = $derived(posterPreviewOverridesKey(deps.getJobId()));
 
 	function getEffectiveMovie(filePath: string, original: Movie | null | undefined): Movie | null {
 		if (!original) return null;
