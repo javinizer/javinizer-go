@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +34,9 @@ func TestTrustedMediaCIDRs(t *testing.T) {
 
 	t.Run("allows loopback only for claimed public scraper hosts", func(t *testing.T) {
 		t.Setenv(ssrf.TrustedMediaCIDRsEnv, "127.0.0.1/32")
+		t.Cleanup(ssrf.SetLookupIPForTest(func(string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}))
 		resolvers := []models.DownloadProxyResolver{
 			stubMediaResolver{domains: map[string]bool{"img.example.test": true}},
 		}
@@ -43,26 +45,9 @@ func TestTrustedMediaCIDRs(t *testing.T) {
 		assert.False(t, hostClaimedByScraper("other.example.test", resolvers))
 		assert.True(t, hostClaimedByScraper("img.example.test", resolvers))
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}))
-		defer srv.Close()
-
-		_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
-		require.NoError(t, err)
-
-		origResolver := net.DefaultResolver
-		net.DefaultResolver = &net.Resolver{
-			PreferGo: true,
-			Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "udp", "127.0.0.1:1")
-			},
-		}
-		net.DefaultResolver = origResolver
-
-		assert.Error(t, CheckMediaURL("http://127.0.0.1:"+port+"/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, resolvers))
-
-		_ = CheckMediaURL("http://img.example.test/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, resolvers)
+		assert.Error(t, CheckMediaURL("http://127.0.0.1:8080/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, resolvers))
+		assert.Error(t, CheckMediaURL("http://other.example.test/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, resolvers))
+		assert.NoError(t, CheckMediaURL("http://img.example.test/a.jpg", models.ProxyConfig{}, models.ProxyConfig{}, resolvers))
 	})
 
 	t.Run("directTrustedLocked caches transport per roundTripper", func(t *testing.T) {
