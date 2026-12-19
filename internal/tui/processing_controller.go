@@ -69,7 +69,7 @@ func (pc *processingController) StartProcessing(ctx context.Context) error {
 	logging.Debugf("Selected %d items (including children of directories) out of %d files", len(selectedItems), len(bs.files))
 
 	// ProcessFiles is non-blocking (submits via runner.Go), so call it directly.
-	if err := pc.sortSvc.ProcessFiles(ctx, selectedItems, bs.matchResults); err != nil {
+	if err := pc.sortSvc.ProcessFiles(ctx, selectedItems, bs.matchResults, pc.sortSvc.LoadOptions()); err != nil {
 		pc.deps.addLog("error", pc.deps.loc("TUILogProcessingError", map[string]any{"Error": err.Error()}))
 		pc.taskTracker.finishProcessing()
 		return err

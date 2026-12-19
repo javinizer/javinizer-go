@@ -39,6 +39,7 @@ type TUIModelConfig struct {
 	Language            string
 	MaxWorkers          int
 	MoveFiles           bool
+	NFOEnabled          *bool
 }
 
 // settingsSnapshot holds all mutable processing options as a single struct.
@@ -482,6 +483,9 @@ func New(cfg TUIModelConfig) *Model {
 		startTime:    time.Now(),
 	}
 	m.settingsMgr.setLanguage(cfg.Language)
+	if cfg.NFOEnabled != nil {
+		m.settingsMgr.snapshot.NFOEnabled = *cfg.NFOEnabled
+	}
 
 	prefs := resolveLanguagePreferences(cfg.Language)
 	if loc, err := localization.New(prefs...); err == nil {

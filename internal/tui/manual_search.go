@@ -122,22 +122,19 @@ func (ms *manualSearchModal) executeManualSearch() *manualSearchModal {
 	if parsed.IsURL && parsed.ScraperHint != "" {
 		selectedScrapers = reorderWithPriority(selectedScrapers, parsed.ScraperHint)
 	}
-	originalOpts := ms.deps.SortSvc.LoadOptions()
-	runOpts := originalOpts
+	runOpts := ms.deps.SortSvc.LoadOptions()
 	runOpts.CustomScraperPriority = append([]string(nil), selectedScrapers...)
 	runOpts.OrganizeEnabled = false
 	runOpts.NFOEnabled = false
-	ms.deps.SortSvc.SetOptions(runOpts)
 	manualMatch := models.FileMatchInfo{Path: "manual-search", Name: parsed.ID, MovieID: parsed.ID}
 	ctx := context.Background()
 	files := []fileItem{{Path: "manual-search", Name: parsed.ID, Matched: true, ID: parsed.ID}}
 	matches := map[string]models.FileMatchInfo{"manual-search": manualMatch}
-	if err := ms.deps.SortSvc.ProcessFiles(ctx, files, matches); err != nil {
+	if err := ms.deps.SortSvc.ProcessFiles(ctx, files, matches, runOpts); err != nil {
 		ms.deps.AddLog("error", fmt.Sprintf("Failed to start manual search: %v", err))
 	} else {
 		ms.deps.AddLog("info", fmt.Sprintf("Started manual search for %s with scrapers: %v (metadata + downloads only)", parsed.ID, selectedScrapers))
 	}
-	ms.deps.SortSvc.SetOptions(originalOpts)
 	ms.showing = false
 	ms.input.SetValue("")
 	ms.input.Blur()

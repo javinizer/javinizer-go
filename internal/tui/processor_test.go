@@ -43,81 +43,6 @@ func testJobBuilder(t *testing.T, cfg *config.Config, registry *scraperutil.Scra
 	return factoryJobBuilder(worker.NewBatchJobFactory(nil, wf, m, pg, worker.BatchJobConfig{}, nil))
 }
 
-// TestSetGetCustomScrapers_DefensiveCopy verifies defensive copying behavior
-func TestSetGetCustomScrapers_DefensiveCopy(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name           string
-		setScrapers    []string
-		modifyOriginal bool
-		expectedGet    []string
-	}{
-		{
-			name:           "nil scrapers",
-			setScrapers:    nil,
-			modifyOriginal: false,
-			expectedGet:    nil,
-		},
-		{
-			name:           "empty scrapers",
-			setScrapers:    []string{},
-			modifyOriginal: false,
-			expectedGet:    nil, // Empty slice becomes nil after defensive copy
-		},
-		{
-			name:           "single scraper",
-			setScrapers:    []string{"r18dev"},
-			modifyOriginal: false,
-			expectedGet:    []string{"r18dev"},
-		},
-		{
-			name:           "multiple scrapers",
-			setScrapers:    []string{"r18dev", "dmm"},
-			modifyOriginal: false,
-			expectedGet:    []string{"r18dev", "dmm"},
-		},
-		{
-			name:           "modify original after set",
-			setScrapers:    []string{"r18dev", "dmm"},
-			modifyOriginal: true,
-			expectedGet:    []string{"r18dev", "dmm"}, // Should still be original
-		},
-	}
-
-	for _, tt := range tests {
-		tt := tt // Rebind for parallel subtest
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Create minimal coordinator (only need to test Set/Get)
-			pc := &processingCoordinator{}
-			pc.opts.Store(ProcessorOptions{})
-
-			// Set scrapers
-			pc.SetCustomScrapers(tt.setScrapers)
-
-			// Modify original if requested
-			if tt.modifyOriginal && tt.setScrapers != nil && len(tt.setScrapers) > 0 {
-				tt.setScrapers[0] = "modified"
-			}
-
-			// Get scrapers
-			got := pc.GetCustomScrapers()
-
-			// Verify
-			assert.Equal(t, tt.expectedGet, got)
-
-			// Verify modifying returned slice doesn't affect internal state
-			if len(got) > 0 {
-				got[0] = "external-modification"
-				gotAgain := pc.GetCustomScrapers()
-				assert.Equal(t, tt.expectedGet, gotAgain, "Internal state should not be affected by external modification")
-			}
-		})
-	}
-}
-
 // TestSetOptions verifies configuration methods update state correctly
 func TestSetOptions(t *testing.T) {
 	t.Parallel()
@@ -857,7 +782,7 @@ func TestProcessFiles_SkipsDirectories(t *testing.T) {
 	}
 	matches := map[string]models.FileMatchInfo{}
 
-	err := pc.ProcessFiles(context.Background(), files, matches)
+	err := pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	assert.Equal(t, 0, mockR.goCalled, "Should not submit tasks for directories")
@@ -874,7 +799,7 @@ func TestProcessFiles_SkipsUnmatched(t *testing.T) {
 	}
 	matches := map[string]models.FileMatchInfo{}
 
-	err := pc.ProcessFiles(context.Background(), files, matches)
+	err := pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	assert.Equal(t, 0, mockR.goCalled, "Should not submit tasks for unmatched files")
@@ -892,7 +817,7 @@ func TestProcessFiles_SkipsMissingMatches(t *testing.T) {
 		// No entry for /video1.mp4
 	}
 
-	err := pc.ProcessFiles(context.Background(), files, matches)
+	err := pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	assert.Equal(t, 0, mockR.goCalled, "Should not submit tasks for files missing match data")
@@ -906,7 +831,7 @@ func TestProcessFiles_EmptyFileList(t *testing.T) {
 	files := []fileItem{}
 	matches := map[string]models.FileMatchInfo{}
 
-	err := pc.ProcessFiles(context.Background(), files, matches)
+	err := pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	assert.Equal(t, 0, mockR.goCalled, "Should not submit tasks for empty file list")
@@ -944,7 +869,7 @@ func TestProcessFiles_SubmitError_Propagates(t *testing.T) {
 		"/video1.mp4": {MovieID: "IPX-123"},
 	}
 
-	err = pc.ProcessFiles(context.Background(), files, matches)
+	err = pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to start batch process")
@@ -985,7 +910,7 @@ func TestProcessFiles_ValidFiles_SubmitsTask(t *testing.T) {
 		"/video2.mp4": {MovieID: "IPX-456"},
 	}
 
-	err = pc.ProcessFiles(context.Background(), files, matches)
+	err = pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	// With BatchJob migration, a single batch task is submitted (not per-file)
@@ -1031,7 +956,7 @@ func TestProcessFiles_NilDependencies(t *testing.T) {
 			files := []fileItem{{Path: "/video1.mp4", IsDir: false, Matched: true}}
 			matches := map[string]models.FileMatchInfo{"/video1.mp4": {MovieID: "IPX-123"}}
 
-			err := tt.pc.ProcessFiles(context.Background(), files, matches)
+			err := tt.pc.ProcessFiles(context.Background(), files, matches, tt.pc.loadOptions())
 
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), tt.expectedErr)
@@ -1061,7 +986,7 @@ func TestProcessFiles_ContextCancellation(t *testing.T) {
 		"/video2.mp4": {MovieID: "IPX-456"},
 	}
 
-	err := pc.ProcessFiles(ctx, files, matches)
+	err := pc.ProcessFiles(ctx, files, matches, pc.loadOptions())
 
 	// ProcessFiles still succeeds in submitting the batch task;
 	// context cancellation is handled by BatchJob internally
@@ -1093,7 +1018,6 @@ func TestProcessFiles_CustomScrapers_DefensiveCopy(t *testing.T) {
 		registry:  registry,
 	}
 	pc.opts.Store(ProcessorOptions{})
-	pc.SetCustomScrapers([]string{"r18dev", "dmm"})
 	pc.SetOptions(ProcessorOptions{DestPath: "/dest", MoveFiles: true, CustomScraperPriority: []string{"r18dev", "dmm"}})
 
 	files := []fileItem{
@@ -1103,14 +1027,9 @@ func TestProcessFiles_CustomScrapers_DefensiveCopy(t *testing.T) {
 		"/video1.mp4": {MovieID: "IPX-123"},
 	}
 
-	err = pc.ProcessFiles(context.Background(), files, matches)
+	err = pc.ProcessFiles(context.Background(), files, matches, pc.loadOptions())
 
 	assert.NoError(t, err)
 	// With BatchJob migration, a single batch task is submitted
 	assert.Equal(t, 1, mockR.goCalled)
-
-	// Custom scrapers are passed to the batch task via processingCoordinator
-	// The defensive copy is made by the coordinator's SetCustomScrapers method
-	pc.SetCustomScrapers([]string{"modified"})
-	assert.Equal(t, []string{"modified"}, pc.loadOptions().CustomScraperPriority, "Should be updated via Store")
 }

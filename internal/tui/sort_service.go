@@ -15,10 +15,11 @@ import (
 // package defines the interface it needs, and the implementation wraps the
 // concrete dependencies.
 type SortService interface {
-	// ProcessFiles starts asynchronous processing of matched files.
+	// ProcessFiles starts asynchronous processing of matched files using the
+	// immutable options snapshot passed by the caller.
 	// The caller receives progress events through the forward channel returned
 	// by NewSortService (consumed via a SortEventSubscriber wired in eventSubscriber).
-	ProcessFiles(ctx context.Context, files []fileItem, matches map[string]models.FileMatchInfo) error
+	ProcessFiles(ctx context.Context, files []fileItem, matches map[string]models.FileMatchInfo, opts ProcessorOptions) error
 
 	// Wait blocks until all submitted tasks have completed.
 	Wait() error
@@ -38,11 +39,6 @@ type SortService interface {
 
 	// SetConfig applies the full TUIProcessorConfig snapshot.
 	SetConfig(cfg TUIProcessorConfig)
-
-	// --- Custom scraper support (for manual search) ---
-
-	SetCustomScrapers(scrapers []string)
-	GetCustomScrapers() []string
 
 	// Registry returns the scraper registry for enumerating available scrapers.
 	Registry() scrape.ScraperInstanceResolver

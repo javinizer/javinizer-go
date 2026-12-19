@@ -194,6 +194,7 @@ func run(cmd *cobra.Command, args []string) error {
 		DownloadExtrafanart: cfg.Output.Download.DownloadExtrafanart,
 		Language:            cfg.UI.Language,
 		MaxWorkers:          cfg.Performance.MaxWorkers,
+		NFOEnabled:          &cfg.Metadata.NFO.Feature.Enabled,
 	})
 	model.Configure(tui.RuntimeOptions{
 		ConfigPath: configFile,
