@@ -824,11 +824,11 @@
 <!-- Edit/Add Actress Modal -->
 {#if showEditModal}
 	<div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" use:portalToBody in:fade|local={{ duration: 140 }} out:fade|local={{ duration: 120 }}>
-		<div in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }} out:scale|local={{ start: 1, opacity: 0.75, duration: 130, easing: quintOut }} class="w-full max-w-2xl">
+		<div role="dialog" aria-modal="true" aria-labelledby="actress-editor-modal-title" in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }} out:scale|local={{ start: 1, opacity: 0.75, duration: 130, easing: quintOut }} class="w-full max-w-2xl">
 			<Card class="w-full flex flex-col max-h-[90vh]">
 			<!-- Header -->
 			<div class="p-6 border-b flex items-center justify-between">
-				<h2 class="text-xl font-bold">
+				<h2 id="actress-editor-modal-title" class="text-xl font-bold">
 					{editingIndex !== null ? m.editor_edit_actress() : m.editor_add_actress()}
 				</h2>
 				<Button variant="ghost" size="icon" onclick={cancelEdit}>
