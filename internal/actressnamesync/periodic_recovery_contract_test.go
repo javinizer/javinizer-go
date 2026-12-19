@@ -138,7 +138,7 @@ func TestPeriodicRecoveryDiscoversDurableJobWithoutWake(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, review.Proposals, 1)
 	// A durable enqueue outside this worker has no in-process wake notification.
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "periodic-confirmed", *review, snapshot, time.Now().UTC())
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "periodic-confirmed", *review, snapshot, time.Now().UTC(), database.ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Len(t, job.Tasks, 1)
 	require.Equal(t, "pending", job.Tasks[0].Status)

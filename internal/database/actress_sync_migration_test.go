@@ -9,7 +9,7 @@ import (
 
 func TestConfirmedNameSyncMigrationPreservesHistoryButRevokesOnRollback(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "migration-receipt", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "migration-receipt", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "old-worker", now, time.Minute)
 	require.NoError(t, err)
@@ -41,6 +41,6 @@ func TestConfirmedNameSyncMigrationPreservesHistoryButRevokesOnRollback(t *testi
 	var protected bool
 	require.NoError(t, db.Raw("SELECT protected FROM actress_sync_name_guards WHERE actress_id = ?", review.Proposals[0].ActressID).Scan(&protected).Error)
 	require.True(t, protected)
-	_, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "cannot-regrant-after-rollback", review, snapshot, now)
+	_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "cannot-regrant-after-rollback", review, snapshot, now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncProtected)
 }

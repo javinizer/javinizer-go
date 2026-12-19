@@ -49,21 +49,6 @@ func (r *memoryContentIDRepository) Delete(_ context.Context, searchID string) e
 	return nil
 }
 
-func (r *memoryContentIDRepository) GetAllPaginated(ctx context.Context, limit, offset int) ([]models.ContentIDMapping, error) {
-	all, err := r.GetAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if offset >= len(all) {
-		return []models.ContentIDMapping{}, nil
-	}
-	end := len(all)
-	if limit > 0 && offset+limit < end {
-		end = offset + limit
-	}
-	return all[offset:end], nil
-}
-
 func (r *memoryContentIDRepository) GetAll(ctx context.Context) ([]models.ContentIDMapping, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -80,8 +65,4 @@ func (r *memoryContentIDRepository) GetAll(ctx context.Context) ([]models.Conten
 		result = append(result, r.mappings[key])
 	}
 	return result, nil
-}
-
-func (r *memoryContentIDRepository) GetAllChunked(ctx context.Context, _ int) ([]models.ContentIDMapping, error) {
-	return r.GetAll(ctx)
 }

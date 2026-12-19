@@ -131,7 +131,9 @@ func TestStandaloneCreditAndCollisionImmediatelyMaintainCandidateQuarantine(t *t
 		require.NoError(t, recomputeActressCandidateQuarantineTx(db.DB))
 		require.NoError(t, db.First(&candidate, candidate.ID).Error)
 		require.True(t, candidate.AmbiguityQuarantined)
-		require.NoError(t, NewMovieCreditRepository(db).DeleteByIDTx(db.DB, credit.ID))
+		require.NoError(t, runCandidateQuarantineMutationTx(db.DB, func(scoped *gorm.DB) error {
+			return NewMovieCreditRepository(db).deleteDeferredTx(scoped, credit.MovieContentID, credit.ActressID)
+		}))
 		require.NoError(t, db.First(&candidate, candidate.ID).Error)
 		require.False(t, candidate.AmbiguityQuarantined)
 	})

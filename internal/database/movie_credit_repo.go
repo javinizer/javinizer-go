@@ -19,7 +19,6 @@ func movieCreditLabel(c models.MovieCredit) string {
 	return fmt.Sprintf("%s/%d", c.MovieContentID, c.ActressID)
 }
 
-// NewMovieCreditRepository constructs a repository backed by the given database handle.
 // NewMovieCreditRepository constructs a MovieCreditRepository backed by the given DB.
 func NewMovieCreditRepository(db *DB) *MovieCreditRepository {
 	return &MovieCreditRepository{
@@ -67,21 +66,6 @@ func (r *MovieCreditRepository) FindByCreditID(ctx context.Context, creditID uin
 			return nil, fmt.Errorf("find movie credit %d: %w", creditID, ErrNotFound)
 		}
 		return nil, wrapDBErr("find", fmt.Sprintf("movie credit %d", creditID), err)
-	}
-	return &credit, nil
-}
-
-// FindByMovieAndActress loads a single credit by its movie/actress pair.
-func (r *MovieCreditRepository) FindByMovieAndActress(ctx context.Context, movieContentID string, actressID uint) (*models.MovieCredit, error) {
-	var credit models.MovieCredit
-	err := r.GetDB().WithContext(ctx).
-		Preload("Actress").
-		First(&credit, "movie_content_id = ? AND actress_id = ?", movieContentID, actressID).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("find movie credit %s/%d: %w", movieContentID, actressID, ErrNotFound)
-		}
-		return nil, wrapDBErr("find", fmt.Sprintf("movie credit %s/%d", movieContentID, actressID), err)
 	}
 	return &credit, nil
 }
@@ -137,27 +121,6 @@ func (r *MovieCreditRepository) deleteDeferredTx(tx *gorm.DB, movieContentID str
 		return wrapDBErr("delete", fmt.Sprintf("movie credit %s/%d", movieContentID, actressID), err)
 	}
 	return nil
-}
-
-// DeleteTx atomically deletes a credit and finalizes candidate quarantine.
-func (r *MovieCreditRepository) DeleteTx(tx *gorm.DB, movieContentID string, actressID uint) error {
-	return runCandidateQuarantineMutationTx(tx, func(scoped *gorm.DB) error {
-		return r.deleteDeferredTx(scoped, movieContentID, actressID)
-	})
-}
-
-func (r *MovieCreditRepository) deleteByIDDeferredTx(tx *gorm.DB, id uint) error {
-	if err := tx.Delete(&models.MovieCredit{}, id).Error; err != nil {
-		return wrapDBErr("delete", fmt.Sprintf("movie credit %d", id), err)
-	}
-	return nil
-}
-
-// DeleteByIDTx atomically deletes a credit and finalizes candidate quarantine.
-func (r *MovieCreditRepository) DeleteByIDTx(tx *gorm.DB, id uint) error {
-	return runCandidateQuarantineMutationTx(tx, func(scoped *gorm.DB) error {
-		return r.deleteByIDDeferredTx(scoped, id)
-	})
 }
 
 // UpdateOverride sets a per-movie display override on a credit and marks it user-owned.
@@ -223,27 +186,4 @@ func (r *MovieCreditRepository) ReassignCredit(ctx context.Context, credit *mode
 		}
 		return mutateMovieRenderInputsTx(tx, []string{source.MovieContentID}, func() error { return reassignCreditTx(tx, &source, targetActressID) })
 	})
-}
-
-// CountByActress returns the number of credits held by an actress.
-func (r *MovieCreditRepository) CountByActress(ctx context.Context, actressID uint) (int64, error) {
-	var count int64
-	if err := r.GetDB().WithContext(ctx).Model(&models.MovieCredit{}).
-		Where("actress_id = ?", actressID).Count(&count).Error; err != nil {
-		return 0, wrapDBErr("count", fmt.Sprintf("credits for actress %d", actressID), err)
-	}
-	return count, nil
-}
-
-// ListByActress returns all credits held by an actress, newest first.
-func (r *MovieCreditRepository) ListByActress(ctx context.Context, actressID uint) ([]models.MovieCredit, error) {
-	var credits []models.MovieCredit
-	err := r.GetDB().WithContext(ctx).
-		Where("actress_id = ?", actressID).
-		Order("updated_at DESC").
-		Find(&credits).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("credits for actress %d", actressID), err)
-	}
-	return credits, nil
 }

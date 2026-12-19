@@ -17,7 +17,7 @@ func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &models.ContentIDMapping{
 		SearchID: "ABP-420", ContentID: "abp00420", Source: "dmm",
 	}))
-	before, err := repo.GetAllChunked(ctx, 100)
+	before, err := repo.GetAll(ctx)
 	require.NoError(t, err)
 	require.Len(t, before, 1)
 	require.Equal(t, "ABP-420", before[0].SearchID)
@@ -78,7 +78,7 @@ func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
 	require.Equal(t, wantRequests, requested)
 	_, err = repo.FindBySearchID(ctx, "IPX-535")
 	require.True(t, database.IsNotFound(err), "a miss must remain uncached: %v", err)
-	afterMiss, err := repo.GetAllChunked(ctx, 100)
+	afterMiss, err := repo.GetAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, before, afterMiss, "a miss must preserve every persisted field of unrelated mappings")
 
@@ -99,7 +99,7 @@ func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
 	require.Equal(t, "dmm", cached.Source)
 	require.NotZero(t, cached.ID)
 	require.False(t, cached.CreatedAt.IsZero())
-	afterRecovery, err := repo.GetAllChunked(ctx, 100)
+	afterRecovery, err := repo.GetAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []models.ContentIDMapping{before[0], *cached}, afterRecovery,
 		"recovery must add only the verified target, preserving the unrelated row")
@@ -108,7 +108,7 @@ func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ipx00535", got)
 	require.Equal(t, wantRequests, requested, "a cache hit must perform no HTTP requests")
-	afterCacheHit, err := repo.GetAllChunked(ctx, 100)
+	afterCacheHit, err := repo.GetAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, afterRecovery, afterCacheHit, "a cache hit must not rewrite persisted mappings")
 }

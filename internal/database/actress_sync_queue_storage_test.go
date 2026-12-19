@@ -31,7 +31,7 @@ func TestOfflineNameSyncQueueStorageFailuresPropagateAndRollback(t *testing.T) {
 			var lease *ActressSyncLease
 			var err error
 			if fault.operation != "submit" {
-				job, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "queue-storage", review, snapshot, now)
+				job, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "queue-storage", review, snapshot, now, ActressSyncQueueLimits{})
 				require.NoError(t, err)
 			}
 			if fault.operation == "postclaim" || fault.operation == "preclaim-expired" {
@@ -46,7 +46,7 @@ func TestOfflineNameSyncQueueStorageFailuresPropagateAndRollback(t *testing.T) {
 			var result any
 			switch fault.operation {
 			case "submit":
-				result, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "queue-storage", review, snapshot, now)
+				result, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "queue-storage", review, snapshot, now, ActressSyncQueueLimits{})
 			case "due":
 				result, err = repo.DueOfflineNameSyncJobs(t.Context(), now, "", 1)
 			case "history":

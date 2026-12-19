@@ -13,6 +13,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/stretchr/testify/require"
@@ -116,7 +117,7 @@ func TestBatchMovieSaveDoesNotUndoCollisionRelinkWithStaleSnapshot(t *testing.T)
 	targetAfter, err := repos.ActressRepo.FindByID(ctx, target.ID)
 	require.NoError(t, err)
 	require.Equal(t, target.FullName(), targetAfter.FullName())
-	credits, err := repos.MovieCreditRepo.ListByMovie(ctx, movie.ContentID)
+	credits, err := database.NewMovieCreditRepository(db).ListByMovie(ctx, movie.ContentID)
 	require.NoError(t, err)
 	var targetCredit, sourceCredit *models.MovieCredit
 	for i := range credits {
@@ -197,7 +198,7 @@ func TestBatchMovieSaveRejectsExplicitStaleCastAfterCollisionRelink(t *testing.T
 	require.Len(t, persisted.Actresses, 1)
 	require.Equal(t, target.ID, persisted.Actresses[0].ID)
 	require.Equal(t, "Before", persisted.Title)
-	credits, err := repos.MovieCreditRepo.ListByMovie(ctx, movie.ContentID)
+	credits, err := database.NewMovieCreditRepository(db).ListByMovie(ctx, movie.ContentID)
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	require.Equal(t, target.ID, credits[0].ActressID)

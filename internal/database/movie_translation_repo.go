@@ -38,14 +38,6 @@ func (r *movieTranslationRepository) UpsertTx(tx *gorm.DB, translation *models.M
 	return r.base.upsertTx(tx, translation)
 }
 
-func (r *movieTranslationRepository) FindByMovieAndLanguage(ctx context.Context, movieID, language string) (*models.MovieTranslation, error) {
-	return r.base.findByOwnerAndLanguage(ctx, movieID, language)
-}
-
-func (r *movieTranslationRepository) FindAllByMovie(ctx context.Context, movieID string) ([]models.MovieTranslation, error) {
-	return r.base.findAllByOwner(ctx, movieID)
-}
-
 func (r *movieTranslationRepository) Delete(ctx context.Context, movieID, language string) error {
 	return r.base.deleteByOwnerAndLanguage(ctx, movieID, language)
 }

@@ -96,7 +96,7 @@ func TestGateOnlyReleasesRealApplyAndRestartPreservesReceipt(t *testing.T) {
 	a := f.Actors["managed"]
 	review, err := repo.ReviewOfflineNameSync(t.Context(), []database.ActressSyncChoice{{ActressID: a.ID, SourceKey: a.SourceKey}}, s, actresssync.Options{Now: time.Now(), MaxAge: 24 * time.Hour, MaxActors: 8})
 	require.NoError(t, err)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "fixture-confirm", *review, s, time.Now())
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "fixture-confirm", *review, s, time.Now(), database.ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	gate := &gatedRepository{ActressRepository: repo, root: root, pauseAfter: 0}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -128,7 +128,7 @@ func TestGateOnlyReleasesRealApplyAndRestartPreservesReceipt(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db2.Close() }()
 	repo2 := database.NewActressRepository(db2)
-	duplicate, err := repo2.SubmitConfirmedOfflineNameSync(t.Context(), "fixture-confirm", *review, nil, time.Now())
+	duplicate, err := repo2.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "fixture-confirm", *review, nil, time.Now(), database.ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.Equal(t, job.ID, duplicate.ID)
 	require.Equal(t, "applied", duplicate.Tasks[0].Status)

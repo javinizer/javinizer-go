@@ -786,22 +786,6 @@ func TestCovBoost2_CIDMappingGetAll_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestCovBoost2_CIDMappingGetAllPaginated_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewContentIDMappingRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE content_id_mappings").Error)
-	_, err := repo.GetAllPaginated(context.TODO(), 10, 0)
-	assert.Error(t, err)
-}
-
-func TestCovBoost2_CIDMappingGetAllChunked_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
-	repo := NewContentIDMappingRepository(db)
-	require.NoError(t, db.DB.Exec("DROP TABLE content_id_mappings").Error)
-	_, err := repo.GetAllChunked(context.TODO(), 100)
-	assert.Error(t, err)
-}
-
 // =====================================================================
 // BaseRepository — additional coverage for NewBaseRepository at 66.7%
 // and other methods
@@ -1335,7 +1319,7 @@ func TestCovBoost2_MovieTranslationUpsertTx_NonRecordNotFoundErr(t *testing.T) {
 func TestCovBoost2_MovieTranslationFindByMovieAndLanguage_NotFound(t *testing.T) {
 	db := covDB2(t)
 	repo := newMovieTranslationRepository(db)
-	_, err := repo.FindByMovieAndLanguage(context.TODO(), "nonexistent-mov", "en")
+	_, err := repo.base.findByOwnerAndLanguage(context.TODO(), "nonexistent-mov", "en")
 	assert.Error(t, err)
 }
 
@@ -1343,7 +1327,7 @@ func TestCovBoost2_MovieTranslationFindAllByMovie_ErrorBranch(t *testing.T) {
 	db := covDB2(t)
 	repo := newMovieTranslationRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE movie_translations").Error)
-	_, err := repo.FindAllByMovie(context.TODO(), "mov-1")
+	_, err := repo.base.findAllByOwner(context.TODO(), "mov-1")
 	assert.Error(t, err)
 }
 

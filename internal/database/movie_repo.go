@@ -155,17 +155,8 @@ func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context,
 	}
 	var authoritative *models.Movie
 	if err := r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
+		movie, err := r.verifyArtifactPublicationFenceTx(ctx, tx, contentID, expectedGeneration)
 		if err != nil {
-			return err
-		}
-		if movie.RenderGeneration != expectedGeneration {
-			return fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
-		}
-		if err := rejectBlockedArtifactPublicationTx(ctx, tx, contentID); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
 			return err
 		}
 		authoritative = movie
@@ -185,17 +176,7 @@ func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context,
 	// A concurrent generation or collision change rejects finalization. The
 	// caller then compensates the already-journaled filesystem transaction.
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
-		if err != nil {
-			return err
-		}
-		if movie.RenderGeneration != expectedGeneration {
-			return fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
-		}
-		if err := rejectBlockedArtifactPublicationTx(ctx, tx, contentID); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
+		if _, err := r.verifyArtifactPublicationFenceTx(ctx, tx, contentID, expectedGeneration); err != nil {
 			return err
 		}
 		cleaned := tx.WithContext(ctx).Model(&models.Movie{}).
@@ -209,6 +190,23 @@ func (r *MovieRepository) WithApplyArtifactPublicationFence(ctx context.Context,
 		}
 		return nil
 	})
+}
+
+func (r *MovieRepository) verifyArtifactPublicationFenceTx(ctx context.Context, tx *gorm.DB, contentID string, expectedGeneration int64) (*models.Movie, error) {
+	movie, err := r.lockAndLoadArtifactPublicationMovie(ctx, tx, contentID)
+	if err != nil {
+		return nil, err
+	}
+	if movie.RenderGeneration != expectedGeneration {
+		return nil, fmt.Errorf("%w: movie %s expected %d, found %d", ErrApplyPublicationStale, contentID, expectedGeneration, movie.RenderGeneration)
+	}
+	if err := rejectBlockedArtifactPublicationTx(ctx, tx, contentID); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return movie, nil
 }
 
 func rejectBlockedArtifactPublicationTx(ctx context.Context, tx *gorm.DB, contentID string) error {

@@ -188,7 +188,7 @@ func TestResolutionAndCollisionRollBackWhenQuarantineFinalizationFails(t *testin
 func TestCollisionTransactionBoundariesAndFaults(t *testing.T) {
 	t.Run("resolve and close finalize", func(t *testing.T) {
 		db, service, credit, collision := collisionFixture(t)
-		require.NoError(t, service.Collisions.ResolveTx(db.DB, collision.ID, models.CollisionResolutionKeepIdentity))
+		require.NoError(t, service.Collisions.Resolve(context.Background(), collision.ID, models.CollisionResolutionKeepIdentity))
 		require.NoError(t, db.First(&collision, collision.ID).Error)
 		require.Equal(t, models.CollisionStatusResolved, collision.Status)
 		require.NoError(t, db.Model(&collision).Updates(map[string]interface{}{colStatus: models.CollisionStatusOpen, colResolution: ""}).Error)

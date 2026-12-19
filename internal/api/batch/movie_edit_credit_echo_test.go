@@ -11,6 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/stretchr/testify/require"
@@ -93,7 +94,7 @@ func TestBatchMoviePatchIgnoresReadOnlyCreditsEcho(t *testing.T) {
 	renamed, err := deps.Repos.ActressRepo.FindByID(ctx, actress.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Renamed", renamed.FirstName, "identity edits must still use the actresses payload")
-	credits, err := deps.Repos.MovieCreditRepo.ListByMovie(ctx, movie.ContentID)
+	credits, err := database.NewMovieCreditRepository(deps.CoreDeps.DB).ListByMovie(ctx, movie.ContentID)
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	require.Equal(t, actress.ID, credits[0].ActressID)

@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -139,16 +140,15 @@ func TestPR260MigrationRestartAcceptance_FileBackedRestoreAndReopen(t *testing.T
 	require.NoError(t, err)
 	assertMigrated(restoredSQL)
 
-	repos := restored.Repositories()
-	sourceCredit, err := repos.MovieCreditRepo.FindByMovieAndActress(ctx, movieID, sourceID)
-	require.NoError(t, err)
+	creditRepo := NewMovieCreditRepository(restored)
+	var sourceCredit models.MovieCredit
+	require.NoError(t, restored.Preload("Actress").First(&sourceCredit, "movie_content_id = ? AND actress_id = ?", movieID, sourceID).Error)
 	require.True(t, sourceCredit.LegacyInferred)
 	require.Equal(t, string(models.CreditOriginUser), sourceCredit.Origin)
-	require.NoError(t, repos.MovieCreditRepo.ReassignCredit(ctx, sourceCredit, targetID))
-	_, err = repos.MovieCreditRepo.FindByMovieAndActress(ctx, movieID, sourceID)
-	require.Error(t, err)
-	targetCredit, err := repos.MovieCreditRepo.FindByMovieAndActress(ctx, movieID, targetID)
-	require.NoError(t, err)
+	require.NoError(t, creditRepo.ReassignCredit(ctx, &sourceCredit, targetID))
+	require.ErrorIs(t, restored.First(&models.MovieCredit{}, "movie_content_id = ? AND actress_id = ?", movieID, sourceID).Error, gorm.ErrRecordNotFound)
+	var targetCredit models.MovieCredit
+	require.NoError(t, restored.Preload("Actress").First(&targetCredit, "movie_content_id = ? AND actress_id = ?", movieID, targetID).Error)
 	require.True(t, targetCredit.LegacyInferred)
 	require.Equal(t, string(models.CreditOriginUser), targetCredit.Origin)
 	var mappedTarget uint
@@ -160,8 +160,8 @@ func TestPR260MigrationRestartAcceptance_FileBackedRestoreAndReopen(t *testing.T
 	assertProjection(restoredSQL, []uint{targetID, missingAID, missingBID})
 	assertForeignKeys(restoredSQL)
 
-	missingCredit, err := repos.MovieCreditRepo.FindByMovieAndActress(ctx, movieID, missingAID)
-	require.NoError(t, err)
+	var missingCredit models.MovieCredit
+	require.NoError(t, restored.Preload("Actress").First(&missingCredit, "movie_content_id = ? AND actress_id = ?", movieID, missingAID).Error)
 	require.NoError(t, NewCollisionService(restored).SetCreditSuppressed(ctx, missingCredit.ID, true))
 	dirty, generation = readGeneration(restoredSQL)
 	require.True(t, dirty)

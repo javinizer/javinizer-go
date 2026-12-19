@@ -247,20 +247,6 @@ func (d mergeDecisions) targetWins(field string) bool {
 	return d.fields[field] == mergeResolutionTarget || (d.fields[field] == 0 && d.policy == MergePolicyPreserveTarget)
 }
 
-//nolint:unused // mergeActressValues validates raw resolutions before merging source into target.
-func mergeActressValues(target, source *models.Actress, resolutions map[string]string) (models.Actress, error) {
-	conflicts := buildActressMergeConflicts(target, source)
-	normalized := make(map[string]string, len(conflicts))
-	for _, conflict := range conflicts {
-		decision, err := mergeFieldDecision(resolutions[conflict.Field])
-		if err != nil {
-			return models.Actress{}, err
-		}
-		normalized[conflict.Field] = decision
-	}
-	return mergeActressValuesResolved(target, source, mergeDecisionsFromNormalized(normalized)), nil
-}
-
 func mergeActressValuesResolved(target, source *models.Actress, decisions mergeDecisions) models.Actress {
 	merged := *target
 	if source.Verified && !target.Verified {

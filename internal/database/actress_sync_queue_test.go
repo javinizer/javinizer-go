@@ -196,7 +196,7 @@ func TestOfflineNameSyncQueueDuePaginationSkipsBlockedAndLiveLeases(t *testing.T
 	_, repo, snapshot, reviews, now, _ := queueSyncFixture(t, 6)
 	var ids []string
 	for i, review := range reviews {
-		job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), fmt.Sprintf("due-%d", i), review, snapshot, now)
+		job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), fmt.Sprintf("due-%d", i), review, snapshot, now, ActressSyncQueueLimits{})
 		require.NoError(t, err)
 		ids = append(ids, job.ID)
 	}
@@ -234,7 +234,7 @@ func TestOfflineNameSyncQueueHistoryKeysetAndRequestReplayAfterReopen(t *testing
 		if i == 2 {
 			at = now.Add(time.Second)
 		}
-		job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), fmt.Sprintf("history-%d", i), review, snapshot, at)
+		job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), fmt.Sprintf("history-%d", i), review, snapshot, at, ActressSyncQueueLimits{})
 		require.NoError(t, err)
 		expected = append(expected, *job)
 	}

@@ -85,11 +85,11 @@ func TestNewQueryOnlyDependencies_RegistryInitError_ClosesDump(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to initialize scraper registry")
 }
 
-func TestMemoryContentIDRepository_GetAllPaginated_CancelledContext(t *testing.T) {
+func TestMemoryContentIDRepository_GetAll_CancelledContext(t *testing.T) {
 	repo := newMemoryContentIDRepository()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := repo.GetAllPaginated(ctx, 1, 0)
+	_, err := repo.GetAll(ctx)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }

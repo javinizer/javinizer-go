@@ -124,7 +124,7 @@ func TestUpsertWithCredits_DuplicateMovieRecoveryReconcilesCredits(t *testing.T)
 	require.Equal(t, actress.ID, saved.Credits[0].ActressID)
 	require.NotNil(t, saved.Credits[0].Actress)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), movieID)
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), movieID)
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	require.Equal(t, actress.ID, credits[0].ActressID)
@@ -147,7 +147,7 @@ func TestUpsertWithCredits_DMMIDMatchLeavesIdentityUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "波多野結衣", actress.JapaneseName)
 
-	credit, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc002")
+	credit, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc002")
 	require.NoError(t, err)
 	require.Len(t, credit, 1)
 	assert.Equal(t, actress.ID, credit[0].ActressID)
@@ -193,7 +193,7 @@ func TestUpsertWithCredits_ReconciliationDeletesAbsentScrapeCredits(t *testing.T
 	_, err = repo.MovieRepo.UpsertWithTranslations(context.Background(), second, nil, nil)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc004")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc004")
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	assert.Equal(t, "New Cast", credits[0].CreditedName)
@@ -209,7 +209,7 @@ func TestUpsertWithCredits_OverridePinsMembership(t *testing.T) {
 	saved, err := repo.MovieRepo.UpsertWithTranslations(context.Background(), first, nil, nil)
 	require.NoError(t, err)
 	creditID := saved.Credits[0].ID
-	require.NoError(t, repo.MovieCreditRepo.UpdateOverride(context.Background(), creditID, "My Name", true))
+	require.NoError(t, NewMovieCreditRepository(db).UpdateOverride(context.Background(), creditID, "My Name", true))
 
 	second := creditMovie("abc005", []models.MovieCredit{
 		{CreditedName: "Someone Else", Scraped: models.Actress{LastName: "Someone", FirstName: "Else"}},
@@ -217,7 +217,7 @@ func TestUpsertWithCredits_OverridePinsMembership(t *testing.T) {
 	_, err = repo.MovieRepo.UpsertWithTranslations(context.Background(), second, nil, nil)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc005")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc005")
 	require.NoError(t, err)
 	assert.Len(t, credits, 2, "overridden credit absent from new cast must be kept")
 }
@@ -231,7 +231,7 @@ func TestUpsertWithCredits_SuppressedNotResurrected(t *testing.T) {
 	})
 	saved, err := repo.MovieRepo.UpsertWithTranslations(context.Background(), first, nil, nil)
 	require.NoError(t, err)
-	require.NoError(t, repo.MovieCreditRepo.UpdateSuppressed(context.Background(), saved.Credits[0].ID, true))
+	require.NoError(t, NewMovieCreditRepository(db).UpdateSuppressed(context.Background(), saved.Credits[0].ID, true))
 
 	second := creditMovie("abc006", []models.MovieCredit{
 		{CreditedName: "Removed", Scraped: models.Actress{LastName: "Re", FirstName: "Moved"}},
@@ -239,7 +239,7 @@ func TestUpsertWithCredits_SuppressedNotResurrected(t *testing.T) {
 	_, err = repo.MovieRepo.UpsertWithTranslations(context.Background(), second, nil, nil)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc006")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc006")
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	assert.True(t, credits[0].Suppressed, "suppression tombstone must survive re-scrape of the same cast")
@@ -267,7 +267,7 @@ func TestUpsertWithCredits_OpenCollisionPinsCredit(t *testing.T) {
 	_, err = repo.MovieRepo.UpsertWithTranslations(context.Background(), second, nil, nil)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc007")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc007")
 	require.NoError(t, err)
 	assert.Len(t, credits, 2, "open collision must pin its credit from reconciliation deletion")
 
@@ -290,7 +290,7 @@ func TestUpsertWithCredits_EmptyCastDeletesScrapeCredits(t *testing.T) {
 	_, err = repo.MovieRepo.UpsertWithTranslations(context.Background(), second, nil, nil)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc008")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc008")
 	require.NoError(t, err)
 	assert.Empty(t, credits)
 }
@@ -313,7 +313,7 @@ func TestCollisionPolicyAutoKeep(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, open, "auto_keep must auto-resolve field collisions")
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc009")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc009")
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	assert.True(t, credits[0].DisplayForceCanonical)
@@ -649,7 +649,7 @@ func TestMergeCollidingCreditsKeepsTargetWithUserPayload(t *testing.T) {
 	saved, err := repo.MovieRepo.UpsertWithTranslations(context.Background(), movie, nil, nil)
 	require.NoError(t, err)
 	sourceCredit := saved.Credits[0]
-	require.NoError(t, repo.MovieCreditRepo.UpdateOverride(context.Background(), sourceCredit.ID, "User Name", true))
+	require.NoError(t, NewMovieCreditRepository(db).UpdateOverride(context.Background(), sourceCredit.ID, "User Name", true))
 
 	require.NoError(t, repo.ActressRepo.Create(context.Background(), &models.Actress{
 		LastName: "Target", FirstName: "Side", Verified: true, Origin: "user",
@@ -658,10 +658,10 @@ func TestMergeCollidingCreditsKeepsTargetWithUserPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, target, 1)
 
-	err = repo.MovieCreditRepo.ReassignCredit(context.Background(), &sourceCredit, target[0].ID)
+	err = NewMovieCreditRepository(db).ReassignCredit(context.Background(), &sourceCredit, target[0].ID)
 	require.NoError(t, err)
 
-	credits, err := repo.MovieCreditRepo.ListByMovie(context.Background(), "abc016")
+	credits, err := NewMovieCreditRepository(db).ListByMovie(context.Background(), "abc016")
 	require.NoError(t, err)
 	require.Len(t, credits, 1)
 	assert.Equal(t, target[0].ID, credits[0].ActressID)

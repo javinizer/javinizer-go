@@ -11,7 +11,7 @@ import (
 
 func TestOfflineNameSyncProblemLeaseReleaseFencesEveryOldWorker(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "problem-lease", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "problem-lease", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	first, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "first-worker", now, time.Minute)
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestOfflineNameSyncProblemBeforeClaimNeverOverwritesLiveLease(t *testing.T)
 	batch := reviews[0]
 	batch.Proposals = append(append([]ActressSyncProposal(nil), batch.Proposals...), reviews[1].Proposals...)
 	batch.Proposals = append(batch.Proposals, reviews[2].Proposals...)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "mixed-lease-job", batch, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "mixed-lease-job", batch, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	live, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "live-worker", now, time.Minute)
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestOfflineNameSyncProblemBackoffCannotStarveLaterTask(t *testing.T) {
 	_, repo, snapshot, reviews, now, _ := queueSyncFixture(t, 2)
 	batch := reviews[0]
 	batch.Proposals = append(append([]ActressSyncProposal(nil), batch.Proposals...), reviews[1].Proposals...)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "per-task-backoff", batch, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "per-task-backoff", batch, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	first, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "first", now, time.Minute)
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestOfflineNameSyncProblemBackoffCannotStarveLaterTask(t *testing.T) {
 
 func TestOfflineNameSyncProblemBackoffIsPersistentlyBoundedAndReadOnlyForIdentity(t *testing.T) {
 	_, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "bounded-backoff", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "bounded-backoff", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	actorBefore, err := repo.FindByID(t.Context(), review.Proposals[0].ActressID)
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ func TestOfflineNameSyncProblemBackoffIsPersistentlyBoundedAndReadOnlyForIdentit
 
 func TestOfflineNameSyncProblemRejectsUnsafeCodesAndInvalidInputs(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "problem-inputs", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "problem-inputs", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	lease, err := repo.ClaimOfflineNameSync(t.Context(), job.ID, "worker", now, time.Minute)
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestOfflineNameSyncProblemStorageFailureRollsBackLeaseAndDiagnostics(t *tes
 	for _, operation := range []string{"preclaim", "postclaim"} {
 		t.Run(operation, func(t *testing.T) {
 			db, repo, snapshot, review, now, _ := durableNameFixture(t)
-			job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "problem-fault", review, snapshot, now)
+			job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "problem-fault", review, snapshot, now, ActressSyncQueueLimits{})
 			require.NoError(t, err)
 			var lease *ActressSyncLease
 			if operation == "postclaim" {
@@ -199,7 +199,7 @@ func TestOfflineNameSyncProblemStorageFailureRollsBackLeaseAndDiagnostics(t *tes
 
 func TestOfflineNameSyncQueueMigrationRollbackRetiresBlockedGrants(t *testing.T) {
 	db, repo, snapshot, review, now, _ := durableNameFixture(t)
-	job, err := repo.SubmitConfirmedOfflineNameSync(t.Context(), "problem-migration", review, snapshot, now)
+	job, err := repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "problem-migration", review, snapshot, now, ActressSyncQueueLimits{})
 	require.NoError(t, err)
 	require.NoError(t, repo.RecordOfflineNameSyncJobProblem(t.Context(), job.ID, ActressSyncProblemSnapshotInvalid, now))
 	sqlDB, err := db.DB.DB()
@@ -220,7 +220,7 @@ func TestOfflineNameSyncQueueMigrationRollbackRetiresBlockedGrants(t *testing.T)
 	due, err := repo.DueOfflineNameSyncJobs(t.Context(), now.Add(time.Hour), "", 0)
 	require.NoError(t, err)
 	require.Empty(t, due)
-	_, err = repo.SubmitConfirmedOfflineNameSync(t.Context(), "rollback-no-regrant", review, snapshot, now)
+	_, err = repo.SubmitConfirmedOfflineNameSyncWithLimits(t.Context(), "rollback-no-regrant", review, snapshot, now, ActressSyncQueueLimits{})
 	require.ErrorIs(t, err, ErrActressSyncProtected)
 	duplicate, err := repo.OfflineNameSyncJobByRequestKey(t.Context(), "problem-migration")
 	require.NoError(t, err)
