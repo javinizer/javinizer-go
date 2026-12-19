@@ -3,7 +3,6 @@ package update
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -379,17 +378,4 @@ func (s *Service) StartBackgroundCheck(ctx context.Context, interval time.Durati
 		}
 	}()
 	return done
-}
-
-// formatUpdateMessage creates a user-friendly message about an update.
-func formatUpdateMessage(current, latest string) string {
-	if latest == "" {
-		return fmt.Sprintf("Current version: %s", current)
-	}
-
-	if CompareVersions(current, latest) >= 0 {
-		return fmt.Sprintf("You are running the latest version: %s", current)
-	}
-
-	return fmt.Sprintf("Update available: %s (current: %s)", latest, current)
 }

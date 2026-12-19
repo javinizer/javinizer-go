@@ -188,11 +188,6 @@ func saveStateToFile(fs afero.Fs, path string, state *updateState) error {
 // defaultCheckInterval is the default interval between update checks.
 const defaultCheckInterval = 24 * time.Hour
 
-// newDefaultStateStore creates a state store with default settings.
-func newDefaultStateStore() *stateStore {
-	return newStateStore(updateStatePath(), defaultCheckInterval)
-}
-
 // nowISO8601 returns the current time in ISO8601 format.
 func nowISO8601() string {
 	return time.Now().UTC().Format(time.RFC3339)

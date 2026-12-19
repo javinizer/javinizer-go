@@ -105,24 +105,6 @@ func TestService_BackgroundCheck(t *testing.T) {
 	assert.Empty(t, saved.Error)
 }
 
-func TestFormatUpdateMessage(t *testing.T) {
-	tests := []struct {
-		current string
-		latest  string
-		want    string
-	}{
-		{"v1.5.0", "v1.6.0", "Update available: v1.6.0 (current: v1.5.0)"},
-		{"v1.6.0", "v1.6.0", "You are running the latest version: v1.6.0"},
-		{"v1.7.0", "v1.6.0", "You are running the latest version: v1.7.0"},
-		{"v1.5.0", "", "Current version: v1.5.0"},
-	}
-
-	for _, tt := range tests {
-		got := formatUpdateMessage(tt.current, tt.latest)
-		assert.Equal(t, tt.want, got)
-	}
-}
-
 func TestService_StartBackgroundCheck(t *testing.T) {
 	service, chk := newStubService(t, true)
 	chk.version = &versionInfo{Version: "v9.9.9", TagName: "v9.9.9"}

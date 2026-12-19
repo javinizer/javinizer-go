@@ -80,8 +80,8 @@ func TestCheckLatestVersion_GHToken(t *testing.T) {
 	})
 }
 
-// TestGetRecentReleases_Success tests the getRecentReleases method.
-func TestGetRecentReleases_Success(t *testing.T) {
+// TestGetRecentReleaseInfos_Success tests the getRecentReleaseInfos method.
+func TestGetRecentReleaseInfos_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Contains(t, r.URL.Path, "/releases")
 		assert.Equal(t, "10", r.URL.Query().Get("per_page"))
@@ -95,26 +95,27 @@ func TestGetRecentReleases_Success(t *testing.T) {
 	defer server.Close()
 
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	versions, _, err := checker.getRecentReleases(context.Background(), 10)
+	infos, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"v1.5.0", "v1.4.0", "v1.3.0"}, versions)
+	require.Len(t, infos, 3)
+	assert.Equal(t, []string{"v1.5.0", "v1.4.0", "v1.3.0"}, []string{infos[0].Version, infos[1].Version, infos[2].Version})
 }
 
-// TestGetRecentReleases_Non200 tests the error path when GitHub returns non-200.
-func TestGetRecentReleases_Non200(t *testing.T) {
+// TestGetRecentReleaseInfos_Non200 tests the error path when GitHub returns non-200.
+func TestGetRecentReleaseInfos_Non200(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	_, _, err := checker.getRecentReleases(context.Background(), 10)
+	_, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "status 500")
 }
 
-// TestGetRecentReleases_MalformedJSON tests the parse error path.
-func TestGetRecentReleases_MalformedJSON(t *testing.T) {
+// TestGetRecentReleaseInfos_MalformedJSON tests the parse error path.
+func TestGetRecentReleaseInfos_MalformedJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`not-json`))
@@ -122,21 +123,21 @@ func TestGetRecentReleases_MalformedJSON(t *testing.T) {
 	defer server.Close()
 
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	_, _, err := checker.getRecentReleases(context.Background(), 10)
+	_, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to parse response")
 }
 
-// TestGetRecentReleases_NetworkError tests the network error path.
-func TestGetRecentReleases_NetworkError(t *testing.T) {
+// TestGetRecentReleaseInfos_NetworkError tests the network error path.
+func TestGetRecentReleaseInfos_NetworkError(t *testing.T) {
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", "http://127.0.0.1:1")
-	_, _, err := checker.getRecentReleases(context.Background(), 10)
+	_, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to fetch releases")
 }
 
-// TestGetRecentReleases_GHToken tests the GH_TOKEN/GITHUB_TOKEN header path in getRecentReleases.
-func TestGetRecentReleases_GHToken(t *testing.T) {
+// TestGetRecentReleaseInfos_GHToken tests the GH_TOKEN/GITHUB_TOKEN header path in getRecentReleaseInfos.
+func TestGetRecentReleaseInfos_GHToken(t *testing.T) {
 	var receivedAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedAuth = r.Header.Get("Authorization")
@@ -147,13 +148,13 @@ func TestGetRecentReleases_GHToken(t *testing.T) {
 
 	t.Setenv("GH_TOKEN", "recent-token")
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	_, _, err := checker.getRecentReleases(context.Background(), 5)
+	_, _, err := checker.getRecentReleaseInfos(context.Background(), 5)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer recent-token", receivedAuth)
 }
 
-// TestGetRecentReleases_EmptyNameAndTag tests the path where both tag_name and name are empty.
-func TestGetRecentReleases_EmptyNameAndTag(t *testing.T) {
+// TestGetRecentReleaseInfos_EmptyNameAndTag tests the path where both tag_name and name are empty.
+func TestGetRecentReleaseInfos_EmptyNameAndTag(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`[
@@ -164,10 +165,11 @@ func TestGetRecentReleases_EmptyNameAndTag(t *testing.T) {
 	defer server.Close()
 
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	versions, _, err := checker.getRecentReleases(context.Background(), 10)
+	infos, _, err := checker.getRecentReleaseInfos(context.Background(), 10)
 	require.NoError(t, err)
 	// Empty entries should be skipped
-	assert.Equal(t, []string{"v1.0.0"}, versions)
+	require.Len(t, infos, 1)
+	assert.Equal(t, "v1.0.0", infos[0].Version)
 }
 
 // TestCompareVersions_LegacyEdgeCases exercises additional legacy comparison paths.
@@ -243,44 +245,4 @@ func TestParseStringToInt(t *testing.T) {
 	n, err = parseStringToInt("1rc1")
 	assert.NoError(t, err)
 	assert.Equal(t, 1, n) // stops at non-digit
-}
-
-// TestCheckForUpdateWithChecker_NoUpdateNeeded tests the "no update available" path.
-func TestCheckForUpdateWithChecker_NoUpdateNeeded(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		data, _ := json.Marshal(map[string]interface{}{
-			"tag_name":   "v1.0.0",
-			"prerelease": false,
-		})
-		_, _ = w.Write(data)
-	}))
-	defer server.Close()
-
-	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	latest, available, err := checkForUpdateWithChecker(context.Background(), "v1.0.0", false, checker)
-	require.NoError(t, err)
-	assert.False(t, available)
-	assert.NotNil(t, latest)
-	assert.Equal(t, "v1.0.0", latest.Version)
-}
-
-// TestCheckForUpdateWithChecker_UpdateAvailable tests the "update available" path.
-func TestCheckForUpdateWithChecker_UpdateAvailable(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		data, _ := json.Marshal(map[string]interface{}{
-			"tag_name":   "v2.0.0",
-			"prerelease": false,
-		})
-		_, _ = w.Write(data)
-	}))
-	defer server.Close()
-
-	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
-	latest, available, err := checkForUpdateWithChecker(context.Background(), "v1.0.0", false, checker)
-	require.NoError(t, err)
-	assert.True(t, available)
-	assert.NotNil(t, latest)
-	assert.Equal(t, "v2.0.0", latest.Version)
 }

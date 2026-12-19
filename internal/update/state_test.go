@@ -172,16 +172,6 @@ func TestUpdateState_JSON(t *testing.T) {
 	assert.Equal(t, state, loaded)
 }
 
-func TestNewDefaultStateStore_UsesRuntimeDataDir(t *testing.T) {
-	tempDataDir := t.TempDir()
-	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)
-
-	store := newDefaultStateStore()
-	require.NotNil(t, store)
-	assert.Equal(t, filepath.Join(tempDataDir, "update_cache.json"), store.path)
-	assert.Equal(t, defaultCheckInterval, store.interval)
-}
-
 func TestStateStore_LoadState_PathIsDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "update_cache.json")
