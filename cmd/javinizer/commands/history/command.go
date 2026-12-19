@@ -75,85 +75,81 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 		return runHistoryListBatch(cmd, batchID, configFile)
 	}
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewHistoryRepository(db)
 
-	repo := database.NewHistoryRepository(db)
+		limit, _ := cmd.Flags().GetInt("limit")
+		operation, _ := cmd.Flags().GetString("operation")
+		status, _ := cmd.Flags().GetString("status")
 
-	limit, _ := cmd.Flags().GetInt("limit")
-	operation, _ := cmd.Flags().GetString("operation")
-	status, _ := cmd.Flags().GetString("status")
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
 
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+		records, err := repo.ListFiltered(ctx, database.HistoryFilter{
+			Operation: models.HistoryOperation(operation),
+			Status:    models.HistoryStatus(status),
+		}, limit, 0)
 
-	records, err := repo.ListFiltered(ctx, database.HistoryFilter{
-		Operation: models.HistoryOperation(operation),
-		Status:    models.HistoryStatus(status),
-	}, limit, 0)
+		if err != nil {
+			return fmt.Errorf("failed to retrieve history: %w", err)
+		}
 
-	if err != nil {
-		return fmt.Errorf("failed to retrieve history: %w", err)
-	}
+		if len(records) == 0 {
+			fmt.Println("No history records found")
+			return nil
+		}
 
-	if len(records) == 0 {
-		fmt.Println("No history records found")
+		fmt.Println("=== Operation History ===")
+		fmt.Printf("%-6s %-10s %-12s %-10s %-8s %-20s %s\n",
+			"ID", "Operation", "Movie ID", "Status", "Dry Run", "Time", "Path")
+		fmt.Println(strings.Repeat("-", 120))
+
+		for _, record := range records {
+			dryRunStr := " "
+			if record.DryRun {
+				dryRunStr = "✓"
+			}
+
+			path := record.NewPath
+			if path == "" {
+				path = record.OriginalPath
+			}
+			if len(path) > 40 {
+				path = "..." + path[len(path)-37:]
+			}
+
+			timeStr := record.CreatedAt.Format("2006-01-02 15:04:05")
+
+			statusIcon := "✅"
+			switch record.Status {
+			case models.HistoryStatusFailed:
+				statusIcon = "❌"
+			case models.HistoryStatusReverted:
+				statusIcon = "↩️"
+			}
+
+			fmt.Printf("%-6d %-10s %-12s %s %-9s %-8s %-20s %s\n",
+				record.ID,
+				record.Operation,
+				record.MovieID,
+				statusIcon,
+				record.Status,
+				dryRunStr,
+				timeStr,
+				path,
+			)
+
+			if record.ErrorMessage != "" {
+				fmt.Printf("       Error: %s\n", record.ErrorMessage)
+			}
+		}
+
+		fmt.Printf("\nShowing %d record(s)\n", len(records))
+
 		return nil
-	}
-
-	fmt.Println("=== Operation History ===")
-	fmt.Printf("%-6s %-10s %-12s %-10s %-8s %-20s %s\n",
-		"ID", "Operation", "Movie ID", "Status", "Dry Run", "Time", "Path")
-	fmt.Println(strings.Repeat("-", 120))
-
-	for _, record := range records {
-		dryRunStr := " "
-		if record.DryRun {
-			dryRunStr = "✓"
-		}
-
-		path := record.NewPath
-		if path == "" {
-			path = record.OriginalPath
-		}
-		if len(path) > 40 {
-			path = "..." + path[len(path)-37:]
-		}
-
-		timeStr := record.CreatedAt.Format("2006-01-02 15:04:05")
-
-		statusIcon := "✅"
-		switch record.Status {
-		case models.HistoryStatusFailed:
-			statusIcon = "❌"
-		case models.HistoryStatusReverted:
-			statusIcon = "↩️"
-		}
-
-		fmt.Printf("%-6d %-10s %-12s %s %-9s %-8s %-20s %s\n",
-			record.ID,
-			record.Operation,
-			record.MovieID,
-			statusIcon,
-			record.Status,
-			dryRunStr,
-			timeStr,
-			path,
-		)
-
-		if record.ErrorMessage != "" {
-			fmt.Printf("       Error: %s\n", record.ErrorMessage)
-		}
-	}
-
-	fmt.Printf("\nShowing %d record(s)\n", len(records))
-
-	return nil
+	})
 }
 
 func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error {
@@ -161,34 +157,30 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewHistoryRepository(db)
 
-	repo := database.NewHistoryRepository(db)
+		stats, err := repo.GetStats(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to retrieve stats: %w", err)
+		}
 
-	stats, err := repo.GetStats(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to retrieve stats: %w", err)
-	}
+		fmt.Println("=== History Statistics ===")
+		fmt.Printf("\nTotal Operations: %d\n", stats.Total)
 
-	fmt.Println("=== History Statistics ===")
-	fmt.Printf("\nTotal Operations: %d\n", stats.Total)
+		fmt.Println("\nBy Status:")
+		fmt.Printf("  ✅ Success:  %d (%.1f%%)\n", stats.Success, percentage(stats.Success, stats.Total))
+		fmt.Printf("  ❌ Failed:   %d (%.1f%%)\n", stats.Failed, percentage(stats.Failed, stats.Total))
+		fmt.Printf("  ↩️  Reverted: %d (%.1f%%)\n", stats.Reverted, percentage(stats.Reverted, stats.Total))
 
-	fmt.Println("\nBy Status:")
-	fmt.Printf("  ✅ Success:  %d (%.1f%%)\n", stats.Success, percentage(stats.Success, stats.Total))
-	fmt.Printf("  ❌ Failed:   %d (%.1f%%)\n", stats.Failed, percentage(stats.Failed, stats.Total))
-	fmt.Printf("  ↩️  Reverted: %d (%.1f%%)\n", stats.Reverted, percentage(stats.Reverted, stats.Total))
+		fmt.Println("\nBy Operation:")
+		fmt.Printf("  🌐 Scrape:   %d (%.1f%%)\n", stats.Scrape, percentage(stats.Scrape, stats.Total))
+		fmt.Printf("  📦 Organize: %d (%.1f%%)\n", stats.Organize, percentage(stats.Organize, stats.Total))
+		fmt.Printf("  📥 Download: %d (%.1f%%)\n", stats.Download, percentage(stats.Download, stats.Total))
+		fmt.Printf("  📝 NFO:      %d (%.1f%%)\n", stats.NFO, percentage(stats.NFO, stats.Total))
 
-	fmt.Println("\nBy Operation:")
-	fmt.Printf("  🌐 Scrape:   %d (%.1f%%)\n", stats.Scrape, percentage(stats.Scrape, stats.Total))
-	fmt.Printf("  📦 Organize: %d (%.1f%%)\n", stats.Organize, percentage(stats.Organize, stats.Total))
-	fmt.Printf("  📥 Download: %d (%.1f%%)\n", stats.Download, percentage(stats.Download, stats.Total))
-	fmt.Printf("  📝 NFO:      %d (%.1f%%)\n", stats.NFO, percentage(stats.NFO, stats.Total))
-
-	return nil
+		return nil
+	})
 }
 
 func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error {
@@ -198,63 +190,59 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 	}
 	movieID := args[0]
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewHistoryRepository(db)
 
-	repo := database.NewHistoryRepository(db)
+		records, err := repo.ListFiltered(ctx, database.HistoryFilter{MovieID: movieID}, 0, 0)
+		if err != nil {
+			return fmt.Errorf("failed to retrieve history: %w", err)
+		}
 
-	records, err := repo.ListFiltered(ctx, database.HistoryFilter{MovieID: movieID}, 0, 0)
-	if err != nil {
-		return fmt.Errorf("failed to retrieve history: %w", err)
-	}
+		if len(records) == 0 {
+			fmt.Printf("No history found for movie: %s\n", movieID)
+			return nil
+		}
 
-	if len(records) == 0 {
-		fmt.Printf("No history found for movie: %s\n", movieID)
+		fmt.Printf("=== History for %s ===\n\n", movieID)
+
+		for _, record := range records {
+			statusIcon := "✅"
+			switch record.Status {
+			case models.HistoryStatusFailed:
+				statusIcon = "❌"
+			case models.HistoryStatusReverted:
+				statusIcon = "↩️"
+			}
+
+			fmt.Printf("%s %s - %s (%s)\n",
+				statusIcon,
+				record.CreatedAt.Format("2006-01-02 15:04:05"),
+				record.Operation,
+				record.Status,
+			)
+
+			if record.OriginalPath != "" {
+				fmt.Printf("   From: %s\n", record.OriginalPath)
+			}
+			if record.NewPath != "" {
+				fmt.Printf("   To:   %s\n", record.NewPath)
+			}
+			if record.DryRun {
+				fmt.Println("   (Dry Run)")
+			}
+			if record.ErrorMessage != "" {
+				fmt.Printf("   Error: %s\n", record.ErrorMessage)
+			}
+			if record.Metadata != "" && record.Metadata != "{}" {
+				fmt.Printf("   Metadata: %s\n", record.Metadata)
+			}
+			fmt.Println()
+		}
+
+		fmt.Printf("Total: %d operation(s)\n", len(records))
+
 		return nil
-	}
-
-	fmt.Printf("=== History for %s ===\n\n", movieID)
-
-	for _, record := range records {
-		statusIcon := "✅"
-		switch record.Status {
-		case models.HistoryStatusFailed:
-			statusIcon = "❌"
-		case models.HistoryStatusReverted:
-			statusIcon = "↩️"
-		}
-
-		fmt.Printf("%s %s - %s (%s)\n",
-			statusIcon,
-			record.CreatedAt.Format("2006-01-02 15:04:05"),
-			record.Operation,
-			record.Status,
-		)
-
-		if record.OriginalPath != "" {
-			fmt.Printf("   From: %s\n", record.OriginalPath)
-		}
-		if record.NewPath != "" {
-			fmt.Printf("   To:   %s\n", record.NewPath)
-		}
-		if record.DryRun {
-			fmt.Println("   (Dry Run)")
-		}
-		if record.ErrorMessage != "" {
-			fmt.Printf("   Error: %s\n", record.ErrorMessage)
-		}
-		if record.Metadata != "" && record.Metadata != "{}" {
-			fmt.Printf("   Metadata: %s\n", record.Metadata)
-		}
-		fmt.Println()
-	}
-
-	fmt.Printf("Total: %d operation(s)\n", len(records))
-
-	return nil
+	})
 }
 
 func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error {
@@ -262,41 +250,37 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewHistoryRepository(db)
 
-	repo := database.NewHistoryRepository(db)
+		days, _ := cmd.Flags().GetInt("days")
 
-	days, _ := cmd.Flags().GetInt("days")
+		countBefore, err := repo.Count(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to count records: %w", err)
+		}
 
-	countBefore, err := repo.Count(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to count records: %w", err)
-	}
+		cutoffDate := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+		if err := repo.DeleteOlderThan(ctx, cutoffDate); err != nil {
+			return fmt.Errorf("failed to clean up history: %w", err)
+		}
 
-	cutoffDate := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	if err := repo.DeleteOlderThan(ctx, cutoffDate); err != nil {
-		return fmt.Errorf("failed to clean up history: %w", err)
-	}
+		countAfter, err := repo.Count(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to count records: %w", err)
+		}
 
-	countAfter, err := repo.Count(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to count records: %w", err)
-	}
+		deleted := int(countBefore - countAfter)
 
-	deleted := int(countBefore - countAfter)
+		if deleted == 0 {
+			fmt.Printf("No records older than %d days found\n", days)
+		} else {
+			fmt.Printf("✅ Cleaned up %d record(s) older than %d days\n", deleted, days)
+			fmt.Printf("Remaining: %d record(s)\n", countAfter)
+		}
 
-	if deleted == 0 {
-		fmt.Printf("No records older than %d days found\n", days)
-	} else {
-		fmt.Printf("✅ Cleaned up %d record(s) older than %d days\n", deleted, days)
-		fmt.Printf("Remaining: %d record(s)\n", countAfter)
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // runHistoryListBatch shows batch-centric view when --batch flag is provided (D-06, HIST-01, HIST-02).
@@ -305,90 +289,86 @@ func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		jobRepo := database.NewJobRepository(db)
+		batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
-	jobRepo := database.NewJobRepository(db)
-	batchFileOpRepo := database.NewBatchFileOperationRepository(db)
+		// Load job
+		job, err := jobRepo.FindByID(ctx, batchID)
+		if err != nil {
+			return fmt.Errorf("batch job not found: %s", batchID)
+		}
 
-	// Load job
-	job, err := jobRepo.FindByID(ctx, batchID)
-	if err != nil {
-		return fmt.Errorf("batch job not found: %s", batchID)
-	}
+		// Load operations
+		ops, err := batchFileOpRepo.FindByBatchJobID(ctx, batchID)
+		if err != nil {
+			return fmt.Errorf("failed to load operations: %w", err)
+		}
 
-	// Load operations
-	ops, err := batchFileOpRepo.FindByBatchJobID(ctx, batchID)
-	if err != nil {
-		return fmt.Errorf("failed to load operations: %w", err)
-	}
+		// Compute counts. Count failures must not be silently discarded — otherwise
+		// the CLI prints stale/zero revert stats for a batch whose counts failed to load.
+		opCount := int64(len(ops))
+		revertedCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusReverted)
+		if err != nil {
+			return fmt.Errorf("failed to count reverted operations: %w", err)
+		}
+		pendingCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusApplied)
+		if err != nil {
+			return fmt.Errorf("failed to count pending operations: %w", err)
+		}
 
-	// Compute counts. Count failures must not be silently discarded — otherwise
-	// the CLI prints stale/zero revert stats for a batch whose counts failed to load.
-	opCount := int64(len(ops))
-	revertedCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusReverted)
-	if err != nil {
-		return fmt.Errorf("failed to count reverted operations: %w", err)
-	}
-	pendingCount, err := batchFileOpRepo.CountByBatchJobIDAndRevertStatus(ctx, batchID, models.RevertStatusApplied)
-	if err != nil {
-		return fmt.Errorf("failed to count pending operations: %w", err)
-	}
+		// Print batch header
+		fmt.Printf("=== Batch Job: %s ===\n", batchID)
 
-	// Print batch header
-	fmt.Printf("=== Batch Job: %s ===\n", batchID)
+		statusIcon := "✅"
+		switch job.Status {
+		case models.JobStatusReverted:
+			statusIcon = "↩️"
+		case models.JobStatusFailed:
+			statusIcon = "❌"
+		case models.JobStatusPending, models.JobStatusRunning:
+			statusIcon = "⏳"
+		}
+		fmt.Printf("Status:      %s %s\n", statusIcon, job.Status)
+		fmt.Printf("Total Files: %d\n", job.TotalFiles)
+		fmt.Printf("Started:     %s\n", job.StartedAt.Format("2006-01-02 15:04:05"))
+		if job.OrganizedAt != nil {
+			fmt.Printf("Organized:   %s\n", job.OrganizedAt.Format("2006-01-02 15:04:05"))
+		}
+		if job.RevertedAt != nil {
+			fmt.Printf("Reverted:    %s\n", job.RevertedAt.Format("2006-01-02 15:04:05"))
+		}
+		fmt.Printf("Operations:  %d total, %d reverted, %d pending\n", opCount, revertedCount, pendingCount)
 
-	statusIcon := "✅"
-	switch job.Status {
-	case models.JobStatusReverted:
-		statusIcon = "↩️"
-	case models.JobStatusFailed:
-		statusIcon = "❌"
-	case models.JobStatusPending, models.JobStatusRunning:
-		statusIcon = "⏳"
-	}
-	fmt.Printf("Status:      %s %s\n", statusIcon, job.Status)
-	fmt.Printf("Total Files: %d\n", job.TotalFiles)
-	fmt.Printf("Started:     %s\n", job.StartedAt.Format("2006-01-02 15:04:05"))
-	if job.OrganizedAt != nil {
-		fmt.Printf("Organized:   %s\n", job.OrganizedAt.Format("2006-01-02 15:04:05"))
-	}
-	if job.RevertedAt != nil {
-		fmt.Printf("Reverted:    %s\n", job.RevertedAt.Format("2006-01-02 15:04:05"))
-	}
-	fmt.Printf("Operations:  %d total, %d reverted, %d pending\n", opCount, revertedCount, pendingCount)
+		if len(ops) == 0 {
+			fmt.Println("\nNo operations found for this batch")
+			return nil
+		}
 
-	if len(ops) == 0 {
-		fmt.Println("\nNo operations found for this batch")
+		// Print operations table
+		fmt.Println()
+		fmt.Printf("%-5s %-10s %-6s %-14s %-50s %-50s\n",
+			"ID", "Movie ID", "Type", "Revert Status", "Original Path", "New Path")
+		fmt.Println(strings.Repeat("-", 135))
+
+		for _, op := range ops {
+			origPath := truncatePath(op.OriginalPath, 47)
+			newPath := truncatePath(op.NewPath, 47)
+
+			fmt.Printf("%-5d %-10s %-6s %-14s %-50s %-50s\n",
+				op.ID,
+				op.MovieID,
+				op.OperationType,
+				op.RevertStatus,
+				origPath,
+				newPath,
+			)
+		}
+
+		fmt.Printf("\nShowing %d operation(s) for batch %s\n", len(ops), batchID)
+
 		return nil
-	}
-
-	// Print operations table
-	fmt.Println()
-	fmt.Printf("%-5s %-10s %-6s %-14s %-50s %-50s\n",
-		"ID", "Movie ID", "Type", "Revert Status", "Original Path", "New Path")
-	fmt.Println(strings.Repeat("-", 135))
-
-	for _, op := range ops {
-		origPath := truncatePath(op.OriginalPath, 47)
-		newPath := truncatePath(op.NewPath, 47)
-
-		fmt.Printf("%-5d %-10s %-6s %-14s %-50s %-50s\n",
-			op.ID,
-			op.MovieID,
-			op.OperationType,
-			op.RevertStatus,
-			origPath,
-			newPath,
-		)
-	}
-
-	fmt.Printf("\nShowing %d operation(s) for batch %s\n", len(ops), batchID)
-
-	return nil
+	})
 }
 
 // truncatePath truncates a path for readability, prefixing with "..." if too long.

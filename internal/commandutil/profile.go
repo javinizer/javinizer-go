@@ -78,6 +78,16 @@ func OpenCLIDB(ctx context.Context, configFile string) (*config.Config, *databas
 	return cfg, db, nil
 }
 
+// WithCLIDB opens the CLI database via OpenCLIDB, invokes fn, and closes the database.
+func WithCLIDB(ctx context.Context, configFile string, fn func(*database.DB) error) error {
+	_, db, err := OpenCLIDB(ctx, configFile)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	return fn(db)
+}
+
 // LoadProfileFromRepo loads and decodes a profile by ID, slug, or name.
 func LoadProfileFromRepo(ctx context.Context, repo database.ProfileRepositoryInterface, key string) (*profile.Profile, error) {
 	if repo == nil {

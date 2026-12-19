@@ -376,16 +376,7 @@ type actressImportItem struct {
 	Aliases      string `json:"aliases"`
 }
 
-type importSummaryResponse struct {
-	Imported   int `json:"imported"`
-	Skipped    int `json:"skipped"`
-	Errors     int `json:"errors"`
-	Created    int `json:"created"`
-	Updated    int `json:"updated"`
-	Unchanged  int `json:"unchanged"`
-	Protected  int `json:"protected"`
-	Conflicted int `json:"conflicted"`
-}
+type importSummaryResponse = database.ActressImportSummary
 
 func exportActresses(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -475,27 +466,7 @@ func importActresses(deps ActressDeps) gin.HandlerFunc {
 				incoming.ID = item.ID
 			}
 			result, err := repo.ImportUpsertWithOptions(c.Request.Context(), incoming, database.ActressImportOptions{OverwriteNames: req.OverwriteNames, OverwriteLegacyNames: req.OverwriteLegacyNames})
-			if err != nil {
-				summary.Errors++
-				if result != nil && result.Outcome == "conflicted" {
-					summary.Conflicted++
-				}
-				continue
-			}
-			switch result.Outcome {
-			case "created":
-				summary.Created++
-				summary.Imported++
-			case "updated":
-				summary.Updated++
-				summary.Imported++
-			case "unchanged":
-				summary.Unchanged++
-				summary.Skipped++
-			case "protected":
-				summary.Protected++
-				summary.Skipped++
-			}
+			summary.Record(result, err)
 		}
 
 		c.JSON(http.StatusOK, summary)

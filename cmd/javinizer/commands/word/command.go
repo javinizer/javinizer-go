@@ -2,10 +2,7 @@ package word
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"sort"
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/commandutil"
@@ -78,36 +75,26 @@ func NewCommand() *cobra.Command {
 }
 
 func runWordList(cmd *cobra.Command, args []string, configFile string) error {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewWordReplacementRepository(db)
 
-	repo := database.NewWordReplacementRepository(db)
+		replacements, err := repo.List(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to list word replacements: %w", err)
+		}
 
-	replacements, err := repo.List(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to list word replacements: %w", err)
-	}
+		commandutil.PrintReplacementList(
+			replacements,
+			"No word replacements configured",
+			"=== Word Replacements ===",
+			fmt.Sprintf("%-30s -> %-30s [%s]", "Original", "Replacement", "Mode"),
+			func(r models.WordReplacement) {
+				fmt.Printf("%-30s -> %-30s [%s]\n", r.Original, r.Replacement, r.MatchMode)
+			},
+		)
 
-	if len(replacements) == 0 {
-		fmt.Println("No word replacements configured")
 		return nil
-	}
-
-	fmt.Println("=== Word Replacements ===")
-	fmt.Printf("%-30s -> %-30s [%s]\n", "Original", "Replacement", "Mode")
-	fmt.Println(strings.Repeat("-", 65))
-
-	for _, r := range replacements {
-		// Schema guarantees match_mode is set (NOT NULL DEFAULT 'literal').
-		fmt.Printf("%-30s -> %-30s [%s]\n", r.Original, r.Replacement, r.MatchMode)
-	}
-
-	fmt.Printf("\nTotal: %d replacements\n", len(replacements))
-
-	return nil
+	})
 }
 
 func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
@@ -126,101 +113,62 @@ func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("invalid --mode %q (valid: %s, %s)", mode, models.MatchModeLiteral, models.MatchModeWildcard)
 	}
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewWordReplacementRepository(db)
 
-	repo := database.NewWordReplacementRepository(db)
+		wordReplacement := &models.WordReplacement{
+			Original:    original,
+			Replacement: replacement,
+			MatchMode:   mode,
+		}
 
-	wordReplacement := &models.WordReplacement{
-		Original:    original,
-		Replacement: replacement,
-		MatchMode:   mode,
-	}
+		if err := repo.Upsert(context.Background(), wordReplacement); err != nil {
+			return fmt.Errorf("failed to add word replacement: %w", err)
+		}
 
-	if err := repo.Upsert(context.Background(), wordReplacement); err != nil {
-		return fmt.Errorf("failed to add word replacement: %w", err)
-	}
+		fmt.Printf("Word replacement added: '%s' -> '%s'\n", original, replacement)
 
-	fmt.Printf("Word replacement added: '%s' -> '%s'\n", original, replacement)
-
-	return nil
+		return nil
+	})
 }
 
 func runWordRemove(cmd *cobra.Command, args []string, configFile string) error {
 	original := args[0]
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewWordReplacementRepository(db)
 
-	repo := database.NewWordReplacementRepository(db)
+		if err := repo.Delete(context.Background(), original); err != nil {
+			return fmt.Errorf("failed to remove word replacement: %w", err)
+		}
 
-	if err := repo.Delete(context.Background(), original); err != nil {
-		return fmt.Errorf("failed to remove word replacement: %w", err)
-	}
+		fmt.Printf("Word replacement removed: '%s'\n", original)
 
-	fmt.Printf("Word replacement removed: '%s'\n", original)
-
-	return nil
+		return nil
+	})
 }
 
 func runWordExport(cmd *cobra.Command, args []string, configFile string) error {
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewWordReplacementRepository(db)
 
-	repo := database.NewWordReplacementRepository(db)
-
-	replacements, err := repo.List(context.Background())
-	if err != nil {
-		return fmt.Errorf("failed to list word replacements: %w", err)
-	}
-
-	sort.Slice(replacements, func(i, j int) bool {
-		return replacements[i].Original < replacements[j].Original
-	})
-
-	data, err := json.MarshalIndent(replacements, "", "  ")
-	if err != nil {
-		return fmt.Errorf("failed to marshal JSON: %w", err)
-	}
-
-	if len(args) == 0 {
-		_, _ = cmd.OutOrStdout().Write(data)
-		_, _ = cmd.OutOrStdout().Write([]byte("\n"))
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Exported %d word replacement(s) to stdout\n", len(replacements))
-	} else {
-		if err := os.WriteFile(args[0], data, 0644); err != nil {
-			return fmt.Errorf("failed to write file: %w", err)
+		replacements, err := repo.List(context.Background())
+		if err != nil {
+			return fmt.Errorf("failed to list word replacements: %w", err)
 		}
-		fmt.Printf("Exported %d word replacement(s) to %s\n", len(replacements), args[0])
-	}
 
-	return nil
+		return commandutil.ExportSortedJSON(cmd, args, replacements, func(r models.WordReplacement) string {
+			return r.Original
+		}, "word replacement(s)")
+	})
 }
 
 func runWordImport(cmd *cobra.Command, args []string, configFile string) error {
 	includeDefaults, _ := cmd.Flags().GetBool("include-defaults")
 
-	fileData, err := os.ReadFile(args[0])
+	replacements, err := commandutil.ReadJSONImport[models.WordReplacement](args[0], "word replacements")
 	if err != nil {
-		return fmt.Errorf("failed to read file: %w", err)
-	}
-
-	var replacements []models.WordReplacement
-	if err := json.Unmarshal(fileData, &replacements); err != nil {
-		return fmt.Errorf("failed to parse JSON: %w", err)
-	}
-
-	if len(replacements) == 0 {
-		return fmt.Errorf("no word replacements found in import file")
+		return err
 	}
 
 	// Hard-fail up front: an unknown match_mode aborts the import with
@@ -237,48 +185,28 @@ func runWordImport(cmd *cobra.Command, args []string, configFile string) error {
 		}
 	}
 
-	_, db, err := commandutil.OpenCLIDB(cmd.Context(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		repo := database.NewWordReplacementRepository(db)
 
-	repo := database.NewWordReplacementRepository(db)
+		commandutil.ImportReplacements(
+			context.Background(),
+			replacements,
+			func(r *models.WordReplacement) bool {
+				return !includeDefaults && database.IsDefaultWordReplacement(r.Original)
+			},
+			func(ctx context.Context, r *models.WordReplacement) (*models.WordReplacement, error) {
+				return repo.FindByOriginal(ctx, r.Original)
+			},
+			func(existing, incoming *models.WordReplacement) bool {
+				newMode := incoming.MatchMode
+				if newMode == "" {
+					newMode = models.MatchModeLiteral
+				}
+				return existing.Replacement == incoming.Replacement && existing.MatchMode == newMode
+			},
+			repo.Upsert,
+		)
 
-	imported := 0
-	skipped := 0
-	errorsCount := 0
-
-	for i := range replacements {
-		r := &replacements[i]
-
-		if !includeDefaults && database.IsDefaultWordReplacement(r.Original) {
-			skipped++
-			continue
-		}
-
-		existing, err := repo.FindByOriginal(context.Background(), r.Original)
-		if err == nil {
-			// Import-side normalization (missing JSON mode => literal);
-			// existing rows always carry a mode (schema default).
-			newMode := r.MatchMode
-			if newMode == "" {
-				newMode = models.MatchModeLiteral
-			}
-			if existing.Replacement == r.Replacement && existing.MatchMode == newMode {
-				skipped++
-				continue
-			}
-		}
-
-		if err := repo.Upsert(context.Background(), r); err != nil {
-			errorsCount++
-			continue
-		}
-		imported++
-	}
-
-	fmt.Printf("Imported: %d, Skipped: %d, Errors: %d\n", imported, skipped, errorsCount)
-
-	return nil
+		return nil
+	})
 }

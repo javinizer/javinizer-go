@@ -691,6 +691,45 @@ type ActressImportResult struct {
 	Outcome string `json:"outcome"`
 }
 
+// ActressImportSummary tallies outcomes from ImportUpsertWithOptions calls.
+type ActressImportSummary struct {
+	Imported   int `json:"imported"`
+	Skipped    int `json:"skipped"`
+	Errors     int `json:"errors"`
+	Created    int `json:"created"`
+	Updated    int `json:"updated"`
+	Unchanged  int `json:"unchanged"`
+	Protected  int `json:"protected"`
+	Conflicted int `json:"conflicted"`
+}
+
+const actressImportOutcomeUnchanged = "unchanged"
+
+// Record updates s for a single ImportUpsertWithOptions result and error.
+func (s *ActressImportSummary) Record(result *ActressImportResult, err error) {
+	if err != nil {
+		s.Errors++
+		if result != nil && result.Outcome == "conflicted" {
+			s.Conflicted++
+		}
+		return
+	}
+	switch result.Outcome {
+	case "created":
+		s.Created++
+		s.Imported++
+	case "updated":
+		s.Updated++
+		s.Imported++
+	case actressImportOutcomeUnchanged:
+		s.Unchanged++
+		s.Skipped++
+	case "protected":
+		s.Protected++
+		s.Skipped++
+	}
+}
+
 // ErrActressImportIdentityConflict reports contradictory or ambiguous import references.
 var ErrActressImportIdentityConflict = errors.New("conflicting import identity")
 
@@ -765,7 +804,7 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 			}
 			protected := existing.Origin == ActressOriginUser || provenance == importNamesRevoked || (existing.Origin == ActressOriginImport && provenance == importNamesLegacy && !options.OverwriteLegacyNames)
 			if options.OverwriteNames && protected {
-				outcome.Outcome = "unchanged"
+				outcome.Outcome = actressImportOutcomeUnchanged
 				if importNamesDiffer(existing, incoming) {
 					outcome.Outcome = "protected"
 				}
@@ -824,7 +863,7 @@ func (r *ActressRepository) ImportUpsertWithOptions(ctx context.Context, incomin
 					incoming.JapaneseName = requested.JapaneseName
 				}
 			}
-			outcome.Outcome = "unchanged"
+			outcome.Outcome = actressImportOutcomeUnchanged
 			if !sameImportIdentity(&previousIdentity, incoming) {
 				outcome.Outcome = "updated"
 			} else if importNamesDiffer(&previousIdentity, &requested) {

@@ -99,36 +99,32 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 	movieID := args[0]
 	tags := args[1:]
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewMovieTagRepository(db)
 
-	repo := database.NewMovieTagRepository(db)
-
-	addedTags := []string{}
-	for _, tag := range tags {
-		if err := repo.AddTag(ctx, movieID, tag); err != nil {
-			// Check if it's a duplicate error (UNIQUE constraint)
-			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "unique") {
-				logging.Warnf("Tag '%s' already exists for %s, skipping", tag, movieID)
-				continue
+		addedTags := []string{}
+		for _, tag := range tags {
+			if err := repo.AddTag(ctx, movieID, tag); err != nil {
+				// Check if it's a duplicate error (UNIQUE constraint)
+				if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "unique") {
+					logging.Warnf("Tag '%s' already exists for %s, skipping", tag, movieID)
+					continue
+				}
+				return fmt.Errorf("failed to add tag '%s': %w", tag, err)
 			}
-			return fmt.Errorf("failed to add tag '%s': %w", tag, err)
+			addedTags = append(addedTags, tag)
 		}
-		addedTags = append(addedTags, tag)
-	}
 
-	if len(addedTags) == 1 {
-		fmt.Printf("✅ Added tag '%s' to %s\n", addedTags[0], movieID)
-	} else if len(addedTags) > 1 {
-		fmt.Printf("✅ Added %d tags to %s: %v\n", len(addedTags), movieID, addedTags)
-	} else {
-		fmt.Println("ℹ️  No new tags added (all already exist)")
-	}
+		if len(addedTags) == 1 {
+			fmt.Printf("✅ Added tag '%s' to %s\n", addedTags[0], movieID)
+		} else if len(addedTags) > 1 {
+			fmt.Printf("✅ Added %d tags to %s: %v\n", len(addedTags), movieID, addedTags)
+		} else {
+			fmt.Println("ℹ️  No new tags added (all already exist)")
+		}
 
-	return nil
+		return nil
+	})
 }
 
 func runList(cmd *cobra.Command, args []string, configFile string) error {
@@ -136,57 +132,53 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewMovieTagRepository(db)
 
-	repo := database.NewMovieTagRepository(db)
+		// List tags for specific movie
+		if len(args) == 1 {
+			movieID := args[0]
+			tags, err := repo.GetTagsForMovie(ctx, movieID)
+			if err != nil {
+				return fmt.Errorf("failed to get tags: %w", err)
+			}
 
-	// List tags for specific movie
-	if len(args) == 1 {
-		movieID := args[0]
-		tags, err := repo.GetTagsForMovie(ctx, movieID)
-		if err != nil {
-			return fmt.Errorf("failed to get tags: %w", err)
-		}
+			if len(tags) == 0 {
+				fmt.Printf("No tags for %s\n", movieID)
+				return nil
+			}
 
-		if len(tags) == 0 {
-			fmt.Printf("No tags for %s\n", movieID)
+			fmt.Printf("=== Tags for %s ===\n", movieID)
+			for _, tag := range tags {
+				fmt.Printf("  - %s\n", tag)
+			}
+			fmt.Printf("\nTotal: %d tags\n", len(tags))
 			return nil
 		}
 
-		fmt.Printf("=== Tags for %s ===\n", movieID)
-		for _, tag := range tags {
-			fmt.Printf("  - %s\n", tag)
+		// List all tag mappings (chunked to avoid loading entire table at once)
+		allTags, err := repo.ListAllChunked(ctx, 1000)
+		if err != nil {
+			return fmt.Errorf("failed to list tags: %w", err)
 		}
-		fmt.Printf("\nTotal: %d tags\n", len(tags))
+
+		if len(allTags) == 0 {
+			fmt.Println("No tag mappings configured")
+			return nil
+		}
+
+		fmt.Println("=== Movie Tag Mappings ===")
+		fmt.Printf("%-20s → Tags\n", "Movie ID")
+		fmt.Println(strings.Repeat("-", 70))
+
+		for movieID, tags := range allTags {
+			fmt.Printf("%-20s → %s\n", movieID, strings.Join(tags, ", "))
+		}
+
+		fmt.Printf("\nTotal: %d movies tagged\n", len(allTags))
+
 		return nil
-	}
-
-	// List all tag mappings (chunked to avoid loading entire table at once)
-	allTags, err := repo.ListAllChunked(ctx, 1000)
-	if err != nil {
-		return fmt.Errorf("failed to list tags: %w", err)
-	}
-
-	if len(allTags) == 0 {
-		fmt.Println("No tag mappings configured")
-		return nil
-	}
-
-	fmt.Println("=== Movie Tag Mappings ===")
-	fmt.Printf("%-20s → Tags\n", "Movie ID")
-	fmt.Println(strings.Repeat("-", 70))
-
-	for movieID, tags := range allTags {
-		fmt.Printf("%-20s → %s\n", movieID, strings.Join(tags, ", "))
-	}
-
-	fmt.Printf("\nTotal: %d movies tagged\n", len(allTags))
-
-	return nil
+	})
 }
 
 func runRemove(cmd *cobra.Command, args []string, configFile string) error {
@@ -196,31 +188,27 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	movieID := args[0]
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewMovieTagRepository(db)
 
-	repo := database.NewMovieTagRepository(db)
-
-	// Remove specific tag
-	if len(args) == 2 {
-		tag := args[1]
-		if err := repo.RemoveTag(ctx, movieID, tag); err != nil {
-			return fmt.Errorf("failed to remove tag: %w", err)
+		// Remove specific tag
+		if len(args) == 2 {
+			tag := args[1]
+			if err := repo.RemoveTag(ctx, movieID, tag); err != nil {
+				return fmt.Errorf("failed to remove tag: %w", err)
+			}
+			fmt.Printf("✅ Removed tag '%s' from %s\n", tag, movieID)
+			return nil
 		}
-		fmt.Printf("✅ Removed tag '%s' from %s\n", tag, movieID)
+
+		// Remove all tags
+		if err := repo.RemoveAllTags(ctx, movieID); err != nil {
+			return fmt.Errorf("failed to remove tags: %w", err)
+		}
+		fmt.Printf("✅ Removed all tags from %s\n", movieID)
+
 		return nil
-	}
-
-	// Remove all tags
-	if err := repo.RemoveAllTags(ctx, movieID); err != nil {
-		return fmt.Errorf("failed to remove tags: %w", err)
-	}
-	fmt.Printf("✅ Removed all tags from %s\n", movieID)
-
-	return nil
+	})
 }
 
 func runSearch(cmd *cobra.Command, args []string, configFile string) error {
@@ -230,30 +218,26 @@ func runSearch(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	tag := args[0]
 
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewMovieTagRepository(db)
 
-	repo := database.NewMovieTagRepository(db)
+		movieIDs, err := repo.GetMoviesWithTag(ctx, tag)
+		if err != nil {
+			return fmt.Errorf("failed to search: %w", err)
+		}
 
-	movieIDs, err := repo.GetMoviesWithTag(ctx, tag)
-	if err != nil {
-		return fmt.Errorf("failed to search: %w", err)
-	}
+		if len(movieIDs) == 0 {
+			fmt.Printf("No movies found with tag '%s'\n", tag)
+			return nil
+		}
 
-	if len(movieIDs) == 0 {
-		fmt.Printf("No movies found with tag '%s'\n", tag)
+		fmt.Printf("=== Movies with tag '%s' ===\n", tag)
+		for _, id := range movieIDs {
+			fmt.Printf("  - %s\n", id)
+		}
+		fmt.Printf("\nTotal: %d movies\n", len(movieIDs))
 		return nil
-	}
-
-	fmt.Printf("=== Movies with tag '%s' ===\n", tag)
-	for _, id := range movieIDs {
-		fmt.Printf("  - %s\n", id)
-	}
-	fmt.Printf("\nTotal: %d movies\n", len(movieIDs))
-	return nil
+	})
 }
 
 func runAllTags(cmd *cobra.Command, args []string, configFile string) error {
@@ -261,35 +245,31 @@ func runAllTags(cmd *cobra.Command, args []string, configFile string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, db, err := commandutil.OpenCLIDB(context.Background(), configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
+		repo := database.NewMovieTagRepository(db)
 
-	repo := database.NewMovieTagRepository(db)
-
-	tags, err := repo.GetUniqueTagsList(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to list tags: %w", err)
-	}
-
-	if len(tags) == 0 {
-		fmt.Println("No tags in database")
-		return nil
-	}
-
-	fmt.Println("=== All Tags ===")
-	for _, tag := range tags {
-		// Count movies with this tag
-		movies, err := repo.GetMoviesWithTag(ctx, tag)
+		tags, err := repo.GetUniqueTagsList(ctx)
 		if err != nil {
-			logging.Warnf("Failed to count movies for tag '%s': %v", tag, err)
-			fmt.Printf("  - %-30s (error)\n", tag)
-			continue
+			return fmt.Errorf("failed to list tags: %w", err)
 		}
-		fmt.Printf("  - %-30s (%d movies)\n", tag, len(movies))
-	}
-	fmt.Printf("\nTotal: %d unique tags\n", len(tags))
-	return nil
+
+		if len(tags) == 0 {
+			fmt.Println("No tags in database")
+			return nil
+		}
+
+		fmt.Println("=== All Tags ===")
+		for _, tag := range tags {
+			// Count movies with this tag
+			movies, err := repo.GetMoviesWithTag(ctx, tag)
+			if err != nil {
+				logging.Warnf("Failed to count movies for tag '%s': %v", tag, err)
+				fmt.Printf("  - %-30s (error)\n", tag)
+				continue
+			}
+			fmt.Printf("  - %-30s (%d movies)\n", tag, len(movies))
+		}
+		fmt.Printf("\nTotal: %d unique tags\n", len(tags))
+		return nil
+	})
 }
