@@ -117,22 +117,3 @@ func (v *VideoInfo) GetResolution() string {
 	}
 	return "SD"
 }
-
-// getAudioChannelDescription returns human-readable audio channel description
-// Examples: "Stereo", "5.1", "7.1"
-//
-//nolint:unused // used by same-package tests
-func (v *VideoInfo) getAudioChannelDescription() string {
-	switch v.AudioChannels {
-	case 1:
-		return "Mono"
-	case 2:
-		return "Stereo"
-	case 6:
-		return "5.1"
-	case 8:
-		return "7.1"
-	default:
-		return fmt.Sprintf("%d channels", v.AudioChannels)
-	}
-}

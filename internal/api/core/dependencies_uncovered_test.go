@@ -32,12 +32,6 @@ func TestAPIDeps_ServerCtx(t *testing.T) {
 }
 
 func TestAPIDeps_Shutdown(t *testing.T) {
-	t.Run("no-op when nothing to shut down", func(t *testing.T) {
-		assert.NotPanics(t, func() {
-			shutdownDeps(nil)
-		})
-	})
-
 	t.Run("cancels server context", func(t *testing.T) {
 		deps := &APIDeps{}
 		rt := NewAPIRuntime(deps)

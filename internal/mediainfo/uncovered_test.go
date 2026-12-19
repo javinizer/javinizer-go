@@ -309,33 +309,6 @@ func TestVideoInfo_GetResolution_Uncovered_ZeroHeight(t *testing.T) {
 	assert.Equal(t, "SD", v.GetResolution())
 }
 
-// --- VideoInfo.getAudioChannelDescription uncovered ---
-
-func TestVideoInfo_GetAudioChannelDescription_Uncovered_Mono(t *testing.T) {
-	v := &VideoInfo{AudioChannels: 1}
-	assert.Equal(t, "Mono", v.getAudioChannelDescription())
-}
-
-func TestVideoInfo_GetAudioChannelDescription_Uncovered_Stereo(t *testing.T) {
-	v := &VideoInfo{AudioChannels: 2}
-	assert.Equal(t, "Stereo", v.getAudioChannelDescription())
-}
-
-func TestVideoInfo_GetAudioChannelDescription_Uncovered_51(t *testing.T) {
-	v := &VideoInfo{AudioChannels: 6}
-	assert.Equal(t, "5.1", v.getAudioChannelDescription())
-}
-
-func TestVideoInfo_GetAudioChannelDescription_Uncovered_71(t *testing.T) {
-	v := &VideoInfo{AudioChannels: 8}
-	assert.Equal(t, "7.1", v.getAudioChannelDescription())
-}
-
-func TestVideoInfo_GetAudioChannelDescription_Uncovered_Other(t *testing.T) {
-	v := &VideoInfo{AudioChannels: 3}
-	assert.Equal(t, "3 channels", v.getAudioChannelDescription())
-}
-
 // --- AVI analysis with hdrl containing strl sub-list ---
 
 func TestAnalyzeAVI_Uncovered_HdrlWithStrlSubList(t *testing.T) {

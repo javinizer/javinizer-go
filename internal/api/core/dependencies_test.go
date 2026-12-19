@@ -170,43 +170,28 @@ func TestAPIDeps_SetConfig(t *testing.T) {
 	})
 }
 
-func TestShutdownDeps(t *testing.T) {
-	t.Run("no-op when runtime is nil", func(t *testing.T) {
-		assert.NotPanics(t, func() {
-			shutdownDeps(nil)
-		}, "shutdownDeps should not panic when runtime is nil")
-	})
+func TestAPIRuntime_RuntimeShutdown(t *testing.T) {
+	rs := NewRuntimeState()
+	_ = rs.ResetWebSocketHub()
+	require.NotNil(t, rs.wsHubShutdown, "Shutdown channel should be set")
 
-	t.Run("no-op when runtime state is nil", func(t *testing.T) {
-		rt := NewAPIRuntime(&APIDeps{})
-		assert.NotPanics(t, func() {
-			shutdownDeps(rt)
-		}, "shutdownDeps should not panic when runtime state is nil")
-	})
+	deps := &APIDeps{}
+	rt := NewAPIRuntime(deps)
+	rt.Runtime = rs
 
-	t.Run("calls runtime shutdown", func(t *testing.T) {
-		rs := NewRuntimeState()
-		_ = rs.ResetWebSocketHub()
-		require.NotNil(t, rs.wsHubShutdown, "Shutdown channel should be set")
+	shutdownDone := make(chan struct{})
+	go func() {
+		rt.GetRuntime().Shutdown()
+		close(shutdownDone)
+	}()
 
-		deps := &APIDeps{}
-		rt := NewAPIRuntime(deps)
-		rt.Runtime = rs
+	select {
+	case <-shutdownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runtime shutdown did not complete within 2 seconds")
+	}
 
-		shutdownDone := make(chan struct{})
-		go func() {
-			shutdownDeps(rt)
-			close(shutdownDone)
-		}()
-
-		select {
-		case <-shutdownDone:
-		case <-time.After(2 * time.Second):
-			t.Fatal("shutdownDeps did not complete within 2 seconds")
-		}
-
-		assert.Nil(t, rs.wsHubCancel, "Runtime shutdown should clear cancel function")
-	})
+	assert.Nil(t, rs.wsHubCancel, "Runtime shutdown should clear cancel function")
 }
 
 func TestAPIDeps_GetRegistry(t *testing.T) {

@@ -20,7 +20,7 @@ type loggerState struct {
 	closers []io.Closer // files to close (excludes stdout/stderr)
 }
 
-// globalInit is the package-level LoggerInitializer singleton.
+// globalInit is the package-level loggerInit singleton.
 // Production code uses InitLogger / L via this singleton;
 // test code constructs its own loggerInit for isolation.
 var globalInit = newLoggerInit()
@@ -42,18 +42,7 @@ type Config struct {
 	Compress   bool   `yaml:"compress"`     // Compress rotated files
 }
 
-// LoggerInitializer is the seam for initializing and accessing the logger.
-// Production code uses the package-level singleton; test code constructs its
-// own instance with a backing atomic.Value for isolation.
-type LoggerInitializer interface {
-	// Init initializes or reloads the logger based on configuration.
-	// It atomically swaps in the new logger and closes previous file handles.
-	Init(cfg *Config) error
-	// L returns the current Logger instance.
-	L() Logger
-}
-
-// loggerInit holds the atomic logger state and implements LoggerInitializer.
+// loggerInit holds the atomic logger state.
 type loggerInit struct {
 	mu      sync.Mutex
 	current atomic.Value // holds *loggerState
@@ -84,7 +73,7 @@ func (w *closeGuardedWriter) Close() error {
 	return w.wc.Close()
 }
 
-// newLoggerInit creates a LoggerInitializer backed by a fresh atomic.Value.
+// newLoggerInit creates a loggerInit backed by a fresh atomic.Value.
 func newLoggerInit() *loggerInit {
 	li := &loggerInit{}
 	return li
@@ -322,7 +311,7 @@ func (li *loggerInit) initLocked(cfg *Config) error {
 }
 
 // InitLogger initializes or reloads the global logger based on configuration.
-// It delegates to the package-level singleton LoggerInitializer.
+// It delegates to the package-level singleton loggerInit.
 // This function is safe to call multiple times for config reloading.
 func InitLogger(cfg *Config) error {
 	return globalInit.Init(cfg)

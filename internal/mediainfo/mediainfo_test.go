@@ -80,29 +80,6 @@ func TestVideoInfo_GetResolution(t *testing.T) {
 	}
 }
 
-func TestVideoInfo_GetAudioChannelDescription(t *testing.T) {
-	tests := []struct {
-		name     string
-		channels int
-		expected string
-	}{
-		{"Mono", 1, "Mono"},
-		{"Stereo", 2, "Stereo"},
-		{"5.1", 6, "5.1"},
-		{"7.1", 8, "7.1"},
-		{"Custom", 4, "4 channels"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			v := &VideoInfo{AudioChannels: tt.channels}
-			if got := v.getAudioChannelDescription(); got != tt.expected {
-				t.Errorf("GetAudioChannelDescription() = %v, want %v", got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestAnalyze_InvalidFile(t *testing.T) {
 	_, err := Analyze(context.Background(), "/nonexistent/file.mp4")
 	if err == nil {

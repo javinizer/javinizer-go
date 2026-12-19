@@ -506,12 +506,12 @@ func TestResolvePriorities_ScrapersPriorityOrder(t *testing.T) {
 	agg := New(aggCfg, NewGenreProcessor(aggCfg.Metadata, nil), NewWordProcessor(aggCfg.Metadata, nil), NewAliasResolver(aggCfg.Metadata, nil))
 
 	// Verify priority order matches ScrapersPriority order
-	priority := agg.getResolvedPriorities()["Title"]
+	priority := agg.resolvedPriorities["Title"]
 	assert.Equal(t, []string{"r18dev", "dmm", "javlibrary"}, priority)
 
 	// Verify all fields use the same priority
-	assert.Equal(t, priority, agg.getResolvedPriorities()["Description"])
-	assert.Equal(t, priority, agg.getResolvedPriorities()["Maker"])
+	assert.Equal(t, priority, agg.resolvedPriorities["Description"])
+	assert.Equal(t, priority, agg.resolvedPriorities["Maker"])
 }
 
 // TestResolvePriorities_ScrapersEmptyFallsBack tests fallback when no scrapers injected
@@ -529,7 +529,7 @@ func TestResolvePriorities_ScrapersEmptyFallsBack(t *testing.T) {
 	aggCfg := testConfigFromAppConfig(cfg)
 	agg := New(aggCfg, NewGenreProcessor(aggCfg.Metadata, nil), NewWordProcessor(aggCfg.Metadata, nil), NewAliasResolver(aggCfg.Metadata, nil))
 
-	priority := agg.getResolvedPriorities()["Title"]
+	priority := agg.resolvedPriorities["Title"]
 	assert.Equal(t, []string{"custom1", "custom2"}, priority)
 }
 
@@ -547,7 +547,7 @@ func TestResolvePriorities_EmptyScrapersPriorityFallsBackToMetadataPriority(t *t
 	aggCfg := testConfigFromAppConfig(cfg)
 	agg := New(aggCfg, NewGenreProcessor(aggCfg.Metadata, nil), NewWordProcessor(aggCfg.Metadata, nil), NewAliasResolver(aggCfg.Metadata, nil))
 
-	priority := agg.getResolvedPriorities()["Title"]
+	priority := agg.resolvedPriorities["Title"]
 	assert.Equal(t, []string{"fallback1", "fallback2"}, priority)
 }
 
@@ -567,7 +567,7 @@ func TestResolvePriorities_PrefersConfiguredScraperPriorityOverRegistryDefaults(
 	}
 
 	agg := newAggregatorNoDB(testConfigFromAppConfig(cfg))
-	priority := agg.getResolvedPriorities()["Title"]
+	priority := agg.resolvedPriorities["Title"]
 	assert.Equal(t, []string{"dmm", "r18dev"}, priority)
 }
 

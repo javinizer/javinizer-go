@@ -320,34 +320,3 @@ func Project(plan *Plan) (Projection, error) {
 	}
 	return projection, nil
 }
-
-// FromLegacy .
-func FromLegacy(update bool, mode operationmode.OperationMode, destination string, scalar ScalarStrategy, array ArrayStrategy) (*Plan, error) {
-	var operation VideoOperation
-	if update {
-		operation = VideoOperationLeaveInPlace
-	} else {
-		switch mode {
-		case operationmode.OperationModeOrganize, "":
-			operation = VideoOperationOrganize
-		case operationmode.OperationModeInPlace:
-			operation = VideoOperationRenameInPlace
-		case operationmode.OperationModeInPlaceNoRenameFolder:
-			operation = VideoOperationRenameFile
-		case operationmode.OperationModeMetadataArtwork:
-			operation = VideoOperationMetadataArtwork
-		default:
-			return nil, fmt.Errorf("legacy operation mode %q cannot be migrated", mode)
-		}
-	}
-	plan := Default(operation, destination)
-	if operation == VideoOperationLeaveInPlace && plan.Merge != nil {
-		if scalar != "" {
-			plan.Merge.ScalarStrategy = scalar
-		}
-		if array != "" {
-			plan.Merge.ArrayStrategy = array
-		}
-	}
-	return Normalize(plan)
-}

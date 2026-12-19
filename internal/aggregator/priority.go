@@ -90,13 +90,6 @@ func (a *Aggregator) resolvePriorities() {
 	}
 }
 
-// GetResolvedPriorities returns the cached field-level priority map (for debugging)
-//
-//nolint:unused // used by same-package tests
-func (a *Aggregator) getResolvedPriorities() map[string][]string {
-	return a.resolvedPriorities
-}
-
 // getFieldPriorityFromConfig returns the scraper priority list.
 // Checks per-field override first, then global metadata priority, then scrapers priority.
 // Returns nil when no config is available.

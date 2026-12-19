@@ -183,33 +183,3 @@ func TestProjectInvalidPlan(t *testing.T) {
 	_, err := Project(&Plan{Version: Version1, VideoOperation: "bad"})
 	assert.Error(t, err)
 }
-
-func TestFromLegacy(t *testing.T) {
-	got, err := FromLegacy(true, "", "ignored", ScalarFillMissingOnly, ArrayReplace)
-	require.NoError(t, err)
-	assert.Equal(t, VideoOperationLeaveInPlace, got.VideoOperation)
-	assert.Equal(t, ScalarFillMissingOnly, got.Merge.ScalarStrategy)
-	assert.Equal(t, ArrayReplace, got.Merge.ArrayStrategy)
-
-	cases := []struct {
-		name string
-		mode operationmode.OperationMode
-		want VideoOperation
-	}{
-		{"organize", operationmode.OperationModeOrganize, VideoOperationOrganize},
-		{"empty", "", VideoOperationOrganize},
-		{"in-place", operationmode.OperationModeInPlace, VideoOperationRenameInPlace},
-		{"rename-file", operationmode.OperationModeInPlaceNoRenameFolder, VideoOperationRenameFile},
-		{"metadata-artwork", operationmode.OperationModeMetadataArtwork, VideoOperationMetadataArtwork},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := FromLegacy(false, tc.mode, "/dest", "", "")
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got.VideoOperation)
-		})
-	}
-
-	_, err = FromLegacy(false, operationmode.OperationModePreview, "", "", "")
-	assert.Error(t, err)
-}
