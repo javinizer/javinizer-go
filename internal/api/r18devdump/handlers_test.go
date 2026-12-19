@@ -1850,3 +1850,62 @@ func TestStartDownload_LastErrorSetOnImportFailure(t *testing.T) {
 	h.mu.Unlock()
 	assert.NotEmpty(t, lastErr, "last_error should be set when Import fails")
 }
+
+func TestStartDownload_CanceledWhileWaitingForSwapLock(t *testing.T) {
+	srv := newDumpTestServer(t)
+	defer srv.Close()
+
+	h, _, _ := newTestHandlerWithHub(t)
+	h.httpClient = srv.Client()
+
+	orig := r18devdump.LatestDumpURL
+	r18devdump.LatestDumpURL = srv.URL + "/latest"
+	defer func() { r18devdump.LatestDumpURL = orig }()
+
+	unlockReload := h.rt.LockReload()
+	reloadLocked := true
+	defer func() {
+		if reloadLocked {
+			unlockReload()
+		}
+	}()
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/r18dev/dump/download", nil)
+
+	h.startDownload(c)
+	require.Equal(t, http.StatusAccepted, w.Code)
+
+	require.Eventually(t, func() bool {
+		if h.dumpMu.TryLock() {
+			h.dumpMu.Unlock()
+			return false
+		}
+		return true
+	}, 5*time.Second, 5*time.Millisecond)
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		h.rt.Shutdown()
+		close(shutdownDone)
+	}()
+
+	require.Eventually(t, func() bool {
+		return h.rt.ServerCtx().Err() != nil
+	}, 5*time.Second, 5*time.Millisecond)
+
+	unlockReload()
+	reloadLocked = false
+
+	select {
+	case <-shutdownDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not finish after releasing reload lock")
+	}
+
+	h.mu.Lock()
+	lastErr := h.lastError
+	h.mu.Unlock()
+	assert.Contains(t, lastErr, "context canceled")
+}
