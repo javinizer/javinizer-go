@@ -50,11 +50,12 @@ func TestCompareNFO_EnforcesDeniedDirectoriesAndUNCPolicy(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})
 
-	t.Run("WithSecurityConfig enforces DeniedDirectories and nil SecurityConfig fails closed", func(t *testing.T) {
-		deps := NewMovieDeps(nil, WithSecurityConfig(&core.SecurityNarrowConfig{
+	t.Run("SecurityCfg enforces DeniedDirectories and nil SecurityConfig fails closed", func(t *testing.T) {
+		deps := NewMovieDeps(nil)
+		deps.SecurityCfg = &core.SecurityNarrowConfig{
 			AllowedDirectories: []string{allowedDir},
 			DeniedDirectories:  []string{deniedDir},
-		}))
+		}
 		sec := deps.getSecurityConfig()
 		require.NotNil(t, sec)
 		_, err := validateNFOPathWithSecurity(deniedNFO, sec)
@@ -63,7 +64,8 @@ func TestCompareNFO_EnforcesDeniedDirectoriesAndUNCPolicy(t *testing.T) {
 		_, err = validateNFOPathWithSecurity(deniedNFO, nil)
 		assert.ErrorIs(t, err, ErrNFOAccessDenied)
 
-		depsNilFn := NewMovieDeps(nil, WithSecurityConfigFn(func() *core.SecurityNarrowConfig { return nil }), WithAllowedDirs([]string{allowedDir}))
+		depsNilFn := NewMovieDeps(nil, WithSecurityConfigFn(func() *core.SecurityNarrowConfig { return nil }))
+		depsNilFn.AllowedDirs = []string{allowedDir}
 		assert.Equal(t, []string{allowedDir}, depsNilFn.getSecurityConfig().AllowedDirectories)
 	})
 

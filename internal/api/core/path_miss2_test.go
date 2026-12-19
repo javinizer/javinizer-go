@@ -20,7 +20,7 @@ func TestPathValidator_Miss2_UNCPathBlocked(t *testing.T) {
 		t.Skip("UNC path detection is Windows-specific")
 	}
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 	v.allowUNC = false
 
 	_, err := v.ValidateDir("//server/share")
@@ -51,7 +51,7 @@ func TestPathValidator_Miss2_CanonicalizeError(t *testing.T) {
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
 	fs := &statErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 
 	_, err := v.ValidateDir(filepath.Join(tempDir, "nonexistent"))
 	require.Error(t, err)
@@ -64,7 +64,7 @@ func TestPathValidator_Miss2_CanonicalPathNotAbsolute(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	result, err := v.ValidateDir(subDir)
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(result))
@@ -77,7 +77,7 @@ func TestPathValidator_Miss2_IsAllowed_UnresolvableAllowEntry(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil, false, nil)
 
 	result, err := v.ValidateDir(subDir)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestPathValidator_Miss2_IsDenied_UnresolvableDenyEntry(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"}, false, nil)
 	result, err := v.ValidateDir(subDir)
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(result))
@@ -104,7 +104,7 @@ func TestPathValidator_Miss2_IsDirAllowed_DenyCanonicalizeError(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"}, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -115,7 +115,7 @@ func TestPathValidator_Miss2_IsDirAllowed_AllowCanonicalizeError(t *testing.T) {
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -126,7 +126,7 @@ func TestPathValidator_Miss2_IsDirAllowed_BuiltInDenyCanonicalizeError(t *testin
 	subDir := filepath.Join(tempDir, "subdir")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -135,7 +135,7 @@ func TestPathValidator_Miss2_IsDirAllowed_BuiltInDenyCanonicalizeError(t *testin
 func TestPathValidator_Miss2_CanonicalizePath_LstatNonNotExistError(t *testing.T) {
 	tempDir := t.TempDir()
 	fs := &statErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 
 	nonExistent := filepath.Join(tempDir, "a", "b", "c")
 	_, err := v.canonicalizePath(nonExistent)
@@ -146,7 +146,7 @@ func TestPathValidator_Miss2_CanonicalizePath_LstatNonNotExistError(t *testing.T
 
 func TestPathValidator_Miss2_CanonicalizePath_RootReached(t *testing.T) {
 	memFS := afero.NewMemMapFs()
-	v := NewPathValidator(memFS, []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(memFS, []string{"/"}, nil, false, nil)
 
 	result, err := v.canonicalizePath("/completely/nonexistent/path")
 	if err != nil {
@@ -164,7 +164,7 @@ func TestPathValidator_Miss2_Validate_StatPermissionError(t *testing.T) {
 	tempDir := t.TempDir()
 
 	fs := &allStatErrorFs{delegate: afero.NewOsFs(), err: os.ErrPermission}
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrPathInvalid))
@@ -176,7 +176,7 @@ func TestPathValidator_Miss2_Validate_StatNotExistError(t *testing.T) {
 	tempDir := t.TempDir()
 
 	fs := &allStatErrorFs{delegate: afero.NewOsFs(), err: os.ErrNotExist}
-	v := NewPathValidator(fs, []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(fs, []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(tempDir)
 	require.Error(t, err)
 	// With os.ErrNotExist on Stat, we should get ErrPathNotExist

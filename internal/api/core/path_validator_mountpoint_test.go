@@ -51,7 +51,7 @@ func TestCanonicalizePath_NTFSMountPoint_Simulated(t *testing.T) {
 		return "", errors.New("reparse point not resolvable")
 	})
 
-	v := NewPathValidator(fs, nil, nil)
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
 
 	got, err := v.canonicalizePath(mountDir)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestCanonicalizePath_NTFSMountPoint_NonExistentStillErrors(t *testing.T) {
 		return "", errors.New("reparse point not resolvable")
 	})
 
-	v := NewPathValidator(fs, nil, nil)
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
 
 	_, err := v.canonicalizePath("/mnt/does/not/exist")
 	require.Error(t, err)
@@ -100,7 +100,7 @@ func TestCanonicalizePath_NTFSMountPoint_ParentWalk(t *testing.T) {
 		return "", os.ErrNotExist
 	})
 
-	v := NewPathValidator(fs, nil, nil)
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
 
 	leaf := filepath.Join(existingParent, "new", "child")
 	got, err := v.canonicalizePath(leaf)
@@ -128,7 +128,7 @@ func TestCanonicalizePath_NonWindows_StatSucceedingStillErrors(t *testing.T) {
 		return "", errors.New("reparse point not resolvable")
 	})
 
-	v := NewPathValidator(fs, nil, nil)
+	v := NewPathValidatorWithUNC(fs, nil, nil, false, nil)
 
 	_, err := v.canonicalizePath(path)
 	require.Error(t, err)

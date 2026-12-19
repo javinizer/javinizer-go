@@ -529,7 +529,7 @@ func TestValidateAndOpenPath_SimWin_Subdirectory(t *testing.T) {
 func TestPathValidation_SimWin_ReservedNameViaPathValidator(t *testing.T) {
 	setWindowsOSForTest(t)
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	_, err := v.ValidateDir(filepath.Join(tempDir, "CON"))
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrReservedDeviceName))

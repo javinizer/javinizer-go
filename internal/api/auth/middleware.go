@@ -75,51 +75,6 @@ func securityConfig(rt *core.APIRuntime) *core.SecurityNarrowConfig {
 	return rt.GetAPIConfig().SecurityConfig()
 }
 
-//nolint:unused // used by same-package tests
-func requireAuthenticated(rt *core.APIRuntime) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		deps, handled := resolveAuth(c, rt)
-		if handled {
-			return
-		}
-
-		if !deps.Auth.IsInitialized() {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-				Error: authUninitializedMessage,
-			})
-			return
-		}
-
-		sessionID := sessionIDFromRequest(c)
-		if sessionID == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-				Error: authRequiredMessage,
-				Code:  authUnauthorizedCode,
-			})
-			return
-		}
-
-		username, err := deps.Auth.AuthenticateSession(sessionID)
-		if err != nil {
-			if errors.Is(err, ErrAuthNotInitialized) {
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-					Error: authUninitializedMessage,
-				})
-				return
-			}
-			clearSessionCookie(c, securityConfig(rt))
-			c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-				Error: authRequiredMessage,
-				Code:  authUnauthorizedCode,
-			})
-			return
-		}
-
-		c.Set("auth_username", username)
-		c.Next()
-	}
-}
-
 func requireTokenOrSession(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps, handled := resolveAuth(c, rt)

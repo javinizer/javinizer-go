@@ -57,43 +57,22 @@ func TestStateStore_ShouldCheck(t *testing.T) {
 	state := &updateState{
 		CheckedAt: nowISO8601(),
 	}
-	store.SetState(state)
+	setTestState(store, state)
 	assert.False(t, store.ShouldCheck(), "should not check within interval")
 
 	// Test with old state (past interval)
 	state = &updateState{
 		CheckedAt: time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339),
 	}
-	store.SetState(state)
+	setTestState(store, state)
 	assert.True(t, store.ShouldCheck(), "should check when past interval")
 
 	// Test with invalid timestamp (should fail open and re-check)
 	state = &updateState{
 		CheckedAt: "not-a-timestamp",
 	}
-	store.SetState(state)
+	setTestState(store, state)
 	assert.True(t, store.ShouldCheck(), "should check when timestamp is invalid")
-}
-
-func TestStateStore_Clear(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-
-	store := newStateStore(statePath, defaultCheckInterval)
-
-	// Save state
-	state := &updateState{
-		Version:   "v1.6.0",
-		CheckedAt: nowISO8601(),
-	}
-	require.NoError(t, store.SaveState(state))
-
-	// Clear
-	err := store.ClearState()
-	assert.NoError(t, err)
-
-	// Verify state is cleared
-	assert.Nil(t, store.GetState())
 }
 
 func TestLoadStateFromFile(t *testing.T) {
@@ -149,13 +128,13 @@ func TestStateStore_ConcurrentAccess(t *testing.T) {
 		Version:   "v1.6.0",
 		CheckedAt: nowISO8601(),
 	}
-	store.SetState(state)
+	setTestState(store, state)
 
 	done := make(chan bool, 100)
 	for i := 0; i < 100; i++ {
 		go func() {
 			_, _ = store.LoadState()
-			s := store.GetState()
+			s := getTestState(store)
 			if s != nil {
 				_ = s.Version
 				_ = s.CheckedAt
@@ -169,7 +148,7 @@ func TestStateStore_ConcurrentAccess(t *testing.T) {
 	}
 
 	// Verify no race conditions - state should still be accessible
-	s := store.GetState()
+	s := getTestState(store)
 	assert.NotNil(t, s)
 	assert.Equal(t, "v1.6.0", s.Version)
 }
@@ -267,4 +246,21 @@ func TestSaveStateToFile_RenameFailureCleansTempFile(t *testing.T) {
 
 	_, statErr := os.Stat(targetDir + ".tmp")
 	assert.True(t, os.IsNotExist(statErr))
+}
+
+func setTestState(s *stateStore, state *updateState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	copied := *state
+	s.state = &copied
+}
+
+func getTestState(s *stateStore) *updateState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state == nil {
+		return nil
+	}
+	copied := *s.state
+	return &copied
 }

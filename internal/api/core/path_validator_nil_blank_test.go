@@ -40,7 +40,7 @@ func dirUnderCWD(t *testing.T) string {
 func TestPathValidator_BlankDenyEntryDoesNotBlockCWD(t *testing.T) {
 	dir := dirUnderCWD(t)
 	// deny list contains a blank entry alongside a real one.
-	v := NewPathValidator(afero.NewOsFs(), []string{dir}, []string{"", "/nonexistent"})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{dir}, []string{"", "/nonexistent"}, false, nil)
 
 	// dir must remain allowed despite the blank deny entry resolving to CWD.
 	assert.True(t, v.IsDirAllowed(dir),

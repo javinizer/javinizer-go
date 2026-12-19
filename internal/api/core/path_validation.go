@@ -214,8 +214,3 @@ func ExpandHomeDir(path string) string {
 	}
 	return path
 }
-
-// GetDeniedDirectories returns built-in denied directories.
-func GetDeniedDirectories() []string {
-	return getDeniedDirectories()
-}

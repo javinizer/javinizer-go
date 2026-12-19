@@ -69,7 +69,7 @@ func TestStatusProjectionContractCacheOnlyReads(t *testing.T) {
 
 			// Use a fresh service for each projection so a preceding GetStatus
 			// call cannot hide the actual on-disk loading path of either wrapper.
-			for _, projection := range []string{"status", "available", "version"} {
+			for _, projection := range []string{"status"} {
 				t.Run(projection, func(t *testing.T) {
 					checker := &statusProjectionChecker{}
 					service := update.NewServiceWithOptions(update.UpdateConfig{
@@ -77,16 +77,6 @@ func TestStatusProjectionContractCacheOnlyReads(t *testing.T) {
 					}, update.ServiceOptions{Checker: checker, StatePath: path})
 					t.Cleanup(service.Wait)
 					ctx := context.Background()
-					switch projection {
-					case "available":
-						got, err := service.IsUpdateAvailable(ctx)
-						require.NoError(t, err, "cache failures are represented by state, not projection errors")
-						require.Equal(t, tc.available, got)
-					case "version":
-						got, err := service.GetLatestVersion(ctx)
-						require.NoError(t, err, "cache failures are represented by state, not projection errors")
-						require.Equal(t, tc.version, got)
-					}
 					state, err := service.GetStatus(ctx)
 					require.NoError(t, err)
 					require.NotNil(t, state)

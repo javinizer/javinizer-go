@@ -623,7 +623,11 @@ func newModifierPipeline(e *Engine) []modifierStep {
 		func(value, _, tagName string, parsed parsedModifier) (string, bool) {
 			if e.translationResolver.isTranslatableTag(tagName) {
 				if parsed.truncationModifier != "" {
-					return e.truncate(value, parsed.truncationModifier), true
+					var maxLen int
+					if _, err := fmt.Sscanf(parsed.truncationModifier, "%d", &maxLen); err != nil || maxLen <= 0 {
+						return value, true
+					}
+					return e.TruncateTitle(value, maxLen), true
 				}
 			}
 			return value, false
@@ -946,19 +950,6 @@ func (e *Engine) containsCJK(s string) bool {
 	// Check for CJK characters (Chinese, Japanese, Korean)
 	// Uses package-level cached regex for performance
 	return cjkRegex.MatchString(s)
-}
-
-// Deprecated: Use TruncateTitle directly instead of truncate.
-// truncate limits a string to maxLen characters, delegating to TruncateTitle.
-func (e *Engine) truncate(s string, maxLenStr string) string {
-	var maxLen int
-	_, err := fmt.Sscanf(maxLenStr, "%d", &maxLen)
-	if err != nil || maxLen <= 0 {
-		return s
-	}
-
-	// Use the new smart truncation
-	return e.TruncateTitle(s, maxLen)
 }
 
 // formatDate formats a date according to a pattern

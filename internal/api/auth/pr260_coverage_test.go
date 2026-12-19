@@ -38,7 +38,6 @@ func TestSessionMiddlewareHandlesLateUninitializedAuthPR260(t *testing.T) {
 		name       string
 		middleware func(*core.APIRuntime) gin.HandlerFunc
 	}{
-		{name: "authenticated", middleware: requireAuthenticated},
 		{name: "token or session", middleware: requireTokenOrSession},
 	} {
 		t.Run(handler.name, func(t *testing.T) {

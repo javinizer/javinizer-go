@@ -23,10 +23,3 @@ func TestMovieDeps_GetWorkflow_NilFn_Uncovered(t *testing.T) {
 	wf := deps.getWorkflow()
 	assert.Nil(t, wf)
 }
-
-func TestWithAllowedDirs_Uncovered(t *testing.T) {
-	opt := WithAllowedDirs([]string{"/test"})
-	deps := MovieDeps{}
-	opt(&deps)
-	assert.Equal(t, []string{"/test"}, deps.AllowedDirs)
-}

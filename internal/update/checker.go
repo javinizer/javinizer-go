@@ -126,12 +126,6 @@ func NewChecker(repo string) Checker {
 	return newGitHubChecker(repo)
 }
 
-// NewCheckerWithBaseURL is like NewChecker but overrides the GitHub API base
-// URL (for tests pointing at an httptest server).
-func NewCheckerWithBaseURL(repo, baseURL string) Checker {
-	return newGitHubCheckerWithBaseURL(repo, baseURL)
-}
-
 func newGitHubChecker(repo string) *githubChecker {
 	return &githubChecker{
 		repo:       repo,

@@ -491,17 +491,11 @@ func TestNoopJobPersistence_UpsertJob(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// NewDBJobPersistence, PersistJobByID, UpsertJob
-// (job_persistencer.go lines 81, 98, 149 — 0% coverage)
+// dbJobPersistence.UpsertJob (nil repo)
 // ---------------------------------------------------------------------------
 
-func TestNewDBJobPersistence(t *testing.T) {
-	p := NewDBJobPersistence(nil)
-	require.NotNil(t, p)
-}
-
 func TestDBJobPersistence_UpsertJob_NilRepo(t *testing.T) {
-	p := NewDBJobPersistence(nil)
+	p := &dbJobPersistence{jobRepo: nil}
 	err := p.UpsertJob(&models.Job{ID: "test"})
 	assert.NoError(t, err)
 }

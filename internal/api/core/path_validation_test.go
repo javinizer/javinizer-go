@@ -918,7 +918,6 @@ func TestWrapperFunctions(t *testing.T) {
 	assert.True(t, isDirAllowed(tempDir, allow, deny))
 
 	assert.Equal(t, ExpandHomeDir("~/test"), expandHomeDir("~/test"))
-	assert.Equal(t, GetDeniedDirectories(), getDeniedDirectories())
 }
 
 func TestCanonicalizePath_NonExistentChildUnderExistingParent(t *testing.T) {
@@ -1759,7 +1758,7 @@ func TestExpandHomeDir_EdgeCases(t *testing.T) {
 }
 
 func TestGetDeniedDirectories_ReturnsExpected(t *testing.T) {
-	denied := GetDeniedDirectories()
+	denied := getDeniedDirectories()
 
 	assert.Contains(t, denied, "/proc")
 	assert.Contains(t, denied, "/sys")

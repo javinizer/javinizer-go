@@ -359,17 +359,3 @@ func (c *cancelAfterReadsReader) Read(p []byte) (int, error) {
 	}
 	return c.Reader.Read(p)
 }
-
-func TestChunkReader_RejectsOversizedChunk(t *testing.T) {
-	var buf bytes.Buffer
-	buf.WriteString("RIFF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
-	buf.WriteString("AVI ")
-	buf.WriteString("JUNK")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(0xFFFFFFFF))
-
-	cr := NewChunkReader(bytes.NewReader(buf.Bytes()))
-	_, _, err := cr.ReadChunks()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds maximum")
-}

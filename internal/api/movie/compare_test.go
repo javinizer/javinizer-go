@@ -121,7 +121,8 @@ func TestCompareNFO_Security(t *testing.T) {
 			}
 
 			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+			movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 			// Create request
 			reqBody := contracts.NFOComparisonRequest{
@@ -184,7 +185,8 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 	}
 
 	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 	// Mock scraper result
 	now := time.Now()
@@ -415,7 +417,8 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 			}
 
 			deps := createTestDeps(t, cfg, "")
-			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+			movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 			if tt.setupScraper != nil {
 				tt.setupScraper(deps.CoreDeps.GetRegistry())
@@ -484,7 +487,8 @@ func TestCompareNFO_ProvenanceTracking(t *testing.T) {
 	}
 
 	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 	// Mock scraper
 	now := time.Now()

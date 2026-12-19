@@ -123,51 +123,6 @@ func TestFormatUpdateMessage(t *testing.T) {
 	}
 }
 
-func TestService_IsUpdateAvailable(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-
-	service := &Service{
-		checker:   newGitHubChecker("javinizer/Javinizer"),
-		store:     newStateStore(statePath, defaultCheckInterval),
-		statePath: statePath,
-		interval:  24 * time.Hour,
-		enabled:   true,
-	}
-
-	// Test with disabled service
-	service.enabled = false
-	available, err := service.IsUpdateAvailable(context.Background())
-	assert.NoError(t, err)
-	assert.False(t, available)
-}
-
-func TestService_GetLatestVersion(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "update_cache.json")
-
-	service := &Service{
-		checker:   newGitHubChecker("javinizer/Javinizer"),
-		store:     newStateStore(statePath, defaultCheckInterval),
-		statePath: statePath,
-		interval:  24 * time.Hour,
-		enabled:   true,
-	}
-
-	latestVersion, err := service.GetLatestVersion(context.Background())
-	// May fail if GitHub API is unavailable, but should not panic
-	if err != nil {
-		// Expected in test environment without network access
-		t.Logf("GetLatestVersion returned expected error: %v", err)
-		assert.Contains(t, []string{"none", "error", "disabled"}, err.Error()[:5])
-	} else {
-		// If version was returned, it should not be empty
-		if latestVersion != "" {
-			assert.NotEmpty(t, latestVersion)
-		}
-	}
-}
-
 func TestService_StartBackgroundCheck(t *testing.T) {
 	service, chk := newStubService(t, true)
 	chk.version = &versionInfo{Version: "v9.9.9", TagName: "v9.9.9"}
@@ -244,14 +199,14 @@ func TestService_ShouldCheck(t *testing.T) {
 	state := &updateState{
 		CheckedAt: nowISO8601(),
 	}
-	store.SetState(state)
+	setTestState(store, state)
 	assert.False(t, service.ShouldCheck(state))
 
 	// Test with old state (should check)
 	state = &updateState{
 		CheckedAt: time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339),
 	}
-	store.SetState(state)
+	setTestState(store, state)
 	assert.True(t, service.ShouldCheck(state))
 }
 

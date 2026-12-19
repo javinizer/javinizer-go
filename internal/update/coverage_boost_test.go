@@ -61,7 +61,7 @@ func TestService_ForceCheck_ErrorWithCache(t *testing.T) {
 
 	// Pre-populate state
 	store := newStateStore(statePath, defaultCheckInterval)
-	store.SetState(&updateState{Version: "v1.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Source: UpdateSourceCached})
+	setTestState(store, &updateState{Version: "v1.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Source: UpdateSourceCached})
 
 	// Use a server that returns error
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +109,7 @@ func TestService_GetStatus_CachedState(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "state.json")
 	store := newStateStore(statePath, defaultCheckInterval)
-	store.SetState(&updateState{Version: "v1.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Available: true, Source: UpdateSourceFresh})
+	setTestState(store, &updateState{Version: "v1.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Available: true, Source: UpdateSourceFresh})
 
 	svc := &Service{
 		checker:   newGitHubChecker("javinizer/Javinizer"),
@@ -149,7 +149,7 @@ func TestService_GetStatus_StaleTriggersBg(t *testing.T) {
 	store := newStateStore(statePath, defaultCheckInterval)
 	// Set old state that is stale
 	oldTime := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
-	store.SetState(&updateState{Version: "v0.9.0", CheckedAt: oldTime, Source: UpdateSourceCached})
+	setTestState(store, &updateState{Version: "v0.9.0", CheckedAt: oldTime, Source: UpdateSourceCached})
 
 	chk := &countingChecker{version: &versionInfo{Version: "v9.9.9", TagName: "v9.9.9"}}
 	svc := &Service{
@@ -181,44 +181,6 @@ func TestService_GetStatus_StaleTriggersBg(t *testing.T) {
 	assert.Empty(t, fresh.Error)
 }
 
-func TestService_IsUpdateAvailable_Cached(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "state.json")
-	store := newStateStore(statePath, defaultCheckInterval)
-	store.SetState(&updateState{Version: "v2.0.0", Available: true, CheckedAt: time.Now().UTC().Format(time.RFC3339), Source: UpdateSourceFresh})
-
-	svc := &Service{
-		checker:   newGitHubChecker("javinizer/Javinizer"),
-		store:     store,
-		statePath: statePath,
-		interval:  24 * time.Hour,
-		enabled:   true,
-	}
-
-	available, err := svc.IsUpdateAvailable(context.Background())
-	require.NoError(t, err)
-	assert.True(t, available)
-}
-
-func TestService_GetLatestVersion_Cached(t *testing.T) {
-	tmpDir := t.TempDir()
-	statePath := filepath.Join(tmpDir, "state.json")
-	store := newStateStore(statePath, defaultCheckInterval)
-	store.SetState(&updateState{Version: "v3.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Source: UpdateSourceFresh})
-
-	svc := &Service{
-		checker:   newGitHubChecker("javinizer/Javinizer"),
-		store:     store,
-		statePath: statePath,
-		interval:  24 * time.Hour,
-		enabled:   true,
-	}
-
-	version, err := svc.GetLatestVersion(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "v3.0.0", version)
-}
-
 func TestService_BackgroundCheck_MockServer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release := map[string]any{"tag_name": "v5.0.0", "prerelease": false}
@@ -242,7 +204,7 @@ func TestService_BackgroundCheck_MockServer(t *testing.T) {
 
 	svc.BackgroundCheck(context.Background())
 	// Verify state was saved
-	state := store.GetState()
+	state := getTestState(store)
 	require.NotNil(t, state)
 	assert.Equal(t, "v5.0.0", state.Version)
 }

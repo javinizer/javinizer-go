@@ -51,9 +51,9 @@ func TestRuntimeBatchFactoryCachesAndReloadsWithoutPoisoningCurrentEpoch(t *test
 	initialRegistry := scraperutil.NewScraperRegistry()
 	rt.ReplaceReloadable(cfg, initialRegistry)
 	before := rt.Snapshot()
-	initial := rt.GetBatchJobFactory()
+	initial := rt.Snapshot().BatchJobFactory()
 	require.NotNil(t, initial, "ordinary valid dependencies must produce a usable factory")
-	require.Same(t, initial, rt.GetBatchJobFactory(), "same epoch must reuse the lazy factory")
+	require.Same(t, initial, rt.Snapshot().BatchJobFactory(), "same epoch must reuse the lazy factory")
 	require.Same(t, initial, before.BatchJobFactory(), "current snapshots share the same cache")
 
 	file := filepath.Join(root, "IPX-001.mp4")
@@ -81,10 +81,10 @@ func TestRuntimeBatchFactoryCachesAndReloadsWithoutPoisoningCurrentEpoch(t *test
 	reloaded.Performance.MaxWorkers = 7
 	nextRegistry := scraperutil.NewScraperRegistry()
 	rt.ReplaceReloadable(reloaded, nextRegistry)
-	current := rt.GetBatchJobFactory()
+	current := rt.Snapshot().BatchJobFactory()
 	require.NotNil(t, current)
 	require.NotSame(t, initial, current, "reload must invalidate the previous factory")
-	require.Same(t, current, rt.GetBatchJobFactory())
+	require.Same(t, current, rt.Snapshot().BatchJobFactory())
 	require.Equal(t, 7, rt.Snapshot().APIConfig().BatchConfig().MaxWorkers)
 	require.Equal(t, 1, before.APIConfig().BatchConfig().MaxWorkers)
 	require.Same(t, initialRegistry, before.Registry())
@@ -96,6 +96,6 @@ func TestRuntimeBatchFactoryCachesAndReloadsWithoutPoisoningCurrentEpoch(t *test
 	require.NotNil(t, oldEpoch)
 	require.NotSame(t, current, oldEpoch)
 	createAndCheck(oldEpoch, filepath.Join(root, "older-request"))
-	require.Same(t, current, rt.GetBatchJobFactory(), "old snapshot must not poison the current cache")
+	require.Same(t, current, rt.Snapshot().BatchJobFactory(), "old snapshot must not poison the current cache")
 	createAndCheck(initial, filepath.Join(root, "retained-factory"))
 }

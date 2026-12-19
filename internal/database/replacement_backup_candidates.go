@@ -8,13 +8,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ReplacementBackupCandidateRepository is an optional narrow projection used
-// for live shared-backup checks. Results are candidates, NOT deletion authority:
-// callers must parse them and compare canonical backup keys under their locks.
-type ReplacementBackupCandidateRepository interface {
-	FindReplacementBackupCandidates(context.Context, string) ([]models.BatchFileOperation, error)
-}
-
 // replacementBackupNonce recognizes generated backup names, including the
 // allocator's hexadecimal ordinal suffix. Unsupported/legacy/quarantine names
 // deliberately take the complete ledger projection instead of guessing.

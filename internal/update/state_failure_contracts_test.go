@@ -53,7 +53,7 @@ func TestStateWriteFailureRetainsDiskAndCachedState(t *testing.T) {
 			require.NoError(t, store.SaveState(original))
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
-			cachedBefore := store.GetState()
+			cachedBefore := getTestState(store)
 			require.Equal(t, original, cachedBefore)
 			// A directory left at the temporary publication name must reject writes,
 			// rather than replacing the previous cache or the directory's contents.
@@ -65,7 +65,7 @@ func TestStateWriteFailureRetainsDiskAndCachedState(t *testing.T) {
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
-			require.Equal(t, cachedBefore, store.GetState())
+			require.Equal(t, cachedBefore, getTestState(store))
 			cached, err := store.LoadState()
 			require.NoError(t, err)
 			require.Equal(t, original, cached)
@@ -86,13 +86,13 @@ func TestStateWriteFailureRetainsDiskAndCachedState(t *testing.T) {
 			if tc.state == nil {
 				// SaveState(nil) publishes null; unlike ClearState, it keeps the file.
 				require.Equal(t, []byte("null"), published)
-				require.Nil(t, store.GetState())
+				require.Nil(t, getTestState(store))
 				require.True(t, store.ShouldCheck())
 			} else {
 				expected, err := json.Marshal(tc.state)
 				require.NoError(t, err)
 				require.Equal(t, expected, published)
-				require.Equal(t, tc.state, store.GetState())
+				require.Equal(t, tc.state, getTestState(store))
 			}
 			_, err = os.Stat(path + ".tmp")
 			require.True(t, os.IsNotExist(err), "temporary publication path should be absent: %v", err)
@@ -103,7 +103,7 @@ func TestStateWriteFailureRetainsDiskAndCachedState(t *testing.T) {
 			require.NoError(t, store.SaveState(&recovered))
 			recovered.Version = "caller-only-change"
 			recovered.ETag = "caller-only-tag"
-			require.Equal(t, &wantRecovered, store.GetState())
+			require.Equal(t, &wantRecovered, getTestState(store))
 			published, err = os.ReadFile(path)
 			require.NoError(t, err)
 			expected, err := json.Marshal(&wantRecovered)

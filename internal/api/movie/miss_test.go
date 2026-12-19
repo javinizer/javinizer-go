@@ -34,7 +34,8 @@ func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
 	}
 
 	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 	reqBody := contracts.ScrapeRequest{ID: "IPX-535"}
 	bodyBytes, _ := json.Marshal(reqBody)
@@ -249,7 +250,8 @@ func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 	// Remove workflow
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 	reqBody := contracts.NFOComparisonRequest{NFOPath: nfoPath, ScalarStrategy: "prefer-scraper"}
 	bodyBytes, _ := json.Marshal(reqBody)
@@ -286,7 +288,8 @@ func TestCompareNFO_Miss_InvalidPreset(t *testing.T) {
 	}
 
 	deps := createTestDeps(t, cfg, "")
-	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow), WithAllowedDirs(testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories))
+	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
+	movieDeps.AllowedDirs = testkit.GetTestRuntime(deps).GetAPIConfig().AllowedDirectories
 
 	reqBody := contracts.NFOComparisonRequest{NFOPath: nfoPath, Preset: "invalid-preset"}
 	bodyBytes, _ := json.Marshal(reqBody)

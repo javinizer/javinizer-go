@@ -19,7 +19,7 @@ func TestPathValidator_IsDirAllowed_Miss_DeniedDir(t *testing.T) {
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 	require.NoError(t, os.Mkdir(deniedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{deniedDir})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{deniedDir}, false, nil)
 	assert.False(t, v.IsDirAllowed(deniedDir))
 }
 
@@ -30,7 +30,7 @@ func TestPathValidator_IsDirAllowed_Miss_EmptyAllowList(t *testing.T) {
 	subDir := filepath.Join(tempDir, "sub")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), nil, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), nil, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(subDir))
 }
 
@@ -43,7 +43,7 @@ func TestPathValidator_IsDirAllowed_Miss_OutsideAllowed(t *testing.T) {
 
 	otherDir := t.TempDir()
 
-	v := NewPathValidator(afero.NewOsFs(), []string{allowedDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{allowedDir}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(otherDir))
 }
 
@@ -54,7 +54,7 @@ func TestPathValidator_IsDirAllowed_Miss_Allowed(t *testing.T) {
 	allowedDir := filepath.Join(tempDir, "allowed")
 	require.NoError(t, os.Mkdir(allowedDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(allowedDir))
 }
 
@@ -62,7 +62,7 @@ func TestPathValidator_IsDirAllowed_Miss_Allowed(t *testing.T) {
 
 func TestPathValidator_IsDirAllowed_Miss_BuiltInDenied(t *testing.T) {
 	_ = t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"/"}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/"}, nil, false, nil)
 	// On macOS, /proc /sys /dev may not exist. Use /dev which exists on both platforms
 	// but the deny list only blocks /proc, /sys, /dev on Linux.
 	// On macOS, IsDirAllowed will return true since /dev is not denied.
@@ -77,7 +77,7 @@ func TestPathValidator_IsDirAllowed_Miss_UnresolvableAllowEntry(t *testing.T) {
 	subDir := filepath.Join(tempDir, "sub")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"/nonexistent/allow/path", tempDir}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -88,7 +88,7 @@ func TestPathValidator_IsDirAllowed_Miss_UnresolvableDenyEntry(t *testing.T) {
 	subDir := filepath.Join(tempDir, "sub")
 	require.NoError(t, os.Mkdir(subDir, 0755))
 
-	v := NewPathValidator(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"})
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"}, false, nil)
 	assert.True(t, v.IsDirAllowed(subDir))
 }
 
@@ -117,26 +117,26 @@ func TestNewPathValidatorWithUNC_Miss_CreatesValidator(t *testing.T) {
 
 func TestIsPathWithin_Miss_EdgeCases(t *testing.T) {
 	// Same path
-	assert.True(t, IsPathWithin("/a/b", "/a/b"))
+	assert.True(t, isPathWithinCanonical("/a/b", "/a/b"))
 
 	// Path within base
-	assert.True(t, IsPathWithin("/a/b/c", "/a/b"))
+	assert.True(t, isPathWithinCanonical("/a/b/c", "/a/b"))
 
 	// Parent traversal
-	assert.False(t, IsPathWithin("/a", "/a/b"))
+	assert.False(t, isPathWithinCanonical("/a", "/a/b"))
 
 	// Sibling path
-	assert.False(t, IsPathWithin("/a/c", "/a/b"))
+	assert.False(t, isPathWithinCanonical("/a/c", "/a/b"))
 
 	// Different drive (on Windows this would be cross-drive)
 	// On Unix, this is just a different path
-	assert.False(t, IsPathWithin("/x/y", "/a/b"))
+	assert.False(t, isPathWithinCanonical("/x/y", "/a/b"))
 }
 
 // --- PathValidator.validate: allow list with all empty entries ---
 
 func TestPathValidator_Validate_Miss_AllEmptyEntriesInAllowList(t *testing.T) {
-	v := NewPathValidator(afero.NewOsFs(), []string{"", "  ", ""}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  ", ""}, nil, false, nil)
 	_, err := v.ValidateDir("/some/path")
 	require.Error(t, err)
 }
@@ -145,7 +145,7 @@ func TestPathValidator_Validate_Miss_AllEmptyEntriesInAllowList(t *testing.T) {
 
 func TestPathValidator_IsDirAllowed_BlankOnlyAllowList(t *testing.T) {
 	tempDir := t.TempDir()
-	v := NewPathValidator(afero.NewOsFs(), []string{"", "  "}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", "  "}, nil, false, nil)
 	assert.False(t, v.IsDirAllowed(tempDir), "all-blank allowlist should deny by default")
 }
 
@@ -153,7 +153,7 @@ func TestPathValidator_IsDirAllowed_MixedBlankAllowListSkipsBlanks(t *testing.T)
 	allowedDir := t.TempDir()
 	// Mixed allowlist with blank entries — blank entries should be skipped,
 	// not cleaned to "." (CWD) and accidentally allowed.
-	v := NewPathValidator(afero.NewOsFs(), []string{"", allowedDir, "  "}, nil)
+	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{"", allowedDir, "  "}, nil, false, nil)
 	assert.True(t, v.IsDirAllowed(allowedDir), "valid entry should be allowed despite blank siblings")
 
 	// A path NOT under allowedDir should still be denied — the blank entry

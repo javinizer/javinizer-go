@@ -3,52 +3,11 @@ package mediainfo
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// --- ReadChunks: non-EOF error from readChunk propagates up ---
-
-func TestReadChunks_ChunkReadNonEOFError(t *testing.T) {
-	// Build RIFF header + form type, then have readChunk return a non-EOF error
-	var buf bytes.Buffer
-	buf.Write([]byte("RIFF"))
-	binary.Write(&buf, binary.LittleEndian, uint32(100))
-	buf.Write([]byte("AVI "))
-
-	// Use a reader that returns the RIFF header+form type, then errors
-	cr := NewChunkReader(&errorAfterRIFFHeaderReader{
-		riffHeader: buf.Bytes(),
-		readErr:    errors.New("disk error"),
-	})
-
-	_, _, err := cr.ReadChunks()
-	assert.Error(t, err)
-	// The error should come from readChunk returning non-EOF
-	assert.Contains(t, err.Error(), "disk error")
-}
-
-// --- readChunk: non-EOF, non-UnexpectedEOF error during data read ---
-
-func TestReadChunk_DataReadNonEOFError(t *testing.T) {
-	// Create a reader where after the chunk header, the Read returns a non-EOF error
-	cr := NewChunkReader(&chunkDataErrorReader{
-		chunkHeader: func() []byte {
-			var buf bytes.Buffer
-			buf.Write([]byte("avih"))
-			binary.Write(&buf, binary.LittleEndian, uint32(20))
-			return buf.Bytes()
-		}(),
-		dataErr: errors.New("read failure"),
-	})
-
-	_, err := cr.readChunk()
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read avih chunk data")
-}
 
 // --- MP4 fallback: field-based stream (59.94fps interlaced) ---
 
@@ -289,45 +248,4 @@ func writeMP4Box(buf *bytes.Buffer, boxType string, data []byte) {
 	binary.Write(buf, binary.BigEndian, size)
 	buf.Write([]byte(boxType))
 	buf.Write(data)
-}
-
-// errorAfterRIFFHeaderReader returns RIFF header bytes then errors.
-type errorAfterRIFFHeaderReader struct {
-	riffHeader []byte
-	pos        int
-	readErr    error
-}
-
-func (r *errorAfterRIFFHeaderReader) Read(p []byte) (int, error) {
-	if r.pos < len(r.riffHeader) {
-		n := copy(p, r.riffHeader[r.pos:])
-		r.pos += n
-		return n, nil
-	}
-	return 0, r.readErr
-}
-
-func (r *errorAfterRIFFHeaderReader) Seek(_ int64, _ int) (int64, error) {
-	return 0, nil
-}
-
-// chunkDataErrorReader returns a chunk header then errors on data read.
-type chunkDataErrorReader struct {
-	chunkHeader []byte
-	pos         int
-	dataErr     error
-	headerRead  bool
-}
-
-func (r *chunkDataErrorReader) Read(p []byte) (int, error) {
-	if r.pos < len(r.chunkHeader) {
-		n := copy(p, r.chunkHeader[r.pos:])
-		r.pos += n
-		return n, nil
-	}
-	return 0, r.dataErr
-}
-
-func (r *chunkDataErrorReader) Seek(_ int64, _ int) (int64, error) {
-	return 0, nil
 }

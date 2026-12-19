@@ -223,7 +223,7 @@ func TestBatchFactoryBuildWithWaitingReload(t *testing.T) {
 				if snapshot {
 					done <- before.BatchJobFactory()
 				} else {
-					done <- rt.GetBatchJobFactory()
+					done <- rt.Snapshot().BatchJobFactory()
 				}
 			}()
 			awaitLifecycle(t, started)
@@ -240,11 +240,11 @@ func TestBatchFactoryBuildWithWaitingReload(t *testing.T) {
 			unblock()
 			require.NotNil(t, awaitLifecycle(t, done))
 			awaitLifecycle(t, reloaded)
-			current := rt.GetBatchJobFactory()
+			current := rt.Snapshot().BatchJobFactory()
 			require.NotNil(t, current)
 			require.Same(t, current, rt.Snapshot().BatchJobFactory())
 			require.NotNil(t, before.BatchJobFactory())
-			require.Same(t, current, rt.GetBatchJobFactory())
+			require.Same(t, current, rt.Snapshot().BatchJobFactory())
 			store.mu.Lock()
 			defer store.mu.Unlock()
 			require.Equal(t, []int{1, 7}, store.workers)

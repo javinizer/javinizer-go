@@ -493,19 +493,6 @@ func TestTruncateTitleBytes_NonCJKSpaceAtPositionZero(t *testing.T) {
 	assert.Contains(t, result, "...")
 }
 
-func TestTruncate_InvalidModifier(t *testing.T) {
-	e := NewEngine()
-	// truncate with non-numeric modifier → Sscanf fails → returns s as-is
-	result := e.truncate("Hello World", "abc")
-	assert.Equal(t, "Hello World", result)
-}
-
-func TestTruncate_ZeroMaxLen(t *testing.T) {
-	e := NewEngine()
-	result := e.truncate("Hello", "0")
-	assert.Equal(t, "Hello", result)
-}
-
 func TestIsNumericModifier_Empty(t *testing.T) {
 	e := NewEngine()
 	assert.False(t, e.translationResolver.isNumericModifier(""))

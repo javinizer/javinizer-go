@@ -50,7 +50,7 @@ func TestDBJobPersistenceUpsertRejectsStaleEnvelopeAndRecovers(t *testing.T) {
 
 	// This tests the exported persistence API, not manager wiring. Its real
 	// repository must retain generation fencing; no fake repository is used.
-	persistence := NewDBJobPersistence(repo)
+	persistence := &dbJobPersistence{jobRepo: repo}
 	err = persistence.UpsertJob(&stale)
 	require.ErrorIs(t, err, database.ErrStaleEnvelopeGeneration)
 	require.EqualError(t, err, "upsert job persistence-stale-envelope: stale envelope generation")

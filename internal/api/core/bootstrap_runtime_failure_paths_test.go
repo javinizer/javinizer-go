@@ -80,7 +80,7 @@ func TestRuntimeWorkflowConstructionFailureIsReported(t *testing.T) {
 	wf, err := rt.GetBatchWorkflow("job")
 	require.Nil(t, wf)
 	require.ErrorContains(t, err, "workflow factory not available")
-	wf, err = rt.GetScanOnlyWorkflow()
+	wf, err = rt.Snapshot().ScanOnlyWorkflow()
 	require.Nil(t, wf)
 	require.ErrorContains(t, err, "workflow factory not available")
 }
@@ -94,7 +94,7 @@ func TestRuntimePartialWiringKeepsScanAvailable(t *testing.T) {
 	batch, err := rt.GetBatchWorkflow("fixture-job")
 	require.Nil(t, batch)
 	require.ErrorContains(t, err, "scraper must not be nil for full workflow")
-	scan, err := rt.GetScanOnlyWorkflow()
+	scan, err := rt.Snapshot().ScanOnlyWorkflow()
 	require.NoError(t, err)
 	require.NotNil(t, scan, "scan-only remains available without the movie repository")
 

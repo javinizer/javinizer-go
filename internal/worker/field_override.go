@@ -29,12 +29,6 @@ var fieldOverrideKeys = func() map[string]struct{} {
 	return m
 }()
 
-// SupportedFieldOverrideKeys returns the field-source keys a user may override
-// via the review-page source viewer, in a stable order for UI rendering.
-func SupportedFieldOverrideKeys() []string {
-	return append([]string(nil), supportedFieldOverrideKeys...)
-}
-
 // applyFieldOverride overwrites a single field on movie with the value from the
 // named source's raw ScraperResult, and updates the provenance maps so the
 // review UI's "via {source}" tooltip reflects the new attribution. Mirrors the

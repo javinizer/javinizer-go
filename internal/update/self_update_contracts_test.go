@@ -59,10 +59,8 @@ func TestPrereleaseCheckerRateLimitReturnsNoRelease(t *testing.T) {
 				_, _ = io.WriteString(w, `[{"tag_name":"v2.0.0-rc1"}]`)
 			}))
 			defer server.Close()
-			checker := NewCheckerWithBaseURL("fixture/repo", server.URL)
-			prereleaseChecker, ok := checker.(PreReleaseChecker)
-			require.True(t, ok)
-			prereleaseChecker.SetPreRelease(true)
+			checker := newGitHubCheckerWithBaseURL("fixture/repo", server.URL)
+			checker.SetPreRelease(true)
 
 			latest, err := checker.CheckLatestVersion(context.Background())
 			require.EqualError(t, err, fmt.Sprintf("prerelease release lookup failed: rate limited by GitHub API (status: %d)", status))
