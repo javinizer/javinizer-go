@@ -1,0 +1,825 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/afero"
+
+	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/poster"
+	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
+)
+
+// ReconcileRekeyWitnesses repairs relocation witnesses left behind by a crash
+// (or a partially-failed rollback). For each witness the DURABLE job row is
+// the arbiter: when the committed results already reference the new ID the
+// commit landed and only the leftover witness is swept; otherwise the pair
+// files still at the NEW name are renamed back to the OLD identity so the
+// stored poster URLs resolve again.
+func (c *TempDirCleaner) ReconcileRekeyWitnesses(ctx context.Context) (int, error) {
+	if c.fs == nil || c.jobRepo == nil {
+		return 0, nil
+	}
+	postersDir := filepath.Join(c.tempDir, "posters")
+	jobDirs, err := afero.ReadDir(c.fs, postersDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read posters dir for rekey reconcile: %w", err)
+	}
+	reversed := 0
+	for _, je := range jobDirs {
+		if !je.IsDir() {
+			continue
+		}
+		jobID := je.Name()
+		dir := filepath.Join(postersDir, jobID)
+		entries, rerr := afero.ReadDir(c.fs, dir)
+		if rerr != nil {
+			continue
+		}
+		for _, e := range entries {
+			wpath := filepath.Join(dir, e.Name())
+			switch classifyWitnessFile(e.Name()) {
+			case witnessKindPromote:
+				reversed += c.reconcilePromoteWitness(ctx, dir, jobID, wpath)
+			case witnessKindCrop:
+				reversed += c.reconcileCropWitness(ctx, dir, jobID, wpath)
+			case witnessKindEvict:
+				reversed += c.reconcileEvictWitness(ctx, dir, jobID, wpath)
+			case witnessKindRekey:
+				reversed += c.reconcileRekeyWitness(ctx, dir, jobID, wpath)
+			}
+		}
+		// audit F-R5-2: parked-backup re-homing runs AFTER witness arbitration —
+		// never before: the sweep's canonical-present litter-drop would otherwise
+		// destroy bytes and markers a pending witness still needs.
+		reversed += c.reconcileParkedPosterBackups(ctx, je.Name(), dir)
+	}
+	return reversed, nil
+}
+
+// reconcileParkedPosterBackups re-homes .rsbak.*/.dlbak legs a crash or
+// panic stranded (audit F-R4-5): parked bytes are the ONLY copy of the
+// committed pair in that window. Runs AFTER witness arbitration (F-R5-2) and
+// skips any poster with an unresolved witness — the arbitrators own those
+// bytes. Parses are anchored: dotted ids containing ".dlbak"/".rsbak." are
+// never reclassified (F-R5-3), nor are witness FILES ever.
+func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID, dir string) int {
+	entries, err := afero.ReadDir(c.fs, dir)
+	if err != nil {
+		return 0
+	}
+	witnessed := collectWitnessedPosterIDs(c.fs, dir, entries)
+	healed := 0
+	strandedMeta := map[string]inFlightMeta{}
+	var pendingRsbak []pendingPark
+	var strandedMarkers []strandedMarker
+	var commitTokens []commitToken
+	for _, e := range entries {
+		name := e.Name()
+		var canon string
+		var rsbakNonce string
+		// codex cloud P2 (@541) shape disambiguation: a parked LEG's ".rsbak."
+		// always immediately follows the jpg suffix — any ".rsbak." deeper in
+		// the name belongs to the poster ID itself (a sentinel for an ID that
+		// literally ends in ".rsbak"; a parked leg for a leading-dot ID).
+		if markerAnchored(name) && !isParkedBackupName(name) {
+			// audit F-R19-1 aftermath: stranded in-flight markers (crash) — a
+			// restarted process has no live generation windows; delete.
+			// codex cloud P1: harvest the op provenance FIRST — parked backups
+			// sharing this nonce arbitrate against the durable row, and this
+			// marker IS their persisted record.
+			// codex cloud P2: REMOVAL is deferred until every parked leg sharing
+			// this nonce has settled (post-arbitration finalization) — deleting
+			// the only provenance before the bytes resolve permanently strands
+			// the legs (and a marker we failed to READ may carry records we
+			// haven't seen).
+			sm := strandedMarker{name: name}
+			if i1 := strings.LastIndexByte(name, '.'); i1 >= 0 {
+				if i0 := strings.LastIndexByte(name[:i1], '.'); i0 >= 0 {
+					sm.nonce = name[i0+1:]
+				}
+			}
+			if data, rdErr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rdErr == nil {
+				var meta inFlightMeta
+				if json.Unmarshal(data, &meta) == nil && meta.PosterID != "" {
+					strandedMeta[sm.nonce] = meta
+					sm.hasProvenance = true
+				}
+			} else {
+				sm.readFailed = true
+			}
+			strandedMarkers = append(strandedMarkers, sm)
+			continue
+		}
+		if commitAnchored(name) {
+			// codex cloud P1: commit tokens name the WINNING op — harvest before
+			// any classification so stranded backups can attribute the commit
+			// (and never lean on bare family revision advance again).
+			if data, rdErr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rdErr == nil {
+				var cm commitMeta
+				if json.Unmarshal(data, &cm) == nil && cm.PosterID != "" {
+					if i1 := strings.LastIndexByte(name, '.'); i1 >= 0 {
+						if i0 := strings.LastIndexByte(name[:i1], '.'); i0 >= 0 {
+							commitTokens = append(commitTokens, commitToken{name: name, base: strings.TrimSpace(cm.PosterID), nonce: name[i0+1:], meta: cm})
+						}
+					}
+				}
+			}
+			continue // tokens sweep at finalization once no base-parking legs pend
+		}
+		switch {
+		case isWitnessFilename(name):
+			continue // witness files are never parked backups (F-R5-3 belt)
+		case strings.HasSuffix(name, ".dlbak"):
+			var ok bool
+			canon, ok = parseDLBakCanonical(name)
+			if !ok {
+				continue
+			}
+		default:
+			// codex cloud P2: ONLY jpg-adjacent ".rsbak." names are parked
+			// legs — anything with the token deeper in the name (e.g. inside a
+			// dotted poster ID) is not a rescrape park at all.
+			if !isParkedBackupName(name) {
+				continue
+			}
+			idx := strings.LastIndex(name, ".rsbak.")
+			canon = name[:idx]
+			rsbakNonce = name[idx+len(".rsbak."):]
+		}
+		base := canon
+		switch {
+		case strings.HasSuffix(base, fullImageSuffix):
+			base = strings.TrimSuffix(base, fullImageSuffix)
+		default:
+			base = strings.TrimSuffix(base, jpgExtension)
+		}
+		if _, fenced := witnessed[strings.ToLower(strings.TrimSpace(base))]; fenced {
+			continue // arbitrators own this poster (F-R5-2)
+		}
+		if rsbakNonce != "" {
+			// codex cloud P1: rescrape parks arbitrate AFTER the sweep —
+			// canonical presence alone never again justifies a delete.
+			pendingRsbak = append(pendingRsbak, pendingPark{name: name, canon: canon, nonce: rsbakNonce})
+			continue
+		}
+		parked := filepath.Join(dir, name)
+		canonPath := filepath.Join(dir, canon)
+		if _, statErr := c.fs.Stat(canonPath); statErr == nil {
+			if rmErr := c.fs.Remove(parked); rmErr != nil {
+				logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
+				continue
+			}
+			healed++
+			continue
+		} else if !errors.Is(statErr, afero.ErrFileNotFound) {
+			// codex P2: a transient canonical stat error must NOT fall through
+			// to the rename — the possibly-existing newer bytes would be
+			// replaced by the stale parked copy.
+			logging.Warnf("parked backup sweep %s: canonical indeterminate (%v) — kept both", parked, statErr)
+			continue
+		}
+		if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
+			logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
+			continue
+		}
+		healed++
+	}
+	if len(pendingRsbak) > 0 {
+		healed += c.arbitrateParkedRescrapeBackups(ctx, jobID, dir, pendingRsbak, strandedMeta, commitTokens)
+	}
+
+	// codex cloud P2 (@644): ONE fold-aware ledger feeds both sweeps; an
+	// UNDECIDABLE rescan skips ALL finalization — the sweeps would otherwise
+	// delete the very provenance records a pending leg needs.
+	if len(strandedMarkers) > 0 || len(commitTokens) > 0 {
+		remaining := map[string]bool{}
+		pendingBases := map[string]bool{}
+		entries2, rdErr := afero.ReadDir(c.fs, dir)
+		if rdErr != nil {
+			logging.Warnf("recovery finalize: rescan %s undecidable (%v) — markers and tokens kept for the next startup", dir, rdErr)
+			return healed
+		}
+		for _, e2 := range entries2 {
+			n2 := e2.Name()
+			idx := strings.LastIndex(n2, ".rsbak.")
+			if idx < 0 || !poster.IsBackupNonce(n2[idx+len(".rsbak."):]) {
+				continue
+			}
+			remaining[n2[idx+len(".rsbak."):]] = true
+			cb := n2[:idx]
+			if strings.HasSuffix(cb, fullImageSuffix) {
+				cb = strings.TrimSuffix(cb, fullImageSuffix)
+			} else {
+				cb = strings.TrimSuffix(cb, jpgExtension)
+			}
+			// codex cloud P2 (@685): case-fold the pending-base key — a winner's
+			// token must attribute either spelling of the stranded backup's ID.
+			pendingBases[strings.ToLower(strings.TrimSpace(cb))] = true
+		}
+		for _, m := range strandedMarkers {
+			if remaining[m.nonce] && (m.hasProvenance || m.readFailed) {
+				continue // marker retained: legs unresolved — provenance must persist
+			}
+			if rmErr := c.fs.Remove(filepath.Join(dir, m.name)); rmErr != nil {
+				logging.Warnf("in-flight marker sweep %s: %v", m.name, rmErr)
+				continue
+			}
+			healed++
+		}
+		// codex cloud P1 leak guard: a commit token settles when no parked leg for
+		// its base pends anymore — attribution evidence only lives while bytes
+		// remain contestable.
+		for _, tok := range commitTokens {
+			if pendingBases[strings.ToLower(strings.TrimSpace(tok.base))] {
+				continue
+			}
+			if rmErr := c.fs.Remove(filepath.Join(dir, tok.name)); rmErr != nil {
+				logging.Warnf("commit token sweep %s: %v", tok.name, rmErr)
+				continue
+			}
+			healed++
+		}
+	}
+	return healed
+}
+
+// strandedMarker is a crashed op's in-flight sentinel sighted at startup;
+// removal waits until every parked leg sharing its nonce settles (codex
+// cloud P2), and only parsed-payload or unreadable markers can carry the
+// provenance legs need.
+type strandedMarker struct {
+	name          string
+	nonce         string
+	hasProvenance bool
+	readFailed    bool
+}
+
+// staleCleanupInterval is a package var so tests can accelerate the periodic
+// sweep without waiting real hours.
+
+type pendingPark struct {
+	name, canon, nonce string
+}
+
+// arbitrateParkedRescrapeBackups (codex cloud P1): a crash between
+// GeneratePoster and CompleteRescrape leaves the canonical name holding
+// UNCOMMITTED generated bytes while the .rsbak twin holds the last committed
+// poster. Canonical presence alone is no evidence of a won race, so each
+// backup arbitrates against the op's persisted provenance (the stranded
+// sentinel payload, paired by their shared nonce) and the durable job row:
+//   - durable revision advanced past the op's capture ⇒ the commit landed ⇒
+//     the canonical bytes are legit ⇒ the backup is safe to drop;
+//   - otherwise the commit never landed ⇒ restore the committed backup over
+//     the stranded generation.
+//
+// Missing provenance, a foreign provenance ID, or an undecidable durable row
+// keep BOTH copies — disk litter beats unrecoverable bytes. Multiple crashed
+// ops unwind newest-first (their confidence chain stacks).
+func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, jobID, dir string, pending []pendingPark, stranded map[string]inFlightMeta, tokens []commitToken) int {
+	byCanon := map[string][]pendingPark{}
+	for _, p := range pending {
+		// codex cloud P2: group by the case-folded canonical key — case-insensitive
+		// filesystems make two spellings address the same file; split stacks would
+		// unwind an older op first against real storage order.
+		byCanon[strings.ToLower(p.canon)] = append(byCanon[strings.ToLower(p.canon)], p)
+	}
+	nonceTime, nonceSeq := func(n string) uint64 {
+		p := strings.Split(n, ".")
+		v, _ := strconv.ParseUint(p[0], 16, 64)
+		return v
+	}, func(n string) uint64 {
+		p := strings.Split(n, ".")
+		v, _ := strconv.ParseUint(p[1], 16, 64)
+		return v
+	}
+	healed := 0
+	for _, list := range byCanon {
+		// newest-op FIRST: chained crashed ops form a stack — unwinding oldest
+		// first would re-restore older backup bytes over the newer op's rewind.
+		sort.Slice(list, func(i, j int) bool {
+			hi, hj := nonceTime(list[i].nonce), nonceTime(list[j].nonce)
+			if hi != hj {
+				return hi > hj
+			}
+			return nonceSeq(list[i].nonce) > nonceSeq(list[j].nonce)
+		})
+		for _, p := range list {
+			parked := filepath.Join(dir, p.name)
+			// codex cloud P2 (@819): the FOLDED key exists for GROUPING only —
+			// each entry's own spelling drives all fs operations on case-SENSITIVE
+			// filesystems (case-insensitive ones converge them physically anyway).
+			canonPath := filepath.Join(dir, p.canon)
+			if _, statErr := c.fs.Stat(canonPath); statErr != nil {
+				if !os.IsNotExist(statErr) {
+					// (unchanged invariant) undecidable canonical state: touch neither side
+					logging.Warnf("parked backup sweep %s: canonical indeterminate (%v) — kept both", parked, statErr)
+					continue
+				}
+				// canonical ABSENT: restoring committed bytes is safe with or
+				// without op provenance (nothing is being overwritten).
+				if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
+					logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
+					continue
+				}
+				healed++
+				continue
+			}
+			meta, ok := stranded[p.nonce]
+			if !ok {
+				// zero op provenance (legacy/foreign backup): canon presence alone
+				// never justifies deletion again (codex cloud P1).
+				logging.Warnf("parked backup sweep %s: no op provenance — kept both", parked)
+				continue
+			}
+			base := p.canon
+			if strings.HasSuffix(base, fullImageSuffix) {
+				base = strings.TrimSuffix(base, fullImageSuffix)
+			} else {
+				base = strings.TrimSuffix(base, jpgExtension)
+			}
+			if !strings.EqualFold(strings.TrimSpace(meta.PosterID), base) {
+				logging.Warnf("parked backup sweep %s: provenance id %q mismatches owner %q — kept both", parked, meta.PosterID, base)
+				continue
+			}
+			// codex cloud P1 (@758): a family revision advance does NOT identify the
+			// winning op — attribute by commit token first:
+			//   own nonce token ⇒ this op committed ⇒ its backup is obsolete;
+			//   foreign token whose SHA the CANON currently carries ⇒ family whole
+			//     already ⇒ backup obsolete;
+			//   foreign token whose SHA this BACKUP carries ⇒ canon was lost to a
+			//     later uncommitted op ⇒ restoring this backup recovers committed bytes;
+			//   foreign token matching NEITHER ⇒ a newer-op unwind settles this leg
+			//     this run ⇒ keep both (never guess).
+			if tok := tokenForNonce(tokens, p.nonce); tok != nil {
+				// codex cloud P1 (deferral binding): this op's token proves its
+				// IN-MEMORY commit — the DURABLE envelope lands later. Only when the
+				// durable row also advanced past the captured baseline is the backup
+				// truly obsolete; a token without the durable advance means the
+				// envelope write never happened, so the canonical bytes must rewind.
+				rev, decidable := c.posterDurableRevision(ctx, jobID, meta.PosterID)
+				if !decidable {
+					logging.Warnf("parked backup sweep %s: durable revision undecidable — kept both", parked)
+					continue
+				}
+				if rev > meta.PrevRevision {
+					if rmErr := c.fs.Remove(parked); rmErr != nil {
+						logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
+						continue
+					}
+					healed++
+					continue
+				}
+				if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
+					logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
+					continue
+				}
+				healed++
+				continue
+			}
+			if fToks := foreignTokensForBase(tokens, base, p.nonce); len(fToks) > 0 {
+				// codex cloud P2 (@822): every same-base token is candidate evidence
+				// — with overlapping commits the FIRST is the older loser, never a
+				// reason alone to call content ambiguous.
+				// codex cloud P1: a foreign token is evidential only if ITS winner op
+				// provably committed durably — vet each candidate by its Sentinel's
+				// baseline vs the current durable revision first, or an
+				// in-memory-only commit's token would bless uncommitted bytes.
+				trusted := make([]commitToken, 0, len(fToks))
+				for _, t := range fToks {
+					wm, wok := stranded[t.nonce]
+					if !wok {
+						continue // token without its Sentinel context stays untrusted
+					}
+					rev, okRev := c.posterDurableRevision(ctx, jobID, wm.PosterID)
+					if okRev && rev > wm.PrevRevision {
+						trusted = append(trusted, t)
+					}
+				}
+				if len(trusted) == 0 {
+					logging.Warnf("parked backup sweep %s: commit tokens present but none provably durabled — kept both", parked)
+					continue
+				}
+				bakData, bErr := afero.ReadFile(c.fs, parked)
+				canonData, cErr := afero.ReadFile(c.fs, canonPath)
+				matchedCanon := false
+				matchedBak := false
+				if bErr == nil && cErr == nil {
+					for _, t := range trusted {
+						wantSHA := tokenLegSHA(t.meta, p.canon)
+						if wantSHA == "" {
+							continue
+						}
+						switch poster.SHA256Hex(canonData) == wantSHA {
+						case true:
+							matchedCanon = true
+						}
+						if poster.SHA256Hex(bakData) == wantSHA {
+							matchedBak = true
+						}
+					}
+				}
+				switch {
+				case matchedCanon:
+					if rmErr := c.fs.Remove(parked); rmErr != nil {
+						logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
+						continue
+					}
+					healed++
+					continue
+				case matchedBak:
+					if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
+						logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
+						continue
+					}
+					healed++
+					continue
+				default:
+					logging.Warnf("parked backup sweep %s: commit present but content ambiguous — kept both", parked)
+				}
+				continue
+			}
+			rev, decidable := c.posterDurableRevision(ctx, jobID, meta.PosterID)
+			if !decidable {
+				logging.Warnf("parked backup sweep %s: durable revision undecidable — kept both", parked)
+				continue
+			}
+			if rev > meta.PrevRevision {
+				// codex cloud P1 bare-advance fallback: NO commit token exists for
+				// this base, so the advance is unattributable — an overlapping-op
+				// interleave could blame this op for another's commit. Keep both.
+				logging.Warnf("parked backup sweep %s: revision advanced without op-attributed commit token — kept both", parked)
+				continue
+			}
+			// the commit never landed: canonical holds stranded generation —
+			// restore the committed backup over it.
+			if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
+				logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
+				continue
+			}
+			healed++
+		}
+	}
+	return healed
+}
+
+// posterDurableRevision reports the highest durable revision among the job's// isParkedBackupName: the parked-leg shape REQUIRES ".rsbak." immediately
+// after the jpg suffix (full or cropped leg) — a deeper infix occurrence just
+// means a poster id containing the token (codex cloud P2 @541).
+func isParkedBackupName(name string) bool {
+	i := strings.LastIndex(name, ".rsbak.")
+	if i < 0 || !poster.IsBackupNonce(name[i+len(".rsbak."):]) {
+		return false
+	}
+	pre := name[:i]
+	return strings.HasSuffix(pre, fullImageSuffix) || strings.HasSuffix(pre, jpgExtension)
+}
+
+func parseDLBakCanonical(name string) (string, bool) {
+	trimmed := strings.TrimSuffix(name, ".dlbak")
+	if idx := strings.LastIndex(trimmed, jpgExtension+"."); idx >= 0 {
+		tag := trimmed[idx+len(jpgExtension)+1:]
+		if isStagedDLBakTag(tag) {
+			return trimmed[:idx+len(jpgExtension)], true
+		}
+	}
+	if strings.HasSuffix(trimmed, jpgExtension) {
+		return trimmed, true
+	}
+	return "", false
+}
+
+func isStagedDLBakTag(tag string) bool {
+	dash := strings.IndexByte(tag, '-')
+	if dash <= 0 || dash >= len(tag)-1 {
+		return false
+	}
+	for i := 0; i < len(tag); i++ {
+		if i == dash {
+			continue
+		}
+		if tag[i] < '0' || tag[i] > '9' {
+			return false
+		}
+	}
+	return true
+} // commitToken couples an op-attributed commit payload with its filename parts.
+type commitToken struct {
+	name  string
+	base  string
+	nonce string
+	meta  commitMeta
+}
+
+const commitWitnessPrefix = ".commit-"
+
+// commitAnchored mirrors markerAnchored for the ".commit-" lane: prefix plus
+// the hex.hex nonce tail — never a parked-leg interpretation.
+func commitAnchored(name string) bool {
+	return strings.HasPrefix(name, commitWitnessPrefix) && poster.HexLowerHexTail(name)
+}
+
+// tokenForNonce finds the commit token produced by the SAME op (nonce pair).
+func tokenForNonce(tokens []commitToken, nonce string) *commitToken {
+	for i := range tokens {
+		if tokens[i].nonce == nonce {
+			return &tokens[i]
+		}
+	}
+	return nil
+}
+
+// foreignTokensForBase lists every OTHER op's commit token for this base —
+// stacked commits need any-match arbitration, never first-match truth
+// (codex cloud P2 @822).
+func foreignTokensForBase(tokens []commitToken, base, nonce string) []commitToken {
+	out := []commitToken{}
+	for i := range tokens {
+		if tokens[i].nonce != nonce && strings.EqualFold(tokens[i].base, base) {
+			out = append(out, tokens[i])
+		}
+	}
+	return out
+}
+
+// tokenLegSHA picks the token's SHA matching the canonical leg form.// tokenLegSHA picks the token's SHA matching the canonical leg form.
+func tokenLegSHA(m commitMeta, canon string) string {
+	if strings.HasSuffix(canon, fullImageSuffix) {
+		return m.FullSHA
+	}
+	return m.CropSHA
+}
+
+// results carrying the poster ID (Movie.ID first, match-info fallback). Any
+// incomparability (missing repo, missing job conclusively, undecodable
+// results, no matching row) is undecidable — matching state decides byte fate.
+func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, posterID string) (uint64, bool) {
+	if c.jobRepo == nil {
+		return 0, false
+	}
+	job, jerr := c.jobRepo.FindByID(ctx, jobID)
+	if jerr != nil {
+		return 0, false
+	}
+	res, ok := arbitrateResults(job)
+	if !ok {
+		return 0, false
+	}
+	want := strings.TrimSpace(posterID)
+	found := false
+	var best uint64
+	for _, r := range res {
+		// nil rows cannot exist here: jobpersist.Decode drops null entries.
+		id := ""
+		if r.Movie != nil {
+			id = strings.TrimSpace(r.Movie.ID)
+		}
+		if id == "" {
+			id = strings.TrimSpace(r.FileMatchInfo.MovieID)
+		}
+		if !strings.EqualFold(id, want) {
+			continue
+		}
+		if !found || r.Revision > best {
+			best, found = r.Revision, true
+		}
+	}
+	return best, found
+}
+
+// reconcilePromoteWitness arbitrates one .promote- witness against the
+// durable job row: the commit landed when any stored result's poster source
+// URL equals the witnessed URL (only the witness is swept then). Otherwise
+// the promote was post-commit-crash: drop the uncommitted canonical bytes
+// and restore the parked .bak pair. The witness survives unless every needed
+// reversal succeeded (r48 mirror of the rekey rule).
+func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID, wpath string) int {
+	data, err := afero.ReadFile(c.fs, wpath)
+	var w poster.PromoteWitness
+	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.URL == "" {
+		logging.Warnf("promote witness %s unreadable/corrupt — left in place", wpath)
+		return 0
+	}
+	if !poster.IsSafePosterFileID(w.PosterID) {
+		logging.Warnf("promote witness %s carries an unsafe poster id — left in place", wpath)
+		return 0
+	}
+	job, jerr := c.jobRepo.FindByID(ctx, jobID)
+	switch {
+	case errors.Is(jerr, database.ErrNotFound):
+		return 0 // orphaned dir: the staleness sweep owns removal
+	case jerr != nil:
+		logging.Warnf("promote reconcile: job %s lookup failed: %v", jobID, jerr)
+		return 0
+	}
+	// r48-followup P2a: arbitration is TARGET-scoped — the match is the row
+	// where result ID, canonical poster ID AND the witnessed URL all agree.
+	// Global URL matching misfires when another family shares the URL, or
+	// when the target re-downloads from its existing URL (row carried it
+	// pre-op).
+	// r49 P2a: commit detection needs a token that CANNOT be present
+	// pre-commit — a same-URL refresh row (and any later-sibling edit) reads
+	// identical by identity+URL. Every commit bumps the per-result Revision,
+	// so committed means the TARGET row's revision moved past the captured
+	// one.
+	committed := false
+	var results map[string]*resultstore.MovieResult
+	if job != nil {
+		if res, ok := arbitrateResults(job); ok {
+			results = res
+		} else {
+			return 0
+		}
+		for _, r := range results {
+			if r != nil && r.ResultID == w.ResultID && r.Movie != nil &&
+				strings.EqualFold(r.Movie.ID, w.PosterID) && r.Movie.Poster.PosterURL == w.URL &&
+				r.Revision > w.PrevRevision {
+				committed = true
+				break
+			}
+		}
+	}
+	reversed := 0
+	if !committed {
+		clean := true
+		// r49 P2b: per-leg arbitration is by CONTENT HASH against the
+		// witness's pre-op snapshots — an already-restored canon hashes equal
+		// and survives even when its .bak was consumed by an earlier startup;
+		// mismatching canon bytes are uncommitted and dropped before restoring.
+		for _, leg := range []struct{ key, sfx string }{{"full", fullImageSuffix}, {"crop", jpgExtension}} {
+			canon := filepath.Join(dir, w.PosterID+leg.sfx)
+			bak := canon + ".bak"
+			oldSHA := w.OldSHA[leg.key]
+			_, canonErr := c.fs.Stat(canon)
+			_, bakErr := c.fs.Stat(bak)
+			switch {
+			case canonErr != nil && !os.IsNotExist(canonErr):
+				clean = false
+				logging.Warnf("promote reconcile: stat %s: %v", canon, canonErr)
+				continue
+			case bakErr != nil && !os.IsNotExist(bakErr):
+				clean = false
+				logging.Warnf("promote reconcile: read %s: %v", bak, bakErr)
+				continue
+			}
+			bakExists := bakErr == nil
+			canonExists := canonErr == nil
+			if bakExists {
+				if canonExists {
+					data, rdErr := afero.ReadFile(c.fs, canon)
+					if rdErr != nil {
+						clean = false
+						logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
+						continue
+					}
+					if poster.SHA256Hex(data) != oldSHA {
+						if rmErr := c.fs.Remove(canon); rmErr != nil {
+							clean = false
+							logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
+							continue
+						}
+					}
+				}
+				if rnErr := c.fs.Rename(bak, canon); rnErr != nil {
+					clean = false
+					logging.Warnf("promote reconcile: restore %s→%s: %v", bak, canon, rnErr)
+					continue
+				}
+				reversed++
+				continue
+			}
+			if !canonExists {
+				continue // leg settled — nothing on either side
+			}
+			if oldSHA == "" {
+				// No pre-op bytes existed ⇒ canon is uncommitted promoted bytes.
+				if rmErr := c.fs.Remove(canon); rmErr != nil {
+					clean = false
+					logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
+				}
+				continue
+			}
+			data, rdErr := afero.ReadFile(c.fs, canon)
+			if rdErr != nil {
+				clean = false
+				logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
+				continue
+			}
+			if poster.SHA256Hex(data) != oldSHA {
+				if rmErr := c.fs.Remove(canon); rmErr != nil {
+					clean = false
+					logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
+				}
+			}
+			// hash-equal ⇒ already restored on an earlier startup — keep.
+		}
+		if !clean {
+			return reversed // witness survives for the next startup retry
+		}
+	}
+	// r53 P2: committed promotion leaves parked .bak files behind — sweep
+	// them BEFORE the witness so a cleanup failure keeps the witness (and a
+	// retry completes the sweep) rather than orphaning large backups.
+	for _, sfx := range []string{fullImageSuffix, jpgExtension} {
+		bak := filepath.Join(dir, w.PosterID+sfx+".bak")
+		if rmErr := c.fs.Remove(bak); rmErr != nil && !os.IsNotExist(rmErr) {
+			logging.Warnf("promote reconcile: bak sweep %s: %v", bak, rmErr)
+			return reversed // witness survives for retry
+		}
+	}
+	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
+		logging.Warnf("promote witness sweep %s: %v", wpath, rmErr)
+	}
+	return reversed
+}
+
+// reconcileCropWitness arbitrates a staged manual-crop witness (codex r51):
+// commit landed ⇒ finish the promotion (staged bytes over canonical);
+// otherwise drop the staged leftovers — canonical was never touched
+// pre-commit, so nothing else needs repair. Witness removed only after the
+// promote completes.
+func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, wpath string) int {
+	data, err := afero.ReadFile(c.fs, wpath)
+	var w poster.CropWitness
+	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.ResultID == "" || w.StageID == "" || w.CroppedURL == "" {
+		logging.Warnf("crop witness %s unreadable/corrupt — left in place", wpath)
+		return 0
+	}
+	if !poster.IsSafePosterFileID(w.PosterID) || !poster.IsSafePosterFileID(w.StageID) {
+		logging.Warnf("crop witness %s carries unsafe id fields — left in place", wpath)
+		return 0
+	}
+	job, jerr := c.jobRepo.FindByID(ctx, jobID)
+	switch {
+	case errors.Is(jerr, database.ErrNotFound):
+		return 0
+	case jerr != nil:
+		logging.Warnf("crop reconcile: job %s lookup failed: %v", jobID, jerr)
+		return 0
+	}
+	committed := false
+	var results map[string]*resultstore.MovieResult
+	if job != nil {
+		if res, ok := arbitrateResults(job); ok {
+			results = res
+		} else {
+			return 0
+		}
+		for _, r := range results {
+			if r != nil && r.ResultID == w.ResultID && r.Movie != nil &&
+				strings.EqualFold(r.Movie.ID, w.PosterID) &&
+				r.Movie.Poster.CroppedPosterURL == w.CroppedURL && r.Revision > w.PrevRevision {
+				committed = true
+				break
+			}
+		}
+	}
+	staged := filepath.Join(dir, w.StageID+jpgExtension)
+	canon := filepath.Join(dir, w.PosterID+jpgExtension)
+	promoted := 0
+	if committed {
+		if _, err := c.fs.Stat(staged); err == nil {
+			if rnErr := c.fs.Rename(staged, canon); rnErr != nil {
+				logging.Warnf("crop reconcile: complete promote %s→%s: %v — witness kept for retry", staged, canon, rnErr)
+				return 0
+			}
+			promoted++
+		} else if !os.IsNotExist(err) {
+			// r52 P2: a transient stat error must NOT sweep the witness — the
+			// staged bytes may still exist and the next startup must retry.
+			logging.Warnf("crop reconcile: stat %s: %v — witness kept", staged, err)
+			return 0
+		}
+	} else {
+		if rmErr := c.fs.Remove(staged); rmErr != nil && !os.IsNotExist(rmErr) {
+			logging.Warnf("crop reconcile: drop staged %s: %v", staged, rmErr)
+			return 0
+		}
+	}
+	// r52 P2: the staged full-size copy is only needed by the crop operation
+	// itself, never at reconcile time — free it as soon as the crop leg is
+	// settled (applied or dropped).
+	if rmErr := c.fs.Remove(filepath.Join(dir, w.StageID+fullImageSuffix)); rmErr != nil && !os.IsNotExist(rmErr) {
+		logging.Warnf("crop reconcile: drop staged full %s: %v", w.StageID+fullImageSuffix, rmErr)
+	}
+	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
+		logging.Warnf("crop witness sweep %s: %v", wpath, rmErr)
+	}
+	return promoted
+}
+
+// StartStaleTempCleanup starts a background goroutine that periodically cleans
+// up stale temp poster directories. Returns a stop channel that should be closed
+// on shutdown to stop the cleanup loop.
