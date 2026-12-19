@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/matcher"
@@ -242,31 +241,16 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 				}
 
 				dirExists := false
-				if lst, ok := s.fs.(afero.Lstater); ok {
-					info, didLstat, statErr := lst.LstatIfPossible(plan.TargetDir)
-					switch {
-					case statErr == nil:
-						dirExists = true
-						// didLstat=false means info came from a link-following Stat: re-probe with
-						// readlink so a non-dangling symlink (possibly pointing at OldDir, which
-						// would pass the os.SameFile check below) is not treated as the real dir.
-						if info.Mode()&os.ModeSymlink != 0 || (!didLstat && symlinkObjectExists(s.fs, plan.TargetDir)) {
-							return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
-						}
-					case !errors.Is(statErr, os.ErrNotExist):
-						return fmt.Errorf("failed to check target directory: %w", statErr)
-					case !didLstat && symlinkObjectExists(s.fs, plan.TargetDir):
-						// link-following Stat fallback would hide a dangling symlink object
-						return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
-					}
-				} else if _, statErr := s.fs.Stat(plan.TargetDir); statErr == nil {
-					if symlinkObjectExists(s.fs, plan.TargetDir) {
-						return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
-					}
+				targetInfo, followed, statErr := destMaybeLstat(s.fs, plan.TargetDir)
+				switch {
+				case statErr == nil:
 					dirExists = true
-				} else if !errors.Is(statErr, os.ErrNotExist) {
+					if targetInfo.Mode()&os.ModeSymlink != 0 || (followed && symlinkObjectExists(s.fs, plan.TargetDir)) {
+						return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
+					}
+				case !errors.Is(statErr, os.ErrNotExist):
 					return fmt.Errorf("failed to check target directory: %w", statErr)
-				} else if symlinkObjectExists(s.fs, plan.TargetDir) {
+				case followed && symlinkObjectExists(s.fs, plan.TargetDir):
 					return fmt.Errorf("target directory is a symlink: %s", plan.TargetDir)
 				}
 				if dirExists {
@@ -378,65 +362,9 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 		result.Moved = true
 		return result, nil
 	} else {
-		// overwroteOccupiedDest records that THIS execution replaced a
-		// bytes-bearing destination the authorization suppressed — keyed to
-		// the PUBLISH-BOUND replacement signal of the move's own publish
-		// (PR #249 codex P2): no-op and refused lanes never set it, and a
-		// replacement-free failure answers false exactly like them — while a
-		// failed publish that STILL displaced resident bytes keeps the crumb
-		// ON the FAILED result (see foldMovePublishCrumb).
-		overwroteOccupiedDest := false
-		// Shared parent-directory lock + target-file lock (dir before file): an in-place
-		// directory rename elsewhere drains shared holders before it may move the
-		// directory, so this move can never land inside a renamed (possibly
-		// about-to-rollback) directory.
-		err := withDestDirSharedLock(plan.TargetDir, func() error {
-			return withDestFileLock(plan.TargetPath, func() error {
-				if plan.overwriteAuthorized {
-					identical, sameIn, err := classifyAuthorizedDestination(s.fs, plan.SourcePath, plan.TargetPath)
-					if err != nil {
-						return err
-					}
-					if identical || sameIn {
-						return nil
-					}
-				} else {
-					lexicalSelf, sameIn, err := refuseExistingDestination(s.fs, plan.SourcePath, plan.TargetPath)
-					if err != nil {
-						return err
-					}
-					if lexicalSelf || sameIn {
-						return nil
-					}
-				}
-				if err := s.fs.MkdirAll(plan.TargetDir, config.DirPerm); err != nil {
-					return fmt.Errorf("failed to create directory: %w", err)
-				}
-				if !plan.overwriteAuthorized {
-					if err := fsutil.MoveFileNoReplace(s.fs, plan.SourcePath, plan.TargetPath); err != nil {
-						return mapNoReplaceRefusal(err, plan.TargetPath)
-					}
-					return nil
-				}
-				// Publish-bound crumb: the move's own publish reports whether
-				// resident bytes were displaced AT the publish instant; the
-				// retained crumb folds on the displacement answer ALONE, failure
-				// included (see foldMovePublishCrumb).
-				replaced, mErr := moveFileDestReplaced(s.fs, plan.SourcePath, plan.TargetPath)
-				foldMovePublishCrumb(&overwroteOccupiedDest, replaced)
-				if mErr != nil {
-					return mErr
-				}
-				return nil
-			})
-		})
+		overwroteOccupiedDest, _, err := classifyAndPublishMove(s.fs, plan)
 		if err != nil {
 			result.Error = fmt.Errorf("failed to move file: %w", err)
-			// A failed publish that displaced resident bytes keeps its crumb on
-			// the FAILED result (every failed-with-displacement class — see
-			// foldMovePublishCrumb); Moved stays false, so the failure
-			// journals ONCE as the failed-and-retained row, never
-			// double-journaled as a clean replace.
 			if overwroteOccupiedDest {
 				result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 			}
@@ -444,7 +372,6 @@ func (s *inPlaceStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
 		}
 
 		result.Moved = true
-		// Force-overwrite audit crumb: the replace actually landed.
 		if overwroteOccupiedDest {
 			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 		}
