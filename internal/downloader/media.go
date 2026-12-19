@@ -243,29 +243,8 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 	fullIdentity = fullResult.producerIdentity
 	var verifiedSource []byte
 	if manualIntent {
-		// Bound the verification allocation (codex P1-boundedness): the HTTP
-		// download has no response-size cap, so a same-URL substitution could
-		// otherwise force a multi-gigabyte in-memory snapshot merely to discover
-		// a fingerprint mismatch. The Stat gate preserves the single-snapshot
-		// guarantee (one bounded ReadFile whose bytes are both measured and
-		// cropped) without ever materializing an unbounded body.
-		verifier, openErr := d.fs.Open(fullPath)
 		var refusal *PosterRecropRequiredError
-		switch {
-		case openErr != nil:
-			refusal = &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", openErr)}
-		default:
-			verifiedSource, err = readVerificationBound(verifier)
-			_ = verifier.Close()
-			switch {
-			case err != nil:
-				refusal = &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", err)}
-			case int64(len(verifiedSource)) > maxPosterVerifyBytes:
-				refusal = &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("downloaded poster %s exceeds the %d-byte verification bound", fullPath, maxPosterVerifyBytes)}
-			case !strings.EqualFold(assetidentity.FromBytes(verifiedSource).Fingerprint, bounds.SourceFingerprint):
-				refusal = &PosterRecropRequiredError{Reason: SourceFingerprintMismatch, Bounds: *bounds}
-			}
-		}
+		verifiedSource, refusal = d.verifyPosterSource(fullPath, bounds)
 		if refusal != nil {
 			fullResult.Error = refusal
 			fullResult.Downloaded = false
@@ -283,6 +262,58 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}()
 
+	var candidate string
+	var cropErr error
+	cropPath, candidate, cropIdentity, cropErr = d.renderPosterCandidate(fullPath, cropPath, destPath, posterURL, verifiedSource, bounds, geometryUsable, autoFallback)
+	if cropErr != nil {
+		fullResult.Error = cropErr
+		fullResult.Downloaded = false
+		fullResult.Replaced = false
+		fullResult.LocalPath = ""
+		fullResult.Duration = time.Since(startTime)
+		return fullResult, fullResult.Error
+	}
+
+	producerIdentity := fullIdentity
+	if candidate == cropPath {
+		producerIdentity = cropIdentity
+	}
+	if overwriteExisting {
+		var installErr error
+		stagedRetained, installErr = d.installPosterOverwrite(ctx, candidate, destPath, ledger, producerIdentity, fullResult, startTime)
+		return fullResult, installErr
+	}
+	var promoteErr error
+	stagedRetained, promoteErr = d.promotePosterNoReplace(candidate, destPath, producerIdentity, existed, fullResult, startTime)
+	return fullResult, promoteErr
+}
+
+func (d *Downloader) verifyPosterSource(fullPath string, bounds *models.CropBounds) ([]byte, *PosterRecropRequiredError) {
+	// Bound the verification allocation (codex P1-boundedness): the HTTP
+	// download has no response-size cap, so a same-URL substitution could
+	// otherwise force a multi-gigabyte in-memory snapshot merely to discover
+	// a fingerprint mismatch. The Stat gate preserves the single-snapshot
+	// guarantee (one bounded ReadFile whose bytes are both measured and
+	// cropped) without ever materializing an unbounded body.
+	verifier, openErr := d.fs.Open(fullPath)
+	if openErr != nil {
+		return nil, &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", openErr)}
+	}
+	verifiedSource, err := readVerificationBound(verifier)
+	_ = verifier.Close()
+	switch {
+	case err != nil:
+		return nil, &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", err)}
+	case int64(len(verifiedSource)) > maxPosterVerifyBytes:
+		return nil, &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("downloaded poster %s exceeds the %d-byte verification bound", fullPath, maxPosterVerifyBytes)}
+	case !strings.EqualFold(assetidentity.FromBytes(verifiedSource).Fingerprint, bounds.SourceFingerprint):
+		return nil, &PosterRecropRequiredError{Reason: SourceFingerprintMismatch, Bounds: *bounds}
+	}
+	return verifiedSource, nil
+}
+
+func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterURL string, verifiedSource []byte, bounds *models.CropBounds, geometryUsable, autoFallback bool) (string, string, installedDestIdentity, error) {
+	var cropIdentity installedDestIdentity
 	candidate := fullPath
 	cropped := false
 	if geometryUsable {
@@ -313,12 +344,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 			cropInfo, cropErr = imageutil.RenderPosterFromCover(d.fs, fullPath, cropPath, d.config.MaxPosterHeight, d.config.PosterFallbackMode)
 		}
 		if cropErr != nil {
-			fullResult.Error = fmt.Errorf("failed to crop poster: %w", cropErr)
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			fullResult.LocalPath = ""
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, fullResult.Error
+			return cropPath, candidate, cropIdentity, fmt.Errorf("failed to crop poster: %w", cropErr)
 		}
 		fsutil.SetHiddenAttribute(d.fs, cropPath)
 		candidate = cropPath
@@ -368,187 +394,171 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 			cropPath, candidate, cropIdentity = fitted, fitted, fittedIdentity
 		}
 	}
+	return cropPath, candidate, cropIdentity, nil
+}
 
-	producerIdentity := fullIdentity
-	if candidate == cropPath {
-		producerIdentity = cropIdentity
-	}
-	var provenance stagedInstallProvenance
-	if overwriteExisting {
-		var provErr error
-		provenance, provErr = bindCandidateProvenanceFn(d.fs, candidate, producerIdentity)
-		if provErr != nil {
-			if errors.Is(provErr, errStagedInputSubstituted) {
-				// Wave-66: the name provably stopped naming the producer-written
-				// object between the crop/download and the bind — the same
-				// retained-substitute posture as the install-time substitution
-				// refusal below, reached before installOverwriting ever ran.
-				logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between the crop/write and the install-time bind); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
-			} else {
-				logging.Warnf("downloadPoster: install of %s refused — candidate %s could not be proven (path identity capture and no-follow re-open both failed); refusing to publish unauthenticated, destination untouched, candidate preserved for manual cleanup", destPath, candidate)
-			}
-			stagedRetained = candidate
-			fullResult.Error = provErr
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			fullResult.LocalPath = ""
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, fullResult.Error
+func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, destPath string, ledger downloadLedger, producerIdentity installedDestIdentity, result *DownloadResult, startTime time.Time) (string, error) {
+	provenance, provErr := bindCandidateProvenanceFn(d.fs, candidate, producerIdentity)
+	if provErr != nil {
+		if errors.Is(provErr, errStagedInputSubstituted) {
+			// Wave-66: the name provably stopped naming the producer-written
+			// object between the crop/download and the bind — the same
+			// retained-substitute posture as the install-time substitution
+			// refusal below, reached before installOverwriting ever ran.
+			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between the crop/write and the install-time bind); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
+		} else {
+			logging.Warnf("downloadPoster: install of %s refused — candidate %s could not be proven (path identity capture and no-follow re-open both failed); refusing to publish unauthenticated, destination untouched, candidate preserved for manual cleanup", destPath, candidate)
 		}
+		result.Error = provErr
+		result.Downloaded = false
+		result.Replaced = false
+		result.LocalPath = ""
+		result.Duration = time.Since(startTime)
+		return candidate, result.Error
 	}
 
-	if overwriteExisting {
-		skipped, replaced, instErr := d.installOverwriting(ctx, candidate, destPath, ledger, provenance)
-		switch {
-		case instErr != nil:
-			// Wave-47 (codex P2, PR#215 finding F1-media): the candidate name
-			// provably stopped naming the crop/write-produced object inside the
-			// capture→install window — the staged occupant is now FOREIGN bytes.
-			// The install published nothing on the create path (the destination
-			// was never touched) and already ran the set-aside restore + journal
-			// retraction on the replace path, so the only remaining duty is
-			// retaining the candidate name: stagedRetained gates BOTH deferred
-			// scratch unlinks off it (the wave-42 retained-candidate discipline —
-			// the possibly-foreign substitute stays byte-intact for manual
-			// inspection, warn-logged, matching download()'s wave-45 refusal
-			// posture in http.go) while the non-candidate scratch still reaps.
-			if errors.Is(instErr, errStagedInputSubstituted) {
-				logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between crop and install); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
-				stagedRetained = candidate
-				fullResult.Error = instErr
-				fullResult.Downloaded = false
-				fullResult.Replaced = false
-				fullResult.LocalPath = ""
-				fullResult.Duration = time.Since(startTime)
-				return fullResult, fullResult.Error
-			}
-			// Wave-42 (codex P2, PR#215): an install error carrying
-			// fsutil.ErrPublishCompleted proves the destination WAS published
-			// with the candidate bytes — the POSIX hard-link fallback's staged
-			// cleanup could not re-prove the candidate name
-			// (fsutil.ErrPublishNoReplaceStagedUnverified: it may now address a
-			// FOREIGN occupant fsutil deliberately left byte-intact) or its
-			// unlink failed with the destination rollback failing too (wave-20).
-			// This is a completed download, never a failure: record it exactly
-			// like the success leg below (dest enters CreatedPaths through
-			// Downloaded && !Replaced, so a later revert leaves the new media
-			// behind) and NEVER remove the candidate name — unlinking there
-			// could destroy foreign bytes. The retained staged name is
-			// warn-logged for manual cleanup, matching download()'s wave-41
-			// posture in http.go. Every other error keeps the prior failure leg
-			// (both scratch names reaped by the deferred cleanups).
-			if fsutil.PublishCompleted(instErr) {
-				logging.Warnf("downloadPoster: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, candidate)
-				stagedRetained = candidate
-				fullResult.Downloaded = true
-				fullResult.Replaced = replaced
-				d.finalizePosterResult(fullResult, destPath)
-				fullResult.Duration = time.Since(startTime)
-				return fullResult, nil
-			}
-			fullResult.Error = instErr
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			fullResult.LocalPath = ""
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, fullResult.Error
-		case skipped:
-			// Ledger-less destructive overwrite refused: keep existing artwork,
-			// report skip (reuse the existing path for downstream state).
-			fullResult.Skipped = true
-			fullResult.Downloaded = false
-			fullResult.LocalPath = destPath
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, nil
-		default:
-			fullResult.Downloaded = true
-			fullResult.Replaced = replaced
-			d.finalizePosterResult(fullResult, destPath)
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, nil
+	skipped, replaced, instErr := d.installOverwriting(ctx, candidate, destPath, ledger, provenance)
+	switch {
+	case instErr != nil:
+		// Wave-47 (codex P2, PR#215 finding F1-media): the candidate name
+		// provably stopped naming the crop/write-produced object inside the
+		// capture→install window — the staged occupant is now FOREIGN bytes.
+		// The install published nothing on the create path (the destination
+		// was never touched) and already ran the set-aside restore + journal
+		// retraction on the replace path, so the only remaining duty is
+		// retaining the candidate name: stagedRetained gates BOTH deferred
+		// scratch unlinks off it (the wave-42 retained-candidate discipline —
+		// the possibly-foreign substitute stays byte-intact for manual
+		// inspection, warn-logged, matching download()'s wave-45 refusal
+		// posture in http.go) while the non-candidate scratch still reaps.
+		if errors.Is(instErr, errStagedInputSubstituted) {
+			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between crop and install); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
+			result.Error = instErr
+			result.Downloaded = false
+			result.Replaced = false
+			result.LocalPath = ""
+			result.Duration = time.Since(startTime)
+			return candidate, result.Error
 		}
-	} else {
-		// overwriteExisting=false — the overwrite leg above terminated already.
-		// Wave-51 (codex P2 parity for the legacy promote): the non-overwrite
-		// promote must NEVER replace an occupied destination — 'existing
-		// artwork is never replaced outside overwrite mode' covers a racer that
-		// claimed destPath inside the download→promote window too. The
-		// pre-shape plain Rename CLOBBERED that racer on POSIX (replace
-		// semantics: its bytes destroyed, no backup, no ledger entry) while
-		// Windows's MoveFileW refused — the wave-15 classifier window on the
-		// legacy leg, plus a POSIX/Windows parity break. The promote now rides
-		// the shared no-replace primitive: a collision keeps the racer's bytes
-		// byte-intact and lands exactly the pre-download existing-artwork
-		// outcome, and the publish-completed class (the POSIX hard-link
-		// fallback's staged-residue legs) is honored like the wave-42 install
-		// path — the destination provably carries the candidate bytes and the
-		// possibly-foreign candidate name is retained for manual cleanup.
-		// Wave-53 (codex P2, PR#215 finding 2): the candidate is now bound to its
-		// validated-handle provenance BEFORE the promote publish through
-		// promotePosterCandidateNoReplace (the same bindCandidateProvenance +
-		// bound-publish discipline the overwrite install uses). A substitute
-		// rotated onto the candidate name inside the crop/write→promote window
-		// is refused (errStagedInputSubstituted) instead of being published
-		// unprovenanced — the legacy leg's last unprovenanced publish surface is
-		// closed. The both-fail refusal (finding 3) fails closed there too.
-		outcome, promoteErr := promotePosterCandidateNoReplace(d.fs, candidate, destPath, producerIdentity)
-		switch outcome {
-		case promotePosterCandidateCollision:
-			// fullResult carries the FULL download's bookkeeping: reset it to
-			// the pre-download existing-artwork outcome so the racer's
-			// destination NEVER enters CreatedPaths (a later revert would
-			// delete those foreign bytes) — exactly the early-classification
-			// leg's shape above.
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			if info, serr := d.fs.Stat(destPath); serr == nil {
-				fullResult.LocalPath = destPath
-				fullResult.Size = info.Size()
-			}
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, nil
-		case promotePosterCandidateCompleted:
-			stagedRetained = candidate
-			fullResult.Downloaded = true
-			fullResult.Replaced = false
-			d.finalizePosterResult(fullResult, destPath)
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, nil
-		case promotePosterCandidateRetained:
-			// Substitution (errStagedInputSubstituted) or both-fail refusal
-			// (errCandidateProvenanceUnprobeable): the candidate name is
-			// possibly foreign — preserve it byte-intact for manual cleanup.
-			stagedRetained = candidate
-			fullResult.Error = promoteErr
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			fullResult.LocalPath = ""
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, fullResult.Error
-		case promotePosterCandidateFailed:
-			// A plain publish failure — the candidate is provably ours, so the
-			// deferred cleanup reaps both scratch names; surface the error.
-			fullResult.Downloaded = false
-			fullResult.Replaced = false
-			fullResult.LocalPath = ""
-			fullResult.Size = 0
-			fullResult.Error = promoteErr
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, fullResult.Error
-		default: // promotePosterCandidateSucceeded
-			fullResult.Downloaded = true
-			fullResult.Replaced = existed
-			d.finalizePosterResult(fullResult, destPath)
-			fullResult.Duration = time.Since(startTime)
-			return fullResult, nil
+		// Wave-42 (codex P2, PR#215): an install error carrying
+		// fsutil.ErrPublishCompleted proves the destination WAS published
+		// with the candidate bytes — the POSIX hard-link fallback's staged
+		// cleanup could not re-prove the candidate name
+		// (fsutil.ErrPublishNoReplaceStagedUnverified: it may now address a
+		// FOREIGN occupant fsutil deliberately left byte-intact) or its
+		// unlink failed with the destination rollback failing too (wave-20).
+		// This is a completed download, never a failure: record it exactly
+		// like the success leg below (dest enters CreatedPaths through
+		// Downloaded && !Replaced, so a later revert leaves the new media
+		// behind) and NEVER remove the candidate name — unlinking there
+		// could destroy foreign bytes. The retained staged name is
+		// warn-logged for manual cleanup, matching download()'s wave-41
+		// posture in http.go. Every other error keeps the prior failure leg
+		// (both scratch names reaped by the deferred cleanups).
+		if fsutil.PublishCompleted(instErr) {
+			logging.Warnf("downloadPoster: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, candidate)
+			result.Downloaded = true
+			result.Replaced = replaced
+			d.finalizePosterResult(result, destPath)
+			result.Duration = time.Since(startTime)
+			return candidate, nil
 		}
+		result.Error = instErr
+		result.Downloaded = false
+		result.Replaced = false
+		result.LocalPath = ""
+		result.Duration = time.Since(startTime)
+		return "", result.Error
+	case skipped:
+		// Ledger-less destructive overwrite refused: keep existing artwork,
+		// report skip (reuse the existing path for downstream state).
+		result.Skipped = true
+		result.Downloaded = false
+		result.LocalPath = destPath
+		result.Duration = time.Since(startTime)
+		return "", nil
+	default:
+		result.Downloaded = true
+		result.Replaced = replaced
+		d.finalizePosterResult(result, destPath)
+		result.Duration = time.Since(startTime)
+		return "", nil
 	}
-	// Both mode legs above return from every switch arm (each switch has a
-	// default), so this if/else is a terminating statement: no fall-through
-	// tail follows. The pre-reshape tail duplicated the promote's succeeded
-	// arm (Downloaded / Replaced=existed / finalizePosterResult / return
-	// nil) but was unreachable — the switch returns on all five outcomes —
-	// and its five dead statements failed the 100% patch-coverage gate.
+}
+
+func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producerIdentity installedDestIdentity, existed bool, result *DownloadResult, startTime time.Time) (string, error) {
+	// overwriteExisting=false — the overwrite leg above terminated already.
+	// Wave-51 (codex P2 parity for the legacy promote): the non-overwrite
+	// promote must NEVER replace an occupied destination — 'existing
+	// artwork is never replaced outside overwrite mode' covers a racer that
+	// claimed destPath inside the download→promote window too. The
+	// pre-shape plain Rename CLOBBERED that racer on POSIX (replace
+	// semantics: its bytes destroyed, no backup, no ledger entry) while
+	// Windows's MoveFileW refused — the wave-15 classifier window on the
+	// legacy leg, plus a POSIX/Windows parity break. The promote now rides
+	// the shared no-replace primitive: a collision keeps the racer's bytes
+	// byte-intact and lands exactly the pre-download existing-artwork
+	// outcome, and the publish-completed class (the POSIX hard-link
+	// fallback's staged-residue legs) is honored like the wave-42 install
+	// path — the destination provably carries the candidate bytes and the
+	// possibly-foreign candidate name is retained for manual cleanup.
+	// Wave-53 (codex P2, PR#215 finding 2): the candidate is now bound to its
+	// validated-handle provenance BEFORE the promote publish through
+	// promotePosterCandidateNoReplace (the same bindCandidateProvenance +
+	// bound-publish discipline the overwrite install uses). A substitute
+	// rotated onto the candidate name inside the crop/write→promote window
+	// is refused (errStagedInputSubstituted) instead of being published
+	// unprovenanced — the legacy leg's last unprovenanced publish surface is
+	// closed. The both-fail refusal (finding 3) fails closed there too.
+	outcome, promoteErr := promotePosterCandidateNoReplace(d.fs, candidate, destPath, producerIdentity)
+	switch outcome {
+	case promotePosterCandidateCollision:
+		// fullResult carries the FULL download's bookkeeping: reset it to
+		// the pre-download existing-artwork outcome so the racer's
+		// destination NEVER enters CreatedPaths (a later revert would
+		// delete those foreign bytes) — exactly the early-classification
+		// leg's shape above.
+		result.Downloaded = false
+		result.Replaced = false
+		if info, serr := d.fs.Stat(destPath); serr == nil {
+			result.LocalPath = destPath
+			result.Size = info.Size()
+		}
+		result.Duration = time.Since(startTime)
+		return "", nil
+	case promotePosterCandidateCompleted:
+		result.Downloaded = true
+		result.Replaced = false
+		d.finalizePosterResult(result, destPath)
+		result.Duration = time.Since(startTime)
+		return candidate, nil
+	case promotePosterCandidateRetained:
+		// Substitution (errStagedInputSubstituted) or both-fail refusal
+		// (errCandidateProvenanceUnprobeable): the candidate name is
+		// possibly foreign — preserve it byte-intact for manual cleanup.
+		result.Error = promoteErr
+		result.Downloaded = false
+		result.Replaced = false
+		result.LocalPath = ""
+		result.Duration = time.Since(startTime)
+		return candidate, result.Error
+	case promotePosterCandidateFailed:
+		// A plain publish failure — the candidate is provably ours, so the
+		// deferred cleanup reaps both scratch names; surface the error.
+		result.Downloaded = false
+		result.Replaced = false
+		result.LocalPath = ""
+		result.Size = 0
+		result.Error = promoteErr
+		result.Duration = time.Since(startTime)
+		return "", result.Error
+	default: // promotePosterCandidateSucceeded
+		result.Downloaded = true
+		result.Replaced = existed
+		d.finalizePosterResult(result, destPath)
+		result.Duration = time.Since(startTime)
+		return "", nil
+	}
 }
 
 // removeScratchIfStillOurs is downloadPoster's wave-65 identity-bound scratch
