@@ -13,38 +13,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/spf13/afero"
 )
 
-// redactLogURL strips userinfo and secret query parameters from a URL for
-// safe logging. Non-secret identifiers are preserved.
 func redactLogURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	u.User = nil
-	u.Fragment = ""
-	q := u.Query()
-	for k := range q {
-		lk := strings.ToLower(k)
-		if lk == "keyword" {
-			continue
-		}
-		for _, frag := range []string{"sign", "secret", "token", "pass", "pwd", "cred", "auth", "session", "oauth", "key"} {
-			if strings.Contains(lk, frag) {
-				q.Del(k)
-				break
-			}
-		}
-	}
-	if len(q) > 0 {
-		u.RawQuery = q.Encode()
-	} else {
-		u.RawQuery = ""
-	}
-	return u.String()
+	return scraperutil.RedactSourceURL(rawURL)
 }
 
 func validateBrowserURL(rawURL string) error {
