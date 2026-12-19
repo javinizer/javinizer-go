@@ -104,22 +104,10 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 				scraperEnabledMap[scraper.name] = scraper.enabled;
 			});
 
-			const mergedOrder: string[] = [];
-			const seen = new Set<string>();
-
-			(sc.priority || []).forEach((name: string) => {
-				if (!seen.has(name)) {
-					mergedOrder.push(name);
-					seen.add(name);
-				}
-			});
-
-			response.scrapers.forEach((scraper) => {
-				if (!seen.has(scraper.name)) {
-					mergedOrder.push(scraper.name);
-					seen.add(scraper.name);
-				}
-			});
+			const mergedOrder = mergeScraperOrder(
+				sc.priority || [],
+				response.scrapers.map((scraper) => scraper.name),
+			);
 
 			scrapers = mergedOrder.map((name: string) => {
 				if (!sc[name]) {
@@ -141,22 +129,7 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 			});
 		} catch (e) {
 			toastStore.error(m.settings_scraper_fetch_failed());
-			const mergedOrder: string[] = [];
-			const seen = new Set<string>();
-
-			(sc.priority || []).forEach((name: string) => {
-				if (!seen.has(name)) {
-					mergedOrder.push(name);
-					seen.add(name);
-				}
-			});
-
-			getScraperConfigNames().forEach((name: string) => {
-				if (!seen.has(name)) {
-					mergedOrder.push(name);
-					seen.add(name);
-				}
-			});
+			const mergedOrder = mergeScraperOrder(sc.priority || [], getScraperConfigNames());
 
 			scrapers = mergedOrder.map((name: string) => ({
 				name,
@@ -166,6 +139,18 @@ export function createScraperStore(deps: ScraperStoreDeps): ScraperStore {
 				options: [],
 			}));
 		}
+	}
+
+	function mergeScraperOrder(priority: string[], extras: string[]): string[] {
+		const merged: string[] = [];
+		const seen = new Set<string>();
+		for (const name of [...priority, ...extras]) {
+			if (!seen.has(name)) {
+				merged.push(name);
+				seen.add(name);
+			}
+		}
+		return merged;
 	}
 
 	function scraperHasOptions(scraper: ScraperItem): boolean {

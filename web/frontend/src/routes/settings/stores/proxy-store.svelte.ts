@@ -335,6 +335,47 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 		}
 	}
 
+	function setVerificationToken(
+		key: string,
+		token: string | undefined,
+		shouldClear: boolean,
+	): void {
+		if (token) {
+			verificationTokens[key] = token;
+		} else if (shouldClear && key in verificationTokens) {
+			const next = { ...verificationTokens };
+			delete next[key];
+			verificationTokens = next;
+		}
+	}
+
+	async function executeProxyTest(options: {
+		request: Parameters<typeof apiClient.testProxy>[0];
+		setLoading: (loading: boolean) => void;
+		onResult: (result: Awaited<ReturnType<typeof apiClient.testProxy>>) => void;
+		onError: () => void;
+		formatPass: (duration: number, message: string) => string;
+		formatFail: (duration: number, message: string) => string;
+		genericError: () => string;
+	}) {
+		options.setLoading(true);
+		try {
+			const result = await apiClient.testProxy(options.request);
+			options.onResult(result);
+			if (result.success) {
+				toastStore.success(options.formatPass(result.duration_ms, result.message), 7000);
+			} else {
+				toastStore.error(options.formatFail(result.duration_ms, result.message), 7000);
+			}
+		} catch (e) {
+			options.onError();
+			const msg = e instanceof Error ? e.message : options.genericError();
+			toastStore.error(msg, 7000);
+		} finally {
+			options.setLoading(false);
+		}
+	}
+
 	async function runNamedProxyProfileTest(profileName: string) {
 		const config = deps.getConfig();
 		const profile = config?.scrapers?.proxy?.profiles?.[profileName];
@@ -347,13 +388,12 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 			return;
 		}
 
-		testingProfile[profileName] = true;
-		try {
-			const defaultProfileName = config?.scrapers?.proxy?.default_profile ?? '';
-			const globalProxyEnabled = config?.scrapers?.proxy?.enabled ?? false;
-			const shouldUpdateGlobalProxy = globalProxyEnabled && profileName === defaultProfileName;
+		const defaultProfileName = config?.scrapers?.proxy?.default_profile ?? '';
+		const globalProxyEnabled = config?.scrapers?.proxy?.enabled ?? false;
+		const shouldUpdateGlobalProxy = globalProxyEnabled && profileName === defaultProfileName;
 
-			const result = await apiClient.testProxy({
+		await executeProxyTest({
+			request: {
 				mode: 'direct',
 				proxy: {
 					enabled: true,
@@ -361,59 +401,42 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 					profile: profileName,
 					profiles: config?.scrapers?.proxy?.profiles ?? {},
 				},
-			});
-
-			profileTestResults[profileName] = {
-				success: result.success,
-				timestamp: Date.now(),
-				message: result.message,
-				configSnapshot: JSON.stringify(profile),
-			};
-
-			if (globalProxyEnabled && (result.success || shouldUpdateGlobalProxy)) {
-				globalProxyTestResult = {
+			},
+			setLoading: (loading) => {
+				testingProfile[profileName] = loading;
+			},
+			onResult: (result) => {
+				profileTestResults[profileName] = {
 					success: result.success,
 					timestamp: Date.now(),
 					message: result.message,
-					configSnapshot: JSON.stringify(config?.scrapers?.proxy),
-					verificationToken: result.verification_token,
-					tokenExpiresAt: result.token_expires_at,
+					configSnapshot: JSON.stringify(profile),
 				};
-				if (result.verification_token) {
-					verificationTokens['global'] = result.verification_token;
-				} else if (!result.success) {
-					const next = { ...verificationTokens };
-					delete next['global'];
-					verificationTokens = next;
-				}
-			}
 
-			if (result.success) {
-				toastStore.success(
-					m.settings_proxy_profile_test_passed({
-						name: profileName,
-						duration: result.duration_ms,
+				if (globalProxyEnabled && (result.success || shouldUpdateGlobalProxy)) {
+					globalProxyTestResult = {
+						success: result.success,
+						timestamp: Date.now(),
 						message: result.message,
-					}),
-					7000,
-				);
-			} else {
-				toastStore.error(
-					m.settings_proxy_profile_test_failed({
-						name: profileName,
-						duration: result.duration_ms,
-						message: result.message,
-					}),
-					7000,
-				);
-			}
-		} catch (e) {
-			profileTestResults[profileName] = { success: false, timestamp: Date.now() };
-			const msg = e instanceof Error ? e.message : m.settings_proxy_profile_test_failed_generic();
-			toastStore.error(msg, 7000);
-		} finally {
-			testingProfile[profileName] = false;
-		}
+						configSnapshot: JSON.stringify(config?.scrapers?.proxy),
+						verificationToken: result.verification_token,
+						tokenExpiresAt: result.token_expires_at,
+					};
+					setVerificationToken('global', result.verification_token, !result.success);
+				}
+			},
+			onError: () => {
+				profileTestResults[profileName] = { success: false, timestamp: Date.now() };
+				if (shouldUpdateGlobalProxy) {
+					setVerificationToken('global', undefined, true);
+				}
+			},
+			formatPass: (duration, message) =>
+				m.settings_proxy_profile_test_passed({ name: profileName, duration, message }),
+			formatFail: (duration, message) =>
+				m.settings_proxy_profile_test_failed({ name: profileName, duration, message }),
+			genericError: () => m.settings_proxy_profile_test_failed_generic(),
+		});
 	}
 
 	async function runProxyTest(mode: 'direct' | 'flaresolverr') {
@@ -439,60 +462,44 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 				return;
 			}
 
-			testingProxy = true;
-			try {
-				const result = await apiClient.testProxy({
+			await executeProxyTest({
+				request: {
 					mode: 'direct',
 					proxy: {
 						enabled: true,
 						profile: defaultProfileName,
 						profiles: proxyConfig.profiles,
 					},
-				});
-
-				globalProxyTestResult = {
-					success: result.success,
-					timestamp: Date.now(),
-					message: result.message,
-					configSnapshot: JSON.stringify(proxyConfig),
-					verificationToken: result.verification_token,
-					tokenExpiresAt: result.token_expires_at,
-				};
-
-				if (result.verification_token) {
-					verificationTokens['global'] = result.verification_token;
-				}
-
-				if (result.success) {
-					toastStore.success(
-						m.settings_proxy_test_passed_msg({
-							duration: result.duration_ms,
-							message: result.message,
-						}),
-						7000,
-					);
-				} else {
-					toastStore.error(
-						m.settings_proxy_test_failed_msg({
-							duration: result.duration_ms,
-							message: result.message,
-						}),
-						7000,
-					);
-				}
-			} catch (e) {
-				globalProxyTestResult = { success: false, timestamp: Date.now() };
-				const msg = e instanceof Error ? e.message : m.settings_proxy_test_failed_generic();
-				toastStore.error(msg, 7000);
-			} finally {
-				testingProxy = false;
-			}
+				},
+				setLoading: (loading) => {
+					testingProxy = loading;
+				},
+				onResult: (result) => {
+					globalProxyTestResult = {
+						success: result.success,
+						timestamp: Date.now(),
+						message: result.message,
+						configSnapshot: JSON.stringify(proxyConfig),
+						verificationToken: result.verification_token,
+						tokenExpiresAt: result.token_expires_at,
+					};
+					setVerificationToken('global', result.verification_token, !result.success);
+				},
+				onError: () => {
+					globalProxyTestResult = { success: false, timestamp: Date.now() };
+					setVerificationToken('global', undefined, true);
+				},
+				formatPass: (duration, message) => m.settings_proxy_test_passed_msg({ duration, message }),
+				formatFail: (duration, message) => m.settings_proxy_test_failed_msg({ duration, message }),
+				genericError: () => m.settings_proxy_test_failed_generic(),
+			});
 		} else if (mode === 'flaresolverr') {
-			if (!config.scrapers.flaresolverr?.enabled) {
+			const flaresolverrConfig = config.scrapers.flaresolverr;
+			if (!flaresolverrConfig?.enabled) {
 				toastStore.error(m.settings_proxy_enable_flaresolverr_before_test(), 5000);
 				return;
 			}
-			if (!config.scrapers.flaresolverr?.url?.trim()) {
+			if (!flaresolverrConfig.url?.trim()) {
 				toastStore.error(m.settings_proxy_set_flaresolverr_url(), 5000);
 				return;
 			}
@@ -505,59 +512,43 @@ export function createProxyStore(deps: ProxyStoreDeps): ProxyStore {
 					}
 				: { enabled: false };
 
-			testingFlareSolverr = true;
-			try {
-				const result = await apiClient.testProxy({
+			await executeProxyTest({
+				request: {
 					mode: 'flaresolverr',
 					target_url: 'https://www.cloudflare.com/cdn-cgi/trace',
 					proxy: proxyForTest,
 					flaresolverr: {
 						enabled: true,
-						url: config.scrapers.flaresolverr.url,
-						timeout: config.scrapers.flaresolverr.timeout ?? 30,
-						max_retries: config.scrapers.flaresolverr.max_retries ?? 3,
-						session_ttl: config.scrapers.flaresolverr.session_ttl ?? 300,
+						url: flaresolverrConfig.url,
+						timeout: flaresolverrConfig.timeout ?? 30,
+						max_retries: flaresolverrConfig.max_retries ?? 3,
+						session_ttl: flaresolverrConfig.session_ttl ?? 300,
 					},
-				});
-
-				globalFlareSolverrTestResult = {
-					success: result.success,
-					timestamp: Date.now(),
-					message: result.message,
-					configSnapshot: JSON.stringify(config.scrapers.flaresolverr),
-					verificationToken: result.verification_token,
-					tokenExpiresAt: result.token_expires_at,
-				};
-
-				if (result.verification_token) {
-					verificationTokens['flaresolverr'] = result.verification_token;
-				}
-
-				if (result.success) {
-					toastStore.success(
-						m.settings_proxy_flaresolverr_test_passed_msg({
-							duration: result.duration_ms,
-							message: result.message,
-						}),
-						7000,
-					);
-				} else {
-					toastStore.error(
-						m.settings_proxy_flaresolverr_test_failed_msg({
-							duration: result.duration_ms,
-							message: result.message,
-						}),
-						7000,
-					);
-				}
-			} catch (e) {
-				globalFlareSolverrTestResult = { success: false, timestamp: Date.now() };
-				const msg =
-					e instanceof Error ? e.message : m.settings_proxy_flaresolverr_test_failed_generic();
-				toastStore.error(msg, 7000);
-			} finally {
-				testingFlareSolverr = false;
-			}
+				},
+				setLoading: (loading) => {
+					testingFlareSolverr = loading;
+				},
+				onResult: (result) => {
+					globalFlareSolverrTestResult = {
+						success: result.success,
+						timestamp: Date.now(),
+						message: result.message,
+						configSnapshot: JSON.stringify(flaresolverrConfig),
+						verificationToken: result.verification_token,
+						tokenExpiresAt: result.token_expires_at,
+					};
+					setVerificationToken('flaresolverr', result.verification_token, !result.success);
+				},
+				onError: () => {
+					globalFlareSolverrTestResult = { success: false, timestamp: Date.now() };
+					setVerificationToken('flaresolverr', undefined, true);
+				},
+				formatPass: (duration, message) =>
+					m.settings_proxy_flaresolverr_test_passed_msg({ duration, message }),
+				formatFail: (duration, message) =>
+					m.settings_proxy_flaresolverr_test_failed_msg({ duration, message }),
+				genericError: () => m.settings_proxy_flaresolverr_test_failed_generic(),
+			});
 		}
 	}
 

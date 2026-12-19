@@ -102,4 +102,63 @@ describe('unsaved proxy profile tests', () => {
 		expect(store.canSafelySave()).toBe(true);
 		expect(store.buildVerificationTokenPayload()).toEqual({ global: 'tok-global' });
 	});
+
+	it('clears stale global and flaresolverr verification tokens on failed tests', async () => {
+		const config = {
+			scrapers: {
+				proxy: {
+					enabled: true,
+					default_profile: 'main',
+					profiles: { main: { url: 'http://127.0.0.1:7890', username: '', password: '' } },
+				},
+				flaresolverr: {
+					enabled: true,
+					url: 'http://127.0.0.1:8191/v1',
+					timeout: 30,
+					max_retries: 3,
+					session_ttl: 300,
+				},
+			},
+		} as Config;
+		const store = createProxyStore({ getConfig: () => config, setError: vi.fn() });
+
+		vi.mocked(apiClient.testProxy).mockResolvedValueOnce({
+			success: true,
+			mode: 'direct',
+			target_url: 'http://example.com',
+			status_code: 200,
+			duration_ms: 1,
+			message: 'ok',
+			verification_token: 'tok-global',
+		});
+		await store.runProxyTest('direct');
+		expect(store.verificationTokens['global']).toBe('tok-global');
+
+		vi.mocked(apiClient.testProxy).mockResolvedValueOnce({
+			success: false,
+			mode: 'direct',
+			target_url: 'http://example.com',
+			status_code: 500,
+			duration_ms: 1,
+			message: 'failed',
+		});
+		await store.runProxyTest('direct');
+		expect(store.verificationTokens['global']).toBeUndefined();
+
+		vi.mocked(apiClient.testProxy).mockResolvedValueOnce({
+			success: true,
+			mode: 'flaresolverr',
+			target_url: 'https://www.cloudflare.com/cdn-cgi/trace',
+			status_code: 200,
+			duration_ms: 1,
+			message: 'ok',
+			verification_token: 'tok-fs',
+		});
+		await store.runProxyTest('flaresolverr');
+		expect(store.verificationTokens['flaresolverr']).toBe('tok-fs');
+
+		vi.mocked(apiClient.testProxy).mockRejectedValueOnce(new Error('network error'));
+		await store.runProxyTest('flaresolverr');
+		expect(store.verificationTokens['flaresolverr']).toBeUndefined();
+	});
 });
