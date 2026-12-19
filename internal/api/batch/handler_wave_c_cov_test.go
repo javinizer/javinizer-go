@@ -66,11 +66,11 @@ func TestRescrapeSingleFinalizesOnlyAfterPersist(t *testing.T) {
 
 func TestProcessBulkRescrapeMovie_UsesDeferredRescrape(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
-	mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{
+	mockJob.EXPECT().RescrapeDeferred(mock.Anything, "batch-test", mock.Anything).Return(&worker.RescrapeResult{
 		Status: models.RescrapeStatusSuccess,
 		Movie:  &models.Movie{ID: "MV-H1"},
 	}, nil)
-	out := processBulkRescrapeMovie(context.Background(), "MV-H1", mockJob, &contracts.BatchRescrapeRequest{})
+	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-H1", mockJob, &contracts.BatchRescrapeRequest{})
 	require.Equal(t, models.RescrapeStatusSuccess, out.Status)
 }
 
@@ -79,9 +79,19 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		mockJob := workermocks.NewMockBatchJobInterface(t)
 		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
 		mockJob.EXPECT().GetStatus().Return(&worker.BatchJobStatus{}).Maybe()
-		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
-		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-2"}}, nil).Once()
-		mockJob.EXPECT().FinalizeRescrapes().Return().Once()
+		var batchID string
+		matchBatchID := mock.MatchedBy(func(id string) bool {
+			if id == "" {
+				return false
+			}
+			if batchID == "" {
+				batchID = id
+			}
+			return id == batchID
+		})
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, matchBatchID, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, matchBatchID, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-2"}}, nil).Once()
+		mockJob.EXPECT().FinalizeRescrapes(matchBatchID).Return().Once()
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},
@@ -96,7 +106,7 @@ func TestBulkRescrapeRecoveryHandlesFinalizeByPersistOutcome(t *testing.T) {
 		mockJob := workermocks.NewMockBatchJobInterface(t)
 		mockJob.EXPECT().SetWorkflow(mock.Anything).Return()
 		mockJob.EXPECT().GetStatus().Return(&worker.BatchJobStatus{}).Maybe()
-		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
+		mockJob.EXPECT().RescrapeDeferred(mock.Anything, mock.Anything, mock.Anything).Return(&worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: "MV-1"}}, nil).Once()
 		orch := NewRescrapeOrchestrator(RescrapeDeps{
 			JobStore:  &excludeEdgeStore{job: mockJob},
 			WfFactory: staticWfFactory{},

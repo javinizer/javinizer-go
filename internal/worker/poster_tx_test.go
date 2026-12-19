@@ -81,23 +81,32 @@ func TestJobControllerRescrapeDeferredAndFinalize(t *testing.T) {
 		outcome:  &RescrapeResult{Status: models.RescrapeStatusSuccess},
 		teardown: func() { finalized = append(finalized, "first") },
 	}
-	_, err := job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-1"})
+	_, err := job.RescrapeDeferred(context.Background(), "batch-a", RescrapeCmd{MovieID: "MV-1"})
 	require.NoError(t, err)
 
 	job.rescrapePhase = &stubPosterTeardownRescrapePhase{
 		outcome:  &RescrapeResult{Status: models.RescrapeStatusSuccess},
 		teardown: func() { finalized = append(finalized, "second") },
 	}
-	_, err = job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-2"})
+	_, err = job.RescrapeDeferred(context.Background(), "batch-a", RescrapeCmd{MovieID: "MV-2"})
+	require.NoError(t, err)
+
+	job.rescrapePhase = &stubPosterTeardownRescrapePhase{
+		outcome:  &RescrapeResult{Status: models.RescrapeStatusSuccess},
+		teardown: func() { finalized = append(finalized, "batch-b") },
+	}
+	_, err = job.RescrapeDeferred(context.Background(), "batch-b", RescrapeCmd{MovieID: "MV-3"})
 	require.NoError(t, err)
 
 	assert.Zero(t, persists)
 	assert.Empty(t, finalized)
 
-	job.FinalizeRescrapes()
+	job.FinalizeRescrapes("batch-a")
 	assert.Equal(t, []string{"first", "second"}, finalized)
-	job.FinalizeRescrapes()
+	job.FinalizeRescrapes("batch-a")
 	assert.Equal(t, []string{"first", "second"}, finalized)
+	job.FinalizeRescrapes("batch-b")
+	assert.Equal(t, []string{"first", "second", "batch-b"}, finalized)
 }
 
 func TestPosterTxNilReceiverNoops(t *testing.T) {
@@ -110,7 +119,7 @@ func TestPosterTxNilReceiverNoops(t *testing.T) {
 func TestJobControllerRescrapeDeferredEdgeCases(t *testing.T) {
 	job := newBatchJob([]string{"/f/a.mp4"})
 	job.SetWorkflow(nil)
-	res, err := job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-NIL"})
+	res, err := job.RescrapeDeferred(context.Background(), "batch-nil", RescrapeCmd{MovieID: "MV-NIL"})
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	assert.Equal(t, models.RescrapeStatusFailed, res.Status)
@@ -120,9 +129,9 @@ func TestJobControllerRescrapeDeferredEdgeCases(t *testing.T) {
 		outcome:  &RescrapeResult{Status: models.RescrapeStatusSuccess},
 		teardown: nil,
 	}
-	res, err = job.RescrapeDeferred(context.Background(), RescrapeCmd{MovieID: "MV-NO-TD"})
+	res, err = job.RescrapeDeferred(context.Background(), "batch-notd", RescrapeCmd{MovieID: "MV-NO-TD"})
 	require.NoError(t, err)
 	assert.Equal(t, models.RescrapeStatusSuccess, res.Status)
-	job.FinalizeRescrapes()
+	job.FinalizeRescrapes("batch-notd")
 	assert.Empty(t, job.pendingPosterTeardowns)
 }

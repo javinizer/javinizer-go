@@ -336,7 +336,7 @@ func (c *jobController) Rescrape(ctx context.Context, cmd RescrapeCmd) (*Rescrap
 	return outcome, nil
 }
 
-func (c *jobController) RescrapeDeferred(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
+func (c *jobController) RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error) {
 	wf := c.resolveWF()
 	batchCfg := c.resolveBatchCfg()
 
@@ -350,16 +350,19 @@ func (c *jobController) RescrapeDeferred(ctx context.Context, cmd RescrapeCmd) (
 			return
 		}
 		c.job.teardownMu.Lock()
-		c.job.pendingPosterTeardowns = append(c.job.pendingPosterTeardowns, fn)
+		if c.job.pendingPosterTeardowns == nil {
+			c.job.pendingPosterTeardowns = make(map[string][]func())
+		}
+		c.job.pendingPosterTeardowns[batchID] = append(c.job.pendingPosterTeardowns[batchID], fn)
 		c.job.teardownMu.Unlock()
 	}
 	return c.job.rescrapePhase.Rescrape(ctx, inputs, cmd)
 }
 
-func (c *jobController) FinalizeRescrapes() {
+func (c *jobController) FinalizeRescrapes(batchID string) {
 	c.job.teardownMu.Lock()
-	pending := c.job.pendingPosterTeardowns
-	c.job.pendingPosterTeardowns = nil
+	pending := c.job.pendingPosterTeardowns[batchID]
+	delete(c.job.pendingPosterTeardowns, batchID)
 	c.job.teardownMu.Unlock()
 	for _, fn := range pending {
 		fn()

@@ -185,7 +185,7 @@ func TestProcessBulkRescrapeMovie_Error(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeErr: fmt.Errorf("scrape error")}
 
-	result := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
+	result := processBulkRescrapeMovie(ctx, "batch-test", "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "Rescrape failed")
@@ -193,7 +193,7 @@ func TestProcessBulkRescrapeMovie_Error(t *testing.T) {
 
 func TestProcessBulkRescrapeMovie_BadMergePreset(t *testing.T) {
 	mockJob := workermocks.NewMockBatchJobInterface(t)
-	out := processBulkRescrapeMovie(context.Background(), "MV-BM", mockJob, &contracts.BatchRescrapeRequest{Preset: "bogus"})
+	out := processBulkRescrapeMovie(context.Background(), "batch-test", "MV-BM", mockJob, &contracts.BatchRescrapeRequest{Preset: "bogus"})
 	require.Equal(t, models.RescrapeStatusFailed, out.Status)
 	assert.Contains(t, out.Error, "invalid merge options")
 }
@@ -202,7 +202,7 @@ func TestProcessBulkRescrapeMovie_GoneStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusGone}}
 
-	result := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
+	result := processBulkRescrapeMovie(ctx, "batch-test", "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "deleted during rescrape")
@@ -212,7 +212,7 @@ func TestProcessBulkRescrapeMovie_ConflictStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusConflict}}
 
-	result := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
+	result := processBulkRescrapeMovie(ctx, "batch-test", "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Contains(t, result.Error, "Concurrent rescrape conflict")
@@ -222,7 +222,7 @@ func TestProcessBulkRescrapeMovie_FailedStatus(t *testing.T) {
 	ctx := context.Background()
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusFailed, Error: "no scraper results"}}
 
-	result := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
+	result := processBulkRescrapeMovie(ctx, "batch-test", "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusFailed, result.Status)
 	assert.Equal(t, "no scraper results", result.Error)
@@ -233,7 +233,7 @@ func TestProcessBulkRescrapeMovie_SuccessStatus(t *testing.T) {
 	movie := &models.Movie{ID: "ABC-123", Title: "Test Movie"}
 	job := &stubControlledJob{rescrapeResult: &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: movie}}
 
-	result := processBulkRescrapeMovie(ctx, "ABC-123", job, &contracts.BatchRescrapeRequest{})
+	result := processBulkRescrapeMovie(ctx, "batch-test", "ABC-123", job, &contracts.BatchRescrapeRequest{})
 
 	assert.Equal(t, models.RescrapeStatusSuccess, result.Status)
 	assert.Equal(t, "ABC-123", result.Movie.ID)
@@ -303,10 +303,10 @@ func (s *stubControlledJob) Wait() error                                        
 func (s *stubControlledJob) Rescrape(_ context.Context, _ worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 	return s.rescrapeResult, s.rescrapeErr
 }
-func (s *stubControlledJob) RescrapeDeferred(_ context.Context, _ worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+func (s *stubControlledJob) RescrapeDeferred(_ context.Context, _ string, _ worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 	return s.rescrapeResult, s.rescrapeErr
 }
-func (s *stubControlledJob) FinalizeRescrapes()                                         {}
+func (s *stubControlledJob) FinalizeRescrapes(string)                                   {}
 func (s *stubControlledJob) Cancel()                                                    {}
 func (s *stubControlledJob) MarkReverted()                                              {}
 func (s *stubControlledJob) Done() <-chan struct{}                                      { return nil }

@@ -41,7 +41,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 	}
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic("worker fault") }}
 	var progress []float64
-	results := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
+	results := bulkRescrapePool(t.Context(), "batch-test", job, ids, &contracts.BatchRescrapeRequest{}, func(_ string, _ *contracts.BulkRescrapeMovieResult, p float64) { progress = append(progress, p) })
 	require.Len(t, results, len(ids), "every accepted movie must receive a terminal outcome, even after worker panic")
 	got := make([]string, 0, len(results))
 	for _, result := range results {
@@ -56,7 +56,7 @@ func TestReviewRegressionPanicDoesNotLoseQueuedMovies(t *testing.T) {
 func TestReviewRegressionPanicPayloadIsPrivate(t *testing.T) {
 	const detail = "panic at /private/library/movie.nfo with private query"
 	job := &safetyRegressionJob{run: func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error) { panic(detail) }}
-	results := bulkRescrapePool(t.Context(), job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, nil)
+	results := bulkRescrapePool(t.Context(), "batch-test", job, []string{"TEST-001"}, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, 1)
 	require.Equal(t, models.RescrapeStatusFailed, results[0].Status)
 	// The HTTP handler serializes these results unchanged in BulkRescrapeResponse.
@@ -76,11 +76,11 @@ func (j *safetyRegressionJob) Rescrape(ctx context.Context, cmd worker.RescrapeC
 	return j.run(ctx, cmd)
 }
 
-func (j *safetyRegressionJob) RescrapeDeferred(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+func (j *safetyRegressionJob) RescrapeDeferred(ctx context.Context, _ string, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 	return j.run(ctx, cmd)
 }
 
-func (j *safetyRegressionJob) FinalizeRescrapes() {}
+func (j *safetyRegressionJob) FinalizeRescrapes(string) {}
 
 func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
 	ids := make([]string, 0, bulkRescrapeWorkers+2)
@@ -94,7 +94,7 @@ func TestReviewRegressionPanicPreservesLaterSuccessAndRecovery(t *testing.T) {
 		}
 		return &worker.RescrapeResult{Status: models.RescrapeStatusSuccess, Movie: &models.Movie{ID: cmd.MovieID}}, nil
 	}}
-	results := bulkRescrapePool(t.Context(), job, ids, &contracts.BatchRescrapeRequest{}, nil)
+	results := bulkRescrapePool(t.Context(), "batch-test", job, ids, &contracts.BatchRescrapeRequest{}, nil)
 	require.Len(t, results, len(ids))
 	gotSuccess := []string{}
 	for _, result := range results {

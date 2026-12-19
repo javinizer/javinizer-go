@@ -272,8 +272,8 @@ type PhaseController interface {
 
 	// Rescrape re-scrapes a single movie within the job.
 	Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
-	RescrapeDeferred(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
-	FinalizeRescrapes()
+	RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error)
+	FinalizeRescrapes(batchID string)
 
 	// SetWorkflow sets the workflow seam on the job's deps.
 	// Per DEEP-1: moved from *BatchJob — dependency mutation is a controller concern.

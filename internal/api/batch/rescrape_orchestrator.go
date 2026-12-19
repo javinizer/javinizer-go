@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -13,6 +14,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
+
+var bulkRescrapeBatchSeq atomic.Uint64
 
 // RescrapeOrchestrator owns the resolve→construct→execute pipeline for rescrape
 // operations. Both the single-movie and bulk rescrape handlers delegate to it;
@@ -177,12 +180,13 @@ func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, m
 		}
 	}
 
-	results := bulkRescrapePool(workCtx, job, movieIDs, req, progressFn)
+	batchID := fmt.Sprintf("bulk-%d", bulkRescrapeBatchSeq.Add(1))
+	results := bulkRescrapePool(workCtx, batchID, job, movieIDs, req, progressFn)
 
 	if err := o.persist.PersistJobByID(jobID); err != nil {
 		return nil, fmt.Errorf("bulk rescrape envelope persist failed: %w", err)
 	}
-	job.FinalizeRescrapes()
+	job.FinalizeRescrapes(batchID)
 
 	succeeded := 0
 	failed := 0

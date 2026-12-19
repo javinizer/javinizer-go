@@ -23,6 +23,7 @@ const bulkRescrapeMaxMovies = 100
 // broadcast function, and returns per-movie results.
 func bulkRescrapePool(
 	ctx context.Context,
+	batchID string,
 	job worker.BatchJobInterface,
 	movieIDs []string,
 	req *contracts.BatchRescrapeRequest,
@@ -62,7 +63,7 @@ func bulkRescrapePool(
 							}
 						}
 					}()
-					return processBulkRescrapeMovie(ctx, movieID, job, req)
+					return processBulkRescrapeMovie(ctx, batchID, movieID, job, req)
 				}()
 				resultChan <- rescrapeMovieResult{movieID: movieID, result: r}
 			}
@@ -186,7 +187,7 @@ func batchRescrapeMovies(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) *contracts.BulkRescrapeMovieResult {
+func processBulkRescrapeMovie(ctx context.Context, batchID, movieID string, job worker.BatchJobInterface, req *contracts.BatchRescrapeRequest) *contracts.BulkRescrapeMovieResult {
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
 		return &contracts.BulkRescrapeMovieResult{
@@ -203,7 +204,7 @@ func processBulkRescrapeMovie(ctx context.Context, movieID string, job worker.Ba
 		Merge:             mergeOpts,
 		MergeEnabled:      mergeEnabled,
 	}
-	result, err := job.RescrapeDeferred(ctx, cmd)
+	result, err := job.RescrapeDeferred(ctx, batchID, cmd)
 	if err != nil {
 		return &contracts.BulkRescrapeMovieResult{
 			MovieID: movieID,

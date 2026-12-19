@@ -412,8 +412,8 @@ func (_c *MockBatchJobInterface_ExcludeMovieFamily_Call) RunAndReturn(run func(c
 }
 
 // FinalizeRescrapes provides a mock function for the type MockBatchJobInterface
-func (_mock *MockBatchJobInterface) FinalizeRescrapes() {
-	_mock.Called()
+func (_mock *MockBatchJobInterface) FinalizeRescrapes(batchID string) {
+	_mock.Called(batchID)
 	return
 }
 
@@ -423,13 +423,20 @@ type MockBatchJobInterface_FinalizeRescrapes_Call struct {
 }
 
 // FinalizeRescrapes is a helper method to define mock.On call
-func (_e *MockBatchJobInterface_Expecter) FinalizeRescrapes() *MockBatchJobInterface_FinalizeRescrapes_Call {
-	return &MockBatchJobInterface_FinalizeRescrapes_Call{Call: _e.mock.On("FinalizeRescrapes")}
+//   - batchID string
+func (_e *MockBatchJobInterface_Expecter) FinalizeRescrapes(batchID any) *MockBatchJobInterface_FinalizeRescrapes_Call {
+	return &MockBatchJobInterface_FinalizeRescrapes_Call{Call: _e.mock.On("FinalizeRescrapes", batchID)}
 }
 
-func (_c *MockBatchJobInterface_FinalizeRescrapes_Call) Run(run func()) *MockBatchJobInterface_FinalizeRescrapes_Call {
+func (_c *MockBatchJobInterface_FinalizeRescrapes_Call) Run(run func(batchID string)) *MockBatchJobInterface_FinalizeRescrapes_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -439,7 +446,7 @@ func (_c *MockBatchJobInterface_FinalizeRescrapes_Call) Return() *MockBatchJobIn
 	return _c
 }
 
-func (_c *MockBatchJobInterface_FinalizeRescrapes_Call) RunAndReturn(run func()) *MockBatchJobInterface_FinalizeRescrapes_Call {
+func (_c *MockBatchJobInterface_FinalizeRescrapes_Call) RunAndReturn(run func(batchID string)) *MockBatchJobInterface_FinalizeRescrapes_Call {
 	_c.Run(run)
 	return _c
 }
@@ -1358,8 +1365,8 @@ func (_c *MockBatchJobInterface_Rescrape_Call) RunAndReturn(run func(ctx context
 }
 
 // RescrapeDeferred provides a mock function for the type MockBatchJobInterface
-func (_mock *MockBatchJobInterface) RescrapeDeferred(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
-	ret := _mock.Called(ctx, cmd)
+func (_mock *MockBatchJobInterface) RescrapeDeferred(ctx context.Context, batchID string, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+	ret := _mock.Called(ctx, batchID, cmd)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RescrapeDeferred")
@@ -1367,18 +1374,18 @@ func (_mock *MockBatchJobInterface) RescrapeDeferred(ctx context.Context, cmd wo
 
 	var r0 *worker.RescrapeResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error)); ok {
-		return returnFunc(ctx, cmd)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, worker.RescrapeCmd) (*worker.RescrapeResult, error)); ok {
+		return returnFunc(ctx, batchID, cmd)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, worker.RescrapeCmd) *worker.RescrapeResult); ok {
-		r0 = returnFunc(ctx, cmd)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, worker.RescrapeCmd) *worker.RescrapeResult); ok {
+		r0 = returnFunc(ctx, batchID, cmd)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*worker.RescrapeResult)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, worker.RescrapeCmd) error); ok {
-		r1 = returnFunc(ctx, cmd)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, worker.RescrapeCmd) error); ok {
+		r1 = returnFunc(ctx, batchID, cmd)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1392,24 +1399,30 @@ type MockBatchJobInterface_RescrapeDeferred_Call struct {
 
 // RescrapeDeferred is a helper method to define mock.On call
 //   - ctx context.Context
+//   - batchID string
 //   - cmd worker.RescrapeCmd
-func (_e *MockBatchJobInterface_Expecter) RescrapeDeferred(ctx any, cmd any) *MockBatchJobInterface_RescrapeDeferred_Call {
-	return &MockBatchJobInterface_RescrapeDeferred_Call{Call: _e.mock.On("RescrapeDeferred", ctx, cmd)}
+func (_e *MockBatchJobInterface_Expecter) RescrapeDeferred(ctx any, batchID any, cmd any) *MockBatchJobInterface_RescrapeDeferred_Call {
+	return &MockBatchJobInterface_RescrapeDeferred_Call{Call: _e.mock.On("RescrapeDeferred", ctx, batchID, cmd)}
 }
 
-func (_c *MockBatchJobInterface_RescrapeDeferred_Call) Run(run func(ctx context.Context, cmd worker.RescrapeCmd)) *MockBatchJobInterface_RescrapeDeferred_Call {
+func (_c *MockBatchJobInterface_RescrapeDeferred_Call) Run(run func(ctx context.Context, batchID string, cmd worker.RescrapeCmd)) *MockBatchJobInterface_RescrapeDeferred_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 worker.RescrapeCmd
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(worker.RescrapeCmd)
+			arg1 = args[1].(string)
+		}
+		var arg2 worker.RescrapeCmd
+		if args[2] != nil {
+			arg2 = args[2].(worker.RescrapeCmd)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -1420,7 +1433,7 @@ func (_c *MockBatchJobInterface_RescrapeDeferred_Call) Return(rescrapeResult *wo
 	return _c
 }
 
-func (_c *MockBatchJobInterface_RescrapeDeferred_Call) RunAndReturn(run func(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error)) *MockBatchJobInterface_RescrapeDeferred_Call {
+func (_c *MockBatchJobInterface_RescrapeDeferred_Call) RunAndReturn(run func(ctx context.Context, batchID string, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error)) *MockBatchJobInterface_RescrapeDeferred_Call {
 	_c.Call.Return(run)
 	return _c
 }

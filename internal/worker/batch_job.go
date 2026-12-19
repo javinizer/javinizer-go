@@ -148,7 +148,7 @@ type BatchJob struct {
 	admission              *admissionBarrier   `json:"-"`
 	profileMu              sync.Mutex          `json:"-"`
 	teardownMu             sync.Mutex          `json:"-"`
-	pendingPosterTeardowns []func()            `json:"-"`
+	pendingPosterTeardowns map[string][]func() `json:"-"`
 }
 
 // newBatchJob creates a BatchJob without a JobStore.
@@ -522,14 +522,14 @@ func (job *BatchJob) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeRe
 	return job.controller.Rescrape(ctx, cmd)
 }
 
-// RescrapeDeferred re-scrapes one movie and queues any parked-poster teardown until FinalizeRescrapes.
-func (job *BatchJob) RescrapeDeferred(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
-	return job.controller.RescrapeDeferred(ctx, cmd)
+// RescrapeDeferred re-scrapes one movie and queues any parked-poster teardown under batchID until FinalizeRescrapes.
+func (job *BatchJob) RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error) {
+	return job.controller.RescrapeDeferred(ctx, batchID, cmd)
 }
 
-// FinalizeRescrapes drains all queued parked-poster teardowns after durable envelope persistence.
-func (job *BatchJob) FinalizeRescrapes() {
-	job.controller.FinalizeRescrapes()
+// FinalizeRescrapes drains queued parked-poster teardowns for batchID after durable envelope persistence.
+func (job *BatchJob) FinalizeRescrapes(batchID string) {
+	job.controller.FinalizeRescrapes(batchID)
 }
 
 // SetWorkflow sets the workflow dependency on the job.
