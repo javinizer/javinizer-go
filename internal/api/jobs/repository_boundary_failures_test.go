@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -66,10 +64,8 @@ func TestJobOperationsRepositoryFailureIsSanitized(t *testing.T) {
 	ops := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	repo.On("FindByID", mock.Anything, "job").Return(&models.Job{ID: "job"}, nil).Once()
 	ops.On("FindByBatchJobID", mock.Anything, "job").Return(nil, errors.New("private database detail")).Once()
-	router := gin.New()
-	router.GET("/jobs/:id/operations", listOperations(JobDeps{JobRepo: repo, BatchFileOpRepo: ops}))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/job/operations", nil))
+	router := newTestRouter(http.MethodGet, "/jobs/:id/operations", listOperations(JobDeps{JobRepo: repo, BatchFileOpRepo: ops}))
+	rec := performRequest(router, http.MethodGet, "/jobs/job/operations", nil)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "Failed to retrieve operations")
 	require.NotContains(t, rec.Body.String(), "private database detail")
@@ -99,10 +95,8 @@ func TestRevertCheckRepositoryFailuresFailClosed(t *testing.T) {
 			if stage == "later operations" {
 				ops.On("FindByBatchJobID", mock.Anything, "later").Return(nil, failure).Once()
 			}
-			router := gin.New()
-			router.GET("/jobs/:id/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/target/revert-check", nil))
+			router := newTestRouter(http.MethodGet, "/jobs/:id/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
+			rec := performRequest(router, http.MethodGet, "/jobs/target/revert-check", nil)
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.NotContains(t, rec.Body.String(), "private database detail")
 			require.NotContains(t, rec.Body.String(), "overlapping_batches", "a failed lookup must not claim an empty safe overlap list")
@@ -134,10 +128,8 @@ func TestRevertCheckFiltersEarlierAndNonAppliedOperations(t *testing.T) {
 		{OriginalPath: "/shared", NewPath: "/old", RevertStatus: models.RevertStatusReverted},
 		{OriginalPath: "/ignored", NewPath: "/other", RevertStatus: models.RevertStatusApplied},
 	}, nil).Once()
-	router := gin.New()
-	router.GET("/jobs/:id/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs/b/revert-check", nil))
+	router := newTestRouter(http.MethodGet, "/jobs/:id/revert-check", revertCheck(JobDeps{JobRepo: repo, BatchFileOpRepo: ops, AllowRevert: true}))
+	rec := performRequest(router, http.MethodGet, "/jobs/b/revert-check", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var result contracts.RevertCheckResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))

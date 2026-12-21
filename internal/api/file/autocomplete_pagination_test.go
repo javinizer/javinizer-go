@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
@@ -36,8 +34,7 @@ func TestAutocompletePagination(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "folder.txt"), nil, 0600))
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{root}
-	router := gin.New()
-	router.POST("/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
+	router := newTestRouter(http.MethodPost, "/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
 
 	for _, tc := range []struct {
 		name   string
@@ -57,8 +54,7 @@ func TestAutocompletePagination(t *testing.T) {
 				Path: filepath.Join(root, "fol"), Limit: tc.limit, Offset: tc.offset,
 			})
 			require.NoError(t, err)
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/autocomplete", bytes.NewReader(body)))
+			rec := performRequest(router, http.MethodPost, "/autocomplete", bytes.NewReader(body))
 			require.Equal(t, http.StatusOK, rec.Code)
 			var result contracts.PathAutocompleteResponse
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))

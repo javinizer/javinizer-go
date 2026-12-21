@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -35,8 +33,7 @@ func TestGetHistoryCombinedFiltersRepository(t *testing.T) {
 			}
 		}
 	}
-	router := gin.New()
-	router.GET("/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/history", getHistory(repo))
 	for mask := 0; mask < 8; mask++ {
 		t.Run(fmt.Sprint(mask), func(t *testing.T) {
 			params := url.Values{}
@@ -60,8 +57,7 @@ func TestGetHistoryCombinedFiltersRepository(t *testing.T) {
 			for _, offset := range []int{0, 1, len(ids), len(ids) + 10} {
 				params.Set("limit", "2")
 				params.Set("offset", fmt.Sprint(offset))
-				w := httptest.NewRecorder()
-				router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/history?"+params.Encode(), nil))
+				w := performRequest(router, http.MethodGet, "/history?"+params.Encode(), nil)
 				require.Equal(t, http.StatusOK, w.Code)
 				var got HistoryListResponse
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
@@ -82,8 +78,7 @@ func TestGetHistoryCombinedFiltersRepository(t *testing.T) {
 		})
 	}
 	for _, query := range []string{"movie_id=missing", "operation=unknown", "status=unknown", "movie_id=A&operation=unknown&status=failed"} {
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/history?"+query, nil))
+		w := performRequest(router, http.MethodGet, "/history?"+query, nil)
 		require.Equal(t, 200, w.Code)
 		var got HistoryListResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
@@ -109,10 +104,8 @@ func TestDeleteHistoryLookupClassification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newMockRepo(t)
 			repo.EXPECT().FindByID(context.Background(), uint(42)).Return(nil, tc.err).Once()
-			router := gin.New()
-			router.DELETE("/history/:id", deleteHistory(repo))
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/history/42", nil))
+			router := newTestRouter(http.MethodDelete, "/history/:id", deleteHistory(repo))
+			w := performRequest(router, http.MethodDelete, "/history/42", nil)
 			assert.Equal(t, tc.code, w.Code)
 			assert.JSONEq(t, fmt.Sprintf(`{"error":%q}`, tc.message), w.Body.String())
 			repo.AssertNotCalled(t, "Delete")

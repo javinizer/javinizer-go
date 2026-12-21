@@ -3,7 +3,6 @@ package system
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -41,16 +40,12 @@ func TestUpdateConfigNumericPresenceRoundTrip(t *testing.T) {
 			data, err = json.Marshal(body)
 			require.NoError(t, err)
 			put := func(data []byte) {
-				req := httptest.NewRequest("PUT", "/config", bytes.NewReader(data))
-				req.Header.Set("Content-Type", "application/json")
-				response := httptest.NewRecorder()
-				router.ServeHTTP(response, req)
+				response := performJSONRequest(router, "PUT", "/config", bytes.NewReader(data))
 				require.Equal(t, 200, response.Code, response.Body.String())
 			}
 			put(data)
 			// Exercise actual GET -> PUT editing, not just JSON codecs.
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, httptest.NewRequest("GET", "/config", nil))
+			response := performRequest(router, "GET", "/config", nil)
 			require.Equal(t, 200, response.Code)
 			put(response.Body.Bytes())
 			saved, err := os.ReadFile(path)

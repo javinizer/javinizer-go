@@ -36,12 +36,8 @@ func TestOfflineEvidenceBatchClosedAdmissionBeforeDependencies(t *testing.T) {
 		{"/batch/job/rescrape", `{"movie_ids":["TEST-001"],"selected_scrapers":["r18dev"],"show_offline_evidence":true}`, batchRescrapeMovies(rt)},
 	} {
 		t.Run(route.path, func(t *testing.T) {
-			router := gin.New()
-			router.POST(route.path, route.handler)
-			request := httptest.NewRequest(http.MethodPost, route.path, bytes.NewBufferString(route.body))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			router := newTestRouter(http.MethodPost, route.path, route.handler)
+			response := performJSONRequest(router, http.MethodPost, route.path, bytes.NewBufferString(route.body))
 			require.Equal(t, http.StatusServiceUnavailable, response.Code)
 		})
 	}
@@ -81,8 +77,7 @@ func TestOfflineEvidenceBatchAdmissionOwnsCreateJobUntilShutdownJoin(t *testing.
 			<-resume
 		}
 	}))
-	router := gin.New()
-	router.POST("/batch/scrape", batchScrape(rt))
+	router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(rt))
 	body, err := json.Marshal(map[string]any{"files": []string{file}, "selected_scrapers": []string{"stub-no-poster"}, "show_offline_evidence": true})
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, "/batch/scrape", bytes.NewReader(body))

@@ -2,13 +2,11 @@ package batch
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
 	workermocks "github.com/javinizer/javinizer-go/internal/mocks/worker"
@@ -46,10 +44,8 @@ func TestCancelBatchJobCleanupWaitsForCompletionOrDeadline(t *testing.T) {
 				job.EXPECT().GetID().Return(jobID)
 				job.EXPECT().GetProfileID().Return("").Maybe()
 				deps.JobStore = &excludeEdgeStore{job: job}
-				router := gin.New()
-				router.POST("/batch/:id/cancel", cancelBatchJob(rt))
-				response := httptest.NewRecorder()
-				router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/batch/"+jobID+"/cancel", nil))
+				router := newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(rt))
+				response := performRequest(router, http.MethodPost, "/batch/"+jobID+"/cancel", nil)
 				require.Equal(t, http.StatusOK, response.Code)
 				synctest.Wait()
 				time.Sleep(4 * time.Second)

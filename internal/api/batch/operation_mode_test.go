@@ -3,11 +3,10 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -91,8 +90,7 @@ func TestOrganizeJob_OperationMode(t *testing.T) {
 			setJobResult(job, "/path/to/file.mp4", result)
 			setJobStatus(job, models.JobStatusCompleted)
 
-			router := gin.New()
-			router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 			reqBody := contracts.OrganizeRequest{
 				Destination:   "/output",
@@ -101,11 +99,7 @@ func TestOrganizeJob_OperationMode(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 			if tt.expectedError != "" {
@@ -189,8 +183,7 @@ func TestPreviewOrganize_OperationMode(t *testing.T) {
 			}
 			setJobResult(job, "/path/to/TEST-001.mp4", result)
 
-			router := gin.New()
-			router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 			reqBody := contracts.OrganizePreviewRequest{
 				Destination:   "/output",
@@ -199,11 +192,7 @@ func TestPreviewOrganize_OperationMode(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/TEST-001/preview", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/TEST-001/preview", bytes.NewBuffer(body))
 
 			assert.Equal(t, 200, w.Code, "Response body: %s", w.Body.String())
 
@@ -243,8 +232,7 @@ func TestPreviewOrganize_InvalidOperationMode(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/TEST-001.mp4", result)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{
 		Destination:   "/output",
@@ -253,11 +241,7 @@ func TestPreviewOrganize_InvalidOperationMode(t *testing.T) {
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/TEST-001/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/TEST-001/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 400, w.Code, "Response body: %s", w.Body.String())
 	assert.Contains(t, w.Body.String(), "invalid operation mode")

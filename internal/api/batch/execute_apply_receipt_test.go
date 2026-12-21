@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,12 +77,8 @@ func TestApplyStartResponse_RequestScopedReceipt(t *testing.T) {
 			}).Once()
 			job.EXPECT().Wait().Return(nil).Once()
 			deps.JobStore = &excludeEdgeStore{JobStoreInterface: deps.JobStore, job: job}
-			router := gin.New()
-			router.POST("/batch/:id/"+endpoint.name, endpoint.handler(rt))
-			req := httptest.NewRequest(http.MethodPost, "/batch/receipt-job/"+endpoint.name, strings.NewReader(endpoint.body))
-			req.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, req)
+			router := newTestRouter(http.MethodPost, "/batch/:id/"+endpoint.name, endpoint.handler(rt))
+			response := performJSONRequest(router, http.MethodPost, "/batch/receipt-job/"+endpoint.name, strings.NewReader(endpoint.body))
 
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			assert.JSONEq(t, `{"message":"`+endpoint.message+`","apply_generation":41}`, response.Body.String())

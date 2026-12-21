@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -20,8 +19,7 @@ import (
 
 func catalogFilterRequest(t *testing.T, repo database.ActressRepositoryInterface, ctx context.Context, params url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	router := gin.New()
-	router.GET("/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/actresses?"+params.Encode(), nil).WithContext(ctx))
 	return w

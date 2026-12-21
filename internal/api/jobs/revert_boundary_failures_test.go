@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -60,8 +59,7 @@ func TestRevertBackendErrorsDoNotMarkJobReverted(t *testing.T) {
 				} else {
 					router.POST("/jobs/:id/revert", revertBatch(deps))
 				}
-				rec := httptest.NewRecorder()
-				router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
+				rec := performRequest(router, http.MethodPost, path, nil)
 				require.Equal(t, tc.status, rec.Code)
 				require.Equal(t, 1, reverter.calls)
 				require.Equal(t, models.JobStatusOrganized, job.Status)
@@ -91,10 +89,8 @@ func TestRevertCompletionCountFailureDoesNotClaimCompletion(t *testing.T) {
 			}
 			reverter := &boundaryFailureReverter{}
 			deps := JobDeps{JobRepo: repo, BatchFileOpRepo: ops, Reverter: reverter, AllowRevert: true}
-			router := gin.New()
-			router.POST("/jobs/:id/operations/:movieId/revert", revertOperation(deps))
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/jobs/job/operations/MOV-001/revert", nil))
+			router := newTestRouter(http.MethodPost, "/jobs/:id/operations/:movieId/revert", revertOperation(deps))
+			rec := performRequest(router, http.MethodPost, "/jobs/job/operations/MOV-001/revert", nil)
 			require.Equal(t, http.StatusInternalServerError, rec.Code)
 			require.Contains(t, rec.Body.String(), "Failed to verify revert completion")
 			require.NotContains(t, rec.Body.String(), "private count failure")

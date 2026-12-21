@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -48,8 +47,7 @@ func TestScanDirectoryReportsDirectoryMovedAfterValidation(t *testing.T) {
 	require.NoError(t, err)
 	request := httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader(string(payload)))
 	request.Header.Set("Content-Type", "application/json")
-	router := gin.New()
-	router.POST("/scan", scanDirectory(rt))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(rt))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, request)
 

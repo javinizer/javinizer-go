@@ -3,10 +3,8 @@ package jobs
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -41,12 +39,9 @@ func TestListJobs_CurrentPhase(t *testing.T) {
 	require.NoError(t, db.Create(&runScrape).Error)
 	require.NoError(t, db.Create(&runApply).Error)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running", nil)
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.JobListResponse
@@ -63,9 +58,7 @@ func TestListJobs_CurrentPhase(t *testing.T) {
 	// Non-running jobs omit the marker entirely. The seeded data (organized/
 	// reverted/etc.) is historical, so the unfiltered listing must carry an
 	// empty CurrentPhase on every seeded row.
-	reqAll := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
-	wAll := httptest.NewRecorder()
-	router.ServeHTTP(wAll, reqAll)
+	wAll := performRequest(router, http.MethodGet, "/api/v1/jobs", nil)
 	require.Equal(t, http.StatusOK, wAll.Code)
 	var respAll contracts.JobListResponse
 	require.NoError(t, json.Unmarshal(wAll.Body.Bytes(), &respAll))

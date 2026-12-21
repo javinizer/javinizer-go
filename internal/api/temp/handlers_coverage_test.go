@@ -35,15 +35,12 @@ func newHandlerCoverageDeps(t *testing.T, enabled bool, ttlHours int) (*core.API
 }
 
 func handlerRouter(deps *core.APIDeps) *gin.Engine {
-	r := gin.New()
-	r.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	r := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 	return r
 }
 
 func handlerRequest(router *gin.Engine, rawURL string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
 	return w
 }
 

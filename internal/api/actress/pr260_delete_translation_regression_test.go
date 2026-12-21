@@ -3,7 +3,6 @@ package actress
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -33,9 +32,7 @@ func TestRegisteredDeleteActressRemovesTranslationsWithForeignKeysOnOrOff(t *tes
 			router := gin.New()
 			v1 := router.Group("/api/v1")
 			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
-			response := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodDelete, "/api/v1/actresses/"+itoa(actress.ID), nil)
-			router.ServeHTTP(response, request)
+			response := performRequest(router, http.MethodDelete, "/api/v1/actresses/"+itoa(actress.ID), nil)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 
 			for table, predicate := range map[string]string{"actresses": "id = ?", "actress_translations": "actress_id = ?", "movie_actresses": "actress_id = ?"} {

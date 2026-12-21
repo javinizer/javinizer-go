@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,17 +44,13 @@ func TestRescrapeBatchMovie_WitnessFenceConflictIs409(t *testing.T) {
 	require.NoError(t, deps.GetFs().MkdirAll(posterDir, 0o755))
 	require.NoError(t, afero.WriteFile(deps.GetFs(), filepath.Join(posterDir, ".promote-IPXC-9.json"), []byte("{}"), 0o644))
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
 		SelectedScrapers:  []string{"stub-no-poster"},
 		ManualSearchInput: "IPXC-9",
 	})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPXC-9/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPXC-9/rescrape", bytes.NewBuffer(body))
 	assert.Equal(t, http.StatusConflict, rec.Code, "witness fence must surface as 409: %s", rec.Body.String())
 }
 
@@ -77,17 +71,13 @@ func TestRescrapeBatchMovie_GoneMidRescrapeIs410(t *testing.T) {
 	// gone at commit time — the race the Gone arm exists for.
 	job.Results().SetGoneChecker(func() bool { return true })
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
 		SelectedScrapers:  []string{"stub-no-poster"},
 		ManualSearchInput: "IPXG-9",
 	})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPXG-9/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPXG-9/rescrape", bytes.NewBuffer(body))
 	assert.Equal(t, http.StatusGone, rec.Code, "mid-rescrape gone must be 410: %s", rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "deleted during rescrape")
 }

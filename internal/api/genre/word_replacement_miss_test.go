@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -25,12 +23,9 @@ func TestListWordReplacements_Miss_RepoListError(t *testing.T) {
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.GET("/replacements", listWordReplacements(deps))
+	router := newTestRouter(http.MethodGet, "/replacements", listWordReplacements(deps))
 
-	req := httptest.NewRequest("GET", "/replacements", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/replacements", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -43,14 +38,10 @@ func TestCreateWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(nil, errors.New("conn refused"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/replacements", createWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/replacements", createWordReplacement(deps, func() {}))
 
 	body := `{"original":"F***","replacement":"Fuck"}`
-	req := httptest.NewRequest("POST", "/replacements", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/replacements", strings.NewReader(body))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -64,14 +55,10 @@ func TestCreateWordReplacement_Miss_CreateError(t *testing.T) {
 	mockRepo.EXPECT().Create(context.Background(), &models.WordReplacement{Original: "F***", Replacement: "Fuck"}).Return(errors.New("write fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/replacements", createWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/replacements", createWordReplacement(deps, func() {}))
 
 	body := `{"original":"F***","replacement":"Fuck"}`
-	req := httptest.NewRequest("POST", "/replacements", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/replacements", strings.NewReader(body))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -84,12 +71,9 @@ func TestDeleteWordReplacement_Miss_FindByIDError(t *testing.T) {
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(nil, errors.New("conn refused"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.DELETE("/replacements", deleteWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodDelete, "/replacements", deleteWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("DELETE", "/replacements?id=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/replacements?id=1", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -104,12 +88,9 @@ func TestDeleteWordReplacement_Miss_DeleteByIDError(t *testing.T) {
 	mockRepo.EXPECT().DeleteByID(context.Background(), uint(1)).Return(errors.New("delete fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.DELETE("/replacements", deleteWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodDelete, "/replacements", deleteWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("DELETE", "/replacements?id=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/replacements?id=1", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -122,12 +103,9 @@ func TestDeleteWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(nil, errors.New("conn refused"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.DELETE("/replacements", deleteWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodDelete, "/replacements", deleteWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("DELETE", "/replacements?original=F***", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/replacements?original=F***", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -142,12 +120,9 @@ func TestDeleteWordReplacement_Miss_DeleteError(t *testing.T) {
 	mockRepo.EXPECT().Delete(context.Background(), "F***").Return(errors.New("delete fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.DELETE("/replacements", deleteWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodDelete, "/replacements", deleteWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("DELETE", "/replacements?original=F***", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/replacements?original=F***", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -159,12 +134,9 @@ func TestDeleteWordReplacement_Miss_InvalidID(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.DELETE("/replacements", deleteWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodDelete, "/replacements", deleteWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("DELETE", "/replacements?id=not-a-number", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/replacements?id=not-a-number", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "id must be a number")
@@ -176,13 +148,9 @@ func TestImportWordReplacements_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
-	req := httptest.NewRequest("POST", "/import", strings.NewReader("{bad json"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", strings.NewReader("{bad json"))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -194,8 +162,7 @@ func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "CENSORED").Return(nil, errors.New("db error"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	importPayload := map[string]interface{}{
 		"replacements": []map[string]string{
@@ -204,10 +171,7 @@ func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
 		"includeDefaults": false,
 	}
 	body, _ := json.Marshal(importPayload)
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -225,8 +189,7 @@ func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
 	mockRepo.EXPECT().Create(context.Background(), &models.WordReplacement{Original: "CENSORED", Replacement: "Uncensored", MatchMode: models.MatchModeLiteral}).Return(errors.New("write fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	importPayload := map[string]interface{}{
 		"replacements": []map[string]string{
@@ -235,10 +198,7 @@ func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
 		"includeDefaults": false,
 	}
 	body, _ := json.Marshal(importPayload)
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -257,8 +217,7 @@ func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
 	mockRepo.EXPECT().Upsert(context.Background(), &models.WordReplacement{Original: "CENSORED", Replacement: "New", MatchMode: models.MatchModeLiteral}).Return(errors.New("upsert fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	importPayload := map[string]interface{}{
 		"replacements": []map[string]string{
@@ -267,10 +226,7 @@ func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
 		"includeDefaults": false,
 	}
 	body, _ := json.Marshal(importPayload)
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -286,8 +242,7 @@ func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	importPayload := map[string]interface{}{
 		"replacements": []map[string]string{
@@ -296,10 +251,7 @@ func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
 		"includeDefaults": false,
 	}
 	body, _ := json.Marshal(importPayload)
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -314,13 +266,9 @@ func TestCreateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/replacements", createWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/replacements", createWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("POST", "/replacements", strings.NewReader("not json"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/replacements", strings.NewReader("not json"))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -331,13 +279,9 @@ func TestUpdateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/replacements", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/replacements", updateWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("PUT", "/replacements", strings.NewReader("not json"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/replacements", strings.NewReader("not json"))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -351,12 +295,9 @@ func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 	}, nil)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.GET("/replacements", listWordReplacements(deps))
+	router := newTestRouter(http.MethodGet, "/replacements", listWordReplacements(deps))
 
-	req := httptest.NewRequest("GET", "/replacements?offset=100", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/replacements?offset=100", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -374,8 +315,7 @@ func TestImportWordReplacements_Miss_DefaultWordSkipped(t *testing.T) {
 	// for a default word when includeDefaults is false
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	// Use a known default word — "R**e" is typically a default word replacement
 	importPayload := map[string]interface{}{
@@ -385,10 +325,7 @@ func TestImportWordReplacements_Miss_DefaultWordSkipped(t *testing.T) {
 		"includeDefaults": false,
 	}
 	body, _ := json.Marshal(importPayload)
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

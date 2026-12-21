@@ -186,23 +186,19 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 
 	// Mock scraper result
 	now := time.Now()
-	mockScraper := &mockScraperWithResults{
-		name:    "r18dev",
-		enabled: true,
-		result: &models.ScraperResult{
-			ID:          "IPX-535",
-			ContentID:   "IPX-535",
-			Title:       "Scraped Title",
-			Maker:       "Scraped Maker",
-			ReleaseDate: &now,
-			Description: "Scraped plot description",
-			Actresses: []models.ActressInfo{
-				{FirstName: "Scraped Actress 1"},
-				{FirstName: "Scraped Actress 2"},
-			},
-			Source: "r18dev",
+	mockScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+		ID:          "IPX-535",
+		ContentID:   "IPX-535",
+		Title:       "Scraped Title",
+		Maker:       "Scraped Maker",
+		ReleaseDate: &now,
+		Description: "Scraped plot description",
+		Actresses: []models.ActressInfo{
+			{FirstName: "Scraped Actress 1"},
+			{FirstName: "Scraped Actress 2"},
 		},
-	}
+		Source: "r18dev",
+	}, nil)
 	deps.CoreDeps.GetRegistry().RegisterInstance(mockScraper)
 
 	tests := []struct {
@@ -337,17 +333,13 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 			preset:  "invalid-preset",
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
 				now := time.Now()
-				mockScraper := &mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					result: &models.ScraperResult{
-						ID:          "IPX-001",
-						ContentID:   "IPX-001",
-						Title:       "Test Title",
-						ReleaseDate: &now,
-						Source:      "r18dev",
-					},
-				}
+				mockScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+					ID:          "IPX-001",
+					ContentID:   "IPX-001",
+					Title:       "Test Title",
+					ReleaseDate: &now,
+					Source:      "r18dev",
+				}, nil)
 				registry.RegisterInstance(mockScraper)
 			},
 			expectedStatus: 400,
@@ -382,11 +374,7 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 			scalarStrategy: "prefer-scraper",
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
 				// Register a scraper that will fail
-				mockScraper := &mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					err:     fmt.Errorf("scraper error"),
-				}
+				mockScraper := testkit.NewMockScraperWithResults("r18dev", true, nil, fmt.Errorf("scraper error"))
 				registry.RegisterInstance(mockScraper)
 			},
 			expectedStatus: 404,
@@ -484,18 +472,14 @@ func TestCompareNFO_ProvenanceTracking(t *testing.T) {
 
 	// Mock scraper
 	now := time.Now()
-	mockScraper := &mockScraperWithResults{
-		name:    "r18dev",
-		enabled: true,
-		result: &models.ScraperResult{
-			ID:          "IPX-001",
-			ContentID:   "IPX-001",
-			Title:       "Scraped Title",
-			Maker:       "Scraped Maker",
-			ReleaseDate: &now,
-			Source:      "r18dev",
-		},
-	}
+	mockScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+		ID:          "IPX-001",
+		ContentID:   "IPX-001",
+		Title:       "Scraped Title",
+		Maker:       "Scraped Maker",
+		ReleaseDate: &now,
+		Source:      "r18dev",
+	}, nil)
 	deps.CoreDeps.GetRegistry().RegisterInstance(mockScraper)
 
 	// Create request — prefer-scraper means scraped values win the merge

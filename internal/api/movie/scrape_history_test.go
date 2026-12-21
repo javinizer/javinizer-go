@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -35,15 +34,11 @@ func TestScrapeHistoryAuditMatrix(t *testing.T) {
 			name:        "successful scrape writes success history row",
 			requestBody: contracts.ScrapeRequest{ID: "HIST-001"},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					result: &models.ScraperResult{
-						Source: "r18dev",
-						ID:     "HIST-001",
-						Title:  "History Test Movie",
-					},
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+					Source: "r18dev",
+					ID:     "HIST-001",
+					Title:  "History Test Movie",
+				}, nil))
 			},
 			expectedStatus:    200,
 			wantHistoryRows:   1,
@@ -75,14 +70,10 @@ func TestScrapeHistoryAuditMatrix(t *testing.T) {
 			)
 			tc.setupScraper(deps.CoreDeps.GetRegistry())
 
-			router := gin.New()
-			router.POST("/scrape", scrapeMovie(movieDeps))
+			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
 
 			body, _ := json.Marshal(tc.requestBody)
-			req := httptest.NewRequest("POST", "/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tc.expectedStatus, w.Code)
 

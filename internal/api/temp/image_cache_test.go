@@ -45,15 +45,12 @@ func newCacheTestDeps(t *testing.T, enabled bool, ttlHours int) (*core.APIDeps, 
 }
 
 func cacheTestRouter(deps *core.APIDeps) *gin.Engine {
-	r := gin.New()
-	r.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	r := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 	return r
 }
 
 func requestImage(router *gin.Engine, rawURL string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
 	return w
 }
 
@@ -289,14 +286,10 @@ func TestImageCache_SessionParamDoesNotFragment(t *testing.T) {
 
 	imgURL := upstream.URL + "/img.jpg"
 
-	req1 := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=abc", nil)
-	w1 := httptest.NewRecorder()
-	router.ServeHTTP(w1, req1)
+	w1 := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=abc", nil)
 	require.Equal(t, http.StatusOK, w1.Code)
 
-	req2 := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=xyz", nil)
-	w2 := httptest.NewRecorder()
-	router.ServeHTTP(w2, req2)
+	w2 := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(imgURL)+"&session=xyz", nil)
 	require.Equal(t, http.StatusOK, w2.Code)
 
 	assert.Equal(t, int32(1), atomic.LoadInt32(&fetchCount), "different session params should not fragment the cache")

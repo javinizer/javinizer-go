@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -38,8 +37,7 @@ func TestHandleWebSocket_RejectedByStoppedHubClosesConnWithoutGoroutineLeak(t *t
 	rt := core.NewAPIRuntime(&core.APIDeps{})
 	rt.Runtime = rs
 
-	router := gin.New()
-	router.GET("/ws/progress", handleWebSocket(rt))
+	router := newTestRouter(http.MethodGet, "/ws/progress", handleWebSocket(rt))
 
 	server := httptest.NewServer(router)
 	defer server.Close()

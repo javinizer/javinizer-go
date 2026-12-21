@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -22,12 +20,9 @@ func TestExportGenreReplacements_RepoError(t *testing.T) {
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db down"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.GET("/export", exportGenreReplacements(deps))
+	router := newTestRouter(http.MethodGet, "/export", exportGenreReplacements(deps))
 
-	req := httptest.NewRequest("GET", "/export", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/export", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -40,13 +35,9 @@ func TestUpdateWordReplacement_FindByOriginalError(t *testing.T) {
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "test").Return(nil, errors.New("conn refused"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/update", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/update", updateWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("PUT", "/update", strings.NewReader(`{"original":"test","replacement":"new"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/update", strings.NewReader(`{"original":"test","replacement":"new"}`))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -61,13 +52,9 @@ func TestUpdateWordReplacement_UpsertError(t *testing.T) {
 	mockRepo.EXPECT().Upsert(context.Background(), &models.WordReplacement{Original: "word", Replacement: "new"}).Return(errors.New("write fail"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/update", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/update", updateWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest("PUT", "/update", strings.NewReader(`{"original":"word","replacement":"new"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/update", strings.NewReader(`{"original":"word","replacement":"new"}`))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")
@@ -80,12 +67,9 @@ func TestExportWordReplacements_RepoError(t *testing.T) {
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db error"))
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.GET("/export", exportWordReplacements(deps))
+	router := newTestRouter(http.MethodGet, "/export", exportWordReplacements(deps))
 
-	req := httptest.NewRequest("GET", "/export", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/export", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "internal server error")

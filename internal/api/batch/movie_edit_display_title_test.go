@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -43,8 +41,7 @@ func TestUpdateBatchMovie_ReDerivesDisplayTitleOnSave(t *testing.T) {
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.PATCH("/api/v1/batch/:id/results/:resultId", updateBatchMovie(batchDeps))
+	router := newTestRouter(http.MethodPatch, "/api/v1/batch/:id/results/:resultId", updateBatchMovie(batchDeps))
 
 	// Request sends an edited Title but a STALE display_title (the pre-fix bug).
 	edited := &contracts.MovieView{
@@ -53,10 +50,7 @@ func TestUpdateBatchMovie_ReDerivesDisplayTitleOnSave(t *testing.T) {
 		DisplayTitle: "[TEST-001] Original",
 	}
 	body, _ := json.Marshal(contracts.UpdateMovieRequest{Movie: edited})
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/TEST-001", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/TEST-001", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	var resp contracts.MovieResponse
@@ -93,15 +87,11 @@ func TestUpdateBatchMovie_DisplayTitleFallsBackToTitleWithoutTemplate(t *testing
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.PATCH("/api/v1/batch/:id/results/:resultId", updateBatchMovie(batchDeps))
+	router := newTestRouter(http.MethodPatch, "/api/v1/batch/:id/results/:resultId", updateBatchMovie(batchDeps))
 
 	edited := &contracts.MovieView{ID: "TEST-001", Title: "Updated", DisplayTitle: "[TEST-001] Original"}
 	body, _ := json.Marshal(contracts.UpdateMovieRequest{Movie: edited})
-	req := httptest.NewRequest(http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/TEST-001", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/results/TEST-001", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	var resp contracts.MovieResponse

@@ -5,13 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -97,8 +96,7 @@ func TestMultipartPreviewEndToEnd(t *testing.T) {
 	}
 
 	// Now call the preview endpoint
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{
 		Destination: "/output",
@@ -107,11 +105,7 @@ func TestMultipartPreviewEndToEnd(t *testing.T) {
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/STSK-074-pt1/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/STSK-074-pt1/preview", bytes.NewBuffer(body))
 
 	t.Logf("Response status: %d", w.Code)
 	t.Logf("Response body: %s", w.Body.String())
@@ -260,17 +254,12 @@ func TestMultipartPreviewLetterPatternDiscoveryFlow(t *testing.T) {
 	}
 
 	// Test preview endpoint
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{Destination: outputDir}
 	body, _ := json.Marshal(reqBody)
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/CEMD-349-pt1/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/CEMD-349-pt1/preview", bytes.NewBuffer(body))
 
 	t.Logf("Response status: %d", w.Code)
 	t.Logf("Response body: %s", w.Body.String())
@@ -361,17 +350,12 @@ func TestMultipartPreviewLetterPatternFiles(t *testing.T) {
 	}
 
 	// Test preview for first file
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{Destination: "/output"}
 	body, _ := json.Marshal(reqBody)
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/CEMD-349-pt1/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/CEMD-349-pt1/preview", bytes.NewBuffer(body))
 
 	t.Logf("Response status: %d", w.Code)
 	t.Logf("Response body: %s", w.Body.String())
@@ -443,17 +427,12 @@ func TestMultipartPreviewSingleFile(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/STSK-074-pt1.mp4", result)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.OrganizePreviewRequest{Destination: "/output"}
 	body, _ := json.Marshal(reqBody)
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/STSK-074-pt1/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/STSK-074-pt1/preview", bytes.NewBuffer(body))
 
 	t.Logf("Response: %s", w.Body.String())
 

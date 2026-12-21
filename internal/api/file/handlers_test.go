@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -153,8 +152,7 @@ func TestScanDirectory(t *testing.T) {
 
 			deps := newTestDepsFromConfig(cfg)
 
-			router := gin.New()
-			router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 			var reqBody interface{}
 			if fn, ok := tt.requestBody.(func(string) contracts.ScanRequest); ok {
@@ -166,11 +164,7 @@ func TestScanDirectory(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -200,8 +194,7 @@ func TestScanDirectory_PathTraversalPrevention(t *testing.T) {
 
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 	tests := []struct {
 		name             string
@@ -247,11 +240,7 @@ func TestScanDirectory_PathTraversalPrevention(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 			// Handle status code validation
 			if len(tt.acceptedStatuses) > 0 {
@@ -297,8 +286,7 @@ func TestGetCurrentWorkingDirectory(t *testing.T) {
 		cfg.API.Security.AllowedDirectories = []string{} // No allowed directories
 
 		deps := newTestDepsFromConfig(cfg)
-		router := gin.New()
-		router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest("GET", "/cwd", nil)
 		w := httptest.NewRecorder()
@@ -324,8 +312,7 @@ func TestGetCurrentWorkingDirectory(t *testing.T) {
 		cfg.API.Security.AllowedDirectories = []string{"/media", "/data"}
 
 		deps := newTestDepsFromConfig(cfg)
-		router := gin.New()
-		router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest("GET", "/cwd", nil)
 		w := httptest.NewRecorder()
@@ -356,8 +343,7 @@ func TestGetCurrentWorkingDirectory(t *testing.T) {
 		cfg.API.Security.AllowedDirectories = []string{}
 
 		deps := newTestDepsFromConfig(cfg)
-		router := gin.New()
-		router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest("GET", "/cwd", nil)
 		w := httptest.NewRecorder()
@@ -381,13 +367,9 @@ func TestGetCurrentWorkingDirectory(t *testing.T) {
 		cfg.API.Security.AllowedDirectories = []string{}
 
 		deps := newTestDepsFromConfig(cfg)
-		router := gin.New()
-		router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
-		req := httptest.NewRequest("GET", "/cwd", nil)
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performRequest(router, "GET", "/cwd", nil)
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
@@ -486,8 +468,7 @@ func TestBrowseDirectory(t *testing.T) {
 			cfg.API.Security.AllowedDirectories = []string{tempDir}
 
 			deps := newTestDepsFromConfig(cfg)
-			router := gin.New()
-			router.POST("/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
 
 			var reqBody interface{}
 			if fn, ok := tt.requestBody.(func(string) contracts.BrowseRequest); ok {
@@ -505,11 +486,7 @@ func TestBrowseDirectory(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -547,8 +524,7 @@ func TestBrowseDirectory_ConfigureScope_AllowlistNotEnforced(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{tempDir} // allowlist covers only tempDir
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
 
 	cases := []struct {
 		name     string
@@ -574,11 +550,7 @@ func TestBrowseDirectory_ConfigureScope_AllowlistNotEnforced(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
 
 			if tc.wantOK {
 				assert.Equal(t, 200, w.Code,
@@ -599,19 +571,14 @@ func TestBrowseDirectory_ParentPathCalculation(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{tempDir}
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
 
 	// Browse subdirectory
 	reqBody := contracts.BrowseRequest{Path: subDir}
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 
@@ -646,8 +613,7 @@ func TestAutocompletePath(t *testing.T) {
 	require.NoError(t, err)
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
 
 	t.Run("matches partial final segment", func(t *testing.T) {
 		reqBody := contracts.PathAutocompleteRequest{
@@ -682,11 +648,7 @@ func TestAutocompletePath(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest("POST", "/browse/autocomplete", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, "POST", "/browse/autocomplete", bytes.NewBuffer(body))
 
 		require.Equal(t, 200, w.Code, w.Body.String())
 
@@ -715,8 +677,7 @@ func TestAutocompletePath_PathTraversalResolved(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{tempDir}
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.PathAutocompleteRequest{
 		Path:  filepath.Join(tempDir, "..", "etc"),
@@ -725,11 +686,7 @@ func TestAutocompletePath_PathTraversalResolved(t *testing.T) {
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/browse/autocomplete", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse/autocomplete", bytes.NewBuffer(body))
 
 	// Browse does not reject traversal — it resolves it. The base path is the
 	// canonical parent (.. resolved), not the raw traversal string.
@@ -768,18 +725,13 @@ func TestScanDirectory_LargeDirectory(t *testing.T) {
 
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.ScanRequest{Path: tempDir}
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 
@@ -825,8 +777,7 @@ func TestScanDirectory_RecursiveFlag(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 	t.Run("non-recursive scan should only find root files", func(t *testing.T) {
 		reqBody := contracts.ScanRequest{Path: tempDir, Recursive: false}
@@ -857,11 +808,7 @@ func TestScanDirectory_RecursiveFlag(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 		assert.Equal(t, 200, w.Code)
 
@@ -932,8 +879,7 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 	t.Run("recursive scan with filter traverses non-matching directories", func(t *testing.T) {
 		reqBody := contracts.ScanRequest{Path: tempDir, Recursive: true, Filter: "IPX"}
@@ -990,11 +936,7 @@ func TestScanDirectory_FilterFlag(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 		assert.Equal(t, 200, w.Code)
 
@@ -1040,12 +982,9 @@ func TestGetCurrentWorkingDirectory_HomeCWDReturnsEmpty(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{}
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/cwd", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/cwd", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

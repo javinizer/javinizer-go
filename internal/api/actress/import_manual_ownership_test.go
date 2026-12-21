@@ -3,7 +3,6 @@ package actress
 import (
 	"bytes"
 	"fmt"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -18,10 +17,7 @@ func TestHTTPManualNameEditProtectsAgainstImportOverwrite(t *testing.T) {
 	router.POST("/import", importActresses(deps))
 	router.PUT("/actresses/:id", updateActress(deps))
 	call := func(method, path, body string) string {
-		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, method, path, bytes.NewBufferString(body))
 		require.Equal(t, 200, w.Code, w.Body.String())
 		return w.Body.String()
 	}

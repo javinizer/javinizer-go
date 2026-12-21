@@ -387,14 +387,10 @@ func TestSecurity_InputValidation(t *testing.T) {
 	}
 
 	registry := scraperutil.NewScraperRegistry()
-	registry.RegisterInstance(&mockScraperWithResults{
-		name:    "r18dev",
-		enabled: true,
-		result: &models.ScraperResult{
-			ID:    "IPX-001",
-			Title: "Test",
-		},
-	})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+		ID:    "IPX-001",
+		Title: "Test",
+	}, nil))
 
 	// Create in-memory database for testing
 	dbCfg := &config.Config{
@@ -612,11 +608,7 @@ func TestSecurity_ErrorMessageLeakage(t *testing.T) {
 	}
 
 	registry := scraperutil.NewScraperRegistry()
-	registry.RegisterInstance(&mockScraperWithResults{
-		name:    "r18dev",
-		enabled: true,
-		err:     fmt.Errorf("not found"),
-	})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, fmt.Errorf("not found")))
 
 	// Provide a DB so the Workflow seam can be constructed for scrape endpoints
 	dbCfg := &config.Config{

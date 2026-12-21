@@ -9,14 +9,12 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -150,13 +148,10 @@ func TestServeTempImage_HonorsConfiguredProxy(t *testing.T) {
 			rt := core.NewAPIRuntime(deps)
 			rt.InitAPIConfig()
 
-			router := gin.New()
-			router.GET("/temp/image", serveTempImage(rt))
+			router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(rt))
 
 			target := "http://localhost/" + name + ".jpg"
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Equal(t, imgData, w.Body.Bytes())
@@ -239,13 +234,10 @@ func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
 			t.Cleanup(rt.Shutdown)
 			rt.InitAPIConfig()
 
-			router := gin.New()
-			router.GET("/temp/image", serveTempImage(rt))
+			router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(rt))
 
 			target := "http://localhost/dig/digital/video/juvr00237/juvr00237ps.jpg"
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Equal(t, imgData, w.Body.Bytes())
@@ -331,26 +323,19 @@ func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.
 			t.Cleanup(rt.Shutdown)
 			rt.InitAPIConfig()
 
-			router := gin.New()
-			router.GET("/temp/image", serveTempImage(rt))
+			router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(rt))
 
 			target := "http://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1fsvss00004/1fsvss00004ps.jpg"
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Equal(t, imgData, w.Body.Bytes())
 			assert.Equal(t, before+1, proxyHits.Load())
 
-			blockedReq := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape("http://evil.example/secret.jpg"), nil)
-			blockedW := httptest.NewRecorder()
-			router.ServeHTTP(blockedW, blockedReq)
+			blockedW := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape("http://evil.example/secret.jpg"), nil)
 			assert.Equal(t, http.StatusForbidden, blockedW.Code)
 
-			ipReq := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape("http://10.0.4.41/secret.jpg"), nil)
-			ipW := httptest.NewRecorder()
-			router.ServeHTTP(ipW, ipReq)
+			ipW := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape("http://10.0.4.41/secret.jpg"), nil)
 			assert.Equal(t, http.StatusForbidden, ipW.Code)
 		})
 	}

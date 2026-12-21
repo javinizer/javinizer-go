@@ -3,13 +3,13 @@ package actress
 import (
 	"bytes"
 	"fmt"
+	"net/http"
+	"testing"
+
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/require"
-	"net/http"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestAuditHTTPRejectsDuplicateDecisionsWithoutMutation(t *testing.T) {
@@ -25,10 +25,7 @@ func TestAuditHTTPRejectsDuplicateDecisionsWithoutMutation(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		for _, path := range []string{"/preview", "/merge"} {
 			body := fmt.Sprintf(`{"target_id":%d,"source_id":%d,"resolutions":{"FIRST_NAME":"source","first_name":"target"}}`, target.ID, source.ID)
-			req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, path, bytes.NewBufferString(body))
 			require.Equal(t, 400, w.Code, w.Body.String())
 			a, err := repo.FindByID(t.Context(), target.ID)
 			require.NoError(t, err)

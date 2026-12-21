@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/javinizer/javinizer-go/internal/updater"
@@ -87,13 +86,9 @@ func newDesktopDeps(u updater.BundleUpdater) *stubDeps {
 
 func performUpgradeRequest(t *testing.T, deps commandutil.CoreDepsReader, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	router := gin.New()
-	router.POST("/desktop/upgrade", upgrade(deps))
+	router := newTestRouter(http.MethodPost, "/desktop/upgrade", upgrade(deps))
 
-	req := httptest.NewRequest(http.MethodPost, "/desktop/upgrade", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/desktop/upgrade", strings.NewReader(body))
 	return rec
 }
 
@@ -239,8 +234,7 @@ func TestUpgrade_ErrAlreadyInProgressReturns409(t *testing.T) {
 func TestUpgradeStatus_Handler(t *testing.T) {
 	t.Run("404 non-desktop", func(t *testing.T) {
 		deps := &stubDeps{env: system.EnvironmentCLI, updater: &stubUpdater{}}
-		router := gin.New()
-		router.GET("/desktop/upgrade/status", upgradeStatus(deps))
+		router := newTestRouter(http.MethodGet, "/desktop/upgrade/status", upgradeStatus(deps))
 
 		req := httptest.NewRequest(http.MethodGet, "/desktop/upgrade/status", nil)
 		rec := httptest.NewRecorder()
@@ -250,8 +244,7 @@ func TestUpgradeStatus_Handler(t *testing.T) {
 
 	t.Run("404 no updater", func(t *testing.T) {
 		deps := &stubDeps{env: system.EnvironmentDesktop, updater: nil}
-		router := gin.New()
-		router.GET("/desktop/upgrade/status", upgradeStatus(deps))
+		router := newTestRouter(http.MethodGet, "/desktop/upgrade/status", upgradeStatus(deps))
 
 		req := httptest.NewRequest(http.MethodGet, "/desktop/upgrade/status", nil)
 		rec := httptest.NewRecorder()
@@ -262,12 +255,9 @@ func TestUpgradeStatus_Handler(t *testing.T) {
 	t.Run("200 returns current status", func(t *testing.T) {
 		stub := &stubUpdater{status: updater.Status{State: updater.StateRelaunching, Version: "1.2.3"}}
 		deps := newDesktopDeps(stub)
-		router := gin.New()
-		router.GET("/desktop/upgrade/status", upgradeStatus(deps))
+		router := newTestRouter(http.MethodGet, "/desktop/upgrade/status", upgradeStatus(deps))
 
-		req := httptest.NewRequest(http.MethodGet, "/desktop/upgrade/status", nil)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performRequest(router, http.MethodGet, "/desktop/upgrade/status", nil)
 		require.Equal(t, http.StatusOK, rec.Code)
 
 		var resp updater.Status

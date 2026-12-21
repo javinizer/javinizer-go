@@ -2,10 +2,8 @@ package temp
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/stretchr/testify/assert"
 
@@ -48,8 +46,7 @@ func TestResolveTempImageReferer_Uncovered(t *testing.T) {
 }
 
 func TestServeCroppedPoster_InvalidFilename_Uncovered(t *testing.T) {
-	router := gin.New()
-	router.GET("/posters/:filename", serveCroppedPoster())
+	router := newTestRouter(http.MethodGet, "/posters/:filename", serveCroppedPoster())
 
 	tests := []struct {
 		name           string
@@ -75,9 +72,7 @@ func TestServeCroppedPoster_InvalidFilename_Uncovered(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/posters/"+tt.filename, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/posters/"+tt.filename, nil)
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
 	}
@@ -87,12 +82,9 @@ func TestServeTempImage_MissingURL_Uncovered(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -101,12 +93,9 @@ func TestServeTempImage_InvalidURL_Uncovered(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url=not-a-url", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url=not-a-url", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

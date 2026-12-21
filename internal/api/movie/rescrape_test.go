@@ -46,15 +46,11 @@ func TestRescrapeMovie(t *testing.T) {
 				require.NoError(t, err)
 			},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					result: &models.ScraperResult{
-						Source: "r18dev",
-						ID:     "IPX-123",
-						Title:  "New Rescraped Title",
-					},
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+					Source: "r18dev",
+					ID:     "IPX-123",
+					Title:  "New Rescraped Title",
+				}, nil))
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, w *httptest.ResponseRecorder) {
@@ -80,15 +76,11 @@ func TestRescrapeMovie(t *testing.T) {
 				require.NoError(t, err)
 			},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "dmm",
-					enabled: true,
-					result: &models.ScraperResult{
-						Source: "dmm",
-						ID:     "IPX-456",
-						Title:  "Fresh Scraped Title",
-					},
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, &models.ScraperResult{
+					Source: "dmm",
+					ID:     "IPX-456",
+					Title:  "Fresh Scraped Title",
+				}, nil))
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, w *httptest.ResponseRecorder) {
@@ -134,16 +126,8 @@ func TestRescrapeMovie(t *testing.T) {
 			},
 			setupData: func(_ *testing.T, deps *core.APIDeps) {},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					err:     assert.AnError,
-				})
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "dmm",
-					enabled: true,
-					err:     assert.AnError,
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, assert.AnError))
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, nil, assert.AnError))
 			},
 			expectedStatus: 404,
 			validateFn: func(t *testing.T, w *httptest.ResponseRecorder) {
@@ -163,21 +147,13 @@ func TestRescrapeMovie(t *testing.T) {
 			setupData: func(_ *testing.T, deps *core.APIDeps) {},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
 				// First scraper fails
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					err:     assert.AnError,
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, assert.AnError))
 				// Second scraper succeeds
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "dmm",
-					enabled: true,
-					result: &models.ScraperResult{
-						Source: "dmm",
-						ID:     "IPX-111",
-						Title:  "Partial Success Title",
-					},
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, &models.ScraperResult{
+					Source: "dmm",
+					ID:     "IPX-111",
+					Title:  "Partial Success Title",
+				}, nil))
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, w *httptest.ResponseRecorder) {
@@ -214,11 +190,7 @@ func TestRescrapeMovie(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/movies/"+tt.movieID+"/rescrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/movies/"+tt.movieID+"/rescrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -705,4 +707,25 @@ func TestReadUntilProbeStopsAfterReadFailure(t *testing.T) {
 	if reader.reads != 1 {
 		t.Fatalf("ReadMessage called %d times after terminal failure, want 1", reader.reads)
 	}
+}
+
+func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
+	router := gin.New()
+	router.Handle(method, path, handler)
+	return router
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func performJSONRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

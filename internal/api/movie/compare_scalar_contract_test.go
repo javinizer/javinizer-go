@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,14 +30,11 @@ func TestCompareNFO_ScalarDiffAndBareCodeTitleContract(t *testing.T) {
 		Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}},
 	}, "")
 	released := time.Date(2024, time.January, 2, 0, 0, 0, 0, time.UTC)
-	deps.CoreDeps.GetRegistry().RegisterInstance(&mockScraperWithResults{
-		name: "r18dev", enabled: true,
-		result: &models.ScraperResult{
-			ID: "IPX-535", ContentID: "IPX-535", Source: "r18dev",
-			Title: "Fresh source title", Director: "Scraper Director", Runtime: 120,
-			ReleaseDate: &released,
-		},
-	})
+	deps.CoreDeps.GetRegistry().RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+		ID: "IPX-535", ContentID: "IPX-535", Source: "r18dev",
+		Title: "Fresh source title", Director: "Scraper Director", Runtime: 120,
+		ReleaseDate: &released,
+	}, nil))
 	runtime := testkit.GetTestRuntime(deps)
 	router := gin.New()
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(runtime.GetWorkflow))
@@ -60,10 +56,7 @@ func TestCompareNFO_ScalarDiffAndBareCodeTitleContract(t *testing.T) {
 				NFOPath: nfoPath, ScalarStrategy: tt.strategy, ArrayStrategy: "replace",
 			})
 			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/movies/IPX-535/compare-nfo", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/api/v1/movies/IPX-535/compare-nfo", bytes.NewReader(body))
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 			var resp contracts.NFOComparisonResponse

@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,14 +21,10 @@ func TestCreateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
 	// Validation precedes even the FindByOriginal lookup.
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/create", createWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/create", createWordReplacement(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]string{"original": "X", "replacement": "Y", "match_mode": "regex"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/create", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/create", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -47,14 +41,10 @@ func TestUpdateWordReplacement_PreservesModeWhenOmitted(t *testing.T) {
 	mockRepo.EXPECT().Upsert(context.Background(), &preserved).Return(nil)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/update", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/update", updateWordReplacement(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]string{"original": "チ*ポ", "replacement": "new"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("PUT", "/update", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/update", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -64,14 +54,10 @@ func TestUpdateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/update", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/update", updateWordReplacement(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]string{"original": "チ*ポ", "replacement": "new", "match_mode": "regex"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("PUT", "/update", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/update", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -87,14 +73,10 @@ func TestUpdateWordReplacement_ExplicitModeSwitch(t *testing.T) {
 	mockRepo.EXPECT().Upsert(context.Background(), &want).Return(nil)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.PUT("/update", updateWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPut, "/update", updateWordReplacement(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]string{"original": "チ*ポ", "replacement": "x", "match_mode": "literal"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("PUT", "/update", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/update", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -111,16 +93,12 @@ func TestImportWordReplacements_ModeOnlyChangeIsImported(t *testing.T) {
 	mockRepo.EXPECT().Upsert(context.Background(), &updated).Return(nil)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]interface{}{
 		"replacements": []map[string]string{{"original": "チ○ポ", "replacement": "チンポ", "match_mode": "wildcard"}},
 	})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var summary importSummaryResponse
@@ -134,16 +112,12 @@ func TestImportWordReplacements_UnknownModeIsPerItemError(t *testing.T) {
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
-	router := gin.New()
-	router.POST("/import", importWordReplacements(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/import", importWordReplacements(deps, func() {}))
 
 	body, _ := json.Marshal(map[string]interface{}{
 		"replacements": []map[string]string{{"original": "A", "replacement": "B", "match_mode": "bogus"}},
 	})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/import", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var summary importSummaryResponse

@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,8 +41,7 @@ func TestListEvents_DateFilter(t *testing.T) {
 		require.NoError(t, deps.Repos.EventRepo.Create(context.Background(), e))
 	}
 
-	router := gin.New()
-	router.GET("/api/v1/events", listEvents(deps.Repos.EventRepo))
+	router := newTestRouter(http.MethodGet, "/api/v1/events", listEvents(deps.Repos.EventRepo))
 
 	tests := []struct {
 		name          string
@@ -101,9 +98,7 @@ func TestListEvents_DateFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/events"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/events"+tt.queryParams, nil)
 
 			assert.Equal(t, http.StatusOK, w.Code)
 

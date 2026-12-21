@@ -3,11 +3,10 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -49,12 +48,9 @@ func setupOverrideJob(t *testing.T) (*core.APIDeps, *worker.BatchJob, string) {
 func TestGetBatchMovieSources_Success(t *testing.T) {
 	deps, job, resultID := setupOverrideJob(t)
 
-	router := gin.New()
-	router.GET("/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID()+"/results/"+resultID+"/sources", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID()+"/results/"+resultID+"/sources", nil)
 
 	assert.Equal(t, 200, w.Code)
 	var resp contracts.SourceResultsResponse
@@ -66,23 +62,17 @@ func TestGetBatchMovieSources_Success(t *testing.T) {
 
 func TestGetBatchMovieSources_JobNotFound(t *testing.T) {
 	deps, _, _ := setupOverrideJob(t)
-	router := gin.New()
-	router.GET("/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch/nonexistent/results/ABC/sources", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/nonexistent/results/ABC/sources", nil)
 	assert.Equal(t, 404, w.Code)
 }
 
 func TestGetBatchMovieSources_ResultNotFound(t *testing.T) {
 	deps, job, _ := setupOverrideJob(t)
-	router := gin.New()
-	router.GET("/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID()+"/results/NONEXISTENT/sources", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID()+"/results/NONEXISTENT/sources", nil)
 	assert.Equal(t, 404, w.Code)
 }
 
@@ -99,12 +89,9 @@ func TestGetBatchMovieSources_EmptyProvenance(t *testing.T) {
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.GET("/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch/:id/results/:resultId/sources", getBatchMovieSources(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID()+"/results/ABC-123/sources", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID()+"/results/ABC-123/sources", nil)
 
 	assert.Equal(t, 200, w.Code)
 	var resp contracts.SourceResultsResponse
@@ -119,14 +106,10 @@ func TestGetBatchMovieSources_EmptyProvenance(t *testing.T) {
 func TestOverrideBatchMovieField_Success(t *testing.T) {
 	deps, job, resultID := setupOverrideJob(t)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code, "body: %s", w.Body.String())
 	var resp contracts.FieldOverrideResponse
@@ -138,64 +121,44 @@ func TestOverrideBatchMovieField_Success(t *testing.T) {
 
 func TestOverrideBatchMovieField_BadJSON(t *testing.T) {
 	deps, job, resultID := setupOverrideJob(t)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBufferString("{bad"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBufferString("{bad"))
 	assert.Equal(t, 400, w.Code)
 }
 
 func TestOverrideBatchMovieField_JobNotFound(t *testing.T) {
 	deps, _, _ := setupOverrideJob(t)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
-	req := httptest.NewRequest("POST", "/batch/nonexistent/results/ABC/field-override", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/nonexistent/results/ABC/field-override", bytes.NewBuffer(body))
 	assert.Equal(t, 404, w.Code)
 }
 
 func TestOverrideBatchMovieField_ResultNotFound(t *testing.T) {
 	deps, job, _ := setupOverrideJob(t)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/NONEXISTENT/field-override", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/NONEXISTENT/field-override", bytes.NewBuffer(body))
 	assert.Equal(t, 404, w.Code)
 }
 
 func TestOverrideBatchMovieField_UnknownSource(t *testing.T) {
 	deps, job, resultID := setupOverrideJob(t)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "nonexistent"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
 	assert.Equal(t, 400, w.Code)
 }
 
 func TestOverrideBatchMovieField_UnsupportedField(t *testing.T) {
 	deps, job, resultID := setupOverrideJob(t)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "bogus_field", Source: "dmm"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/field-override", bytes.NewBuffer(body))
 	assert.Equal(t, 400, w.Code)
 }

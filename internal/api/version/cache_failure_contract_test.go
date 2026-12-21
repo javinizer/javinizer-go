@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
 	"github.com/stretchr/testify/assert"
@@ -43,8 +42,7 @@ func TestVersionStatus_BlockedCacheParentPreservesEmptyStateResponse(t *testing.
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.VersionCheckEnabled = true
 	deps := newTestVersionDeps(cfg)
-	router := gin.New()
-	router.GET("/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 

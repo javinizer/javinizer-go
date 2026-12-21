@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -45,10 +44,8 @@ func TestPromoteCandidateErrorStatusMapping(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			repo := mocks.NewMockActressRepositoryInterface(t)
 			test.setup(repo)
-			router := gin.New()
-			router.POST("/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/candidates/1/promote", nil))
+			router := newTestRouter(http.MethodPost, "/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			response := performRequest(router, http.MethodPost, "/candidates/1/promote", nil)
 			require.Equal(t, test.wantCode, response.Code, response.Body.String())
 		})
 	}
@@ -56,10 +53,8 @@ func TestPromoteCandidateErrorStatusMapping(t *testing.T) {
 
 func TestPromoteCandidateRejectsZeroID(t *testing.T) {
 	repo := mocks.NewMockActressRepositoryInterface(t)
-	router := gin.New()
-	router.POST("/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/candidates/0/promote", bytes.NewBufferString(`{"first_name":"Zero"}`)))
+	router := newTestRouter(http.MethodPost, "/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	response := performRequest(router, http.MethodPost, "/candidates/0/promote", bytes.NewBufferString(`{"first_name":"Zero"}`))
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 	repo.AssertNotCalled(t, "FindByID", mock.Anything, uint(0))
 }
@@ -114,10 +109,7 @@ func TestPromoteCandidateNormalizesResolvedCanonicalFields(t *testing.T) {
 			repos := db.Repositories()
 			v1 := router.Group("/api/v1")
 			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(test.candidate.ID)+"/promote", bytes.NewBufferString(test.body))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			response := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/candidates/"+itoa(test.candidate.ID)+"/promote", bytes.NewBufferString(test.body))
 			require.Equal(t, test.wantCode, response.Code, response.Body.String())
 
 			var stored models.Actress

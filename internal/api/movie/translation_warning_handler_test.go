@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -52,11 +51,7 @@ func translationTestConfig(translationURL string, translationEnabled bool) *conf
 }
 
 func registerR18devMock(registry *scraperutil.ScraperRegistry, id, title string) {
-	registry.RegisterInstance(&mockScraperWithResults{
-		name:    "r18dev",
-		enabled: true,
-		result:  &models.ScraperResult{Source: "r18dev", ID: id, Title: title},
-	})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{Source: "r18dev", ID: id, Title: title}, nil))
 }
 
 // TestScrapeMovie_TranslationWarningExposed proves the single-scrape handler
@@ -69,15 +64,11 @@ func TestScrapeMovie_TranslationWarningExposed(t *testing.T) {
 	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-900", "テストタイトル")
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(movieDeps))
+	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
 
 	body, err := json.Marshal(contracts.ScrapeRequest{ID: "IPX-900"})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/scrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.ScrapeResponse
@@ -96,15 +87,11 @@ func TestRescrapeMovie_TranslationWarningExposed(t *testing.T) {
 	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-901", "テストタイトル")
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 
-	router := gin.New()
-	router.POST("/movies/:id/rescrape", rescrapeMovie(movieDeps))
+	router := newTestRouter(http.MethodPost, "/movies/:id/rescrape", rescrapeMovie(movieDeps))
 
 	body, err := json.Marshal(contracts.RescrapeRequest{SelectedScrapers: []string{"r18dev"}, Force: true})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/movies/IPX-901/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/movies/IPX-901/rescrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.MovieResponse
@@ -121,15 +108,11 @@ func TestScrapeMovie_NoTranslationWarningOmitsFields(t *testing.T) {
 	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-902", "テストタイトル")
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(movieDeps))
+	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
 
 	body, err := json.Marshal(contracts.ScrapeRequest{ID: "IPX-902"})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/scrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var raw map[string]any

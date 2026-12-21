@@ -65,16 +65,10 @@ func TestTranslationAndFlareSolverr_SSRFBlockedAndNoRawBodyLeak(t *testing.T) {
 			"https://api.example.com#frag",
 			"https://user:pass@api.example.com",
 		} {
-			w := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/deepl", strings.NewReader(`{"mode":"free","base_url":"`+badURL+`","api_key":"k"}`))
-			req.Header.Set("Content-Type", "application/json")
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/deepl", strings.NewReader(`{"mode":"free","base_url":"`+badURL+`","api_key":"k"}`))
 			assert.Equal(t, http.StatusBadRequest, w.Code, "deepl must reject %s", badURL)
 
-			w2 := httptest.NewRecorder()
-			req2 := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(`{"provider":"openai","base_url":"`+badURL+`","api_key":"k"}`))
-			req2.Header.Set("Content-Type", "application/json")
-			router.ServeHTTP(w2, req2)
+			w2 := performJSONRequest(router, http.MethodPost, "/models", strings.NewReader(`{"provider":"openai","base_url":"`+badURL+`","api_key":"k"}`))
 			assert.Equal(t, http.StatusBadRequest, w2.Code, "models must reject %s", badURL)
 		}
 	})

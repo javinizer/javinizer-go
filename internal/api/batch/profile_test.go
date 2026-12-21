@@ -683,10 +683,7 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 	_, err := os.Stat(filepath.Join(srcDir, "SWAP-111.on.nfo"))
 	require.NoError(t, err)
 
-	reqBad := httptest.NewRequest(http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", bytes.NewBufferString("{bad"))
-	reqBad.Header.Set("Content-Type", "application/json")
-	wBad := httptest.NewRecorder()
-	router.ServeHTTP(wBad, reqBad)
+	wBad := performJSONRequest(router, http.MethodPatch, "/api/v1/batch/"+job.GetID()+"/profile", bytes.NewBufferString("{bad"))
 	assert.Equal(t, http.StatusBadRequest, wBad.Code)
 
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{

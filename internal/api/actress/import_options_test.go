@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -41,12 +39,8 @@ func TestImportActressesOptionsAndOutcomes(t *testing.T) {
 			}
 			data, err := json.Marshal(payload)
 			require.NoError(t, err)
-			router := gin.New()
-			router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-			request := httptest.NewRequest(http.MethodPost, "/actresses/import", bytes.NewReader(data))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			response := performJSONRequest(router, http.MethodPost, "/actresses/import", bytes.NewReader(data))
 			require.Equal(t, http.StatusOK, response.Code)
 			var summary importSummaryResponse
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &summary))
@@ -58,12 +52,8 @@ func TestImportActressesOptionsAndOutcomes(t *testing.T) {
 func TestImportActressesAllowsSparseDMMIdentity(t *testing.T) {
 	repo := mocks.NewMockActressRepositoryInterface(t)
 	repo.EXPECT().ImportUpsertWithOptions(mock.Anything, mock.MatchedBy(func(a *models.Actress) bool { return a.DMMID == 123 && a.FirstName == "" }), database.ActressImportOptions{OverwriteNames: true}).Return(&database.ActressImportResult{Outcome: "unchanged"}, nil).Once()
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-	request := httptest.NewRequest(http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"overwrite_names":true,"actresses":[{"dmm_id":123},{"dmm_id":-1},{}]}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	response := performJSONRequest(router, http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"overwrite_names":true,"actresses":[{"dmm_id":123},{"dmm_id":-1},{}]}`))
 	require.Equal(t, http.StatusOK, response.Code)
 	var summary importSummaryResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &summary))
@@ -81,12 +71,8 @@ func TestImportActressesOverwriteNamesIntegration(t *testing.T) {
 			payload := actressesImportRequest{OverwriteNames: overwrite, Actresses: []actressImportItem{{ID: imported.ID, DMMID: 123, FirstName: "Replacement"}, {ID: manual.ID, DMMID: 456, FirstName: "DoNotReplace"}, {ID: 99999, FirstName: "Unknown"}}}
 			data, err := json.Marshal(payload)
 			require.NoError(t, err)
-			router := gin.New()
-			router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-			request := httptest.NewRequest(http.MethodPost, "/actresses/import", bytes.NewReader(data))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			response := performJSONRequest(router, http.MethodPost, "/actresses/import", bytes.NewReader(data))
 			require.Equal(t, http.StatusOK, response.Code)
 			var summary importSummaryResponse
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &summary))
@@ -118,12 +104,8 @@ func TestImportActressesOverwriteNamesIntegration(t *testing.T) {
 
 func TestImportActressesDefaultKeepsLegacySparseValidation(t *testing.T) {
 	repo := mocks.NewMockActressRepositoryInterface(t)
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-	request := httptest.NewRequest(http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"actresses":[{"id":42},{"dmm_id":123},{"last_name":"Only"}]}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	response := performJSONRequest(router, http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"actresses":[{"id":42},{"dmm_id":123},{"last_name":"Only"}]}`))
 	require.Equal(t, http.StatusOK, response.Code)
 	var summary importSummaryResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &summary))

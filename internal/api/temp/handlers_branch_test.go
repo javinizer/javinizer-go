@@ -68,11 +68,8 @@ func newImageCacheDeps(t *testing.T, fs afero.Fs) *core.APIDeps {
 
 func serveImageRequest(t *testing.T, deps *core.APIDeps, rawURL string) *httptest.ResponseRecorder {
 	t.Helper()
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(rawURL), nil)
 	return w
 }
 
@@ -429,8 +426,7 @@ func TestBranch_PersistFailure_SharedAcrossWaiters(t *testing.T) {
 
 	fs := &mkdirSuffixFailFs{Fs: afero.NewMemMapFs(), suffix: ".tmp"}
 	deps := newImageCacheDeps(t, fs)
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
 	const waiters = 5
 	results := make([]*httptest.ResponseRecorder, waiters)
@@ -439,9 +435,7 @@ func TestBranch_PersistFailure_SharedAcrossWaiters(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
 			results[idx] = w
 		}(i)
 	}
@@ -579,8 +573,7 @@ func TestBranch_OverQuotaFill_AllWaitersServedFromSharedEntry(t *testing.T) {
 	rt.SetConfig(cfg)
 	testkit.SetTestRuntime(deps, rt)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
 	const waiters = 3
 	results := make([]*httptest.ResponseRecorder, waiters)
@@ -589,9 +582,7 @@ func TestBranch_OverQuotaFill_AllWaitersServedFromSharedEntry(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/big.jpg"), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/big.jpg"), nil)
 			results[idx] = w
 		}(i)
 	}

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -83,8 +82,7 @@ func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 			Movie:         &models.Movie{ID: "IPX-901"},
 		})
 
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.BatchRescrapeRequest{
 			SelectedScrapers: []string{"stub-no-poster"},
@@ -112,8 +110,7 @@ func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 			Movie:         &models.Movie{ID: "IPX-902"},
 		})
 
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.BatchRescrapeRequest{
 			SelectedScrapers:  []string{"missing-scraper"},
@@ -142,8 +139,7 @@ func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 			Movie:         &models.Movie{ID: "IPX-903", Title: "Old Title"},
 		})
 
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.BatchRescrapeRequest{
 			SelectedScrapers:  []string{"stub-no-poster"},
@@ -151,10 +147,7 @@ func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-903/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-903/rescrape", bytes.NewBuffer(body))
 
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -185,8 +178,7 @@ func TestUpdateBatchMoviePosterCrop_EdgePaths(t *testing.T) {
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
 
 	t.Run("rejects invalid movie id path", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/batch/job-any/movies/../bad/poster-crop", bytes.NewBufferString(`{"x":1,"y":1,"width":10,"height":10}`))
@@ -266,10 +258,7 @@ func TestUpdateBatchMoviePosterCrop_EdgePaths(t *testing.T) {
 		require.NoError(t, os.MkdirAll(posterDir, 0o755))
 		writeJPEG(t, filepath.Join(posterDir, "ALT-001-full.jpg"), 1000, 600)
 
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/LEGACY-001/poster-crop", bytes.NewBufferString(`{"x":200,"y":0,"width":472,"height":600}`))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/LEGACY-001/poster-crop", bytes.NewBufferString(`{"x":200,"y":0,"width":472,"height":600}`))
 
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		status := job.GetStatus()

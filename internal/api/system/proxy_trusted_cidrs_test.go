@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -70,8 +69,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 			d.TokenStore = core.NewTokenStore()
 			t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
 		})
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		okBody, err := json.Marshal(contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -85,10 +83,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewReader(okBody))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewReader(okBody))
 		require.Equal(t, http.StatusOK, w.Code)
 		var resp contracts.ProxyTestResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -107,10 +102,7 @@ func TestDirectProxy_PrivateLANProxyOptIn(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		w2 := httptest.NewRecorder()
-		req2 := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewReader(blockedBody))
-		req2.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w2, req2)
+		w2 := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewReader(blockedBody))
 		require.Equal(t, http.StatusForbidden, w2.Code)
 	})
 

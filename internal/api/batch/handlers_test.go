@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -93,8 +93,7 @@ func TestBatchScrape(t *testing.T) {
 
 			deps := createTestDeps(t, cfg, "")
 
-			router := gin.New()
-			router.POST("/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -105,11 +104,7 @@ func TestBatchScrape(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/scrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -158,13 +153,9 @@ func TestGetBatchJob(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.GET("/batch/:id", getBatchJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodGet, "/batch/:id", getBatchJob(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("GET", "/batch/"+jobID, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/batch/"+jobID, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -207,13 +198,9 @@ func TestCancelBatchJob(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/cancel", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "POST", "/batch/"+jobID+"/cancel", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
@@ -305,8 +292,7 @@ func TestUpdateBatchMovie(t *testing.T) {
 
 			jobID, movieID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.PATCH("/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -317,11 +303,7 @@ func TestUpdateBatchMovie(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("PATCH", "/batch/"+jobID+"/results/"+movieID, bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "PATCH", "/batch/"+jobID+"/results/"+movieID, bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -375,8 +357,7 @@ func TestUpdateBatchMoviePosterCrop(t *testing.T) {
 	require.NoError(t, jpeg.Encode(f, fullImg, &jpeg.Options{Quality: 95}))
 	require.NoError(t, f.Close())
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
 
 	t.Run("successfully updates crop", func(t *testing.T) {
 		maxH := 500
@@ -448,10 +429,7 @@ func TestUpdateBatchMoviePosterCrop(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/poster-crop", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/poster-crop", bytes.NewBuffer(body))
 
 		require.Equal(t, 200, w.Code, "Response body: %s", w.Body.String())
 
@@ -561,8 +539,7 @@ func TestOrganizeJob(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -573,11 +550,7 @@ func TestOrganizeJob(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/organize", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+jobID+"/organize", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
@@ -800,8 +773,7 @@ func TestPreviewOrganize(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID, movieID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -812,11 +784,7 @@ func TestPreviewOrganize(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/results/"+movieID+"/preview", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+jobID+"/results/"+movieID+"/preview", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -901,17 +869,12 @@ func TestBatchScrapeValidation(t *testing.T) {
 
 			deps := createTestDeps(t, cfg, "")
 
-			router := gin.New()
-			router.POST("/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
 
 			body, err := json.Marshal(tt.requestBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/batch/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/scrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 			if tt.errorContains != "" {
@@ -958,8 +921,7 @@ func TestBatchScrapeErrors(t *testing.T) {
 
 			deps := createTestDeps(t, cfg, "")
 
-			router := gin.New()
-			router.POST("/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -970,11 +932,7 @@ func TestBatchScrapeErrors(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/scrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
@@ -1130,8 +1088,7 @@ func TestRescrapeBatchMovie(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID, movieID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -1142,11 +1099,7 @@ func TestRescrapeBatchMovie(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/results/"+movieID+"/rescrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+jobID+"/results/"+movieID+"/rescrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 
@@ -1249,13 +1202,9 @@ func TestExcludeBatchMovie(t *testing.T) {
 
 			jobID, movieID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/results/:resultId/exclude", excludeBatchMovie(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/exclude", excludeBatchMovie(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/results/"+movieID+"/exclude", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "POST", "/batch/"+jobID+"/results/"+movieID+"/exclude", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 		})
@@ -1366,15 +1315,10 @@ func TestBatchExcludeMovies(t *testing.T) {
 
 			jobID, movieIDs := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(deps)))
 
 			body, _ := json.Marshal(contracts.BatchExcludeRequest{ResultIDs: movieIDs})
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/movies/batch-exclude", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+jobID+"/movies/batch-exclude", bytes.NewReader(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 
@@ -1430,13 +1374,9 @@ func TestUpdateBatchJob(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/update", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "POST", "/batch/"+jobID+"/update", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 		})
@@ -1500,19 +1440,14 @@ func TestOrganizeJobSecurityValidation(t *testing.T) {
 			job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 			setJobStatus(job, models.JobStatusCompleted)
 
-			router := gin.New()
-			router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 			body, err := json.Marshal(contracts.OrganizeRequest{
 				Destination: tt.destination,
 			})
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 		})
@@ -1682,8 +1617,7 @@ func TestOrganizeJobRetryWorkflow(t *testing.T) {
 			tt.validateStatus(t, job)
 
 			// Test retry capability through the API
-			router := gin.New()
-			router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 			body, err := json.Marshal(contracts.OrganizeRequest{
 				Destination: "/test/output",
@@ -1691,11 +1625,7 @@ func TestOrganizeJobRetryWorkflow(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 			if tt.canRetry {
 				// Retry should be accepted (job is still in Completed state)
@@ -1763,8 +1693,7 @@ func TestJobStateMachineTransitions(t *testing.T) {
 		setJobStatus(job, models.JobStatusCompleted)
 		setJobStatus(job, models.JobStatusOrganized)
 
-		router := gin.New()
-		router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.OrganizeRequest{
 			Destination: "/test/output",
@@ -1802,8 +1731,7 @@ func TestJobStateMachineTransitions(t *testing.T) {
 		setJobResult(job, "/test/file.mp4", result)
 		setJobStatus(job, models.JobStatusCompleted)
 
-		router := gin.New()
-		router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.OrganizeRequest{
 			Destination: "/test/output",
@@ -1811,11 +1739,7 @@ func TestJobStateMachineTransitions(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 		assert.Equal(t, 200, w.Code, "Completed job should be organizizable (retry allowed)")
 	})

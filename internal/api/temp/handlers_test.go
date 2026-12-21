@@ -3,13 +3,11 @@ package temp
 import (
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
@@ -99,13 +97,9 @@ func TestServeTempPoster(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			router := gin.New()
-			router.GET("/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodGet, "/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest(http.MethodGet, "/temp/posters/"+tt.jobID+"/"+tt.filename, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/posters/"+tt.jobID+"/"+tt.filename, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
@@ -131,14 +125,10 @@ func TestServeTempPoster_PathTraversalDefenseInDepth(t *testing.T) {
 	cfg.System.TempDir = tempDir
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
 
 	// Try to access sensitive.jpg via path traversal (../sensitive.jpg from tempDir/posters/jobID/)
-	req := httptest.NewRequest(http.MethodGet, "/temp/posters/"+jobID+"/../sensitive.jpg", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/posters/"+jobID+"/../sensitive.jpg", nil)
 
 	// Should return 404 not found (defense-in-depth blocks the traversal)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -201,13 +191,9 @@ func TestServeCroppedPoster(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			router := gin.New()
-			router.GET("/posters/:filename", serveCroppedPoster())
+			router := newTestRouter(http.MethodGet, "/posters/:filename", serveCroppedPoster())
 
-			req := httptest.NewRequest(http.MethodGet, "/posters/"+tt.filename, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/posters/"+tt.filename, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -234,14 +220,10 @@ func TestServeCroppedPoster_PathTraversalDefenseInDepth(t *testing.T) {
 	sensitiveFile := filepath.Join("data", "sensitive.jpg")
 	require.NoError(t, os.WriteFile(sensitiveFile, []byte("sensitive data"), 0644))
 
-	router := gin.New()
-	router.GET("/posters/:filename", serveCroppedPoster())
+	router := newTestRouter(http.MethodGet, "/posters/:filename", serveCroppedPoster())
 
 	// Try to access sensitive.jpg via path traversal
-	req := httptest.NewRequest(http.MethodGet, "/posters/../sensitive.jpg", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/posters/../sensitive.jpg", nil)
 
 	// Should return 404 not found
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -266,8 +248,7 @@ func TestServeTempPoster_ValidJpgExtensions(t *testing.T) {
 	cfg.System.TempDir = tempDir
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
 
 	tests := []struct {
 		filename       string
@@ -280,9 +261,7 @@ func TestServeTempPoster_ValidJpgExtensions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.filename, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/temp/posters/"+jobID+"/"+tt.filename, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/posters/"+jobID+"/"+tt.filename, nil)
 			assert.Equal(t, tt.expectedStatus, w.Code)
 		})
 	}
@@ -394,17 +373,14 @@ func TestServeTempImage(t *testing.T) {
 			cfg.Scrapers.Referer = expectedReferer
 			deps := newTestDeps(cfg)
 
-			router := gin.New()
-			router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
 			target := tt.imageURL
 			if target == "" {
 				target = upstream.URL + "/img.jpg"
 			}
 
-			req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 			if tt.expectedStatus == http.StatusOK {

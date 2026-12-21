@@ -22,10 +22,7 @@ func postRegisteredMerge(t *testing.T, repo database.ActressRepositoryInterface,
 	RegisterRoutes(group, group, ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}})
 	payload, err := json.Marshal(map[string]any{"target_id": targetID, "source_id": sourceID, "resolutions": resolutions})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	res := httptest.NewRecorder()
-	router.ServeHTTP(res, req)
+	res := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(payload))
 	return res
 }
 

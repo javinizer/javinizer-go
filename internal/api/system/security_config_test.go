@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,8 +29,7 @@ func TestUpdateSecurityConfig_PersistsSecurityBlock(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{"/videos", "/media"},
@@ -42,10 +39,7 @@ func TestUpdateSecurityConfig_PersistsSecurityBlock(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
@@ -69,18 +63,14 @@ func TestUpdateSecurityConfig_EmptyAllowlistAllowed(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{},
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	saved := deps.CoreDeps.GetConfig()
@@ -93,13 +83,9 @@ func TestUpdateSecurityConfig_InvalidJSON(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBufferString("not json"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBufferString("not json"))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "Invalid security configuration format")
@@ -115,18 +101,14 @@ func TestUpdateSecurityConfig_PreservesOtherSections(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{"/new"},
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
@@ -178,13 +160,9 @@ func TestUpdateSecurityConfig_MissingFieldRejected(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router := gin.New()
-			router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBufferString(tc.payload))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBufferString(tc.payload))
 
 			assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
 			assert.Contains(t, w.Body.String(), "Missing required field")
@@ -220,18 +198,14 @@ func TestUpdateSecurityConfig_ValidateAndApplyError(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, configFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{"/videos"},
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusInternalServerError, w.Code, "body: %s", w.Body.String())
 	respBody := w.Body.String()
@@ -250,13 +224,9 @@ func TestUpdateSecurityConfig_BodyReadError(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", failingBody{})
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", failingBody{})
 
 	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
 	assert.Contains(t, w.Body.String(), "Invalid security configuration format")
@@ -275,14 +245,10 @@ func TestUpdateSecurityConfig_TypeMismatch(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	payload := `{"allowed_directories":"not-an-array","denied_directories":[],"allow_unc":false,"allowed_unc_servers":[]}`
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBufferString(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBufferString(payload))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
 	assert.Contains(t, w.Body.String(), "Invalid security configuration format")
@@ -326,18 +292,14 @@ func TestUpdateSecurityConfig_RejectsRootResolvingAllowedDirectory(t *testing.T)
 			coreDeps := createTestDeps(t, initial, tempConfigFile)
 			deps := systemDepsFromCore(coreDeps)
 
-			router := gin.New()
-			router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 			body, err := json.Marshal(SecurityUpdateRequest{
 				AllowedDirectories: tc.allowedDirectories,
 			})
 			require.NoError(t, err)
 
-			req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 			require.Equal(t, tc.wantStatus, w.Code, "body: %s", w.Body.String())
 			if tc.wantBodyContains != "" {
@@ -363,18 +325,14 @@ func TestUpdateSecurityConfig_EmptyEntriesSkipped(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{"", "  ", validDir},
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
@@ -397,8 +355,7 @@ func TestUpdateSecurityConfig_AbsErrorRejected(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	origAbs := filepathAbs
 	t.Cleanup(func() { filepathAbs = origAbs })
@@ -409,10 +366,7 @@ func TestUpdateSecurityConfig_AbsErrorRejected(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "could not be resolved to an absolute path")
@@ -433,18 +387,14 @@ func TestUpdateSecurityConfig_SymlinkToRootRejected(t *testing.T) {
 	coreDeps := createTestDeps(t, initial, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{rootSymlink},
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "resolves to filesystem root")
@@ -467,17 +417,13 @@ func TestUpdateSecurityConfig_PreservesPreEnvDiskSnapshotAndHandlesLoadError(t *
 	rt := testkit.GetTestRuntime(systemDepsFromCore(coreDeps))
 	rt.SetInitialConfigs(runtimeCfg, diskCfg)
 
-	router := gin.New()
-	router.PUT("/config/security", updateSecurityConfig(rt))
+	router := newTestRouter(http.MethodPut, "/config/security", updateSecurityConfig(rt))
 
 	body, err := json.Marshal(SecurityUpdateRequest{
 		AllowedDirectories: []string{allowedDir},
 	})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPut, "/config/security", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config/security", bytes.NewBuffer(body))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	reloaded, err := config.Load(tempConfigFile)

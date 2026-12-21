@@ -3,7 +3,6 @@ package actress
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -35,8 +34,7 @@ func TestListCollisionsExplainsIdenticalIdentityNames(t *testing.T) {
 	RegisterRoutes(root, root, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	for _, linked := range []models.Actress{candidate, other} {
 		require.NoError(t, db.Model(&credit).Update("actress_id", linked.ID).Error)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id="+movie.ContentID, nil))
+		response := performRequest(router, http.MethodGet, "/actresses/collisions?movie_id="+movie.ContentID, nil)
 		require.Equal(t, http.StatusOK, response.Code)
 		var body struct {
 			Collisions []struct {

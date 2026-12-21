@@ -1,6 +1,7 @@
 package actress
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -23,8 +24,7 @@ func TestCreditEndpointValidation(t *testing.T) {
 				id, body string
 				status   int
 			}{{"bad", "{}", 400}, {"1", "{", 400}} {
-				r := gin.New()
-				r.POST("/:id", build.handler(ActressDeps{}))
+				r := newTestRouter(http.MethodPost, "/:id", build.handler(ActressDeps{}))
 				w := httptest.NewRecorder()
 				req := httptest.NewRequest("POST", "/"+tc.id, strings.NewReader(tc.body))
 				req.Header.Set("Content-Type", "application/json")
@@ -32,12 +32,8 @@ func TestCreditEndpointValidation(t *testing.T) {
 				require.Equal(t, tc.status, w.Code, w.Body.String())
 			}
 			if build.name != "promote" {
-				r := gin.New()
-				r.POST("/:id", build.handler(ActressDeps{}))
-				w := httptest.NewRecorder()
-				req := httptest.NewRequest("POST", "/1", strings.NewReader("{}"))
-				req.Header.Set("Content-Type", "application/json")
-				r.ServeHTTP(w, req)
+				r := newTestRouter(http.MethodPost, "/:id", build.handler(ActressDeps{}))
+				w := performJSONRequest(r, "POST", "/1", strings.NewReader("{}"))
 				require.Equal(t, 500, w.Code)
 				require.Contains(t, w.Body.String(), "database not configured")
 			}
@@ -65,10 +61,7 @@ func TestCreditEndpointLifecycle(t *testing.T) {
 	RegisterRoutes(root, root, deps)
 	request := func(method, path, body string, status int) string {
 		t.Helper()
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		r.ServeHTTP(w, req)
+		w := performJSONRequest(r, method, path, strings.NewReader(body))
 		require.Equal(t, status, w.Code, w.Body.String())
 		return w.Body.String()
 	}

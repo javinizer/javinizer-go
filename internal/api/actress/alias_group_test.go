@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	mocks "github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -33,8 +32,7 @@ func TestGetAliasGroup(t *testing.T) {
 	}
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressAliasRepo: aliasRepo}}
-	router := gin.New()
-	router.GET("/actresses/alias-group", getAliasGroup(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/alias-group", getAliasGroup(deps))
 
 	doGet := func(name string) (int, aliasGroupResponse) {
 		path := "/actresses/alias-group"
@@ -79,9 +77,7 @@ func TestGetAliasGroup(t *testing.T) {
 	})
 
 	t.Run("missing name returns 400", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/actresses/alias-group", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performRequest(router, http.MethodGet, "/actresses/alias-group", nil)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
@@ -109,12 +105,9 @@ func TestGetAliasGroup_NilRepo(t *testing.T) {
 	// ActressDeps with no alias repository wired — handler must short-circuit
 	// with an empty 200 response rather than nil-deref.
 	deps := ActressDeps{}
-	router := gin.New()
-	router.GET("/actresses/alias-group", getAliasGroup(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/alias-group", getAliasGroup(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/alias-group?name=x", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/alias-group?name=x", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp aliasGroupResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -127,11 +120,8 @@ func TestGetAliasGroup_RepoError(t *testing.T) {
 	repo.EXPECT().GetAliasGroup(mock.Anything, "朝日芹奈").
 		Return(database.AliasGroup{}, errors.New("db unavailable"))
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressAliasRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses/alias-group", getAliasGroup(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/alias-group", getAliasGroup(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/alias-group?name="+url.QueryEscape("朝日芹奈"), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/alias-group?name="+url.QueryEscape("朝日芹奈"), nil)
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }

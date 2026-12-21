@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -53,12 +51,9 @@ func TestGetJobW241_NoopCountExposed(t *testing.T) {
 	})
 
 	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id", getJob(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id", getJob(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+job.ID, nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+job.ID, nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -85,12 +80,9 @@ func TestListJobsW241_NoopCountExposed(t *testing.T) {
 	})
 
 	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -115,12 +107,9 @@ func TestListJobsW241_EmptyJobList(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -203,12 +192,9 @@ func TestRevertOperationW241_NoopRowDoesNotBlockJobReverted(t *testing.T) {
 	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), noopOp))
 
 	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
+	router := newTestRouter(http.MethodPost, "/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/ABC-001/revert", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/ABC-001/revert", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

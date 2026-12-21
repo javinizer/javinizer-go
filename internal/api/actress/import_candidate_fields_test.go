@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/require"
@@ -38,12 +36,8 @@ func TestImportOverwriteSparseCandidatePreservesFields(t *testing.T) {
 			}
 			data, err := json.Marshal(actressesImportRequest{OverwriteNames: true, Actresses: []actressImportItem{item}})
 			require.NoError(t, err)
-			router := gin.New()
-			router.POST("/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-			request := httptest.NewRequest(http.MethodPost, "/import", bytes.NewReader(data))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			router := newTestRouter(http.MethodPost, "/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			response := performJSONRequest(router, http.MethodPost, "/import", bytes.NewReader(data))
 			require.Equal(t, http.StatusOK, response.Code)
 			var summary importSummaryResponse
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &summary))

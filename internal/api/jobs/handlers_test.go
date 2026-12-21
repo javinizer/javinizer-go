@@ -91,13 +91,9 @@ func TestListJobs(t *testing.T) {
 				seedJobsData(t, deps)
 			}
 
-			router := gin.New()
-			router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+			router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/jobs"+tt.queryParams, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -178,13 +174,9 @@ func TestListOperations(t *testing.T) {
 
 			jobID := tt.setupFn(t, deps)
 
-			router := gin.New()
-			router.GET("/api/v1/jobs/:id/operations", listOperations(newTestJobDeps(deps)))
+			router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/operations", listOperations(newTestJobDeps(deps)))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID+"/operations", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+jobID+"/operations", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -290,8 +282,7 @@ func TestRevertBatch(t *testing.T) {
 				jobID := seedRevertableJob(t, deps, fs, []string{"DEF-001", "DEF-002"})
 
 				// Perform the revert first
-				router := gin.New()
-				router.POST("/api/v1/jobs/:id/revert", revertBatch(newTestJobDeps(deps)))
+				router := newTestRouter(http.MethodPost, "/api/v1/jobs/:id/revert", revertBatch(newTestJobDeps(deps)))
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/revert", nil)
 				w := httptest.NewRecorder()
 				router.ServeHTTP(w, req)
@@ -315,13 +306,9 @@ func TestRevertBatch(t *testing.T) {
 
 			jobID := tt.setupFn(t, deps, fs)
 
-			router := gin.New()
-			router.POST("/api/v1/jobs/:id/revert", revertBatch(newTestJobDeps(deps)))
+			router := newTestRouter(http.MethodPost, "/api/v1/jobs/:id/revert", revertBatch(newTestJobDeps(deps)))
 
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/revert", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodPost, "/api/v1/jobs/"+jobID+"/revert", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -336,12 +323,9 @@ func TestListJobs_EmptyDatabase(t *testing.T) {
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -450,13 +434,9 @@ func TestRevertOperation(t *testing.T) {
 
 			jobID, movieID := tt.setupFn(t, deps, fs)
 
-			router := gin.New()
-			router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(newTestJobDeps(deps)))
+			router := newTestRouter(http.MethodPost, "/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(newTestJobDeps(deps)))
 
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/"+movieID+"/revert", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodPost, "/api/v1/jobs/"+jobID+"/operations/"+movieID+"/revert", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 

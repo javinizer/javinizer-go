@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -51,15 +49,11 @@ func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), m))
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(rt))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(rt))
 
 	defBody, err := json.Marshal(contracts.ScanRequest{Path: scanDir})
 	require.NoError(t, err)
-	wDef := httptest.NewRecorder()
-	reqDef := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(defBody))
-	reqDef.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(wDef, reqDef)
+	wDef := performJSONRequest(router, http.MethodPost, "/scan", bytes.NewReader(defBody))
 	require.Equal(t, http.StatusOK, wDef.Code, wDef.Body.String())
 	var defResp contracts.ScanResponse
 	require.NoError(t, json.Unmarshal(wDef.Body.Bytes(), &defResp))
@@ -67,10 +61,7 @@ func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
 
 	profBody, err := json.Marshal(contracts.ScanRequest{Path: scanDir, ProfileID: "custom-scan"})
 	require.NoError(t, err)
-	wProf := httptest.NewRecorder()
-	reqProf := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(profBody))
-	reqProf.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(wProf, reqProf)
+	wProf := performJSONRequest(router, http.MethodPost, "/scan", bytes.NewReader(profBody))
 	require.Equal(t, http.StatusOK, wProf.Code, wProf.Body.String())
 	var profResp contracts.ScanResponse
 	require.NoError(t, json.Unmarshal(wProf.Body.Bytes(), &profResp))
@@ -80,10 +71,7 @@ func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
 
 	missingBody, err := json.Marshal(contracts.ScanRequest{Path: scanDir, ProfileID: "missing-profile"})
 	require.NoError(t, err)
-	wMissing := httptest.NewRecorder()
-	reqMissing := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(missingBody))
-	reqMissing.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(wMissing, reqMissing)
+	wMissing := performJSONRequest(router, http.MethodPost, "/scan", bytes.NewReader(missingBody))
 	assert.Equal(t, http.StatusNotFound, wMissing.Code)
 
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{
@@ -94,9 +82,6 @@ func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
 	}))
 	corruptBody, err := json.Marshal(contracts.ScanRequest{Path: scanDir, ProfileID: "scan-corrupt"})
 	require.NoError(t, err)
-	wCorrupt := httptest.NewRecorder()
-	reqCorrupt := httptest.NewRequest(http.MethodPost, "/scan", bytes.NewReader(corruptBody))
-	reqCorrupt.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(wCorrupt, reqCorrupt)
+	wCorrupt := performJSONRequest(router, http.MethodPost, "/scan", bytes.NewReader(corruptBody))
 	assert.Equal(t, http.StatusBadRequest, wCorrupt.Code)
 }

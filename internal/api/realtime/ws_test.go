@@ -179,8 +179,7 @@ func TestWebSocketHandlerPreservesConfiguredUpgradeError(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, callbackStatuses, 1)
 	rt.GetRuntime().SetWebSocketUpgraderForTesting(upgrader)
-	router := gin.New()
-	router.GET("/ws", handleWebSocket(rt))
+	router := newTestRouter(http.MethodGet, "/ws", handleWebSocket(rt))
 
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, newRequest())
@@ -226,10 +225,7 @@ func TestWebSocketUpgrader(t *testing.T) {
 	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(testRuntimeDeps)))
 
 	// Request without WebSocket headers should fail
-	req := httptest.NewRequest("GET", "/ws", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/ws", nil)
 
 	// Should return 400 Bad Request (from gorilla/websocket)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -556,10 +552,7 @@ func TestWebSocketIntegration(t *testing.T) {
 	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(newTestRuntimeDeps(hub))))
 
 	// Test that handler is properly connected to hub
-	req := httptest.NewRequest("GET", "/ws", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/ws", nil)
 
 	// Should return 400 for missing WebSocket headers
 	assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -674,8 +667,7 @@ func newTestRuntimeDeps(hub *ws.Hub) *core.APIDeps {
 
 // createTestServer creates an HTTP test server with WebSocket handler
 func createTestServer(t *testing.T, hub *ws.Hub) *httptest.Server {
-	router := gin.New()
-	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(newTestRuntimeDeps(hub))))
+	router := newTestRouter(http.MethodGet, "/ws", handleWebSocket(testkit.GetTestRuntime(newTestRuntimeDeps(hub))))
 	return httptest.NewServer(router)
 }
 

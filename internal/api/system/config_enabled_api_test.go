@@ -2,10 +2,9 @@ package system
 
 import (
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -29,12 +28,9 @@ func TestGetConfig_OmittedEnabledExposesEffectiveDefaultTrue(t *testing.T) {
 
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/config", getConfig(deps))
+	router := newTestRouter(http.MethodGet, "/config", getConfig(deps))
 
-	req := httptest.NewRequest("GET", "/config", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/config", nil)
 
 	require.Equal(t, 200, w.Code)
 
@@ -66,12 +62,9 @@ func TestGetConfig_ExplicitFalsePreserved(t *testing.T) {
 
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/config", getConfig(deps))
+	router := newTestRouter(http.MethodGet, "/config", getConfig(deps))
 
-	req := httptest.NewRequest("GET", "/config", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/config", nil)
 
 	require.Equal(t, 200, w.Code)
 
@@ -100,12 +93,9 @@ func TestGetConfig_OmittedEnabledExposesEffectiveDefaultFalse(t *testing.T) {
 
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/config", getConfig(deps))
+	router := newTestRouter(http.MethodGet, "/config", getConfig(deps))
 
-	req := httptest.NewRequest("GET", "/config", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/config", nil)
 
 	require.Equal(t, 200, w.Code)
 

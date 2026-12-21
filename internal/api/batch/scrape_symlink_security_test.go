@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -47,8 +45,7 @@ func TestBatchScrape_BlocksSymlinkFileEscapeAndDirectories(t *testing.T) {
 	}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
 
 	for _, tc := range []struct {
 		name string
@@ -62,10 +59,7 @@ func TestBatchScrape_BlocksSymlinkFileEscapeAndDirectories(t *testing.T) {
 			payload, err := json.Marshal(map[string]any{"files": []string{tc.path}})
 			require.NoError(t, err)
 
-			req := httptest.NewRequest(http.MethodPost, "/batch/scrape", bytes.NewReader(payload))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/batch/scrape", bytes.NewReader(payload))
 
 			assert.Equal(t, http.StatusForbidden, w.Code)
 		})

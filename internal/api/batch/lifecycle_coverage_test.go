@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -39,12 +38,9 @@ func TestListBatchJobs_PersistedWithOpCounts(t *testing.T) {
 	setJobStatus(job, models.JobStatusCompleted)
 	deps.JobStore.PersistJob(job)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	require.Equal(t, 200, w.Code)
 	var resp contracts.BatchJobListResponse
@@ -66,12 +62,9 @@ func TestListBatchJobs_MultiplePersistedJobs(t *testing.T) {
 	setJobStatus(job2, models.JobStatusCompleted)
 	deps.JobStore.PersistJob(job2)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	require.Equal(t, 200, w.Code)
 	var resp contracts.BatchJobListResponse
@@ -87,12 +80,9 @@ func TestListBatchJobs_ExcludedDataPersisted(t *testing.T) {
 	excludeFile(job, "/path/to/IPX-700.mp4")
 	deps.JobStore.PersistJob(job)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	require.Equal(t, 200, w.Code)
 	var resp contracts.BatchJobListResponse
@@ -116,12 +106,9 @@ func TestListBatchJobs_ResultsParsedInPersistedJob(t *testing.T) {
 	setJobStatus(job, models.JobStatusCompleted)
 	deps.JobStore.PersistJob(job)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	require.Equal(t, 200, w.Code)
 	var resp contracts.BatchJobListResponse
@@ -150,12 +137,9 @@ func TestCancelBatchJob_TerminalStatuses(t *testing.T) {
 			job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 			setJobStatus(job, tt.status)
 
-			router := gin.New()
-			router.POST("/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/cancel", nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "POST", "/batch/"+job.GetID()+"/cancel", nil)
 
 			assert.Equal(t, 400, w.Code)
 			assert.Contains(t, w.Body.String(), "already")

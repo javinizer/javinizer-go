@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/api/core"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -118,13 +116,9 @@ func TestGetJob(t *testing.T) {
 
 			jobID := tt.setupFn(t, deps)
 
-			router := gin.New()
-			router.GET("/api/v1/jobs/:id", getJob(newTestJobDeps(deps)))
+			router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id", getJob(newTestJobDeps(deps)))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+jobID, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 

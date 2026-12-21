@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -68,8 +67,7 @@ func TestPreviewOrganizeCancellationAfterAuthoritativeReadDoesNotMutate(t *testi
 		},
 		findProjection: projectionRepo.FindAuthoritativeProjections,
 	}
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(rt))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(rt))
 	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", bytes.NewBufferString(`{"operation_mode":"in-place"}`)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

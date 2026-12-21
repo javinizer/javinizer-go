@@ -25,8 +25,7 @@ func newBrowseRaceRouter(t *testing.T, root string, readDir func(*os.File, int) 
 	cfg.API.Security.AllowedDirectories = []string{root}
 	deps := newTestDepsFromConfig(cfg)
 	t.Cleanup(func() { testkit.CleanupTestRuntime(t, deps) })
-	router := gin.New()
-	router.POST("/browse", browseDirectoryWithReadDir(testkit.GetTestRuntime(deps), readDir))
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectoryWithReadDir(testkit.GetTestRuntime(deps), readDir))
 	return router
 }
 

@@ -20,10 +20,7 @@ func setupStoreErrRouter() *gin.Engine {
 }
 
 func doRaw(router *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, method, path, strings.NewReader(body))
 	return w
 }
 

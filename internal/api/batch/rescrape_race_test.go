@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -62,8 +61,7 @@ func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) 
 		Movie:         nil, // nil Data - this is the bug scenario
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Rescrape the first file (with valid Data), changing its ID to IPX-002
 	// This should trigger the poster cleanup logic
@@ -73,10 +71,7 @@ func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-001-A/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-001-A/rescrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -117,8 +112,7 @@ func TestRescrapeBatchMovie_JobLifecycleRace(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	t.Run("rejects rescrape when job is running", func(t *testing.T) {
 		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-101.mp4"})
@@ -300,10 +294,7 @@ func TestRescrapeBatchMovie_JobLifecycleRace(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-107/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-107/rescrape", bytes.NewBuffer(body))
 
 		// Should return 410 Gone (deleted takes priority over organized)
 		assert.Equal(t, http.StatusGone, rec.Code)
@@ -336,8 +327,7 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 	// Manually set revision to 5 (UpdateFileResult always resets to 1 or +1)
 	require.NoError(t, job.Results().SetFileResultRevision("/tmp/IPX-200-A.mp4", 5))
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Make a rescrape request
 	body, _ := json.Marshal(contracts.BatchRescrapeRequest{
@@ -345,10 +335,7 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 		ManualSearchInput: "IPX-200",
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-200/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-200/rescrape", bytes.NewBuffer(body))
 
 	// The rescrape should succeed because the revision was captured at the start
 	// (before any modification in this test), and the CAS check should pass
@@ -382,8 +369,7 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 		Revision:      1,
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
 		SelectedScrapers: []string{"slow-scraper"}, ManualSearchInput: "IPX-300",
@@ -468,8 +454,7 @@ func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 		Movie:         &models.Movie{ID: "IPX-300", Title: "Original"},
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Launch two concurrent rescrapes on same file
 	var wg sync.WaitGroup
@@ -493,10 +478,7 @@ func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 				return
 			}
 
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
+			_ = performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-300/rescrape", bytes.NewBuffer(body))
 
 			// Both should either succeed or one should fail gracefully
 			// No panics or corruption should occur
@@ -532,8 +514,7 @@ func TestRescrapeBatchMovie_IDNormalization_CaseInsensitiveFS(t *testing.T) {
 		Movie:         &models.Movie{ID: "ipx-400", Title: "Original"},
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Rescrape with normalized uppercase ID
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
@@ -542,10 +523,7 @@ func TestRescrapeBatchMovie_IDNormalization_CaseInsensitiveFS(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/ipx-400/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/ipx-400/rescrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -581,8 +559,7 @@ func TestRescrapeBatchMovie_ScraperCompatibility_Validation(t *testing.T) {
 		Movie:         &models.Movie{ID: "IPX-500"},
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Send URL that no scraper can handle
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
@@ -590,10 +567,7 @@ func TestRescrapeBatchMovie_ScraperCompatibility_Validation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-500/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-500/rescrape", bytes.NewBuffer(body))
 
 	// Should proceed but likely fail during scraping
 	// The fix provides a warning log for visibility
@@ -611,8 +585,7 @@ func TestRescrapeBatchMovie_MalformedInput_Handling(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	t.Run("sanitizes zero-width spaces", func(t *testing.T) {
 		job := createJobWithWF(deps, cfg, []string{"/tmp/IPX-600.mp4"})
@@ -652,10 +625,7 @@ func TestRescrapeBatchMovie_MalformedInput_Handling(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-601/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-601/rescrape", bytes.NewBuffer(body))
 
 		// Should reject with 400
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -686,8 +656,7 @@ func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 	oldPosterPath := filepath.Join(posterDir, "IPX-900.jpg")
 	writeJPEG(t, oldPosterPath, 900, 600)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Rescrape with different ID (no siblings, so cleanup should happen)
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
@@ -696,10 +665,7 @@ func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-900/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-900/rescrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -747,8 +713,7 @@ func TestRescrapeBatchMovie_OverlappingRescrape_CaseInsensitiveFS(t *testing.T) 
 	lowercasePosterPath := filepath.Join(posterDir, "ipx-800.jpg")
 	writeJPEG(t, lowercasePosterPath, 900, 600)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Rescrape with case-only change (ipx-800 -> IPX-800)
 	body, err := json.Marshal(contracts.BatchRescrapeRequest{
@@ -757,10 +722,7 @@ func TestRescrapeBatchMovie_OverlappingRescrape_CaseInsensitiveFS(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/ipx-800/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/ipx-800/rescrape", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -812,8 +774,7 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 	writeJPEG(t, posterB, 900, 600)
 	writeJPEG(t, posterC, 900, 600)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Track results from both rescrapes
 	var rescrape1Status atomic.Int32
@@ -867,10 +828,7 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 		}
 
 		// Use same movie ID "ABC-001" - both rescrapes target the same file
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/ABC-001/rescrape", bytes.NewBuffer(body))
 
 		rescrape2Status.Store(int32(rec.Code))
 		if rec.Code != http.StatusOK {
@@ -1009,8 +967,7 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 	writeJPEG(t, posterA, 900, 600)
 	writeJPEG(t, posterB, 900, 600)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// We need to coordinate so that:
 	// 1. Both requests take snapshots (seeing oldMovieID="ABC-001")
@@ -1051,10 +1008,7 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 			ManualSearchInput: "ABC-001",
 		})
 		// URL uses the stable resultID (ABC-001 stays even after movieID changes)
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body))
 		req2Status.Store(int32(rec.Code))
 	}()
 
@@ -1122,18 +1076,14 @@ func TestRescrapeBatchMovie_SequentialStaleOverwriteSucceeds(t *testing.T) {
 	})
 	jobID := job.GetID()
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	// Request 1: ABC-001 → ABC-002 (completes normally)
 	body1, _ := json.Marshal(contracts.BatchRescrapeRequest{
 		SelectedScrapers:  []string{"stub-no-poster"},
 		ManualSearchInput: "ABC-002",
 	})
-	req1 := httptest.NewRequest(http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body1))
-	req1.Header.Set("Content-Type", "application/json")
-	rec1 := httptest.NewRecorder()
-	router.ServeHTTP(rec1, req1)
+	rec1 := performJSONRequest(router, http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body1))
 	require.Equal(t, http.StatusOK, rec1.Code, "First rescrape should succeed")
 
 	// Now the file has MovieID="ABC-002" (but resultID is still "ABC-001")
@@ -1145,10 +1095,7 @@ func TestRescrapeBatchMovie_SequentialStaleOverwriteSucceeds(t *testing.T) {
 		SelectedScrapers:  []string{"stub-no-poster"},
 		ManualSearchInput: "ABC-003",
 	})
-	req2 := httptest.NewRequest(http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body2))
-	req2.Header.Set("Content-Type", "application/json")
-	rec2 := httptest.NewRecorder()
-	router.ServeHTTP(rec2, req2)
+	rec2 := performJSONRequest(router, http.MethodPost, "/batch/"+jobID+"/results/ABC-001/rescrape", bytes.NewBuffer(body2))
 
 	// The rescrape should succeed — the resultID lookup works, and the rescrape
 	// overwrites with the new data
@@ -1205,8 +1152,7 @@ func TestRescrapeBatchMovie_UpdateMode(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	tests := []struct {
 		name           string
@@ -1255,10 +1201,7 @@ func TestRescrapeBatchMovie_UpdateMode(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-700/rescrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
+			rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-700/rescrape", bytes.NewBuffer(body))
 
 			// All should succeed (stub scraper doesn't care about update mode)
 			assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

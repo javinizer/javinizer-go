@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	mockpkg "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -58,12 +57,9 @@ func TestListJobs_SQLFilteredPath(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp contracts.JobListResponse
@@ -78,9 +74,7 @@ func TestListJobs_SQLFilteredPath(t *testing.T) {
 	require.Contains(t, byID, "run-legacy-1")
 	assert.Empty(t, byID["run-legacy-1"].CurrentPhase)
 
-	allReq := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
-	allW := httptest.NewRecorder()
-	router.ServeHTTP(allW, allReq)
+	allW := performRequest(router, http.MethodGet, "/api/v1/jobs", nil)
 	var all contracts.JobListResponse
 	require.NoError(t, json.Unmarshal(allW.Body.Bytes(), &all))
 	assert.Len(t, all.Jobs, 3)
@@ -128,12 +122,9 @@ func TestListJobs_HandlerInMemoryFallbackFilter(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 	svc.JobRepo = legacyRepo{svc.JobRepo}
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp contracts.JobListResponse
@@ -156,12 +147,9 @@ func TestListJobs_FallbackListErr500(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 	svc.JobRepo = mockRepo
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running", nil)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
@@ -174,12 +162,9 @@ func TestListJobs_HandlerHonorsLimit(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running&limit=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running&limit=1", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp contracts.JobListResponse
@@ -187,9 +172,7 @@ func TestListJobs_HandlerHonorsLimit(t *testing.T) {
 	require.Len(t, resp.Jobs, 1)
 	assert.Equal(t, models.JobStatusRunning, resp.Jobs[0].Status)
 
-	bogus := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running&limit=bogus", nil)
-	bogusW := httptest.NewRecorder()
-	router.ServeHTTP(bogusW, bogus)
+	bogusW := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running&limit=bogus", nil)
 	require.Equal(t, http.StatusOK, bogusW.Code)
 	var bogusResp contracts.JobListResponse
 	require.NoError(t, json.Unmarshal(bogusW.Body.Bytes(), &bogusResp))
@@ -239,12 +222,9 @@ func TestListJobs_SQLFilteredPhasePath(t *testing.T) {
 	seedStatusMixedJobs(t, deps)
 	seedPhaseApplyJob(t, deps)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running&phase=scrape&limit=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running&phase=scrape&limit=1", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp contracts.JobListResponse
@@ -338,12 +318,9 @@ func TestListJobs_SQLBoundedLimitOnlyPath(t *testing.T) {
 	seedStatusMixedJobs(t, deps)
 	seedPhaseApplyJob(t, deps)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(newTestJobDeps(deps)))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(newTestJobDeps(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?limit=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?limit=1", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp contracts.JobListResponse
@@ -380,11 +357,8 @@ func TestListJobs_HandlerPhaseSQLFilterErr500(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 	svc.JobRepo = phaseErrRepo{}
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=running&phase=scrape&limit=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=running&phase=scrape&limit=1", nil)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 }

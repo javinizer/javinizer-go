@@ -3,13 +3,11 @@ package temp
 import (
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
@@ -67,12 +65,9 @@ func TestServeTempPoster_JobStoreWithTempDir(t *testing.T) {
 	testkit.GetTestRuntime(deps)
 	testkit.GetTestRuntime(deps).SetConfig(cfg)
 
-	router := gin.New()
-	router.GET("/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/posters/:jobId/:filename", serveTempPoster(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/posters/"+jobID+"/poster.jpg", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/posters/"+jobID+"/poster.jpg", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -90,12 +85,9 @@ func TestServeCroppedPoster_CacheControl2(t *testing.T) {
 	require.NoError(t, os.MkdirAll(posterDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(posterDir, "cached2.jpg"), []byte("jpeg"), 0644))
 
-	router := gin.New()
-	router.GET("/posters/:filename", serveCroppedPoster())
+	router := newTestRouter(http.MethodGet, "/posters/:filename", serveCroppedPoster())
 
-	req := httptest.NewRequest(http.MethodGet, "/posters/cached2.jpg", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/posters/cached2.jpg", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "public, max-age=86400", w.Header().Get("Cache-Control"))
@@ -107,12 +99,9 @@ func TestServeTempImage_EmptyURLParam(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url=", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url=", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "required")
@@ -124,12 +113,9 @@ func TestServeTempImage_FTPScheme(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url=ftp://example.com/img.jpg", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url=ftp://example.com/img.jpg", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "invalid image url")
@@ -141,12 +127,9 @@ func TestServeTempImage_MissingHost(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url=http:///img.jpg", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url=http:///img.jpg", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -162,12 +145,9 @@ func TestServeTempImage_PrivateIPBlocked(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape("https://example.com/img.jpg"), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape("https://example.com/img.jpg"), nil)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 }
@@ -188,12 +168,9 @@ func TestServeTempImage_UpstreamNon200Status(t *testing.T) {
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
 
 	assert.Equal(t, http.StatusBadGateway, w.Code)
 	assert.Contains(t, w.Body.String(), "non-200")
@@ -218,12 +195,9 @@ func TestServeTempImage_SuccessWithNoContentType(t *testing.T) {
 	cfg.Scrapers.Referer = ""
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	// The handler sets Content-Type to "image/jpeg" when upstream has none,
@@ -253,12 +227,9 @@ func TestServeTempImage_CustomUserAgent(t *testing.T) {
 	cfg.Scrapers.UserAgent = "TestAgent/1.0"
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.GET("/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/temp/image", serveTempImage(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(upstream.URL+"/img.jpg"), nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "TestAgent/1.0", receivedUA)

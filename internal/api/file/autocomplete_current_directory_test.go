@@ -99,10 +99,7 @@ func TestAutocompleteCurrentDirectoryPreservesPrefixCompletion(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 		})
 	}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/browse/autocomplete", bytes.NewBufferString("{"))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	response := performJSONRequest(router, http.MethodPost, "/api/v1/browse/autocomplete", bytes.NewBufferString("{"))
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 }
 
@@ -110,9 +107,6 @@ func requestCurrentDirectoryAutocomplete(t *testing.T, router *gin.Engine, path,
 	t.Helper()
 	body, err := json.Marshal(contracts.PathAutocompleteRequest{Path: path, Scope: scope})
 	require.NoError(t, err)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/browse/autocomplete", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	response := performJSONRequest(router, http.MethodPost, "/api/v1/browse/autocomplete", bytes.NewReader(body))
 	return response
 }

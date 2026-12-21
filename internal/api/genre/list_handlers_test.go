@@ -154,10 +154,7 @@ func doJSON(router *gin.Engine, method, path string, body any) *httptest.Respons
 	} else {
 		reader = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, reader)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, method, path, reader)
 	return w
 }
 

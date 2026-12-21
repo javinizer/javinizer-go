@@ -29,8 +29,7 @@ func candidateDismissalEnv(t *testing.T) (*database.DB, *gin.Engine) {
 }
 
 func candidateRequest(router http.Handler, method, path string) *httptest.ResponseRecorder {
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(method, "/api/v1/actresses/"+path, nil))
+	response := performRequest(router, method, "/api/v1/actresses/"+path, nil)
 	return response
 }
 
@@ -121,8 +120,7 @@ func TestCandidateDismissalRouteValidation(t *testing.T) {
 }
 
 func TestCandidateDismissalRoutesMissingDatabase(t *testing.T) {
-	router := gin.New()
-	router.GET("/api/v1/actresses/candidates", ListCandidates(ActressDeps{}))
+	router := newTestRouter(http.MethodGet, "/api/v1/actresses/candidates", ListCandidates(ActressDeps{}))
 	response := candidateRequest(router, http.MethodGet, "candidates?dismissed=true")
 	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
 	router.POST("/api/v1/actresses/candidates/:id/dismiss", DismissCandidate(ActressDeps{}))

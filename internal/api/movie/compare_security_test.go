@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,16 +32,12 @@ func TestCompareNFO_EnforcesDeniedDirectoriesAndUNCPolicy(t *testing.T) {
 			}
 		}))
 
-		router := gin.New()
-		router.POST("/movies/:id/compare-nfo", compareNFO(deps))
+		router := newTestRouter(http.MethodPost, "/movies/:id/compare-nfo", compareNFO(deps))
 
 		body, err := json.Marshal(map[string]string{"nfo_path": deniedNFO})
 		require.NoError(t, err)
 
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/movies/IPX-123/compare-nfo", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/movies/IPX-123/compare-nfo", bytes.NewReader(body))
 
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	})

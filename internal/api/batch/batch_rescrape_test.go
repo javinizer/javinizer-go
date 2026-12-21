@@ -3,11 +3,10 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -155,8 +154,7 @@ func TestBatchRescrapeMovies(t *testing.T) {
 
 			jobID, _ := tt.setupJob(deps.JobStore)
 
-			router := gin.New()
-			router.POST("/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -167,11 +165,7 @@ func TestBatchRescrapeMovies(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/batch/"+jobID+"/movies/batch-rescrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/batch/"+jobID+"/movies/batch-rescrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code, "Response body: %s", w.Body.String())
 

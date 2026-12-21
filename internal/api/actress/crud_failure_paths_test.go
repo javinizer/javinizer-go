@@ -58,10 +58,8 @@ func crudFailureDeps(repo database.ActressRepositoryInterface) ActressDeps {
 
 func TestGetActressRepositoryFailure(t *testing.T) {
 	repo := &crudFailureRepository{lookupErr: errors.New("lookup unavailable")}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(crudFailureDeps(repo)))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/actresses/1", nil))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(crudFailureDeps(repo)))
+	rec := performRequest(router, http.MethodGet, "/actresses/1", nil)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "lookup unavailable")
 }
@@ -69,12 +67,8 @@ func TestGetActressRepositoryFailure(t *testing.T) {
 func TestUpdateActressDMMFailurePreservesStoredRecord(t *testing.T) {
 	original := models.Actress{ID: 1, DMMID: 10, FirstName: "Original"}
 	repo := &crudFailureRepository{record: original, dmmErr: errors.New("DMM lookup unavailable")}
-	router := gin.New()
-	router.PUT("/actresses/:id", updateActress(crudFailureDeps(repo)))
-	req := httptest.NewRequest(http.MethodPut, "/actresses/1", strings.NewReader(`{"first_name":"Changed","dmm_id":20}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	router := newTestRouter(http.MethodPut, "/actresses/:id", updateActress(crudFailureDeps(repo)))
+	rec := performJSONRequest(router, http.MethodPut, "/actresses/1", strings.NewReader(`{"first_name":"Changed","dmm_id":20}`))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "DMM lookup unavailable")
 	require.Zero(t, repo.updates)
@@ -87,12 +81,8 @@ func TestUpdateActressDuplicateDMMPreservesBothRecords(t *testing.T) {
 	second := models.Actress{DMMID: 20, FirstName: "Other"}
 	require.NoError(t, repo.Create(t.Context(), &first))
 	require.NoError(t, repo.Create(t.Context(), &second))
-	router := gin.New()
-	router.PUT("/actresses/:id", updateActress(crudFailureDeps(repo)))
-	req := httptest.NewRequest(http.MethodPut, "/actresses/"+strconv.FormatUint(uint64(first.ID), 10), strings.NewReader(`{"first_name":"Changed","dmm_id":20}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	router := newTestRouter(http.MethodPut, "/actresses/:id", updateActress(crudFailureDeps(repo)))
+	rec := performJSONRequest(router, http.MethodPut, "/actresses/"+strconv.FormatUint(uint64(first.ID), 10), strings.NewReader(`{"first_name":"Changed","dmm_id":20}`))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	require.Contains(t, rec.Body.String(), "already used")
 	stored, err := repo.FindByID(t.Context(), first.ID)

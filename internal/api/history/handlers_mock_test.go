@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -39,12 +37,9 @@ func TestGetHistory_MovieIDCountError(t *testing.T) {
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-123"}).Return(int64(0), errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=ABC-123", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=ABC-123", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -59,12 +54,9 @@ func TestGetHistory_MovieIDRetrieveError(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-123"}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-123"}, 50, 0).Return(nil, errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=ABC-123", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=ABC-123", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -78,12 +70,9 @@ func TestGetHistory_OperationCountError(t *testing.T) {
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}).Return(int64(0), errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?operation=scrape", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?operation=scrape", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -98,12 +87,9 @@ func TestGetHistory_OperationRetrieveError(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}, 50, 0).Return(nil, errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?operation=scrape", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?operation=scrape", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -117,12 +103,9 @@ func TestGetHistory_StatusCountError(t *testing.T) {
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusFailed}).Return(int64(0), errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?status=failed", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?status=failed", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -137,12 +120,9 @@ func TestGetHistory_StatusRetrieveError(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusFailed}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusFailed}, 50, 0).Return(nil, errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?status=failed", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?status=failed", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -156,12 +136,9 @@ func TestGetHistory_CountError(t *testing.T) {
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(0), errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -176,12 +153,9 @@ func TestGetHistory_ListError(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(10), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{}, 50, 0).Return(nil, errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -202,14 +176,11 @@ func TestGetHistory_MovieIDWithPagination(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(3), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}, 1, 1).Return([]models.History{records[1]}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
 	// Request with offset=1, limit=1 — pagination is now applied by the repository,
 	// so ListByMovieID returns only the requested page.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=ABC-001&limit=1&offset=1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=ABC-001&limit=1&offset=1", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -230,12 +201,9 @@ func TestGetHistory_OperationFilterSuccess(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpOrganize}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpOrganize}, 50, 0).Return(records, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?operation=organize", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?operation=organize", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -255,12 +223,9 @@ func TestGetHistory_StatusFilterReverted(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusReverted}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusReverted}, 50, 0).Return(records, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?status=reverted", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?status=reverted", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -282,12 +247,9 @@ func TestGetHistory_DefaultListSuccess(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(2), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{}, 50, 0).Return(records, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -304,12 +266,9 @@ func TestGetHistory_MovieIDAndOperationCompose(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001", Operation: models.HistoryOpScrape}).Return(int64(0), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001", Operation: models.HistoryOpScrape}, 50, 0).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=ABC-001&operation=scrape", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=ABC-001&operation=scrape", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -321,12 +280,9 @@ func TestGetHistory_OperationAndStatusCompose(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}).Return(int64(0), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}, 50, 0).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?operation=scrape&status=success", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?operation=scrape&status=success", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -340,12 +296,9 @@ func TestGetHistoryStats_Error(t *testing.T) {
 
 	repo.EXPECT().GetStats(context.Background()).Return(nil, errors.New("db error"))
 
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -368,12 +321,9 @@ func TestGetHistoryStats_Success(t *testing.T) {
 		NFO:      1,
 	}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -396,13 +346,10 @@ func TestGetHistoryStats_Success(t *testing.T) {
 func TestDeleteHistory_InvalidID(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
 	// Non-numeric ID
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/abc", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/abc", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
@@ -416,12 +363,9 @@ func TestDeleteHistory_NotFound(t *testing.T) {
 
 	repo.EXPECT().FindByID(context.Background(), uint(999)).Return(nil, database.ErrNotFound)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/999", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/999", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
@@ -437,12 +381,9 @@ func TestDeleteHistory_DeleteError(t *testing.T) {
 	repo.EXPECT().FindByID(context.Background(), uint(1)).Return(&models.History{ID: 1, MovieID: "ABC-001", CreatedAt: ts}, nil)
 	repo.EXPECT().Delete(context.Background(), uint(1)).Return(errors.New("db error"))
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/1", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -458,12 +399,9 @@ func TestDeleteHistory_Success(t *testing.T) {
 	repo.EXPECT().FindByID(context.Background(), uint(1)).Return(&models.History{ID: 1, MovieID: "ABC-001", CreatedAt: ts}, nil)
 	repo.EXPECT().Delete(context.Background(), uint(1)).Return(nil)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/1", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -471,13 +409,10 @@ func TestDeleteHistory_Success(t *testing.T) {
 func TestDeleteHistory_NegativeID(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
 	// Negative number — ParseUint will fail
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/-1", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/-1", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -488,12 +423,9 @@ func TestDeleteHistory_ZeroID(t *testing.T) {
 	// ID 0 parses fine but FindByID should return not found
 	repo.EXPECT().FindByID(context.Background(), uint(0)).Return(nil, database.ErrNotFound)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history/0", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -505,12 +437,9 @@ func TestDeleteHistory_ZeroID(t *testing.T) {
 func TestDeleteHistoryBulk_MissingParams(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
@@ -524,12 +453,9 @@ func TestDeleteHistoryBulk_CountByMovieIDError(t *testing.T) {
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(0), errors.New("db error"))
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -544,12 +470,9 @@ func TestDeleteHistoryBulk_DeleteByMovieIDError(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
 	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(errors.New("db error"))
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -564,12 +487,9 @@ func TestDeleteHistoryBulk_DeleteByMovieIDSuccess(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(2), nil)
 	repo.EXPECT().DeleteByMovieID(context.Background(), "ABC-001").Return(nil)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?movie_id=ABC-001", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -581,12 +501,9 @@ func TestDeleteHistoryBulk_DeleteByMovieIDSuccess(t *testing.T) {
 func TestDeleteHistoryBulk_InvalidOlderThanDays(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=abc", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=abc", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
@@ -598,12 +515,9 @@ func TestDeleteHistoryBulk_InvalidOlderThanDays(t *testing.T) {
 func TestDeleteHistoryBulk_OlderThanDaysZero(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=0", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -611,12 +525,9 @@ func TestDeleteHistoryBulk_OlderThanDaysZero(t *testing.T) {
 func TestDeleteHistoryBulk_OlderThanDaysNegative(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=-5", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=-5", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -626,12 +537,9 @@ func TestDeleteHistoryBulk_CountBeforeError(t *testing.T) {
 
 	repo.On("Count", mock.Anything).Return(int64(0), errors.New("db error")).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -646,12 +554,9 @@ func TestDeleteHistoryBulk_DeleteOlderThanError(t *testing.T) {
 	repo.On("Count", mock.Anything).Return(int64(10), nil).Once()
 	repo.On("DeleteOlderThan", mock.Anything, mock.Anything).Return(errors.New("db error")).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -667,12 +572,9 @@ func TestDeleteHistoryBulk_CountAfterError(t *testing.T) {
 	repo.On("DeleteOlderThan", mock.Anything, mock.Anything).Return(nil).Once()
 	repo.On("Count", mock.Anything).Return(int64(0), errors.New("db error")).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 
@@ -688,12 +590,9 @@ func TestDeleteHistoryBulk_OlderThanDaysSuccess(t *testing.T) {
 	repo.On("DeleteOlderThan", mock.Anything, mock.Anything).Return(nil).Once()
 	repo.On("Count", mock.Anything).Return(int64(3), nil).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -709,12 +608,9 @@ func TestDeleteHistoryBulk_OlderThanDaysDeletesNone(t *testing.T) {
 	repo.On("DeleteOlderThan", mock.Anything, mock.Anything).Return(nil).Once()
 	repo.On("Count", mock.Anything).Return(int64(5), nil).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -734,12 +630,9 @@ func TestGetHistory_MovieIDEmptyString(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(0), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{}, 50, 0).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -752,12 +645,9 @@ func TestDeleteHistoryBulk_MovieIDEmptyOlderThanDaysSet(t *testing.T) {
 	repo.On("DeleteOlderThan", mock.Anything, mock.Anything).Return(nil).Once()
 	repo.On("Count", mock.Anything).Return(int64(2), nil).Once()
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?older_than_days=7&movie_id=", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?older_than_days=7&movie_id=", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -772,12 +662,9 @@ func TestGetHistory_MovieIDFilterWithEmptyResult(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "NONEXISTENT"}).Return(int64(0), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "NONEXISTENT"}, 50, 0).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=NONEXISTENT", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=NONEXISTENT", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -794,12 +681,9 @@ func TestGetHistory_AllFiltersEmptyFallsToDefault(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(0), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{}, 50, 0).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=&operation=&status=", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=&operation=&status=", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -814,13 +698,10 @@ func TestGetHistory_MovieIDWithOffsetBeyondResults(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}, 50, 100).Return([]models.History{}, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
 	// offset=100 is beyond 1 record
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=ABC-001&offset=100", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=ABC-001&offset=100", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -855,12 +736,9 @@ func TestGetHistory_RecordWithAllFields(t *testing.T) {
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "XYZ-999"}).Return(int64(1), nil)
 	repo.EXPECT().ListFiltered(context.Background(), database.HistoryFilter{MovieID: "XYZ-999"}, 50, 0).Return(records, nil)
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?movie_id=XYZ-999", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?movie_id=XYZ-999", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -888,13 +766,10 @@ func TestGetHistory_RecordWithAllFields(t *testing.T) {
 func TestDeleteHistory_OverflowID(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
 	// Value exceeds uint32 max — ParseUint with bitSize=32 should fail
-	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/history/%d", int64(1<<32)+1), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, fmt.Sprintf("/api/v1/history/%d", int64(1<<32)+1), nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
@@ -910,12 +785,9 @@ func TestDeleteHistory_OverflowID(t *testing.T) {
 func TestDeleteHistoryBulk_RejectsBothMovieIDAndOlderThanDays(t *testing.T) {
 	repo := newMockRepo(t)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?movie_id=ABC-001&older_than_days=30", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?movie_id=ABC-001&older_than_days=30", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 

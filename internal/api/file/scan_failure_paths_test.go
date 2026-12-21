@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -27,12 +26,8 @@ func TestScanDirectoryReportsWorkflowConstructionFailure(t *testing.T) {
 	deps := newTestDepsFromConfig(cfg)
 	payload, err := json.Marshal(contracts.ScanRequest{Path: root, Recursive: true})
 	require.NoError(t, err)
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
-	rec := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader(string(payload)))
-	request.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, request)
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	rec := performJSONRequest(router, http.MethodPost, "/scan", strings.NewReader(string(payload)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "workflow factory not available")
 	require.NotContains(t, rec.Body.String(), `"files":`, "failed scan must not return a misleading partial success list")
@@ -54,8 +49,7 @@ func TestScanDirectoryCancelledWalkReturnsUnavailable(t *testing.T) {
 	cancel()
 	request := httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader(string(payload))).WithContext(ctx)
 	request.Header.Set("Content-Type", "application/json")
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, request)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
