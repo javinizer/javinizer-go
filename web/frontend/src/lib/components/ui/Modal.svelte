@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const openModalStack: symbol[] = [];
+</script>
+
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { quintOut } from 'svelte/easing';
@@ -44,9 +48,22 @@
 		footer
 	}: Props = $props();
 
+	const modalId = Symbol();
+
+	$effect(() => {
+		if (!show) return;
+		openModalStack.push(modalId);
+		return () => {
+			const index = openModalStack.lastIndexOf(modalId);
+			if (index !== -1) openModalStack.splice(index, 1);
+		};
+	});
+
 	function handleWindowKeydown(event: KeyboardEvent) {
-		if (!show || !closeOnEscape || event.key !== 'Escape') return;
+		if (!show || !closeOnEscape || event.key !== 'Escape' || event.defaultPrevented) return;
+		if (openModalStack[openModalStack.length - 1] !== modalId) return;
 		if (canCloseEscape && !canCloseEscape()) return;
+		event.preventDefault();
 		onClose?.();
 	}
 

@@ -46,7 +46,10 @@
 	}
 
 	function canCloseEscape() {
-		return document.querySelectorAll('[role="dialog"][aria-modal="true"]').length <= 1;
+		return (
+			document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')
+				.length <= 1
+		);
 	}
 </script>
 
