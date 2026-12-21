@@ -17,23 +17,6 @@ vi.mock('$lib/stores/theme.svelte', () => ({
 	}),
 }));
 
-if (!Element.prototype.animate) {
-	Element.prototype.animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim as unknown as Animation;
-	};
-}
-
 describe('Navigation', () => {
 	it('renders an external link to the Javinizer GitHub repository', () => {
 		const { getByRole } = render(Navigation, {

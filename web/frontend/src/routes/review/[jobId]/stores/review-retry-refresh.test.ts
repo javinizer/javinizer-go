@@ -1,12 +1,12 @@
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '$lib/api/client';
 import type { BatchJobResponse } from '$lib/api/types';
-import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { toastStore } from '$lib/stores/toast';
-import type { createReviewState } from './review-state.svelte';
-import Harness from '../../../../../test/harness/ReviewStateHarness.svelte';
+import {
+	createReviewRetryHarness,
+	retryRecoveryKey as recoveryKey,
+} from './review-retry-test-harness';
 
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$lib/query/queries', () => ({ createConfigQuery: () => ({ data: null }) }));
@@ -15,45 +15,12 @@ vi.mock('$lib/stores/websocket', () => ({
 }));
 
 const filePath = '/synthetic/movie.mp4';
-const recoveryKey = 'javinizer.review.applyRecovery.retry-job';
-const clients: QueryClient[] = [];
-function job(update: boolean): BatchJobResponse {
-	return {
-		id: 'retry-job',
-		update,
-		status: 'completed',
-		results: {
-			[filePath]: {
-				file_path: filePath,
-				result_id: 'result',
-				movie_id: 'movie',
-				status: 'completed',
-				movie: { id: 'movie', title: 'Synthetic movie', actresses: [], credits: [] },
-				revision: 1,
-			},
-		},
-		total_files: 1,
-		completed: 1,
-		failed: 0,
-		progress: 100,
-		excluded: {},
-	} as unknown as BatchJobResponse;
-}
+const harness = createReviewRetryHarness({ destination: '/synthetic/destination' });
+const job = (update: boolean): BatchJobResponse =>
+	harness.fixture({ filePath, update, includeCode: false, includeApplyPlan: false });
 
-beforeEach(() => {
-	localStorage.clear();
-	sessionStorage.clear();
-	vi.spyOn(apiClient, 'previewOrganize').mockResolvedValue({} as never);
-	vi.spyOn(apiClient, 'getExistingNFO').mockResolvedValue({} as never);
-});
-afterEach(() => {
-	cleanup();
-	clients.splice(0).forEach((client) => client.clear());
-	vi.restoreAllMocks();
-	localStorage.clear();
-	sessionStorage.clear();
-	toastStore.clear();
-});
+beforeEach(harness.setup);
+afterEach(() => harness.teardown(() => toastStore.clear()));
 
 const cases = (['organize', 'update'] as const).flatMap((operation) =>
 	(['missing', 'write-failed'] as const).flatMap((recovery) =>
@@ -70,26 +37,7 @@ it.each(cases)(
 			.mockResolvedValue({} as never);
 		const save = vi.spyOn(apiClient, 'updateBatchMovie').mockResolvedValue({} as never);
 		const warning = vi.spyOn(toastStore, 'warning');
-		const client = new QueryClient({
-			defaultOptions: {
-				queries: { retry: false, gcTime: 0 },
-				mutations: { retry: false, gcTime: 0 },
-			},
-		});
-		clients.push(client);
-		let state!: ReturnType<typeof createReviewState>;
-		render(
-			Harness,
-			{
-				jobId: 'retry-job',
-				capture: (value) => {
-					state = value;
-				},
-			},
-			{ wrapper: QueryClientWrapper, wrapperProps: { client } },
-		);
-		await waitFor(() => expect(state.job?.id).toBe('retry-job'));
-		state.destinationPath = '/synthetic/destination';
+		const { state } = await harness.mount();
 
 		if (recovery === 'write-failed') {
 			const originalSetItem = Storage.prototype.setItem;

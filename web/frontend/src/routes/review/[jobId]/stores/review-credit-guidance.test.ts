@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -45,7 +46,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 async function mount() {
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: {
 			queries: { retry: false, gcTime: 0 },
 			mutations: { retry: false, gcTime: 0 },
@@ -220,21 +221,27 @@ it('rejects direct guidance navigation during a pending credit mutation', async 
 	expect(state.openCreditGuidance('/synthetic/movie.mp4')).toBe(true);
 });
 
-it.each(['completed', 'failed'])('restores a committed cleanup warning over %s on reload without offering retry', async (priorStatus) => {
-	const job = fixture('a');
-	job.status = 'organized';
-	const path = '/synthetic/movie.mp4';
-	const warning = 'Output committed; backup cleanup pending. Do not re-apply.';
-	job.results[path].status = priorStatus;
-	job.results[path].recovery_warning = warning;
-	vi.mocked(apiClient.getBatchJob).mockResolvedValue(job);
-	const apply = vi.spyOn(apiClient, 'organizeBatchJob').mockResolvedValue({} as never);
-	const { state } = await mount();
-	expect(state.organizeStatus).toBe('completed');
-	expect(state.displayedFileStatuses.get(path)).toEqual({ status: 'success', recovery_warning: warning });
-	expect(state.canRetryFailed).toBe(false);
-	expect(apply).not.toHaveBeenCalled();
-});
+it.each(['completed', 'failed'])(
+	'restores a committed cleanup warning over %s on reload without offering retry',
+	async (priorStatus) => {
+		const job = fixture('a');
+		job.status = 'organized';
+		const path = '/synthetic/movie.mp4';
+		const warning = 'Output committed; backup cleanup pending. Do not re-apply.';
+		job.results[path].status = priorStatus;
+		job.results[path].recovery_warning = warning;
+		vi.mocked(apiClient.getBatchJob).mockResolvedValue(job);
+		const apply = vi.spyOn(apiClient, 'organizeBatchJob').mockResolvedValue({} as never);
+		const { state } = await mount();
+		expect(state.organizeStatus).toBe('completed');
+		expect(state.displayedFileStatuses.get(path)).toEqual({
+			status: 'success',
+			recovery_warning: warning,
+		});
+		expect(state.canRetryFailed).toBe(false);
+		expect(apply).not.toHaveBeenCalled();
+	},
+);
 
 it('keeps ordinary failed siblings distinct from committed cleanup warnings on reload', async () => {
 	const job = fixture('a');
@@ -242,8 +249,11 @@ it('keeps ordinary failed siblings distinct from committed cleanup warnings on r
 	const path = '/synthetic/movie.mp4';
 	job.results[path].recovery_warning = 'Output committed; cleanup pending.';
 	job.results['/synthetic/failed.mp4'] = {
-		...job.results[path], file_path: '/synthetic/failed.mp4',
-		status: 'failed', error: 'Permission denied', recovery_warning: undefined,
+		...job.results[path],
+		file_path: '/synthetic/failed.mp4',
+		status: 'failed',
+		error: 'Permission denied',
+		recovery_warning: undefined,
 	};
 	vi.mocked(apiClient.getBatchJob).mockResolvedValue(job);
 	const { state } = await mount();

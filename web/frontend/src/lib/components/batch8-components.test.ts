@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import ScreenshotManager from '$lib/components/ScreenshotManager.svelte';
 import FileBrowser from '$lib/components/FileBrowser.svelte';
@@ -163,7 +163,7 @@ describe('P2-88 Home dashboard reads localStorage paths even when /api/v1/cwd re
 		vi.spyOn(apiClient, 'listActresses').mockResolvedValue({ actresses: [], total: 0 } as never);
 		vi.spyOn(apiClient, 'getCurrentWorkingDirectory').mockResolvedValue({ path: '' });
 
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const client = createTestQueryClient();
 		const view = render(HomePage, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 
 		await waitFor(() => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
 import { toastStore } from '$lib/stores/toast';
@@ -15,7 +16,7 @@ let client: QueryClient;
 const config = { ui: { language: 'en' }, scrapers: {}, metadata: {} } as Config;
 beforeEach(() => {
 	vi.resetAllMocks();
-	client = new QueryClient({
+	client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
 	vi.mocked(apiClient.getConfig).mockResolvedValue(config);

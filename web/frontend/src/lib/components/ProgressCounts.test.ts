@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { writable } from 'svelte/store';
 import type { BatchJobResponse, ProgressMessage } from '$lib/api/types';
 import QueryClientWrapper from './QueryClientWrapper.svelte';
@@ -102,7 +103,7 @@ function publish(
 }
 
 function renderConsumers(rest = job()) {
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: { queries: { retry: false, enabled: false } },
 	});
 	clients.push(client);
@@ -175,23 +176,6 @@ beforeEach(() => {
 			throw new Error('Unexpected WebSocket connection');
 		}),
 	);
-	// jsdom lacks the animation API used by Svelte transitions.
-	if (!Element.prototype.animate) {
-		Object.defineProperty(Element.prototype, 'animate', {
-			value: () => {},
-			configurable: true,
-			writable: true,
-		});
-	}
-	vi.spyOn(Element.prototype, 'animate').mockImplementation(() => {
-		const animation = {
-			onfinish: null as (() => void) | null,
-			cancel() {},
-			finished: Promise.resolve(),
-		};
-		queueMicrotask(() => animation.onfinish?.());
-		return animation as unknown as Animation;
-	});
 });
 
 afterEach(() => {

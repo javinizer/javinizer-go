@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -39,7 +40,9 @@ it('mounts persisted sorting and wires all catalog filters through the rendered 
 		ACTRESS_SORT_STORAGE_KEY,
 		JSON.stringify({ sortBy: 'dmm_id', sortOrder: 'desc' }),
 	);
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const client = createTestQueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
 	clients.push(client);
 	const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 	await waitFor(() =>
@@ -102,7 +105,7 @@ it('distinguishes form reset from search clear on a filtered search page', async
 		return { actresses, count: 20, total: 60, limit: 20, offset };
 	});
 	// Match the application's default cache behavior (no staleTime override).
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const client = createTestQueryClient();
 	clients.push(client);
 	const view = render(Page, {}, { wrapper: QueryClientWrapper, wrapperProps: { client } });
 	const last = () => vi.mocked(apiClient.listActresses).mock.lastCall?.[0];

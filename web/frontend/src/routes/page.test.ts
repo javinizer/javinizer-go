@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { render } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
 import { readable } from 'svelte/store';
 import HomePage from './+page.svelte';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
@@ -24,23 +24,6 @@ vi.mock('$lib/stores/websocket', () => ({
 		messagesByFile: {},
 	}),
 }));
-
-if (!Element.prototype.animate) {
-	Element.prototype.animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim as unknown as Animation;
-	};
-}
 
 const mod = await import('$lib/api/client');
 const apiClient = vi.mocked(mod.apiClient);
@@ -73,9 +56,7 @@ describe('Home dashboard', () => {
 	});
 
 	it('renders an external GitHub repository link in the footer', () => {
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false } },
-		});
+		const client = createTestQueryClient();
 		const { getByRole } = render(
 			HomePage,
 			{},

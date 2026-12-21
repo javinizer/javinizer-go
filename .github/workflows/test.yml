@@ -1727,45 +1727,14 @@ jobs:
         go-version-file: ${{ env.GO_VERSION_FILE }}
         cache: true
 
-    - name: Set up Node.js
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
-      with:
-        node-version: '22'
-        cache: npm
-        cache-dependency-path: web/frontend/package-lock.json
-
-    - name: Install frontend dependencies
-      run: npm ci --prefix web/frontend
-
     - name: Download Go dependencies
       run: go mod download
 
     - name: Build E2E backend binary
       run: go build -o bin/javinizer-e2e ./cmd/javinizer-e2e
 
-    - name: Cache Playwright browsers
-      id: playwright-cache
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-      with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
-
-    - &install-playwright
-      name: Install Playwright browsers
-      working-directory: web/frontend
-      shell: bash
-      run: |
-        set -euo pipefail
-        if [[ -s /etc/apt/sources.list.d/ubuntu.sources ]]; then
-          apt_config=$(sudo mktemp /etc/apt/apt.conf.d/99playwrightXXXXXXXX)
-          trap 'sudo rm -f -- "$apt_config"' EXIT
-          printf '%s\n' 'Dir::Etc::sourcelist "sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' | sudo tee "$apt_config" >/dev/null
-        fi
-        if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-          npx playwright install --with-deps chromium
-        else
-          npx playwright install-deps chromium
-        fi
+    - name: Setup Playwright
+      uses: ./.github/actions/setup-playwright
 
     - name: Run fullstack E2E suite
       id: fullstack
@@ -1804,27 +1773,11 @@ jobs:
         go-version-file: ${{ env.GO_VERSION_FILE }}
         cache: true
 
-    - name: Set up Node.js
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
-      with:
-        node-version: '22'
-        cache: npm
-        cache-dependency-path: web/frontend/package-lock.json
-
-    - name: Install frontend dependencies
-      run: npm ci --prefix web/frontend
-
     - name: Download Go dependencies
       run: go mod download
 
-    - name: Cache Playwright browsers
-      id: playwright-cache
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-      with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
-
-    - *install-playwright
+    - name: Setup Playwright
+      uses: ./.github/actions/setup-playwright
 
     - name: Run offline name sync lifecycle suite
       id: offline_sync
@@ -1867,24 +1820,8 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Set up Node.js
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
-      with:
-        node-version: '22'
-        cache: npm
-        cache-dependency-path: web/frontend/package-lock.json
-
-    - name: Install frontend dependencies
-      run: npm ci --prefix web/frontend
-
-    - name: Cache Playwright browsers
-      id: playwright-cache
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-      with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
-
-    - *install-playwright
+    - name: Setup Playwright
+      uses: ./.github/actions/setup-playwright
 
     - name: Build frontend
       run: npm run build --prefix web/frontend
@@ -1949,27 +1886,11 @@ jobs:
         go-version-file: ${{ env.GO_VERSION_FILE }}
         cache: true
 
-    - name: Set up Node.js
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
-      with:
-        node-version: '22'
-        cache: npm
-        cache-dependency-path: web/frontend/package-lock.json
-
-    - name: Install frontend dependencies
-      run: npm ci --prefix web/frontend
-
     - name: Download Go dependencies
       run: go mod download
 
-    - name: Cache Playwright browsers
-      id: playwright-cache
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-      with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ hashFiles('web/frontend/package-lock.json') }}
-
-    - *install-playwright
+    - name: Setup Playwright
+      uses: ./.github/actions/setup-playwright
 
     - name: Run static-flavor E2E suite
       id: run-static-e2e

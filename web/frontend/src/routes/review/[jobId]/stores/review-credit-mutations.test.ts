@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import { apiClient } from '$lib/api/client';
@@ -45,7 +46,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 async function mount() {
-	const client = new QueryClient({
+	const client = createTestQueryClient({
 		defaultOptions: {
 			queries: { retry: false, gcTime: 0 },
 			mutations: { retry: false, gcTime: 0 },
@@ -201,7 +202,9 @@ it('refuses credit mutations during an ordinary save or Apply', async () => {
 	const save = state.saveAllEdits();
 	await waitFor(() => expect(state.isSavingEdits).toBe(true));
 	expect(state.beginCreditMutation('credit:41', 'a')).toBeNull();
-	const apply = vi.spyOn(apiClient, 'organizeBatchJob').mockResolvedValue({ apply_generation: 1 } as never);
+	const apply = vi
+		.spyOn(apiClient, 'organizeBatchJob')
+		.mockResolvedValue({ apply_generation: 1 } as never);
 	await state.organizeAll();
 	expect(apply).not.toHaveBeenCalled();
 	saving.resolve({} as never);
@@ -313,6 +316,7 @@ it('blocks new credit writes during a standalone authoritative refresh', async (
 	vi.mocked(apiClient.getBatchJob).mockReturnValueOnce(refresh.promise);
 	const loading = state.retryLoad();
 	expect(state.beginCreditMutation('credit:41', 'a')).toBeNull();
-	refresh.resolve(fixture('a')); await loading;
+	refresh.resolve(fixture('a'));
+	await loading;
 	expect(state.creditWritesBlocked).toBe(false);
 });

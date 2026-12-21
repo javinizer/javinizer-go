@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import UpdateIndicator from './UpdateIndicator.svelte';
 import QueryClientWrapper from './QueryClientWrapper.svelte';
@@ -21,29 +22,6 @@ const mod = await import('$lib/api/client');
 const mockGetVersionStatus = vi.mocked(mod.apiClient.getVersionStatus);
 const mockCheckVersion = vi.mocked(mod.apiClient.checkVersion);
 const mockUpgradeDesktop = vi.mocked(mod.apiClient.upgradeDesktop);
-
-// jsdom lacks the Web Animations API; Svelte's `transition:fly` (popover intro)
-// calls element.animate(). Stub it so the open path runs under vitest.
-if (!Element.prototype.animate) {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	(Element.prototype as any).animate = function () {
-		const anim = {
-			onfinish: null as (() => void) | null,
-			oncancel: null as (() => void) | null,
-			effect: null as unknown,
-			playState: 'finished' as const,
-			currentTime: 0,
-			cancel() {},
-			finish() {
-				anim.onfinish?.();
-			},
-			addEventListener() {},
-			removeEventListener() {},
-		};
-		queueMicrotask(() => anim.onfinish?.());
-		return anim;
-	};
-}
 
 function makeStatus(overrides: Partial<VersionStatusResponse> = {}): VersionStatusResponse {
 	return {
@@ -69,7 +47,7 @@ function makeStatus(overrides: Partial<VersionStatusResponse> = {}): VersionStat
 // Each test gets a fresh QueryClient (via the wrapper) so cached state from one
 // test can't bleed into the next. The wrapper provides the svelte-query context
 // UpdateIndicator reads via useQueryClient().
-import { QueryClient } from '@tanstack/svelte-query';
+import type { QueryClient } from '@tanstack/svelte-query';
 function renderWithClient(status: VersionStatusResponse | null) {
 	if (status !== null) {
 		mockGetVersionStatus.mockResolvedValue(status);
@@ -81,7 +59,7 @@ function renderWithClient(status: VersionStatusResponse | null) {
 		{},
 		{
 			wrapper: QueryClientWrapper,
-			wrapperProps: { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+			wrapperProps: { client: createTestQueryClient() },
 		},
 	);
 }

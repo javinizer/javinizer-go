@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createTestQueryClient } from '$lib/test-setup';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import {
 	setPendingScrape,
@@ -23,7 +23,7 @@ vi.mock('$lib/stores/background-job.svelte', () => ({
 	startJob: vi.fn(),
 }));
 
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const client = createTestQueryClient();
 const mod = await import('$lib/api/client');
 const bg = await import('$lib/stores/background-job.svelte');
 const mockBatchScrape = vi.mocked(mod.apiClient.batchScrape);

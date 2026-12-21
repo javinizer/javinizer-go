@@ -295,30 +295,8 @@ jobs:
           go-version-file: ${{ env.GO_VERSION_FILE }}
           cache: false
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf web/dist
-          mkdir -p web/dist
-          cp -R .artifacts/web-dist/. web/dist/
-
-      - name: Verify embedded web bundle
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f web/dist/index.html
-          test -d web/dist/_app
-          if grep -q "Javinizer Web UI Placeholder" web/dist/index.html; then
-            echo "Placeholder web bundle detected in release build input"
-            exit 1
-          fi
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Install build dependencies
         if: runner.os == 'Linux' && matrix.build_deps != ''
@@ -382,30 +360,8 @@ jobs:
           go-version-file: ${{ env.GO_VERSION_FILE }}
           cache: false
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf web/dist
-          mkdir -p web/dist
-          cp -R .artifacts/web-dist/. web/dist/
-
-      - name: Verify embedded web bundle
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f web/dist/index.html
-          test -d web/dist/_app
-          if grep -q "Javinizer Web UI Placeholder" web/dist/index.html; then
-            echo "Placeholder web bundle detected in release build input"
-            exit 1
-          fi
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Build AMD64 and ARM64 binaries
         shell: bash
@@ -460,33 +416,8 @@ jobs:
           go-version-file: ${{ env.GO_VERSION_FILE }}
           cache: false
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: pwsh
-        run: |
-          if (Test-Path web/dist) {
-            Remove-Item web/dist -Recurse -Force
-          }
-          New-Item -ItemType Directory -Force -Path web/dist | Out-Null
-          Copy-Item .artifacts/web-dist/* web/dist -Recurse -Force
-
-      - name: Verify embedded web bundle
-        shell: pwsh
-        run: |
-          if (-not (Test-Path web/dist/index.html)) {
-            throw "web/dist/index.html is missing"
-          }
-          if (-not (Test-Path web/dist/_app)) {
-            throw "web/dist/_app is missing"
-          }
-          if (Select-String -Path web/dist/index.html -Pattern 'Javinizer Web UI Placeholder' -Quiet) {
-            throw "Placeholder web bundle detected in release build input"
-          }
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Build binary
         shell: pwsh
@@ -525,30 +456,8 @@ jobs:
           go-version-file: ${{ env.GO_VERSION_FILE }}
           cache: false
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf web/dist
-          mkdir -p web/dist
-          cp -R .artifacts/web-dist/. web/dist/
-
-      - name: Verify embedded web bundle
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f web/dist/index.html
-          test -d web/dist/_app
-          if grep -q "Javinizer Web UI Placeholder" web/dist/index.html; then
-            echo "Placeholder web bundle detected in release build input"
-            exit 1
-          fi
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Build AMD64 and ARM64 desktop binaries
         shell: bash
@@ -624,33 +533,8 @@ jobs:
           go-version-file: ${{ env.GO_VERSION_FILE }}
           cache: false
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: pwsh
-        run: |
-          if (Test-Path web/dist) {
-            Remove-Item web/dist -Recurse -Force
-          }
-          New-Item -ItemType Directory -Force -Path web/dist | Out-Null
-          Copy-Item .artifacts/web-dist/* web/dist -Recurse -Force
-
-      - name: Verify embedded web bundle
-        shell: pwsh
-        run: |
-          if (-not (Test-Path web/dist/index.html)) {
-            throw "web/dist/index.html is missing"
-          }
-          if (-not (Test-Path web/dist/_app)) {
-            throw "web/dist/_app is missing"
-          }
-          if (Select-String -Path web/dist/index.html -Pattern 'Javinizer Web UI Placeholder' -Quiet) {
-            throw "Placeholder web bundle detected in release build input"
-          }
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Embed Windows icon
         shell: pwsh
@@ -723,30 +607,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
 
-      - name: Download web assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: web-dist
-          path: .artifacts/web-dist
-
-      - name: Restore web assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf web/dist
-          mkdir -p web/dist
-          cp -R .artifacts/web-dist/. web/dist/
-
-      - name: Verify embedded web bundle
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f web/dist/index.html
-          test -d web/dist/_app
-          if grep -q "Javinizer Web UI Placeholder" web/dist/index.html; then
-            echo "Placeholder web bundle detected in release build input"
-            exit 1
-          fi
+      - name: Restore and verify web assets
+        uses: ./.github/actions/restore-web-assets
 
       - name: Build desktop binary
         shell: bash

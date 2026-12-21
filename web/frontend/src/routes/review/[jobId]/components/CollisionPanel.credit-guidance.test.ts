@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { QueryClient } from '@tanstack/svelte-query';
+import { createTestQueryClient } from '$lib/test-setup';
+import type { QueryClient } from '@tanstack/svelte-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import QueryClientWrapper from '$lib/components/QueryClientWrapper.svelte';
 import CollisionPanel from './CollisionPanel.svelte';
@@ -15,7 +16,9 @@ afterEach(() => {
 	clients.splice(0).forEach((client) => client.clear());
 });
 function mount(cachedCollisions?: unknown[]) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const client = createTestQueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
 	clients.push(client);
 	if (cachedCollisions)
 		client.setQueryData(['collisions', 'movie-1'], { collisions: cachedCollisions });
