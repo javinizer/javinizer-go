@@ -17,7 +17,7 @@ import (
 )
 
 func TestHistoryRevertReportsMixedFilesystemOutcomes(t *testing.T) {
-	path, db := setupRevertMissDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)

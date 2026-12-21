@@ -1051,7 +1051,6 @@ func TestTokenAuth_LastUsedAtNotUpdatedForSession(t *testing.T) {
 }
 
 func TestRequireTokenOrSession_ExportedWrapper(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	testRouter := gin.New()
 	called := false
 	testRouter.GET("/test", RequireTokenOrSession(nil), func(c *gin.Context) { called = true })
@@ -1101,7 +1100,6 @@ func TestRequireTokenOrSession_WhitespaceOnlyToken(t *testing.T) {
 }
 
 func TestRequireTokenOrSession_ContextValuesSetOnTokenAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, deps := setupTokenAuthTestServer(t)
 	fullToken := createTestToken(t, deps)
 
@@ -1136,8 +1134,6 @@ func TestRequireTokenOrSession_ContextValuesSetOnTokenAuth(t *testing.T) {
 }
 
 func TestRequireTokenOrSession_ContextValuesSetOnSessionAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-bootstrap-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")

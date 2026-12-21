@@ -23,7 +23,6 @@ import (
 // --- loginAuth: nil deps returns 503 ---
 
 func TestLoginAuth_Miss_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/login", loginAuth(nil))
 
@@ -39,7 +38,6 @@ func TestLoginAuth_Miss_NilDeps(t *testing.T) {
 // --- loginAuth: nil auth returns 503 ---
 
 func TestLoginAuth_Miss_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{}
 	rt := testkit.GetTestRuntime(deps)
 	deps.Auth = nil
@@ -58,7 +56,6 @@ func TestLoginAuth_Miss_NilAuth(t *testing.T) {
 // --- loginAuth: invalid JSON body ---
 
 func TestLoginAuth_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -82,7 +79,6 @@ func TestLoginAuth_Miss_InvalidJSON(t *testing.T) {
 // --- loginAuth: not initialized returns 503 ---
 
 func TestLoginAuth_Miss_NotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -107,7 +103,6 @@ func TestLoginAuth_Miss_NotInitialized(t *testing.T) {
 // --- loginAuth: wrong credentials returns 401 ---
 
 func TestLoginAuth_Miss_WrongCredentials(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -132,7 +127,6 @@ func TestLoginAuth_Miss_WrongCredentials(t *testing.T) {
 // --- loginAuth: rate limited returns 429 ---
 
 func TestLoginAuth_Miss_RateLimited(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -168,7 +162,6 @@ func TestLoginAuth_Miss_RateLimited(t *testing.T) {
 // --- getAuthStatus: nil deps returns initialized+authenticated (no auth configured) ---
 
 func TestGetAuthStatus_Miss_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/status", getAuthStatus(nil))
 
@@ -183,7 +176,6 @@ func TestGetAuthStatus_Miss_NilDeps(t *testing.T) {
 // --- getAuthStatus: nil auth fails closed (503) ---
 
 func TestGetAuthStatus_Miss_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{}
 	rt := testkit.GetTestRuntime(deps)
 	deps.Auth = nil
@@ -201,7 +193,6 @@ func TestGetAuthStatus_Miss_NilAuth(t *testing.T) {
 // --- getAuthStatus: not initialized returns initialized=false ---
 
 func TestGetAuthStatus_Miss_NotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -229,7 +220,6 @@ func TestGetAuthStatus_Miss_NotInitialized(t *testing.T) {
 // --- getAuthStatus: initialized + no cookie = not authenticated ---
 
 func TestGetAuthStatus_Miss_NoCookieNotAuthenticated(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -257,7 +247,6 @@ func TestGetAuthStatus_Miss_NoCookieNotAuthenticated(t *testing.T) {
 // --- getAuthStatus: initialized + valid cookie = authenticated ---
 
 func TestGetAuthStatus_Miss_ValidCookieAuthenticated(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -291,7 +280,6 @@ func TestGetAuthStatus_Miss_ValidCookieAuthenticated(t *testing.T) {
 // --- setupAuth: nil deps returns 503 ---
 
 func TestSetupAuth_Miss_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/setup", setupAuth(nil))
 
@@ -307,7 +295,6 @@ func TestSetupAuth_Miss_NilDeps(t *testing.T) {
 // --- setupAuth: nil auth returns 503 ---
 
 func TestSetupAuth_Miss_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{}
 	rt := testkit.GetTestRuntime(deps)
 	deps.Auth = nil
@@ -326,7 +313,6 @@ func TestSetupAuth_Miss_NilAuth(t *testing.T) {
 // --- setupAuth: invalid JSON body ---
 
 func TestSetupAuth_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -350,7 +336,6 @@ func TestSetupAuth_Miss_InvalidJSON(t *testing.T) {
 // --- logoutAuth: nil deps does not panic ---
 
 func TestLogoutAuth_Miss_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/logout", logoutAuth(nil))
 
@@ -364,7 +349,6 @@ func TestLogoutAuth_Miss_NilDeps(t *testing.T) {
 // --- logoutAuth: nil auth does not panic ---
 
 func TestLogoutAuth_Miss_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{}
 	rt := testkit.GetTestRuntime(deps)
 	deps.Auth = nil
@@ -381,7 +365,6 @@ func TestLogoutAuth_Miss_NilAuth(t *testing.T) {
 // --- requireTokenOrSession: nil auth with cookie still fails closed (503) ---
 
 func TestRequireTokenOrSession_Miss_NilAuthWithCookie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{}
 	rt := testkit.GetTestRuntime(deps)
 	deps.Auth = nil
@@ -402,7 +385,6 @@ func TestRequireTokenOrSession_Miss_NilAuthWithCookie(t *testing.T) {
 // --- requireTokenOrSession: initialized but non-NotFound session error ---
 
 func TestRequireTokenOrSession_Miss_SessionNonInvalidError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -478,7 +460,6 @@ func TestIsSecureRequest_Miss_ForwardedProtoHTTP(t *testing.T) {
 // --- setSessionCookie: non-persistent session has no MaxAge ---
 
 func TestSetSessionCookie_Miss_NonPersistent(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		setSessionCookie(c, "session-value", time.Hour, false, nil)
@@ -504,7 +485,6 @@ func TestSetSessionCookie_Miss_NonPersistent(t *testing.T) {
 // --- setSessionCookie: persistent session has MaxAge ---
 
 func TestSetSessionCookie_Miss_Persistent(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		setSessionCookie(c, "session-value", 2*time.Hour, true, nil)
@@ -530,7 +510,6 @@ func TestSetSessionCookie_Miss_Persistent(t *testing.T) {
 // --- clearSessionCookie: sets negative MaxAge ---
 
 func TestClearSessionCookie_Miss_SetsNegativeMaxAge(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		clearSessionCookie(c, nil)
@@ -556,7 +535,6 @@ func TestClearSessionCookie_Miss_SetsNegativeMaxAge(t *testing.T) {
 // --- setupAuth: login failure after successful setup ---
 
 func TestSetupAuth_Miss_LoginFailsAfterSetup(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")

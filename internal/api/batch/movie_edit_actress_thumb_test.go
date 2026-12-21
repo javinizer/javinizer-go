@@ -20,7 +20,6 @@ import (
 // merge is deliberately fill-only for scraper data, so an explicit user edit has
 // to travel through the identity-edit plan instead of being discarded.
 func TestUpdateBatchMoviePersistsActressThumbnailEdit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	ctx := context.Background()
 

@@ -17,7 +17,6 @@ import (
 
 func postRegisteredMerge(t *testing.T, repo database.ActressRepositoryInterface, targetID, sourceID uint, resolutions map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	group := router.Group("/api/v1")
 	RegisterRoutes(group, group, ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}})

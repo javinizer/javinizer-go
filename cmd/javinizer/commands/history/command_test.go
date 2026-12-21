@@ -1,14 +1,14 @@
 package history_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/history"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -18,44 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-
-	return <-outC, <-errC
-}
 
 func setupHistoryTestDB(t *testing.T) (configPath string, dbPath string) {
 	t.Helper()
@@ -104,7 +66,7 @@ func TestRunHistoryList_Empty(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -139,7 +101,7 @@ func TestRunHistoryList_MultipleOperations(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -179,7 +141,7 @@ func TestRunHistoryList_WithLimit(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list", "-n", "3"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -213,7 +175,7 @@ func TestRunHistoryList_FilterByOperation(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list", "-o", "scrape"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -249,7 +211,7 @@ func TestRunHistoryList_FilterByStatus(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list", "-s", "success"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -282,7 +244,7 @@ func TestRunHistoryList_DryRunFlag(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -302,7 +264,7 @@ func TestRunHistoryStats_Empty(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -342,7 +304,7 @@ func TestRunHistoryStats_MultipleOperations(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -385,7 +347,7 @@ func TestRunHistoryStats_Percentages(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -421,7 +383,7 @@ func TestRunHistoryMovie_Success(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-001"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -458,7 +420,7 @@ func TestRunHistoryMovie_NotFound(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-999"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -490,7 +452,7 @@ func TestRunHistoryMovie_WithPaths(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-001"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -523,7 +485,7 @@ func TestRunHistoryMovie_WithError(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-001"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -543,7 +505,7 @@ func TestRunHistoryClean_NoRecords(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "clean"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -576,7 +538,7 @@ func TestRunHistoryClean_WithRecords(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "clean"})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err = rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -606,7 +568,7 @@ func TestRunHistoryClean_CustomDays(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "clean", "-d", "7"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -639,7 +601,7 @@ func TestRunHistoryMovie_AllFields(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err = rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -676,7 +638,7 @@ func TestRunHistoryMovie_FailedStatus(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err = rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -718,7 +680,7 @@ func TestRunHistoryMovie_RevertedStatus(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err = rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -752,7 +714,7 @@ func TestRunHistoryMovie_EmptyMetadata(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "movie", "IPX-123"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err = rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -771,7 +733,7 @@ func TestRunHistoryStats_EmptyDatabase(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -826,7 +788,7 @@ func TestRunHistoryStats_MultipleOperationTypes(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -871,7 +833,7 @@ func TestRunHistoryStats_TimeRanges(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})

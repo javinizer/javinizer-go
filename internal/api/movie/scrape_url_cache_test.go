@@ -27,7 +27,6 @@ func (s *urlPageSource) ScrapeURL(context.Context, string) (*models.ScraperResul
 }
 
 func TestScrapeByURLWithoutForceReplacesStaleSavedMovie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Scrapers.Priority = []string{"r18dev"}

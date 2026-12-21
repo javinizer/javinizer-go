@@ -2,41 +2,16 @@ package token
 
 import (
 	"bytes"
-	"context"
-	"github.com/javinizer/javinizer-go/internal/testutil"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// setupTokenBoostDB creates a test config + migrated DB for coverage tests.
-func setupTokenBoostDB(t *testing.T) string {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	require.NoError(t, db.Close())
-	return configPath
-}
-
 // TestRunCreate_NamedToken tests creating a token with an explicit name via RunCreate.
 func TestRunCreate_NamedToken(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	cmd := newCreateCommand()
 	require.NoError(t, cmd.Flags().Set("name", "boost-token"))
 
@@ -49,7 +24,7 @@ func TestRunCreate_NamedToken(t *testing.T) {
 
 // TestRunCreate_UnnamedToken tests creating a token without a name.
 func TestRunCreate_UnnamedToken(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	cmd := newCreateCommand()
 
 	result, err := RunCreate(cmd, nil, configPath)
@@ -58,18 +33,9 @@ func TestRunCreate_UnnamedToken(t *testing.T) {
 	assert.NotEmpty(t, result.Token)
 }
 
-// TestRunCreate_InvalidConfig tests RunCreate with invalid config path.
-func TestRunCreate_InvalidConfig(t *testing.T) {
-	cmd := newCreateCommand()
-	configPath := testutil.UnreachableConfigPath(t)
-	result, err := RunCreate(cmd, nil, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-}
-
 // TestRunCreate_TextOutput tests the text output path of runCreate (non-JSON).
 func TestRunCreate_TextOutput(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	cmd := newCreateCommand()
 	require.NoError(t, cmd.Flags().Set("name", "text-output"))
 
@@ -90,7 +56,7 @@ func TestRunCreate_TextOutput(t *testing.T) {
 
 // TestRunRevoke_ByIDDirect tests RunRevoke with a full UUID.
 func TestRunRevoke_ByIDDirect(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create token first
 	createCmd := newCreateCommand()
@@ -106,7 +72,7 @@ func TestRunRevoke_ByIDDirect(t *testing.T) {
 
 // TestRunRevoke_PrefixTooShort tests error when prefix is too short.
 func TestRunRevoke_PrefixTooShort(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	result, err := RunRevoke(&cobra.Command{}, []string{"jv_abc"}, configPath)
 	assert.Error(t, err)
 	assert.Nil(t, result)
@@ -115,7 +81,7 @@ func TestRunRevoke_PrefixTooShort(t *testing.T) {
 
 // TestRunRevoke_PrefixNotFound tests error when prefix doesn't match.
 func TestRunRevoke_PrefixNotFound(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	result, err := RunRevoke(&cobra.Command{}, []string{"jv_abcdef12"}, configPath)
 	assert.Error(t, err)
 	assert.Nil(t, result)
@@ -124,7 +90,7 @@ func TestRunRevoke_PrefixNotFound(t *testing.T) {
 
 // TestRunList_AfterCreate tests that list returns tokens after creation.
 func TestRunList_AfterCreate(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token
 	createCmd := newCreateCommand()
@@ -139,7 +105,7 @@ func TestRunList_AfterCreate(t *testing.T) {
 
 // TestRunList_Empty tests that list returns empty when no tokens exist.
 func TestRunList_Empty(t *testing.T) {
-	configPath := setupTokenBoostDB(t)
+	configPath := setupMissTestDB(t)
 	result, err := RunList(&cobra.Command{}, nil, configPath)
 	require.NoError(t, err)
 	assert.Empty(t, result)

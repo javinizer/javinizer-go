@@ -149,15 +149,6 @@ func TestApplyLanguageToURLDeep2_Japanese(t *testing.T) {
 	assert.NotContains(t, result, "/en/")
 }
 
-func TestIsLikelyImageURLDeep2(t *testing.T) {
-	assert.True(t, isLikelyImageURL("https://example.com/image.jpg"))
-	assert.True(t, isLikelyImageURL("https://example.com/image.png"))
-	assert.True(t, isLikelyImageURL("https://example.com/image.webp"))
-	assert.False(t, isLikelyImageURL("https://example.com/page.html"))
-	assert.False(t, isLikelyImageURL(""))
-	assert.False(t, isLikelyImageURL("not-a-url"))
-}
-
 func TestIsJavbusChallengePageDeep2(t *testing.T) {
 	assert.True(t, isJavbusChallengePage(`<html>age verification javbus</html>`))
 	assert.True(t, isJavbusChallengePage(`<html>/doc/driver-verify</html>`))

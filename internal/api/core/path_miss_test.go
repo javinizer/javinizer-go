@@ -100,10 +100,6 @@ func TestPathValidator_IsAllowed_Miss_CanonicalizeError(t *testing.T) {
 
 // --- PathValidator.canonicalizePath: non-NotExist error returns ErrPathUnresolvable ---
 
-func TestPathValidator_CanonicalizePath_Miss_NonNotExistError(t *testing.T) {
-	t.Skip("requires statErrorFs which is in same package")
-}
-
 // --- NewPathValidatorWithUNC: creates validator with UNC settings ---
 
 func TestNewPathValidatorWithUNC_Miss_CreatesValidator(t *testing.T) {

@@ -20,7 +20,6 @@ import (
 )
 
 func TestMiss6_PreviewOrganize_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -46,7 +45,6 @@ func TestMiss6_PreviewOrganize_InvalidJSON(t *testing.T) {
 }
 
 func TestMiss6_PreviewOrganize_MovieNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -78,7 +76,6 @@ func TestMiss6_PreviewOrganize_MovieNotFound(t *testing.T) {
 // --- previewOrganize: invalid JSON body ---
 
 func TestMiss7_PreviewOrganize_DeniedDirectory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -112,7 +109,6 @@ func TestMiss7_PreviewOrganize_DeniedDirectory(t *testing.T) {
 // --- previewOrganize: preview mode with denied directory ---
 
 func TestMiss7_PreviewOrganize_InvalidOperationMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -139,7 +135,6 @@ func TestMiss7_PreviewOrganize_InvalidOperationMode(t *testing.T) {
 }
 
 func TestMiss7_PreviewOrganize_PreviewModeDeniedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -173,7 +168,6 @@ func TestMiss7_PreviewOrganize_PreviewModeDeniedDir(t *testing.T) {
 // --- previewOrganize: invalid operation mode ---
 
 func TestPreviewOrganize_InPlaceModeAllowedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -224,7 +218,6 @@ func TestPreviewOrganize_InPlaceModeAllowedDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -242,7 +235,6 @@ func TestPreviewOrganize_InvalidJSON(t *testing.T) {
 }
 
 func TestPreviewOrganize_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -276,7 +268,6 @@ func TestPreviewOrganize_JobNotFound(t *testing.T) {
 }
 
 func TestPreviewOrganize_Miss2_MovieFromResults(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -326,7 +317,6 @@ func TestPreviewOrganize_Miss2_MovieFromResults(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_Miss2_MultipartSort(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -381,7 +371,6 @@ func TestPreviewOrganize_Miss2_MultipartSort(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_Miss2_NilMovieFromResultsNoOverride(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -432,7 +421,6 @@ func TestPreviewOrganize_Miss2_NilMovieFromResultsNoOverride(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_Miss2_OrganizeModeDeniedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -473,7 +461,6 @@ func TestPreviewOrganize_Miss2_OrganizeModeDeniedDir(t *testing.T) {
 }
 
 func TestPreviewOrganize_Miss2_PreviewModeDeniedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -518,7 +505,6 @@ func TestPreviewOrganize_Miss2_PreviewModeDeniedDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPreviewOrganize_MovieNotFoundInJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -554,7 +540,6 @@ func TestPreviewOrganize_MovieNotFoundInJob(t *testing.T) {
 }
 
 func TestPreviewOrganize_MovieOverrideInRequest(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{

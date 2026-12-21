@@ -6,9 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestMain(m *testing.M) {
+	gin.SetMode(gin.TestMode)
 	os.Exit(runBatchTests(m))
 }
 

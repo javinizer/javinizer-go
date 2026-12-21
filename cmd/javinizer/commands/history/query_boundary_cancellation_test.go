@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -50,7 +52,7 @@ func cancelAfterHistoryQuery(t *testing.T, ctx context.Context, cancel context.C
 
 func setupQueryBoundaryHistory(t *testing.T) (string, *database.DB) {
 	t.Helper()
-	path, db := setupMiss2TestDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -74,7 +76,7 @@ func TestHistoryQueryBoundaryCleanupCancellation(t *testing.T) {
 	cmd.SetContext(ctx)
 	cmd.Flags().Int("days", 30, "")
 	var runErr error
-	output := captureMiss2Output(t, func() { runErr = runHistoryClean(cmd, nil, path) })
+	output, _ := testutil.CaptureOutput(t, func() { runErr = runHistoryClean(cmd, nil, path) })
 	require.EqualValues(t, 1, hits.Load(), "cancel only after the real cleanup DELETE succeeds")
 	require.ErrorIs(t, runErr, context.Canceled)
 	require.ErrorContains(t, runErr, "failed to count records")
@@ -121,7 +123,7 @@ func TestHistoryQueryBoundaryBatchStatusCancellation(t *testing.T) {
 			cmd.SetContext(ctx)
 			cmd.Flags().String("scrape-ids", op.MovieID, "")
 			var runErr error
-			output := captureMiss2Output(t, func() {
+			output, _ := testutil.CaptureOutput(t, func() {
 				if selectiveRevert {
 					runErr = runHistoryRevert(cmd, []string{batchID}, path)
 				} else {

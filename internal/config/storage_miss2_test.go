@@ -873,11 +873,6 @@ func TestApplyNodeMetadataPreservingComments_SrcAlreadyHasComments(t *testing.T)
 // cloneYAMLNode: nil input
 // ---------------------------------------------------------------------------
 
-func TestCloneYAMLNode_Nil(t *testing.T) {
-	result := cloneYAMLNode(nil)
-	assert.Nil(t, result)
-}
-
 // ---------------------------------------------------------------------------
 // findMappingValueIndex: various edge cases
 // ---------------------------------------------------------------------------

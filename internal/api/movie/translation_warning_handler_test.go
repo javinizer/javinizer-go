@@ -63,7 +63,6 @@ func registerR18devMock(registry *scraperutil.ScraperRegistry, id, title string)
 // surfaces translation_warning + translation_warning_code from
 // OrchestrationMeta instead of discarding it.
 func TestScrapeMovie_TranslationWarningExposed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	rlSrv := registerRateLimitedTranslationServer(t)
 
 	deps := createTestDeps(t, translationTestConfig(rlSrv.URL, true), "")
@@ -91,7 +90,6 @@ func TestScrapeMovie_TranslationWarningExposed(t *testing.T) {
 // TestRescrapeMovie_TranslationWarningExposed proves the rescrape handler
 // surfaces both fields on its MovieResponse.
 func TestRescrapeMovie_TranslationWarningExposed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	rlSrv := registerRateLimitedTranslationServer(t)
 
 	deps := createTestDeps(t, translationTestConfig(rlSrv.URL, true), "")
@@ -119,8 +117,6 @@ func TestRescrapeMovie_TranslationWarningExposed(t *testing.T) {
 // TestScrapeMovie_NoTranslationWarningOmitsFields proves responses stay
 // unchanged when no warning exists (omitempty on both fields).
 func TestScrapeMovie_NoTranslationWarningOmitsFields(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps := createTestDeps(t, translationTestConfig("", false), "")
 	registerR18devMock(deps.CoreDeps.GetRegistry(), "IPX-902", "テストタイトル")
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))

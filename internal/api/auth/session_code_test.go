@@ -48,7 +48,6 @@ func (errAlreadySetAuth) GetEnv(key string) string                          { re
 // IsInitialized is still false), the handler must respond 409 with
 // Code: "AUTH_USER_EXISTS".
 func TestSetupAuth_ErrAuthAlreadySet_Returns409WithCode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")

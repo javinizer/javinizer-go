@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +36,7 @@ func TestWordImport_HardAbortOnBadMode(t *testing.T) {
 	listRoot.PersistentFlags().String("config", configPath, "config file")
 	listRoot.AddCommand(word.NewCommand())
 	listRoot.SetArgs([]string{"word", "list"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		require.NoError(t, listRoot.Execute())
 	})
 	assert.NotContains(t, stdout, "-> B ")

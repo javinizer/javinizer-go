@@ -60,14 +60,6 @@ func TestMiss5_ParseConfigLockMetadata_EmptyPart(t *testing.T) {
 // --- isProcessAlive: PID <= 0 returns false ---
 // Line 241-243
 
-func TestMiss5_IsProcessAlive_ZeroOrNegativePID(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
-	}
-	assert.False(t, isProcessAlive(0))
-	assert.False(t, isProcessAlive(-1))
-}
-
 // --- shouldReapConfigLock: windows path ---
 // Line 266-270: runtime.GOOS == "windows" branch (only runs on windows)
 
@@ -283,11 +275,6 @@ func TestMiss5_ApplyInitDefaultsFromEnv_Origins(t *testing.T) {
 
 // --- applyInitDefaultsFromEnv: nil config ---
 // Line 597-599: nil config returns false
-
-func TestMiss5_ApplyInitDefaultsFromEnv_NilConfig(t *testing.T) {
-	changed := applyInitDefaultsFromEnv(nil)
-	assert.False(t, changed)
-}
 
 // --- encodeYAMLDocument: close error path ---
 // Testing this by verifying the normal path works (close error is very hard to force)

@@ -135,7 +135,6 @@ func makeDeps(repo *failingActressRepo) ActressDeps {
 // --- createActress ---
 
 func TestCreateActress_MalformedJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.POST("/actresses", createActress(makeDeps(repo)))
@@ -149,7 +148,6 @@ func TestCreateActress_MalformedJSON(t *testing.T) {
 }
 
 func TestCreateActress_ValidationError_NegativeDMMID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.POST("/actresses", createActress(makeDeps(repo)))
@@ -168,7 +166,6 @@ func TestCreateActress_ValidationError_NegativeDMMID(t *testing.T) {
 }
 
 func TestCreateActress_CreateRepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{createErr: errors.New("db write failed")}
 	router := gin.New()
 	router.POST("/actresses", createActress(makeDeps(repo)))
@@ -189,7 +186,6 @@ func TestCreateActress_CreateRepoError(t *testing.T) {
 // --- updateActress ---
 
 func TestUpdateActress_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.PUT("/actresses/:id", updateActress(makeDeps(repo)))
@@ -205,7 +201,6 @@ func TestUpdateActress_InvalidID(t *testing.T) {
 }
 
 func TestUpdateActress_FindByIDInternalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{findByIDErr: errors.New("connection lost")}
 	router := gin.New()
 	router.PUT("/actresses/:id", updateActress(makeDeps(repo)))
@@ -221,7 +216,6 @@ func TestUpdateActress_FindByIDInternalError(t *testing.T) {
 }
 
 func TestUpdateActress_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{} // FindByID returns default actress
 	router := gin.New()
 	router.PUT("/actresses/:id", updateActress(makeDeps(repo)))
@@ -235,7 +229,6 @@ func TestUpdateActress_InvalidJSON(t *testing.T) {
 }
 
 func TestUpdateActress_ValidationError_MissingNames(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.PUT("/actresses/:id", updateActress(makeDeps(repo)))
@@ -251,7 +244,6 @@ func TestUpdateActress_ValidationError_MissingNames(t *testing.T) {
 }
 
 func TestUpdateActress_UpdateRepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{updateErr: errors.New("update failed")}
 	router := gin.New()
 	router.PUT("/actresses/:id", updateActress(makeDeps(repo)))
@@ -269,7 +261,6 @@ func TestUpdateActress_UpdateRepoError(t *testing.T) {
 // --- deleteActress ---
 
 func TestDeleteActress_FindByIDInternalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{findByIDErr: errors.New("db error")}
 	router := gin.New()
 	router.DELETE("/actresses/:id", deleteActress(makeDeps(repo)))
@@ -283,7 +274,6 @@ func TestDeleteActress_FindByIDInternalError(t *testing.T) {
 }
 
 func TestDeleteActress_DeleteRepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{deleteErr: errors.New("delete constraint")}
 	router := gin.New()
 	router.DELETE("/actresses/:id", deleteActress(makeDeps(repo)))
@@ -299,7 +289,6 @@ func TestDeleteActress_DeleteRepoError(t *testing.T) {
 // --- listActresses ---
 
 func TestListActresses_CountError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{countErr: errors.New("count fail")}
 	router := gin.New()
 	router.GET("/actresses", listActresses(makeDeps(repo)))
@@ -313,7 +302,6 @@ func TestListActresses_CountError(t *testing.T) {
 }
 
 func TestListActresses_ListSortedError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{listSortedErr: errors.New("list fail")}
 	router := gin.New()
 	router.GET("/actresses", listActresses(makeDeps(repo)))
@@ -327,7 +315,6 @@ func TestListActresses_ListSortedError(t *testing.T) {
 }
 
 func TestListActresses_CountSearchError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{countSearchErr: errors.New("countsearch fail")}
 	router := gin.New()
 	router.GET("/actresses", listActresses(makeDeps(repo)))
@@ -341,7 +328,6 @@ func TestListActresses_CountSearchError(t *testing.T) {
 }
 
 func TestListActresses_SearchPagedSortedError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{searchPagedSortedErr: errors.New("searchpaged fail")}
 	router := gin.New()
 	router.GET("/actresses", listActresses(makeDeps(repo)))
@@ -355,7 +341,6 @@ func TestListActresses_SearchPagedSortedError(t *testing.T) {
 }
 
 func TestListActresses_TranslationErrorBestEffort(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	// Use a real DB so that list succeeds with data, but inject a translation repo that errors.
 	_, repo, _ := setupActressTestDB(t)
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 1, FirstName: "Yui"}))
@@ -391,7 +376,6 @@ func (r *failingTransRepo) FindByActressIDsAndLanguage(_ context.Context, _ []ui
 // --- searchActresses ---
 
 func TestSearchActresses_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{searchErr: errors.New("search fail")}
 	router := gin.New()
 	router.GET("/actresses/search", searchActresses(makeDeps(repo)))
@@ -405,7 +389,6 @@ func TestSearchActresses_RepoError(t *testing.T) {
 }
 
 func TestSearchActresses_EmptyQuery(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.GET("/actresses/search", searchActresses(makeDeps(repo)))
@@ -420,7 +403,6 @@ func TestSearchActresses_EmptyQuery(t *testing.T) {
 // --- previewActressMerge ---
 
 func TestPreviewActressMerge_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.POST("/actresses/merge/preview", previewActressMerge(makeDeps(repo)))
@@ -434,7 +416,6 @@ func TestPreviewActressMerge_InvalidJSON(t *testing.T) {
 }
 
 func TestPreviewActressMerge_SourceNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{previewMergeErr: database.ErrNotFound}
 	router := gin.New()
 	router.POST("/actresses/merge/preview", previewActressMerge(makeDeps(repo)))
@@ -449,7 +430,6 @@ func TestPreviewActressMerge_SourceNotFound(t *testing.T) {
 }
 
 func TestPreviewActressMerge_SameID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{previewMergeErr: database.ErrActressMergeSameID}
 	router := gin.New()
 	router.POST("/actresses/merge/preview", previewActressMerge(makeDeps(repo)))
@@ -464,7 +444,6 @@ func TestPreviewActressMerge_SameID(t *testing.T) {
 }
 
 func TestPreviewActressMerge_InternalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{previewMergeErr: errors.New("unexpected")}
 	router := gin.New()
 	router.POST("/actresses/merge/preview", previewActressMerge(makeDeps(repo)))
@@ -481,7 +460,6 @@ func TestPreviewActressMerge_InternalError(t *testing.T) {
 // --- mergeActresses ---
 
 func TestMergeActresses_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{}
 	router := gin.New()
 	router.POST("/actresses/merge", mergeActresses(makeDeps(repo)))
@@ -495,7 +473,6 @@ func TestMergeActresses_InvalidJSON(t *testing.T) {
 }
 
 func TestMergeActresses_InvalidIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{mergeErr: database.ErrActressMergeInvalidID}
 	router := gin.New()
 	router.POST("/actresses/merge", mergeActresses(makeDeps(repo)))
@@ -514,7 +491,6 @@ func TestMergeActresses_InvalidIDError(t *testing.T) {
 }
 
 func TestMergeActresses_UniqueConstraintError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{mergeErr: database.ErrActressMergeUniqueConstraint}
 	router := gin.New()
 	router.POST("/actresses/merge", mergeActresses(makeDeps(repo)))
@@ -533,7 +509,6 @@ func TestMergeActresses_UniqueConstraintError(t *testing.T) {
 }
 
 func TestMergeActresses_InvalidFieldError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{mergeErr: database.ErrActressMergeInvalidField}
 	router := gin.New()
 	router.POST("/actresses/merge", mergeActresses(makeDeps(repo)))
@@ -552,7 +527,6 @@ func TestMergeActresses_InvalidFieldError(t *testing.T) {
 }
 
 func TestMergeActresses_InvalidDecisionError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := &failingActressRepo{mergeErr: database.ErrActressMergeInvalidDecision}
 	router := gin.New()
 	router.POST("/actresses/merge", mergeActresses(makeDeps(repo)))

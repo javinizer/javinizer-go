@@ -13,7 +13,6 @@ import (
 )
 
 func TestActressAPIIncludeTranslationsNormalizesLanguage(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, actressRepo, translationRepo := setupActressTestDB(t)
 	actress := models.Actress{FirstName: "API"}
 	require.NoError(t, actressRepo.Create(t.Context(), &actress))

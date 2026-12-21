@@ -47,7 +47,6 @@ type thumbFixture struct {
 
 func newThumbFixture(t *testing.T) *thumbFixture {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	f := &thumbFixture{library: t.TempDir(), tempDir: t.TempDir()}
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{f.library}

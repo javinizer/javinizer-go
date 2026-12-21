@@ -2,12 +2,13 @@ package actress
 
 import (
 	"bytes"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/require"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAuditExplicitNormalizedResolution(t *testing.T) {

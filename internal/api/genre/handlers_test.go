@@ -38,7 +38,6 @@ func newTestGenreDeps(t *testing.T) (GenreDeps, *database.GenreReplacementReposi
 }
 
 func setupGenreRouter(deps GenreDeps) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})

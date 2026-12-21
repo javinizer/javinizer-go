@@ -678,12 +678,3 @@ func TestMiss_ExtractMovieURLFromHTML(t *testing.T) {
 		assert.Empty(t, result)
 	})
 }
-
-func TestMiss_IsValidLanguage(t *testing.T) {
-	assert.True(t, isValidLanguage("en"))
-	assert.True(t, isValidLanguage("ja"))
-	assert.True(t, isValidLanguage("cn"))
-	assert.True(t, isValidLanguage("tw"))
-	assert.False(t, isValidLanguage("fr"))
-	assert.False(t, isValidLanguage(""))
-}

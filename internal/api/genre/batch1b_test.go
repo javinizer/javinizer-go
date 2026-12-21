@@ -53,8 +53,6 @@ func (r *racingWordReplacementRepo) Create(_ context.Context, _ *models.WordRepl
 }
 
 func TestCreateGenreReplacement_ConcurrentDuplicateKeyReturns200(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	existing := &models.GenreReplacement{ID: 42, Original: "Drama", Replacement: "Existing"}
 	repo := &racingGenreReplacementRepo{existing: existing}
 	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{GenreReplacementRepo: repo}}
@@ -74,8 +72,6 @@ func TestCreateGenreReplacement_ConcurrentDuplicateKeyReturns200(t *testing.T) {
 }
 
 func TestCreateWordReplacement_ConcurrentDuplicateKeyReturns200(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	existing := &models.WordReplacement{ID: 7, Original: "foo", Replacement: "bar", MatchMode: models.MatchModeLiteral}
 	repo := &racingWordReplacementRepo{existing: existing}
 	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{WordReplacementRepo: repo}}

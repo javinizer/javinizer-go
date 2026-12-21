@@ -14,8 +14,6 @@ import (
 )
 
 func TestJobDeps_AllowRevertFnHotReload(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	allowed := false
 	jobRepo := mocks.NewMockJobRepositoryInterface(t)
 	jobRepo.EXPECT().FindByID(mock.Anything, "job-1").Return(nil, database.ErrNotFound).Once()

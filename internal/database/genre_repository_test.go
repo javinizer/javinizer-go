@@ -10,13 +10,7 @@ import (
 )
 
 func TestGenreRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := newGenreRepository(db)
 
 	t.Run("FindOrCreate - creates new genre", func(t *testing.T) {
@@ -65,13 +59,7 @@ func TestGenreRepository(t *testing.T) {
 	})
 
 	t.Run("List with empty database", func(t *testing.T) {
-		cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-		db2, err := New(cfg)
-		require.NoError(t, err)
-		defer func() { _ = db2.Close() }()
-
-		require.NoError(t, db2.RunMigrationsOnStartup(context.Background()))
+		db2 := newDatabaseTestDB(t)
 		repo2 := newGenreRepository(db2)
 
 		genres, err := repo2.List(context.TODO())
@@ -81,13 +69,7 @@ func TestGenreRepository(t *testing.T) {
 }
 
 func TestGenreReplacementRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewGenreReplacementRepository(db)
 
 	t.Run("Create genre replacement", func(t *testing.T) {
@@ -224,13 +206,7 @@ func TestGenreReplacementRepository(t *testing.T) {
 	})
 
 	t.Run("GetReplacementMap with empty database", func(t *testing.T) {
-		cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-		db2, err := New(cfg)
-		require.NoError(t, err)
-		defer func() { _ = db2.Close() }()
-
-		require.NoError(t, db2.RunMigrationsOnStartup(context.Background()))
+		db2 := newDatabaseTestDB(t)
 		repo2 := NewGenreReplacementRepository(db2)
 
 		replMap, err := repo2.GetReplacementMap(context.TODO())
@@ -270,13 +246,7 @@ func TestGenreReplacementRepository(t *testing.T) {
 
 	t.Run("GetReplacementMap preserves all entries", func(t *testing.T) {
 		// Create a fresh database to avoid test pollution
-		cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-		db2, err := New(cfg)
-		require.NoError(t, err)
-		defer func() { _ = db2.Close() }()
-
-		require.NoError(t, db2.RunMigrationsOnStartup(context.Background()))
+		db2 := newDatabaseTestDB(t)
 		repo2 := NewGenreReplacementRepository(db2)
 
 		// Create multiple replacements

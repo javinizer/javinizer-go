@@ -11,8 +11,6 @@ import (
 )
 
 func TestRateLimitMiddleware_AllowsWithinLimit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	limiter := NewIPRateLimiter(rate.Limit(10), 10)
 	router := gin.New()
 	router.Use(RateLimitMiddleware(limiter))
@@ -30,8 +28,6 @@ func TestRateLimitMiddleware_AllowsWithinLimit(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_RejectsOverLimit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	limiter := NewIPRateLimiter(rate.Limit(1), 2)
 	router := gin.New()
 	router.Use(RateLimitMiddleware(limiter))
@@ -56,8 +52,6 @@ func TestRateLimitMiddleware_RejectsOverLimit(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_IndependentIPs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	limiter := NewIPRateLimiter(rate.Limit(1), 1)
 	router := gin.New()
 	router.Use(RateLimitMiddleware(limiter))
@@ -79,8 +73,6 @@ func TestRateLimitMiddleware_IndependentIPs(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_DisabledWhenNil(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.Use(RateLimitMiddleware(nil))
 	router.GET("/test", func(c *gin.Context) {
@@ -97,8 +89,6 @@ func TestRateLimitMiddleware_DisabledWhenNil(t *testing.T) {
 }
 
 func TestRateLimitMiddleware_WriteEndpointsOnly(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	limiter := NewIPRateLimiter(rate.Limit(1), 1)
 
 	readRouter := gin.New()

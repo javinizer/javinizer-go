@@ -1088,7 +1088,6 @@ func TestDocsOpenAPIJSON(t *testing.T) {
 }
 
 func setupTestRouter() *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	return gin.New()
 }
 

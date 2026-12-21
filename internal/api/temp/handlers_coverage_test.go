@@ -21,7 +21,6 @@ import (
 
 func newHandlerCoverageDeps(t *testing.T, enabled bool, ttlHours int) (*core.APIDeps, afero.Fs, string) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	tempDir := t.TempDir()
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = enabled

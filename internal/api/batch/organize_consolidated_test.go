@@ -19,7 +19,6 @@ import (
 )
 
 func TestMiss5_OrganizeJob_CopyOnly(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -50,7 +49,6 @@ func TestMiss5_OrganizeJob_CopyOnly(t *testing.T) {
 }
 
 func TestMiss5_OrganizeJob_NotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -82,7 +80,6 @@ func TestMiss5_OrganizeJob_NotCompleted(t *testing.T) {
 // --- updateBatchJob: successful update with empty body ---
 
 func TestMiss5_OrganizeJob_SuccessfulInPlace(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -114,7 +111,6 @@ func TestMiss5_OrganizeJob_SuccessfulInPlace(t *testing.T) {
 // --- organizeJob: not completed returns 400 ---
 
 func TestMiss6_OrganizeJob_DeniedDirectory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -151,7 +147,6 @@ func TestMiss6_OrganizeJob_DeniedDirectory(t *testing.T) {
 // --- updateBatchJob: with valid body and preserve_nfo ---
 
 func TestMiss6_OrganizeJob_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -182,7 +177,6 @@ func TestMiss6_OrganizeJob_InvalidJSON(t *testing.T) {
 // --- organizeJob: running job returns 409 ---
 
 func TestMiss6_OrganizeJob_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -210,40 +204,9 @@ func TestMiss6_OrganizeJob_JobNotFound(t *testing.T) {
 
 // --- organizeJob: invalid JSON body returns 400 ---
 
-func TestMiss6_OrganizeJob_PreviewModeRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	initTestWebSocket(t)
-
-	cfg := &config.Config{
-		Output: config.OutputConfig{
-			Operation: config.OutputOperationConfig{
-				OperationMode: config.GetOperationMode("in-place"),
-			},
-		},
-		Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}},
-	}
-	deps := createTestDeps(t, cfg, "")
-	batchDeps := testkit.GetTestRuntime(deps)
-
-	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
-	setJobStatus(job, models.JobStatusCompleted)
-
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/organize", organizeJob(batchDeps))
-
-	body := `{"operation_mode":"preview","destination":"/tmp"}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/organize", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
 // --- organizeJob: organize mode with denied directory ---
 
 func TestMiss6_OrganizeJob_RunningJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -276,7 +239,6 @@ func TestMiss6_OrganizeJob_RunningJob(t *testing.T) {
 // --- organizeJob: preview mode rejected ---
 
 func TestMiss7_OrganizeJob_InPlaceMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -309,7 +271,6 @@ func TestMiss7_OrganizeJob_InPlaceMode(t *testing.T) {
 // --- updateBatchJob: empty body (no content) returns 200 ---
 
 func TestMiss7_OrganizeJob_SuccessfulStart(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -350,7 +311,6 @@ func TestMiss7_OrganizeJob_SuccessfulStart(t *testing.T) {
 // --- organizeJob: in-place mode with allowed directory ---
 
 func TestMiss7_OrganizeJob_WorkflowError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -384,7 +344,6 @@ func TestMiss7_OrganizeJob_WorkflowError(t *testing.T) {
 // --- organizeJob: successful organize start returns 200 ---
 
 func TestOrganizeJob_CopyOnlySuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -427,7 +386,6 @@ func TestOrganizeJob_CopyOnlySuccess(t *testing.T) {
 }
 
 func TestOrganizeJob_DeniedDirectory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -468,7 +426,6 @@ func TestOrganizeJob_DeniedDirectory(t *testing.T) {
 }
 
 func TestOrganizeJob_InvalidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -496,7 +453,6 @@ func TestOrganizeJob_InvalidBody(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_InvalidLinkMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -538,7 +494,6 @@ func TestOrganizeJob_InvalidLinkMode(t *testing.T) {
 }
 
 func TestOrganizeJob_JobNotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -573,7 +528,6 @@ func TestOrganizeJob_JobNotCompleted(t *testing.T) {
 }
 
 func TestOrganizeJob_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -604,7 +558,6 @@ func TestOrganizeJob_JobNotFound(t *testing.T) {
 }
 
 func TestOrganizeJob_Miss2_CopyOnlySkipOptions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -649,7 +602,6 @@ func TestOrganizeJob_Miss2_CopyOnlySkipOptions(t *testing.T) {
 }
 
 func TestOrganizeJob_Miss2_HardlinkMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -695,7 +647,6 @@ func TestOrganizeJob_Miss2_HardlinkMode(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss2_InPlaceModeAllowedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -741,7 +692,6 @@ func TestOrganizeJob_Miss2_InPlaceModeAllowedDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss2_OrganizeModeAllowedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -787,7 +737,6 @@ func TestOrganizeJob_Miss2_OrganizeModeAllowedDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_GoroutineOrganizePath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -833,7 +782,6 @@ func TestOrganizeJob_Miss3_GoroutineOrganizePath(t *testing.T) {
 }
 
 func TestOrganizeJob_Miss3_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -855,7 +803,6 @@ func TestOrganizeJob_Miss3_InvalidJSON(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_JobAlreadyRunning(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -896,7 +843,6 @@ func TestOrganizeJob_Miss3_JobAlreadyRunning(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_JobNotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -931,7 +877,6 @@ func TestOrganizeJob_Miss3_JobNotCompleted(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -956,7 +901,6 @@ func TestOrganizeJob_Miss3_JobNotFound(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_OrganizeModeDeniedDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1002,7 +946,6 @@ func TestOrganizeJob_Miss3_OrganizeModeDeniedDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_PostApplyErrorPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1049,7 +992,6 @@ func TestOrganizeJob_Miss3_PostApplyErrorPath(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_PreviewModeRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1091,7 +1033,6 @@ func TestOrganizeJob_Miss3_PreviewModeRejected(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss3_SymlinkMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1137,7 +1078,6 @@ func TestOrganizeJob_Miss3_SymlinkMode(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOrganizeJob_Miss4_DeniedDestination(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1170,7 +1110,6 @@ func TestOrganizeJob_Miss4_DeniedDestination(t *testing.T) {
 // --- organizeJob: running job returns 409 ---
 
 func TestOrganizeJob_Miss4_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1198,7 +1137,6 @@ func TestOrganizeJob_Miss4_InvalidJSON(t *testing.T) {
 // --- organizeJob: job not found returns 404 ---
 
 func TestOrganizeJob_Miss4_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1227,7 +1165,6 @@ func TestOrganizeJob_Miss4_JobNotFound(t *testing.T) {
 // --- updateBatchJob: job not found returns 404 ---
 
 func TestOrganizeJob_Miss4_PreviewMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1257,36 +1194,5 @@ func TestOrganizeJob_Miss4_PreviewMode(t *testing.T) {
 }
 
 // --- organizeJob: organize mode with denied destination returns 403 ---
-
-func TestOrganizeJob_Miss4_RunningJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	initTestWebSocket(t)
-
-	cfg := &config.Config{
-		Output: config.OutputConfig{
-			Operation: config.OutputOperationConfig{
-				OperationMode: config.GetOperationMode("in-place"),
-			},
-		},
-		Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}},
-	}
-	deps := createTestDeps(t, cfg, "")
-	batchDeps := testkit.GetTestRuntime(deps)
-
-	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
-	setJobStatus(job, models.JobStatusRunning)
-	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
-
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/organize", organizeJob(batchDeps))
-
-	body := `{"destination":"/tmp"}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/organize", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusConflict, w.Code)
-}
 
 // --- updateBatchJob: running job returns 409 ---

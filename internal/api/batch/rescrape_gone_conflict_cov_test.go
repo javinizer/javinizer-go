@@ -25,7 +25,6 @@ import (
 // an outstanding promote witness fencing the movie) reaches the client as
 // 409, not a flattened 500.
 func TestRescrapeBatchMovie_WitnessFenceConflictIs409(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	tempDir := t.TempDir()
 	origWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -64,7 +63,6 @@ func TestRescrapeBatchMovie_WitnessFenceConflictIs409(t *testing.T) {
 // The mid-rescrape Gone arm: a job whose results tracker flips gone between
 // admission and commit gets the 410, never a false success.
 func TestRescrapeBatchMovie_GoneMidRescrapeIs410(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 	deps.CoreDeps.GetRegistry().RegisterInstance(&noPosterStubScraper{})

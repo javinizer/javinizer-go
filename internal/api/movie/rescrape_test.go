@@ -191,8 +191,6 @@ func TestRescrapeMovie(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
-
 			cfg := &config.Config{
 				Scrapers: config.ScrapersConfig{
 					Priority: []string{"r18dev", "dmm"},

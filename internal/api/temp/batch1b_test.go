@@ -20,7 +20,6 @@ import (
 )
 
 func TestServeTempImage_PersistFailedFallback_HEADOmitsBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {

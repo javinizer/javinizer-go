@@ -22,7 +22,6 @@ import (
 func TestNestedActressRenameRejectsEmptyNamesAtomically(t *testing.T) {
 	for _, mode := range []string{"id-only", "empty", "whitespace", "thumbnail"} {
 		t.Run(mode, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS>"), "")
 			actors := []models.Actress{{FirstName: "First", LastName: "Actor", Origin: "scraper"}, {JapaneseName: "名前", Verified: true, Origin: "user"}}
 			require.NoError(t, deps.Repos.DB.Create(&actors).Error)

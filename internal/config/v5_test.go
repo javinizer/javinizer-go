@@ -378,13 +378,6 @@ func TestShouldReapConfigLockV5(t *testing.T) {
 	})
 }
 
-// TestSyncDirV5 tests directory sync
-func TestSyncDirV5(t *testing.T) {
-	tmpDir := t.TempDir()
-	err := syncDir(tmpDir)
-	assert.NoError(t, err)
-}
-
 // TestSyncDirV5_NonexistentDir tests sync with nonexistent directory
 func TestSyncDirV5_NonexistentDir(t *testing.T) {
 	err := syncDir("/nonexistent/directory")

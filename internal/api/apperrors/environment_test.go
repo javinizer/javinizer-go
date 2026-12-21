@@ -85,7 +85,6 @@ func TestWriteAPIError_EnvironmentAwareOperatorGuidance(t *testing.T) {
 	// so this test asserts the environment-aware path is exercised end-to-end
 	// without leaking guidance to the API consumer. A real gin.Context is used
 	// because logOperatorGuidance reads c.Request.Context().
-	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/browse", nil)

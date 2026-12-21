@@ -23,8 +23,6 @@ import (
 )
 
 func TestCompareNFO_Security(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Setup test directories
 	tempDir := t.TempDir()
 	allowedDir := filepath.Join(tempDir, "allowed")
@@ -153,8 +151,6 @@ func TestCompareNFO_Security(t *testing.T) {
 }
 
 func TestCompareNFO_ValidComparison(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Setup test directory and NFO file
 	tempDir := t.TempDir()
 	nfoPath := filepath.Join(tempDir, "IPX-535.nfo")
@@ -316,8 +312,6 @@ func TestCompareNFO_ValidComparison(t *testing.T) {
 }
 
 func TestCompareNFO_ErrorCases(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 
 	tests := []struct {
@@ -456,8 +450,6 @@ func TestCompareNFO_ErrorCases(t *testing.T) {
 }
 
 func TestCompareNFO_ProvenanceTracking(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// MergeProvenance zombie removed. Provenance is now derived
 	// from Differences. This test verifies that the derived provenance correctly
 	// classifies each field's source based on which value the merge chose.

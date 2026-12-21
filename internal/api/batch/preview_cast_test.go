@@ -18,7 +18,6 @@ import (
 func TestCreditPreviewMembershipMatchesSave(t *testing.T) {
 	for _, add := range []bool{false, true} {
 		t.Run(map[bool]string{false: "remove", true: "add"}[add], func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS>"), "")
 			a := models.Actress{FirstName: "Original", Verified: true, Origin: "user"}
 			b := models.Actress{FirstName: "Added", Verified: true, Origin: "user"}
@@ -74,7 +73,6 @@ func TestCreditPreviewRenameRespectsVisibilityAndSaveGuards(t *testing.T) {
 		{name: "stale result revision", staleRevision: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS>"), "")
 			a := models.Actress{FirstName: "Original", Verified: true, Origin: "user"}
 			hidden := models.Actress{FirstName: "Hidden", Verified: true, Origin: "user"}

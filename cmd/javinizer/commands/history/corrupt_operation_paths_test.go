@@ -3,6 +3,8 @@ package history
 import (
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -11,7 +13,7 @@ import (
 )
 
 func TestHistoryCommandsRejectUnreadableBatchOperations(t *testing.T) {
-	path, db := setupRevertMissDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -48,7 +50,7 @@ func TestHistoryCommandsRejectUnreadableBatchOperations(t *testing.T) {
 }
 
 func TestHistoryCommandsReportMissingRevertStatusColumn(t *testing.T) {
-	path, db := setupRevertMissDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -67,7 +69,7 @@ func TestHistoryCommandsReportMissingRevertStatusColumn(t *testing.T) {
 	require.ErrorContains(t, err, "no such column: revert_status")
 	cmd.Flags().String("scrape-ids", "TEST-001", "")
 	var revertErr error
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		revertErr = runHistoryRevert(cmd, []string{batchID}, path)
 	})
 	require.Error(t, revertErr)

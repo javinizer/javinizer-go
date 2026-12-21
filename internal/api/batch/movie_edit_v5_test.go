@@ -16,7 +16,6 @@ import (
 )
 
 func TestUpdateBatchMoviePosterFromURL_V5_InvalidMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	batchDeps := movieEditDepsFromCore(deps)
 
@@ -56,7 +55,6 @@ func TestUpdateBatchMoviePosterFromURL_V5_InvalidMovieID(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_V5_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	batchDeps := movieEditDepsFromCore(deps)
 

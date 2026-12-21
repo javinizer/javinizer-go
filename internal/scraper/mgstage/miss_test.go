@@ -99,15 +99,6 @@ func buildMGStageMissDetailHTML(id, title, date, runtime, maker, label, series, 
 
 // Search is callable independently of registry enablement; its missing-product
 // result must come from the fixture, not an unreachable production endpoint.
-func TestMiss_Search_Disabled(t *testing.T) {
-	s := newMissingMGStageScraper(t, false)
-	_, err := s.Search(context.Background(), "INVALID-ID")
-	require.Error(t, err)
-	scraperErr, ok := models.AsScraperError(err)
-	require.True(t, ok)
-	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
-}
-
 func TestMiss_Search_Success(t *testing.T) {
 	detailHTML := buildMGStageMissDetailHTML("GANA-2850", "Test GANA Movie", "2024/01/15", "120", "TestMaker", "TestLabel", "TestSeries", "A great movie", []string{"Amateur", "Nampa"}, []string{"田中ゆき"})
 

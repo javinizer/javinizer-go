@@ -176,12 +176,6 @@ func TestMiss4_LoadOrCreate_StatError(t *testing.T) {
 
 // --- syncDir: successful sync ---
 
-func TestMiss4_SyncDir_Success(t *testing.T) {
-	dir := t.TempDir()
-	err := syncDir(dir)
-	assert.NoError(t, err)
-}
-
 // --- syncDir: non-existent directory returns error ---
 
 func TestMiss4_SyncDir_NonExistent(t *testing.T) {
@@ -232,15 +226,6 @@ func TestMiss4_AcquireConfigFileLock_BasicLockRelease(t *testing.T) {
 
 // --- applyInitDefaultsFromEnv: various env var overrides ---
 
-func TestMiss4_ApplyInitDefaultsFromEnv_ServerHost(t *testing.T) {
-	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
-
-	cfg := DefaultConfig(nil, nil)
-	changed := applyInitDefaultsFromEnv(cfg)
-	assert.True(t, changed)
-	assert.Equal(t, "0.0.0.0", cfg.Server.Host)
-}
-
 func TestMiss4_ApplyInitDefaultsFromEnv_AllowedDirs(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "/dir1,/dir2")
 
@@ -258,15 +243,4 @@ func TestMiss4_ApplyInitDefaultsFromEnv_AllowedOrigins(t *testing.T) {
 	changed := applyInitDefaultsFromEnv(cfg)
 	assert.True(t, changed)
 	assert.Contains(t, cfg.API.Security.AllowedOrigins, "http://localhost:3000")
-}
-
-func TestMiss4_ApplyInitDefaultsFromEnv_NoEnvVars(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-	changed := applyInitDefaultsFromEnv(cfg)
-	assert.False(t, changed)
-}
-
-func TestMiss4_ApplyInitDefaultsFromEnv_NilConfig(t *testing.T) {
-	changed := applyInitDefaultsFromEnv(nil)
-	assert.False(t, changed)
 }

@@ -1,15 +1,15 @@
 package actress_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/actress"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -19,44 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-
-	return <-outC, <-errC
-}
 
 func setupActressTestDB(t *testing.T) (string, string) {
 	t.Helper()
@@ -121,7 +83,7 @@ func TestActressCommand_MergeNonInteractive(t *testing.T) {
 		"--prefer", "source",
 	})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -160,7 +122,7 @@ func TestActressCommand_MergeInteractive(t *testing.T) {
 	})
 	rootCmd.SetIn(strings.NewReader("\ns\n\n\n\n"))
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -191,7 +153,7 @@ func TestActressExport_WithData(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "export"})
 
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -212,7 +174,7 @@ func TestActressExport_Empty(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "export"})
 
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -236,7 +198,7 @@ func TestActressExport_ToFile(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "export", exportPath})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -267,7 +229,7 @@ func TestActressImport_WithIDs(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "import", importPath})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -302,7 +264,7 @@ func TestActressImport_WithoutIDs(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "import", importPath})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -334,7 +296,7 @@ func TestActressImport_InvalidJSON(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to parse JSON")
@@ -353,7 +315,7 @@ func TestActressImport_EmptyArray(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no actresses found")
@@ -377,7 +339,7 @@ func TestActressImport_SkipsIdentical(t *testing.T) {
 	rootCmd.AddCommand(actress.NewCommand())
 	rootCmd.SetArgs([]string{"actress", "import", importPath})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})

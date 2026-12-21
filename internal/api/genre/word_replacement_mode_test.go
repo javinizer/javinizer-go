@@ -19,7 +19,6 @@ import (
 
 // Spec: unknown modes are rejected before any store call.
 func TestCreateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	// Validation precedes even the FindByOriginal lookup.
 
@@ -39,7 +38,6 @@ func TestCreateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
 // Spec scenario "update without mode preserves it": PUT with no match_mode
 // keeps the stored wildcard mode; with an explicit mode, it switches.
 func TestUpdateWordReplacement_PreservesModeWhenOmitted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	stored := &models.WordReplacement{ID: 7, Original: "チ*ポ", Replacement: "old", MatchMode: models.MatchModeWildcard}
 	preserved := *stored
 	preserved.Replacement = "new"
@@ -63,7 +61,6 @@ func TestUpdateWordReplacement_PreservesModeWhenOmitted(t *testing.T) {
 
 // PUT with an unknown mode is a 400 before any store call.
 func TestUpdateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -81,7 +78,6 @@ func TestUpdateWordReplacement_RejectsUnknownMatchMode(t *testing.T) {
 
 // PUT with an explicit mode switches it (wildcard back to literal).
 func TestUpdateWordReplacement_ExplicitModeSwitch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	stored := &models.WordReplacement{ID: 9, Original: "チ*ポ", Replacement: "x", MatchMode: models.MatchModeWildcard}
 	want := *stored
 	want.MatchMode = models.MatchModeLiteral
@@ -106,7 +102,6 @@ func TestUpdateWordReplacement_ExplicitModeSwitch(t *testing.T) {
 // Spec scenario "re-import updates mode only": same original+replacement with
 // a different mode must count as an update, not a skip.
 func TestImportWordReplacements_ModeOnlyChangeIsImported(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	stored := &models.WordReplacement{ID: 3, Original: "チ○ポ", Replacement: "チンポ", MatchMode: models.MatchModeLiteral}
 	updated := *stored
 	updated.MatchMode = models.MatchModeWildcard
@@ -136,7 +131,6 @@ func TestImportWordReplacements_ModeOnlyChangeIsImported(t *testing.T) {
 
 // Import with an unknown per-item mode counts an error, never stores.
 func TestImportWordReplacements_UnknownModeIsPerItemError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})

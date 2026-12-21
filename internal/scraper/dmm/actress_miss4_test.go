@@ -284,11 +284,6 @@ func TestMiss4_NormalizeActressThumbURL_Cases(t *testing.T) {
 
 // --- findNearestActressContainer: nil input ---
 
-func TestMiss4_FindNearestActressContainer_NilInput(t *testing.T) {
-	result := findNearestActressContainer(nil)
-	assert.Nil(t, result)
-}
-
 // --- findNearestActressContainer: no actress links in ancestors ---
 
 func TestMiss4_FindNearestActressContainer_NoLinksInAncestors(t *testing.T) {

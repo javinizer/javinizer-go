@@ -42,8 +42,6 @@ func TestVersionStatusResponse_Fields_Uncovered(t *testing.T) {
 }
 
 func TestVersionCheck_DisabledConfig_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.VersionCheckEnabled = false
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,7 +40,7 @@ func TestWordAddMode_WildcardPersistsAndLists(t *testing.T) {
 	require.NoError(t, run("word", "add", "チ?ポ", "チンポ", "--mode", "wildcard"))
 	require.Error(t, run("word", "add", "bad", "x", "--mode", "regex"))
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		require.NoError(t, run("word", "list"))
 	})
 	assert.Contains(t, stdout, "チ?ポ")

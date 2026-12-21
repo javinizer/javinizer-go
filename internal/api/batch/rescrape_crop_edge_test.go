@@ -72,7 +72,6 @@ func writeJPEG(t *testing.T, path string, width, height int) {
 
 func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	t.Run("invalid preset rejected at API boundary", func(t *testing.T) {
 		cfg := config.DefaultConfig(nil, nil)
@@ -175,7 +174,6 @@ func TestRescrapeBatchMovie_EdgePaths(t *testing.T) {
 
 func TestUpdateBatchMoviePosterCrop_EdgePaths(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	tempDir := t.TempDir()
 	originalWD, err := os.Getwd()

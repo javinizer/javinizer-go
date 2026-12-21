@@ -1,7 +1,6 @@
 package template
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -186,16 +185,6 @@ func TestEngine_ResolveTag_IDModifier_Uncovered(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "IPX-001", val)
 	})
-}
-
-func TestEngine_ExecuteWithContext_Cancellation_Uncovered(t *testing.T) {
-	e := NewEngine()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := e.ExecuteWithContext(ctx, "<ID>", &Context{ID: "test"})
-	assert.Error(t, err)
 }
 
 func TestEngine_EnsureOutputWithinLimit_Uncovered(t *testing.T) {

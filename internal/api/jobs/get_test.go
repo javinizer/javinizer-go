@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/javinizer/javinizer-go/internal/api/core"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,8 +21,6 @@ import (
 )
 
 func TestGetJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		setupFn        func(*testing.T, *core.APIDeps) string // returns job ID

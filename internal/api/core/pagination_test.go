@@ -103,7 +103,6 @@ func TestParsePagination(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			req := httptest.NewRequest(http.MethodGet, "/test"+tc.queryParams, nil)

@@ -14,8 +14,6 @@ import (
 )
 
 func TestGetDeepLUsage_InvalidMode_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -32,8 +30,6 @@ func TestGetDeepLUsage_InvalidMode_Uncovered(t *testing.T) {
 }
 
 func TestGetDeepLUsage_MissingAPIKey_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -50,8 +46,6 @@ func TestGetDeepLUsage_MissingAPIKey_Uncovered(t *testing.T) {
 }
 
 func TestGetDeepLUsage_InvalidRequestBody_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -67,8 +61,6 @@ func TestGetDeepLUsage_InvalidRequestBody_Uncovered(t *testing.T) {
 }
 
 func TestGetTranslationModels_InvalidProvider_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -85,8 +77,6 @@ func TestGetTranslationModels_InvalidProvider_Uncovered(t *testing.T) {
 }
 
 func TestGetTranslationModels_InvalidRequestBody_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -102,8 +92,6 @@ func TestGetTranslationModels_InvalidRequestBody_Uncovered(t *testing.T) {
 }
 
 func TestGetTranslationModels_OpenAI_MissingAPIKey_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -120,8 +108,6 @@ func TestGetTranslationModels_OpenAI_MissingAPIKey_Uncovered(t *testing.T) {
 }
 
 func TestGetTranslationModels_OpenAI_InvalidBaseURL_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -138,8 +124,6 @@ func TestGetTranslationModels_OpenAI_InvalidBaseURL_Uncovered(t *testing.T) {
 }
 
 func TestGetTranslationModels_Anthropic_MissingAPIKey_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -172,8 +156,6 @@ func TestDeepLUsageResponse_JSONRoundTrip_Uncovered(t *testing.T) {
 }
 
 func TestGetDeepLUsage_DefaultMode_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 

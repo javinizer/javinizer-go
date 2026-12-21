@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -43,7 +45,7 @@ func TestRunHistoryRevert_StatusPersistFailureBranches(t *testing.T) {
 		{name: "scrape", args: []string{"p6-cli-status-scrape", "--scrape-ids", "MOV-001"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configPath, db := setupRevertMissDB(t)
+			configPath, db := setupMissTestDB(t)
 			defer db.Close()
 			createOrganizedJob(t, db, tc.args[0])
 			seedStatusFailureOperationP6(t, db, tc.args[0], "MOV-001")
@@ -54,7 +56,7 @@ func TestRunHistoryRevert_StatusPersistFailureBranches(t *testing.T) {
 			cmd := NewCommand()
 			rootCmd.AddCommand(cmd)
 			rootCmd.SetArgs(append([]string{"history", "revert"}, tc.args...))
-			output := captureMissOutput(t, func() { require.NoError(t, rootCmd.Execute()) })
+			output, _ := testutil.CaptureOutput(t, func() { require.NoError(t, rootCmd.Execute()) })
 			require.Contains(t, output, "Failed to update job status")
 		})
 	}

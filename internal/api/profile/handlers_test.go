@@ -28,7 +28,6 @@ import (
 
 func setupProfileTestRouter(t *testing.T, mutateCfg func(*config.Config)) (*gin.Engine, *core.APIDeps, *core.APIRuntime) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.OpenAI.APIKey = "super-secret-openai-key"
 	cfg.Scrapers.Proxy.Profiles = map[string]models.ProxyProfile{
@@ -303,7 +302,6 @@ func TestProfileExportAndImportYAML(t *testing.T) {
 }
 
 func TestProfileHandlers_MissingRepoReturns500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	assert.Nil(t, profileRepoFromRuntime(nil))
 	rt := core.NewAPIRuntime(&core.APIDeps{})
 	router := gin.New()

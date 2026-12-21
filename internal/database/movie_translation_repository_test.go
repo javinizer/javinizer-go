@@ -10,18 +10,12 @@ import (
 )
 
 func TestMovieTranslationRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Create a test movie first (translations reference movies)
 	movieRepo := NewMovieRepository(db)
 	movie := createTestMovie("IPX-TRANS-001")
-	err = movieRepo.Create(context.TODO(), movie)
+	err := movieRepo.Create(context.TODO(), movie)
 	require.NoError(t, err)
 
 	repo := newMovieTranslationRepository(db)

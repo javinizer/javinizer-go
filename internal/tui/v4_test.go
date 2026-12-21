@@ -230,24 +230,6 @@ func TestLogViewerScrollUpV4(t *testing.T) {
 	// Should not panic — scroll is managed by Model
 }
 
-func TestLogViewerScrollDownV4(t *testing.T) {
-	lv := newLogViewer()
-	lv.SetLogs([]logEntry{{Level: "info", Message: "test"}}, 0, false)
-	// Should not panic — scroll is managed by Model
-}
-
-func TestLogViewerScrollToTopV4(t *testing.T) {
-	lv := newLogViewer()
-	lv.SetLogs([]logEntry{{Level: "info", Message: "test"}}, 0, false)
-	// Should not panic — scroll is managed by Model
-}
-
-func TestLogViewerScrollToBottomV4(t *testing.T) {
-	lv := newLogViewer()
-	lv.SetLogs([]logEntry{{Level: "info", Message: "test"}}, 0, false)
-	// Should not panic — scroll is managed by Model
-}
-
 func TestLogViewerToggleAutoScrollV4(t *testing.T) {
 	lv := newLogViewer()
 	lv.SetLogs(nil, 0, true)

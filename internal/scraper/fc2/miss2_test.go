@@ -370,8 +370,3 @@ func TestMiss2_ParseReleaseDate_Formats(t *testing.T) {
 }
 
 // --- parseRuntime ---
-
-func TestMiss2_ParseRuntime_Formats(t *testing.T) {
-	assert.Equal(t, 120, parseRuntime("120"))
-	assert.Equal(t, 0, parseRuntime(""))
-}

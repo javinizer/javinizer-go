@@ -24,7 +24,6 @@ import (
 )
 
 func init() {
-	gin.SetMode(gin.TestMode)
 }
 
 func writeTestState(t *testing.T, path, ver, checkedAt string, available, prerelease bool, source update.UpdateSource, errMsg string) {

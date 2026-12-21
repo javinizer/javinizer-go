@@ -26,7 +26,6 @@ func (e *errorReader) Read(_ []byte) (int, error) { return 0, fmt.Errorf("read e
 func (e *errorReader) Close() error               { return nil }
 
 func TestMiss5_UpdateBatchJob_InvalidPreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -58,7 +57,6 @@ func TestMiss5_UpdateBatchJob_InvalidPreset(t *testing.T) {
 // --- organizeJob: copy_only flag ---
 
 func TestMiss5_UpdateBatchJob_InvalidSeamStrings(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -90,7 +88,6 @@ func TestMiss5_UpdateBatchJob_InvalidSeamStrings(t *testing.T) {
 // --- updateBatchJob: valid update with body ---
 
 func TestMiss5_UpdateBatchJob_SuccessfulEmptyBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -120,7 +117,6 @@ func TestMiss5_UpdateBatchJob_SuccessfulEmptyBody(t *testing.T) {
 // --- updateBatchJob: invalid seam strings ---
 
 func TestMiss5_UpdateBatchJob_ValidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -156,7 +152,6 @@ func TestMiss5_UpdateBatchJob_ValidBody(t *testing.T) {
 // --- updateBatchJob: preset validation ---
 
 func TestMiss6_UpdateBatchJob_MutuallyExclusiveOptions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -191,7 +186,6 @@ func TestMiss6_UpdateBatchJob_MutuallyExclusiveOptions(t *testing.T) {
 // --- previewOrganize: movie not found in job ---
 
 func TestMiss6_UpdateBatchJob_WithBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -223,7 +217,6 @@ func TestMiss6_UpdateBatchJob_WithBody(t *testing.T) {
 // --- updateBatchJob: force_overwrite and preserve_nfo are mutually exclusive ---
 
 func TestMiss7_UpdateBatchJob_EmptyBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -253,40 +246,9 @@ func TestMiss7_UpdateBatchJob_EmptyBody(t *testing.T) {
 
 // --- updateBatchJob: body with content-length 0 ---
 
-func TestMiss7_UpdateBatchJob_NotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	initTestWebSocket(t)
-
-	cfg := &config.Config{
-		Output: config.OutputConfig{
-			Operation: config.OutputOperationConfig{
-				OperationMode: config.GetOperationMode("in-place"),
-			},
-		},
-		Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}},
-	}
-	deps := createTestDeps(t, cfg, "")
-	batchDeps := testkit.GetTestRuntime(deps)
-
-	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
-	setJobStatus(job, models.JobStatusRunning)
-	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
-
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
-
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusConflict, w.Code)
-}
-
 // --- previewOrganize: organize mode with denied directory ---
 
 func TestMiss7_UpdateBatchJob_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -314,7 +276,6 @@ func TestMiss7_UpdateBatchJob_NotFound(t *testing.T) {
 // --- updateBatchJob: not completed status ---
 
 func TestMiss7_UpdateBatchJob_RunningJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -346,7 +307,6 @@ func TestMiss7_UpdateBatchJob_RunningJob(t *testing.T) {
 // --- updateBatchJob: job not found ---
 
 func TestMiss7_UpdateBatchJob_WithPreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -378,7 +338,6 @@ func TestMiss7_UpdateBatchJob_WithPreset(t *testing.T) {
 // --- updateBatchJob: running job returns 409 ---
 
 func TestMiss7_UpdateBatchJob_ZeroContentLength(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -410,7 +369,6 @@ func TestMiss7_UpdateBatchJob_ZeroContentLength(t *testing.T) {
 // --- updateBatchJob: valid body with preset ---
 
 func TestUpdateBatchJob_InvalidJSONBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
@@ -430,7 +388,6 @@ func TestUpdateBatchJob_InvalidJSONBody(t *testing.T) {
 }
 
 func TestUpdateBatchJob_InvalidPreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
@@ -451,7 +408,6 @@ func TestUpdateBatchJob_InvalidPreset(t *testing.T) {
 }
 
 func TestUpdateBatchJob_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -466,7 +422,6 @@ func TestUpdateBatchJob_JobNotFound(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss2_ContentLengthZero(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -501,7 +456,6 @@ func TestUpdateBatchJob_Miss2_ContentLengthZero(t *testing.T) {
 
 // errorReader always returns an error on Read
 func TestUpdateBatchJob_Miss2_InvalidJSONBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -535,7 +489,6 @@ func TestUpdateBatchJob_Miss2_InvalidJSONBody(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -569,7 +522,6 @@ func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss2_ValidBodyWithSkipOptions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -604,44 +556,11 @@ func TestUpdateBatchJob_Miss2_ValidBodyWithSkipOptions(t *testing.T) {
 // previewOrganize: organize/preview mode with denied directory
 // ---------------------------------------------------------------------------
 
-func TestUpdateBatchJob_Miss3_ForceAndPreserveMutuallyExclusive(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	initTestWebSocket(t)
-
-	cfg := &config.Config{}
-	deps := createTestDeps(t, cfg, "")
-
-	job := createJobWithWF(deps, cfg, []string{"/path/to/file.mp4"})
-	setJobResult(job, "/path/to/file.mp4", &resultstore.MovieResult{
-		FileMatchInfo: models.FileMatchInfo{Path: "/path/to/file.mp4", MovieID: "TEST-001"},
-		Status:        models.JobStatusCompleted,
-		Movie:         &models.Movie{ID: "TEST-001", Title: "Test"},
-		StartedAt:     time.Now(),
-	})
-	setJobStatus(job, models.JobStatusCompleted)
-
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
-
-	body, _ := json.Marshal(contracts.UpdateRequest{
-		ForceOverwrite: true,
-		PreserveNFO:    true,
-	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, 400, w.Code)
-	assert.Contains(t, w.Body.String(), "mutually exclusive")
-}
-
 // ---------------------------------------------------------------------------
 // updateBatchJob: job not found
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_InvalidSeamStrings(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -675,7 +594,6 @@ func TestUpdateBatchJob_Miss3_InvalidSeamStrings(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_JobAlreadyRunning(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -707,7 +625,6 @@ func TestUpdateBatchJob_Miss3_JobAlreadyRunning(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_JobNotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -739,7 +656,6 @@ func TestUpdateBatchJob_Miss3_JobNotCompleted(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -761,7 +677,6 @@ func TestUpdateBatchJob_Miss3_JobNotFound(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss3_PostApplySuccessPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -798,7 +713,6 @@ func TestUpdateBatchJob_Miss3_PostApplySuccessPath(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss4_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -825,7 +739,6 @@ func TestUpdateBatchJob_Miss4_JobNotFound(t *testing.T) {
 // --- updateBatchJob: force_overwrite and preserve_nfo are mutually exclusive ---
 
 func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -862,7 +775,6 @@ func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
 // --- organizeJob: preview mode returns 400 ---
 
 func TestUpdateBatchJob_Miss4_NotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -890,7 +802,6 @@ func TestUpdateBatchJob_Miss4_NotCompleted(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss4_RunningJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -921,7 +832,6 @@ func TestUpdateBatchJob_Miss4_RunningJob(t *testing.T) {
 // --- updateBatchJob: not completed returns 400 ---
 
 func TestUpdateBatchJob_Miss_BodyReadFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -955,7 +865,6 @@ func TestUpdateBatchJob_Miss_BodyReadFailure(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss_EmptyBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -984,7 +893,6 @@ func TestUpdateBatchJob_Miss_EmptyBody(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_ForceOverwriteAndPreserveNFOMutuallyExclusive(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1016,7 +924,6 @@ func TestUpdateBatchJob_Miss_ForceOverwriteAndPreserveNFOMutuallyExclusive(t *te
 }
 
 func TestUpdateBatchJob_Miss_InvalidPreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1048,7 +955,6 @@ func TestUpdateBatchJob_Miss_InvalidPreset(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_InvalidScalarStrategy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1087,7 +993,6 @@ func TestUpdateBatchJob_Miss_InvalidScalarStrategy(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchJob_Miss_JobNotCompleted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1109,7 +1014,6 @@ func TestUpdateBatchJob_Miss_JobNotCompleted(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1128,7 +1032,6 @@ func TestUpdateBatchJob_Miss_JobNotFound(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_RunningJobRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1150,7 +1053,6 @@ func TestUpdateBatchJob_Miss_RunningJobRejected(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_WithConservativePreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1180,7 +1082,6 @@ func TestUpdateBatchJob_Miss_WithConservativePreset(t *testing.T) {
 }
 
 func TestUpdateBatchJob_Miss_WithValidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{}
@@ -1213,7 +1114,6 @@ func TestUpdateBatchJob_Miss_WithValidBody(t *testing.T) {
 }
 
 func TestUpdateBatchJob_MutuallyExclusiveFlags(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
@@ -1236,7 +1136,6 @@ func TestUpdateBatchJob_MutuallyExclusiveFlags(t *testing.T) {
 }
 
 func TestUpdateBatchJob_NotCompletedRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
@@ -1254,7 +1153,6 @@ func TestUpdateBatchJob_NotCompletedRejected(t *testing.T) {
 }
 
 func TestUpdateBatchJob_RunningJobRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
@@ -1273,7 +1171,6 @@ func TestUpdateBatchJob_RunningJobRejected(t *testing.T) {
 }
 
 func TestUpdateBatchJob_ValidNoBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 
@@ -1301,7 +1198,6 @@ func TestUpdateBatchJob_ValidNoBody(t *testing.T) {
 // --- updateBatchJob: async apply launch is tracked so teardown can join it ---
 
 func TestUpdateAsyncLaunch_TrackedAndJoined(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{

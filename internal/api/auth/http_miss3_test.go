@@ -21,7 +21,6 @@ import (
 // --- requireTokenOrSession: invalid session clears cookie ---
 
 func TestRequireTokenOrSession_Miss3_InvalidSessionClearsCookie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -57,7 +56,6 @@ func TestRequireTokenOrSession_Miss3_InvalidSessionClearsCookie(t *testing.T) {
 // --- requireTokenOrSession: session ErrAuthNotInitialized returns 503 ---
 
 func TestRequireTokenOrSession_Miss3_SessionErrAuthNotInit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -96,48 +94,11 @@ func TestComputeTrustedCIDRs_Miss3_WithExtraEnvCIDRs(t *testing.T) {
 
 // --- setupAuth: nil deps returns 503 ---
 
-func TestSetupAuth_Miss3_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.POST("/setup", setupAuth(nil))
-
-	body := []byte(`{"username":"admin","password":"password123"}`)
-	req := httptest.NewRequest("POST", "/setup", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-}
-
 // --- setupAuth: invalid JSON body returns 400 ---
-
-func TestSetupAuth_Miss3_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
-	cfg := config.DefaultConfig(nil, nil)
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	deps := createTestDeps(t, cfg, configFile)
-	manager, err := NewAuthManager(configFile, time.Hour)
-	require.NoError(t, err)
-	deps.Auth = manager
-
-	router := gin.New()
-	router.POST("/setup", setupAuth(testkit.GetTestRuntime(deps)))
-
-	req := httptest.NewRequest("POST", "/setup", bytes.NewReader([]byte("not json")))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Setup-Secret", "test-secret")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
 
 // --- setupAuth: ErrInvalidUsername returns 400 ---
 
 func TestSetupAuth_Miss3_InvalidUsername(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -162,7 +123,6 @@ func TestSetupAuth_Miss3_InvalidUsername(t *testing.T) {
 // --- loginAuth: not initialized returns 503 ---
 
 func TestLoginAuth_Miss3_NotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -185,7 +145,6 @@ func TestLoginAuth_Miss3_NotInitialized(t *testing.T) {
 // --- loginAuth: invalid credentials returns 401 ---
 
 func TestLoginAuth_Miss3_InvalidCredentials(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -209,7 +168,6 @@ func TestLoginAuth_Miss3_InvalidCredentials(t *testing.T) {
 // --- loginAuth: rate limited returns 429 ---
 
 func TestLoginAuth_Miss3_RateLimited(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -241,7 +199,6 @@ func TestLoginAuth_Miss3_RateLimited(t *testing.T) {
 // --- loginAuth: invalid JSON returns 400 ---
 
 func TestLoginAuth_Miss3_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -262,20 +219,6 @@ func TestLoginAuth_Miss3_InvalidJSON(t *testing.T) {
 }
 
 // --- loginAuth: nil deps returns 503 ---
-
-func TestLoginAuth_Miss3_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.POST("/login", loginAuth(nil))
-
-	body := []byte(`{"username":"admin","password":"password123"}`)
-	req := httptest.NewRequest("POST", "/login", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-}
 
 // --- isSecureRequest: nil request returns false ---
 

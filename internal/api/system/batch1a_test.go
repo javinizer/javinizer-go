@@ -146,7 +146,6 @@ func TestDirectProxy_SOCKS5ProxyHostSSRFBlocked(t *testing.T) {
 }
 
 func TestTranslationEndpoints_ResolveRedactedAPIKeys(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	var gotAuthHeader string
@@ -242,7 +241,6 @@ func TestTranslationEndpoints_ResolveRedactedAPIKeys(t *testing.T) {
 }
 
 func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv(proxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

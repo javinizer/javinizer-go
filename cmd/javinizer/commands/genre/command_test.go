@@ -1,13 +1,13 @@
 package genre_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/genre"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -19,44 +19,6 @@ import (
 )
 
 // Test helpers
-
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-
-	return <-outC, <-errC
-}
 
 func setupGenreTestDB(t *testing.T) (configPath string, dbPath string) {
 	t.Helper()
@@ -100,7 +62,7 @@ func TestRunGenreAdd_Success(t *testing.T) {
 	// Execute the genre add subcommand
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -138,7 +100,7 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 
 	// Add first replacement
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	stdout1, _ := captureOutput(t, func() {
+	stdout1, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -152,7 +114,7 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 
 	// Add second replacement
 	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	stdout2, _ := captureOutput(t, func() {
+	stdout2, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -166,7 +128,7 @@ func TestRunGenreAdd_MultipleReplacements(t *testing.T) {
 
 	// Add third replacement
 	rootCmd3.SetArgs([]string{"genre", "add", "コメディ", "Comedy"})
-	stdout3, _ := captureOutput(t, func() {
+	stdout3, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -210,7 +172,7 @@ func TestRunGenreAdd_Duplicate(t *testing.T) {
 
 	// Add first time
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	stdout1, _ := captureOutput(t, func() {
+	stdout1, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -224,7 +186,7 @@ func TestRunGenreAdd_Duplicate(t *testing.T) {
 
 	// Add again with different replacement (should update)
 	rootCmd2.SetArgs([]string{"genre", "add", "ドラマ", "Story"})
-	stdout2, _ := captureOutput(t, func() {
+	stdout2, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -260,7 +222,7 @@ func TestRunGenreList_Success(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -271,7 +233,7 @@ func TestRunGenreList_Success(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -283,7 +245,7 @@ func TestRunGenreList_Success(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"genre", "list"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -313,7 +275,7 @@ func TestRunGenreList_Empty(t *testing.T) {
 	// Execute the genre list subcommand
 	rootCmd.SetArgs([]string{"genre", "list"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -335,7 +297,7 @@ func TestRunGenreRemove_Success(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -358,7 +320,7 @@ func TestRunGenreRemove_Success(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "remove", "ドラマ"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -380,7 +342,7 @@ func TestRunGenreExport_WithData(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -391,7 +353,7 @@ func TestRunGenreExport_WithData(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -402,7 +364,7 @@ func TestRunGenreExport_WithData(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"genre", "export"})
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -425,7 +387,7 @@ func TestRunGenreExport_Empty(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "export"})
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -445,7 +407,7 @@ func TestRunGenreExport_ToFile(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "ドラマ", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -459,7 +421,7 @@ func TestRunGenreExport_ToFile(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "export", exportPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -490,7 +452,7 @@ func TestRunGenreImport_Valid(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -525,7 +487,7 @@ func TestRunGenreImport_InvalidJSON(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"genre", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to parse JSON")
@@ -546,7 +508,7 @@ func TestRunGenreImport_EmptyArray(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"genre", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no genre replacements found")
@@ -562,7 +524,7 @@ func TestRunGenreImport_UpsertsExisting(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "Drama", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -581,7 +543,7 @@ func TestRunGenreImport_UpsertsExisting(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -609,7 +571,7 @@ func TestRunGenreImport_SkipsIdentical(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "Drama", "Drama"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -627,7 +589,7 @@ func TestRunGenreImport_SkipsIdentical(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "import", importPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -645,7 +607,7 @@ func TestGenreExportImport_Roundtrip(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"genre", "add", "アクション", "Action"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -659,7 +621,7 @@ func TestGenreExportImport_Roundtrip(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"genre", "export", exportPath})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})

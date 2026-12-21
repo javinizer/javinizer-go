@@ -34,7 +34,6 @@ func badRegexConfig() *config.Config {
 }
 
 func TestOrganizeJob_FactoryUnavailable_503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, badRegexConfig(), "")
@@ -54,7 +53,6 @@ func TestOrganizeJob_FactoryUnavailable_503(t *testing.T) {
 }
 
 func TestUpdateBatchJob_FactoryUnavailable_503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, badRegexConfig(), "")
@@ -72,7 +70,6 @@ func TestUpdateBatchJob_FactoryUnavailable_503(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_FactoryUnavailable_503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, badRegexConfig(), "")
@@ -92,7 +89,6 @@ func TestBatchRescrapeMovies_FactoryUnavailable_503(t *testing.T) {
 }
 
 func TestRescrapeBatchMovie_FactoryUnavailable_503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, badRegexConfig(), "")
@@ -122,7 +118,6 @@ func TestRescrapeBatchMovie_FactoryUnavailable_503(t *testing.T) {
 // cannot be built, so snap.BatchWorkflow(jobID) returns an error that
 // StartScrapeUseCase propagates.
 func TestStartScrapeUseCase_BatchWorkflowError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, badRegexConfig(), "")
@@ -139,7 +134,6 @@ func TestStartScrapeUseCase_BatchWorkflowError(t *testing.T) {
 // branch in batchRescrapeMovies: a running job must be rejected with 409 before
 // the handler reaches the factory/snapshot section.
 func TestBatchRescrapeMovies_RunningJob_409(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := config.DefaultConfig(nil, nil)
@@ -166,7 +160,6 @@ func TestBatchRescrapeMovies_RunningJob_409(t *testing.T) {
 // status is Pending/Completed) must return 410 Gone before reaching the
 // factory/snapshot section.
 func TestBatchRescrapeMovies_DeletedJob_410(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := config.DefaultConfig(nil, nil)

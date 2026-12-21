@@ -131,7 +131,6 @@ func newListTestDeps(store GenreConfigStore) GenreDeps {
 }
 
 func setupListRouter(deps GenreDeps) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	ignored := protected.Group("/genres/ignored")

@@ -15,8 +15,6 @@ import (
 )
 
 func TestListEvents_DateFilter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

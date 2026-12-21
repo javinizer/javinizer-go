@@ -2,37 +2,19 @@ package history
 
 import (
 	"context"
-	"github.com/javinizer/javinizer-go/internal/testutil"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// setupRevertMissDB creates a test config + migrated DB for revert miss-coverage tests.
-func setupRevertMissDB(t *testing.T) (configPath string, db *database.DB) {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	return configPath, db
-}
 
 // createOrganizedJob creates a job with "organized" status in the database.
 func createOrganizedJob(t *testing.T, db *database.DB, batchID string) {
@@ -52,7 +34,7 @@ func createOrganizedJob(t *testing.T, db *database.DB, batchID string) {
 // --- runHistoryRevert: batch revert with already-reverted batch ---
 
 func TestRunHistoryRevert_BatchAlreadyReverted(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	createOrganizedJob(t, db, "already-reverted-batch")
@@ -75,7 +57,7 @@ func TestRunHistoryRevert_BatchAlreadyReverted(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", "already-reverted-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -86,7 +68,7 @@ func TestRunHistoryRevert_BatchAlreadyReverted(t *testing.T) {
 // --- runHistoryRevert: batch revert with no operations found ---
 
 func TestRunHistoryRevert_NoOpsForOrganizedJob(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	// Create a job with organized status but no operations
@@ -106,7 +88,7 @@ func TestRunHistoryRevert_NoOpsForOrganizedJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", "no-ops-org"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -117,7 +99,7 @@ func TestRunHistoryRevert_NoOpsForOrganizedJob(t *testing.T) {
 // --- runHistoryRevert: batch revert success with all reverted (no failed/skipped) ---
 
 func TestRunHistoryRevert_BatchRevertAllSuccess(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "full-success-batch"
@@ -153,7 +135,7 @@ func TestRunHistoryRevert_BatchRevertAllSuccess(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -172,7 +154,7 @@ func TestRunHistoryRevert_BatchRevertAllSuccess(t *testing.T) {
 // --- runHistoryRevert: scrape-ids with already-reverted movie ---
 
 func TestRunHistoryRevert_ScrapeIDsAlreadyReverted(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-reverted-batch"
@@ -212,7 +194,7 @@ func TestRunHistoryRevert_ScrapeIDsAlreadyReverted(t *testing.T) {
 		rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", "ALR-001"})
 		require.NoError(t, rootCmd.Execute())
 	}
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		run()
 		before, err := batchRepo.FindByBatchJobID(ctx, batchID)
 		require.NoError(t, err)
@@ -247,7 +229,7 @@ func TestRunHistoryRevert_ScrapeIDsAlreadyReverted(t *testing.T) {
 // --- runHistoryRevert: scrape-ids with non-existent movie ---
 
 func TestRunHistoryRevert_ScrapeIDsNonExistent(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-nonexist-batch"
@@ -261,7 +243,7 @@ func TestRunHistoryRevert_ScrapeIDsNonExistent(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", "NOSUCH-999"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 	})
@@ -273,7 +255,7 @@ func TestRunHistoryRevert_ScrapeIDsNonExistent(t *testing.T) {
 // --- runHistoryRevert: scrape-ids with multiple IDs ---
 
 func TestRunHistoryRevert_ScrapeIDsMultiple(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-multi-batch"
@@ -304,7 +286,7 @@ func TestRunHistoryRevert_ScrapeIDsMultiple(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", "MUL-001,MUL-002"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -317,7 +299,7 @@ func TestRunHistoryRevert_ScrapeIDsMultiple(t *testing.T) {
 // --- runHistoryRevert: scrape-ids where revert succeeds and job status updates ---
 
 func TestRunHistoryRevert_ScrapeIDsSuccessAndJobStatusUpdate(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-success-batch"
@@ -353,7 +335,7 @@ func TestRunHistoryRevert_ScrapeIDsSuccessAndJobStatusUpdate(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", "SUC-001"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -370,7 +352,7 @@ func TestRunHistoryRevert_ScrapeIDsSuccessAndJobStatusUpdate(t *testing.T) {
 // --- runHistoryRevert: scrape-ids with whitespace in IDs (trimmed) ---
 
 func TestRunHistoryRevert_ScrapeIDsWhitespace(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-whitespace-batch"
@@ -383,7 +365,7 @@ func TestRunHistoryRevert_ScrapeIDsWhitespace(t *testing.T) {
 	// Extra spaces around IDs should be trimmed
 	rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", " WSH-001 ,  "})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 	})
@@ -395,7 +377,7 @@ func TestRunHistoryRevert_ScrapeIDsWhitespace(t *testing.T) {
 // --- runHistoryRevert: batch revert with failed/skipped outcomes ---
 
 func TestRunHistoryRevert_BatchWithSkipped(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "batch-skipped-batch"
@@ -419,7 +401,7 @@ func TestRunHistoryRevert_BatchWithSkipped(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -431,7 +413,7 @@ func TestRunHistoryRevert_BatchWithSkipped(t *testing.T) {
 // --- runHistoryRevert: batch revert with both failed and skipped ---
 
 func TestRunHistoryRevert_BatchWithFailedAndSkipped(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "batch-fail-skip"
@@ -466,7 +448,7 @@ func TestRunHistoryRevert_BatchWithFailedAndSkipped(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", batchID})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -499,7 +481,7 @@ func TestRunHistoryRevert_InvalidConfigPath(t *testing.T) {
 // --- runHistoryRevert: scrape-ids empty string after trim (no IDs added) ---
 
 func TestRunHistoryRevert_ScrapeIDsAllWhitespace(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "scrape-emptyids-batch"
@@ -513,7 +495,7 @@ func TestRunHistoryRevert_ScrapeIDsAllWhitespace(t *testing.T) {
 	rootCmd.SetArgs([]string{"history", "revert", batchID, "--scrape-ids", " , , "})
 
 	// With all-whitespace IDs, scrapeIDs will be empty, so it falls through to batch revert
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})

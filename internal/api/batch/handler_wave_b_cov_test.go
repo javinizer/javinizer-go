@@ -46,7 +46,6 @@ func (s *excludeEdgeStore) DeleteJob(string) error      { return s.deleteErr }
 func (s *excludeEdgeStore) PersistJobByID(string) error { return s.persistErr }
 
 func TestExcludeBatchMovie_GoneTypedErrorIs410(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().GetFileResultByResultID("EX-1").Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/ex.mp4", MovieID: "EX-1"},
@@ -68,7 +67,6 @@ func TestExcludeBatchMovie_GoneTypedErrorIs410(t *testing.T) {
 func uuidless(t *testing.T) string { t.Helper(); return "job-any" }
 
 func TestBatchExcludeMovies_PartialFailureListsFailed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().GetFileResultByResultID("A-1").Return(&resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "A-1"},
@@ -103,7 +101,6 @@ func TestBatchExcludeMovies_PartialFailureListsFailed(t *testing.T) {
 }
 
 func TestDeleteBatchJob_GoneTypedIs410(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: worker.ErrJobGone}
@@ -116,7 +113,6 @@ func TestDeleteBatchJob_GoneTypedIs410(t *testing.T) {
 }
 
 func TestDeleteBatchJob_NotFoundTypedIs404(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: worker.ErrJobNotFound}
@@ -152,7 +148,6 @@ func TestWriteEditOpErrorClassification(t *testing.T) {
 // --- field override classification arm ---
 
 func TestApplyBatchFieldOverrideValidationErrIs400(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().ApplyFieldOverrideWithRevisions(mock.Anything, "FO-1", "maker", "dmm").
 		Return(nil, nil, nil, errors.New("no provenance available for maker"))
@@ -172,7 +167,6 @@ func TestApplyBatchFieldOverrideValidationErrIs400(t *testing.T) {
 // --- apply-launch failure arm (StartApply error → envelope persist warn) ---
 
 func TestPrepareAndLaunchApplyStartError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	rt := testkit.GetTestRuntime(deps)
 	oneShot := make(chan struct{})

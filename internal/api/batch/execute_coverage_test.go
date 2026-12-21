@@ -24,8 +24,6 @@ import (
 )
 
 func TestUpdateBatchMoviePosterFromURL_SuccessWithRealServer(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create a test server that serves a valid JPEG poster
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
@@ -80,7 +78,6 @@ func TestUpdateBatchMoviePosterFromURL_SuccessWithRealServer(t *testing.T) {
 }
 
 func TestOrganizeJob_RunningJobRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -114,7 +111,6 @@ func TestOrganizeJob_RunningJobRejected(t *testing.T) {
 }
 
 func TestOrganizeJob_PreviewModeRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -151,7 +147,6 @@ func TestOrganizeJob_PreviewModeRejected(t *testing.T) {
 }
 
 func TestPreviewOrganize_PreviewDirAllowed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -197,7 +192,6 @@ func TestPreviewOrganize_PreviewDirAllowed(t *testing.T) {
 }
 
 func TestPreviewOrganize_DeniedDirectory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -244,7 +238,6 @@ func TestPreviewOrganize_DeniedDirectory(t *testing.T) {
 }
 
 func TestPreviewOrganize_BadOpModeRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -280,7 +273,6 @@ func TestPreviewOrganize_BadOpModeRejected(t *testing.T) {
 }
 
 func TestPreviewOrganize_NilMovieData(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{

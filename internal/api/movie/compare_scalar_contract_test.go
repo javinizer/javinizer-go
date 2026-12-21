@@ -20,7 +20,6 @@ import (
 )
 
 func TestCompareNFO_ScalarDiffAndBareCodeTitleContract(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	nfoPath := filepath.Join(dir, "IPX-535.nfo")
 	const nfoContent = `<movie><id>IPX-535</id><title>IPX-535</title><director>NFO Director</director><runtime>90</runtime><releasedate>not-a-date</releasedate></movie>`

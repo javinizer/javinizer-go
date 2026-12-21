@@ -415,8 +415,6 @@ func TestActressCRUDHandlers(t *testing.T) {
 }
 
 func TestDeleteActress(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		actressID      string
@@ -539,8 +537,6 @@ func TestListActresses_Sorting(t *testing.T) {
 }
 
 func TestExportActresses(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 	setupActresses(t, repo, []models.Actress{
 		{DMMID: 100, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"},
@@ -562,8 +558,6 @@ func TestExportActresses(t *testing.T) {
 }
 
 func TestExportActresses_Empty(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()
@@ -581,8 +575,6 @@ func TestExportActresses_Empty(t *testing.T) {
 }
 
 func TestImportActresses(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()
@@ -611,8 +603,6 @@ func TestImportActresses(t *testing.T) {
 }
 
 func TestImportActresses_PromotesDMMlessCandidate(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 	candidate := &models.Actress{
 		FirstName: "Candidate",
@@ -638,8 +628,6 @@ func TestImportActresses_PromotesDMMlessCandidate(t *testing.T) {
 }
 
 func TestImportActresses_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()
@@ -654,8 +642,6 @@ func TestImportActresses_InvalidJSON(t *testing.T) {
 }
 
 func TestImportActresses_SkipsInvalid(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()
@@ -684,8 +670,6 @@ func TestImportActresses_SkipsInvalid(t *testing.T) {
 }
 
 func TestImportActresses_ExistingUnchanged(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 400, FirstName: "Existing", JapaneseName: "既存"}))
 
@@ -713,8 +697,6 @@ func TestImportActresses_ExistingUnchanged(t *testing.T) {
 }
 
 func TestImportActresses_ExistingUpdated(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 500, FirstName: "OldName", JapaneseName: "旧名"}))
 
@@ -743,8 +725,6 @@ func TestImportActresses_ExistingUpdated(t *testing.T) {
 }
 
 func TestListActresses_EmptyDatabase(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()
@@ -763,8 +743,6 @@ func TestListActresses_EmptyDatabase(t *testing.T) {
 }
 
 func TestListActresses_Pagination(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 	for i := 0; i < 5; i++ {
 		require.NoError(t, repo.Create(context.Background(), &models.Actress{
@@ -791,8 +769,6 @@ func TestListActresses_Pagination(t *testing.T) {
 }
 
 func TestUpdateActress_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	repo := newMockActressRepo(t)
 
 	router := gin.New()

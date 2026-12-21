@@ -18,8 +18,6 @@ import (
 // sends the session ID via the X-Session-ID header (and <img> tags append it
 // as ?session=) — these fallbacks are the desktop auth path under test.
 func TestSessionIDFromRequest_Sources(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cases := []struct {
 		name   string
 		cookie string

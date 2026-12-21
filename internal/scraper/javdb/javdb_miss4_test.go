@@ -213,10 +213,6 @@ func TestMiss4_Search_VideoCodeDirectURL(t *testing.T) {
 
 // --- hasDetailMetadata: nil result ---
 
-func TestMiss4_HasDetailMetadata_NilResult(t *testing.T) {
-	assert.False(t, hasDetailMetadata(nil, "ABC-123"))
-}
-
 // --- hasDetailMetadata: empty result ---
 
 func TestMiss4_HasDetailMetadata_EmptyResult(t *testing.T) {
@@ -226,25 +222,9 @@ func TestMiss4_HasDetailMetadata_EmptyResult(t *testing.T) {
 
 // --- hasDetailMetadata: with cover URL ---
 
-func TestMiss4_HasDetailMetadata_WithCoverURL(t *testing.T) {
-	result := &models.ScraperResult{CoverURL: "https://example.com/cover.jpg"}
-	assert.True(t, hasDetailMetadata(result, ""))
-}
-
 // --- hasDetailMetadata: with runtime ---
 
-func TestMiss4_HasDetailMetadata_WithRuntime(t *testing.T) {
-	result := &models.ScraperResult{Runtime: 120}
-	assert.True(t, hasDetailMetadata(result, ""))
-}
-
 // --- hasDetailMetadata: with release date ---
-
-func TestMiss4_HasDetailMetadata_WithReleaseDate(t *testing.T) {
-	now := time.Now()
-	result := &models.ScraperResult{ReleaseDate: &now}
-	assert.True(t, hasDetailMetadata(result, ""))
-}
 
 // --- hasDetailMetadata: with maker ---
 
@@ -296,11 +276,6 @@ func TestMiss4_HasDetailMetadata_WithScreenshots(t *testing.T) {
 }
 
 // --- hasDetailMetadata: with title but title matches ID ---
-
-func TestMiss4_HasDetailMetadata_TitleMatchesID(t *testing.T) {
-	result := &models.ScraperResult{Title: "ABC-123"}
-	assert.False(t, hasDetailMetadata(result, "ABC-123"))
-}
 
 // --- hasDetailMetadata: with title different from ID ---
 

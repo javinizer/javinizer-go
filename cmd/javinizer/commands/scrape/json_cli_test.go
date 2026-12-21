@@ -221,15 +221,6 @@ func TestRemoveStdoutFromLogOutput_AllPatterns(t *testing.T) {
 	}
 }
 
-func TestHasOutputToken_AllPatterns(t *testing.T) {
-	assert.True(t, hasOutputToken("stderr", "stderr"))
-	assert.True(t, hasOutputToken("stdout,stderr", "stderr"))
-	assert.True(t, hasOutputToken("stderr,file.log", "stderr"))
-	assert.False(t, hasOutputToken("/var/log/javinizer-stderr.log", "stderr"))
-	assert.False(t, hasOutputToken("stdout,file.log", "stderr"))
-	assert.False(t, hasOutputToken("", "stderr"))
-}
-
 func TestApplyUmask_NoPanic(t *testing.T) {
 	assert.NotPanics(t, func() { applyUmask(0o077) })
 }

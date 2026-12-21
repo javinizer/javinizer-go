@@ -28,7 +28,6 @@ func TestAutocompleteDriveRelativePreservesEmptyFragment(t *testing.T) {
 	if len(volume) != 2 || volume[1] != ':' {
 		t.Skip("drive-relative fixture requires a local drive, not a UNC temp root")
 	}
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{root}
 	router := gin.New()

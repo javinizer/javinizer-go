@@ -63,8 +63,6 @@ func seedEventsData(t *testing.T, deps *core.APIDeps) {
 }
 
 func TestListEvents(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		queryParams    string
@@ -234,8 +232,6 @@ func TestListEvents(t *testing.T) {
 }
 
 func TestEventStats(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		seedData       bool
@@ -305,8 +301,6 @@ func TestEventStats(t *testing.T) {
 }
 
 func TestEventStats_ByType(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -341,8 +335,6 @@ func TestEventStats_ByType(t *testing.T) {
 }
 
 func TestListEvents_InvalidDateFilter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -357,8 +349,6 @@ func TestListEvents_InvalidDateFilter(t *testing.T) {
 }
 
 func TestDeleteEvents(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		queryParams    string

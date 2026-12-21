@@ -37,7 +37,6 @@ func (r *recordingProjectionRepo) FindAuthoritativeProjections(_ context.Context
 }
 
 func TestBatchProjectionPrecedenceAndDeepIsolation(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	ctx := context.Background()
 	identity := models.Actress{JapaneseName: "Authoritative", Verified: true, Origin: "user", Aliases: "One|Two"}
@@ -82,7 +81,6 @@ func TestBatchProjectionPrecedenceAndDeepIsolation(t *testing.T) {
 }
 
 func TestBatchProjectionDuplicateCanonicalIDFailsClosedInMixedRefresh(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	actresses := []models.Actress{{JapaneseName: "Duplicate A", Verified: true}, {JapaneseName: "Duplicate B", Verified: true}, {JapaneseName: "Unique", Verified: true}}
 	require.NoError(t, deps.Repos.DB.Create(&actresses).Error)
@@ -117,7 +115,6 @@ func TestBatchProjectionDuplicateCanonicalIDFailsClosedInMixedRefresh(t *testing
 }
 
 func TestBatchProjectionCollectorUsesOneRequestForBothAliasDimensions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	repo := &recordingProjectionRepo{}
 	deps.Repos.MovieProjectionRepo = repo
@@ -134,7 +131,6 @@ func TestBatchProjectionCollectorUsesOneRequestForBothAliasDimensions(t *testing
 }
 
 func TestBatchProjectionAliasContentFallback(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	actress := models.Actress{JapaneseName: "Alias Authority", Verified: true}
 	require.NoError(t, deps.Repos.DB.Create(&actress).Error)
@@ -153,7 +149,6 @@ func TestBatchProjectionAliasContentFallback(t *testing.T) {
 }
 
 func TestBatchProjectionErrorLeavesEverySnapshotUntouched(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	boom := errors.New("batch projection failed")
 	deps.Repos.MovieProjectionRepo = failingProjectionRepo{err: boom}

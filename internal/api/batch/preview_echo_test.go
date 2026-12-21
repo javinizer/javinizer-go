@@ -14,7 +14,6 @@ import (
 )
 
 func TestCreditPreviewMixedCachedEchoAndCurrentVersion(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS>"), "")
 	a := models.Actress{FirstName: "Original", Verified: true, Origin: "user"}
 	require.NoError(t, deps.Repos.DB.Create(&a).Error)

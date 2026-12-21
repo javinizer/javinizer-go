@@ -45,7 +45,6 @@ func TestReviewActressOrderHistoricalJobs(t *testing.T) {
 }
 
 func TestReviewActressOrder(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS:EN,LAST>"), "")
 	cast := []models.Actress{{FirstName: "Rio", LastName: "Sakamoto", Verified: true, Origin: "user"}, {FirstName: "Kozue", LastName: "Minami", Verified: true, Origin: "user"}}
 	require.NoError(t, deps.Repos.DB.Create(&cast).Error)

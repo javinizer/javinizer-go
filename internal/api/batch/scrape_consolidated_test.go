@@ -171,7 +171,6 @@ func TestGetBatchJob_SlimPath(t *testing.T) {
 // TestGetBatchJob_FullPathWithIncludeData tests the full response path (with include_data=true).
 
 func TestListBatchJobs_MultipleJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -196,7 +195,6 @@ func TestListBatchJobs_MultipleJobs(t *testing.T) {
 }
 
 func TestListBatchJobs_NoJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 
 	router := gin.New()
@@ -214,7 +212,6 @@ func TestListBatchJobs_NoJobs(t *testing.T) {
 }
 
 func TestListBatchJobs_WithExcludedData(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 

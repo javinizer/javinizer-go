@@ -22,7 +22,6 @@ import (
 // --- requireTokenOrSession: nil deps fails closed (503) ---
 
 func TestRequireTokenOrSession_Miss2_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	called := false
 	router := gin.New()
 	router.GET("/test", requireTokenOrSession(nil), func(c *gin.Context) { called = true })
@@ -38,7 +37,6 @@ func TestRequireTokenOrSession_Miss2_NilDeps(t *testing.T) {
 // --- requireTokenOrSession: Bearer token without jv_ prefix ---
 
 func TestRequireTokenOrSession_Miss2_BearerWithoutPrefix(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -64,7 +62,6 @@ func TestRequireTokenOrSession_Miss2_BearerWithoutPrefix(t *testing.T) {
 // --- requireTokenOrSession: valid session sets auth_method and auth_username ---
 
 func TestRequireTokenOrSession_Miss2_ValidSessionSetsContext(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -102,7 +99,6 @@ func TestRequireTokenOrSession_Miss2_ValidSessionSetsContext(t *testing.T) {
 // --- requireTokenOrSession: auth not initialized returns 503 ---
 
 func TestRequireTokenOrSession_Miss2_AuthNotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -127,7 +123,6 @@ func TestRequireTokenOrSession_Miss2_AuthNotInitialized(t *testing.T) {
 // --- requireTokenOrSession: no cookie and no bearer returns 401 ---
 
 func TestRequireTokenOrSession_Miss2_NoCookieNoBearer(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -152,7 +147,6 @@ func TestRequireTokenOrSession_Miss2_NoCookieNoBearer(t *testing.T) {
 // --- requireTokenOrSession: empty cookie value returns 401 ---
 
 func TestRequireTokenOrSession_Miss2_EmptyCookieValue(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -178,7 +172,6 @@ func TestRequireTokenOrSession_Miss2_EmptyCookieValue(t *testing.T) {
 // --- requireTokenOrSession: session with ErrAuthNotInitialized returns 503 ---
 
 func TestRequireTokenOrSession_Miss2_SessionAuthNotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -210,7 +203,6 @@ func TestRequireTokenOrSession_Miss2_SessionAuthNotInitialized(t *testing.T) {
 // --- requireTokenOrSession: nil deps with Bearer token still fails closed (503) ---
 
 func TestRequireTokenOrSession_Miss2_NilDepsWithBearer(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	called := false
 	router := gin.New()
 	router.GET("/test", requireTokenOrSession(nil), func(c *gin.Context) { called = true })
@@ -227,7 +219,6 @@ func TestRequireTokenOrSession_Miss2_NilDepsWithBearer(t *testing.T) {
 // --- setupAuth: remote setup with valid bootstrap secret ---
 
 func TestSetupAuth_Miss2_RemoteSetupWithSecret(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "my-secret-123")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -257,7 +248,6 @@ func TestSetupAuth_Miss2_RemoteSetupWithSecret(t *testing.T) {
 // --- setupAuth: remote setup with wrong secret ---
 
 func TestSetupAuth_Miss2_RemoteSetupWrongSecret(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "my-secret-123")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -282,7 +272,6 @@ func TestSetupAuth_Miss2_RemoteSetupWrongSecret(t *testing.T) {
 // --- setupAuth: already initialized returns 409 ---
 
 func TestSetupAuth_Miss2_AlreadyInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -308,7 +297,6 @@ func TestSetupAuth_Miss2_AlreadyInitialized(t *testing.T) {
 // --- setupAuth: weak password returns 400 ---
 
 func TestSetupAuth_Miss2_WeakPassword(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -333,7 +321,6 @@ func TestSetupAuth_Miss2_WeakPassword(t *testing.T) {
 // --- setupAuth: remote access without bootstrap secret ---
 
 func TestSetupAuth_Miss2_RemoteNoSecret(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	// No JAVINIZER_SETUP_SECRET set
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -359,7 +346,6 @@ func TestSetupAuth_Miss2_RemoteNoSecret(t *testing.T) {
 // --- getAuthStatus: invalid session cookie clears cookie ---
 
 func TestGetAuthStatus_Miss2_InvalidSessionClearsCookie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -430,7 +416,6 @@ func TestPeerIP_Miss2_WithoutPort(t *testing.T) {
 // --- loginAuth: successful login returns session cookie ---
 
 func TestLoginAuth_Miss2_SuccessWithCookie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
@@ -472,7 +457,6 @@ func TestLoginAuth_Miss2_SuccessWithCookie(t *testing.T) {
 // --- logoutAuth: with valid session logs out ---
 
 func TestLogoutAuth_Miss2_WithValidSession(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv("JAVINIZER_SETUP_SECRET", "test-secret")
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")

@@ -20,7 +20,6 @@ import (
 
 func newBrowseTestRouter(t *testing.T, allowedDirs []string) (*gin.Engine, string) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "videos"), 0755))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "movies"), 0755))

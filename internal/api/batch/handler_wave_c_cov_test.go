@@ -196,7 +196,6 @@ func TestPosterFromURL_PromoteFailureInsideKey(t *testing.T) {
 
 // Untyped ApplyFieldOverride errors land as 500.
 func TestFieldOverrideGeneric500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	mockJob.EXPECT().ApplyFieldOverrideWithRevisions(mock.Anything, "FO-9", "maker", "dmm").Return(nil, nil, nil, errors.New("plain boom"))
 	deps := createTestDeps(t, &config.Config{}, "")
@@ -213,7 +212,6 @@ func TestFieldOverrideGeneric500(t *testing.T) {
 
 // Delete with an untyped error is the 500 default in deleteBatchJob.
 func TestDeleteBatchJob_Untyped500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: errors.New("permission denied on job dir")}
@@ -304,7 +302,6 @@ func TestPosterCrop_PromoteFailureRetainsWitness(t *testing.T) {
 
 func fromURLFixtureRealJob(t *testing.T, movieID string) (*coreDepsOut, *worker.BatchJob, *gin.Engine, *httptest.Server) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{System: config.SystemConfig{TempDir: "data/temp"}}, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/" + movieID + ".mp4"})
 	job.Controller().SetJobStatus(models.JobStatusCompleted)

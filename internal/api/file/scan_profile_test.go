@@ -22,7 +22,6 @@ import (
 )
 
 func TestScanDirectory_WithProfileFileMatchingAndNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	scanDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(scanDir, "custom_tag_999.custom"), []byte("video"), 0600))
 

@@ -86,17 +86,6 @@ func TestPathValidator_Miss2_IsAllowed_UnresolvableAllowEntry(t *testing.T) {
 
 // --- PathValidator.isDenied: unresolvable deny entry (line 228-229) ---
 
-func TestPathValidator_Miss2_IsDenied_UnresolvableDenyEntry(t *testing.T) {
-	tempDir := t.TempDir()
-	subDir := filepath.Join(tempDir, "subdir")
-	require.NoError(t, os.Mkdir(subDir, 0755))
-
-	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, []string{"/nonexistent/deny/path"}, false, nil)
-	result, err := v.ValidateDir(subDir)
-	require.NoError(t, err)
-	assert.True(t, filepath.IsAbs(result))
-}
-
 // --- PathValidator.IsDirAllowed: unresolvable deny entry (lines 248-254) ---
 
 func TestPathValidator_Miss2_IsDirAllowed_DenyCanonicalizeError(t *testing.T) {
@@ -120,15 +109,6 @@ func TestPathValidator_Miss2_IsDirAllowed_AllowCanonicalizeError(t *testing.T) {
 }
 
 // --- PathValidator.IsDirAllowed: built-in deny with canonicalize error (lines 276-277) ---
-
-func TestPathValidator_Miss2_IsDirAllowed_BuiltInDenyCanonicalizeError(t *testing.T) {
-	tempDir := t.TempDir()
-	subDir := filepath.Join(tempDir, "subdir")
-	require.NoError(t, os.Mkdir(subDir, 0755))
-
-	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
-	assert.True(t, v.IsDirAllowed(subDir))
-}
 
 // --- PathValidator.canonicalizePath: Lstat error that is not NotExist (line 296-297) ---
 

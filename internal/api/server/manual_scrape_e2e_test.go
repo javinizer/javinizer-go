@@ -103,7 +103,6 @@ func setupManualScrapeE2E(t *testing.T) (*gin.Engine, string, *atomic.Int64) {
 	deps := testkit.CreateTestDeps(t, cfg, "")
 	deps.CoreDeps.ScraperRegistry.RegisterInstance(&manualScrapeFixture{Scraper: &e2emock.Scraper{}, imageURL: artwork.URL + "/poster.jpg"})
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	batch.RegisterRoutes(router.Group(""), testkit.GetTestRuntime(deps))
 	return router, filePath, &imageRequests

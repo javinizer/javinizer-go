@@ -54,7 +54,6 @@ func (sqlErrRepo) ListByStatus(context.Context, string, int) ([]models.Job, erro
 // repo exposes the seam — only running rows are returned and the durable
 // current_phase marker is decoded (codex P2, PR #253).
 func TestListJobs_SQLFilteredPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
@@ -123,7 +122,6 @@ func TestListJobsWithStatsByStatus_SQLFilterErr(t *testing.T) {
 // (interface-only, no seam) queries with a status filter and exercises the
 // in-memory status mismatch `continue` at list.go:43.
 func TestListJobs_HandlerInMemoryFallbackFilter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
@@ -150,7 +148,6 @@ func TestListJobs_HandlerInMemoryFallbackFilter(t *testing.T) {
 // the in-memory fallback runs; List returning an error maps the handler to
 // 500.
 func TestListJobs_FallbackListErr500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -173,7 +170,6 @@ func TestListJobs_FallbackListErr500(t *testing.T) {
 // running row (codex P2, PR #255), and invalid values fall back to the
 // unbounded default.
 func TestListJobs_HandlerHonorsLimit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
@@ -238,7 +234,6 @@ func (phaseErrRepo) ListByStatusAndPhase(context.Context, string, string, int) (
 // apply-phase job is newer than the scrape job yet LIMIT 1 still returns the
 // scrape row.
 func TestListJobs_SQLFilteredPhasePath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
@@ -338,7 +333,6 @@ func TestListJobsWithStatsByStatusAndPhase_FallbackListErr(t *testing.T) {
 // full-history materialization off the wire even when no status/phase
 // predicate applies (codex P2, PR #255).
 func TestListJobs_SQLBoundedLimitOnlyPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 	seedStatusMixedJobs(t, deps)
@@ -381,7 +375,6 @@ func TestListJobsWithStatsByStatus_LimitOnlyFallback(t *testing.T) {
 // TestListJobs_HandlerPhaseSQLFilterErr500: handler surfaces a failing phase
 // seam as 500 when the phase param is present.
 func TestListJobs_HandlerPhaseSQLFilterErr500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

@@ -20,7 +20,6 @@ func TestRegisterRoutes(t *testing.T) {
 	repo, _ := setupHandlerTestDB(t)
 	svc := NewTokenService(repo)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("/api/v1")
 	writeProtected := router.Group("/api/v1")
@@ -50,8 +49,6 @@ func setupHandlerTestDB(t *testing.T) (*database.ApiTokenRepository, *gorm.DB) {
 }
 
 func setupHandlerRouter(repo *database.ApiTokenRepository) *gin.Engine {
-	gin.SetMode(gin.TestMode)
-
 	svc := NewTokenService(repo)
 
 	router := gin.New()
@@ -227,7 +224,6 @@ func Test_createToken_InternalError(t *testing.T) {
 
 	svc := NewTokenService(database.NewApiTokenRepository(db))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	api := router.Group("/api/v1")
 	api.POST("/tokens", createToken(svc))
@@ -248,7 +244,6 @@ func Test_revokeToken_InternalError(t *testing.T) {
 
 	svc := NewTokenService(database.NewApiTokenRepository(db))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	api := router.Group("/api/v1")
 	api.DELETE("/tokens/:id", revokeToken(svc))
@@ -267,7 +262,6 @@ func Test_regenerateToken_InternalError(t *testing.T) {
 
 	svc := NewTokenService(database.NewApiTokenRepository(db))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	api := router.Group("/api/v1")
 	api.POST("/tokens/:id/regenerate", regenerateToken(svc))

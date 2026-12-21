@@ -23,8 +23,6 @@ import (
 // Lines 131-134: the `else if result.Failed == 0` branch
 
 func TestRevertBatch_Miss3_AllSkippedKeepsOrganized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, _ := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -69,8 +67,6 @@ func TestRevertBatch_Miss3_AllSkippedKeepsOrganized(t *testing.T) {
 // --- revertBatch: successful revert with emitter (line 147) ---
 
 func TestRevertBatch_Miss3_SuccessWithEmitter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -95,8 +91,6 @@ func TestRevertBatch_Miss3_SuccessWithEmitter(t *testing.T) {
 // Line 174: job.Status == models.JobStatusReverted is accepted
 
 func TestRevertOperation_Miss3_RevertedStatusAccepted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -154,8 +148,6 @@ func TestRevertOperation_Miss3_RevertedStatusAccepted(t *testing.T) {
 // Lines 201-209: CountOperations paths and job status update
 
 func TestRevertOperation_Miss3_PartialCompletion(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -208,8 +200,6 @@ func TestRevertOperation_Miss3_PartialCompletion(t *testing.T) {
 // We verify that the 404 path works for a truly nonexistent ID.
 
 func TestRevertBatch_Miss3_FindJobByIDNotFoundPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -225,23 +215,6 @@ func TestRevertBatch_Miss3_FindJobByIDNotFoundPath(t *testing.T) {
 }
 
 // --- revertOperation: non-NotFound DB error from FindJobByID (line 174-175) ---
-
-func TestRevertOperation_Miss3_FindJobByIDNotFoundPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	deps, db := setupJobsTestDeps(t)
-	defer func() { _ = db.Close() }()
-
-	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
-
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/nonexistent-id/operations/ABC-001/revert", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
-}
 
 // --- emitRevertEvent: with skipped and no failed = info severity ---
 

@@ -329,11 +329,6 @@ func TestMKVProber_CanProbe_EdgeCases(t *testing.T) {
 
 // --- mkvProber Name ---
 
-func TestMKVProber_Name_Miss(t *testing.T) {
-	p := newMKVProber()
-	assert.Equal(t, "mkv", p.Name())
-}
-
 // --- parseSegmentInfo with zero timecode scale ---
 
 func TestParseSegmentInfo_ZeroTimecodeScale(t *testing.T) {

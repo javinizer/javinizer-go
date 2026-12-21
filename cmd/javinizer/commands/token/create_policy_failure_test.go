@@ -12,7 +12,7 @@ import (
 )
 
 func TestTokenCreationPolicyPreservesExistingTokens(t *testing.T) {
-	path := setupMiss4DB(t)
+	path := setupMissTestDB(t)
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)

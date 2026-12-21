@@ -46,7 +46,7 @@ func TestBFOCountNoOpByBatchJobIDs_W241(t *testing.T) {
 }
 
 func TestBFOCountNoOpByBatchJobIDs_W241_ErrorBranch(t *testing.T) {
-	db := covDB2(t)
+	db := newDatabaseTestDB(t)
 	repo := NewBatchFileOperationRepository(db)
 	require.NoError(t, db.DB.Exec("DROP TABLE batch_file_operations").Error)
 	_, err := repo.CountNoOpByBatchJobIDs(context.TODO(), []string{"batch-1"})

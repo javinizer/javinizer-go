@@ -25,7 +25,6 @@ func TestAutocompleteCurrentDirectory(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(cwd, "file.txt"), []byte("not a directory"), 0600))
 	t.Chdir(cwd)
-	gin.SetMode(gin.TestMode)
 
 	for _, tc := range []struct {
 		name   string
@@ -77,7 +76,6 @@ func TestAutocompleteCurrentDirectoryPreservesPrefixCompletion(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(root, name), 0700))
 	}
 	t.Chdir(root)
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{root}
 	router := gin.New()

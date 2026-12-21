@@ -19,8 +19,6 @@ import (
 )
 
 func TestSetupAuth_LockoutAndRateLimit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	newTestSetupRT := func(t *testing.T, secret string) *core.APIRuntime {
 		t.Helper()
 		cfgPath := filepath.Join(t.TempDir(), "config.yaml")

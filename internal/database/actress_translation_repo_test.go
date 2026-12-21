@@ -10,13 +10,7 @@ import (
 )
 
 func TestActressTranslationRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Create a test actress first (translations reference actresses)
 	actressRepo := NewActressRepository(db)
@@ -26,7 +20,7 @@ func TestActressTranslationRepository(t *testing.T) {
 		FirstName:    "Test",
 		LastName:     "Actress",
 	}
-	err = actressRepo.Create(context.TODO(), actress)
+	err := actressRepo.Create(context.TODO(), actress)
 	require.NoError(t, err)
 
 	repo := newActressTranslationRepository(db)

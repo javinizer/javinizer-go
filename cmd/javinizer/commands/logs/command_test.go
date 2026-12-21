@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,30 +16,17 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/cobra"
 )
 
-// These tests deliberately run serially: the current CLI writes to os.Stdout,
-// rather than Cobra's output writer. A file avoids pipe-buffer deadlocks and
-// preserves the output contract without introducing a production-only test seam.
 func captureOutput(t *testing.T, run func() error) (string, error) {
 	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := os.Stdout
-	os.Stdout = f
-	defer func() { os.Stdout = original; _ = f.Close() }()
-	runErr := run()
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b), runErr
+	var runErr error
+	stdout, _ := testutil.CaptureOutput(t, func() {
+		runErr = run()
+	})
+	return stdout, runErr
 }
 
 func logFixture(t *testing.T, events []models.Event) string {

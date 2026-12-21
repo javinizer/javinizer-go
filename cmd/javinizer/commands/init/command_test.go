@@ -1,11 +1,11 @@
 package initcmd_test
 
 import (
-	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	initcmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/init"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -16,44 +16,6 @@ import (
 )
 
 // Test helpers
-
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	_ = wOut.Close()
-	_ = wErr.Close()
-
-	return <-outC, <-errC
-}
 
 func assertFileExists(t *testing.T, path string) {
 	t.Helper()
@@ -85,7 +47,7 @@ func TestRunInit_Success(t *testing.T) {
 	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -126,7 +88,7 @@ func TestRunInit_DatabaseMigrations(t *testing.T) {
 	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -191,7 +153,7 @@ func TestRunInit_DirectoryCreation(t *testing.T) {
 	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -228,7 +190,7 @@ func TestRunInit_ConfigFileContent(t *testing.T) {
 	// Execute the init subcommand
 	rootCmd.SetArgs([]string{"init"})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -270,7 +232,7 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	// Execute the init subcommand first time
 	rootCmd.SetArgs([]string{"init"})
 
-	stdout1, _ := captureOutput(t, func() {
+	stdout1, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -293,7 +255,7 @@ func TestRunInit_RepeatedInitialization(t *testing.T) {
 	// Execute the init subcommand second time
 	rootCmd2.SetArgs([]string{"init"})
 
-	stdout2, _ := captureOutput(t, func() {
+	stdout2, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})

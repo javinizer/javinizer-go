@@ -19,7 +19,6 @@ import (
 )
 
 func TestGetAliasGroup(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	db, aliasRepo := setupActressAliasTestDB(t)
 
 	// Seed: 新セリナ is canonical; 青木桃/朝日芹奈/堤セリナ are her aliases.
@@ -107,7 +106,6 @@ func setupActressAliasTestDB(t *testing.T) (*database.DB, database.ActressAliasR
 }
 
 func TestGetAliasGroup_NilRepo(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	// ActressDeps with no alias repository wired — handler must short-circuit
 	// with an empty 200 response rather than nil-deref.
 	deps := ActressDeps{}
@@ -125,7 +123,6 @@ func TestGetAliasGroup_NilRepo(t *testing.T) {
 }
 
 func TestGetAliasGroup_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := mocks.NewMockActressAliasRepositoryInterface(t)
 	repo.EXPECT().GetAliasGroup(mock.Anything, "朝日芹奈").
 		Return(database.AliasGroup{}, errors.New("db unavailable"))

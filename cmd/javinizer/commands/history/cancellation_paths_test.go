@@ -13,7 +13,7 @@ import (
 )
 
 func TestCanceledHistoryCommandsPreserveRecords(t *testing.T) {
-	path, db := setupMiss2TestDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestCanceledHistoryCommandsPreserveRecords(t *testing.T) {
 }
 
 func TestHistoryCleanupDatabaseRejectionPreservesRecord(t *testing.T) {
-	path, db := setupMiss2TestDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -73,7 +73,7 @@ func TestHistoryCleanupDatabaseRejectionPreservesRecord(t *testing.T) {
 }
 
 func TestHistoryReadCommandsWithoutExplicitContext(t *testing.T) {
-	path, db := setupMiss2TestDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
@@ -88,7 +88,7 @@ func TestHistoryReadCommandsWithoutExplicitContext(t *testing.T) {
 }
 
 func TestHistoryListCombinedOperationAndStatusFilter(t *testing.T) {
-	path, db := setupMiss2TestDB(t)
+	path, db := setupMissTestDB(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	cfg, err := config.Load(path)
 	require.NoError(t, err)

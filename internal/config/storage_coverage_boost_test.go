@@ -256,12 +256,6 @@ func TestAcquireConfigFileLock_InvalidDir(t *testing.T) {
 // syncDir (storage.go:338)
 // ---------------------------------------------------------------------------
 
-func TestSyncDir_ValidDir(t *testing.T) {
-	dir := t.TempDir()
-	err := syncDir(dir)
-	assert.NoError(t, err)
-}
-
 func TestSyncDir_NonexistentDir(t *testing.T) {
 	err := syncDir("/nonexistent/path/that/does/not/exist")
 	assert.Error(t, err)

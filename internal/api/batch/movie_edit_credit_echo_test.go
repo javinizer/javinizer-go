@@ -18,7 +18,6 @@ import (
 )
 
 func TestBatchMoviePatchIgnoresReadOnlyCreditsEcho(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	ctx := context.Background()

@@ -69,7 +69,7 @@ func (w *finalTokenWriteFailure) Write(p []byte) (int, error) {
 }
 
 func TestTokenFinalOutputFailureDoesNotUndoPersistence(t *testing.T) {
-	path := setupMiss4DB(t)
+	path := setupMissTestDB(t)
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)
@@ -101,7 +101,7 @@ func TestTokenFinalOutputFailureDoesNotUndoPersistence(t *testing.T) {
 }
 
 func TestTokenListPropagatesRowFlushFailure(t *testing.T) {
-	path := setupMiss4DB(t)
+	path := setupMissTestDB(t)
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	t.Setenv("JAVINIZER_DB", cfg.Database.DSN)

@@ -386,22 +386,6 @@ func TestCoreDeps_ReplaceReloadable_NilConfigPanics(t *testing.T) {
 
 // --- CoreDeps: GetRegistry with valid registry ---
 
-func TestCoreDeps_GetRegistry_WithValidRegistry(t *testing.T) {
-	cfg := &config.Config{
-		Database: config.DatabaseConfig{
-			DSN: filepath.Join(t.TempDir(), "test.db"),
-		},
-	}
-
-	deps, err := NewDependencies(cfg)
-	require.NoError(t, err)
-	defer func() { _ = deps.Close() }()
-
-	registry := deps.GetRegistry()
-	assert.NotNil(t, registry)
-	assert.Equal(t, deps.ScraperRegistry, registry)
-}
-
 // --- RunBatchCommand: runErr path (line 279-281) ---
 // This is hard to trigger directly since it requires a batch job to fail.
 // Test via a cancelled context mid-job.

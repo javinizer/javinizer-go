@@ -17,8 +17,6 @@ import (
 
 // F-R14-2: admission conflicts surface as 409; every other failure is 500.
 func TestWriteRescrapeOpErrorMapping(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Run("direct conflict is 409", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)

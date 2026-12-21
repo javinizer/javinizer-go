@@ -19,8 +19,6 @@ import (
 // envelope, letting reload-restore flows pick out in-flight scrapes
 // (codex P2, PR #253).
 func TestListJobs_CurrentPhase(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

@@ -110,7 +110,6 @@ func startMockSOCKS5ImageProxy(t *testing.T, imgData []byte) (string, *atomic.In
 }
 
 func TestServeTempImage_HonorsConfiguredProxy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
@@ -190,7 +189,6 @@ func (s *dmmProxyTestScraper) ResolveDownloadProxyForHost(host string) (*models.
 }
 
 func TestServeTempImage_HonorsPerScraperProxyOverride(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	t.Setenv(ssrf.ProxyTrustedCIDRsEnv, "127.0.0.1/32")
 
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
@@ -263,8 +261,6 @@ func (f tempImageRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, erro
 }
 
 func TestServeTempImage_ProxiedScraperDomainBypassesPoisonedLocalDNS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		if ip := net.ParseIP(host); ip != nil {
 			return []net.IP{ip}, nil

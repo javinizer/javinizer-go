@@ -15,8 +15,6 @@ import (
 )
 
 func TestTranslationAndFlareSolverr_SSRFBlockedAndNoRawBodyLeak(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Run("translation models blocks loopback by default", func(t *testing.T) {
 		t.Setenv(proxyTrustedCIDRsEnv, "")
 		internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

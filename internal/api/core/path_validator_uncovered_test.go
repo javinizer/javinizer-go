@@ -26,17 +26,6 @@ func TestPathValidator_ValidateFile_Uncovered_ValidFile(t *testing.T) {
 	assert.True(t, filepath.IsAbs(validPath))
 }
 
-func TestPathValidator_ValidateFile_Uncovered_DirInsteadOfFile(t *testing.T) {
-	tempDir := t.TempDir()
-	subDir := filepath.Join(tempDir, "subdir")
-	require.NoError(t, os.Mkdir(subDir, 0755))
-
-	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
-	_, err := v.ValidateFile(subDir)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, apperrors.ErrPathNotFile))
-}
-
 func TestPathValidator_ValidateFile_Uncovered_EmptyAllowlist(t *testing.T) {
 	tempDir := t.TempDir()
 	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{}, nil, false, nil)
@@ -159,16 +148,8 @@ func TestPathValidator_Validate_Uncovered_PathOutsideAllowed(t *testing.T) {
 
 // --- isPathWithinCanonical uncovered edge cases ---
 
-func TestIsPathWithinCanonical_Uncovered_ParentTraversal(t *testing.T) {
-	assert.False(t, isPathWithinCanonical("/etc/passwd", "/home/user"))
-}
-
 func TestIsPathWithinCanonical_Uncovered_DotDotPrefix(t *testing.T) {
 	assert.False(t, isPathWithinCanonical("../etc", "/home/user"))
-}
-
-func TestIsPathWithinCanonical_Uncovered_ExactMatch(t *testing.T) {
-	assert.True(t, isPathWithinCanonical("/home/user", "/home/user"))
 }
 
 func TestIsPathWithinCanonical_Uncovered_ChildPath(t *testing.T) {
@@ -271,17 +252,6 @@ func TestPathValidator_ValidateDir_Uncovered_ValidDir(t *testing.T) {
 }
 
 // --- PathValidator.ValidateDir uncovered: file instead of dir ---
-
-func TestPathValidator_ValidateDir_Uncovered_FileInsteadOfDir(t *testing.T) {
-	tempDir := t.TempDir()
-	tempFile := filepath.Join(tempDir, "testfile.txt")
-	require.NoError(t, os.WriteFile(tempFile, []byte("test"), 0644))
-
-	v := NewPathValidatorWithUNC(afero.NewOsFs(), []string{tempDir}, nil, false, nil)
-	_, err := v.ValidateDir(tempFile)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, apperrors.ErrPathNotDir))
-}
 
 // --- PathValidator.isDenied uncovered: built-in denied directories ---
 

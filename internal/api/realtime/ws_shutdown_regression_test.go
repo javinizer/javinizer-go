@@ -20,7 +20,6 @@ import (
 func TestHandleWebSocket_RejectedByStoppedHubClosesConnWithoutGoroutineLeak(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 
-	gin.SetMode(gin.TestMode)
 	hub := ws.NewHub()
 	ctx, cancel := context.WithCancel(context.Background())
 	hubDone := make(chan struct{})

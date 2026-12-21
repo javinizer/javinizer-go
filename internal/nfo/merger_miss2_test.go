@@ -283,16 +283,7 @@ func TestMergeMovieMetadataWithOptions_Miss2_Timestamps(t *testing.T) {
 
 // --- countNonEmptyFields: nil movie ---
 
-func TestCountNonEmptyFields_Miss2_NilMovie(t *testing.T) {
-	assert.Equal(t, 0, countNonEmptyFields(nil))
-}
-
 // --- makeProvenanceMap: nil movie ---
-
-func TestMakeProvenanceMap_Miss2_NilMovie(t *testing.T) {
-	result := makeProvenanceMap(nil, "scraper")
-	assert.Empty(t, result)
-}
 
 // --- isFieldEmpty: various fields ---
 

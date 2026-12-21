@@ -18,8 +18,6 @@ import (
 // --- exportGenreReplacements: repo.List error branch ---
 
 func TestExportGenreReplacements_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db down"))
 
@@ -38,8 +36,6 @@ func TestExportGenreReplacements_RepoError(t *testing.T) {
 // --- updateWordReplacement: FindByOriginal non-NotFound error ---
 
 func TestUpdateWordReplacement_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "test").Return(nil, errors.New("conn refused"))
 
@@ -59,8 +55,6 @@ func TestUpdateWordReplacement_FindByOriginalError(t *testing.T) {
 // --- updateWordReplacement: Upsert error ---
 
 func TestUpdateWordReplacement_UpsertError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "word").Return(
 		&models.WordReplacement{Original: "word", Replacement: "old"}, nil)
@@ -82,8 +76,6 @@ func TestUpdateWordReplacement_UpsertError(t *testing.T) {
 // --- exportWordReplacements: repo.List error branch ---
 
 func TestExportWordReplacements_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db error"))
 

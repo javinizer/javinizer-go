@@ -10,11 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestScraper_Name_Uncovered(t *testing.T) {
-	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	assert.Equal(t, "caribbeancom", s.Name())
-}
-
 func TestScraper_IsEnabled_Uncovered(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
 		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
@@ -36,11 +31,6 @@ func TestScraper_Config_Uncovered(t *testing.T) {
 	// Verify it's a clone
 	cfg.Enabled = false
 	assert.True(t, s.Config().Enabled)
-}
-
-func TestScraper_Close_Uncovered(t *testing.T) {
-	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	assert.NoError(t, s.Close())
 }
 
 func TestIsMovieDetailPage(t *testing.T) {

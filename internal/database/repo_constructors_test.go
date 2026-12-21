@@ -11,11 +11,7 @@ import (
 )
 
 func TestNewGenreRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := newGenreRepository(db)
 	assert.NotNil(t, repo)
@@ -27,11 +23,7 @@ func TestNewGenreRepository(t *testing.T) {
 }
 
 func TestNewBatchFileOperationRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewBatchFileOperationRepository(db)
 	assert.NotNil(t, repo)
@@ -49,11 +41,7 @@ func TestNewBatchFileOperationRepository(t *testing.T) {
 }
 
 func TestNewActressAliasRepository_Integration(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewActressAliasRepository(db)
 	assert.NotNil(t, repo)
@@ -68,11 +56,7 @@ func TestNewActressAliasRepository_Integration(t *testing.T) {
 }
 
 func TestActressAliasRepository_Delete(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewActressAliasRepository(db)
 
@@ -80,16 +64,12 @@ func TestActressAliasRepository_Delete(t *testing.T) {
 	require.NoError(t, repo.Create(context.TODO(), alias))
 
 	require.NoError(t, repo.Delete(context.TODO(), "ToDelete"))
-	_, err = repo.FindByAliasName(context.TODO(), "ToDelete")
+	_, err := repo.FindByAliasName(context.TODO(), "ToDelete")
 	assert.Error(t, err)
 }
 
 func TestActressAliasRepository_FindByCanonicalName(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewActressAliasRepository(db)
 
@@ -107,11 +87,7 @@ func TestActressAliasRepository_FindByCanonicalName(t *testing.T) {
 }
 
 func TestActressAliasRepository_GetAliasMap(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewActressAliasRepository(db)
 
@@ -125,11 +101,7 @@ func TestActressAliasRepository_GetAliasMap(t *testing.T) {
 }
 
 func TestActressTranslationRepository_Integration(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Create actress first
 	actressRepo := NewActressRepository(db)
@@ -143,16 +115,12 @@ func TestActressTranslationRepository_Integration(t *testing.T) {
 		{ActressIndex: 0, Language: "en", FirstName: "Test", LastName: "Translated"},
 	}
 	movie.Actresses = []models.Actress{*actress}
-	_, err = movieRepo.UpsertWithTranslations(context.TODO(), movie, nil, actressTranslations)
+	_, err := movieRepo.UpsertWithTranslations(context.TODO(), movie, nil, actressTranslations)
 	require.NoError(t, err)
 }
 
 func TestGenreTranslationRepository_Integration(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Test genre translation via movie repo
 	movieRepo := NewMovieRepository(db)
@@ -171,11 +139,7 @@ func TestGenreTranslationRepository_Integration(t *testing.T) {
 }
 
 func TestEventRepository_CreateAndFind(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewEventRepository(db)
 	assert.NotNil(t, repo)
@@ -192,11 +156,7 @@ func TestEventRepository_CreateAndFind(t *testing.T) {
 }
 
 func TestBaseRepository_NewWithEntity(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Test that NewBaseRepository with WithNewEntity option works
 	repo := NewBaseRepository[models.Genre, uint](
@@ -208,11 +168,7 @@ func TestBaseRepository_NewWithEntity(t *testing.T) {
 }
 
 func TestJobRepository_CreateAndFind(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewJobRepository(db)
 	assert.NotNil(t, repo)
@@ -233,11 +189,7 @@ func TestJobRepository_CreateAndFind(t *testing.T) {
 }
 
 func TestJobRepository_Update(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewJobRepository(db)
 
@@ -254,11 +206,7 @@ func TestJobRepository_Update(t *testing.T) {
 }
 
 func TestHistoryRepository_CreateAndFind(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewHistoryRepository(db)
 	assert.NotNil(t, repo)
@@ -275,11 +223,7 @@ func TestHistoryRepository_CreateAndFind(t *testing.T) {
 }
 
 func TestHistoryRepository_ListByMovieID(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewHistoryRepository(db)
 
@@ -293,11 +237,7 @@ func TestHistoryRepository_ListByMovieID(t *testing.T) {
 }
 
 func TestWordReplacementRepository_CreateAndFind(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewWordReplacementRepository(db)
 	assert.NotNil(t, repo)
@@ -315,11 +255,7 @@ func TestWordReplacementRepository_CreateAndFind(t *testing.T) {
 }
 
 func TestWordReplacementRepository_GetReplacementMap_Constructors(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewWordReplacementRepository(db)
 

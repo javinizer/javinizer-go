@@ -21,7 +21,6 @@ import (
 )
 
 func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{"/output"}
 	deps := createTestDeps(t, cfg, "")
@@ -51,8 +50,6 @@ func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {
 }
 
 func TestPreviewOrganizeErrorPaths(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Run("destination required", func(t *testing.T) {
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.Output.Operation.OperationMode = "preview"

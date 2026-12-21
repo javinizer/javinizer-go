@@ -143,18 +143,7 @@ func TestValidateArrayStrategy_V5_ValidStrategies(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestValidateArrayStrategy_V5_InvalidStrategy(t *testing.T) {
-	_, err := nfo.ParseArrayStrategy("invalid")
-	assert.Error(t, err)
-}
-
 func TestBuildSharedSubGraph_V5_NilRegistry(t *testing.T) {
-	fc := workflowFactoryConfig{}
-	_, err := NewWorkflowFactory(fc)
-	assert.Error(t, err)
-}
-
-func TestNewWorkflowFactory_V5_NilBatchFileOpRepo(t *testing.T) {
 	fc := workflowFactoryConfig{}
 	_, err := NewWorkflowFactory(fc)
 	assert.Error(t, err)

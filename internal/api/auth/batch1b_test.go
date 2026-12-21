@@ -17,8 +17,6 @@ import (
 )
 
 func TestRequireTokenOrSession_HonorsLiveRuntimeSecurityConfig(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.ForceSecureCookies = false
 	cfg.API.Security.TrustedProxies = []string{"127.0.0.1"}

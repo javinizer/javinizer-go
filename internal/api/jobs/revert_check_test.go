@@ -19,8 +19,6 @@ import (
 )
 
 func TestRevertCheck_RevertDisabled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -45,8 +43,6 @@ func TestRevertCheck_RevertDisabled(t *testing.T) {
 }
 
 func TestRevertCheck_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -67,8 +63,6 @@ func TestRevertCheck_JobNotFound(t *testing.T) {
 }
 
 func TestRevertCheck_NoAppliedOperations(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -102,8 +96,6 @@ func TestRevertCheck_NoAppliedOperations(t *testing.T) {
 }
 
 func TestRevertCheck_WithAppliedOps_NoOverlaps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -151,8 +143,6 @@ func TestRevertCheck_WithAppliedOps_NoOverlaps(t *testing.T) {
 }
 
 func TestRevertCheck_WithOverlappingBatches(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -226,8 +216,6 @@ func TestRevertCheck_WithOverlappingBatches(t *testing.T) {
 }
 
 func TestRevertCheck_SkipsRevertedJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -289,8 +277,6 @@ func TestRevertCheck_SkipsRevertedJobs(t *testing.T) {
 }
 
 func TestRevertCheck_SkipsEarlierJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

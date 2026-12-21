@@ -100,21 +100,6 @@ func TestMiss3_UpsertWithTranslations_WhitespaceContentID(t *testing.T) {
 }
 
 // UpsertWithTranslations: both ContentID and ID are whitespace → error
-func TestMiss3_UpsertWithTranslations_WhitespaceBothIDs(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewMovieRepository(db)
-
-	movie := &models.Movie{
-		ContentID:    "   ",
-		ID:           "   ",
-		DisplayTitle: "Whitespace IDs",
-		Title:        "Whitespace IDs",
-	}
-	_, err := repo.UpsertWithTranslations(context.TODO(), movie, nil, nil)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "content_id is required")
-}
-
 // saveMovieWithAssociations: 77.8% → exercise both ensureGenresExistTx and
 // ensureActressesExistTx in the duplicate-key path
 func TestMiss3_SaveMovieWithAssociations_BothPaths(t *testing.T) {

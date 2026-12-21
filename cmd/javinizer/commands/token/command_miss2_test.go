@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/javinizer/javinizer-go/internal/testutil"
-	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -15,25 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// setupMiss2DB creates a test config + migrated DB for miss2-coverage tests.
-func setupMiss2DB(t *testing.T) string {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	require.NoError(t, db.Close())
-	return configPath
-}
 
 // --- NewCommand structure and subcommands ---
 
@@ -55,7 +35,7 @@ func TestNewCommand_HasSubcommands(t *testing.T) {
 // --- runCreate with named token via cobra command (text output path) ---
 
 func TestMiss2_RunCreate_NamedTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -77,7 +57,7 @@ func TestMiss2_RunCreate_NamedTextOutput(t *testing.T) {
 // --- runCreate unnamed token text output ---
 
 func TestMiss2_RunCreate_UnnamedTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -97,7 +77,7 @@ func TestMiss2_RunCreate_UnnamedTextOutput(t *testing.T) {
 // --- runCreate JSON output ---
 
 func TestMiss2_RunCreate_JSONOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -119,7 +99,7 @@ func TestMiss2_RunCreate_JSONOutput(t *testing.T) {
 // --- runRevoke by full ID text output ---
 
 func TestMiss2_RunRevoke_ByIDTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token first
 	createCmd := newCreateCommand()
@@ -146,7 +126,7 @@ func TestMiss2_RunRevoke_ByIDTextOutput(t *testing.T) {
 // --- runRevoke by prefix text output ---
 
 func TestMiss2_RunRevoke_ByPrefixTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token first
 	createCmd := newCreateCommand()
@@ -172,7 +152,7 @@ func TestMiss2_RunRevoke_ByPrefixTextOutput(t *testing.T) {
 // --- runRevoke JSON output ---
 
 func TestMiss2_RunRevoke_JSONOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token first
 	createCmd := newCreateCommand()
@@ -198,26 +178,10 @@ func TestMiss2_RunRevoke_JSONOutput(t *testing.T) {
 
 // --- runList empty list text output ---
 
-func TestMiss2_RunList_EmptyTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
-
-	buf := new(bytes.Buffer)
-	rootCmd := &cobra.Command{Use: "root"}
-	rootCmd.PersistentFlags().String("config", configPath, "config file")
-	rootCmd.AddCommand(NewCommand())
-	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{"token", "list"})
-
-	err := rootCmd.Execute()
-	require.NoError(t, err)
-
-	assert.Contains(t, buf.String(), "No active tokens found.")
-}
-
 // --- runList with tokens text output (tabwriter path) ---
 
 func TestMiss2_RunList_WithTokensTextOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token
 	createCmd := newCreateCommand()
@@ -248,7 +212,7 @@ func TestMiss2_RunList_WithTokensTextOutput(t *testing.T) {
 // --- runList JSON output ---
 
 func TestMiss2_RunList_JSONOutput(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token
 	createCmd := newCreateCommand()
@@ -274,28 +238,12 @@ func TestMiss2_RunList_JSONOutput(t *testing.T) {
 
 // --- RunCreate with config error ---
 
-func TestMiss2_RunCreate_ConfigError(t *testing.T) {
-	cmd := newCreateCommand()
-	configPath := testutil.UnreachableConfigPath(t)
-	result, err := RunCreate(cmd, nil, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-}
-
 // --- RunRevoke with prefix too short ---
-
-func TestMiss2_RunRevoke_PrefixTooShort(t *testing.T) {
-	configPath := setupMiss2DB(t)
-	result, err := RunRevoke(&cobra.Command{}, []string{"jv_abc"}, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "prefix too short")
-}
 
 // --- RunRevoke with prefix not found ---
 
 func TestMiss2_RunRevoke_PrefixNotFound(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 	result, err := RunRevoke(&cobra.Command{}, []string{"jv_zzzzzzzz"}, configPath)
 	assert.Error(t, err)
 	assert.Nil(t, result)
@@ -304,7 +252,7 @@ func TestMiss2_RunRevoke_PrefixNotFound(t *testing.T) {
 // --- RunRevoke with nonexistent UUID ---
 
 func TestMiss2_RunRevoke_NonexistentUUID(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 	result, err := RunRevoke(&cobra.Command{}, []string{"nonexistent-uuid-99999"}, configPath)
 	assert.Error(t, err)
 	assert.Nil(t, result)
@@ -351,17 +299,10 @@ func TestMiss2_RunRevoke_InvalidConfig(t *testing.T) {
 
 // --- runList with invalid config ---
 
-func TestMiss2_RunList_InvalidConfig(t *testing.T) {
-	listCmd := newListCommand()
-	configPath := testutil.UnreachableConfigPath(t)
-	err := runList(listCmd, configPath)
-	assert.Error(t, err)
-}
-
 // --- RunCreate with name flag ---
 
 func TestMiss2_RunCreate_WithNameFlag(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 	cmd := newCreateCommand()
 	require.NoError(t, cmd.Flags().Set("name", "flag-name-test"))
 
@@ -373,7 +314,7 @@ func TestMiss2_RunCreate_WithNameFlag(t *testing.T) {
 // --- RunList with token that has last_used_at set ---
 
 func TestMiss2_RunList_WithLastUsedAt(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token
 	createCmd := newCreateCommand()
@@ -413,7 +354,7 @@ func TestMiss2_RunList_WithLastUsedAt(t *testing.T) {
 // --- RunList with long name (truncation) ---
 
 func TestMiss2_RunList_LongNameTruncation(t *testing.T) {
-	configPath := setupMiss2DB(t)
+	configPath := setupMissTestDB(t)
 
 	longName := "this-is-an-extremely-long-token-name-that-exceeds-thirty-characters-by-a-lot"
 	createCmd := newCreateCommand()

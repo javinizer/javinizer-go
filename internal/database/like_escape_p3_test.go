@@ -15,10 +15,7 @@ import (
 // must be built from the JSON spelling or Windows lookups return nothing and
 // dest sequences restart at 1.
 func TestFindOperationsByDestination_WindowsJSONEscaping(t *testing.T) {
-	db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewBatchFileOperationRepository(db)
 	ctx := context.Background()
 
@@ -119,19 +116,14 @@ func TestFallbackSeam_UnionDeduplicatesMixedSpellings(t *testing.T) {
 
 // A dead DB surfaces a query error, not a fake empty result.
 func TestFindOperationsByDestination_QueryError(t *testing.T) {
-	db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewBatchFileOperationRepository(db)
 	require.NoError(t, db.Close())
 
 	_, qerr := repo.FindOperationsByDestination(context.Background(), "/x/poster.jpg")
 	require.Error(t, qerr)
 
-	db2, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-	defer func() { _ = db2.Close() }()
-	require.NoError(t, db2.RunMigrationsOnStartup(context.Background()))
+	db2 := newDatabaseTestDB(t)
 	repo2 := NewBatchFileOperationRepository(db2)
 	require.NoError(t, db2.Close())
 	_, qerr = repo2.FindOperationsWithLedger(context.Background())
@@ -140,10 +132,7 @@ func TestFindOperationsByDestination_QueryError(t *testing.T) {
 
 // FindOperationsWithLedger: mixed rows filter to ledger-carrying ones.
 func TestFindOperationsWithLedger_Contents(t *testing.T) {
-	db, err := New(&Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"})
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewBatchFileOperationRepository(db)
 	ctx := context.Background()
 

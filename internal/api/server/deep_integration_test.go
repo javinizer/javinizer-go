@@ -23,7 +23,6 @@ import (
 // setupFullTestServer creates a server with ALL dependencies properly initialized.
 func setupFullTestServer(t *testing.T) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 
 	db := setupTestDB(t)
 	cfg := config.DefaultConfig(nil, nil)

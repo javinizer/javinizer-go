@@ -23,8 +23,6 @@ import (
 // --- getMovie: found returns 200 ---
 
 func TestGetMovie_Miss2_Found(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -55,8 +53,6 @@ func TestGetMovie_Miss2_Found(t *testing.T) {
 // --- listMovies: successful list returns 200 ---
 
 func TestListMovies_Miss2_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -88,8 +84,6 @@ func TestListMovies_Miss2_Success(t *testing.T) {
 // --- scrapeMovie: empty ID after trim returns 404 ---
 
 func TestScrapeMovie_Miss2_EmptyIDAfterTrim(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},

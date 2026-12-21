@@ -16,12 +16,7 @@ import (
 func newIntegrationTestDB(t *testing.T) *DB {
 	t.Helper()
 
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err, "Failed to create database")
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()), "Failed to run migrations")
+	db := newDatabaseTestDB(t)
 	return db
 }
 

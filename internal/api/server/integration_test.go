@@ -108,7 +108,6 @@ func setupTestServer(t *testing.T) (*gin.Engine, *ServerDependencies) {
 	t.Helper()
 
 	// Set Gin to test mode (disables debug output)
-	gin.SetMode(gin.TestMode)
 
 	// Create real database with migrations
 	db := setupTestDB(t)

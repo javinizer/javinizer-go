@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"errors"
+
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -35,7 +36,6 @@ import (
 // reads. Returns the job and a router exposing the crop and save endpoints.
 func cropJobFixture(t *testing.T, movieID string) (*core.APIDeps, *worker.BatchJob, *gin.Engine) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 
 	// PosterManager resolves temp posters relative to the working directory.
 	tempDir := t.TempDir()

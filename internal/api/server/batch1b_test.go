@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -16,8 +15,6 @@ import (
 )
 
 func TestMutatingRouteGroupsEnforceWriteRateLimitWhileReadsRemainUnthrottled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.RateLimit.RequestsPerMinute = 2
 	configFile := filepath.Join(t.TempDir(), "config.yaml")

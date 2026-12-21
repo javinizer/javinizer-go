@@ -24,7 +24,6 @@ import (
 // setupFullServerWithDB creates a complete server with real database for integration testing.
 func setupFullServerWithDB(t *testing.T) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 
 	db := setupTestDB(t)
 	cfg := config.DefaultConfig(nil, nil)

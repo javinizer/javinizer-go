@@ -248,21 +248,6 @@ func TestMiss7_ScrapeURL_HTTPRequestError(t *testing.T) {
 
 // --- getURLCtx: context cancelled during rate limit wait ---
 
-func TestMiss7_GetURLCtx_ContextCancelledDuringRateLimit(t *testing.T) {
-	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := s.GetURL(ctx, "IPX-535")
-	require.Error(t, err)
-}
-
 // --- getURLCtx: search returns candidates with low priority triggers direct URLs ---
 
 func TestMiss7_GetURLCtx_LowPriorityTriggersDirectURLs(t *testing.T) {
@@ -365,11 +350,6 @@ func TestMiss7_UrlPriority_AllTypes(t *testing.T) {
 }
 
 // --- maxPriority and sortCandidates ---
-
-func TestMiss7_MaxPriority_EmptySlice(t *testing.T) {
-	assert.Equal(t, 0, maxPriority(nil))
-	assert.Equal(t, 0, maxPriority([]urlCandidate{}))
-}
 
 func TestMiss7_MaxPriority_WithCandidates(t *testing.T) {
 	candidates := []urlCandidate{

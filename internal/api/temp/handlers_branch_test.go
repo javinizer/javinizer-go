@@ -97,7 +97,6 @@ func testUpstream(t *testing.T, payload string) *httptest.Server {
 }
 
 func TestBranch_FreshCacheHit_CopyFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mem := afero.NewMemMapFs()
 	rawURL := "http://93.184.216.34/fresh.jpg"
 	deps := newImageCacheDeps(t, mem)
@@ -117,7 +116,6 @@ func depsTempDir(t *testing.T, deps *core.APIDeps) string {
 }
 
 func TestBranch_CachedResultBranch_CopyFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "cached-body")
@@ -137,7 +135,6 @@ func TestBranch_CachedResultBranch_CopyFailure(t *testing.T) {
 }
 
 func TestBranch_RenameFailure_ServesFromTemp(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "temp-body")
@@ -153,7 +150,6 @@ func TestBranch_RenameFailure_ServesFromTemp(t *testing.T) {
 }
 
 func TestBranch_RenameFailure_TempUnreadable_FallsBackToSharedMemoryServe(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "temp-body")
@@ -174,7 +170,6 @@ func TestBranch_RenameFailure_TempUnreadable_FallsBackToSharedMemoryServe(t *tes
 }
 
 func TestBranch_RenameFailure_TempReadbackFails_FallsBackToSharedMemoryServe(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "temp-body")
@@ -199,7 +194,6 @@ func isTmpCacheFile(name string) bool {
 }
 
 func TestBranch_StaleEntry_OpenFailureFallsToForbidden(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mem := afero.NewMemMapFs()
 	rawURL := "http://127.0.0.1:9/stale-open.jpg"
 	hooked := &openHookFs{Fs: mem, mode: "error", match: func(name string) bool {
@@ -213,7 +207,6 @@ func TestBranch_StaleEntry_OpenFailureFallsToForbidden(t *testing.T) {
 }
 
 func TestBranch_StaleEntry_CopyFailureFallsToForbidden(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mem := afero.NewMemMapFs()
 	rawURL := "http://127.0.0.1:9/stale-copy.jpg"
 	hooked := &openHookFs{Fs: mem, mode: "readfail", match: func(name string) bool {
@@ -233,7 +226,6 @@ func newGinTestContext(w *httptest.ResponseRecorder) *gin.Context {
 }
 
 func TestBranch_Uncached_CreateRequestError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c := newGinTestContext(w)
 	serveTempImageUncached(c, &core.TempNarrowConfig{}, "http://exa mple.invalid/x.jpg", "http://93.184.216.34/x.jpg")
@@ -242,7 +234,6 @@ func TestBranch_Uncached_CreateRequestError(t *testing.T) {
 }
 
 func TestBranch_Uncached_UpstreamFetchError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	srv := testUpstream(t, "x")
@@ -257,7 +248,6 @@ func TestBranch_Uncached_UpstreamFetchError(t *testing.T) {
 }
 
 func TestBranch_Uncached_EmptyContentTypeUsesDefault(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	srv := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +265,6 @@ func TestBranch_Uncached_EmptyContentTypeUsesDefault(t *testing.T) {
 }
 
 func TestBranch_Uncached_CopyFailureAborts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	srv := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +281,6 @@ func TestBranch_Uncached_CopyFailureAborts(t *testing.T) {
 }
 
 func TestBranch_PersistFailure_FallsBackToUncached(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "fallback-body")
@@ -308,7 +296,6 @@ func TestBranch_PersistFailure_FallsBackToUncached(t *testing.T) {
 }
 
 func TestBranch_NonImageUpstream_ServesStaleEntry(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +316,6 @@ func TestBranch_NonImageUpstream_ServesStaleEntry(t *testing.T) {
 }
 
 func TestBranch_FreshCacheHit_MaxAgeBoundedByRemainingTTL(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mem := afero.NewMemMapFs()
 	rawURL := "http://93.184.216.34/bounded.jpg"
 	deps := newImageCacheDeps(t, mem)
@@ -350,7 +336,6 @@ func TestBranch_FreshCacheHit_MaxAgeBoundedByRemainingTTL(t *testing.T) {
 }
 
 func TestBranch_FreshCacheHit_MaxAgeCappedAt24h(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mem := afero.NewMemMapFs()
 	rawURL := "http://93.184.216.34/capped.jpg"
 
@@ -371,7 +356,6 @@ func TestBranch_FreshCacheHit_MaxAgeCappedAt24h(t *testing.T) {
 }
 
 func TestBranch_QueryOrderDistinctCacheKeys(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +376,6 @@ func TestBranch_QueryOrderDistinctCacheKeys(t *testing.T) {
 }
 
 func TestBranch_CachedFill_MaxAgeBoundedByConfigTTL(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "fill-body")
@@ -412,7 +395,6 @@ func TestBranch_CachedFill_MaxAgeBoundedByConfigTTL(t *testing.T) {
 }
 
 func TestBranch_CachedFill_MaxAgeCappedAt24h(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "fill-body")
@@ -433,7 +415,6 @@ func TestBranch_CachedFill_MaxAgeCappedAt24h(t *testing.T) {
 }
 
 func TestBranch_PersistFailure_SharedAcrossWaiters(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 
@@ -475,7 +456,6 @@ func TestBranch_PersistFailure_SharedAcrossWaiters(t *testing.T) {
 }
 
 func TestBranch_PersistFailure_RefetchFails(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 
@@ -500,7 +480,6 @@ func TestBranch_PersistFailure_RefetchFails(t *testing.T) {
 }
 
 func TestBranch_PersistFailureWithStale_PrefersFreshMemoryBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 	upstream := testUpstream(t, "fresh-fallback-body")
@@ -538,7 +517,6 @@ func TestRedactImageURL(t *testing.T) {
 }
 
 func TestBranch_CacheFill_QuotaEnforcedAfterCommit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 
@@ -579,7 +557,6 @@ func TestBranch_CacheFill_QuotaEnforcedAfterCommit(t *testing.T) {
 }
 
 func TestBranch_OverQuotaFill_AllWaitersServedFromSharedEntry(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cleanup := ssrf.SetLookupIPForTest(lookupPublicIP)
 	t.Cleanup(cleanup)
 

@@ -19,7 +19,6 @@ import (
 
 func TestBatchScrape_BlocksSymlinkFileEscapeAndDirectories(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	allowedDir := t.TempDir()
 	outsideDir := t.TempDir()

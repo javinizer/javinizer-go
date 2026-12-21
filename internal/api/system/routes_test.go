@@ -10,7 +10,6 @@ import (
 )
 
 func TestRegisterRoutes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	protected := r.Group("/api/v1")
 
@@ -23,7 +22,6 @@ func TestRegisterRoutes(t *testing.T) {
 }
 
 func TestRegisterCoreRoutes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 
 	deps := &core.APIDeps{}

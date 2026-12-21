@@ -9,18 +9,12 @@ import (
 )
 
 func TestMovieTagRepository_AddTag(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
 	// Test adding tag
-	err = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
+	err := repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	assert.NoError(t, err)
 
 	// Test duplicate (should error due to UNIQUE constraint)
@@ -37,13 +31,7 @@ func TestMovieTagRepository_AddTag(t *testing.T) {
 }
 
 func TestMovieTagRepository_GetTagsForMovie(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -67,13 +55,7 @@ func TestMovieTagRepository_GetTagsForMovie(t *testing.T) {
 }
 
 func TestMovieTagRepository_RemoveTag(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -81,7 +63,7 @@ func TestMovieTagRepository_RemoveTag(t *testing.T) {
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 
-	err = repo.RemoveTag(context.TODO(), "IPX-535", "Favorite")
+	err := repo.RemoveTag(context.TODO(), "IPX-535", "Favorite")
 	assert.NoError(t, err)
 
 	tags, _ := repo.GetTagsForMovie(context.TODO(), "IPX-535")
@@ -95,13 +77,7 @@ func TestMovieTagRepository_RemoveTag(t *testing.T) {
 }
 
 func TestMovieTagRepository_RemoveAllTags(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -111,7 +87,7 @@ func TestMovieTagRepository_RemoveAllTags(t *testing.T) {
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Uncensored")
 
 	// Remove all tags
-	err = repo.RemoveAllTags(context.TODO(), "IPX-535")
+	err := repo.RemoveAllTags(context.TODO(), "IPX-535")
 	assert.NoError(t, err)
 
 	tags, _ := repo.GetTagsForMovie(context.TODO(), "IPX-535")
@@ -123,13 +99,7 @@ func TestMovieTagRepository_RemoveAllTags(t *testing.T) {
 }
 
 func TestMovieTagRepository_GetMoviesWithTag(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -160,13 +130,7 @@ func TestMovieTagRepository_GetMoviesWithTag(t *testing.T) {
 }
 
 func TestMovieTagRepository_ListAll(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -193,13 +157,7 @@ func TestMovieTagRepository_ListAll(t *testing.T) {
 }
 
 func TestMovieTagRepository_GetUniqueTagsList(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
@@ -228,18 +186,12 @@ func TestMovieTagRepository_GetUniqueTagsList(t *testing.T) {
 }
 
 func TestMovieTagRepository_CaseSensitivity(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
 	// Add tags with different case
-	err = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
+	err := repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	assert.NoError(t, err)
 
 	err = repo.AddTag(context.TODO(), "IPX-535", "favorite")
@@ -257,18 +209,12 @@ func TestMovieTagRepository_CaseSensitivity(t *testing.T) {
 }
 
 func TestMovieTagRepository_TagsWithSpaces(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	repo := NewMovieTagRepository(db)
 
 	// Add tags with spaces
-	err = repo.AddTag(context.TODO(), "IPX-535", "Best of 2023")
+	err := repo.AddTag(context.TODO(), "IPX-535", "Best of 2023")
 	assert.NoError(t, err)
 
 	err = repo.AddTag(context.TODO(), "IPX-535", "Collection: Summer Movies")

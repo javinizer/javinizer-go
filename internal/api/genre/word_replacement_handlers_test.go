@@ -39,7 +39,6 @@ func TestWordReplacementList(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "F***", Replacement: "Fuck"}))
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "R**e", Replacement: "Rape"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -66,7 +65,6 @@ func TestWordReplacementListPagination(t *testing.T) {
 		}))
 	}
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -86,7 +84,6 @@ func TestWordReplacementListPagination(t *testing.T) {
 func TestWordReplacementCreate(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -111,7 +108,6 @@ func TestWordReplacementCreate(t *testing.T) {
 func TestWordReplacementCreateEmptyOriginal(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -131,7 +127,6 @@ func TestWordReplacementCreateEmptyOriginal(t *testing.T) {
 func TestWordReplacementCreateIdempotent(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -157,7 +152,6 @@ func TestWordReplacementUpdate(t *testing.T) {
 	deps, repo := newTestWordDeps(t)
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "F***", Replacement: "Fuck"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -180,7 +174,6 @@ func TestWordReplacementUpdate(t *testing.T) {
 func TestWordReplacementUpdateNotFound(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -201,7 +194,6 @@ func TestWordReplacementDeleteByID(t *testing.T) {
 	wr := &models.WordReplacement{Original: "K**l", Replacement: "Kill"}
 	require.NoError(t, repo.Create(context.Background(), wr))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -217,7 +209,6 @@ func TestWordReplacementDeleteByOriginal(t *testing.T) {
 	deps, repo := newTestWordDeps(t)
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "B***d", Replacement: "Blood"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -232,7 +223,6 @@ func TestWordReplacementDeleteByOriginal(t *testing.T) {
 func TestWordReplacementDeleteMissingParam(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -247,7 +237,6 @@ func TestWordReplacementDeleteMissingParam(t *testing.T) {
 func TestWordReplacementDeleteNotFound(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -262,7 +251,6 @@ func TestWordReplacementDeleteNotFound(t *testing.T) {
 func TestWordReplacementDeleteByOriginalNotFound(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -278,7 +266,6 @@ func TestWordReplacementExport(t *testing.T) {
 	deps, repo := newTestWordDeps(t)
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "R**e", Replacement: "Rape"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -298,7 +285,6 @@ func TestWordReplacementExport(t *testing.T) {
 func TestWordReplacementImport(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -329,7 +315,6 @@ func TestWordReplacementImport(t *testing.T) {
 func TestWordReplacementImport_SkipsDefaults(t *testing.T) {
 	deps, _ := newTestWordDeps(t)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -360,7 +345,6 @@ func TestWordReplacementImport_ExistingUnchanged(t *testing.T) {
 	deps, repo := newTestWordDeps(t)
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "CENSORED_X", Replacement: "UncensoredX"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
@@ -390,7 +374,6 @@ func TestWordReplacementImport_ExistingUpdated(t *testing.T) {
 	deps, repo := newTestWordDeps(t)
 	require.NoError(t, repo.Create(context.Background(), &models.WordReplacement{Original: "CENSORED_Y", Replacement: "OldValue"}))
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})

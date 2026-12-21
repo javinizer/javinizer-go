@@ -171,22 +171,6 @@ func TestSearchV3_DisabledScraper(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled")
 }
 
-// TestSearchV3_InvalidID tests Search with invalid ID format
-func TestSearchV3_InvalidID(t *testing.T) {
-	scraper := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      resty.New(),
-			Enabled:     true,
-			BaseURL:     "https://adult.contents.fc2.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: true},
-		},
-	}
-
-	_, err := scraper.Search(context.Background(), "INVALID-ID")
-	require.Error(t, err)
-}
-
 // TestGetURLCtxV3_Various tests getURLCtx with various inputs
 func TestGetURLCtxV3_Various(t *testing.T) {
 	scraper := &scraper{

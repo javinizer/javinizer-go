@@ -1,14 +1,13 @@
 package history
 
 import (
-	"bytes"
 	"context"
-	"github.com/javinizer/javinizer-go/internal/testutil"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -17,29 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// captureMissOutput captures stdout and stderr during fn execution.
-func captureMissOutput(t *testing.T, fn func()) string {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	defer func() { os.Stdout = oldStdout }()
-
-	rOut, wOut, _ := os.Pipe()
-	os.Stdout = wOut
-
-	outC := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	fn()
-	require.NoError(t, wOut.Close())
-
-	return <-outC
-}
 
 // setupMissTestDB creates a config + migrated DB for miss-coverage tests.
 func setupMissTestDB(t *testing.T) (configPath string, db *database.DB) {
@@ -93,7 +69,7 @@ func TestRunHistoryClean_DeletesOldRecords(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "clean", "-d", "30"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -139,7 +115,7 @@ func TestRunHistoryListBatch_RevertedJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "reverted-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -168,7 +144,7 @@ func TestRunHistoryListBatch_FailedJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "failed-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -196,7 +172,7 @@ func TestRunHistoryListBatch_PendingJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "pending-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -224,7 +200,7 @@ func TestRunHistoryListBatch_RunningJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "running-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -267,7 +243,7 @@ func TestRunHistoryListBatch_OrganizedJobWithRevertedAt(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "org-rev-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -308,7 +284,7 @@ func TestRunHistoryListBatch_LongPaths(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "longpath-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -362,7 +338,7 @@ func TestRunHistoryList_WithErrorMessage(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -391,7 +367,7 @@ func TestRunHistoryList_LongPathTruncation(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -420,7 +396,7 @@ func TestRunHistoryList_UsesOriginalPathWhenNewPathEmpty(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -476,7 +452,7 @@ func TestRunHistoryMovie_WithMetadata(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "META-001"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -507,7 +483,7 @@ func TestRunHistoryClean_ZeroDays(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "clean", "-d", "0"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -536,7 +512,7 @@ func TestRunHistoryList_RevertedStatusIcon(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -566,7 +542,7 @@ func TestRunHistoryList_DryRunRecord(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -606,7 +582,7 @@ func TestRunHistoryListBatch_OrganizedStatusIcon(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "organized-icon-batch"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})

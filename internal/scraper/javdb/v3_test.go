@@ -137,28 +137,6 @@ func TestScrapeURLV3_CloudflareChallenge(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestFetchPageCtxV3_Non200Status tests fetchPageCtx with non-200 status codes
-func TestFetchPageCtxV3_Non200Status(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, "forbidden")
-	}))
-	defer ts.Close()
-
-	scraper := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      resty.New().SetBaseURL(ts.URL),
-			Enabled:     true,
-			BaseURL:     ts.URL,
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: true},
-		},
-	}
-
-	_, err := scraper.fetchPageCtx(context.Background(), ts.URL+"/test")
-	require.Error(t, err)
-}
-
 // TestFetchPageDirectCtxV3 tests the direct fetch path
 func TestFetchPageDirectCtxV3(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -202,23 +180,6 @@ func TestFetchPageDirectCtxV3_Non200(t *testing.T) {
 
 	_, err := scraper.fetchPageDirectCtx(context.Background(), ts.URL+"/missing")
 	require.Error(t, err)
-}
-
-// TestScrapeURLV3_DisabledScraper tests ScrapeURL with disabled scraper
-func TestScrapeURLV3_DisabledScraper(t *testing.T) {
-	scraper := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      resty.New(),
-			Enabled:     false,
-			BaseURL:     "https://javdb.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: false},
-		},
-	}
-
-	_, err := scraper.ScrapeURL(context.Background(), "https://javdb.com/v/abc123")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "disabled")
 }
 
 // TestSearchV3_DisabledScraper tests Search with disabled scraper

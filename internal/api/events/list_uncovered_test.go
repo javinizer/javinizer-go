@@ -12,8 +12,6 @@ import (
 )
 
 func TestListEvents_InvalidSeverity_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -31,8 +29,6 @@ func TestListEvents_InvalidSeverity_Uncovered(t *testing.T) {
 }
 
 func TestListEvents_InvalidType_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -50,8 +46,6 @@ func TestListEvents_InvalidType_Uncovered(t *testing.T) {
 }
 
 func TestListEvents_EmptySourceFilter_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -67,8 +61,6 @@ func TestListEvents_EmptySourceFilter_Uncovered(t *testing.T) {
 }
 
 func TestListEvents_ValidSeverityAndType_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -83,8 +75,6 @@ func TestListEvents_ValidSeverityAndType_Uncovered(t *testing.T) {
 }
 
 func TestListEvents_InvalidEndDateFormat_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

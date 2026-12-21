@@ -12,8 +12,6 @@ import (
 )
 
 func TestWriteActressMergeError_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		err            error

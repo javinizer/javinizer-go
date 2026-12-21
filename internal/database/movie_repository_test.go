@@ -39,13 +39,7 @@ func createTestMovie(id string) *models.Movie {
 }
 
 func TestMovieRepository_Create(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Create basic movie", func(t *testing.T) {
@@ -94,13 +88,7 @@ func TestMovieRepository_Create(t *testing.T) {
 }
 
 func TestMovieRepository_Update(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Update existing movie", func(t *testing.T) {
@@ -123,13 +111,7 @@ func TestMovieRepository_Update(t *testing.T) {
 }
 
 func TestMovieRepository_FindByID(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Find existing movie", func(t *testing.T) {
@@ -159,13 +141,7 @@ func TestMovieRepository_FindByID(t *testing.T) {
 }
 
 func TestMovieRepository_FindByContentID(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Find by content ID", func(t *testing.T) {
@@ -198,13 +174,7 @@ func TestMovieRepository_FindByContentID(t *testing.T) {
 }
 
 func TestMovieRepository_Delete(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Delete existing movie", func(t *testing.T) {
@@ -245,13 +215,7 @@ func TestMovieRepository_Delete(t *testing.T) {
 }
 
 func TestMovieRepository_List(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("List with pagination", func(t *testing.T) {
@@ -274,13 +238,7 @@ func TestMovieRepository_List(t *testing.T) {
 	})
 
 	t.Run("List with empty database", func(t *testing.T) {
-		cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-		db2, err := New(cfg)
-		require.NoError(t, err)
-		defer func() { _ = db2.Close() }()
-
-		require.NoError(t, db2.RunMigrationsOnStartup(context.Background()))
+		db2 := newDatabaseTestDB(t)
 		repo2 := NewMovieRepository(db2)
 
 		movies, err := repo2.List(context.TODO(), 10, 0)
@@ -290,13 +248,7 @@ func TestMovieRepository_List(t *testing.T) {
 }
 
 func TestMovieRepository_Upsert(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Upsert creates new movie", func(t *testing.T) {
@@ -470,13 +422,7 @@ func TestMovieRepository_Upsert(t *testing.T) {
 }
 
 func TestMovieRepository_EnsureGenresExist(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Genres are reused across movies", func(t *testing.T) {
@@ -555,13 +501,7 @@ func TestMovieRepository_EnsureGenresExist(t *testing.T) {
 }
 
 func TestMovieRepository_EnsureActressesExist(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Actresses are reused by DMMID", func(t *testing.T) {
@@ -670,12 +610,7 @@ func TestMovieRepository_EnsureActressesExist(t *testing.T) {
 }
 
 func TestMovieRepository_Upsert_WithSettingsHash(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
 	t.Run("Upsert stores settings_hash", func(t *testing.T) {

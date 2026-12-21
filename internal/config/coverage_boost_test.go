@@ -1154,11 +1154,6 @@ func TestValidateTranslationConfig_DisabledBypassesAll(t *testing.T) {
 // applyInitDefaultsFromEnv
 // ---------------------------------------------------------------------------
 
-func TestApplyInitDefaultsFromEnv_NilConfig(t *testing.T) {
-	changed := applyInitDefaultsFromEnv(nil)
-	assert.False(t, changed)
-}
-
 func TestApplyInitDefaultsFromEnv_InitServerHost(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 
@@ -1199,34 +1194,11 @@ func TestApplyInitDefaultsFromEnv_InitAllowedOrigins(t *testing.T) {
 	assert.Equal(t, []string{"http://host1:8080", "http://host2:5173"}, cfg.API.Security.AllowedOrigins)
 }
 
-func TestApplyInitDefaultsFromEnv_NoEnvVars(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-	changed := applyInitDefaultsFromEnv(cfg)
-
-	assert.False(t, changed)
-}
-
 // parseConfigLockMetadata already tested in config_compatibility_test.go
 
 // ---------------------------------------------------------------------------
 // isProcessAlive
 // ---------------------------------------------------------------------------
-
-func TestIsProcessAlive_InvalidPID(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
-	}
-	assert.False(t, isProcessAlive(0))
-	assert.False(t, isProcessAlive(-1))
-}
-
-func TestIsProcessAlive_CurrentProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
-	}
-	// Current process should be alive
-	assert.True(t, isProcessAlive(os.Getpid()))
-}
 
 func TestIsProcessAlive_NonexistentProcess(t *testing.T) {
 	if runtime.GOOS == "windows" {

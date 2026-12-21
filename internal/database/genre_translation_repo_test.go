@@ -10,13 +10,7 @@ import (
 )
 
 func TestGenreTranslationRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Create a test genre first (translations reference genres)
 	genreRepo := newGenreRepository(db)

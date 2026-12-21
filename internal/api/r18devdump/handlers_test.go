@@ -28,7 +28,6 @@ import (
 )
 
 func init() {
-	gin.SetMode(gin.TestMode)
 }
 
 // openRawDB opens the dump SQLite database in read-write mode for test setup.
@@ -325,7 +324,6 @@ func TestRegisterRoutes(t *testing.T) {
 	rt := core.NewAPIRuntime(deps)
 	rt.SetConfig(cfg)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("/api/v1")
 	RegisterRoutes(protected, protected, rt)

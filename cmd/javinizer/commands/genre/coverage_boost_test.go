@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/javinizer/javinizer-go/internal/testutil"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -45,29 +45,6 @@ func buildGenreRoot(configPath string) *cobra.Command {
 	return rootCmd
 }
 
-// captureBoostOutput captures stdout during fn execution.
-func captureBoostOutput(t *testing.T, fn func()) string {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	defer func() { os.Stdout = oldStdout }()
-
-	rOut, wOut, _ := os.Pipe()
-	os.Stdout = wOut
-
-	outC := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	fn()
-	require.NoError(t, wOut.Close())
-
-	return <-outC
-}
-
 // --- runAdd: success path ---
 
 func TestBoost_RunAdd_Success(t *testing.T) {
@@ -76,7 +53,7 @@ func TestBoost_RunAdd_Success(t *testing.T) {
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Action", "ActionDrama"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -125,7 +102,7 @@ func TestBoost_RunList_Empty(t *testing.T) {
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "list"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -147,7 +124,7 @@ func TestBoost_RunList_WithData(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "list"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -173,7 +150,7 @@ func TestBoost_RunRemove_Success(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "remove", "Horror"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -197,7 +174,7 @@ func TestBoost_RunExport_Stdout(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "export"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -223,7 +200,7 @@ func TestBoost_RunExport_ToFile(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "export", exportPath})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -244,7 +221,7 @@ func TestBoost_RunExport_Empty(t *testing.T) {
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "export"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -269,7 +246,7 @@ func TestBoost_RunImport_Valid(t *testing.T) {
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "import", importPath})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -343,7 +320,7 @@ func TestBoost_RunImport_SkipsIdentical(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "import", importPath})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -371,7 +348,7 @@ func TestBoost_RunImport_UpsertsDifferent(t *testing.T) {
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "import", importPath})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -457,7 +434,7 @@ func TestBoost_RunExport_SortedOutput(t *testing.T) {
 	rootCmd3 := buildGenreRoot(configPath)
 	rootCmd3.SetArgs([]string{"genre", "export"})
 
-	output := captureBoostOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -488,7 +465,7 @@ func TestBoost_ExportImportRoundtrip(t *testing.T) {
 	rootCmd3 := buildGenreRoot(configPath)
 	rootCmd3.SetArgs([]string{"genre", "export", exportPath})
 
-	captureBoostOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
