@@ -49,7 +49,7 @@ func TestRekeyCommitFailZeroLegsWarnOnRemoveFailure(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	committer := NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry())
 	pe := newEditorForStore(store)
-	pe.attachEnv(&posterEditEnv{fs: removeFailFS{Fs: base}, tempDir: "/tmp", jobID: "JOB-9", committer: committer, envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
+	pe.attachEnv(&posterEditEnv{fs: newRemoveFailAllFS(base, "simulated remove failure"), tempDir: "/tmp", jobID: "JOB-9", committer: committer, envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
 		return &models.Job{}, nil
 	}})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}

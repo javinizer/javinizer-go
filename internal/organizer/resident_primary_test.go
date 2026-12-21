@@ -11,13 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type residentFollowingFS struct{ afero.Fs }
-
-func (f residentFollowingFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	i, e := f.Fs.Stat(p)
-	return i, false, e
-}
-
 func TestResidentPrimaryExecutionProof(t *testing.T) {
 	for _, willMove := range []bool{false, true} {
 		for _, kind := range []string{"resident", "no lstat", "following lookup", "missing", "directory", "proof refusal"} {
@@ -36,7 +29,12 @@ func TestResidentPrimaryExecutionProof(t *testing.T) {
 					fs = struct{ afero.Fs }{base}
 				}
 				if kind == "following lookup" {
-					fs = residentFollowingFS{base}
+					fs = newHookLstaterFS(base, &hookLstaterFS{
+						lstat: func(b afero.Fs, p string) (os.FileInfo, bool, error) {
+							i, e := b.Stat(p)
+							return i, false, e
+						},
+					})
 				}
 				org := &Organizer{fs: fs, config: &Config{}}
 				plan := &OrganizePlan{SourcePath: source, TargetPath: target, TargetDir: root, WillMove: willMove, strategy: strategyOrganize}

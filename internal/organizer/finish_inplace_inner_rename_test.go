@@ -80,19 +80,17 @@ func TestFinishInPlaceInnerRename_Collision_RollsBack(t *testing.T) {
 		"NewPath keeps naming the intended target (display) — the organizer's pre-publication mark journals none of it")
 }
 
-// rollbackRefusedFs fails exactly ONE rename of the (old, new) pair, arming a
-// refused in-place directory rollback deterministically and cross-platform.
-type rollbackRefusedFs struct {
-	afero.Fs
-	old, new string
-	fired    atomic.Bool
-}
-
-func (p *rollbackRefusedFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(p.old) && filepath.Clean(newname) == filepath.Clean(p.new) && p.fired.CompareAndSwap(false, true) {
-		return &os.PathError{Op: "rename", Path: oldname, Err: syscall.EACCES}
-	}
-	return p.Fs.Rename(oldname, newname)
+func newRollbackRefusedFS(base afero.Fs, oldPath, newPath string) (*hookFS, *atomic.Bool) {
+	var fired atomic.Bool
+	return &hookFS{
+		Fs: base,
+		rename: func(b afero.Fs, oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean(oldPath) && filepath.Clean(newname) == filepath.Clean(newPath) && fired.CompareAndSwap(false, true) {
+				return &os.PathError{Op: "rename", Path: oldname, Err: syscall.EACCES}
+			}
+			return b.Rename(oldname, newname)
+		},
+	}, &fired
 }
 
 // TestFinishInPlaceInnerRename_RollbackRefused_RenameSurvives pins codex P1
@@ -105,7 +103,7 @@ func TestFinishInPlaceInnerRename_RollbackRefused_RenameSurvives(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll(filepath.FromSlash("/new"), 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.FromSlash("/new/old.mkv"), []byte("v"), 0o644))
-	poison := &rollbackRefusedFs{Fs: base, old: "/new", new: "/old"}
+	poison, fired := newRollbackRefusedFS(base, "/new", "/old")
 
 	strategy := &inPlaceStrategy{fs: poison}
 	src := filepath.FromSlash("/old/old.mkv")
@@ -130,7 +128,7 @@ func TestFinishInPlaceInnerRename_RollbackRefused_RenameSurvives(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to rename file after directory rename")
 	assert.Contains(t, err.Error(), "survived")
-	assert.True(t, poison.fired.Load(), "the rollback rename was attempted and refused")
+	assert.True(t, fired.Load(), "the rollback rename was attempted and refused")
 
 	// The directory rename SURVIVED: /new stands with the file at its old name.
 	exists, _ := afero.Exists(base, filepath.FromSlash("/new/old.mkv"))
@@ -160,7 +158,7 @@ func TestFinishInPlaceInnerRename_RollbackRefused_EmptyMatchName_UsesSourceBase(
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll(filepath.FromSlash("/new"), 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.FromSlash("/new/original.mkv"), []byte("v"), 0o644))
-	poison := &rollbackRefusedFs{Fs: base, old: "/new", new: "/old"}
+	poison, fired := newRollbackRefusedFS(base, "/new", "/old")
 
 	strategy := &inPlaceStrategy{fs: poison}
 	src := filepath.FromSlash("/old/original.mkv")
@@ -184,7 +182,7 @@ func TestFinishInPlaceInnerRename_RollbackRefused_EmptyMatchName_UsesSourceBase(
 	err := strategy.finishInPlaceInnerRename(plan, result, collision)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "survived")
-	assert.True(t, poison.fired.Load(), "the rollback rename was attempted and refused")
+	assert.True(t, fired.Load(), "the rollback rename was attempted and refused")
 
 	// The empty-Name fallback names the survivor by its SOURCE basename inside
 	// the renamed directory — exactly where the bytes sit on disk.

@@ -10,7 +10,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
@@ -248,7 +247,9 @@ func TestApplyPhase_Run_AtomicUpdateAfterApply(t *testing.T) {
 }
 
 func TestApplyPhase_Run_PanicRecovery(t *testing.T) {
-	panicWF := &panicApplyWorkflow{}
+	panicWF := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeApplyInputs(panicWF)
 	inputs.Results["/source/IPX-777.mp4"] = &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/source/IPX-777.mp4", MovieID: "IPX-777"},
@@ -278,7 +279,9 @@ func TestApplyPhase_Run_PanicRecoveryPreservesMultiPartMetadata(t *testing.T) {
 	// with only Path + MovieID would silently zero IsMultiPart /
 	// PartNumber / PartSuffix, so /review/[jobId] would then show the file
 	// as single-part.
-	panicWF := &panicApplyWorkflow{}
+	panicWF := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeApplyInputs(panicWF)
 	inputs.Results["/source/IPX-777-part1.mp4"] = &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{
@@ -314,7 +317,9 @@ func TestApplyPhase_Run_PanicRecoveryPreservesPriorMovie(t *testing.T) {
 	// validated in TestApplyPhase_Run_FailedApply). Same drop-on-failure-path
 	// pattern as commit 6249de64, which fixed FileMatchInfo / timestamps
 	// /panic broadcast on the same path — Movie was the remaining gap.
-	panicWF := &panicApplyWorkflow{}
+	panicWF := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		panic("intentional test panic")
+	}}
 	inputMovie := &models.Movie{ID: "IPX-999", Title: "Under Test"}
 	inputs := makeApplyInputs(panicWF)
 	inputs.Results["/source/IPX-999.mp4"] = &resultstore.MovieResult{
@@ -334,25 +339,6 @@ func TestApplyPhase_Run_PanicRecoveryPreservesPriorMovie(t *testing.T) {
 	assert.Equal(t, models.JobStatusFailed, r.Status)
 	require.NotNil(t, r.Movie, "panic-recovered resultstore.MovieResult must preserve the prior scrape-phase Movie pointer")
 	assert.Equal(t, "IPX-999", r.Movie.ID, "Movie must be the same scrape-phase movie, not nil")
-}
-
-// panicApplyWorkflow panics when Apply is called
-type panicApplyWorkflow struct{}
-
-func (p *panicApplyWorkflow) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
-}
-func (p *panicApplyWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	panic("intentional test panic")
-}
-func (p *panicApplyWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (p *panicApplyWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (p *panicApplyWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }
 
 func TestApplyPhase_Run_ContextCancelled(t *testing.T) {
@@ -667,12 +653,13 @@ func TestApplyPhase_Run_NilApplyResult(t *testing.T) {
 
 func TestApplyPhase_Run_MixedSuccessAndFailure(t *testing.T) {
 	callCount := 0
-	wf := &stubApplyWorkflowWithCounter{
-		applyResult: &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}},
-		applyErr:    nil,
-		callCount:   &callCount,
-		failOnCall:  2,
-	}
+	wf := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		callCount++
+		if callCount == 2 {
+			return nil, fmt.Errorf("controlled failure on call %d", 2)
+		}
+		return &workflow.ApplyResult{Movie: &models.Movie{ID: "IPX-777"}}, nil
+	}}
 	inputs := makeApplyInputs(wf)
 	inputs.Concurrency.MaxWorkers = 1
 	inputs.Results["/source/file1.mp4"] = &resultstore.MovieResult{
@@ -696,36 +683,10 @@ func TestApplyPhase_Run_MixedSuccessAndFailure(t *testing.T) {
 	assert.True(t, lc.completed, "Should mark completed when there's a mix of success and failure")
 }
 
-// stubApplyWorkflowWithCounter allows controlled failure on a specific call number
-type stubApplyWorkflowWithCounter struct {
-	applyResult *workflow.ApplyResult
-	applyErr    error
-	callCount   *int
-	failOnCall  int
-}
-
-func (s *stubApplyWorkflowWithCounter) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
-}
-func (s *stubApplyWorkflowWithCounter) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	*s.callCount++
-	if *s.callCount == s.failOnCall {
-		return nil, fmt.Errorf("controlled failure on call %d", s.failOnCall)
-	}
-	return s.applyResult, s.applyErr
-}
-func (s *stubApplyWorkflowWithCounter) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (s *stubApplyWorkflowWithCounter) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (s *stubApplyWorkflowWithCounter) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
-}
-
 func TestApplyPhase_Run_PersisterCalledOnPanic(t *testing.T) {
-	panicWF := &panicApplyWorkflow{}
+	panicWF := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeApplyInputs(panicWF)
 	inputs.Results["/source/IPX-777.mp4"] = &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/source/IPX-777.mp4", MovieID: "IPX-777"},

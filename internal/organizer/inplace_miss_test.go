@@ -1,15 +1,12 @@
 package organizer
 
 import (
-	"context"
-	"fmt"
 	"path/filepath"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
-	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,26 +20,6 @@ import (
 // Line 231-234: Execute with newErr stat error (new stat fails but old stat succeeds)
 // Line 246-251: Execute with currentFilePath == plan.TargetPath (no file rename needed)
 
-// errorEngine always returns an error for Execute and ExecuteWithMaxBytes
-type errorEngine struct{}
-
-func (e *errorEngine) Execute(_ string, _ *template.Context) (string, error) {
-	return "", fmt.Errorf("template error")
-}
-
-func (e *errorEngine) ExecuteWithContext(_ context.Context, _ string, _ *template.Context) (string, error) {
-	return "", fmt.Errorf("template error")
-}
-
-func (e *errorEngine) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", fmt.Errorf("template error")
-}
-
-func (e *errorEngine) TruncateTitle(title string, _ int) string      { return title }
-func (e *errorEngine) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *errorEngine) ValidatePathLength(path string, _ int) error   { return nil }
-func (e *errorEngine) ValidateTags(_ string) error                   { return nil }
-
 // Lines 73-75: buildPlanContext returns error when file template fails
 func TestInPlaceMiss_Plan_BuildPlanContextError(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -52,7 +29,7 @@ func TestInPlaceMiss_Plan_BuildPlanContextError(t *testing.T) {
 		RenameFile:    true,
 		OperationMode: operationmode.OperationModeInPlace,
 	}
-	errEngine := &errorEngine{}
+	errEngine := newErrEngine("template error")
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, errEngine)
 
@@ -77,7 +54,7 @@ func TestInPlaceMiss_Plan_ExecuteWithMaxBytesError(t *testing.T) {
 		OperationMode: operationmode.OperationModeInPlace,
 		MaxPathLength: 80, // triggers folderMaxBytes > 0
 	}
-	errEngine := &errorEngine{}
+	errEngine := newErrEngine("template error")
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, errEngine)
 

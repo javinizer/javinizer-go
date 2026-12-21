@@ -81,7 +81,9 @@ func TestScrapePhase_Miss2_OuterPanicRecovery(t *testing.T) {
 	// The outer defer in Run() recovers panics in the main goroutine.
 	// The inner goroutine panics are already tested. Let's verify existing recovery works.
 
-	panicWF := &panicScrapeWorkflow{}
+	panicWF := &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeInputs(nil)
 	inputs.WF = panicWF
 	lc := inputs.Lifecycle.(*stubLifecycle)
@@ -98,7 +100,14 @@ func TestScrapePhase_Miss2_OuterPanicRecovery(t *testing.T) {
 
 func TestScrapePhase_Miss2_WorkerTimeoutExpired(t *testing.T) {
 	// Test with a very short worker timeout that actually expires
-	wf := &slowScrapeWorkflow{delay: 200 * time.Millisecond}
+	wf := &funcWorkflow{scrapeFn: func(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			return makeScrapeResult("SLOW-001"), nil, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}}
 	inputs := makeInputs(nil)
 	inputs.WF = wf
 	inputs.Concurrency.WorkerTimeout = 1 * time.Nanosecond
@@ -111,36 +120,6 @@ func TestScrapePhase_Miss2_WorkerTimeoutExpired(t *testing.T) {
 	// With a 1ns timeout, the scrape should timeout and fail
 	assert.True(t, r.Status == models.JobStatusFailed || r.Status == models.JobStatusCompleted,
 		"Expected failed or completed, got %s", r.Status)
-}
-
-// slowScrapeWorkflow delays before returning a result
-type slowScrapeWorkflow struct {
-	delay time.Duration
-}
-
-func (s *slowScrapeWorkflow) Scrape(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	select {
-	case <-time.After(s.delay):
-		return makeScrapeResult("SLOW-001"), nil, nil
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	}
-}
-
-func (s *slowScrapeWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-
-func (s *slowScrapeWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-
-func (s *slowScrapeWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-
-func (s *slowScrapeWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }
 
 func TestScrapePhase_Miss2_MovieIDFromFilename(t *testing.T) {

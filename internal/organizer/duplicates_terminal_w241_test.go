@@ -119,23 +119,6 @@ func TestDuplicateTracker_TerminalWaiting(t *testing.T) {
 	})
 }
 
-// panicOnceDestFs panics on the FIRST MkdirAll under /dest — a deterministic
-// mid-execute owner panic (#241 P2): the organizer's deferred close-out must
-// release the canonical key (waiters promote) and re-panic. The match is
-// separator-agnostic: produced paths arrive native-spelled ("\dest\..." from
-// filepath.Join on Windows), so the trap compares the slash-normalized form.
-type panicOnceDestFs struct {
-	afero.Fs
-	armed *atomic.Bool
-}
-
-func (p *panicOnceDestFs) MkdirAll(path string, perm os.FileMode) error {
-	if strings.HasPrefix(filepath.ToSlash(path), "/dest") && p.armed.CompareAndSwap(true, false) {
-		panic("mkdir boom")
-	}
-	return p.Fs.MkdirAll(path, perm)
-}
-
 // TestOrganize_OwnerPanicReleasesWaiters pins the #241 P2 no-deadlock
 // guarantee end to end: a primed owner panicking mid-execute releases its
 // canonical key through the organizer's deferred close-out, so the blocked
@@ -156,7 +139,15 @@ func TestOrganize_OwnerPanicReleasesWaiters(t *testing.T) {
 			require.NoError(t, afero.WriteFile(baseFS, "/in/B.mkv", []byte("b-bytes"), 0o644))
 			armed := &atomic.Bool{}
 			armed.Store(true)
-			fsys := &panicOnceDestFs{Fs: baseFS, armed: armed}
+			fsys := &hookFS{
+				Fs: baseFS,
+				mkdirAll: func(b afero.Fs, path string, perm os.FileMode) error {
+					if strings.HasPrefix(filepath.ToSlash(path), "/dest") && armed.CompareAndSwap(true, false) {
+						panic("mkdir boom")
+					}
+					return b.MkdirAll(path, perm)
+				},
+			}
 			org := NewOrganizer(fsys, &Config{
 				FolderFormat:  "<ID>",
 				FileFormat:    "<ID>",

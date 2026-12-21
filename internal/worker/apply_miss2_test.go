@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
@@ -234,7 +233,9 @@ func TestMiss2_ApplyPhase_Run_DestinationFallback(t *testing.T) {
 // --- ApplyPhase Run: panic recovery in goroutine ---
 
 func TestMiss2_ApplyPhase_Run_PanicRecovery(t *testing.T) {
-	wf := &panicApplyWorkflow2{}
+	wf := &funcWorkflow{applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+		panic("test panic in apply 2")
+	}}
 	inputs := makeApplyInputs(wf)
 	inputs.Results["/source/IPX-777.mp4"] = &resultstore.MovieResult{
 		FileMatchInfo: models.FileMatchInfo{Path: "/source/IPX-777.mp4", MovieID: "IPX-777"},
@@ -251,26 +252,4 @@ func TestMiss2_ApplyPhase_Run_PanicRecovery(t *testing.T) {
 
 	lc := inputs.Lifecycle.(*stubLifecycle)
 	assert.True(t, lc.completed, "Should still complete after panic recovery")
-}
-
-type panicApplyWorkflow2 struct{}
-
-func (p *panicApplyWorkflow2) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
-}
-
-func (p *panicApplyWorkflow2) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	panic("test panic in apply 2")
-}
-
-func (p *panicApplyWorkflow2) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-
-func (p *panicApplyWorkflow2) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-
-func (p *panicApplyWorkflow2) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }

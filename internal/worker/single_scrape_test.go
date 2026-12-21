@@ -13,16 +13,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-type capturingRescrapeWorkflow struct {
-	stubRescrapeWorkflow
-	lastCmd scrape.ScrapeCmd
-}
-
-func (c *capturingRescrapeWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	c.lastCmd = cmd
-	return c.stubRescrapeWorkflow.Scrape(ctx, cmd)
-}
-
 func TestResolveManualInputAndScrapers(t *testing.T) {
 	movieID, rawInput, isURL := resolveManualInput("  https://example.com/movie?token=secret  ")
 	assert.True(t, isURL)
@@ -65,7 +55,11 @@ func TestClassifyNoResultFailure(t *testing.T) {
 func TestRescrapeManualURLRedactsAndClearsScrapers(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-a", "IPX-123", "")
-	wf := &capturingRescrapeWorkflow{stubRescrapeWorkflow: stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "IPX-123"}, Status: scrape.StatusCompleted}}}
+	var lastCmd scrape.ScrapeCmd
+	wf := &funcWorkflow{scrapeFn: func(_ context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		lastCmd = cmd
+		return &scrape.ScrapeResult{Movie: &models.Movie{ID: "IPX-123"}, Status: scrape.StatusCompleted}, nil, nil
+	}}
 	inputs := rescrapePhaseInputs{WF: wf, ResultMap: store, JobID: models.NewJobID()}
 
 	_, err := NewRescrapePhase().Rescrape(context.Background(), inputs, RescrapeCmd{
@@ -75,7 +69,7 @@ func TestRescrapeManualURLRedactsAndClearsScrapers(t *testing.T) {
 		SelectedScrapers:  []string{"dmm"},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "https://example.com/item?token=secret", wf.lastCmd.RawInput)
-	assert.NotContains(t, wf.lastCmd.MovieID, "secret")
-	assert.Nil(t, wf.lastCmd.SelectedScrapers)
+	assert.Equal(t, "https://example.com/item?token=secret", lastCmd.RawInput)
+	assert.NotContains(t, lastCmd.MovieID, "secret")
+	assert.Nil(t, lastCmd.SelectedScrapers)
 }

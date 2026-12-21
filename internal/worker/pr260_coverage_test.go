@@ -18,27 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type timeoutSuccessWorkflowPR260 struct {
-	result *scrape.ScrapeResult
-}
-
-func (w *timeoutSuccessWorkflowPR260) Scrape(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	<-ctx.Done()
-	return w.result, nil, nil
-}
-func (*timeoutSuccessWorkflowPR260) Apply(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-func (*timeoutSuccessWorkflowPR260) Preview(context.Context, workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (*timeoutSuccessWorkflowPR260) Compare(context.Context, workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (*timeoutSuccessWorkflowPR260) ScanAndMatch(context.Context, workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
-}
-
 func TestWithCollisionRepoPR260(t *testing.T) {
 	repo := mocks.NewMockCreditCollisionRepositoryInterface(t)
 	store := &JobStore{}
@@ -48,7 +27,10 @@ func TestWithCollisionRepoPR260(t *testing.T) {
 
 func TestRescrapeSingleConvertsLateSuccessToTimeoutPR260(t *testing.T) {
 	for _, result := range []*scrape.ScrapeResult{nil, {Movie: &models.Movie{ID: "late"}}} {
-		wf := &timeoutSuccessWorkflowPR260{result: result}
+		wf := &funcWorkflow{scrapeFn: func(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			<-ctx.Done()
+			return result, nil, nil
+		}}
 		inputs := makeRescrapeInputs(wf)
 		inputs.Concurrency.WorkerTimeout = time.Millisecond
 		got, _, err := executeSingleScrape(context.Background(), inputs.WF, "movie.mp4", scrape.ScrapeCmd{MovieID: "MOVIE"}, inputs.Concurrency.WorkerTimeout, nil, true)
@@ -61,7 +43,10 @@ func TestRescrapeSingleConvertsLateSuccessToTimeoutPR260(t *testing.T) {
 
 func TestScrapePhaseConvertsNilLateSuccessToTimeoutPR260(t *testing.T) {
 	inputs := makeInputs(nil)
-	inputs.WF = &timeoutSuccessWorkflowPR260{}
+	inputs.WF = &funcWorkflow{scrapeFn: func(ctx context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		<-ctx.Done()
+		return nil, nil, nil
+	}}
 	inputs.Concurrency.WorkerTimeout = time.Millisecond
 	NewScrapePhase().Run(context.Background(), inputs, []string{"movie.mp4"}, ScrapePhaseConfig{})
 	result := inputs.Updater.(*stubUpdater).getResult("movie.mp4")

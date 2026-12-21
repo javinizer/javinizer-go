@@ -33,16 +33,6 @@ func (s *budgetScraper) Config() *models.ScraperSettings {
 }
 func (s *budgetScraper) Close() error { return nil }
 
-type engineWorkflow struct {
-	workflow.WorkflowInterface
-	engine *scrape.Scraper
-}
-
-func (w engineWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	result, err := w.engine.Scrape(ctx, cmd)
-	return result, &workflow.OrchestrationMeta{}, err
-}
-
 func budgetInputs(scrapers ...models.Scraper) scrapePhaseInputs {
 	registry := scraperutil.NewScraperRegistry()
 	names := make([]string, 0, len(scrapers))
@@ -53,7 +43,10 @@ func budgetInputs(scrapers ...models.Scraper) scrapePhaseInputs {
 	agg := aggregator.New(&aggregator.Config{Metadata: &aggregator.MetadataConfig{}, ScrapersPriority: names}, nil, nil, nil)
 	engine := scrape.New(registry, agg, nil, nil, &scrape.Config{ScrapersPriority: names, QueryTimeout: 100 * time.Millisecond}, nil)
 	inputs := makeInputs(nil)
-	inputs.WF = engineWorkflow{engine: engine}
+	inputs.WF = &funcWorkflow{scrapeFn: func(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		result, err := engine.Scrape(ctx, cmd)
+		return result, &workflow.OrchestrationMeta{}, err
+	}}
 	inputs.Concurrency.WorkerTimeout = 5 * time.Second
 	return inputs
 }

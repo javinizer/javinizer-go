@@ -134,22 +134,6 @@ func TestEvidenceInitialFailureAndCancellationNeverSucceed(t *testing.T) {
 	}
 }
 
-type evidenceInterruptWorkflow struct {
-	stubRescrapeWorkflow
-	cancel     context.CancelFunc
-	panicValue bool
-}
-
-func (w *evidenceInterruptWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	if w.panicValue {
-		panic("fixture panic")
-	}
-	if w.cancel != nil {
-		w.cancel()
-	}
-	return w.stubRescrapeWorkflow.Scrape(ctx, cmd)
-}
-
 func TestEvidenceRescrapeFailureCancelPanicPreserveCommittedReport(t *testing.T) {
 	for _, mode := range []string{"error", "cancel", "panic", "success off", "success on"} {
 		t.Run(mode, func(t *testing.T) {
@@ -159,17 +143,29 @@ func TestEvidenceRescrapeFailureCancelPanicPreserveCommittedReport(t *testing.T)
 			before := store.SnapshotData()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			wf := &evidenceInterruptWorkflow{stubRescrapeWorkflow: stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "ID", Title: "new"}}}}
+			scrapeResult := &scrape.ScrapeResult{Movie: &models.Movie{ID: "ID", Title: "new"}}
+			var scrapeErr error
+			var cancelOnScrape context.CancelFunc
+			var panicOnScrape bool
 			switch mode {
 			case "error":
-				wf.scrapeErr = errors.New("fixture error")
+				scrapeErr = errors.New("fixture error")
 			case "cancel":
-				wf.cancel = cancel
+				cancelOnScrape = cancel
 			case "panic":
-				wf.panicValue = true
+				panicOnScrape = true
 			case "success on":
-				wf.scrapeResult.OfflineEvidence = workerEvidence("B")
+				scrapeResult.OfflineEvidence = workerEvidence("B")
 			}
+			wf := &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+				if panicOnScrape {
+					panic("fixture panic")
+				}
+				if cancelOnScrape != nil {
+					cancelOnScrape()
+				}
+				return scrapeResult, nil, scrapeErr
+			}}
 			inputs := rescrapePhaseInputs{
 				WF:        wf,
 				ResultMap: store,
@@ -217,12 +213,6 @@ func TestEvidenceApplyWritebackUsesLiveWholeReportIncludingClear(t *testing.T) {
 	require.Equal(t, "A", frozen.OfflineEvidence.SnapshotDigest)
 }
 
-type evidencePosterCancel struct{ cancel context.CancelFunc }
-
-func (p evidencePosterCancel) GeneratePoster(ctx context.Context, _ string, _ *models.Movie) error {
-	p.cancel()
-	return ctx.Err()
-}
 func TestEvidenceInitialPostPosterCancellationPublishesNeitherSuccessNorReport(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -231,7 +221,10 @@ func TestEvidenceInitialPostPosterCancellationPublishesNeitherSuccessNorReport(t
 	inputs := makeInputs(&stubWorkflow{scrapeResult: result})
 	store := resultstore.New(1, []string{"file.mp4"})
 	inputs.Updater = store
-	inputs.PosterGen = evidencePosterCancel{cancel}
+	inputs.PosterGen = funcPosterGen{fn: func(ctx context.Context, _ string, _ *models.Movie) error {
+		cancel()
+		return ctx.Err()
+	}}
 	NewScrapePhase().Run(ctx, inputs, []string{"file.mp4"}, ScrapePhaseConfig{})
 	got, err := store.GetMovieResult("file.mp4")
 	require.NoError(t, err)

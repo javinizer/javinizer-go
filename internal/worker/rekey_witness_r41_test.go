@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -20,10 +19,6 @@ import (
 // codex r41 P2b: a failed reverse rename must NOT sweep the witness — it is
 // the only recovery marker for the stranded new-ID bytes.
 
-type alwaysFailRenameFS struct{ afero.Fs }
-
-func (alwaysFailRenameFS) Rename(string, string) error { return errors.New("simulated rename failure") }
-
 func TestReconcileRekeyWitnessesRetainsWitnessOnReversalFailure(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "NEW-9.jpg"), []byte("crop"), 0o644))
@@ -33,7 +28,7 @@ func TestReconcileRekeyWitnessesRetainsWitnessOnReversalFailure(t *testing.T) {
 
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRow(t, "OLD-9"), nil)
-	fs := alwaysFailRenameFS{Fs: base}
+	fs := newRenameFailAllFS(base, "simulated rename failure")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())

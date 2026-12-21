@@ -21,7 +21,27 @@ func TestPinInPlaceAuthorizedErr(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
 	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
 
-	wrapped := &statFailOnTarget{Fs: afero.NewOsFs(), targetBasename: "boom.mp4"}
+	wrapped := &hookLstaterFS{
+		hookFS: &hookFS{
+			Fs: afero.NewOsFs(),
+			stat: func(base afero.Fs, name string) (os.FileInfo, error) {
+				if filepath.Base(name) == "boom.mp4" {
+					return nil, errors.New("simulated stat failure")
+				}
+				return base.Stat(name)
+			},
+		},
+		lstat: func(base afero.Fs, name string) (os.FileInfo, bool, error) {
+			if filepath.Base(name) == "boom.mp4" {
+				return nil, false, errors.New("simulated lstat failure")
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			i, e := base.Stat(name)
+			return i, false, e
+		},
+	}
 	strategy := newInPlaceStrategy(wrapped, &Config{FileFormat: "<ID>", FolderFormat: "<ID>", RenameFile: true}, nil, nil)
 	plan := &OrganizePlan{
 		Match:       models.FileMatchInfo{Path: src, Name: "V.mp4", Extension: ".mp4", MovieID: "V"},
@@ -48,25 +68,3 @@ func TestPinInPlaceAuthorizedErr(t *testing.T) {
 // OrganizeCmd because validatePlan checks all conflicts again; the lane is
 // reachable only through planner.plan() internal flows. It's exercised by
 // TestOrganize_* tests via the copy path (TestT2Pin_* above).
-type statFailOnTarget struct {
-	afero.Fs
-	targetBasename string
-}
-
-func (s *statFailOnTarget) Stat(name string) (os.FileInfo, error) {
-	if filepath.Base(name) == s.targetBasename {
-		return nil, errors.New("simulated stat failure")
-	}
-	return s.Fs.Stat(name)
-}
-
-func (s *statFailOnTarget) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Base(name) == s.targetBasename {
-		return nil, false, errors.New("simulated lstat failure")
-	}
-	if lst, ok := s.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	i, e := s.Fs.Stat(name)
-	return i, false, e
-}

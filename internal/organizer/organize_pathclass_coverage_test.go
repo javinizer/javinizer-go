@@ -25,21 +25,17 @@ func normKey(p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
-type forceStatFallbackFs struct{ afero.Fs }
-
-func (f forceStatFallbackFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f forceStatFallbackFs) ReadlinkIfPossible(name string) (string, error) {
-	if lr, ok := f.Fs.(afero.LinkReader); ok {
-		return lr.ReadlinkIfPossible(name)
+func newForceStatFallbackFS(base afero.Fs) *hookLinkReaderFS {
+	return &hookLinkReaderFS{
+		hookLstaterFS: newHookLstaterFS(base, &hookLstaterFS{
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		}),
 	}
-	return "", os.ErrNotExist
 }
 
-// plainStatFs hides Lstater entirely, so callers take the plain-Stat legs.
 type plainStatFs struct{ afero.Fs }
 
 func (f plainStatFs) ReadlinkIfPossible(name string) (string, error) {
@@ -49,103 +45,74 @@ func (f plainStatFs) ReadlinkIfPossible(name string) (string, error) {
 	return "", os.ErrNotExist
 }
 
-// failStatPathsFs injects errors for chosen cleaned paths on Stat/Lstat legs;
-// failOpen (separate map) targets Open calls instead — keep them independent so a
-// Stat-failure setup does not break afero.ReadDir (which reaches into Open).
-type failStatPathsFs struct {
-	afero.Fs
-	fail     map[string]error
-	failOpen map[string]error
-}
-
-func (f failStatPathsFs) failFor(name string) (error, bool) {
-	err, ok := f.fail[normKey(name)]
-	return err, ok
-}
-
-func (f failStatPathsFs) Stat(name string) (os.FileInfo, error) {
-	if err, ok := f.failFor(name); ok {
-		return nil, err
+func newFailStatPathsFS(base afero.Fs, fail, failOpen map[string]error) *hookLinkReaderFS {
+	failFor := func(name string) (error, bool) {
+		err, ok := fail[normKey(name)]
+		return err, ok
 	}
-	return f.Fs.Stat(name)
-}
-
-func (f failStatPathsFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if err, ok := f.failFor(name); ok {
-		return nil, true, err
+	return &hookLinkReaderFS{
+		hookLstaterFS: &hookLstaterFS{
+			hookFS: &hookFS{
+				Fs: base,
+				stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+					if err, ok := failFor(name); ok {
+						return nil, err
+					}
+					return b.Stat(name)
+				},
+				open: func(b afero.Fs, name string) (afero.File, error) {
+					if failOpen != nil {
+						if err, ok := failOpen[normKey(name)]; ok {
+							return nil, err
+						}
+					}
+					return b.Open(name)
+				},
+			},
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				if err, ok := failFor(name); ok {
+					return nil, true, err
+				}
+				if lst, ok := b.(afero.Lstater); ok {
+					return lst.LstatIfPossible(name)
+				}
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		},
 	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		info, did, err := lst.LstatIfPossible(name)
-		return info, did, err
+}
+
+func newCountedStatFailFS(base afero.Fs, target string, failOn int, failErr error) *hookFS {
+	n := 0
+	return &hookFS{
+		Fs: base,
+		stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+			if normKey(name) == normKey(target) {
+				n++
+				if n == failOn {
+					return nil, failErr
+				}
+			}
+			return b.Stat(name)
+		},
 	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
-func (f failStatPathsFs) Open(name string) (afero.File, error) {
-	if f.failOpen != nil {
-		if err, ok := f.failOpen[normKey(name)]; ok {
-			return nil, err
-		}
+func newRenamePolicyFS(base afero.Fs, failPair func(oldPath, newPath string) bool, after func(oldPath, newPath string)) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(b afero.Fs, oldPath, newPath string) error {
+			if failPair != nil && failPair(oldPath, newPath) {
+				return errors.New("injected rename failure")
+			}
+			err := b.Rename(oldPath, newPath)
+			if err == nil && after != nil {
+				after(oldPath, newPath)
+			}
+			return err
+		},
 	}
-	return f.Fs.Open(name)
-}
-
-func (f failStatPathsFs) ReadlinkIfPossible(name string) (string, error) {
-	if lr, ok := f.Fs.(afero.LinkReader); ok {
-		return lr.ReadlinkIfPossible(name)
-	}
-	return "", os.ErrNotExist
-}
-
-// statCountFs fails the Nth Stat of a target path — used to reach the defensive
-// second-stat failure branch after an initial stat succeeded.
-type statCountFs struct {
-	afero.Fs
-	target string
-	failOn int
-	n      int
-}
-
-func (f *statCountFs) Stat(name string) (os.FileInfo, error) {
-	if normKey(name) == normKey(f.target) {
-		f.n++
-		if f.n == f.failOn {
-			return nil, errors.New("injected transient stat failure")
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// renamePolicyFs can fail renames selectively and run a hook after specific renames.
-type renamePolicyFs struct {
-	afero.Fs
-	failPair func(oldPath, newPath string) bool
-	after    func(oldPath, newPath string)
-}
-
-func (f *renamePolicyFs) Rename(oldPath, newPath string) error {
-	if f.failPair != nil && f.failPair(oldPath, newPath) {
-		return errors.New("injected rename failure")
-	}
-	err := f.Fs.Rename(oldPath, newPath)
-	if err == nil && f.after != nil {
-		f.after(oldPath, newPath)
-	}
-	return err
-}
-
-// failRemovePathFs fails Remove for one cleaned path.
-type failRemovePathFs struct {
-	afero.Fs
-	target string
-}
-
-func (f failRemovePathFs) Remove(name string) error {
-	if normKey(name) == normKey(f.target) {
-		return errors.New("injected remove failure")
-	}
-	return f.Fs.Remove(name)
 }
 
 // errLinker fails selected link operations.
@@ -170,7 +137,7 @@ func TestRefuseExistingDestination_DanglingSymlinkProbe_StatFallbackLegs(t *test
 	require.NoError(t, os.Symlink(filepath.Join(dir, "gone.mp4"), dst)) // dangling
 
 	for name, fs := range map[string]afero.Fs{
-		"forced didLstat=false": forceStatFallbackFs{base},
+		"forced didLstat=false": newForceStatFallbackFS(base),
 		"no Lstater at all":     plainStatFs{base},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -211,13 +178,13 @@ func TestPathExistsBestEffort_Legs(t *testing.T) {
 		assert.False(t, ok)
 	})
 	t.Run("lstater non-NotExist error surfaces", func(t *testing.T) {
-		bad := failStatPathsFs{Fs: mem, fail: map[string]error{normKey("/boom.txt"): permErr}}
+		bad := newFailStatPathsFS(mem, map[string]error{normKey("/boom.txt"): permErr}, nil)
 		ok, err := pathExistsBestEffort(bad, "/boom.txt")
 		require.ErrorIs(t, err, permErr)
 		assert.False(t, ok)
 	})
 	t.Run("didLstat=false dangling found via readlink", func(t *testing.T) {
-		ok, err := pathExistsBestEffort(forceStatFallbackFs{afero.NewOsFs()}, filepath.Join(dir, "dangling.txt"))
+		ok, err := pathExistsBestEffort(newForceStatFallbackFS(afero.NewOsFs()), filepath.Join(dir, "dangling.txt"))
 		require.NoError(t, err)
 		assert.True(t, ok)
 	})
@@ -227,7 +194,7 @@ func TestPathExistsBestEffort_Legs(t *testing.T) {
 		assert.True(t, ok)
 	})
 	t.Run("plain stat non-NotExist error surfaces", func(t *testing.T) {
-		bad := plainStatFs{failStatPathsFs{Fs: mem, fail: map[string]error{"/boom.txt": permErr}}}
+		bad := plainStatFs{newFailStatPathsFS(mem, map[string]error{"/boom.txt": permErr}, nil)}
 		ok, err := pathExistsBestEffort(bad, "/boom.txt")
 		require.ErrorIs(t, err, permErr)
 		assert.False(t, ok)
@@ -303,13 +270,13 @@ func TestInPlaceStrategy_TargetDirIsSymlink_Refused(t *testing.T) {
 		assert.Contains(t, err.Error(), "target directory is a symlink")
 	})
 	t.Run("didLstat=false success leg", func(t *testing.T) {
-		strategy := newInPlaceStrategy(forceStatFallbackFs{base}, cfg, nil, nil)
+		strategy := newInPlaceStrategy(newForceStatFallbackFS(base), cfg, nil, nil)
 		_, err := strategy.Execute(mkInPlacePlan(oldDir, symlinkDir))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "target directory is a symlink")
 	})
 	t.Run("didLstat=false dangling leg", func(t *testing.T) {
-		strategy := newInPlaceStrategy(forceStatFallbackFs{base}, cfg, nil, nil)
+		strategy := newInPlaceStrategy(newForceStatFallbackFS(base), cfg, nil, nil)
 		_, err := strategy.Execute(mkInPlacePlan(oldDir, danglingDir))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "target directory is a symlink")
@@ -341,7 +308,7 @@ func TestInPlaceStrategy_TargetDirCheckErrors_Surface(t *testing.T) {
 	t.Run("lstater non-NotExist error", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(fs, "/old/v.mp4", []byte("v"), 0644))
-		bad := failStatPathsFs{Fs: fs, fail: map[string]error{normKey("/new"): permErr}}
+		bad := newFailStatPathsFS(fs, map[string]error{normKey("/new"): permErr}, nil)
 		strategy := newInPlaceStrategy(bad, cfg, nil, nil)
 		_, err := strategy.Execute(mkInPlacePlan("/old", "/new"))
 		require.Error(t, err)
@@ -350,14 +317,14 @@ func TestInPlaceStrategy_TargetDirCheckErrors_Surface(t *testing.T) {
 	t.Run("plain stat non-NotExist error", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(fs, "/old/v.mp4", []byte("v"), 0644))
-		bad := plainStatFs{failStatPathsFs{Fs: fs, fail: map[string]error{"/new": permErr}}}
+		bad := plainStatFs{newFailStatPathsFS(fs, map[string]error{"/new": permErr}, nil)}
 		strategy := newInPlaceStrategy(bad, cfg, nil, nil)
 		_, err := strategy.Execute(mkInPlacePlan("/old", "/new"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to check target directory")
 	})
 	t.Run("second stat of old dir failure is defensive but surfaces", func(t *testing.T) {
-		fs := &statCountFs{Fs: afero.NewMemMapFs(), target: "/old", failOn: 2}
+		fs := newCountedStatFailFS(afero.NewMemMapFs(), "/old", 2, errors.New("injected transient stat failure"))
 		require.NoError(t, afero.WriteFile(fs, "/old/v.mp4", []byte("v"), 0644))
 		require.NoError(t, fs.MkdirAll("/new", 0755))
 		strategy := newInPlaceStrategy(fs, cfg, nil, nil)
@@ -372,7 +339,16 @@ func TestInPlaceStrategy_TargetDirCheckErrors_Surface(t *testing.T) {
 func TestInPlaceStrategy_RollbackAlsoFails_RefusalStillReturned(t *testing.T) {
 	base := afero.NewMemMapFs()
 	cfg := &Config{OperationMode: operationmode.OperationModeInPlace, FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	hook := &renamePolicyFs{Fs: base}
+	hook := newRenamePolicyFS(base,
+		func(oldPath, newPath string) bool {
+			return normKey(oldPath) == "/new" && normKey(newPath) == "/old"
+		},
+		func(_, newPath string) {
+			if normKey(newPath) == "/new" {
+				_ = afero.WriteFile(base, "/new/ABC-777-renamed.mp4", []byte("rival"), 0644)
+			}
+		},
+	)
 	strategy := newInPlaceStrategy(hook, cfg, nil, nil)
 	require.NoError(t, afero.WriteFile(base, "/old/ABC-777.mp4", []byte("mine"), 0644))
 
@@ -381,15 +357,6 @@ func TestInPlaceStrategy_RollbackAlsoFails_RefusalStillReturned(t *testing.T) {
 	plan.TargetFile = "ABC-777-renamed.mp4"
 	plan.TargetPath = "/new/ABC-777-renamed.mp4"
 	plan.Match = models.FileMatchInfo{Path: "/old/ABC-777.mp4", Name: "ABC-777.mp4"}
-
-	hook.after = func(_, newPath string) {
-		if normKey(newPath) == "/new" {
-			_ = afero.WriteFile(base, "/new/ABC-777-renamed.mp4", []byte("rival"), 0644)
-		}
-	}
-	hook.failPair = func(oldPath, newPath string) bool {
-		return normKey(oldPath) == "/new" && normKey(newPath) == "/old" // rollback fails
-	}
 
 	_, err := strategy.Execute(plan)
 	require.Error(t, err, "refusal must still surface even when rollback fails")
@@ -401,7 +368,15 @@ func TestInPlaceStrategy_InnerRenameFails_WithAndWithoutRollbackFailure(t *testi
 
 	run := func(t *testing.T, rollbackAlsoFails bool) {
 		base := afero.NewMemMapFs()
-		hook := &renamePolicyFs{Fs: base}
+		hook := newRenamePolicyFS(base, func(oldPath, newPath string) bool {
+			switch {
+			case normKey(oldPath) == "/new/ABC-777.mp4" && normKey(newPath) == "/new/ABC-777-renamed.mp4":
+				return true
+			case rollbackAlsoFails && normKey(oldPath) == "/new" && normKey(newPath) == "/old":
+				return true
+			}
+			return false
+		}, nil)
 		strategy := newInPlaceStrategy(hook, cfg, nil, nil)
 		require.NoError(t, afero.WriteFile(base, "/old/ABC-777.mp4", []byte("mine"), 0644))
 		plan := mkInPlacePlan("/old", "/new")
@@ -409,15 +384,6 @@ func TestInPlaceStrategy_InnerRenameFails_WithAndWithoutRollbackFailure(t *testi
 		plan.TargetFile = "ABC-777-renamed.mp4"
 		plan.TargetPath = "/new/ABC-777-renamed.mp4"
 		plan.Match = models.FileMatchInfo{Path: "/old/ABC-777.mp4", Name: "ABC-777.mp4"}
-		hook.failPair = func(oldPath, newPath string) bool {
-			switch {
-			case normKey(oldPath) == "/new/ABC-777.mp4" && normKey(newPath) == "/new/ABC-777-renamed.mp4":
-				return true // inner rename fails
-			case rollbackAlsoFails && normKey(oldPath) == "/new" && normKey(newPath) == "/old":
-				return true
-			}
-			return false
-		}
 		_, err := strategy.Execute(plan)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to rename file after directory rename")
@@ -444,7 +410,15 @@ func TestOrganizeStrategy_LinkMode_AuthorizedRemoveFailure(t *testing.T) {
 	plan.LinkMode = LinkModeHard
 	plan.Conflicts = nil
 
-	strategy.fs = failRemovePathFs{Fs: mem, target: "/dest/IPX-123/IPX-123.mp4"}
+	strategy.fs = &hookFS{
+		Fs: mem,
+		remove: func(b afero.Fs, name string) error {
+			if normKey(name) == normKey("/dest/IPX-123/IPX-123.mp4") {
+				return errors.New("injected remove failure")
+			}
+			return b.Remove(name)
+		},
+	}
 	_, err = strategy.Execute(plan)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to prepare target path for link")
@@ -567,7 +541,7 @@ func TestOrganizeStrategy_LinkMode_SoftRelativeSourceResolutionFailure(t *testin
 func TestOrganize_SubtitleStatFailure_Surfaced(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	permErr := errors.New("permission denied")
-	fs := failStatPathsFs{Fs: mem, fail: map[string]error{normKey("/dest/IPX-535/IPX-535.srt"): permErr}}
+	fs := newFailStatPathsFS(mem, map[string]error{normKey("/dest/IPX-535/IPX-535.srt"): permErr}, nil)
 	cfg := &Config{
 		FolderFormat:       "<ID>",
 		FileFormat:         "<ID>",
@@ -599,7 +573,7 @@ func TestOrganize_SubtitleStatFailure_Surfaced(t *testing.T) {
 func TestInPlaceStrategy_Plan_ConflictWhenOldDirStatFails(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	injErr := errors.New("injected stat failure")
-	fs := failStatPathsFs{Fs: mem, fail: map[string]error{normKey("/source/old-name"): injErr}}
+	fs := newFailStatPathsFS(mem, map[string]error{normKey("/source/old-name"): injErr}, nil)
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)
@@ -622,7 +596,7 @@ func TestInPlaceStrategy_Plan_ConflictWhenOldDirStatFails(t *testing.T) {
 func TestInPlaceStrategy_Execute_TargetDirRestatFails(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	injErr := errors.New("injected restat failure")
-	fs := &countedStatFailFs{Fs: failStatPathsFs{Fs: mem, fail: map[string]error{}}, target: "/new", failOnCall: 2, err: injErr}
+	fs := newCountedStatFailFS(newFailStatPathsFS(mem, map[string]error{}, nil), "/new", 2, injErr)
 	cfg := &Config{OperationMode: operationmode.OperationModeInPlace, FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
 	strategy := newInPlaceStrategy(fs, cfg, nil, nil)
 
@@ -632,26 +606,6 @@ func TestInPlaceStrategy_Execute_TargetDirRestatFails(t *testing.T) {
 	_, err := strategy.Execute(mkInPlacePlan("/old", "/new"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "target directory already exists")
-}
-
-// countedStatFailFs fails the Nth call to a target Stat while other paths pass through.
-// It wraps an optional inner decorator so LstatIfPossible keeps delegating honestly.
-type countedStatFailFs struct {
-	afero.Fs
-	target     string
-	failOnCall int
-	n          int
-	err        error
-}
-
-func (f *countedStatFailFs) Stat(name string) (os.FileInfo, error) {
-	if normKey(name) == normKey(f.target) {
-		f.n++
-		if f.n == f.failOnCall {
-			return nil, f.err
-		}
-	}
-	return f.Fs.Stat(name)
 }
 
 // Inner-rename same-inode leg: currentFilePath and TargetPath lexically differ but reach
@@ -690,7 +644,7 @@ func TestInPlaceStrategy_Plan_DedicationScanErrorPropagates(t *testing.T) {
 	injErr := errors.New("injected readdir failure")
 	mem := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(mem, "/src/ABC-123/ABC-123.mp4", []byte("v"), 0644))
-	fs := failStatPathsFs{Fs: mem, failOpen: map[string]error{normKey("/src/ABC-123"): injErr}}
+	fs := newFailStatPathsFS(mem, nil, map[string]error{normKey("/src/ABC-123"): injErr})
 	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeInPlace}
 	m, _ := matcher.NewMatcher(&matcher.Config{})
 	strategy := newInPlaceStrategy(fs, cfg, m, nil)

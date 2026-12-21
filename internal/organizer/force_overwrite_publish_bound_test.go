@@ -228,34 +228,20 @@ func TestForceOverwriteAudit_PublishBound_CopyLaneWindow(t *testing.T) {
 	})
 }
 
-// moveClassifyGapWedgeFs wedges a destination mutation between the authorized
-// move lane's execute-time classification and its publish: the lane takes a
-// post-classify MkdirAll(TargetDir), so that call gates the wedge (exactly
-// once — the fsutil composite's own MkdirAll is the second call and sees the
-// mutation's result). Deterministic, goroutine-free.
-type moveClassifyGapWedgeFs struct {
-	afero.Fs
-	dir   string
-	fired bool
-	once  sync.Once
-	wedge func(fs afero.Fs)
-}
-
-func (w *moveClassifyGapWedgeFs) MkdirAll(path string, perm os.FileMode) error {
-	err := w.Fs.MkdirAll(path, perm)
-	if filepath.Clean(path) == filepath.Clean(w.dir) {
-		w.once.Do(func() {
-			w.fired = true
-			// The classification is complete; the rename publish has not yet
-			// probed — a cross-process plant/vacate lands exactly here.
-			w.wedge(w.Fs)
-		})
-	}
-	return err
-}
-
 func moveWedgeOrganizer(base afero.Fs, targetDir string, wedge func(fs afero.Fs)) *Organizer {
-	wrapped := &moveClassifyGapWedgeFs{Fs: base, dir: targetDir, wedge: wedge}
+	var once sync.Once
+	wrapped := &hookFS{
+		Fs: base,
+		mkdirAll: func(b afero.Fs, path string, perm os.FileMode) error {
+			err := b.MkdirAll(path, perm)
+			if filepath.Clean(path) == filepath.Clean(targetDir) {
+				once.Do(func() {
+					wedge(b)
+				})
+			}
+			return err
+		},
+	}
 	return NewOrganizer(wrapped, &Config{
 		FolderFormat:  "<ID>",
 		FileFormat:    "<ID>",
@@ -312,41 +298,30 @@ func TestForceOverwriteAudit_PublishBound_MoveLaneWindow(t *testing.T) {
 	})
 }
 
-// innerRenameWedgeFs wedges a destination mutation between the in-place inner
-// rename lane's classification and its inline rename publish: the lane's
-// classifyAuthorizedDestination probes dst then src (one
-// classifyExistingDestination call — see its implementation), so the FIRST
-// probe of the renamed source path is the deterministic mark after the
-// classification's own dst evidence went stale.
-type innerRenameWedgeFs struct {
-	afero.Fs
-	srcAfterDirRename string
-	once              sync.Once
-	wedge             func(fs afero.Fs)
+func newInnerRenameWedgeFS(base afero.Fs, srcAfterDirRename string, wedge func(fs afero.Fs)) *hookLstaterFS {
+	var once sync.Once
+	return newHookLstaterFS(base, &hookLstaterFS{
+		lstat: func(b afero.Fs, path string) (os.FileInfo, bool, error) {
+			if filepath.Clean(path) == filepath.Clean(srcAfterDirRename) {
+				once.Do(func() {
+					wedge(b)
+				})
+			}
+			return b.(afero.Lstater).LstatIfPossible(path)
+		},
+	})
 }
 
-func (w *innerRenameWedgeFs) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	if filepath.Clean(path) == filepath.Clean(w.srcAfterDirRename) {
-		w.once.Do(func() {
-			w.wedge(w.Fs) // dst already probed by the classification
-		})
+func newFailTargetRenameFS(base afero.Fs, dst string) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(b afero.Fs, oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dst) {
+				return errors.New("simulated publish denial")
+			}
+			return b.Rename(oldname, newname)
+		},
 	}
-	return w.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-
-// failTargetRenameFs refuses the rename publish onto dst outright (a
-// non-cross-device hard failure) so the authorized move lanes surface the
-// publish failure: no crumb, no replacement, both objects preserved.
-type failTargetRenameFs struct {
-	afero.Fs
-	dst string
-}
-
-func (f failTargetRenameFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dst) {
-		return errors.New("simulated publish denial")
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func TestForceOverwriteAudit_PublishBound_FailedPublishNoCrumb(t *testing.T) {
@@ -359,7 +334,7 @@ func TestForceOverwriteAudit_PublishBound_FailedPublishNoCrumb(t *testing.T) {
 		require.NoError(t, base.MkdirAll("/pool/mixed", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/pool/mixed/ABC-100 ownA.mkv", []byte("a-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/pool/mixed/DEF-999 other.mkv", []byte("other-tenant"), 0o644))
-		org := NewOrganizer(failTargetRenameFs{Fs: base, dst: "/pool/mixed/ABC-100 vidfile.mkv"}, cfg, nil, ipfMatcher(t))
+		org := NewOrganizer(newFailTargetRenameFS(base, "/pool/mixed/ABC-100 vidfile.mkv"), cfg, nil, ipfMatcher(t))
 
 		_, err := org.Organize(context.Background(), OrganizeCmd{
 			Match:       models.FileMatchInfo{MovieID: "ABC-100", Path: "/pool/mixed/ABC-100 ownA.mkv", Name: "ABC-100 ownA.mkv", Extension: ".mkv"},
@@ -383,7 +358,7 @@ func TestForceOverwriteAudit_PublishBound_FailedPublishNoCrumb(t *testing.T) {
 		}
 		require.NoError(t, base.MkdirAll("/pool", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/pool/ABC-100 ownA.mkv", []byte("a-bytes"), 0o644))
-		org := NewOrganizer(failTargetRenameFs{Fs: base, dst: "/pool/ABC-100 vidfile.mkv"}, cfg, nil, nil)
+		org := NewOrganizer(newFailTargetRenameFS(base, "/pool/ABC-100 vidfile.mkv"), cfg, nil, nil)
 
 		_, err := org.Organize(context.Background(), OrganizeCmd{
 			Match:       models.FileMatchInfo{MovieID: "ABC-100", Path: "/pool/ABC-100 ownA.mkv", Name: "ABC-100 ownA.mkv", Extension: ".mkv"},
@@ -400,29 +375,20 @@ func TestForceOverwriteAudit_PublishBound_FailedPublishNoCrumb(t *testing.T) {
 	})
 }
 
-// linkInstallWedgeFs wedges a destination mutation between the authorized
-// link lane's regular-file-gate occupancy probe (the SECOND LstatIfPossible
-// of the destination — the first is the lane-head classification) and the
-// Remove that publishes the install: the wrapped probe answers truthfully,
-// THEN mutates, so the Remove runs on the mutated physical state.
-type linkInstallWedgeFs struct {
-	afero.Fs
-	dst    string
-	probes int
-	wedge  func(fs afero.Fs)
-}
-
-func (w *linkInstallWedgeFs) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	info, did, err := w.Fs.(afero.Lstater).LstatIfPossible(path)
-	if filepath.Clean(path) == filepath.Clean(w.dst) {
-		w.probes++
-		if w.probes == 2 {
-			// The gate has its real answer; the foreign mutation lands before the
-			// lane's Remove — exactly the probe → publish window.
-			w.wedge(w.Fs)
-		}
-	}
-	return info, did, err
+func newLinkInstallWedgeFS(base afero.Fs, dst string, wedge func(fs afero.Fs)) *hookLstaterFS {
+	probes := 0
+	return newHookLstaterFS(base, &hookLstaterFS{
+		lstat: func(b afero.Fs, path string) (os.FileInfo, bool, error) {
+			info, did, err := b.(afero.Lstater).LstatIfPossible(path)
+			if filepath.Clean(path) == filepath.Clean(dst) {
+				probes++
+				if probes == 2 {
+					wedge(b)
+				}
+			}
+			return info, did, err
+		},
+	})
 }
 
 func TestForceOverwriteAudit_PublishBound_LinkLaneWindow(t *testing.T) {
@@ -432,14 +398,10 @@ func TestForceOverwriteAudit_PublishBound_LinkLaneWindow(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/in", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("winner-bytes"), 0o644))
-		strategy := newOrganizeStrategy(&linkInstallWedgeFs{
-			Fs:  base,
-			dst: dst,
-			wedge: func(fs afero.Fs) {
-				require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
-				require.NoError(t, afero.WriteFile(fs, dst, []byte("planted-foreign-bytes"), 0o644))
-			},
-		}, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+		strategy := newOrganizeStrategy(newLinkInstallWedgeFS(base, dst, func(fs afero.Fs) {
+			require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
+			require.NoError(t, afero.WriteFile(fs, dst, []byte("planted-foreign-bytes"), 0o644))
+		}), &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 		ml := strategy.linker.(*MemLinker)
 
 		result, err := strategy.Execute(forceAuditLinkPlan("/in/A.mkv", dst, LinkModeHard, true))
@@ -457,13 +419,9 @@ func TestForceOverwriteAudit_PublishBound_LinkLaneWindow(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("winner-bytes"), 0o644))
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o755))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("resident-bytes"), 0o644))
-		strategy := newOrganizeStrategy(&linkInstallWedgeFs{
-			Fs:  base,
-			dst: dst,
-			wedge: func(fs afero.Fs) {
-				require.NoError(t, fs.Remove(dst))
-			},
-		}, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+		strategy := newOrganizeStrategy(newLinkInstallWedgeFS(base, dst, func(fs afero.Fs) {
+			require.NoError(t, fs.Remove(dst))
+		}), &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 		ml := strategy.linker.(*MemLinker)
 
 		result, err := strategy.Execute(forceAuditLinkPlan("/in/A.mkv", dst, LinkModeHard, true))
@@ -495,13 +453,9 @@ func TestForceOverwriteAudit_PublishBound_InnerRenameWindow(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/pool/oldA", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/pool/oldA/ABC-100 ownA.mkv", []byte("a-bytes"), 0o644))
-		org := NewOrganizer(&innerRenameWedgeFs{
-			Fs:                base,
-			srcAfterDirRename: "/pool/shared/ABC-100 ownA.mkv",
-			wedge: func(fs afero.Fs) {
-				require.NoError(t, afero.WriteFile(fs, target, []byte("planted-foreign-bytes"), 0o644))
-			},
-		}, cfg(), nil, ipfMatcher(t))
+		org := NewOrganizer(newInnerRenameWedgeFS(base, "/pool/shared/ABC-100 ownA.mkv", func(fs afero.Fs) {
+			require.NoError(t, afero.WriteFile(fs, target, []byte("planted-foreign-bytes"), 0o644))
+		}), cfg(), nil, ipfMatcher(t))
 
 		result, err := org.Organize(context.Background(), cmd)
 		require.NoError(t, err)
@@ -520,13 +474,9 @@ func TestForceOverwriteAudit_PublishBound_InnerRenameWindow(t *testing.T) {
 		require.NoError(t, base.MkdirAll("/pool/oldA", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/pool/oldA/ABC-100 ownA.mkv", []byte("a-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/pool/oldA/ABC-100 vidfile.mkv", []byte("resident-bytes"), 0o644))
-		org := NewOrganizer(&innerRenameWedgeFs{
-			Fs:                base,
-			srcAfterDirRename: "/pool/shared/ABC-100 ownA.mkv",
-			wedge: func(fs afero.Fs) {
-				require.NoError(t, fs.Remove(target))
-			},
-		}, cfg(), nil, ipfMatcher(t))
+		org := NewOrganizer(newInnerRenameWedgeFS(base, "/pool/shared/ABC-100 ownA.mkv", func(fs afero.Fs) {
+			require.NoError(t, fs.Remove(target))
+		}), cfg(), nil, ipfMatcher(t))
 
 		result, err := org.Organize(context.Background(), cmd)
 		require.NoError(t, err)

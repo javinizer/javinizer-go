@@ -11,26 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// Wrapper whose target lookups fail with a non-NotExist error. The
-// authorized copy lane must propagate it rather than skip the gate and
-// blindly copy (codex r6 P2).
-type breakLookupFs struct{ afero.Fs }
-
-func (b breakLookupFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Base(name) == "fragile.mp4" {
-		return nil, false, os.ErrPermission
-	}
-	info, err := b.Fs.Stat(name)
-	return info, false, err
-}
-
-func (b breakLookupFs) Stat(name string) (os.FileInfo, error) {
-	if filepath.Base(name) == "fragile.mp4" {
-		return nil, os.ErrPermission
-	}
-	return b.Fs.Stat(name)
-}
-
 func TestInspectionErr_AuthorizedCopyFails(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -41,7 +21,24 @@ func TestInspectionErr_AuthorizedCopyFails(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, os.WriteFile(dst, []byte("old"), 0o644))
 
-	fs = breakLookupFs{Fs: fs}
+	fs = &hookLstaterFS{
+		hookFS: &hookFS{
+			Fs: fs,
+			stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+				if filepath.Base(name) == "fragile.mp4" {
+					return nil, os.ErrPermission
+				}
+				return b.Stat(name)
+			},
+		},
+		lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+			if filepath.Base(name) == "fragile.mp4" {
+				return nil, false, os.ErrPermission
+			}
+			info, err := b.Stat(name)
+			return info, false, err
+		},
+	}
 	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
 		Match:               models.FileMatchInfo{Path: src, Name: "fragile.mp4", Extension: ".mp4", MovieID: "BOOM"},

@@ -12,41 +12,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type openFailForFs struct {
-	afero.Fs
-	target string
-	err    error
-}
-
-func (f *openFailForFs) Open(name string) (afero.File, error) {
-	if name == f.target {
-		return nil, f.err
+func newExactStatFailFS(base afero.Fs, target string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+			if name == target {
+				return nil, err
+			}
+			return b.Stat(name)
+		},
 	}
-	return f.Fs.Open(name)
 }
 
-type statFailFs struct {
-	afero.Fs
-	target string
-}
-
-func (f *statFailFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.target {
-		return nil, errors.New("stat denied")
+func newExactRemoveFailFS(base afero.Fs, target string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		remove: func(b afero.Fs, name string) error {
+			if name == target {
+				return err
+			}
+			return b.Remove(name)
+		},
 	}
-	return f.Fs.Stat(name)
-}
-
-type removeAllFailFs struct {
-	afero.Fs
-	target string
-}
-
-func (f *removeAllFailFs) Remove(name string) error {
-	if name == f.target {
-		return errors.New("remove denied")
-	}
-	return f.Fs.Remove(name)
 }
 
 func seedExpiredShardEntry(t *testing.T, fs afero.Fs, tempDir, shard, name string) string {
@@ -63,7 +50,7 @@ func seedExpiredShardEntry(t *testing.T, fs afero.Fs, tempDir, shard, name strin
 func TestCleanupBranch_RootReadDirGenericError(t *testing.T) {
 	tempDir := t.TempDir()
 	root := filepath.Join(tempDir, "image-cache")
-	fs := &openFailForFs{Fs: afero.NewMemMapFs(), target: root, err: errors.New("io error")}
+	fs := newOpenFailExactFS(afero.NewMemMapFs(), root, errors.New("io error"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.Error(t, err)
@@ -76,7 +63,7 @@ func TestCleanupBranch_ShardReadDirNotExistSkipped(t *testing.T) {
 	tempDir := t.TempDir()
 	seedExpiredShardEntry(t, mem, tempDir, "ab", "deadbeef.jpg")
 	shardPath := filepath.Join(tempDir, "image-cache", "ab")
-	fs := &openFailForFs{Fs: mem, target: shardPath, err: &os.PathError{Op: "open", Path: shardPath, Err: os.ErrNotExist}}
+	fs := newOpenFailExactFS(mem, shardPath, &os.PathError{Op: "open", Path: shardPath, Err: os.ErrNotExist})
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -88,7 +75,7 @@ func TestCleanupBranch_ShardReadDirGenericErrorWarned(t *testing.T) {
 	tempDir := t.TempDir()
 	seedExpiredShardEntry(t, mem, tempDir, "cd", "deadbeef.jpg")
 	shardPath := filepath.Join(tempDir, "image-cache", "cd")
-	fs := &openFailForFs{Fs: mem, target: shardPath, err: errors.New("perm denied")}
+	fs := newOpenFailExactFS(mem, shardPath, errors.New("perm denied"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -112,7 +99,7 @@ func TestCleanupBranch_StatFailureSkipsRemoval(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	tempDir := t.TempDir()
 	entry := seedExpiredShardEntry(t, mem, tempDir, "ab", "deadbeef.jpg")
-	fs := &statFailFs{Fs: mem, target: entry}
+	fs := newExactStatFailFS(mem, entry, errors.New("stat denied"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -125,7 +112,7 @@ func TestCleanupBranch_RemoveFailureWarned(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	tempDir := t.TempDir()
 	entry := seedExpiredShardEntry(t, mem, tempDir, "ab", "deadbeef.jpg")
-	fs := &removeAllFailFs{Fs: mem, target: entry}
+	fs := newExactRemoveFailFS(mem, entry, errors.New("remove denied"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -149,7 +136,7 @@ func TestCleanupBranch_TmpStatFailureSkipsRemoval(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	tempDir := t.TempDir()
 	entry := seedExpiredTmpEntry(t, mem, tempDir, "orphan")
-	fs := &statFailFs{Fs: mem, target: entry}
+	fs := newExactStatFailFS(mem, entry, errors.New("stat denied"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -162,7 +149,7 @@ func TestCleanupBranch_TmpRemoveFailureWarned(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	tempDir := t.TempDir()
 	entry := seedExpiredTmpEntry(t, mem, tempDir, "orphan")
-	fs := &removeAllFailFs{Fs: mem, target: entry}
+	fs := newExactRemoveFailFS(mem, entry, errors.New("remove denied"))
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
@@ -171,38 +158,34 @@ func TestCleanupBranch_TmpRemoveFailureWarned(t *testing.T) {
 	assert.True(t, exists)
 }
 
-type plantOnShardRemoveFs struct {
-	afero.Fs
-	shardDir string
-	planted  bool
-}
-
-func (f *plantOnShardRemoveFs) Remove(name string) error {
-	if name == f.shardDir && !f.planted {
-		f.planted = true
-		fresher := filepath.Join(f.shardDir, "just-landed.jpg")
-		if err := afero.WriteFile(f.Fs, fresher, []byte("fresh"), 0o644); err != nil {
-			return err
-		}
-	}
-	return f.Fs.Remove(name)
-}
-
 func TestCleanupBranch_ShardDirRemovalSurvivesConcurrentFill(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	tempDir := t.TempDir()
 	expired := seedExpiredShardEntry(t, mem, tempDir, "ab", "deadbeef.jpg")
 	shardDir := filepath.Join(tempDir, "image-cache", "ab")
-	fs := &plantOnShardRemoveFs{Fs: mem, shardDir: shardDir}
+	planted := false
+	fs := &hookFS{
+		Fs: mem,
+		remove: func(b afero.Fs, name string) error {
+			if name == shardDir && !planted {
+				planted = true
+				fresher := filepath.Join(shardDir, "just-landed.jpg")
+				if err := afero.WriteFile(b, fresher, []byte("fresh"), 0o644); err != nil {
+					return err
+				}
+			}
+			return b.Remove(name)
+		},
+	}
 
 	removed, err := CleanupStaleImageCache(fs, tempDir, 168*time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed, "expired entry still removed")
 
-	planted := filepath.Join(shardDir, "just-landed.jpg")
-	exists, _ := afero.Exists(mem, planted)
+	plantedPath := filepath.Join(shardDir, "just-landed.jpg")
+	exists, _ := afero.Exists(mem, plantedPath)
 	assert.True(t, exists, "fresh entry renamed into the shard mid-sweep must survive (fs.Remove refuses non-empty dirs)")
-	assert.True(t, fs.planted)
+	assert.True(t, planted)
 	exists, _ = afero.Exists(mem, expired)
 	assert.False(t, exists)
 }

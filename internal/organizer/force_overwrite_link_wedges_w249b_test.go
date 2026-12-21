@@ -99,7 +99,18 @@ func TestLinkInstallOccupantIsAlias_GuardBranches(t *testing.T) {
 		"nil source snapshot (lookup failed/deferred) never excludes foreign bytes")
 	assert.False(t, linkInstallOccupantIsSnapshotAlias(srcInfo, otherInfo))
 
-	symlinkFs := &srcSymlinkLstatFs{Fs: base, linkPath: "/in/src-link.txt", target: srcInfo}
+	symlinkFs := newHookLstaterFS(base, &hookLstaterFS{
+		lstat: func(b afero.Fs, path string) (os.FileInfo, bool, error) {
+			if path == "/in/src-link.txt" {
+				return symlinkModeInfo{srcInfo}, true, nil
+			}
+			if lst, ok := b.(afero.Lstater); ok {
+				return lst.LstatIfPossible(path)
+			}
+			info, err := b.Stat(path)
+			return info, false, err
+		},
+	})
 	symlinkSnapshot, _, err := symlinkFs.LstatIfPossible("/in/src-link.txt")
 	require.NoError(t, err)
 	require.NotNil(t, symlinkSnapshot)
@@ -129,26 +140,6 @@ func TestLinkInstallOccupant_SnapshotAliasPositiveOnHardlink(t *testing.T) {
 
 // nonLstaterFs masks afero.Lstater so the link lane drops to the Stat fallback,
 // which covers the other side of the pre-Remove snapshot source lookup.
-// srcSymlinkLstatFs wraps an afero fs with an Lstater whose LstatIfPossible
-// reports a SYMLINK MODE for the given name — the shape a no-follow probe of
-// a symlink source object returns.
-type srcSymlinkLstatFs struct {
-	afero.Fs
-	linkPath string
-	target   os.FileInfo
-}
-
-func (w *srcSymlinkLstatFs) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	if path == w.linkPath {
-		return symlinkModeInfo{w.target}, true, nil
-	}
-	if lst, ok := w.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(path)
-	}
-	info, err := w.Fs.Stat(path)
-	return info, false, err
-}
-
 type symlinkModeInfo struct{ os.FileInfo }
 
 func (s symlinkModeInfo) Mode() os.FileMode { return s.FileInfo.Mode() | os.ModeSymlink }

@@ -7,9 +7,7 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,9 +67,9 @@ func TestBatchJob_GetID(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNewBatchJobFactory(t *testing.T) {
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 4}
 
 	factory := NewBatchJobFactory(nil, wf, m, pg, batchCfg, nil)
@@ -79,9 +77,9 @@ func TestNewBatchJobFactory(t *testing.T) {
 }
 
 func TestBatchJobFactory_CreateJob(t *testing.T) {
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 4}
 
 	store := NewInMemoryJobStore()
@@ -94,9 +92,9 @@ func TestBatchJobFactory_CreateJob(t *testing.T) {
 }
 
 func TestBatchJobFactory_CreateJob_WithOpts(t *testing.T) {
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 4}
 
 	store := NewInMemoryJobStore()
@@ -112,10 +110,10 @@ func TestBatchJobFactory_CreateJob_WithOpts(t *testing.T) {
 }
 
 func TestBatchJobFactory_CreateJob_WFOverride(t *testing.T) {
-	defaultWF := &miss3StubWF{}
-	overrideWF := &miss3StubWF{}
+	defaultWF := &funcWorkflow{}
+	overrideWF := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 4}
 
 	store := NewInMemoryJobStore()
@@ -128,9 +126,9 @@ func TestBatchJobFactory_CreateJob_WFOverride(t *testing.T) {
 }
 
 func TestBatchJobFactory_CreateStandaloneJob(t *testing.T) {
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 4}
 
 	store := NewInMemoryJobStore()
@@ -142,9 +140,9 @@ func TestBatchJobFactory_CreateStandaloneJob(t *testing.T) {
 }
 
 func TestBatchJobFactory_BuildJobConfig_DefaultWF(t *testing.T) {
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	m := &miss3StubMatcher{}
-	pg := &miss3StubPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{MaxWorkers: 2, WorkerTimeout: 30 * time.Second}
 
 	store := NewInMemoryJobStore()
@@ -305,7 +303,7 @@ func TestBatchJobInterface_SetWorkflow(t *testing.T) {
 	bj, ok := jq.GetBatchJob(job.ID.String())
 	require.True(t, ok)
 
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	bj.SetWorkflow(wf)
 	assert.Equal(t, wf, job.deps.WF)
 }
@@ -759,7 +757,7 @@ func TestStandaloneJob_PhaseController_SetWorkflow(t *testing.T) {
 	controlled, ok := jq.GetJobForControl(job.ID.String())
 	require.True(t, ok)
 
-	wf := &miss3StubWF{}
+	wf := &funcWorkflow{}
 	controlled.SetWorkflow(wf)
 	assert.Equal(t, wf, job.deps.WF)
 }
@@ -768,35 +766,8 @@ func TestStandaloneJob_PhaseController_SetWorkflow(t *testing.T) {
 // Stubs for miss3 tests
 // ---------------------------------------------------------------------------
 
-type miss3StubWF struct {
-	scrapeResult *scrape.ScrapeResult
-	scrapeErr    error
-}
-
-func (s *miss3StubWF) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return s.scrapeResult, nil, s.scrapeErr
-}
-func (s *miss3StubWF) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-func (s *miss3StubWF) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (s *miss3StubWF) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (s *miss3StubWF) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
-}
-
 type miss3StubMatcher struct{}
 
 func (s *miss3StubMatcher) MatchString(_ string) string                           { return "" }
 func (s *miss3StubMatcher) Match(_ []models.FileMatchInfo) []matcher.MatchResult  { return nil }
 func (s *miss3StubMatcher) MatchFile(_ models.FileMatchInfo) *matcher.MatchResult { return nil }
-
-type miss3StubPosterGen struct{}
-
-func (s *miss3StubPosterGen) GeneratePoster(_ context.Context, _ string, _ *models.Movie) error {
-	return nil
-}

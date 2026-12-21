@@ -12,33 +12,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// Final pin for the IsRegular arm: have a no-follow fallback wrapper report a
-// STREAM (fifo)-mode occupancy at the destination after authorization. This
-// is handler Live where other pin classes (conflictFile already-silent state) do not fire.
-type forceFifoFS struct {
-	afero.Fs
-	targetName string // the path whose Stat/Lstat calls report ModeNamedPipe
-}
-
-func (f forceFifoFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Base(name) == filepath.Base(f.targetName) {
-		return &fifoInfo{name: f.targetName}, false, nil
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-	// (never reached — both paths above return)
-}
-func (f forceFifoFS) Stat(name string) (os.FileInfo, error) {
-	if filepath.Base(name) == filepath.Base(f.targetName) {
-		return &fifoInfo{name: f.targetName}, nil
-	}
-	return f.Fs.Stat(name)
-}
-
-func (f forceFifoFS) ReadlinkIfPossible(name string) (string, error) {
-	return "", os.ErrNotExist
-}
-
 type fifoInfo struct{ name string }
 
 func (fi *fifoInfo) Name() string       { return fi.name }
@@ -60,7 +33,27 @@ func TestFinalPin_AuthorizedRemoveOnFifoRefused(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, os.WriteFile(dst, []byte("old"), 0o644))
 
-	wrapped := forceFifoFS{Fs: base, targetName: dst}
+	wrapped := &hookLinkReaderFS{
+		hookLstaterFS: &hookLstaterFS{
+			hookFS: &hookFS{
+				Fs: base,
+				stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+					if filepath.Base(name) == filepath.Base(dst) {
+						return &fifoInfo{name: dst}, nil
+					}
+					return b.Stat(name)
+				},
+			},
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				if filepath.Base(name) == filepath.Base(dst) {
+					return &fifoInfo{name: dst}, false, nil
+				}
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		},
+		readlink: func(afero.Fs, string) (string, error) { return "", os.ErrNotExist },
+	}
 	strategy := newOrganizeStrategy(wrapped, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
 		Match:               models.FileMatchInfo{Path: src, Name: "X.mp4", Extension: ".mp4", MovieID: "X"},

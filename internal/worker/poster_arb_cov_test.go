@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/javinizer/javinizer-go/internal/poster"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,26 +24,22 @@ import (
 
 // codex cloud P2: the sweep survives transient removal wedges (flaky then
 // ok) and reports permanent ones after the attempt budget.
-type flakyRemoveFS struct {
-	afero.Fs
-	name       string
-	failFirst  int
-	call       int
-	stuckError error
-}
-
-func (f *flakyRemoveFS) Remove(n string) error {
-	if filepath.ToSlash(n) == filepath.ToSlash(f.name) {
-		f.call++
-		if f.failFirst > 0 {
-			f.failFirst--
-			return errors.New("transient wedge")
-		}
-		if f.stuckError != nil {
-			return f.stuckError
-		}
+func newFlakyRemoveFS(base afero.Fs, target string, failFirst int, stuckErr error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		remove: func(b afero.Fs, n string) error {
+			if filepath.ToSlash(n) == filepath.ToSlash(target) {
+				if failFirst > 0 {
+					failFirst--
+					return errors.New("transient wedge")
+				}
+				if stuckErr != nil {
+					return stuckErr
+				}
+			}
+			return b.Remove(n)
+		},
 	}
-	return f.Fs.Remove(n)
 }
 
 func TestRemoveWithRetry(t *testing.T) {
@@ -50,14 +47,14 @@ func TestRemoveWithRetry(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, "/tmp/x.json", []byte("{}"), 0o644))
 
 	// transient wedge — succeeds inside the budget:
-	flaky := &flakyRemoveFS{Fs: base, name: "/tmp/x.json", failFirst: 2}
+	flaky := newFlakyRemoveFS(base, "/tmp/x.json", 2, nil)
 	require.NoError(t, poster.RemoveWitnessWithRetry(flaky, "/tmp/x.json"))
 	_, err := base.Stat("/tmp/x.json")
 	require.Error(t, err, "file gone after transient wedges healed")
 
 	// permanent wedge — surface after attempts:
 	require.NoError(t, afero.WriteFile(base, "/tmp/y.json", []byte("{}"), 0o644))
-	stuck := &flakyRemoveFS{Fs: base, name: "/tmp/y.json", stuckError: errors.New("permanent wedge")}
+	stuck := newFlakyRemoveFS(base, "/tmp/y.json", 0, errors.New("permanent wedge"))
 	require.ErrorContains(t, poster.RemoveWitnessWithRetry(stuck, "/tmp/y.json"), "permanent wedge")
 }
 
@@ -133,7 +130,7 @@ func TestFinalizeRescanUndecidableKeepsRecords(t *testing.T) {
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, ".inflight-FB-1.a1.b2"), meta, 0o644))
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, "FB-1.jpg.rsbak.a1.b2"), []byte("backup"), 0o644))
 	// main sweep's ReadDir passes; the finalize rescan wedges.
-	fs := &openFailAfterNFS{Fs: mem, suffix: dir, allow: 1}
+	fs := newOpenFailAfterNFS(mem, dir, 1)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: nil}
 	_ = cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	_, mErr := mem.Stat(filepath.Join(dir, ".inflight-FB-1.a1.b2"))
@@ -192,7 +189,7 @@ func TestReconcileParkedTrustedLaneWedgesKeepBoth(t *testing.T) {
 		seedStrandedSentinel(t, fs, dir, "AR-TW1", "a2.c2", 4)
 		repo := mocks.NewMockJobRepositoryInterface(t)
 		repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "AR-TW1", 9), nil)
-		cl := &TempDirCleaner{fs: selectiveFailRemoveFS{Fs: fs, failSuffix: ".rsbak.a3.d4"}, tempDir: "/tmp", jobRepo: repo}
+		cl := &TempDirCleaner{fs: newRemoveFailSuffixFS(fs, ".rsbak.a3.d4", "remove blocked"), tempDir: "/tmp", jobRepo: repo}
 		healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 		_, bErr := fs.Stat(filepath.Join(dir, "AR-TW1.jpg.rsbak.a3.d4"))
 		assert.NoError(t, bErr, "backup kept — drop wedged")
@@ -210,7 +207,7 @@ func TestReconcileParkedTrustedLaneWedgesKeepBoth(t *testing.T) {
 		seedStrandedSentinel(t, base, dir, "AR-TW2", "a2.c2", 4)
 		repo := mocks.NewMockJobRepositoryInterface(t)
 		repo.EXPECT().FindByID(mock.Anything, "TW2").Return(arbJobRow(t, "AR-TW2", 9), nil)
-		fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{1: true}}
+		fs := newSeqRenameFailFS(base, map[int]bool{1: true})
 		cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 		healed := cl.reconcileParkedPosterBackups(context.Background(), "TW2", dir)
 		got, _ := afero.ReadFile(base, filepath.Join(dir, "AR-TW2.jpg"))
@@ -282,26 +279,13 @@ func TestReconcileParkedOwnTokenUnpersistedRestoreWedgedKeeps(t *testing.T) {
 	seedCommitToken(t, fs, dir, "AR-W", "a1.b2", "gen", false)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "AR-W", 4), nil)
-	cl := &TempDirCleaner{fs: &seqRenameFailFS{Fs: fs, failOn: map[int]bool{1: true}}, tempDir: "/tmp", jobRepo: repo}
+	cl := &TempDirCleaner{fs: newSeqRenameFailFS(fs, map[int]bool{1: true}), tempDir: "/tmp", jobRepo: repo}
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed)
 	_, bErr := fs.Stat(filepath.Join(dir, "AR-W.jpg.rsbak.a1.b2"))
 	assert.NoError(t, bErr)
 	_, mErr := fs.Stat(filepath.Join(dir, ".inflight-AR-W.a1.b2"))
 	assert.NoError(t, mErr)
-}
-
-// removeExactFailFS wedges one exact filename's removal.
-type removeExactFailFS struct {
-	afero.Fs
-	name string
-}
-
-func (f removeExactFailFS) Remove(n string) error {
-	if filepath.ToSlash(n) == filepath.ToSlash(f.name) || strings.HasSuffix(filepath.ToSlash(n), f.name) {
-		return errors.New("remove wedged")
-	}
-	return f.Fs.Remove(n)
 }
 
 // seedStrandedSentinel writes the op's stranded in-flight marker so token
@@ -444,7 +428,7 @@ func TestReconcileDlbakLegacyBranches(t *testing.T) {
 	fs2, dir2 := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs2, filepath.Join(dir2, "LD-2.jpg"), []byte("live"), 0o644))
 	require.NoError(t, afero.WriteFile(fs2, filepath.Join(dir2, "LD-2.jpg.dlbak"), []byte("stale"), 0o644))
-	cl2 := &TempDirCleaner{fs: selectiveFailRemoveFS{Fs: fs2, failSuffix: ".dlbak"}, tempDir: "/tmp", jobRepo: nil}
+	cl2 := &TempDirCleaner{fs: newRemoveFailSuffixFS(fs2, ".dlbak", "remove blocked"), tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl2.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir2))
 	_, e2 := fs2.Stat(filepath.Join(dir2, "LD-2.jpg.dlbak"))
 	assert.NoError(t, e2, "wedged remove keeps the dlbak")
@@ -453,7 +437,7 @@ func TestReconcileDlbakLegacyBranches(t *testing.T) {
 	fs3, dir3 := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs3, filepath.Join(dir3, "LD-3.jpg"), []byte("live"), 0o644))
 	require.NoError(t, afero.WriteFile(fs3, filepath.Join(dir3, "LD-3.jpg.dlbak"), []byte("stale"), 0o644))
-	cl3 := &TempDirCleaner{fs: statFailSuffixFS{Fs: fs3, suffix: "LD-3.jpg"}, tempDir: "/tmp", jobRepo: nil}
+	cl3 := &TempDirCleaner{fs: newStatFailSuffixFS(fs3, "LD-3.jpg", os.ErrPermission), tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl3.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir3))
 	_, e3 := fs3.Stat(filepath.Join(dir3, "LD-3.jpg.dlbak"))
 	assert.NoError(t, e3, "indeterminate canon keeps the dlbak")
@@ -461,7 +445,7 @@ func TestReconcileDlbakLegacyBranches(t *testing.T) {
 	// canon missing + wedged restore rename → kept
 	fs4, dir4 := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs4, filepath.Join(dir4, "LD-4-full.jpg.dlbak"), []byte("committed"), 0o644))
-	cl4 := &TempDirCleaner{fs: &seqRenameFailFS{Fs: fs4, failOn: map[int]bool{1: true}}, tempDir: "/tmp", jobRepo: nil}
+	cl4 := &TempDirCleaner{fs: newSeqRenameFailFS(fs4, map[int]bool{1: true}), tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl4.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir4))
 	_, e4 := fs4.Stat(filepath.Join(dir4, "LD-4-full.jpg.dlbak"))
 	assert.NoError(t, e4, "wedged restore keeps the dlbak")
@@ -532,7 +516,7 @@ func TestReconcileParkedCommittedRemoveFailKeepsBackup(t *testing.T) {
 	seedArbitrationScene(t, fs, dir, "AR-5", "a1.b2", "gen-committed", "pre-op", 4)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "AR-5", 8), nil)
-	cl := &TempDirCleaner{fs: selectiveFailRemoveFS{Fs: fs, failSuffix: ".rsbak.a1.b2"}, tempDir: "/tmp", jobRepo: repo}
+	cl := &TempDirCleaner{fs: newRemoveFailSuffixFS(fs, ".rsbak.a1.b2", "remove blocked"), tempDir: "/tmp", jobRepo: repo}
 
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed, "backup kept on wedged remove — and so is its marker")
@@ -548,7 +532,7 @@ func TestReconcileParkedUncommittedRestoreFailKeepsBoth(t *testing.T) {
 	seedArbitrationScene(t, fs, dir, "AR-6", "a1.b2", "gen-uncommitted", "committed", 4)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "AR-6", 4), nil)
-	cl := &TempDirCleaner{fs: &seqRenameFailFS{Fs: fs, failOn: map[int]bool{1: true}}, tempDir: "/tmp", jobRepo: repo}
+	cl := &TempDirCleaner{fs: newSeqRenameFailFS(fs, map[int]bool{1: true}), tempDir: "/tmp", jobRepo: repo}
 
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed, "restore wedged — marker retained with the leg")
@@ -587,15 +571,6 @@ func TestReconcileParkedArbitrationGarbageResultsKeepBoth(t *testing.T) {
 	assert.NoError(t, bErr)
 }
 
-type openSentryFailFS struct{ afero.Fs }
-
-func (f openSentryFailFS) Open(name string) (afero.File, error) {
-	if strings.Contains(filepath.ToSlash(name), ".inflight-") {
-		return nil, errors.New("sentry read wedged")
-	}
-	return f.Fs.Open(name)
-}
-
 // codex cloud P2: a marker we could not even READ may carry the legs'
 // arbitration record — legs AND marker are retained; a later startup with a
 // readable marker still arbitrates to a decision.
@@ -606,7 +581,15 @@ func TestReconcileParkedMarkerReadFailRetainsProvenance(t *testing.T) {
 	seedArbitrationScene(t, base, dir, "TR-1", "a1.b2", "gen-uncommitted", "committed", 4)
 
 	// First startup: marker unreadable this run.
-	wedged := openSentryFailFS{Fs: base}
+	wedged := &hookFS{
+		Fs: base,
+		open: func(b afero.Fs, name string) (afero.File, error) {
+			if strings.Contains(filepath.ToSlash(name), ".inflight-") {
+				return nil, errors.New("sentry read wedged")
+			}
+			return b.Open(name)
+		},
+	}
 	repo0 := mocks.NewMockJobRepositoryInterface(t) // zero expectations: lookup never reached
 	cl0 := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: repo0}
 	healed0 := cl0.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
@@ -744,11 +727,11 @@ func TestWriteCommitTokenArms(t *testing.T) {
 	assert.Equal(t, poster.SHA256Hex([]byte("f2")), meta2.FullSHA)
 	assert.Empty(t, meta2.CropSHA)
 
-	writeWedged := createWedgeFS{Fs: base, contains: ".tmp"}
+	writeWedged := newCreateWedgeFS(base, ".tmp")
 	err3 := writeCommitToken(writeWedged, filepath.Join(dir, ".commit-W-3.a1.b2"), "W-1", shas)
 	require.ErrorContains(t, err3, "commit token write")
 
-	renameWedged := &seqRenameFailFS{Fs: base, failOn: map[int]bool{1: true}}
+	renameWedged := newSeqRenameFailFS(base, map[int]bool{1: true})
 	err4 := writeCommitToken(renameWedged, filepath.Join(dir, ".commit-W-4.a1.b2"), "W-1", shas)
 	require.ErrorContains(t, err4, "commit token rename")
 }
@@ -760,7 +743,7 @@ func TestReconcileParkedOwnTokenRemoveWedgedKeeps(t *testing.T) {
 	seedCommitToken(t, fs, dir, "AR-J", "a1.b2", "gen-committed", false)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "AR-J", 9), nil)
-	wedged := selectiveFailRemoveFS{Fs: fs, failSuffix: ".rsbak.a1.b2"}
+	wedged := newRemoveFailSuffixFS(fs, ".rsbak.a1.b2", "remove blocked")
 	cl := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: repo}
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed, "drop wedged — everything persists for retry")
@@ -776,7 +759,7 @@ func TestReconcileParkedForeignTokenDropWedgedKeepsBackup(t *testing.T) {
 	seedArbitrationScene(t, fs, dir, "AR-K", "a3.d4", "genB", "orig", 4)
 	seedCommitToken(t, fs, dir, "AR-K", "a2.c2", "genB", false)
 	repo := mocks.NewMockJobRepositoryInterface(t)
-	wedged := selectiveFailRemoveFS{Fs: fs, failSuffix: ".rsbak.a3.d4"}
+	wedged := newRemoveFailSuffixFS(fs, ".rsbak.a3.d4", "remove blocked")
 	cl := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: repo}
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed)
@@ -791,7 +774,7 @@ func TestReconcileParkedForeignTokenRestoreWedgedKeepsBoth(t *testing.T) {
 	seedArbitrationScene(t, fs, dir, "AR-L", "a3.d4", "genB", "genA", 4)
 	seedCommitToken(t, fs, dir, "AR-L", "a2.c2", "genA", false)
 	repo := mocks.NewMockJobRepositoryInterface(t)
-	cl := &TempDirCleaner{fs: &seqRenameFailFS{Fs: fs, failOn: map[int]bool{1: true}}, tempDir: "/tmp", jobRepo: repo}
+	cl := &TempDirCleaner{fs: newSeqRenameFailFS(fs, map[int]bool{1: true}), tempDir: "/tmp", jobRepo: repo}
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed)
 	_, bErr := fs.Stat(filepath.Join(dir, "AR-L.jpg.rsbak.a3.d4"))
@@ -820,7 +803,7 @@ func TestCommitTokenSweepWedgedKeepsToken(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "AR-N.jpg"), []byte("live"), 0o644))
 	seedCommitToken(t, fs, dir, "AR-N", "a1.b2", "live", false)
-	cl := &TempDirCleaner{fs: removeExactFailFS{Fs: fs, name: ".commit-AR-N.a1.b2"}, tempDir: "/tmp", jobRepo: nil}
+	cl := &TempDirCleaner{fs: newRemoveFailExactOrSuffixFS(fs, ".commit-AR-N.a1.b2", "remove wedged"), tempDir: "/tmp", jobRepo: nil}
 	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 	assert.Equal(t, 0, healed)
 	_, tErr := fs.Stat(filepath.Join(dir, ".commit-AR-N.a1.b2"))
@@ -829,23 +812,11 @@ func TestCommitTokenSweepWedgedKeepsToken(t *testing.T) {
 
 // Row scanning skips nil rows and non-matching IDs// Row scanning skips nil rows and non-matching IDs and takes the match-info
 // fallback when Movie is absent — the committed decision still stands.
-type openExactFailFS struct {
-	afero.Fs
-	path string
-}
-
-func (f openExactFailFS) Open(name string) (afero.File, error) {
-	if filepath.ToSlash(name) == filepath.ToSlash(f.path) {
-		return nil, errors.New("dir read wedged")
-	}
-	return f.Fs.Open(name)
-}
-
 // The periodic stale sweep's ticker arm: sweep errors surface as warnings.
 func TestStaleCleanupTickerErrorWarn(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stallroot/posters", 0o755))
-	fs := openExactFailFS{Fs: base, path: "/stallroot/posters"}
+	fs := newOpenFailExactFS(base, "/stallroot/posters", errors.New("dir read wedged"))
 	cl := &TempDirCleaner{fs: fs, tempDir: "/stallroot", jobRepo: nil}
 	old := staleCleanupInterval
 	staleCleanupInterval = 10 * time.Millisecond

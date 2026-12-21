@@ -3,10 +3,8 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -15,20 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// openFailSuffixFS wedges Open for paths with the given suffix (afero.ReadFile
-// and ReadDir both funnel through Open).
-type openFailSuffixFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f openFailSuffixFS) Open(n string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(n), filepath.ToSlash(f.suffix)) {
-		return nil, errors.New("open wedged")
-	}
-	return f.Fs.Open(n)
-}
 
 // codex P2: the promotion writer names witnesses with url.PathEscape
 // (.promote-A%20B.json); the rekey fence must probe the SAME encoded name or
@@ -143,11 +127,11 @@ func TestPosterWitnessConflictParkedScanErrorFailsClosed(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	dir := "/tmp/posters/JXP"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
-	fs := &openFailAfterNFS{Fs: mem, suffix: dir, allow: 4} // promote stat + rekey scan ok; parked scan wedges
+	fs := newOpenFailAfterNFS(mem, dir, 4) // promote stat + rekey scan ok; parked scan wedges
 	err := posterWitnessConflict(fs, "/tmp", "JXP", "PI-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backup-scan")
-	fresh := &openFailAfterNFS{Fs: mem, suffix: dir, allow: 4} // fresh counter: same gating layout
+	fresh := newOpenFailAfterNFS(mem, dir, 4) // fresh counter: same gating layout
 	require.NoError(t, posterWitnessConflictCore(fresh, "/tmp", "JXP", "PI-1"), "core never reads the parked probe")
 }
 
@@ -192,30 +176,11 @@ func TestRekeyDestinationFencedByPendingWitness(t *testing.T) {
 	store2 := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store2, "/f/a.mp4", "res-1", "SSNI-R1", "")
 	pe2 := newEditorForStore(store2)
-	pe2.attachEnv(&posterEditEnv{fs: openFailSuffixFS{Fs: base2, suffix: ".rekey-x.json"}, tempDir: "/tmp", jobID: "JOB-W"})
+	pe2.attachEnv(&posterEditEnv{fs: newOpenFailSuffixFS(base2, ".rekey-x.json", "open wedged"), tempDir: "/tmp", jobID: "JOB-W"})
 	m2 := &LockedMovieOps{pe: pe2, movieID: "SSNI-R1"}
 	err2 := m2.UpdateMovieFamily(context.Background(), &models.Movie{ID: "SSNI-N9"})
 	require.Error(t, err2)
 	assert.Contains(t, err2.Error(), "witness scan", "scan wedge ⇒ hard error")
-}
-
-// openFailAfterNFS wedges the FIRST n+1'th Open call on paths with the suffix
-// — drives the crop scan's ReadDir error while the rekey scan sees the dir.
-type openFailAfterNFS struct {
-	afero.Fs
-	suffix string
-	allow  int
-	count  int
-}
-
-func (f *openFailAfterNFS) Open(p string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(p), filepath.ToSlash(f.suffix)) {
-		f.count++
-		if f.count > f.allow {
-			return nil, errors.New("open wedged")
-		}
-	}
-	return f.Fs.Open(p)
 }
 
 func TestRekeyWitnessIDsEdges(t *testing.T) {
@@ -236,7 +201,7 @@ func TestPosterWitnessFenceCropDirReadError(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	dir := "/tmp/posters/JB"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
-	fs := &openFailAfterNFS{Fs: mem, suffix: dir, allow: 2} // folded promote scan #1, rekey scan #2; the crop scan (#3) wedges now
+	fs := newOpenFailAfterNFS(mem, dir, 2) // folded promote scan #1, rekey scan #2; the crop scan (#3) wedges now
 	err := posterWitnessFence(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JB"}, "PI-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness scan")
@@ -249,7 +214,7 @@ func TestPosterWitnessFenceRekeyStatErrorFailsClosed(t *testing.T) {
 	dir := "/tmp/posters/JOB-9"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, ".rekey-SSNI-R1.json"), []byte("{\"old_id\":\"SSNI-R1\"}"), 0o644))
-	fs := openFailSuffixFS{Fs: mem, suffix: ".rekey-SSNI-R1.json"}
+	fs := newOpenFailSuffixFS(mem, ".rekey-SSNI-R1.json", "open wedged")
 	err := posterWitnessFence(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"}, "SSNI-R1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rekey witness check")
@@ -263,7 +228,7 @@ func TestRekeyCropWitnessScanDirErrorFailsClosed(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, base.MkdirAll(dir, 0o755))
-	fs := openFailSuffixFS{Fs: base, suffix: "JOB-9"}
+	fs := newOpenFailSuffixFS(base, "JOB-9", "open wedged")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}

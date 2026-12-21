@@ -1,8 +1,7 @@
 package organizer
 
 import (
-	"context"
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/matcher"
@@ -13,40 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// selectiveErrorEngine succeeds on Execute but fails on ExecuteWithMaxBytes
-type selectiveErrorEngine struct{}
-
-func (e *selectiveErrorEngine) Execute(_ string, _ *template.Context) (string, error) {
-	return "FOLDER", nil
-}
-func (e *selectiveErrorEngine) ExecuteWithContext(_ context.Context, _ string, _ *template.Context) (string, error) {
-	return "FOLDER", nil
-}
-func (e *selectiveErrorEngine) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", fmt.Errorf("max bytes error")
-}
-func (e *selectiveErrorEngine) TruncateTitle(title string, _ int) string      { return title }
-func (e *selectiveErrorEngine) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *selectiveErrorEngine) ValidatePathLength(path string, _ int) error   { return nil }
-func (e *selectiveErrorEngine) ValidateTags(_ string) error                   { return nil }
-
-// emptyFolderEngine returns empty string from ExecuteWithMaxBytes
-type emptyFolderEngine struct{}
-
-func (e *emptyFolderEngine) Execute(_ string, _ *template.Context) (string, error) {
-	return "FOLDER", nil
-}
-func (e *emptyFolderEngine) ExecuteWithContext(_ context.Context, _ string, _ *template.Context) (string, error) {
-	return "FOLDER", nil
-}
-func (e *emptyFolderEngine) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", nil // Returns empty — triggers fallback to MovieID
-}
-func (e *emptyFolderEngine) TruncateTitle(title string, _ int) string      { return title }
-func (e *emptyFolderEngine) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *emptyFolderEngine) ValidatePathLength(path string, _ int) error   { return nil }
-func (e *emptyFolderEngine) ValidateTags(_ string) error                   { return nil }
 
 // --- Plan: ExecuteWithMaxBytes error when Execute succeeds ---
 // Lines 93-95: folderMaxBytes > 0, ExecuteWithMaxBytes fails
@@ -61,7 +26,10 @@ func TestInPlaceMiss2_Plan_ExecuteWithMaxBytesError(t *testing.T) {
 		MaxPathLength: 80, // triggers folderMaxBytes > 0
 	}
 	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, &selectiveErrorEngine{})
+	strategy := newInPlaceStrategy(fs, cfg, m, &hookEngine{
+		execFn:         func(string, *template.Context) (string, error) { return "FOLDER", nil },
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", errors.New("max bytes error") },
+	})
 
 	_ = fs.MkdirAll("/source/ABC-123", 0777)
 	_ = afero.WriteFile(fs, "/source/ABC-123/ABC-123.mp4", []byte("video"), 0644)
@@ -90,7 +58,10 @@ func TestInPlaceMiss2_Plan_EmptyFolderFallbackToMovieID(t *testing.T) {
 		MaxPathLength: 80, // triggers folderMaxBytes > 0
 	}
 	m, _ := matcher.NewMatcher(&matcher.Config{})
-	strategy := newInPlaceStrategy(fs, cfg, m, &emptyFolderEngine{})
+	strategy := newInPlaceStrategy(fs, cfg, m, &hookEngine{
+		execFn:         func(string, *template.Context) (string, error) { return "FOLDER", nil },
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", nil },
+	})
 
 	_ = fs.MkdirAll("/source/ABC-123", 0777)
 	_ = afero.WriteFile(fs, "/source/ABC-123/ABC-123.mp4", []byte("video"), 0644)

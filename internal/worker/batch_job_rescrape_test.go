@@ -101,7 +101,7 @@ func (m *mockRescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseIn
 }
 
 // newJobWithRescrapeMock creates a BatchJob with pre-populated results and a mock rescrape phase.
-// The caller explicitly provides wf — pass &stubRescrapeWF{} for freshly-created jobs,
+// The caller explicitly provides wf — pass &noopWorkflow{} for freshly-created jobs,
 // or nil for reconstructed jobs (job.deps.WF == nil). This makes the WF state explicit
 // and prevents accidentally forgetting to clear job.deps.WF for reconstructed scenarios.
 func newJobWithRescrapeMock(results map[string]*resultstore.MovieResult, fileMatchInfo map[string]models.FileMatchInfo, wf workflow.WorkflowInterface) (*BatchJob, *mockRescrapePhase) {
@@ -199,7 +199,7 @@ func TestBatchJob_Rescrape_Success(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return &scrape.ScrapeResult{
@@ -233,7 +233,7 @@ func TestBatchJob_Rescrape_ScrapeFailed(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return nil, nil, fmt.Errorf("network timeout")
@@ -255,7 +255,7 @@ func TestBatchJob_Rescrape_ScrapeStatusFailed(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return &scrape.ScrapeResult{
@@ -279,7 +279,7 @@ func TestBatchJob_Rescrape_ScrapeNilResult(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return nil, nil, nil
@@ -301,7 +301,7 @@ func TestBatchJob_Rescrape_Gone(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return &scrape.ScrapeResult{
@@ -330,7 +330,7 @@ func TestBatchJob_Rescrape_Conflict(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return &scrape.ScrapeResult{
@@ -359,7 +359,7 @@ func TestBatchJob_Rescrape_CompleteRescrapeError(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 		return &scrape.ScrapeResult{
@@ -389,7 +389,7 @@ func TestBatchJob_Rescrape_MovieIDNotFoundInResults(t *testing.T) {
 			Revision:      1,
 			Status:        models.JobStatusCompleted,
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	result, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
 		MovieID: "XYZ-999",
@@ -408,7 +408,7 @@ func TestBatchJob_Rescrape_WithManualSearchInput(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	var capturedCmd scrape.ScrapeCmd
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
@@ -442,7 +442,7 @@ func TestBatchJob_Rescrape_WithURLManualSearchInput(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	var capturedCmd scrape.ScrapeCmd
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
@@ -476,7 +476,7 @@ func TestBatchJob_Rescrape_WithForceRefresh(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	var capturedCmd scrape.ScrapeCmd
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
@@ -509,7 +509,7 @@ func TestBatchJob_Rescrape_WithSelectedScrapers(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	var capturedCmd scrape.ScrapeCmd
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
@@ -532,27 +532,6 @@ func TestBatchJob_Rescrape_WithSelectedScrapers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.RescrapeStatusSuccess, result.Status)
 	assert.Equal(t, []string{"r18dev", "dmm"}, capturedCmd.SelectedScrapers)
-}
-
-// -- WF override tests for reconstructed jobs (half-alive rescrape fix) --
-
-// stubRescrapeWF is a minimal WorkflowInterface stub for Rescrape WF override tests.
-type stubRescrapeWF struct{}
-
-func (s *stubRescrapeWF) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
-}
-func (s *stubRescrapeWF) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-func (s *stubRescrapeWF) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (s *stubRescrapeWF) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (s *stubRescrapeWF) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }
 
 // TestBatchJob_Rescrape_ReconstructedWithWF succeeds when SetWorkflow is called
@@ -583,7 +562,7 @@ func TestBatchJob_Rescrape_ReconstructedWithWF(t *testing.T) {
 	}
 
 	// Per DEEP-6: set WF on job.deps via SetWorkflow instead of RescrapeCmd.WF override
-	job.controller.SetWorkflow(&stubRescrapeWF{})
+	job.controller.SetWorkflow(&noopWorkflow{})
 	result, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
 		MovieID: "ABC-001",
 	})
@@ -626,7 +605,7 @@ func TestBatchJob_Rescrape_SetWorkflowUpdatesDeps(t *testing.T) {
 			Status:        models.JobStatusCompleted,
 			Movie:         &models.Movie{ID: "ABC-001"},
 		},
-	}, nil, &stubRescrapeWF{})
+	}, nil, &noopWorkflow{})
 
 	var capturedInputs rescrapePhaseInputs
 	mockPhase.scrapeSingleFn = func(ctx context.Context, inputs rescrapePhaseInputs, filePath string, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
@@ -643,7 +622,7 @@ func TestBatchJob_Rescrape_SetWorkflowUpdatesDeps(t *testing.T) {
 	}
 
 	// Per DEEP-6: set a new WF on job.deps via SetWorkflow
-	newWF := &stubRescrapeWF{}
+	newWF := &noopWorkflow{}
 	job.controller.SetWorkflow(newWF)
 
 	result, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
@@ -670,7 +649,7 @@ func TestBatchJob_ScrapeSingle_BackwardCompatibility(t *testing.T) {
 	}, nil, nil)
 
 	// Simulate a freshly-created job with job.deps.WF set
-	jobWF := &stubRescrapeWF{}
+	jobWF := &noopWorkflow{}
 	job.mu.Lock()
 	job.deps.WF = jobWF
 	job.mu.Unlock()

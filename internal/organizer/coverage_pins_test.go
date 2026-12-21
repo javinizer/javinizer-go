@@ -29,27 +29,31 @@ func TestCoverPin_JoinKeepsBare(t *testing.T) {
 func TestCoverPin_RefusalErrPropagation(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	_ = fs.MkdirAll("/dest", 0o755)
-	wrapped := statFails{fs}
+	wrapped := newStatFailBaseFS(fs, "fail-me.mp4")
 	_, _, err := classifyAuthorizedDestination(wrapped, "/src/a.mp4", "/dest/fail-me.mp4")
 	assert.Error(t, err)
 }
 
-type statFails struct{ afero.Fs }
-
-func (s statFails) Stat(name string) (os.FileInfo, error) {
-	if filepath.Base(name) == "fail-me.mp4" {
-		return nil, errors.New("simulated stat failure")
-	}
-	return s.Fs.Stat(name)
-}
-
-func (s statFails) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Base(name) == "fail-me.mp4" {
-		return nil, false, errors.New("simulated lstat failure")
-	}
-	if lst, ok := s.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := s.Fs.Stat(name)
-	return info, false, err
+func newStatFailBaseFS(base afero.Fs, targetBase string) *hookLstaterFS {
+	return newHookLstaterFS(base, &hookLstaterFS{
+		hookFS: &hookFS{
+			Fs: base,
+			stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+				if filepath.Base(name) == targetBase {
+					return nil, errors.New("simulated stat failure")
+				}
+				return b.Stat(name)
+			},
+		},
+		lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+			if filepath.Base(name) == targetBase {
+				return nil, false, errors.New("simulated lstat failure")
+			}
+			if lst, ok := b.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := b.Stat(name)
+			return info, false, err
+		},
+	})
 }

@@ -47,7 +47,7 @@ func TestEvict_NoopOnMissingRoot(t *testing.T) {
 func TestEvict_RootReadDirGenericError(t *testing.T) {
 	tempDir := t.TempDir()
 	root := filepath.Join(tempDir, "image-cache")
-	fs := &openFailForFs{Fs: afero.NewMemMapFs(), target: root, err: errors.New("io error")}
+	fs := newOpenFailExactFS(afero.NewMemMapFs(), root, errors.New("io error"))
 	_, _, err := EvictImageCacheToSize(fs, tempDir, 1024)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read image-cache dir")
@@ -110,14 +110,14 @@ func TestEvict_ShardReadDirFailuresSkipped(t *testing.T) {
 	tempDir := t.TempDir()
 	seedSizedShardEntry(t, mem, tempDir, "ab", "a.jpg", 100, 0)
 	shardPath := filepath.Join(tempDir, "image-cache", "ab")
-	fs := &openFailForFs{Fs: mem, target: shardPath, err: &os.PathError{Op: "open", Path: shardPath, Err: os.ErrNotExist}}
+	fs := newOpenFailExactFS(mem, shardPath, &os.PathError{Op: "open", Path: shardPath, Err: os.ErrNotExist})
 
 	total, removed, err := EvictImageCacheToSize(fs, tempDir, 10)
 	require.NoError(t, err)
 	assert.Zero(t, total)
 	assert.Zero(t, removed)
 
-	fs2 := &openFailForFs{Fs: mem, target: shardPath, err: errors.New("perm")}
+	fs2 := newOpenFailExactFS(mem, shardPath, errors.New("perm"))
 	total, removed, err = EvictImageCacheToSize(fs2, tempDir, 10)
 	require.NoError(t, err)
 	assert.Zero(t, total)
@@ -140,7 +140,7 @@ func TestEvict_RemovalFailureLoggedAndContinues(t *testing.T) {
 	tempDir := t.TempDir()
 	pinned := seedSizedShardEntry(t, mem, tempDir, "ab", "pinned.jpg", 400, 3*time.Hour)
 	other := seedSizedShardEntry(t, mem, tempDir, "ab", "other.jpg", 400, 2*time.Hour)
-	fs := &removeAllFailFs{Fs: mem, target: pinned}
+	fs := newExactRemoveFailFS(mem, pinned, errors.New("remove denied"))
 
 	total, removed, err := EvictImageCacheToSize(fs, tempDir, 100)
 	require.NoError(t, err)

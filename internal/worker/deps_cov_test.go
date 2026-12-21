@@ -1,23 +1,15 @@
 package worker
 
 import (
-	"context"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/mocks"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/stretchr/testify/require"
 )
 
-type stubPosterGenForDeps struct{}
-
-func (stubPosterGenForDeps) GeneratePoster(context.Context, string, *models.Movie) error {
-	return nil
-}
-
-var _ poster.PosterGenerator = stubPosterGenForDeps{}
+var _ poster.PosterGenerator = funcPosterGen{}
 
 // setDepsFromConfig: every non-nil dependency field lands in the job deps
 // (BatchFileOpRepo/MovieRepo/ActressRepo/HistoryRepo/Emitter/PersistFn arms).
@@ -30,7 +22,7 @@ func TestSetDepsFromConfigAllArms(t *testing.T) {
 	events := mocks.NewMockEventEmitter(t)
 	job.controller.setDepsFromConfig(&JobConfig{BatchJobDeps: BatchJobDeps{
 		Matcher:         &stubMatcher{result: ""},
-		PosterGen:       stubPosterGenForDeps{},
+		PosterGen:       funcPosterGen{},
 		BatchFileOpRepo: opRepo,
 		MovieRepo:       movieRepo,
 		ActressRepo:     actressRepo,

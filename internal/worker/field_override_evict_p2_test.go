@@ -202,7 +202,7 @@ func TestApplyFieldOverride_SourceChangeWitnessWriteFailureAborts(t *testing.T) 
 	}
 	store.SetProvenance("/f/ov.mp4", prov)
 	pe := newEditorForStore(store)
-	pe.attachEnv(&posterEditEnv{fs: createWedgeFS{Fs: base, contains: ".evict-"}, tempDir: "/tmp", jobID: "J-OV"})
+	pe.attachEnv(&posterEditEnv{fs: newCreateWedgeFS(base, ".evict-"), tempDir: "/tmp", jobID: "J-OV"})
 
 	_, _, err := pe.ApplyFieldOverride(context.Background(), "res-ov", "OV-6", "poster_url", "dmm")
 	require.ErrorContains(t, err, "stale poster eviction witness")

@@ -124,170 +124,36 @@ func TestInPlaceStrategy_Execute_DirRenameFails(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- strategy_organize.Execute: hard link with EXDEV error ---
-
-func TestOrganizeStrategy_Execute_HardLinkEXDEV(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{hardlinkErr: syscall.EXDEV}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeHard,
-		Conflicts:  []PlanConflict{},
+func TestOrganizeStrategy_Execute_LinkAndCopyErrors(t *testing.T) {
+	cases := []struct {
+		name                string
+		linker              mockLinker
+		linkMode            LinkMode
+		overwriteAuthorized bool
+		wantErrContains     string
+	}{
+		{"hard link EXDEV", mockLinker{hardlinkErr: syscall.EXDEV}, LinkModeHard, false, "same filesystem"},
+		{"hard link permission", mockLinker{hardlinkErr: os.ErrPermission}, LinkModeHard, false, "permission denied"},
+		{"soft link permission", mockLinker{symlinkErr: os.ErrPermission}, LinkModeSoft, false, "permission denied"},
+		{"soft link generic", mockLinker{symlinkErr: errors.New("generic symlink error")}, LinkModeSoft, false, "failed to create soft link"},
+		{"hard link generic", mockLinker{hardlinkErr: errors.New("generic hardlink error")}, LinkModeHard, false, "failed to create hard link"},
+		{"copy file error", mockLinker{copyErr: errors.New("copy failed")}, LinkModeNone, true, "failed to copy file"},
 	}
 
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "same filesystem")
-	_ = result
-}
-
-// --- strategy_organize.Execute: hard link with permission error ---
-
-func TestOrganizeStrategy_Execute_HardLinkPermission(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{hardlinkErr: os.ErrPermission}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeHard,
-		Conflicts:  []PlanConflict{},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newOrganizeFixture(t, func(f *organizeFixture) {
+				ml := tc.linker
+				f.linker = &ml
+			})
+			fx.seedFile(t, "/source/ABC-123.mp4")
+			plan := defaultOrganizePlan(tc.linkMode, false)
+			plan.overwriteAuthorized = tc.overwriteAuthorized
+			_, err := fx.strategy.Execute(plan)
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErrContains)
+		})
 	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "permission denied")
-	_ = result
-}
-
-// --- strategy_organize.Execute: soft link with permission error ---
-
-func TestOrganizeStrategy_Execute_SoftLinkPermission(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{symlinkErr: os.ErrPermission}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeSoft,
-		Conflicts:  []PlanConflict{},
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "permission denied")
-	_ = result
-}
-
-// --- strategy_organize.Execute: soft link with generic error ---
-
-func TestOrganizeStrategy_Execute_SoftLinkGenericError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{symlinkErr: errors.New("generic symlink error")}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeSoft,
-		Conflicts:  []PlanConflict{},
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create soft link")
-	_ = result
-}
-
-// --- strategy_organize.Execute: hard link with generic error ---
-
-func TestOrganizeStrategy_Execute_HardLinkGenericError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{hardlinkErr: errors.New("generic hardlink error")}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeHard,
-		Conflicts:  []PlanConflict{},
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create hard link")
-	_ = result
-}
-
-// --- strategy_organize.Execute: copy file error ---
-
-func TestOrganizeStrategy_Execute_CopyFileError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{copyErr: errors.New("copy failed")}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeNone,
-		Conflicts:  []PlanConflict{},
-		// #224: unauthorized copies route through fsutil.CopyFileNoReplace
-		// (no linker involvement); the linker's copy error seam lives on the
-		// authorized leg, so this seam test authorizes explicitly.
-		overwriteAuthorized: true,
-	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to copy file")
-	_ = result
 }
 
 // --- strategy_organize.Execute: remove target before link fails ---
@@ -408,7 +274,7 @@ func TestOrganizeStrategy_Plan_SubfolderTemplateError(t *testing.T) {
 		SubfolderFormat: []string{"<BROKEN"},
 		RenameFile:      true,
 	}
-	engine := &errEngine{}
+	engine := newErrEngine("template execution failed")
 	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
 
 	match := models.FileMatchInfo{

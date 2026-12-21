@@ -305,12 +305,6 @@ func TestRescrape_StagedBytesDiscardedWhenWitnessFences(t *testing.T) {
 
 // Legacy (non-staging) generator failing in-lock: same error surface as the
 // staged path — PosterError recorded, op commits Success.
-type legacyErrGen struct{ err error }
-
-func (g legacyErrGen) GeneratePoster(_ context.Context, _ string, _ *models.Movie) error {
-	return g.err
-}
-
 func TestRescrape_LegacyGeneratorErrorRecorded(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	jobID := models.NewJobID()
@@ -321,7 +315,7 @@ func TestRescrape_LegacyGeneratorErrorRecorded(t *testing.T) {
 	inputs := rescrapePhaseInputs{
 		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "LEG-1"}, Status: scrape.StatusCompleted}},
 		ResultMap: store, JobID: jobID,
-		PosterGen: legacyErrGen{err: boom},
+		PosterGen: funcPosterGen{fn: func(context.Context, string, *models.Movie) error { return boom }},
 		Fs:        fs, TempDir: "/tmp",
 	}
 	phase := NewRescrapePhase()

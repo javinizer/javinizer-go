@@ -24,18 +24,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-type vanishOnOpenWitnessFS struct {
-	afero.Fs
-	vanishName string
-}
-
-func (f *vanishOnOpenWitnessFS) Open(name string) (afero.File, error) {
-	if filepath.Base(name) == f.vanishName {
-		return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
-	}
-	return f.Fs.Open(name)
-}
-
 func TestScanJSONWitnessDir_IgnoresConcurrentENOENT(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/tmp/posters/J-TOCTOU"
@@ -43,7 +31,15 @@ func TestScanJSONWitnessDir_IgnoresConcurrentENOENT(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-AAA-1.json"), []byte(`{"poster_id":"AAA-1"}`), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-ZZZ-9.json"), []byte(`{"poster_id":"ZZZ-9"}`), 0o644))
 
-	fs := &vanishOnOpenWitnessFS{Fs: base, vanishName: ".promote-AAA-1.json"}
+	fs := &hookFS{
+		Fs: base,
+		open: func(b afero.Fs, name string) (afero.File, error) {
+			if filepath.Base(name) == ".promote-AAA-1.json" {
+				return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
+			}
+			return b.Open(name)
+		},
+	}
 	hit, err := poster.HasPendingPromoteWitness(fs, dir, "ZZZ-9")
 	require.NoError(t, err)
 	assert.True(t, hit)
@@ -51,18 +47,6 @@ func TestScanJSONWitnessDir_IgnoresConcurrentENOENT(t *testing.T) {
 	hitOther, err := poster.HasPendingPromoteWitness(fs, dir, "OTHER-1")
 	require.NoError(t, err)
 	assert.False(t, hitOther)
-}
-
-type failMkdirPosterFS struct {
-	afero.Fs
-	err error
-}
-
-func (f *failMkdirPosterFS) MkdirAll(path string, perm os.FileMode) error {
-	if strings.Contains(path, "posters") {
-		return f.err
-	}
-	return f.Fs.MkdirAll(path, perm)
 }
 
 func TestUpdateMovieFamily_RekeyCreatesMissingPosterDirOnOsFs(t *testing.T) {
@@ -90,7 +74,15 @@ func TestUpdateMovieFamily_RekeyMkdirFailureReturnsError(t *testing.T) {
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "OLD-MK-1", "")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{
-		fs:      &failMkdirPosterFS{Fs: afero.NewMemMapFs(), err: errors.New("mkdir denied")},
+		fs: &hookFS{
+			Fs: afero.NewMemMapFs(),
+			mkdirAll: func(b afero.Fs, path string, perm os.FileMode) error {
+				if strings.Contains(path, "posters") {
+					return errors.New("mkdir denied")
+				}
+				return b.MkdirAll(path, perm)
+			},
+		},
 		tempDir: "/tmp",
 		jobID:   "JOB-MK-1",
 	})
@@ -107,7 +99,7 @@ func TestUpdateMovieFamily_RollsBackRelocatedPostersWhenEvictWitnessFails(t *tes
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "OLD-EV-1-full.jpg"), []byte("full-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "OLD-EV-1.jpg"), []byte("crop-bytes"), 0o644))
 
-	fs := failWriteOpenFS{Fs: base, failSuffix: ".evict-NEW-EV-1.json.tmp"}
+	fs := newWriteOpenFailSuffixFS(base, ".evict-NEW-EV-1.json.tmp", "write blocked")
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	store.UpdateFileResult("/f/a.mp4", &resultstore.MovieResult{
 		ResultID: "res-evf",
@@ -248,7 +240,7 @@ func TestJobLifecycle_DoneRaceWithStartApply(t *testing.T) {
 	}
 
 	require.NoError(t, job.controller.StartApply(context.Background(), ApplyPhaseConfig{
-		Workflow: &stubForceRefreshWorkflow{},
+		Workflow: &funcWorkflow{},
 	}))
 	<-started
 	close(release)
@@ -298,7 +290,7 @@ func TestStartApply_ProfileMismatchPreservesConcurrentCancel(t *testing.T) {
 			go func() {
 				applyErrCh <- job.controller.StartApply(context.Background(), ApplyPhaseConfig{
 					ExpectedProfileID: &expected,
-					Workflow:          &stubForceRefreshWorkflow{},
+					Workflow:          &funcWorkflow{},
 				})
 			}()
 
@@ -330,15 +322,6 @@ func TestStartApply_ProfileMismatchPreservesConcurrentCancel(t *testing.T) {
 	}
 }
 
-type stubForceRefreshWorkflow struct {
-	workflow.WorkflowInterface
-	scrapeFn func(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error)
-}
-
-func (s *stubForceRefreshWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return s.scrapeFn(ctx, cmd)
-}
-
 func TestScrapePhase_CancelledForceRefreshMarksCancelledWithoutSuccessHistory(t *testing.T) {
 	t.Run("cancelled before persist pool", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -347,7 +330,7 @@ func TestScrapePhase_CancelledForceRefreshMarksCancelledWithoutSuccessHistory(t 
 		movieRepo := mocks.NewMockMovieRepositoryInterface(t)
 		historyRepo := mocks.NewMockHistoryRepositoryInterface(t)
 
-		wf := &stubForceRefreshWorkflow{
+		wf := &funcWorkflow{
 			scrapeFn: func(_ context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
 				if cmd.MovieID == "FRC-1" {
 					cancel()
