@@ -73,7 +73,7 @@ func TestReconstructBatchJob_PersistFn(t *testing.T) {
 	jobCfg := &JobConfig{
 		ID: "test-persist-job",
 		BatchJobDeps: BatchJobDeps{
-			WF: &stubRescrapeWF{},
+			WF: &noopWorkflow{},
 			BatchCfg: BatchJobConfig{
 				MaxWorkers:    2,
 				WorkerTimeout: 30 * time.Second,
@@ -135,7 +135,7 @@ func TestReconstructBatchJob_PersistJobByIDPersistsResults(t *testing.T) {
 	jobCfg := &JobConfig{
 		ID: "test-persist-managed-job",
 		BatchJobDeps: BatchJobDeps{
-			WF: &stubRescrapeWF{},
+			WF: &noopWorkflow{},
 			BatchCfg: BatchJobConfig{
 				MaxWorkers:    2,
 				WorkerTimeout: 30 * time.Second,

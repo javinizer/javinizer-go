@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -89,24 +88,12 @@ func TestReconcileCropWitnessUncommittedDropsStaged(t *testing.T) {
 
 // r52 P2a: a transient Stat error on the staged crop leg must KEEP the
 // witness — bytes may still be there; IsNotExist is the only sweep-able one.
-type statFailNameFS struct {
-	afero.Fs
-	name string
-}
-
-func (f statFailNameFS) Stat(name string) (os.FileInfo, error) {
-	if strings.HasSuffix(name, f.name) {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Stat(name)
-}
-
 func TestReconcileCropWitnessStatErrorRetains(t *testing.T) {
 	base, dir := witnessFixture(t)
 	seedCropWitness(t, base, dir, 4)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, cropWitnessFixtureURL, 5), nil)
-	fs := statFailNameFS{Fs: base, name: "stage-c1.jpg"}
+	fs := newStatFailSuffixFS(base, "stage-c1.jpg", os.ErrPermission)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	_, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -121,7 +108,7 @@ func TestReconcileCropWitnessRenameFailureRetains(t *testing.T) {
 	seedCropWitness(t, base, dir, 4)
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, cropWitnessFixtureURL, 5), nil)
-	fs := alwaysFailRenameFS{Fs: base}
+	fs := newRenameFailAllFS(base, "simulated rename failure")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)

@@ -3,7 +3,9 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/javinizer/javinizer-go/internal/poster"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -43,7 +45,7 @@ func TestEvictStalePosterPairWitnessSweepWedgeKeepsWitness(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	wp := filepath.Join(dir, ".evict-ES2-1.json")
 	require.NoError(t, afero.WriteFile(base, wp, []byte("{}"), 0o644))
-	fs := removeExactFailFS{Fs: base, name: ".evict-ES2-1.json"}
+	fs := newRemoveFailExactOrSuffixFS(base, ".evict-ES2-1.json", "remove wedged")
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-x", "ES2-1", "")
 	pe := newEditorForStore(store)
@@ -86,7 +88,7 @@ func TestPendingEvictWitnessCore(t *testing.T) {
 	assert.True(t, hit3)
 
 	// read-wedge on a DB containing one witness fails closed
-	fs2 := witnessOpenFailFS{Fs: fs, suffix: ".evict-pe-1.json"}
+	fs2 := newOpenFailSuffixFS(fs, ".evict-pe-1.json", "open wedged")
 	_, err2 := poster.HasPendingEvictWitness(fs2, dir, "PE-1")
 	require.Error(t, err2)
 }
@@ -109,7 +111,7 @@ func TestSweepEvictionWitnessPermanentWedgeWarns(t *testing.T) {
 	wp := "/tmp/posters/J-XW/.evict-XW-1.json"
 	require.NoError(t, base.MkdirAll(filepath.Dir(wp), 0o755))
 	require.NoError(t, afero.WriteFile(base, wp, []byte("{}"), 0o644))
-	fs := removeExactFailFS{Fs: base, name: ".evict-XW-1.json"}
+	fs := newRemoveFailExactOrSuffixFS(base, ".evict-XW-1.json", "remove wedged")
 	sweepEvictionWitness(fs, wp)
 	_, err := base.Stat(wp)
 	assert.NoError(t, err, "witness stays — it's the reconciler's remaining record")
@@ -174,7 +176,7 @@ func TestReconcileEvictWitnessWedgeRetains(t *testing.T) {
 	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-2", NewSourceURL: "https://new/y.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-2.json")
 	require.NoError(t, afero.WriteFile(base, wp, payload, 0o644))
-	wedged := selectiveFailRemoveFS{Fs: base, failSuffix: "EV-2.jpg"}
+	wedged := newRemoveFailSuffixFS(base, "EV-2.jpg", "remove blocked")
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(evictWitnessJobRowsFor(t, "EV-2", "https://new/y.jpg"), nil)
 	cl := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: repo}
@@ -258,7 +260,7 @@ func TestReconcileEvictWitnessSweepErrorRetains(t *testing.T) {
 	payload, _ := json.Marshal(poster.EvictWitness{OldID: "EV-5", NewSourceURL: "https://new/s.jpg"})
 	wp := filepath.Join(dir, ".evict-EV-5.json")
 	require.NoError(t, afero.WriteFile(base, wp, payload, 0o644))
-	wedged := selectiveFailRemoveFS{Fs: base, failSuffix: ".evict-EV-5.json"}
+	wedged := newRemoveFailSuffixFS(base, ".evict-EV-5.json", "remove blocked")
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(evictWitnessJobRowsFor(t, "EV-5", "https://new/s.jpg"), nil)
 	cl := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: repo}
@@ -338,7 +340,7 @@ func TestReconcileEvictWitnessRepoErrorKeepsEverything(t *testing.T) {
 
 // MkdirAll failure on the witness dir surfaces as an error, never hidden.
 func TestWriteEvictWitnessMkdirFailureSurfaces(t *testing.T) {
-	fs := mkdirWedgeFS{Fs: afero.NewMemMapFs()}
+	fs := &hookFS{Fs: afero.NewMemMapFs(), mkdirAll: func(afero.Fs, string, os.FileMode) error { return errors.New("mkdirall wedged") }}
 	_, err := writeEvictWitness(fs, "/tmp/posters/J-MW", "MW-1", "https://n/x.jpg", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "evict witness dir")
@@ -351,7 +353,7 @@ func TestEvictStalePosterPairWitnessWriteWedgedDefers(t *testing.T) {
 	require.NoError(t, mem.MkdirAll(jobDir, 0o755))
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(jobDir, "EV-8-full.jpg"), []byte("of"), 0o644))
 	require.NoError(t, afero.WriteFile(mem, filepath.Join(jobDir, "EV-8.jpg"), []byte("oc"), 0o644))
-	fs := createWedgeFS{Fs: mem, contains: ".evict-"}
+	fs := newCreateWedgeFS(mem, ".evict-")
 	_, err := writeEvictWitness(fs, jobDir, "EV-8", "https://new/q.jpg", "")
 	require.Error(t, err)
 	_, f1 := mem.Stat(filepath.Join(jobDir, "EV-8-full.jpg"))
@@ -363,24 +365,12 @@ func TestWriteFileAtomicForEvictRenameWedge(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/tmp/posters/J-EVX"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
-	fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{1: true}}
+	fs := newSeqRenameFailFS(base, map[int]bool{1: true})
 	target := filepath.Join(dir, ".evict-EVQ.json")
 	err := poster.WriteWitnessAtomic(fs, target, "evict witness", struct{}{})
 	require.Error(t, err)
 	_, sErr := base.Stat(target + ".tmp")
 	assert.Error(t, sErr, "tmp swept on failed rename")
-}
-
-// renameTrackFS records rename destinations in order — the fold-grouping
-// unwind-order oracle.
-type renameTrackFS struct {
-	afero.Fs
-	order []string
-}
-
-func (f *renameTrackFS) Rename(old, new string) error {
-	f.order = append(f.order, filepath.Base(new))
-	return f.Fs.Rename(old, new)
 }
 
 // codex cloud P2: spell-variant backups of ONE logical canon collapse into a
@@ -402,13 +392,20 @@ func TestReconcileParkedFoldedGroupUnwindsNewestFirst(t *testing.T) {
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(arbJobRow(t, "FP-1", 4), nil)
 
-	tracker := &renameTrackFS{Fs: mem}
+	var order []string
+	tracker := &hookFS{
+		Fs: mem,
+		rename: func(b afero.Fs, old, new string) error {
+			order = append(order, filepath.Base(new))
+			return b.Rename(old, new)
+		},
+	}
 	cl := &TempDirCleaner{fs: tracker, tempDir: "/tmp", jobRepo: repo}
 	cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir)
 
-	require.Len(t, tracker.order, 2, "both backups restore")
-	assert.Equal(t, "fp-1.jpg", tracker.order[0], "newest op (2000.1) restores first")
-	assert.Equal(t, "FP-1.jpg", tracker.order[1], "oldest op (1000.1) restores last")
+	require.Len(t, order, 2, "both backups restore")
+	assert.Equal(t, "fp-1.jpg", order[0], "newest op (2000.1) restores first")
+	assert.Equal(t, "FP-1.jpg", order[1], "oldest op (1000.1) restores last")
 	gotOlder, err := afero.ReadFile(mem, filepath.Join(dir, "FP-1.jpg"))
 	require.NoError(t, err)
 	assert.Equal(t, "orig", string(gotOlder))
@@ -444,7 +441,7 @@ func TestPendingEvictWitnessCoreReadWedgeFailsClosed(t *testing.T) {
 	dir := "/tmp/posters/J-PE2"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-pe-2.json"), []byte("{}"), 0o644))
-	wedged := witnessOpenFailFS{Fs: fs, suffix: ".evict-pe-2.json"}
+	wedged := newOpenFailSuffixFS(fs, ".evict-pe-2.json", "open wedged")
 	_, err := poster.HasPendingEvictWitness(wedged, dir, "PE-2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "eviction witness scan")
@@ -457,7 +454,7 @@ func TestPosterWitnessConflictCoreEvictionReadWedgeFails(t *testing.T) {
 	dir := "/tmp/posters/J-WP2"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".evict-wp-2.json"), []byte("{}"), 0o644))
-	wedged := witnessOpenFailFS{Fs: fs, suffix: ".evict-wp-2.json"}
+	wedged := newOpenFailSuffixFS(fs, ".evict-wp-2.json", "open wedged")
 	err := posterWitnessConflictCore(wedged, "/tmp", "J-WP2", "WP-2")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "poster eviction witness check")
@@ -468,7 +465,7 @@ func TestPendingEvictWitnessCoreDirWedgeFailsClosed(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	dir := "/tmp/posters/J-PE3"
 	require.NoError(t, mem.MkdirAll(dir, 0o755))
-	fs := witnessOpenFailFS{Fs: mem, suffix: dir}
+	fs := newOpenFailSuffixFS(mem, dir, "open wedged")
 	_, err := poster.HasPendingEvictWitness(fs, dir, "PE-3")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "eviction witness scan")

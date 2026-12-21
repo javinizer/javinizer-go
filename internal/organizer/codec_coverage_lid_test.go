@@ -12,16 +12,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// destMaybeLstat must work through a wrapper that doesn't implement
-// afero.Lstater (reports didLstat=false); it falls back on plain Stat.
-type plainLstatFs struct{ afero.Fs }
-
 func TestLidPin_DestMaybeLstat_WrappedPlane(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
 	fp := filepath.Join(dir, "x.mp4")
 	require.NoError(t, os.WriteFile(fp, []byte("v"), 0o644))
-	wrapped := plainLstatFs{Fs: fs}
+	wrapped := nonLstaterFs{Fs: fs}
 	info, followed, err := destMaybeLstat(wrapped, fp)
 	require.NoError(t, err)
 	_ = followed

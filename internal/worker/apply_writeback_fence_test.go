@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,20 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// witnessOpenFailFS faults reads of the named witness file — the probe's
-// content-scan fail-closed seam (pitched after the codex cloud P1 fold).
-type witnessOpenFailFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f witnessOpenFailFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(name), f.suffix) {
-		return nil, errors.New("open wedged")
-	}
-	return f.Fs.Open(name)
-}
-
 // codex P2: a transient Stat error on the witness probe must fence the
 // write-back (return true), not admit it as "no witness".
 func TestHasUnresolvedPromoteWitnessStatErrorFences(t *testing.T) {
@@ -38,7 +23,7 @@ func TestHasUnresolvedPromoteWitnessStatErrorFences(t *testing.T) {
 	pe := newEditorForStore(resultstore.New(1, []string{"/f/a.mp4"}))
 	// codex cloud P1 reseat: the folded content scan fails closed when the
 	// witness DIRECTORY itself cannot be enumerated (no witness file needed).
-	pe.attachEnv(&posterEditEnv{fs: witnessOpenFailFS{Fs: mem, suffix: "/tmp/posters/JOB-9"}, tempDir: "/tmp", jobID: "JOB-9"})
+	pe.attachEnv(&posterEditEnv{fs: newOpenFailSuffixFS(mem, "/tmp/posters/JOB-9", "open wedged"), tempDir: "/tmp", jobID: "JOB-9"})
 	assert.True(t, pe.family().isPromoteWitnessUnresolved("PI-1"), "probe error => conservatively fenced")
 }
 

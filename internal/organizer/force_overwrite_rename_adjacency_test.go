@@ -40,24 +40,6 @@ import (
 // probe has already answered when this Rename runs, and the wedge mutates
 // the destination before delegating — the narrowest window any same-device
 // rename publish exposes.
-type renameAdjacencyWedgeFs struct {
-	afero.Fs
-	src, dst string
-	once     sync.Once
-	fired    bool
-	wedge    func(fs afero.Fs)
-}
-
-func (w *renameAdjacencyWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(w.src) && filepath.Clean(newname) == filepath.Clean(w.dst) {
-		w.once.Do(func() {
-			w.fired = true
-			w.wedge(w.Fs)
-		})
-	}
-	return w.Fs.Rename(oldname, newname)
-}
-
 func TestForceOverwriteAudit_RenameAdjacencyWindow_ResultShape(t *testing.T) {
 	const (
 		src = "/in/A.mkv"
@@ -65,7 +47,19 @@ func TestForceOverwriteAudit_RenameAdjacencyWindow_ResultShape(t *testing.T) {
 	)
 
 	organizerOver := func(base afero.Fs, wedge func(fs afero.Fs)) *Organizer {
-		return NewOrganizer(&renameAdjacencyWedgeFs{Fs: base, src: src, dst: dst, wedge: wedge}, &Config{
+		var once sync.Once
+		wrapped := &hookFS{
+			Fs: base,
+			rename: func(b afero.Fs, oldname, newname string) error {
+				if filepath.Clean(oldname) == filepath.Clean(src) && filepath.Clean(newname) == filepath.Clean(dst) {
+					once.Do(func() {
+						wedge(b)
+					})
+				}
+				return b.Rename(oldname, newname)
+			},
+		}
+		return NewOrganizer(wrapped, &Config{
 			FolderFormat:  "<ID>",
 			FileFormat:    "<ID>",
 			RenameFile:    true,

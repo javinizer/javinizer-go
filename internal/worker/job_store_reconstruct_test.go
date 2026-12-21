@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -445,13 +444,6 @@ func (s *stubReconMatcher) Match(_ []models.FileMatchInfo) []matcher.MatchResult
 func (s *stubReconMatcher) MatchFile(_ models.FileMatchInfo) *matcher.MatchResult { return nil }
 func (s *stubReconMatcher) MatchString(_ string) string                           { return "TEST-001" }
 
-// stubReconPosterGen is a minimal PosterGenerator for reconstruction tests.
-type stubReconPosterGen struct{}
-
-func (s *stubReconPosterGen) GeneratePoster(_ context.Context, _ string, _ *models.Movie) error {
-	return nil
-}
-
 // mockMovieRepoForReconstruct is a minimal MovieRepositoryInterface for reconstruction tests.
 // Uses the generated mock so the interface stays in sync automatically.
 func newMockMovieRepoForReconstruct(t *testing.T) *mocks.MockMovieRepositoryInterface {
@@ -494,7 +486,7 @@ func TestReconstructBatchJob_RestoresBatchCfgAndPosterGen(t *testing.T) {
 	t.Parallel()
 
 	m := &stubReconMatcher{}
-	pg := &stubReconPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{
 		MaxWorkers:    4,
 		WorkerTimeout: 45 * time.Second,
@@ -578,7 +570,7 @@ func TestSetReconstructionDeps_RehydratesExistingJobs(t *testing.T) {
 
 	// Now set reconstruction deps — simulates factory being built after startup
 	m := &stubReconMatcher{}
-	pg := &stubReconPosterGen{}
+	pg := funcPosterGen{}
 	batchCfg := BatchJobConfig{NFOEnabled: true, MaxWorkers: 2}
 	jq.SetReconstructionDeps(m, pg, batchCfg)
 

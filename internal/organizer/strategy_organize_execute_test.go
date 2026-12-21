@@ -38,23 +38,11 @@ func (m *mockLinker) copyFile(fs afero.Fs, src, dst string) (bool, error) {
 }
 
 func TestOrganizeStrategy_Execute_MoveFiles(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
+	fx := newOrganizeFixture(t)
 
 	t.Run("moves file to target", func(t *testing.T) {
-		require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  true,
-			LinkMode:   LinkModeNone,
-		}
-		result, err := strategy.Execute(plan)
+		fx.seedFile(t, "/source/ABC-123.mp4")
+		result, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeNone, true))
 		require.NoError(t, err)
 		assert.True(t, result.Moved)
 		assert.Equal(t, "/dest/ABC-123/ABC-123.mp4", result.NewPath)
@@ -68,273 +56,128 @@ func TestOrganizeStrategy_Execute_MoveFiles(t *testing.T) {
 			WillMove:   false,
 			moveFiles:  true,
 		}
-		result, err := strategy.Execute(plan)
+		result, err := fx.strategy.Execute(plan)
 		require.NoError(t, err)
 		assert.False(t, result.Moved)
 	})
 }
 
 func TestOrganizeStrategy_Execute_LinkModes(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-
 	t.Run("hard link mode", func(t *testing.T) {
-		ml := &mockLinker{}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-		require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeHard,
-		}
-		result, err := strategy.Execute(plan)
+		fx := newOrganizeFixture(t)
+		fx.seedFile(t, "/source/ABC-123.mp4")
+		result, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeHard, false))
 		require.NoError(t, err)
 		assert.True(t, result.Moved)
-		assert.True(t, ml.hardlinkCalled)
+		assert.True(t, fx.linker.hardlinkCalled)
 	})
 
 	t.Run("soft link mode", func(t *testing.T) {
-		ml := &mockLinker{}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-		require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeSoft,
-		}
-		result, err := strategy.Execute(plan)
+		fx := newOrganizeFixture(t)
+		fx.seedFile(t, "/source/ABC-123.mp4")
+		result, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeSoft, false))
 		require.NoError(t, err)
 		assert.True(t, result.Moved)
-		assert.True(t, ml.symlinkCalled)
+		assert.True(t, fx.linker.symlinkCalled)
 	})
 
 	t.Run("copy mode (LinkModeNone)", func(t *testing.T) {
-		ml := &mockLinker{}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-		require.NoError(t, afero.WriteFile(fs, "/source/ABC-123.mp4", []byte("video"), 0644))
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeNone,
-		}
-		result, err := strategy.Execute(plan)
+		fx := newOrganizeFixture(t)
+		fx.seedFile(t, "/source/ABC-123.mp4")
+		result, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeNone, false))
 		require.NoError(t, err)
 		assert.True(t, result.Moved)
-		// #224: unauthorized copy legs run through fsutil.CopyFileNoReplace,
-		// not the linker; destination lands with the right bytes regardless.
-		assert.False(t, ml.copyCalled)
-		content, rerr := afero.ReadFile(fs, "/dest/ABC-123/ABC-123.mp4")
+		assert.False(t, fx.linker.copyCalled)
+		content, rerr := afero.ReadFile(fx.fs, "/dest/ABC-123/ABC-123.mp4")
 		require.NoError(t, rerr)
 		assert.Equal(t, "video", string(content))
 	})
 
 	t.Run("invalid link mode returns error", func(t *testing.T) {
-		ml := &mockLinker{}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkMode("invalid"),
-		}
-		_, err := strategy.Execute(plan)
+		fx := newOrganizeFixture(t)
+		_, err := fx.strategy.Execute(defaultOrganizePlan(LinkMode("invalid"), false))
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported link mode")
 	})
 
 	t.Run("conflicts detected returns error", func(t *testing.T) {
-		ml := &mockLinker{}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeSoft,
-			Conflicts:  []PlanConflict{{Path: "target already exists", Kind: ConflictFile}},
-		}
-		_, err := strategy.Execute(plan)
+		fx := newOrganizeFixture(t)
+		plan := defaultOrganizePlan(LinkModeSoft, false)
+		plan.Conflicts = []PlanConflict{{Path: "target already exists", Kind: ConflictFile}}
+		_, err := fx.strategy.Execute(plan)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "conflicts detected")
 	})
 }
 
 func TestOrganizeStrategy_Execute_HardlinkErrors(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-
-	t.Run("hardlink cross-device error", func(t *testing.T) {
-		ml := &mockLinker{hardlinkErr: syscall.EXDEV}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeHard,
-		}
-		_, err := strategy.Execute(plan)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "same filesystem")
-	})
-
-	t.Run("hardlink permission error", func(t *testing.T) {
-		ml := &mockLinker{hardlinkErr: os.ErrPermission}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeHard,
-		}
-		_, err := strategy.Execute(plan)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "permission denied")
-	})
-
-	t.Run("hardlink generic error", func(t *testing.T) {
-		ml := &mockLinker{hardlinkErr: errors.New("link failed")}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeHard,
-		}
-		_, err := strategy.Execute(plan)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create hard link")
-	})
+	cases := []struct {
+		name            string
+		err             error
+		wantErrContains string
+	}{
+		{"hardlink cross-device error", syscall.EXDEV, "same filesystem"},
+		{"hardlink permission error", os.ErrPermission, "permission denied"},
+		{"hardlink generic error", errors.New("link failed"), "failed to create hard link"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newOrganizeFixture(t, func(f *organizeFixture) {
+				f.linker = &mockLinker{hardlinkErr: tc.err}
+			})
+			_, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeHard, false))
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErrContains)
+		})
+	}
 }
 
 func TestOrganizeStrategy_Execute_SymlinkErrors(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-
-	t.Run("symlink permission error", func(t *testing.T) {
-		ml := &mockLinker{symlinkErr: os.ErrPermission}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeSoft,
-		}
-		_, err := strategy.Execute(plan)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "permission denied")
-	})
-
-	t.Run("symlink generic error", func(t *testing.T) {
-		ml := &mockLinker{symlinkErr: errors.New("symlink failed")}
-		strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-		plan := &OrganizePlan{
-			SourcePath: "/source/ABC-123.mp4",
-			TargetDir:  "/dest/ABC-123",
-			TargetPath: "/dest/ABC-123/ABC-123.mp4",
-			TargetFile: "ABC-123.mp4",
-			WillMove:   true,
-			moveFiles:  false,
-			LinkMode:   LinkModeSoft,
-		}
-		_, err := strategy.Execute(plan)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create soft link")
-	})
+	cases := []struct {
+		name            string
+		err             error
+		wantErrContains string
+	}{
+		{"symlink permission error", os.ErrPermission, "permission denied"},
+		{"symlink generic error", errors.New("symlink failed"), "failed to create soft link"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newOrganizeFixture(t, func(f *organizeFixture) {
+				f.linker = &mockLinker{symlinkErr: tc.err}
+			})
+			_, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeSoft, false))
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErrContains)
+		})
+	}
 }
 
 func TestOrganizeStrategy_Execute_CopyError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{copyErr: errors.New("copy failed")}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  false,
-		LinkMode:   LinkModeNone,
-	}
-	_, err := strategy.Execute(plan)
+	fx := newOrganizeFixture(t, func(f *organizeFixture) {
+		f.linker = &mockLinker{copyErr: errors.New("copy failed")}
+	})
+	_, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeNone, false))
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to copy file")
 }
 
-func TestOrganizeStrategy_Execute_MkdirErrorReadOnly(t *testing.T) {
-	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
+func TestOrganizeStrategy_Execute_MkdirAndMoveErrors(t *testing.T) {
+	t.Run("read-only mkdir error", func(t *testing.T) {
+		fx := newOrganizeFixture(t, func(f *organizeFixture) {
+			f.fs = afero.NewReadOnlyFs(afero.NewMemMapFs())
+		})
+		_, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeNone, true))
+		assert.Error(t, err)
+	})
 
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  true,
-	}
-	_, err := strategy.Execute(plan)
-	assert.Error(t, err)
-}
-
-func TestOrganizeStrategy_Execute_MoveError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
-	ml := &mockLinker{}
-	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
-
-	plan := &OrganizePlan{
-		SourcePath: "/nonexistent/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		TargetFile: "ABC-123.mp4",
-		WillMove:   true,
-		moveFiles:  true,
-	}
-	_, err := strategy.Execute(plan)
-	assert.Error(t, err)
+	t.Run("missing source move error", func(t *testing.T) {
+		fx := newOrganizeFixture(t)
+		plan := defaultOrganizePlan(LinkModeNone, true)
+		plan.SourcePath = "/nonexistent/ABC-123.mp4"
+		_, err := fx.strategy.Execute(plan)
+		assert.Error(t, err)
+	})
 }
 
 func TestStrategyFromType(t *testing.T) {

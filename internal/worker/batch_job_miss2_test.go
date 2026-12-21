@@ -2,13 +2,10 @@ package worker
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
-	"github.com/javinizer/javinizer-go/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -245,7 +242,7 @@ func TestRun_Miss2_NoWorkflow(t *testing.T) {
 func TestRun_Miss2_NoBatchConfig(t *testing.T) {
 	job := newBatchJob([]string{"/test/file.mp4"}, &JobConfig{
 		BatchJobDeps: BatchJobDeps{
-			WF: &stubMiss2WF{},
+			WF: &noopWorkflow{},
 		},
 	})
 	err := newStandaloneJobFromBatchJob(job).Run(context.Background())
@@ -314,30 +311,4 @@ func TestTemplateEngine_Miss2_LazyInit(t *testing.T) {
 	job := newBatchJob([]string{})
 	eng := job.TemplateEngine()
 	require.NotNil(t, eng)
-}
-
-// --- stubMiss2WF for testing ---
-
-type stubMiss2WF struct {
-	mu sync.Mutex
-}
-
-func (s *stubMiss2WF) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return nil, nil, nil
-}
-
-func (s *stubMiss2WF) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-
-func (s *stubMiss2WF) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-
-func (s *stubMiss2WF) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-
-func (s *stubMiss2WF) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }

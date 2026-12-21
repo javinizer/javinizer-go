@@ -7,7 +7,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -237,7 +236,7 @@ func TestUpdateMovieFamilyRekeySourceStatError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "SSNI-R1.jpg"), []byte("crop"), 0o644))
 	// Place a directory where SSNI-R1-full.jpg stat would fail (not IsNotExist)
 	require.NoError(t, base.MkdirAll(filepath.Join(dir, "SSNI-R1-full.jpg"), 0o755))
-	fs := statFailSuffixFS{Fs: base, suffix: "SSNI-R1-full.jpg"}
+	fs := newStatFailSuffixFS(base, "SSNI-R1-full.jpg", os.ErrPermission)
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -285,7 +284,7 @@ func TestRekeyWitnessRenameFailure(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "SSNI-R1-full.jpg"), []byte("x"), 0o644))
-	fs := &noRenameFs{Fs: base}
+	fs := newRenameFailAllFS(base, "rename blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -319,7 +318,7 @@ func TestPreCommitEvictionRemovesStaleBytes(t *testing.T) {
 
 func TestRekeyCommitRollbackIncompleteKeepsWitness(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
-	fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{4: true}}
+	fs := newSeqRenameFailFS(base, map[int]bool{4: true})
 	committer := NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry())
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9", committer: committer, envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
@@ -417,10 +416,6 @@ func TestReconcilePromoteUncommittedHashMismatchDropped(t *testing.T) {
 	assert.Error(t, cErr, "uncommitted canon dropped (hash mismatch)")
 }
 
-type noRenameFs struct{ afero.Fs }
-
-func (noRenameFs) Rename(string, string) error { return errors.New("rename blocked") }
-
 // --- r55 coverage: error-path branches ---
 
 // witness check non-IsNotExist stat error (rekey path)
@@ -432,7 +427,7 @@ func TestRekeyWitnessCheckStatError(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "SSNI-R1-full.jpg"), []byte("x"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-SSNI-R1.json"), []byte("{\"old_id\":\"UNREL-1\",\"new_id\":\"UNREL-2\"}"), 0o644))
-	fs := openFailSuffixFS{Fs: base, suffix: ".rekey-SSNI-R1.json"}
+	fs := newOpenFailSuffixFS(base, ".rekey-SSNI-R1.json", "open wedged")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -452,7 +447,7 @@ func TestRekeyPromoteWitnessCheckStatError(t *testing.T) {
 	// codex cloud P1 reseat: pending witnesses are content-scanned now —
 	// wedge the witness READ; the probe must still fail closed.
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-SSNI-R1.json"), []byte("{}"), 0o644))
-	fs := witnessOpenFailFS{Fs: base, suffix: ".promote-SSNI-R1.json"}
+	fs := newOpenFailSuffixFS(base, ".promote-SSNI-R1.json", "open wedged")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -469,7 +464,7 @@ func TestRekeyDstStatNonNotExistError(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "SSNI-R1-full.jpg"), []byte("x"), 0o644))
-	fs := statFailSuffixFS{Fs: base, suffix: "SSNI-N9-full.jpg"}
+	fs := newStatFailSuffixFS(base, "SSNI-N9-full.jpg", os.ErrPermission)
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -486,7 +481,7 @@ func TestRekeyRenameFailureForward(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "SSNI-R1-full.jpg"), []byte("x"), 0o644))
-	fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{2: true}}
+	fs := newSeqRenameFailFS(base, map[int]bool{2: true})
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -542,12 +537,6 @@ func TestStartApplyPersistFailureAbort(t *testing.T) {
 }
 
 // FS helper: blocks WriteFile by blocking Create
-func (f noWriteFileFs) Create(name string) (afero.File, error) {
-	return nil, errors.New("write blocked")
-}
-
-type noWriteFileFs struct{ afero.Fs }
-
 // promote reconcile: orphaned dir (NotFound) for promote witness
 func TestReconcilePromoteOrphanedDir(t *testing.T) {
 	fs, dir := witnessFixture(t)
@@ -640,10 +629,6 @@ func TestStartStaleTempCleanupImmediateClose(t *testing.T) {
 
 // --- r55 safe coverage fills ---
 
-type failRemoveFS struct{ afero.Fs }
-
-func (failRemoveFS) Remove(string) error { return errors.New("remove blocked") }
-
 // promote reconcile: bak sweep failure retains witness
 func TestReconcilePromoteBakSweepFailRetains(t *testing.T) {
 	base, dir := witnessFixture(t)
@@ -653,7 +638,7 @@ func TestReconcilePromoteBakSweepFailRetains(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -700,7 +685,7 @@ func TestReconcileCropUncommittedStagedRemoveFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -754,7 +739,7 @@ func TestReconcileRekeyNewPathStatError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
-	fs := statFailSuffixFS{Fs: base, suffix: "NEW-full.jpg"}
+	fs := newStatFailSuffixFS(base, "NEW-full.jpg", os.ErrPermission)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -769,7 +754,7 @@ func TestReconcileRekeyRenameBackFails(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
-	fs := noRenameFs{Fs: base}
+	fs := newRenameFailAllFS(base, "rename blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -922,7 +907,7 @@ func TestReconcileRekeyOldPathStatError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "OLD", 0), nil)
-	fs := statFailSuffixFS{Fs: base, suffix: "OLD-full.jpg"}
+	fs := newStatFailSuffixFS(base, "OLD-full.jpg", os.ErrPermission)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -939,7 +924,7 @@ func TestReconcileRekeyWitnessSweepError(t *testing.T) {
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowRev(t, "NEW", 1), nil)
 	// failRemoveFS blocks Remove — witness sweep will log but not fail
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -958,7 +943,7 @@ func TestReconcilePromoteCanonStatNonNotExist(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := statFailSuffixFS{Fs: base, suffix: "PI-1-full.jpg"}
+	fs := newStatFailSuffixFS(base, "PI-1-full.jpg", os.ErrPermission)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -976,7 +961,7 @@ func TestReconcilePromoteBakStatNonNotExist(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := statFailSuffixFS{Fs: base, suffix: ".bak"}
+	fs := newStatFailSuffixFS(base, ".bak", os.ErrPermission)
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -993,7 +978,7 @@ func TestReconcilePromoteWitnessSweepError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1009,7 +994,7 @@ func TestReconcileCropWitnessSweepError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1027,7 +1012,7 @@ func TestReconcileCropStagedFullSweepError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1070,7 +1055,7 @@ func TestRekeyCropWitnessReadDirError(t *testing.T) {
 func TestRekeyWitnessSweepFailureOnSuccess(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
 	_ = dir
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1083,7 +1068,7 @@ func TestRekeyWitnessSweepFailureOnSuccess(t *testing.T) {
 func TestRekeyCommitRollbackWitnessSweepFailure(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
 	committer := NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry())
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9", committer: committer, envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
 		return &models.Job{}, nil
@@ -1099,18 +1084,6 @@ func TestRekeyCommitRollbackWitnessSweepFailure(t *testing.T) {
 
 // promote reconcile: canon read fails (need Open to fail on specific file)
 // Use a wrapper that fails Open for canon files
-type failOpenForNameFS struct {
-	afero.Fs
-	failName string
-}
-
-func (f failOpenForNameFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(name, f.failName) {
-		return nil, errors.New("open blocked")
-	}
-	return f.Fs.Open(name)
-}
-
 func TestReconcilePromoteCanonReadFail(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "PI-1.jpg"), []byte("new"), 0o644))
@@ -1121,7 +1094,7 @@ func TestReconcilePromoteCanonReadFail(t *testing.T) {
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
 	_ = dir
 	// Open fails on PI-1.jpg → afero.ReadFile fails → clean=false → witness survives
-	fs := failOpenForNameFS{Fs: base, failName: "PI-1.jpg"}
+	fs := newOpenFailSuffixFS(base, "PI-1.jpg", "open blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1137,7 +1110,7 @@ func TestReconcilePromoteCanonRemoveFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1153,7 +1126,7 @@ func TestReconcilePromoteBakRenameFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := noRenameFs{Fs: base}
+	fs := newRenameFailAllFS(base, "rename blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1168,7 +1141,7 @@ func TestReconcilePromoteNoBakHashMismatchRemoveFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1183,7 +1156,7 @@ func TestReconcilePromoteNoBakCanonReadFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := failOpenForNameFS{Fs: base, failName: "PI-1-full.jpg"}
+	fs := newOpenFailSuffixFS(base, "PI-1-full.jpg", "open blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1198,7 +1171,7 @@ func TestReconcilePromoteNoBakOldSHAEmptyRemoveFail(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://old", 0), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1232,7 +1205,7 @@ func TestReconcilePromoteCommittedSweepError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1257,26 +1230,13 @@ func TestStartStaleTempCleanupReconcileSuccess(t *testing.T) {
 
 // --- r56 grind batch 4: witness write error + provenance ---
 
-// FS that fails Create for specific paths (blocks afero.WriteFile)
-type failCreateForNameFS struct {
-	afero.Fs
-	failSuffix string
-}
-
-func (f failCreateForNameFS) Create(name string) (afero.File, error) {
-	if strings.HasSuffix(name, f.failSuffix) {
-		return nil, errors.New("create blocked")
-	}
-	return f.Fs.Create(name)
-}
-
 // poster_editor: witness sweep error on failed relocation (failRemoveFS blocks Remove of witness)
 func TestRekeyWitnessSweepErrorOnFailedRelocation(t *testing.T) {
 	store, base, _ := familyRelocationSetup(t)
 	// failCreateForNameFS blocks Create for the .tmp witness file → witness write fails
 	// But we need the witness to SUCCEED first, then have Remove fail.
 	// Use failRemoveFS which blocks Remove but allows Create
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1300,7 +1260,7 @@ func TestRekeyCropWitnessContentReadError(t *testing.T) {
 	cropPath := filepath.Join(dir, ".crop-SSNI-R1.crop-x.json")
 	require.NoError(t, afero.WriteFile(base, cropPath, []byte("not-json"), 0o644))
 	// Use failOpenForNameFS to make ReadFile fail on the crop witness
-	fs := failOpenForNameFS{Fs: base, failName: ".crop-SSNI-R1.crop-x.json"}
+	fs := newOpenFailSuffixFS(base, ".crop-SSNI-R1.crop-x.json", "open blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1314,23 +1274,10 @@ func TestRekeyCropWitnessContentReadError(t *testing.T) {
 
 // --- r56 grind batch 5: OpenFile override for WriteFile errors ---
 
-// FS that blocks OpenFile for write flags on specific paths
-type failWriteOpenFS struct {
-	afero.Fs
-	failSuffix string
-}
-
-func (f failWriteOpenFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(name, f.failSuffix) && (flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0) {
-		return nil, errors.New("write blocked")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 // poster_editor: rekey witness write failure (OpenFile for .tmp blocked)
 func TestRekeyWitnessWriteOpenFileFail(t *testing.T) {
 	store, base, _ := familyRelocationSetup(t)
-	fs := failWriteOpenFS{Fs: base, failSuffix: ".rekey-SSNI-R1.json.tmp"}
+	fs := newWriteOpenFailSuffixFS(base, ".rekey-SSNI-R1.json.tmp", "write blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1342,7 +1289,7 @@ func TestRekeyWitnessWriteOpenFileFail(t *testing.T) {
 // poster_editor: witness sweep error (failRemoveFS blocks Remove of witness on success)
 func TestRekeyWitnessSweepRemoveErrorOnSuccess(t *testing.T) {
 	store, base, _ := familyRelocationSetup(t)
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1361,7 +1308,7 @@ func TestRekeyWitnessSweepRemoveErrorOnFailedRelocation(t *testing.T) {
 	// In the success path: witness is written (WriteFile via OpenFile works since
 	// failRemoveFS doesn't block OpenFile), relocation renames work (Rename not blocked),
 	// commit succeeds, witness sweep Remove fails → Warnf.
-	fs := failRemoveFS{Fs: base}
+	fs := newRemoveFailAllFS(base, "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1370,18 +1317,6 @@ func TestRekeyWitnessSweepRemoveErrorOnFailedRelocation(t *testing.T) {
 
 // --- r56 grind batch 6 ---
 
-type selectiveFailRemoveFS struct {
-	afero.Fs
-	failSuffix string
-}
-
-func (f selectiveFailRemoveFS) Remove(name string) error {
-	if strings.HasSuffix(name, f.failSuffix) {
-		return errors.New("remove blocked")
-	}
-	return f.Fs.Remove(name)
-}
-
 func TestRekeyWitnessSweepErrorInFailedRelocationRollback(t *testing.T) {
 	store := resultstore.New(1, []string{"/f/a.mp4"})
 	seedFamilyResult(store, "/f/a.mp4", "res-1", "SSNI-R1", "")
@@ -1389,8 +1324,8 @@ func TestRekeyWitnessSweepErrorInFailedRelocationRollback(t *testing.T) {
 	dir := filepath.Join("/tmp", "posters", "JOB-9")
 	require.NoError(t, baseFS.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(baseFS, filepath.Join(dir, "SSNI-R1-full.jpg"), []byte("x"), 0o644))
-	seqFS := &seqRenameFailFS{Fs: baseFS, failOn: map[int]bool{2: true}}
-	fs := selectiveFailRemoveFS{Fs: seqFS, failSuffix: ".rekey-SSNI-R1.json"}
+	seqFS := newSeqRenameFailFS(baseFS, map[int]bool{2: true})
+	fs := newRemoveFailSuffixFS(seqFS, ".rekey-SSNI-R1.json", "remove blocked")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -1406,7 +1341,7 @@ func TestReconcilePromoteWitnessSweepErrorAfterBakSweepSuccess(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-PI-1.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(witnessJobRowPosterRev(t, "https://x", 1), nil)
-	failFs := selectiveFailRemoveFS{Fs: fs, failSuffix: ".promote-PI-1.json"}
+	failFs := newRemoveFailSuffixFS(fs, ".promote-PI-1.json", "remove blocked")
 	cl := &TempDirCleaner{fs: failFs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1423,7 +1358,7 @@ func TestReconcileCropSweepErrorsAfterPromoteSuccess(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".crop-stage-x.json"), witness, 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.EXPECT().FindByID(mock.Anything, "JOB-W1").Return(cropWitnessJobRow(t, cropWitnessFixtureURL, 1), nil)
-	failFs := failRemoveFS{Fs: base}
+	failFs := newRemoveFailAllFS(base, "remove blocked")
 	cl := &TempDirCleaner{fs: failFs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
@@ -1436,23 +1371,11 @@ func TestReconcileRekeyWitnessReadFileError(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, ".rekey-OLD.json"), []byte("{}"), 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
-	fs := failOpenForNameFS{Fs: base, failName: filepath.Join("/tmp/posters/JOB-W1", ".rekey-OLD.json")}
+	fs := newOpenFailSuffixFS(base, filepath.Join("/tmp/posters/JOB-W1", ".rekey-OLD.json"), "open blocked")
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 0, n, "unreadable rekey witness skipped")
-}
-
-type failOpenForDirFS struct {
-	afero.Fs
-	failDir string
-}
-
-func (f failOpenForDirFS) Open(name string) (afero.File, error) {
-	if name == f.failDir {
-		return nil, errors.New("open blocked")
-	}
-	return f.Fs.Open(name)
 }
 
 func TestReconcileRekeyReadDirJobDirError(t *testing.T) {
@@ -1460,7 +1383,7 @@ func TestReconcileRekeyReadDirJobDirError(t *testing.T) {
 	require.NoError(t, base.MkdirAll("/tmp/posters/JOB-FAIL", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/tmp/posters/JOB-FAIL/.rekey-OLD.json", []byte("{}"), 0o644))
 	repo := mocks.NewMockJobRepositoryInterface(t)
-	fs := failOpenForDirFS{Fs: base, failDir: "/tmp/posters/JOB-FAIL"}
+	fs := newOpenFailExactFS(base, "/tmp/posters/JOB-FAIL", errors.New("open blocked"))
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
 	n, err := cl.ReconcileRekeyWitnesses(context.Background())
 	require.NoError(t, err)

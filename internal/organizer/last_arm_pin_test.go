@@ -21,24 +21,6 @@ func (v *verifyInfo) IsDir() bool        { return false }
 func (v *verifyInfo) Sys() any           { return nil }
 func (v *verifyInfo) ModTime() time.Time { return time.Unix(0, 0) }
 
-// The last-arm fs: Lstat reports fifo on the destination; readlink says none.
-type lastArmFs struct {
-	afero.Fs
-	pick string
-}
-
-func (f lastArmFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.pick) {
-		return &verifyInfo{name: name}, false, nil
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f lastArmFs) ReadlinkIfPossible(name string) (string, error) {
-	return "", os.ErrNotExist
-}
-
 func TestLastArm_AuthorizeCopyFifoInspErr(t *testing.T) {
 	dir := t.TempDir()
 	fs := afero.NewOsFs()
@@ -48,7 +30,18 @@ func TestLastArm_AuthorizeCopyFifoInspErr(t *testing.T) {
 	dst := filepath.Join(dir, "out", "X.mp4")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 
-	wrapper := lastArmFs{Fs: fs, pick: dst}
+	wrapper := &hookLinkReaderFS{
+		hookLstaterFS: newHookLstaterFS(fs, &hookLstaterFS{
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				if filepath.Clean(name) == filepath.Clean(dst) {
+					return &verifyInfo{name: name}, false, nil
+				}
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		}),
+		readlink: func(afero.Fs, string) (string, error) { return "", os.ErrNotExist },
+	}
 	strategy := newOrganizeStrategy(wrapper, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
 		Match:      models.FileMatchInfo{Path: src, Name: "X.mp4", Extension: ".mp4", MovieID: "X"},

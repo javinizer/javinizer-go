@@ -315,7 +315,9 @@ func TestScrapePhase_Run_ProvenanceSet(t *testing.T) {
 
 func TestScrapePhase_Run_PanicRecovery(t *testing.T) {
 	// Create a workflow that panics inside Scrape
-	panicWF := &panicScrapeWorkflow{}
+	panicWF := &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeInputs(nil)
 	inputs.WF = panicWF
 	lc := inputs.Lifecycle.(*stubLifecycle)
@@ -339,7 +341,9 @@ func TestScrapePhase_Run_PanicRecoveryPreservesTimestampsAndBroadcasts(t *testin
 	// and (2) emit a StepFailed JobEvent so the progress UI updates in real
 	// time. Both were dropped on the refactor's panic path because
 	// recoveryContext.startTime was left zero and rc.broadcast was nil.
-	panicWF := &panicScrapeWorkflow{}
+	panicWF := &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		panic("intentional test panic")
+	}}
 	inputs := makeInputs(nil)
 	inputs.WF = panicWF
 	broadcaster := inputs.Broadcaster.(*stubBroadcaster)
@@ -363,25 +367,6 @@ func TestScrapePhase_Run_PanicRecoveryPreservesTimestampsAndBroadcasts(t *testin
 		}
 	}
 	assert.True(t, sawScrapeFailed, "scrape panic must broadcast a StepFailed JobEvent")
-}
-
-// panicScrapeWorkflow panics when Scrape is called
-type panicScrapeWorkflow struct{}
-
-func (p *panicScrapeWorkflow) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	panic("intentional test panic")
-}
-func (p *panicScrapeWorkflow) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return nil, nil
-}
-func (p *panicScrapeWorkflow) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (p *panicScrapeWorkflow) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (p *panicScrapeWorkflow) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }
 
 func TestScrapePhase_Run_ForceRefresh(t *testing.T) {

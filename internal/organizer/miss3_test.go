@@ -14,57 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// errEngineSubfolder only fails on specific template patterns.
-type errEngineSubfolder struct{}
-
-func (e *errEngineSubfolder) Execute(tmpl string, _ *template.Context) (string, error) {
-	return template.NewEngine().Execute(tmpl, &template.Context{})
-}
-func (e *errEngineSubfolder) ExecuteWithContext(_ context.Context, tmpl string, _ *template.Context) (string, error) {
-	return e.Execute(tmpl, nil)
-}
-func (e *errEngineSubfolder) ExecuteWithMaxBytes(tmpl string, ctx *template.Context, maxBytes int) (string, error) {
-	return template.NewEngine().ExecuteWithMaxBytes(tmpl, ctx, maxBytes)
-}
-func (e *errEngineSubfolder) TruncateTitle(title string, _ int) string      { return title }
-func (e *errEngineSubfolder) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *errEngineSubfolder) ValidatePathLength(_ string, _ int) error      { return nil }
-func (e *errEngineSubfolder) ValidateTags(_ string) error                   { return nil }
-
-// errEngineMaxBytes3 returns error on ExecuteWithMaxBytes only.
-type errEngineMaxBytes3 struct{}
-
-func (e *errEngineMaxBytes3) Execute(tmpl string, ctx *template.Context) (string, error) {
-	return template.NewEngine().Execute(tmpl, ctx)
-}
-func (e *errEngineMaxBytes3) ExecuteWithContext(_ context.Context, tmpl string, ctx *template.Context) (string, error) {
-	return template.NewEngine().Execute(tmpl, ctx)
-}
-func (e *errEngineMaxBytes3) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", errors.New("ExecuteWithMaxBytes failed")
-}
-func (e *errEngineMaxBytes3) TruncateTitle(title string, _ int) string      { return title }
-func (e *errEngineMaxBytes3) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *errEngineMaxBytes3) ValidatePathLength(_ string, _ int) error      { return nil }
-func (e *errEngineMaxBytes3) ValidateTags(_ string) error                   { return nil }
-
-// emptyFolderEngine3 produces empty string from ExecuteWithMaxBytes.
-type emptyFolderEngine3 struct{}
-
-func (e *emptyFolderEngine3) Execute(tmpl string, ctx *template.Context) (string, error) {
-	return template.NewEngine().Execute(tmpl, ctx)
-}
-func (e *emptyFolderEngine3) ExecuteWithContext(_ context.Context, tmpl string, ctx *template.Context) (string, error) {
-	return e.Execute(tmpl, ctx)
-}
-func (e *emptyFolderEngine3) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", nil // Returns empty — triggers fallback
-}
-func (e *emptyFolderEngine3) TruncateTitle(title string, _ int) string      { return title }
-func (e *emptyFolderEngine3) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *emptyFolderEngine3) ValidatePathLength(_ string, _ int) error      { return nil }
-func (e *emptyFolderEngine3) ValidateTags(_ string) error                   { return nil }
-
 // --- buildPlanContext: fileName empty with Path set (rename off) ---
 
 func TestBuildPlanContext_NoRenameEmptyNameWithPath(t *testing.T) {
@@ -127,7 +76,11 @@ func TestOrganizeStrategy_Plan_SubfolderTemplateExec_Miss3(t *testing.T) {
 		SubfolderFormat: []string{"<MAKER>"},
 		RenameFile:      true,
 	}
-	engine := &errEngineSubfolder{}
+	engine := &hookEngine{
+		execFn: func(tmpl string, _ *template.Context) (string, error) {
+			return template.NewEngine().Execute(tmpl, &template.Context{})
+		},
+	}
 	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
 
 	match := models.FileMatchInfo{
@@ -155,7 +108,11 @@ func TestOrganizeStrategy_Plan_MaxPathLengthExecuteWithMaxBytesError(t *testing.
 		RenameFile:    true,
 		MaxPathLength: 40,
 	}
-	engine := &errEngineMaxBytes3{}
+	engine := &hookEngine{
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) {
+			return "", errors.New("ExecuteWithMaxBytes failed")
+		},
+	}
 	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
 
 	match := models.FileMatchInfo{
@@ -179,7 +136,9 @@ func TestOrganizeStrategy_Plan_EmptyFolderNameAfterTruncation(t *testing.T) {
 		RenameFile:    true,
 		MaxPathLength: 40,
 	}
-	engine := &emptyFolderEngine3{}
+	engine := &hookEngine{
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", nil },
+	}
 	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
 
 	match := models.FileMatchInfo{
@@ -204,7 +163,9 @@ func TestOrganizeStrategy_Plan_EmptyFolderAndMovieID(t *testing.T) {
 		RenameFile:    true,
 		MaxPathLength: 40,
 	}
-	engine := &emptyFolderEngine3{}
+	engine := &hookEngine{
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) { return "", nil },
+	}
 	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
 
 	match := models.FileMatchInfo{
@@ -262,7 +223,7 @@ func TestInPlaceNoRenameFolder_Plan_BuildPlanContextError(t *testing.T) {
 		FolderFormat:  "<ID>",
 		RenameFile:    true,
 	}
-	engine := &errEngine{}
+	engine := newErrEngine("template execution failed")
 	strategy := newInPlaceNoRenameFolderStrategy(fs, cfg, nil, engine)
 
 	match := models.FileMatchInfo{

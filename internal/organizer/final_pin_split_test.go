@@ -11,21 +11,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-type plainStatFsReadlink struct{ afero.Fs }
-
-// model Wrapping fixture: report didLstat=false and still advertise readlink.
-func (p plainStatFsReadlink) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	info, err := p.Fs.Stat(name)
-	return info, false, err
-}
-
-func (p plainStatFsReadlink) ReadlinkIfPossible(name string) (string, error) {
-	if lr, ok := p.Fs.(afero.LinkReader); ok {
-		return lr.ReadlinkIfPossible(name)
-	}
-	return "", os.ErrNotExist
-}
-
 // Covers the authorized-link lane refusal leg: classified text does not care
 // (destination is not a regular file) never replaced silently.
 func TestFinalPin_AuthorizedLinkLaneRefuseSymlink(t *testing.T) {
@@ -39,7 +24,15 @@ func TestFinalPin_AuthorizedLinkLaneRefuseSymlink(t *testing.T) {
 	dst := filepath.Join(dir, "out", "X.mp4")
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, os.Symlink(foreign, dst))
-	strategy := newOrganizeStrategy(plainStatFsReadlink{Fs: base}, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	wrapped := &hookLinkReaderFS{
+		hookLstaterFS: newHookLstaterFS(base, &hookLstaterFS{
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		}),
+	}
+	strategy := newOrganizeStrategy(wrapped, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
 		Match:      models.FileMatchInfo{Path: src, Name: "X.mp4", Extension: ".mp4", MovieID: "X"},
 		SourcePath: src,

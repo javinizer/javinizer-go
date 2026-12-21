@@ -2,7 +2,6 @@ package organizer
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -14,190 +13,133 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// errEngine always returns an error from Execute.
-type errEngine struct{}
-
-func (e *errEngine) Execute(_ string, _ *template.Context) (string, error) {
-	return "", errors.New("template execution failed")
-}
-func (e *errEngine) ExecuteWithContext(_ context.Context, _ string, _ *template.Context) (string, error) {
-	return "", errors.New("template execution failed")
-}
-func (e *errEngine) ExecuteWithMaxBytes(_ string, _ *template.Context, _ int) (string, error) {
-	return "", errors.New("template execution failed")
-}
-func (e *errEngine) TruncateTitle(title string, _ int) string      { return title }
-func (e *errEngine) TruncateTitleBytes(title string, _ int) string { return title }
-func (e *errEngine) ValidatePathLength(_ string, _ int) error      { return nil }
-func (e *errEngine) ValidateTags(_ string) error                   { return nil }
-
-// --- resolveBaseFileName: uncovered fallback branches ---
-
-func TestResolveBaseFileName_NoRenameEmptyNameWithPathFallback(t *testing.T) {
-	cfg := &Config{RenameFile: false}
-	engine := template.NewEngine()
-
-	match := models.FileMatchInfo{
-		Name:      ".mp4",
-		Extension: ".mp4",
-		MovieID:   "ABC-123",
-		Path:      "/input/ABC-123.mp4",
-	}
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: "ABC-123"}, match)
-	assert.Equal(t, "ABC-123", result)
-}
-
-func TestResolveBaseFileName_NoRenameEmptyNameNoPathWithMovieID(t *testing.T) {
-	cfg := &Config{RenameFile: false}
-	engine := template.NewEngine()
-
-	match := models.FileMatchInfo{
-		Name:      ".mp4",
-		Extension: ".mp4",
-		MovieID:   "ABC-123",
-		Path:      "",
-	}
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: "ABC-123"}, match)
-	assert.Equal(t, "ABC-123", result)
-}
-
-func TestResolveBaseFileName_NoRenameAllEmpty_ReturnsFile(t *testing.T) {
-	cfg := &Config{RenameFile: false}
-	engine := template.NewEngine()
-
-	match := models.FileMatchInfo{
-		Name:      ".mp4",
-		Extension: ".mp4",
-		MovieID:   "",
-		Path:      "",
-	}
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: ""}, match)
-	assert.Equal(t, "file", result)
-}
-
-func TestResolveBaseFileName_RenameTemplateFailsFallbackToName(t *testing.T) {
-	cfg := &Config{RenameFile: true, FileFormat: "<ID>"}
-	engine := &errEngine{}
-
-	match := models.FileMatchInfo{
-		Name:      "mymovie.mp4",
-		Extension: ".mp4",
-		MovieID:   "",
-	}
-	// Template fails, MovieID is empty, falls back to name
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: ""}, match)
-	assert.Equal(t, "mymovie", result)
-}
-
-func TestResolveBaseFileName_RenameTemplateFailsFallbackToPath(t *testing.T) {
-	cfg := &Config{RenameFile: true, FileFormat: "<ID>"}
-	engine := &errEngine{}
-
-	match := models.FileMatchInfo{
-		Name:      ".mp4",
-		Extension: ".mp4",
-		MovieID:   "",
-		Path:      "/input/mymovie.mp4",
-	}
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: ""}, match)
-	assert.Equal(t, "mymovie", result)
-}
-
-func TestResolveBaseFileName_RenameAllEmpty_ReturnsFile(t *testing.T) {
-	cfg := &Config{RenameFile: true, FileFormat: "<ID>"}
-	engine := &errEngine{}
-
-	match := models.FileMatchInfo{
-		Name:      ".mp4",
-		Extension: ".mp4",
-		MovieID:   "",
-		Path:      "",
-	}
-	result := resolveBaseFileName(cfg, engine, &models.Movie{ID: ""}, match)
-	assert.Equal(t, "file", result)
-}
-
-// --- subtitleFileInfo: uncovered InPlace branch ---
-
-func TestSubtitleFileInfo_InPlaceDifferentFileName(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{OperationMode: operationmode.OperationModeOrganize}
-	o := NewOrganizer(fs, cfg, nil, nil)
-
-	plan := &OrganizePlan{
-		Match: models.FileMatchInfo{
-			Path:      "/source/old-name.mp4",
-			Name:      "old-name.mp4",
-			Extension: ".mp4",
+func TestResolveBaseFileName_FallbackBranches(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    *Config
+		engine template.EngineInterface
+		match  models.FileMatchInfo
+		movie  *models.Movie
+		want   string
+	}{
+		{
+			name:   "no rename empty name with path fallback",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123", Path: "/input/ABC-123.mp4"},
+			movie:  &models.Movie{ID: "ABC-123"},
+			want:   "ABC-123",
 		},
-		TargetDir:  "/source/NewFolder",
-		TargetFile: "ABC-123.mp4",
-		InPlace:    true,
+		{
+			name:   "no rename empty name no path with movie ID",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123"},
+			movie:  &models.Movie{ID: "ABC-123"},
+			want:   "ABC-123",
+		},
+		{
+			name:   "no rename all empty returns file",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "file",
+		},
+		{
+			name:   "rename template fails fallback to name",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: "mymovie.mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "mymovie",
+		},
+		{
+			name:   "rename template fails fallback to path",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", Path: "/input/mymovie.mp4"},
+			movie:  &models.Movie{},
+			want:   "mymovie",
+		},
+		{
+			name:   "rename all empty returns file",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "file",
+		},
 	}
-	info := o.subtitleFileInfo(plan)
-	// InPlace + different filename: path = filepath.Join(TargetDir, oldFileName)
-	assert.Equal(t, filepath.Join("/source/NewFolder", "old-name.mp4"), info.Path)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, resolveBaseFileName(tc.cfg, tc.engine, tc.movie, tc.match))
+		})
+	}
 }
 
-func TestSubtitleFileInfo_InPlaceSameFileName(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{OperationMode: operationmode.OperationModeOrganize}
-	o := NewOrganizer(fs, cfg, nil, nil)
-
-	plan := &OrganizePlan{
-		Match: models.FileMatchInfo{
-			Path:      "/source/ABC-123.mp4",
-			Name:      "ABC-123.mp4",
-			Extension: ".mp4",
+func TestSubtitleFileInfo_Branches(t *testing.T) {
+	o := NewOrganizer(afero.NewMemMapFs(), &Config{OperationMode: operationmode.OperationModeOrganize}, nil, nil)
+	cases := []struct {
+		name     string
+		plan     *OrganizePlan
+		wantPath string
+		wantName string
+	}{
+		{
+			name: "in-place different filename",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Name: "old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: filepath.Join("/source/NewFolder", "old-name.mp4"),
 		},
-		TargetPath: "/source/NewFolder/ABC-123.mp4",
-		TargetDir:  "/source/NewFolder",
-		TargetFile: "ABC-123.mp4",
-		InPlace:    true,
-	}
-	info := o.subtitleFileInfo(plan)
-	// InPlace + same filename: path stays as TargetPath
-	assert.Equal(t, "/source/NewFolder/ABC-123.mp4", info.Path)
-}
-
-func TestSubtitleFileInfo_InPlaceEmptyNameWithPathFallback(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{OperationMode: operationmode.OperationModeOrganize}
-	o := NewOrganizer(fs, cfg, nil, nil)
-
-	plan := &OrganizePlan{
-		Match: models.FileMatchInfo{
-			Path:      "/source/old-name.mp4",
-			Name:      "",
-			Extension: ".mp4",
+		{
+			name: "in-place same filename",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4"},
+				TargetPath: "/source/NewFolder/ABC-123.mp4",
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: "/source/NewFolder/ABC-123.mp4",
 		},
-		TargetDir:  "/source/NewFolder",
-		TargetFile: "ABC-123.mp4",
-		InPlace:    true,
-	}
-	info := o.subtitleFileInfo(plan)
-	// Name empty, fallback to filepath.Base(Path), then "old-name.mp4" != "ABC-123.mp4"
-	assert.Equal(t, filepath.Join("/source/NewFolder", "old-name.mp4"), info.Path)
-}
-
-func TestSubtitleFileInfo_NotInPlace(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{OperationMode: operationmode.OperationModeOrganize}
-	o := NewOrganizer(fs, cfg, nil, nil)
-
-	plan := &OrganizePlan{
-		Match: models.FileMatchInfo{
-			Path:      "/source/old-name.mp4",
-			Name:      "old-name.mp4",
-			Extension: ".mp4",
+		{
+			name: "in-place empty name with path fallback",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: filepath.Join("/source/NewFolder", "old-name.mp4"),
 		},
-		TargetDir:  "/dest/ABC-123",
-		TargetFile: "ABC-123.mp4",
-		InPlace:    false,
+		{
+			name: "not in-place",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Name: "old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/dest/ABC-123",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    false,
+			},
+			wantPath: "/source/old-name.mp4",
+			wantName: "old-name.mp4",
+		},
 	}
-	info := o.subtitleFileInfo(plan)
-	assert.Equal(t, "/source/old-name.mp4", info.Path)
-	assert.Equal(t, "old-name.mp4", info.Name)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := o.subtitleFileInfo(tc.plan)
+			assert.Equal(t, tc.wantPath, info.Path)
+			if tc.wantName != "" {
+				assert.Equal(t, tc.wantName, info.Name)
+			}
+		})
+	}
 }
 
 // --- metadataArtworkStrategy.Plan: empty Name with Path set ---

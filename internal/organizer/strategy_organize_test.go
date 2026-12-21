@@ -295,50 +295,30 @@ func TestOrganizeStrategy_Plan_SubfolderEmpty(t *testing.T) {
 	assert.Equal(t, filepath.ToSlash("/dest/ABC-123/ABC-123.mp4"), filepath.ToSlash(plan.TargetPath), "Empty subfolder should be skipped")
 }
 
-func TestOrganizeStrategy_Execute_MkdirError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	strategy := newOrganizeStrategy(fs, cfg, nil, &MemLinker{})
-
-	fs = afero.NewReadOnlyFs(fs)
-	strategy.fs = fs
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		WillMove:   true,
-		Conflicts:  []PlanConflict{},
-		moveFiles:  true,
+func TestOrganizeStrategy_Execute_Errors(t *testing.T) {
+	cases := []struct {
+		name            string
+		readOnly        bool
+		wantErrContains string
+	}{
+		{"mkdir error", true, "failed to create directory"},
+		{"missing source rename error", false, "no-replace: probe source"},
 	}
 
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err, "Should fail when directory creation is not permitted")
-	assert.Contains(t, err.Error(), "failed to create directory")
-	assert.False(t, result.Moved)
-}
-
-func TestOrganizeStrategy_Execute_RenameError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	cfg := &Config{}
-	strategy := newOrganizeStrategy(fs, cfg, nil, &MemLinker{})
-
-	plan := &OrganizePlan{
-		SourcePath: "/source/ABC-123.mp4",
-		TargetDir:  "/dest/ABC-123",
-		TargetFile: "ABC-123.mp4",
-		TargetPath: "/dest/ABC-123/ABC-123.mp4",
-		WillMove:   true,
-		Conflicts:  []PlanConflict{},
-		moveFiles:  true,
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newOrganizeFixture(t, func(f *organizeFixture) {
+				f.cfg = &Config{}
+				if tc.readOnly {
+					f.fs = afero.NewReadOnlyFs(afero.NewMemMapFs())
+				}
+			})
+			result, err := fx.strategy.Execute(defaultOrganizePlan(LinkModeNone, true))
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErrContains)
+			assert.False(t, result.Moved)
+		})
 	}
-
-	result, err := strategy.Execute(plan)
-	assert.Error(t, err, "Should fail when source file does not exist for rename")
-	// #224: an absent source surfaces via the composite's probe error.
-	assert.Contains(t, err.Error(), "no-replace: probe source")
-	assert.False(t, result.Moved)
 }
 
 func TestOrganizeStrategy_Plan_MultiPart(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/spf13/afero"
@@ -67,24 +66,6 @@ type noFamilyLookup struct{ resultstore.Store }
 func (noFamilyLookup) FindMovieResultForMovieID(string) (*resultstore.MovieResult, error) {
 	return nil, nil
 }
-
-type seqRenameFailFS struct {
-	afero.Fs
-	call   int
-	failOn map[int]bool
-}
-
-func (f *seqRenameFailFS) Rename(oldname, newname string) error {
-	f.call++
-	if f.failOn[f.call] {
-		return errors.New("simulated rename failure")
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-type removeFailFS struct{ afero.Fs }
-
-func (removeFailFS) Remove(string) error { return errors.New("simulated remove failure") }
 
 func seedFamilyResult(store resultstore.Store, path, resultID, movieID, contentID string) {
 	store.UpdateFileResult(path, &resultstore.MovieResult{
@@ -377,13 +358,13 @@ func TestUpdateMovieFamilyCommitFailureRollsBackRelocation(t *testing.T) {
 
 func TestUpdateMovieFamilyRelocationRollbackWarnsOnReverseFailure(t *testing.T) {
 	store, base, _ := familyRelocationSetup(t)
-	fs := &seqRenameFailFS{Fs: base, failOn: map[int]bool{3: true, 4: true}}
+	fs, calls := newCountedSeqRenameFailFS(base, map[int]bool{3: true, 4: true})
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
 	err := m.UpdateMovieFamily(context.Background(), &models.Movie{ID: "SSNI-N9"})
 	require.ErrorContains(t, err, "simulated rename failure")
-	assert.Equal(t, 4, fs.call, "forward pair (2 calls) plus reverse rollback of the already-moved file")
+	assert.Equal(t, 4, *calls, "forward pair (2 calls) plus reverse rollback of the already-moved file")
 }
 
 // codex r33 P1: a stored canonical ID carrying traversal components must
@@ -507,21 +488,9 @@ func TestUpdateMovieFamilyCaseOnlyRekeySkipsOnCaseInsensitiveFS(t *testing.T) {
 
 // r43 P2b: a transient source-stat error aborts the relocation coherently —
 // no commit, no moved bytes, no silent leg drop.
-type statFailSuffixFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f statFailSuffixFS) Stat(name string) (os.FileInfo, error) {
-	if strings.HasSuffix(name, f.suffix) {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Stat(name)
-}
-
 func TestUpdateMovieFamilyRekeyAbortsOnSourceStatError(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
-	fs := statFailSuffixFS{Fs: base, suffix: "SSNI-R1-full.jpg"}
+	fs := newStatFailSuffixFS(base, "SSNI-R1-full.jpg", os.ErrPermission)
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
@@ -601,7 +570,7 @@ func TestUpdateMovieFamilySourceChangeAbortOnWedgedEvictWitness(t *testing.T) {
 
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/J-EW2", 0o755))
-	wedged := createWedgeFS{Fs: fs, contains: ".evict-"}
+	wedged := newCreateWedgeFS(fs, ".evict-")
 	pe := newEditorForStore(store)
 	pe.attachEnv(&posterEditEnv{fs: wedged, tempDir: "/tmp", jobID: "JOB-EW2"})
 	err := pe.UpdateMovieFamily(context.Background(), "SRCW-9", "res-w", &models.Movie{ID: "SRCW-9", Poster: models.PosterState{PosterURL: "https://cook/new.jpg"}}, FamilySaveOptions{})
@@ -616,7 +585,7 @@ func TestUpdateMovieFamilySourceChangeAbortOnWedgedEvictWitness(t *testing.T) {
 func TestEvictStalePosterPairWarnsOnRemoveFailure(t *testing.T) {
 	store, base, dir := familyRelocationSetup(t)
 	pe := newEditorForStore(store)
-	pe.attachEnv(&posterEditEnv{fs: removeFailFS{base}, tempDir: "/tmp", jobID: "JOB-9"})
+	pe.attachEnv(&posterEditEnv{fs: newRemoveFailAllFS(base, "simulated remove failure"), tempDir: "/tmp", jobID: "JOB-9"})
 	m := &LockedMovieOps{pe: pe, movieID: "SSNI-R1"}
 	m.evictStalePosterPair("SSNI-R1", "")
 	_, statErr := base.Stat(filepath.Join(dir, "SSNI-R1.jpg"))

@@ -85,15 +85,6 @@ func waitForWaiter(t *testing.T, tracker *DuplicateTracker, target, src string) 
 	}
 }
 
-// statFaultFs fails every Stat with a non-IsNotExist error, exercising the
-// indeterminate-error branch of PlanSourceExists.
-type statFaultFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *statFaultFs) Stat(string) (os.FileInfo, error) { return nil, f.err }
-
 func TestDuplicateTracker_Grouping(t *testing.T) {
 	t.Run("identical target distinct sources", func(t *testing.T) {
 		forceCasePosture(t, true)
@@ -1166,7 +1157,10 @@ func TestOrganizer_PlanSourceExists(t *testing.T) {
 		// A momentary IO fault is NOT IsNotExist — mirroring validatePlan's
 		// rule, the claim decision defers to validation/execution.
 		org, _ := dupBatchFixture(t)
-		faulty := &statFaultFs{Fs: afero.NewMemMapFs(), err: errors.New("transient io fault")}
+		faulty := &hookFS{
+			Fs:   afero.NewMemMapFs(),
+			stat: func(afero.Fs, string) (os.FileInfo, error) { return nil, errors.New("transient io fault") },
+		}
 		org = NewOrganizer(faulty, org.config, nil, nil)
 		assert.True(t, org.PlanSourceExists(dupPlanFor("/in/A.mkv", "/dest/lib/x.mkv")))
 	})

@@ -91,7 +91,15 @@ func TestCleanupStaleTempDirs_RespectsAdmissionLease(t *testing.T) {
 // The failing-removal leg of processStaleJobDir: error → dir keeps existing.
 func TestProcessStaleJobDir_RemoveFail(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &rmFailFs{Fs: base, victim: "/out/posters/STALEDIR"}
+	fs := &hookFS{
+		Fs: base,
+		remove: func(b afero.Fs, name string) error {
+			if strings.HasPrefix(strings.ReplaceAll(name, "\\", "/"), "/out/posters/STALEDIR") {
+				return errors.New("remove wedged")
+			}
+			return b.Remove(name)
+		},
+	}
 	require.NoError(t, fs.MkdirAll("/out/posters/STALEDIR", 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/out/posters/STALEDIR/x", []byte("x"), 0o644))
 
@@ -103,16 +111,4 @@ func TestProcessStaleJobDir_RemoveFail(t *testing.T) {
 	cleaner := &TempDirCleaner{fs: fs, tempDir: "/out", jobRepo: r}
 	res := cleaner.processStaleJobDir(context.Background(), "/out/posters", "STALEDIR", e)
 	require.False(t, res, "removal failure must not report the dir as cleaned")
-}
-
-type rmFailFs struct {
-	afero.Fs
-	victim string
-}
-
-func (f *rmFailFs) Remove(name string) error {
-	if strings.HasPrefix(strings.ReplaceAll(name, "\\", "/"), f.victim) {
-		return errors.New("remove wedged")
-	}
-	return f.Fs.Remove(name)
 }

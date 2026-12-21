@@ -25,18 +25,6 @@ func (r rescrapeUpsertStubRepo) Upsert(ctx context.Context, m *models.Movie) (*m
 	return r.upsert(ctx, m)
 }
 
-type hookedRescrapeWorkflow struct {
-	stubRescrapeWorkflow
-	onScrape func()
-}
-
-func (h *hookedRescrapeWorkflow) Scrape(ctx context.Context, cmd scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	if h.onScrape != nil {
-		h.onScrape()
-	}
-	return h.stubRescrapeWorkflow.Scrape(ctx, cmd)
-}
-
 func TestReconcileParkedPosterBackups_TimestampedDLBakRestoresSweepsAndRespectsWitness(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	tempDir := t.TempDir()
@@ -322,20 +310,15 @@ func TestApplyPhase_PreservesManualPosterCropAndRescrapeMergeWithMovieRepo(t *te
 					fam = newMovieFamily(store, newKeyedMutexRegistry(), nil, "", "")
 				}
 
-				wf := &hookedRescrapeWorkflow{
-					stubRescrapeWorkflow: stubRescrapeWorkflow{
-						scrapeResult: &scrape.ScrapeResult{Movie: savedScraped.Clone(), Status: scrape.StatusCompleted},
-					},
-					onScrape: func() {
-						if !tc.bumpRev {
-							return
-						}
+				wf := &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+					if tc.bumpRev {
 						_ = store.AtomicUpdateFileResult(filePath, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 							cur.Movie.Title = "Concurrent Winner Edit"
 							return cur, nil
 						})
-					},
-				}
+					}
+					return &scrape.ScrapeResult{Movie: savedScraped.Clone(), Status: scrape.StatusCompleted}, nil, nil
+				}}
 
 				outcome, err := NewRescrapePhase().Rescrape(ctx, rescrapePhaseInputs{
 					WF:        wf,

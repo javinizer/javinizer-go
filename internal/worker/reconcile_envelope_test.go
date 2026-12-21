@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/javinizer/javinizer-go/internal/poster"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -108,14 +109,14 @@ func TestReconcileParkedPosterBackupsWarns(t *testing.T) {
 	base, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "WP-1.jpg"), []byte("live"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "WP-1.jpg.rsbak.a1.b2"), []byte("stale"), 0o644))
-	cl := &TempDirCleaner{fs: removeFailFS{Fs: base}, tempDir: "/tmp", jobRepo: nil}
+	cl := &TempDirCleaner{fs: newRemoveFailAllFS(base, "simulated remove failure"), tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir))
 	_, err := base.Stat(filepath.Join(dir, "WP-1.jpg.rsbak.a1.b2"))
 	assert.NoError(t, err, "wedged remove keeps the litter")
 
 	base2, dir2 := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(base2, filepath.Join(dir2, "WP-2-2-2-full.jpg.rsbak.a1.b2"), []byte("committed"), 0o644))
-	cl2 := &TempDirCleaner{fs: &seqRenameFailFS{Fs: base2, failOn: map[int]bool{1: true}}, tempDir: "/tmp", jobRepo: nil}
+	cl2 := &TempDirCleaner{fs: newSeqRenameFailFS(base2, map[int]bool{1: true}), tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl2.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir2))
 	_, err2 := base2.Stat(filepath.Join(dir2, "WP-2-2-2-full.jpg.rsbak.a1.b2"))
 	assert.NoError(t, err2, "wedged restore keeps the parked copy")
@@ -127,7 +128,7 @@ func TestReconcileParkedTransientCanonStatKeepsBoth(t *testing.T) {
 	fs, dir := witnessFixture(t)
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "TS-1.jpg"), []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "TS-1.jpg.rsbak.a1.b2"), []byte("parked"), 0o644))
-	wedged := statFailSuffixFS{Fs: fs, suffix: "TS-1.jpg"}
+	wedged := newStatFailSuffixFS(fs, "TS-1.jpg", os.ErrPermission)
 	cl := &TempDirCleaner{fs: wedged, tempDir: "/tmp", jobRepo: nil}
 	assert.Equal(t, 0, cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir))
 	_, err := fs.Stat(filepath.Join(dir, "TS-1.jpg"))
@@ -232,7 +233,7 @@ func TestReconcileParkedWitnessBeltEdgeBranches(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "%zz.jpg.rsbak.a1.b2"), []byte("stale"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "OTHER-1.jpg.rsbak.a1.b2"), []byte("restore"), 0o644))
 	// unreadable crop witness: belt content-scan errors out → continue, NO fence
-	fsFailingRead := openFailSuffixFS{Fs: fs, suffix: ".crop-y.json"}
+	fsFailingRead := newOpenFailSuffixFS(fs, ".crop-y.json", "open wedged")
 	clFail := &TempDirCleaner{fs: fsFailingRead, tempDir: "/tmp", jobRepo: nil}
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "RD-1.jpg.rsbak.a1.b2"), []byte("restore"), 0o644))
 	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: nil}

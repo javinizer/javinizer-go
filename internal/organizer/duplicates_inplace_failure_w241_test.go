@@ -30,21 +30,6 @@ const (
 	ipfTarget     = "/pool/shared/ABC-100 vidfile.mkv"
 )
 
-// vanishedOldDirFs reports the owner's old directory as permanently absent —
-// the "source dir vanished post-priming" wedge: planning never stats OldDir
-// (ReadDir lands first), while execute's first act is statting it.
-type vanishedOldDirFs struct {
-	afero.Fs
-	oldDir string
-}
-
-func (p *vanishedOldDirFs) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(p.oldDir) {
-		return nil, &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
-	}
-	return p.Fs.Stat(name)
-}
-
 func ipfMatcher(t *testing.T) matcher.MatcherInterface {
 	t.Helper()
 	m, err := matcher.NewMatcher(&matcher.Config{RegexEnabled: false})
@@ -123,7 +108,15 @@ func TestOrganize_InPlaceVanishedOldDir_PrePublicationReleases(t *testing.T) {
 		}
 		t.Run(mode, func(t *testing.T) {
 			base := afero.NewMemMapFs()
-			poison := &vanishedOldDirFs{Fs: base, oldDir: "/pool/oldA"}
+			poison := &hookFS{
+				Fs: base,
+				stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+					if filepath.Clean(name) == filepath.Clean("/pool/oldA") {
+						return nil, &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
+					}
+					return b.Stat(name)
+				},
+			}
 			org := newIPFOrganizer(t, poison, base, false)
 			tracker := NewDuplicateTracker(false)
 			ipfPrime(tracker)
@@ -215,8 +208,7 @@ func TestOrganize_InPlaceRenameSurvivesRollbackRefusal_Settles(t *testing.T) {
 		}
 		t.Run(mode, func(t *testing.T) {
 			base := afero.NewMemMapFs()
-			// Refuse exactly the rollback rename (shared → oldA), once.
-			poison := &rollbackRefusedFs{Fs: base, old: "/pool/shared", new: "/pool/oldA"}
+			poison, fired := newRollbackRefusedFS(base, "/pool/shared", "/pool/oldA")
 			org := newIPFOrganizer(t, poison, base, true)
 			tracker := NewDuplicateTracker(false)
 			ipfPrime(tracker)
@@ -225,7 +217,7 @@ func TestOrganize_InPlaceRenameSurvivesRollbackRefusal_Settles(t *testing.T) {
 			require.Error(t, errA)
 			assert.False(t, fsutil.PublishCompleted(errA), "the inner publish never landed — refusal class only")
 			require.NotNil(t, resA)
-			assert.True(t, poison.fired.Load(), "the rollback rename was attempted and refused")
+			assert.True(t, fired.Load(), "the rollback rename was attempted and refused")
 			assert.False(t, resA.PrePublication,
 				"a surviving rename is NOT the pre-publication class — journal semantics stand")
 			assert.True(t, resA.InPlaceRenamed, "the directory rename survived on disk")

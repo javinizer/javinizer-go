@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -25,7 +26,9 @@ func TestRescrapeUnpublishedFailuresPreserveCommittedResult(t *testing.T) {
 		wantError string
 		wantRows  int
 	}{
-		{name: "workflow panic", wf: &panicScrapeWorkflow{}, wantError: "intentional test panic", wantRows: 1},
+		{name: "workflow panic", wf: &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			panic("intentional test panic")
+		}}, wantError: "intentional test panic", wantRows: 1},
 		{name: "nil scrape result", wf: &stubRescrapeWorkflow{}},
 		{name: "commit failure", wf: &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: &models.Movie{ID: "NEW-001", Title: "Uncommitted"}}}, commitErr: commitErr, wantError: commitErr.Error(), wantRows: 1},
 	} {

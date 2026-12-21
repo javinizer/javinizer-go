@@ -202,7 +202,14 @@ func TestRun_Miss_NoWorkflow(t *testing.T) {
 func TestRun_Miss_NoBatchConfig(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
-	job.deps.WF = &noopWorkflowForMissTest{}
+	job.deps.WF = &funcWorkflow{
+		scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			return &scrape.ScrapeResult{Status: scrape.StatusCompleted}, nil, nil
+		},
+		applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+			return &workflow.ApplyResult{}, nil
+		},
+	}
 
 	err := newStandaloneJobFromBatchJob(job).Run(context.Background())
 	require.Error(t, err)
@@ -254,7 +261,14 @@ func TestStartApply_Miss_CfgWFOverride(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
 	job.deps.BatchCfg = BatchJobConfig{MaxWorkers: 1}
-	job.deps.WF = &noopWorkflowForMissTest{}
+	job.deps.WF = &funcWorkflow{
+		scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			return &scrape.ScrapeResult{Status: scrape.StatusCompleted}, nil, nil
+		},
+		applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+			return &workflow.ApplyResult{}, nil
+		},
+	}
 
 	// StartApply requires Completed status (API-1+2: CAS fix for double-start race)
 	job.controller.markStarted(models.JobStatusPending, JobPhaseScrape, func() {})
@@ -276,28 +290,15 @@ func TestStartScrape_Miss_CfgWFOverride(t *testing.T) {
 	jq := NewJobStore(nil, nil, nil, "", nil, nil)
 	job := jq.CreateJobBatch([]string{"file1.mp4"})
 	job.deps.BatchCfg = BatchJobConfig{MaxWorkers: 1}
-	job.deps.WF = &noopWorkflowForMissTest{}
+	job.deps.WF = &funcWorkflow{
+		scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+			return &scrape.ScrapeResult{Status: scrape.StatusCompleted}, nil, nil
+		},
+		applyFn: func(context.Context, workflow.ApplyCmd) (*workflow.ApplyResult, error) {
+			return &workflow.ApplyResult{}, nil
+		},
+	}
 
 	err := job.Controller().StartScrape(context.Background(), []string{"file1.mp4"}, ScrapePhaseConfig{})
 	require.NoError(t, err)
-}
-
-// --- noop workflow for testing ---
-
-type noopWorkflowForMissTest struct{}
-
-func (n *noopWorkflowForMissTest) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	return &scrape.ScrapeResult{Status: scrape.StatusCompleted}, nil, nil
-}
-func (n *noopWorkflowForMissTest) Apply(_ context.Context, _ workflow.ApplyCmd) (*workflow.ApplyResult, error) {
-	return &workflow.ApplyResult{}, nil
-}
-func (n *noopWorkflowForMissTest) Preview(_ context.Context, _ workflow.PreviewCmd) (*workflow.PreviewResult, error) {
-	return nil, nil
-}
-func (n *noopWorkflowForMissTest) Compare(_ context.Context, _ workflow.CompareCmd) (*workflow.CompareResult, error) {
-	return nil, nil
-}
-func (n *noopWorkflowForMissTest) ScanAndMatch(_ context.Context, _ workflow.ScanAndMatchCmd) (*workflow.ScanAndMatchResult, error) {
-	return nil, nil
 }

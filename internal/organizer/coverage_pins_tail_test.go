@@ -127,7 +127,7 @@ func TestTailPin_AuthorizedLinkInspectError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
 	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
 
-	wrapped := &statFails{Fs: fs} // fails any filename containing fail-me
+	wrapped := newStatFailBaseFS(fs, "fail-me.mp4")
 	strategy := newOrganizeStrategy(wrapped, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
 	plan := &OrganizePlan{
 		Match:      models.FileMatchInfo{Path: src, Name: "fail-me.mp4", Extension: ".mp4", MovieID: "L"},

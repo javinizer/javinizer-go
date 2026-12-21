@@ -46,25 +46,24 @@ import (
 // cross-device leg (stage, bound publish, source cleanup) — and exactly the
 // post-publish source removal refuses. The staged publish's own rename
 // (staged → dst) delegates normally, as does every unrelated Remove.
-type partialPublishWedgeFs struct {
-	afero.Fs
-	src, dst     string
-	removeFailed bool
-}
-
-func (w *partialPublishWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(w.src) && filepath.Clean(newname) == filepath.Clean(w.dst) {
-		return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
-	}
-	return w.Fs.Rename(oldname, newname)
-}
-
-func (w *partialPublishWedgeFs) Remove(name string) error {
-	if filepath.Clean(name) == filepath.Clean(w.src) && !w.removeFailed {
-		w.removeFailed = true
-		return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
-	}
-	return w.Fs.Remove(name)
+func newPartialPublishWedgeFS(base afero.Fs, src, dst string) (*hookFS, *bool) {
+	removeFailed := false
+	return &hookFS{
+		Fs: base,
+		rename: func(b afero.Fs, oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean(src) && filepath.Clean(newname) == filepath.Clean(dst) {
+				return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
+			}
+			return b.Rename(oldname, newname)
+		},
+		remove: func(b afero.Fs, name string) error {
+			if filepath.Clean(name) == filepath.Clean(src) && !removeFailed {
+				removeFailed = true
+				return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
+			}
+			return b.Remove(name)
+		},
+	}, &removeFailed
 }
 
 func TestForceOverwriteAudit_PartialPublishCrumb_OrganizeMoveLane(t *testing.T) {
@@ -79,7 +78,7 @@ func TestForceOverwriteAudit_PartialPublishCrumb_OrganizeMoveLane(t *testing.T) 
 		require.NoError(t, afero.WriteFile(base, src, []byte("winner-bytes"), 0o644))
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o755))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("resident-bytes"), 0o644))
-		wedge := &partialPublishWedgeFs{Fs: base, src: src, dst: dst}
+		wedge, removeFailed := newPartialPublishWedgeFS(base, src, dst)
 		org := NewOrganizer(wedge, &Config{
 			FolderFormat:  "<ID>",
 			FileFormat:    "<ID>",
@@ -91,7 +90,7 @@ func TestForceOverwriteAudit_PartialPublishCrumb_OrganizeMoveLane(t *testing.T) 
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, fsutil.ErrPublishCompleted),
 			"the publish-completed typing propagates — Apply journals this as an event nonetheless")
-		require.True(t, wedge.removeFailed, "the wedge really fired at the post-publish source removal")
+		require.True(t, *removeFailed, "the wedge really fired at the post-publish source removal")
 		require.NotNil(t, result)
 		assert.False(t, result.Moved,
 			"the source is retained — this is NOT a clean move and must never journal as one")
@@ -117,7 +116,7 @@ func TestForceOverwriteAudit_PartialPublishCrumb_OrganizeMoveLane(t *testing.T) 
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/in", 0o755))
 		require.NoError(t, afero.WriteFile(base, src, []byte("winner-bytes"), 0o644))
-		wedge := &partialPublishWedgeFs{Fs: base, src: src, dst: dst}
+		wedge, _ := newPartialPublishWedgeFS(base, src, dst)
 		org := NewOrganizer(wedge, &Config{
 			FolderFormat:  "<ID>",
 			FileFormat:    "<ID>",
@@ -153,7 +152,7 @@ func TestForceOverwriteAudit_PartialPublishCrumb_InPlaceLanes(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, src, []byte("a-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/pool/mixed/DEF-999 other.mkv", []byte("other-tenant"), 0o644))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("resident-bytes"), 0o644))
-		wedge := &partialPublishWedgeFs{Fs: base, src: src, dst: dst}
+		wedge, _ := newPartialPublishWedgeFS(base, src, dst)
 		org := NewOrganizer(wedge, cfg, nil, ipfMatcher(t))
 
 		result, err := org.Organize(context.Background(), OrganizeCmd{
@@ -192,7 +191,7 @@ func TestForceOverwriteAudit_PartialPublishCrumb_InPlaceLanes(t *testing.T) {
 		require.NoError(t, base.MkdirAll("/pool", 0o755))
 		require.NoError(t, afero.WriteFile(base, src, []byte("a-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("resident-bytes"), 0o644))
-		wedge := &partialPublishWedgeFs{Fs: base, src: src, dst: dst}
+		wedge, _ := newPartialPublishWedgeFS(base, src, dst)
 		org := NewOrganizer(wedge, cfg, nil, nil)
 
 		result, err := org.Organize(context.Background(), OrganizeCmd{

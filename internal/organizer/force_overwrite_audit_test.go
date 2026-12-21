@@ -280,26 +280,24 @@ func TestForceOverwriteAudit_DuplicateSkip_NoDoubleWarn(t *testing.T) {
 // just before the SECOND probe — the execute-time classification — answers.
 // With plan-time crumb evidence (pre-fix) the wedge was invisible to the
 // execute legs; the execute-keyed crumb must observe it.
-type toctouWedgeFs struct {
-	afero.Fs
-	target string
-	probes int
-	wedge  func(fs afero.Fs)
-}
-
-func (w *toctouWedgeFs) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	if filepath.Clean(path) == filepath.Clean(w.target) {
-		w.probes++
-		if w.probes == 2 && w.wedge != nil {
-			w.wedge(w.Fs)
-			w.wedge = nil
-		}
-	}
-	if lst, ok := w.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(path)
-	}
-	info, err := w.Fs.Stat(path)
-	return info, false, err
+func newToctouWedgeFS(base afero.Fs, target string, wedge func(fs afero.Fs)) (*hookLstaterFS, *int) {
+	probes := 0
+	return newHookLstaterFS(base, &hookLstaterFS{
+		lstat: func(b afero.Fs, path string) (os.FileInfo, bool, error) {
+			if filepath.Clean(path) == filepath.Clean(target) {
+				probes++
+				if probes == 2 && wedge != nil {
+					wedge(b)
+					wedge = nil
+				}
+			}
+			if lst, ok := b.(afero.Lstater); ok {
+				return lst.LstatIfPossible(path)
+			}
+			info, err := b.Stat(path)
+			return info, false, err
+		},
+	}), &probes
 }
 
 // forceAuditPlan runs the EXACT plan the fused seam computes, then returns it
@@ -424,10 +422,10 @@ func TestForceOverwriteAudit_TOCTOU_FusedWedge(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/in", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("winner-bytes"), 0o644))
-		wedge := &toctouWedgeFs{Fs: base, target: dst, wedge: func(fs afero.Fs) {
+		wedge, probes := newToctouWedgeFS(base, dst, func(fs afero.Fs) {
 			require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
 			require.NoError(t, afero.WriteFile(fs, dst, []byte("late-resident"), 0o644))
-		}}
+		})
 		org := NewOrganizer(wedge, fusedCfg(), nil, nil)
 
 		result, err := org.Organize(context.Background(), forceAuditCmd("/in/A.mkv", true, true))
@@ -435,7 +433,7 @@ func TestForceOverwriteAudit_TOCTOU_FusedWedge(t *testing.T) {
 		require.True(t, result.Moved)
 		require.Len(t, result.Warnings, 1, "the execute-time classification saw the wedged-in occupant")
 		assert.Equal(t, authorizedOverwriteWarning(dst), filepath.ToSlash(result.Warnings[0]))
-		assert.GreaterOrEqual(t, wedge.probes, 2, "the wedge really fired between plan and execute")
+		assert.GreaterOrEqual(t, *probes, 2, "the wedge really fired between plan and execute")
 		content, readErr := afero.ReadFile(base, dst)
 		require.NoError(t, readErr)
 		assert.Equal(t, []byte("winner-bytes"), content)
@@ -445,10 +443,10 @@ func TestForceOverwriteAudit_TOCTOU_FusedWedge(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll("/in", 0o755))
 		require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("winner-bytes"), 0o644))
-		wedge := &toctouWedgeFs{Fs: base, target: dst, wedge: func(fs afero.Fs) {
+		wedge, _ := newToctouWedgeFS(base, dst, func(fs afero.Fs) {
 			require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
 			require.NoError(t, afero.WriteFile(fs, dst, []byte("late-resident"), 0o644))
-		}}
+		})
 		org := NewOrganizer(wedge, fusedCfg(), nil, nil)
 
 		result, err := org.Organize(context.Background(), forceAuditCmd("/in/A.mkv", true, false))
@@ -464,9 +462,9 @@ func TestForceOverwriteAudit_TOCTOU_FusedWedge(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("winner-bytes"), 0o644))
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o755))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("plan-time-resident"), 0o644))
-		wedge := &toctouWedgeFs{Fs: base, target: dst, wedge: func(fs afero.Fs) {
+		wedge, _ := newToctouWedgeFS(base, dst, func(fs afero.Fs) {
 			require.NoError(t, fs.Remove(dst))
-		}}
+		})
 		org := NewOrganizer(wedge, fusedCfg(), nil, nil)
 
 		result, err := org.Organize(context.Background(), forceAuditCmd("/in/A.mkv", true, true))
@@ -510,12 +508,10 @@ func TestForceOverwriteAudit_BatchDup_TOCTOUInterplay(t *testing.T) {
 	t.Run("winner occupied only at execute: crumb lands on the winner, dup warning on the loser", func(t *testing.T) {
 		forceCasePosture(t, true)
 		base := afero.NewMemMapFs()
-		wedge := &toctouWedgeFs{Fs: base, target: dst, wedge: func(fs afero.Fs) {
-			// Both plans see a VACANT destination; the winner's execute-classify
-			// probe plants the occupant mid-flight (false-negative wedge).
+		wedge, _ := newToctouWedgeFS(base, dst, func(fs afero.Fs) {
 			require.NoError(t, fs.MkdirAll(filepath.Dir(dst), 0o755))
 			require.NoError(t, afero.WriteFile(fs, dst, []byte("late-resident"), 0o644))
-		}}
+		})
 		org := batchOrg(wedge)
 		tracker := NewDuplicateTracker(false)
 
@@ -543,9 +539,9 @@ func TestForceOverwriteAudit_BatchDup_TOCTOUInterplay(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o755))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("plan-time-resident"), 0o644))
-		wedge := &toctouWedgeFs{Fs: base, target: dst, wedge: func(fs afero.Fs) {
+		wedge, _ := newToctouWedgeFS(base, dst, func(fs afero.Fs) {
 			require.NoError(t, fs.Remove(dst))
-		}}
+		})
 		org := batchOrg(wedge)
 		tracker := NewDuplicateTracker(false)
 

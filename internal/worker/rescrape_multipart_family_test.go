@@ -15,17 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fixedMovieRescrapeWF struct {
-	stubRescrapeWF
-	movie    *models.Movie
-	duringFn func()
-}
-
-func (s *fixedMovieRescrapeWF) Scrape(_ context.Context, _ scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
-	if s.duringFn != nil {
-		s.duringFn()
-	}
-	return &scrape.ScrapeResult{Movie: s.movie.Clone(), Status: scrape.StatusCompleted}, &workflow.OrchestrationMeta{}, nil
+func newFixedMovieRescrapeWF(movie *models.Movie, duringFn func()) *funcWorkflow {
+	return &funcWorkflow{scrapeFn: func(context.Context, scrape.ScrapeCmd) (*scrape.ScrapeResult, *workflow.OrchestrationMeta, error) {
+		if duringFn != nil {
+			duringFn()
+		}
+		return &scrape.ScrapeResult{Movie: movie.Clone(), Status: scrape.StatusCompleted}, &workflow.OrchestrationMeta{}, nil
+	}}
 }
 
 const (
@@ -62,7 +58,7 @@ func newMultipartFamilyJob(t *testing.T, scraped *models.Movie) *BatchJob {
 	job := jq.CreateJobBatch([]string{familyCD1, familyCD2, familyXYZ})
 	job.results.LoadResultsRaw(results, fmi)
 	job.results.RebuildIndexes()
-	job.SetWorkflow(&fixedMovieRescrapeWF{movie: scraped})
+	job.SetWorkflow(newFixedMovieRescrapeWF(scraped, nil))
 	return job
 }
 
@@ -123,16 +119,15 @@ func TestRescrape_MultipartFamily_UpdatesEveryPart(t *testing.T) {
 // A part changed while the scrape ran must not be overwritten, and the other
 // part must not move on alone.
 func TestRescrape_MultipartFamily_SiblingChangedDuringScrapeConflicts(t *testing.T) {
-	wf := &fixedMovieRescrapeWF{movie: &models.Movie{ID: "ABC-001", Title: "NEW TITLE"}}
-	job := newMultipartFamilyJob(t, wf.movie)
-	job.SetWorkflow(wf)
-	wf.duringFn = func() {
+	movie := &models.Movie{ID: "ABC-001", Title: "NEW TITLE"}
+	job := newMultipartFamilyJob(t, movie)
+	job.SetWorkflow(newFixedMovieRescrapeWF(movie, func() {
 		require.NoError(t, job.results.AtomicUpdateFileResult(familyCD2, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 			next := cur.Clone()
 			next.Movie.Title = "CONCURRENT EDIT"
 			return next, nil
 		}))
-	}
+	}))
 
 	out, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{MovieID: "ABC-001", FilePath: familyCD1, SelectedScrapers: []string{"x"}})
 	require.NoError(t, err)
@@ -188,14 +183,12 @@ func TestRescrape_MultipartFamily_BeforeCommitUpdatesReachSiblings(t *testing.T)
 		job := jq.CreateJobBatch([]string{familyCD1, familyCD2})
 		job.results.LoadResultsRaw(results, fmi)
 		job.results.RebuildIndexes()
-		job.SetWorkflow(&fixedMovieRescrapeWF{
-			movie: &models.Movie{
-				ID:        "ABC-001",
-				ContentID: "abc001",
-				Title:     "NEW TITLE",
-				Credits:   savedCredits,
-			},
-		})
+		job.SetWorkflow(newFixedMovieRescrapeWF(&models.Movie{
+			ID:        "ABC-001",
+			ContentID: "abc001",
+			Title:     "NEW TITLE",
+			Credits:   savedCredits,
+		}, nil))
 
 		out, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
 			MovieID:          "ABC-001",
@@ -249,16 +242,13 @@ func TestRescrape_MultipartFamily_BeforeCommitUpdatesReachSiblings(t *testing.T)
 		job := jq.CreateJobBatch([]string{familyCD1, familyCD2})
 		job.results.LoadResultsRaw(results, fmi)
 		job.results.RebuildIndexes()
-		job.SetWorkflow(&fixedMovieRescrapeWF{
-			movie: &models.Movie{ID: "ABC-001", ContentID: "abc001", Title: "NEW TITLE"},
-			duringFn: func() {
-				require.NoError(t, job.results.AtomicUpdateFileResult(familyCD2, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
-					next := cur.Clone()
-					next.Movie.Title = "CONCURRENT EDIT"
-					return next, nil
-				}))
-			},
-		})
+		job.SetWorkflow(newFixedMovieRescrapeWF(&models.Movie{ID: "ABC-001", ContentID: "abc001", Title: "NEW TITLE"}, func() {
+			require.NoError(t, job.results.AtomicUpdateFileResult(familyCD2, func(cur *resultstore.MovieResult) (*resultstore.MovieResult, error) {
+				next := cur.Clone()
+				next.Movie.Title = "CONCURRENT EDIT"
+				return next, nil
+			}))
+		}))
 
 		out, err := job.Controller().Rescrape(context.Background(), RescrapeCmd{
 			MovieID:          "ABC-001",

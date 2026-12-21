@@ -123,26 +123,18 @@ func TestInPlaceStrategy_SiblingCollision_NeverIllegalClobber(t *testing.T) {
 	}
 }
 
-// renameHookFs injects a rival destination write immediately after a specific rename
-// completes — deterministically reproducing the interleaving the up-front TargetPath
-// lock guards against (a writer placing a different file at the inner target between
-// the directory rename and the inner file step).
-type renameHookFs struct {
-	afero.Fs
-	onAfterRename func(oldPath, newPath string)
-}
-
-func (f *renameHookFs) Rename(oldPath, newPath string) error {
-	err := f.Fs.Rename(oldPath, newPath)
-	if err == nil && f.onAfterRename != nil {
-		f.onAfterRename(oldPath, newPath)
-	}
-	return err
-}
-
 func TestInPlaceStrategy_RivalWrittenMidSequence_NeverClobbered(t *testing.T) {
 	base := afero.NewMemMapFs()
-	hook := &renameHookFs{Fs: base}
+	hook := &hookFS{
+		Fs: base,
+		rename: func(b afero.Fs, oldPath, newPath string) error {
+			err := b.Rename(oldPath, newPath)
+			if err == nil && newPath == "/new" {
+				_ = afero.WriteFile(base, "/new/ABC-777-renamed.mp4", []byte("rival"), 0644)
+			}
+			return err
+		},
+	}
 	cfg := &Config{OperationMode: operationmode.OperationModeInPlace, FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
 	strategy := newInPlaceStrategy(hook, cfg, nil, nil)
 
@@ -156,11 +148,6 @@ func TestInPlaceStrategy_RivalWrittenMidSequence_NeverClobbered(t *testing.T) {
 		InPlace:    true,
 		OldDir:     "/old",
 		Match:      models.FileMatchInfo{Path: "/old/ABC-777.mp4", Name: "ABC-777.mp4"},
-	}
-	hook.onAfterRename = func(_, newPath string) {
-		if newPath == "/new" {
-			_ = afero.WriteFile(base, "/new/ABC-777-renamed.mp4", []byte("rival"), 0644)
-		}
 	}
 
 	result, err := strategy.Execute(plan)
