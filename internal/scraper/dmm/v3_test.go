@@ -3,8 +3,6 @@ package dmm
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -94,21 +92,6 @@ func TestStripANSICodesV3_DMM(t *testing.T) {
 	err := json.Unmarshal([]byte(input), &result)
 	require.NoError(t, err)
 	assert.Equal(t, "Test Movie", result["name"])
-}
-
-// dmmMockTransport is a mock transport for testing
-type dmmMockTransport struct {
-	response   string
-	statusCode int
-}
-
-func (mt *dmmMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
 }
 
 // TestStripRentalSuffixV3 tests stripRentalSuffix

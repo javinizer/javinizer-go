@@ -45,7 +45,7 @@ func TestPreferPrefixedVideoPathID(t *testing.T) {
 
 func TestScrapeURL_PreservesPrefixedVideoPathID(t *testing.T) {
 	const raw = "https://www.jav321.com/video/261ara-193"
-	client := resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	client := resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body := `<html><body><div class="panel-heading"><h3>Riri-chan ara-193</h3></div><b>品番</b>: ara-193<br></body></html>`
 		return &http.Response{
 			StatusCode: http.StatusOK,

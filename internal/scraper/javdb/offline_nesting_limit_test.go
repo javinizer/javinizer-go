@@ -13,10 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type nestingLimitTransport func(*http.Request) (*http.Response, error)
-
-func (f nestingLimitTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // x/net/html's documented 512-node limit includes implied html/body nodes.
 // These fixtures are only about 2KB and do not require a failing reader seam.
 func TestOfflineHTMLNestingLimit(t *testing.T) {
@@ -27,7 +23,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	t.Run("direct detail", func(t *testing.T) {
 		s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 		calls := 0
-		s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+		s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			calls++
 			return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 		}))
@@ -43,7 +39,7 @@ func TestOfflineNestingLimitJavDBSearchAndRetry(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 			calls, details := 0, 0
-			s.Client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				body := strings.Repeat("<dl>", 511)
 				if req.URL.Path == "/search" && mode != "search parse" {

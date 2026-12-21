@@ -2,9 +2,7 @@ package mediainfo
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
-	"math"
 	"os"
 	"testing"
 
@@ -17,9 +15,7 @@ func writeEBMLUint(id uint32, val uint64) []byte {
 }
 
 func writeEBMLFloat(id uint32, val float64) []byte {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], math.Float64bits(val))
-	return writeEBMLElement(id, buf[:])
+	return writeEBMLElement(id, encodeEBMLFloat64(val))
 }
 
 func writeEBMLString(id uint32, val string) []byte {
@@ -73,14 +69,7 @@ func encodeEBMLSize(size uint64) []byte {
 }
 
 func encodeEBMLUint(val uint64) []byte {
-	if val == 0 {
-		return []byte{0}
-	}
-	var buf []byte
-	for v := val; v > 0; v >>= 8 {
-		buf = append([]byte{byte(v)}, buf...)
-	}
-	return buf
+	return encodeEBMLUintMin(val)
 }
 
 func TestParseSegmentInfo(t *testing.T) {

@@ -96,7 +96,9 @@ func TestMiss2_ScrapeURL_RateLimiterError(t *testing.T) {
 func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTJB{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -117,7 +119,9 @@ func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 func TestMiss2_Search_FetchError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTJB{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -306,41 +310,4 @@ func buildJavbusDetailHTML(id, title, date, maker string, genres, actresses []st
 <a class="bigImage" href="%s"><img src="%s"/></a>
 <div id="sample-waterfall">%s</div>
 </body></html>`, id, title, id, date, maker, genreHTML, actressHTML, coverURL, coverURL, screenshotHTML)
-}
-
-// --- newJBTestScraper creates a test scraper pointing to a httptest server ---
-
-func newJBTestScraper(server *httptest.Server, enabled bool) *scraper {
-	client := resty.New()
-	client.SetTransport(&missRoundTripperJB{server: server})
-	client.SetTimeout(5 * time.Second)
-
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     enabled,
-			BaseURL:     "https://www.javbus.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, Language: "ja", BaseURL: "https://www.javbus.com"},
-		},
-		language: "ja",
-	}
-}
-
-type missRoundTripperJB struct {
-	server *httptest.Server
-}
-
-func (rt *missRoundTripperJB) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	proxyReq.Host = rt.server.Listener.Addr().String()
-	return http.DefaultTransport.RoundTrip(proxyReq)
-}
-
-type errorRTJB struct{}
-
-func (rt *errorRTJB) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }

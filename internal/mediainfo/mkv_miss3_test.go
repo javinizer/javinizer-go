@@ -1,8 +1,6 @@
 package mediainfo
 
 import (
-	"encoding/binary"
-	"math"
 	"os"
 	"testing"
 
@@ -315,21 +313,11 @@ func writeEBMLSize(size uint64) []byte {
 }
 
 func uintData(v uint64) []byte {
-	if v == 0 {
-		return []byte{0}
-	}
-	// Determine minimum bytes
-	var buf []byte
-	for b := v; b > 0; b >>= 8 {
-		buf = append([]byte{byte(b)}, buf...)
-	}
-	return buf
+	return encodeEBMLUintMin(v)
 }
 
 func floatData(v float64) []byte {
-	b := make([]byte, 8)
-	binary.BigEndian.PutUint64(b, math.Float64bits(v))
-	return b
+	return encodeEBMLFloat64(v)
 }
 
 func stringData(s string) []byte {

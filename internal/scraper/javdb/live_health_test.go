@@ -95,10 +95,6 @@ func TestJavDBLiveHealth(t *testing.T) {
 	}
 }
 
-type javdbHealthTransport func(*http.Request) (*http.Response, error)
-
-func (f javdbHealthTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestJavDBHealthResponseClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want string
@@ -147,7 +143,7 @@ func TestJavDBHealthNoFalseGreen(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, Timeout: 1}, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 			defer s.Close()
 			calls := 0
-			s.Client.SetTransport(javdbHealthTransport(func(r *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if tc.transportError {
 					return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("fixture unavailable")}

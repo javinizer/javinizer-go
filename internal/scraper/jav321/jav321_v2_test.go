@@ -2,10 +2,7 @@ package jav321
 
 import (
 	"context"
-	"io"
-	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -15,40 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type j321RoundTripper struct {
-	responses map[string]string
-}
-
-func (rt *j321RoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Check for POST requests (search)
-	if req.Method == "POST" && req.URL.Path == "/search" {
-		if body, ok := rt.responses["/search"]; ok {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	for path, body := range rt.responses {
-		if strings.Contains(req.URL.String(), path) || strings.Contains(path, req.URL.Path) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -72,11 +35,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&j321RoundTripper{
-		responses: map[string]string{
-			"/video/IPX-123": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"/video/IPX-123": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -138,12 +99,10 @@ func TestSearchV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&j321RoundTripper{
-		responses: map[string]string{
-			"/search":        searchResultHTML,
-			"/video/IPX-456": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"/search":        searchResultHTML,
+		"/video/IPX-456": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -218,11 +177,9 @@ func TestExtractIDFromURLV2(t *testing.T) {
 // TestFetchPageCtxV2 tests fetchPageCtx
 func TestFetchPageCtxV2(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&j321RoundTripper{
-		responses: map[string]string{
-			"/test": "<html><body>hello</body></html>",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"/test": "<html><body>hello</body></html>",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

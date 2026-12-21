@@ -48,21 +48,19 @@ func TestSearchV3_SuccessWithMockServer(t *testing.T) {
 	callCount := 0
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &jlMockTransport{
-		handler: func(req *http.Request) (*http.Response, error) {
-			callCount++
-			body := searchResultHTML
-			if callCount > 1 {
-				body = detailHTML
-			}
-			return &http.Response{
-				StatusCode: 200,
-				Header:     http.Header{"Content-Type": []string{"text/html"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		},
-	}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		callCount++
+		body := searchResultHTML
+		if callCount > 1 {
+			body = detailHTML
+		}
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -100,16 +98,14 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &jlMockTransport{
-		handler: func(req *http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: 200,
-				Header:     http.Header{"Content-Type": []string{"text/html"}},
-				Body:       io.NopCloser(strings.NewReader(detailHTML)),
-				Request:    req,
-			}, nil
-		},
-	}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader(detailHTML)),
+			Request:    req,
+		}, nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -130,19 +126,17 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 // Verify a direct-page HTTP failure without contacting the live site.
 func TestScrapeURLV3_FetchError(t *testing.T) {
 	requests := 0
-	client := resty.New().SetTransport(&jlMockTransport{
-		handler: func(req *http.Request) (*http.Response, error) {
-			requests++
-			assert.Equal(t, http.MethodGet, req.Method)
-			assert.Equal(t, "http://www.javlibrary.com/en/?v=test", req.URL.String())
-			return &http.Response{
-				StatusCode: http.StatusForbidden,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(strings.NewReader("forbidden")),
-				Request:    req,
-			}, nil
-		},
-	})
+	client := resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		assert.Equal(t, http.MethodGet, req.Method)
+		assert.Equal(t, "http://www.javlibrary.com/en/?v=test", req.URL.String())
+		return &http.Response{
+			StatusCode: http.StatusForbidden,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("forbidden")),
+			Request:    req,
+		}, nil
+	}))
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			Client:      client,
@@ -196,16 +190,14 @@ func TestSearchV3_Disabled(t *testing.T) {
 func TestScrapeURLV3_NoVideoInfo(t *testing.T) {
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &jlMockTransport{
-		handler: func(req *http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: 200,
-				Header:     http.Header{"Content-Type": []string{"text/html"}},
-				Body:       io.NopCloser(strings.NewReader(`<html><body>No video info here</body></html>`)),
-				Request:    req,
-			}, nil
-		},
-	}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader(`<html><body>No video info here</body></html>`)),
+			Request:    req,
+		}, nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -226,16 +218,14 @@ func TestScrapeURLV3_NoVideoInfo(t *testing.T) {
 func TestFetchPageCtxV3_Non200Status(t *testing.T) {
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &jlMockTransport{
-		handler: func(req *http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: 403,
-				Header:     http.Header{"Content-Type": []string{"text/html"}},
-				Body:       io.NopCloser(strings.NewReader("forbidden")),
-				Request:    req,
-			}, nil
-		},
-	}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 403,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader("forbidden")),
+			Request:    req,
+		}, nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -325,13 +315,4 @@ func TestCloseV3_WithFlareSolverr(t *testing.T) {
 		flaresolverr: nil,
 	}
 	assert.NoError(t, scraper.Close())
-}
-
-// jlMockTransport is a mock transport for testing
-type jlMockTransport struct {
-	handler func(req *http.Request) (*http.Response, error)
-}
-
-func (mt *jlMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return mt.handler(req)
 }

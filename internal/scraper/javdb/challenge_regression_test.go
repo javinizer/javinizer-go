@@ -42,7 +42,7 @@ func TestJavDBCloudflareAmbientMarkersNotFlaggedAsChallenge(t *testing.T) {
 		require.NotNil(t, s.flaresolverr)
 		t.Cleanup(func() { require.NoError(t, s.Close()) })
 
-		s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     make(http.Header),
@@ -87,7 +87,7 @@ func TestJavDBCloudflareAmbientMarkersNotFlaggedAsChallenge(t *testing.T) {
 		require.NotNil(t, s.flaresolverr)
 		t.Cleanup(func() { require.NoError(t, s.Close()) })
 
-		s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusForbidden,
 				Header:     make(http.Header),

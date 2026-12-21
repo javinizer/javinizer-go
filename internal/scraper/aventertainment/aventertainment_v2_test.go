@@ -2,9 +2,6 @@ package aventertainment
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -14,29 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type aveRoundTripper struct {
-	responses map[string]string
-}
-
-func (rt *aveRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	for path, body := range rt.responses {
-		if strings.Contains(req.URL.String(), path) || strings.Contains(path, req.URL.Path) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -59,11 +33,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&aveRoundTripper{
-		responses: map[string]string{
-			"aventertainments.com": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"aventertainments.com": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -137,11 +109,9 @@ func TestCanHandleURLV2(t *testing.T) {
 // TestFetchPageCtxV2 tests fetchPageCtx
 func TestFetchPageCtxV2(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&aveRoundTripper{
-		responses: map[string]string{
-			"aventertainments.com/test": "<html><body>hello</body></html>",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"aventertainments.com/test": "<html><body>hello</body></html>",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

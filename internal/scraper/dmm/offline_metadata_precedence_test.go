@@ -31,7 +31,7 @@ func TestOfflineMetadataCastRejectsInvalidIDsAndMergesDuplicates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestDMMScraper(t)
 			requests := 0
-			s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				requests++
 				t.Errorf("cast with supplied thumbnails must not fetch %s", r.URL)
 				return nil, fmt.Errorf("unexpected cast request")
@@ -84,7 +84,7 @@ func TestOfflineMetadataStructuredScreenshotsAndPortraitWin(t *testing.T) {
 	s := newTestDMMScraper(t)
 	var mu sync.Mutex
 	var requests []string
-	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		requests = append(requests, r.Method+" "+r.URL.String())
 		mu.Unlock()
@@ -127,12 +127,12 @@ func TestOfflineMetadataLegacySeriesPreservesLinkText(t *testing.T) {
 func TestExtractMediaFieldsProbesPosterWithMediaClient(t *testing.T) {
 	const cover = "https://awsimgsrc.dmm.com/dig/digital/video/abc00123/abc00123pl.jpg"
 	s := newTestDMMScraper(t)
-	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("the poster probe must not use the page client: %s %s", r.Method, r.URL)
 		return nil, fmt.Errorf("unexpected page request")
 	}))
 	var requests []string
-	s.mediaClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.mediaClient.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r.Method+" "+r.URL.String())
 		return dmmFixtureResponse(r, http.StatusNotFound, ""), nil
 	}))

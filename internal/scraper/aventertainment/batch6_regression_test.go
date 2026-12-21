@@ -19,10 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type batch6AVERT func(*http.Request) (*http.Response, error)
-
-func (f batch6AVERT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("cancelled context before search", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -86,7 +82,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("search transport and deadline errors", func(t *testing.T) {
 		s := &scraper{
 			BaseScraper: scraperutil.BaseScraper{
-				Client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return nil, errors.New("network unreachable")
 				})),
 				BaseURL:     "https://ave.local",
@@ -100,7 +96,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 
 		sDeadline := &scraper{
 			BaseScraper: scraperutil.BaseScraper{
-				Client: resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(*http.Request) (*http.Response, error) {
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return nil, context.DeadlineExceeded
 				})),
 				BaseURL:     "https://ave.local",
@@ -179,7 +175,7 @@ func TestBatch6_GetURLCtxCancelBetweenCandidates(t *testing.T) {
 	defer cancel()
 
 	var detailHits atomic.Int32
-	client := resty.New().SetRetryCount(0).SetTransport(batch6AVERT(func(r *http.Request) (*http.Response, error) {
+	client := resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, "/ppv/search") {
 			return &http.Response{
 				StatusCode: http.StatusOK,

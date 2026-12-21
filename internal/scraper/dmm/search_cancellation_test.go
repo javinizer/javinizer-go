@@ -17,12 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type dmmCancellationTransport func(*http.Request) (*http.Response, error)
-
-func (f dmmCancellationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func dmmCancellationResponse(req *http.Request, status int) *http.Response {
 	return &http.Response{
 		StatusCode: status,
@@ -54,7 +48,7 @@ func TestTryDirectURLs_AlreadyCancelledBeforeImmediateSlot(t *testing.T) {
 				requests := 0
 				s := &scraper{
 					rateLimiter: ratelimit.NewLimiter(delay), // First slot is immediately available.
-					client: resty.New().SetRetryCount(0).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+					client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						requests++
 						return dmmCancellationResponse(req, http.StatusNotFound), nil
 					})),
@@ -119,7 +113,7 @@ func TestTryDirectURLs_CancelledProbeDoesNotReserveRateLimitSlot(t *testing.T) {
 			requests := 0
 			s := &scraper{
 				rateLimiter: ratelimit.NewLimiter(time.Hour),
-				client: resty.New().SetRetryCount(0).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+				client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					requests++
 					return dmmCancellationResponse(req, http.StatusNotFound), nil
 				})),
@@ -151,7 +145,7 @@ func TestTryDirectURLs_CancellationAfterPreflightStopsBeforeHTTP(t *testing.T) {
 			requests := 0
 			s := &scraper{
 				rateLimiter: ratelimit.NewLimiter(delay),
-				client: resty.New().SetRetryCount(0).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+				client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					requests++
 					return dmmCancellationResponse(req, http.StatusNotFound), nil
 				})),
@@ -186,7 +180,7 @@ func TestTryDirectURLs_CancellationInterruptsHTTPAndPreservesCandidates(t *testi
 
 			s := &scraper{
 				rateLimiter: ratelimit.NewLimiter(0),
-				client: resty.New().SetRetryCount(0).SetTimeout(time.Minute).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+				client: resty.New().SetRetryCount(0).SetTimeout(time.Minute).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					requestNumber := requests.Add(1)
 					if firstStatus != 0 && requestNumber == 1 {
 						return dmmCancellationResponse(req, firstStatus), nil
@@ -246,7 +240,7 @@ func TestTryDirectURLs_ActiveContextContinuesAfterOrdinaryFailure(t *testing.T) 
 	var requested []string
 	s := &scraper{
 		rateLimiter: ratelimit.NewLimiter(0),
-		client: resty.New().SetRetryCount(0).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+		client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			requested = append(requested, req.URL.String())
 			if len(requested) == 1 {
 				return nil, errors.New("synthetic transient failure")

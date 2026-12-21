@@ -3,9 +3,7 @@ package r18dev
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -106,10 +104,9 @@ func TestSearchV3_WithMockServer(t *testing.T) {
 
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &r18MockTransport{
-		response:   string(mockJSON),
-		statusCode: 200,
-	}
+	httpClient.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return jsonResponse(req, 200, string(mockJSON)), nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -123,19 +120,4 @@ func TestSearchV3_WithMockServer(t *testing.T) {
 	result, err := scraper.Search(context.Background(), "IPX-123")
 	require.NoError(t, err)
 	require.NotNil(t, result)
-}
-
-// r18MockTransport is a mock transport
-type r18MockTransport struct {
-	response   string
-	statusCode int
-}
-
-func (mt *r18MockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
 }

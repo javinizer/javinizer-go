@@ -760,7 +760,9 @@ func TestMiss2_ScrapeURL_ExtractIDFails(t *testing.T) {
 func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRoundTripperMGS{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -773,10 +775,4 @@ func TestMiss2_ScrapeURL_FetchError(t *testing.T) {
 
 	_, err := s.ScrapeURL(context.Background(), "https://www.mgstage.com/product/product_detail/SIRO-5615/")
 	require.Error(t, err)
-}
-
-type errorRoundTripperMGS struct{}
-
-func (rt *errorRoundTripperMGS) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced error")
 }

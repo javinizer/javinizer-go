@@ -45,7 +45,7 @@ func TestFetchPageCtxDoesNotSolveAfterDeadline(t *testing.T) {
 	})
 	require.NotNil(t, s.flaresolverr)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		<-req.Context().Done()
 		return nil, req.Context().Err()
 	}))
@@ -115,7 +115,7 @@ func TestFetchPageCtxPropagatesContextErrorDuringSolve(t *testing.T) {
 			})
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
-			s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{
 					StatusCode: tc.directStatus,
 					Header:     make(http.Header),

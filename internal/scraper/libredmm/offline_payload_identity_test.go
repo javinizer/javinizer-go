@@ -8,10 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type payloadIdentityTransport func(*http.Request) (*http.Response, error)
-
-func (f payloadIdentityTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // PayloadToResult is the documented parser seam; malformed provenance is not
 // asserted to pass the network scraper's URL validation.
 func TestPayloadIdentityFallbackForMalformedProvenance(t *testing.T) {
@@ -24,7 +20,7 @@ func TestPayloadIdentityFallbackForMalformedProvenance(t *testing.T) {
 			payload := &moviePayload{Title: "Fixture title", Description: "Fixture description", RuntimeMinutes: 90, BaseCode: tc.normalized}
 			before := *payload
 			calls := 0
-			client := &http.Client{Transport: payloadIdentityTransport(func(r *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				return nil, fmt.Errorf("unexpected parser HTTP request: %s", r.URL)
 			})}

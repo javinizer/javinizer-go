@@ -2,9 +2,7 @@ package aventertainment
 
 import (
 	"context"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -84,7 +82,9 @@ func TestCanHandleURLV3(t *testing.T) {
 func TestFetchPageCtxV3(t *testing.T) {
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &aveMockTransport{statusCode: 200, response: "<html>ok</html>"}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return htmlResponse(req, 200, "<html>ok</html>"), nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -124,19 +124,4 @@ func TestExtractIDFromURLV3(t *testing.T) {
 		_, err := scraper.ExtractIDFromURL("://invalid")
 		require.Error(t, err)
 	})
-}
-
-// aveMockTransport is a mock transport
-type aveMockTransport struct {
-	response   string
-	statusCode int
-}
-
-func (mt *aveMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
 }

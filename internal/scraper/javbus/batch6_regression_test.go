@@ -67,7 +67,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAbortsOnBlockOrRateLimit(t *testing.
 	t.Run("transport error surfaced instead of NotFound", func(t *testing.T) {
 		s := &scraper{
 			BaseScraper: scraperutil.BaseScraper{
-				Client: resty.New().SetRetryCount(0).SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return nil, errors.New("dial tcp failed")
 				})),
 				BaseURL:     "https://javbus.local",

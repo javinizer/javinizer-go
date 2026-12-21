@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type offlineEdgesTransport func(*http.Request) (*http.Response, error)
-
-func (f offlineEdgesTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestOfflineEdgesConstructorInvalidProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://environment.invalid:8080")
 	proxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "broken", Profiles: map[string]models.ProxyProfile{"broken": {URL: "http://%invalid"}}}
@@ -46,7 +42,7 @@ func TestOfflineEdgesSettingsValidation(t *testing.T) {
 func TestOfflineEdgesScrapeTransportFailure(t *testing.T) {
 	calls := 0
 	s := newMarkerTestScraper(nil)
-	s.Client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		require.Equal(t, "/v/fixture", req.URL.Path)
 		return nil, io.ErrUnexpectedEOF
@@ -63,7 +59,7 @@ func TestOfflineEdgesScrapeTransportFailure(t *testing.T) {
 func TestOfflineEdgesVideoLookupFallsBackToSearch(t *testing.T) {
 	var paths []string
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: "https://javdb.test", RateLimiter: ratelimit.NewLimiter(0)}}
-	s.Client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		paths = append(paths, req.URL.Path)
 		body := ""
 		switch req.URL.Path {
@@ -93,7 +89,7 @@ func TestOfflineEdgesScrapeCancellation(t *testing.T) {
 	cancel()
 	s := newMarkerTestScraper(nil)
 	s.RateLimiter = ratelimit.NewLimiter(time.Hour)
-	s.Client.SetTransport(offlineEdgesTransport(func(*http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Error("cancelled request dispatched")
 		return nil, io.ErrUnexpectedEOF
 	}))

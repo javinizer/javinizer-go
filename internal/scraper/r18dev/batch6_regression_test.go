@@ -20,10 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type batch6R18RT func(*http.Request) (*http.Response, error)
-
-func (f batch6R18RT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestBatch6_AcceptEncodingIsGzip(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{}, nil)
 	assert.Equal(t, "gzip", s.Client.Header.Get("Accept-Encoding"))
@@ -62,7 +58,7 @@ func TestBatch6_MaxRetriesZeroStillTriggersCooldownOn429(t *testing.T) {
 func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.T) {
 	t.Run("dvd_id loop aborts immediately on 403", func(t *testing.T) {
 		var hits atomic.Int32
-		client := resty.New().SetRetryCount(0).SetTransport(batch6R18RT(func(r *http.Request) (*http.Response, error) {
+		client := resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 			hits.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusForbidden,
@@ -84,7 +80,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 
 	t.Run("dvd_id loop aborts immediately on transport error", func(t *testing.T) {
 		var hits atomic.Int32
-		client := resty.New().SetRetryCount(0).SetTransport(batch6R18RT(func(r *http.Request) (*http.Response, error) {
+		client := resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 			hits.Add(1)
 			return nil, errors.New("connection refused")
 		}))
@@ -116,7 +112,7 @@ func TestBatch6_ResolutionLoopsAbortOn403And5xxAndTransportAndCancel(t *testing.
 					cancel()
 				}
 				var hits atomic.Int32
-				client := resty.New().SetRetryCount(0).SetTransport(batch6R18RT(func(r *http.Request) (*http.Response, error) {
+				client := resty.New().SetRetryCount(0).SetTransport(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 					hits.Add(1)
 					if mode == "transport" {
 						return nil, errors.New("dial failed")

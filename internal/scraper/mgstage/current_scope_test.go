@@ -21,7 +21,7 @@ func TestCurrentScopeMGStageCancellationBeforeRequests(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("cancelled rate-limit wait must not dispatch HTTP")
 				return nil, context.Canceled
 			})),
@@ -45,7 +45,7 @@ func TestCurrentScopeMGStageCancellationBetweenSearchAndDetail(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				requests++
 				require.Equal(t, "/search/cSearch.php", req.URL.Path)
 				cancel()
@@ -111,7 +111,7 @@ func TestCurrentScopeMGStageSearchDetailFailures(t *testing.T) {
 			s := &scraper{
 				BaseScraper: scraperutil.BaseScraper{
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						status, body := http.StatusOK, `<a href="`+productURLForTest+`">matched</a>`
 						if calls == 1 {

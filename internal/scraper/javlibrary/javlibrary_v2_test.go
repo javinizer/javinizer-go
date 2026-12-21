@@ -2,9 +2,6 @@ package javlibrary
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -14,29 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type jlRoundTripper struct {
-	responses map[string]string
-}
-
-func (rt *jlRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	for url, body := range rt.responses {
-		if strings.Contains(req.URL.String(), url) || strings.Contains(url, req.URL.Path) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL with mock transport
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -59,11 +33,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&jlRoundTripper{
-		responses: map[string]string{
-			"javlibrary.com": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"javlibrary.com": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -134,11 +106,9 @@ func TestSearchV2_DirectDetail(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&jlRoundTripper{
-		responses: map[string]string{
-			"vl_searchbyid.php": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"vl_searchbyid.php": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -160,11 +130,9 @@ func TestSearchV2_DirectDetail(t *testing.T) {
 // TestFetchPageCtxV2_Success tests fetchPageCtx
 func TestFetchPageCtxV2_Success(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&jlRoundTripper{
-		responses: map[string]string{
-			"javlibrary.com/test": "<html><body>hello</body></html>",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"javlibrary.com/test": "<html><body>hello</body></html>",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

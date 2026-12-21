@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type retryCancellationTransport func(*http.Request) (*http.Response, error)
-
-func (f retryCancellationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 type retryResponseBody struct {
 	*strings.Reader
 	consumed chan struct{}
@@ -35,7 +31,7 @@ func TestOfflineRetryBackoffHonorsCancellation(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(0),
-			Client: resty.New().SetTransport(retryCancellationTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}, Request: req, Body: &retryResponseBody{Reader: strings.NewReader("busy"), consumed: consumed}}, nil
 			})),

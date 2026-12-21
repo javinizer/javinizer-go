@@ -32,7 +32,7 @@ func TestOfflineDetailFailureClassification(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://www.jav321.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						require.Equal(t, "www.jav321.com", req.URL.Host)
 						require.Equal(t, "/video/ABC-123", req.URL.Path)
@@ -74,7 +74,7 @@ func TestOfflineDetailSearchPropagatesFetchFailure(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://www.jav321.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						if status == 0 {
 							return nil, io.ErrUnexpectedEOF
@@ -102,7 +102,7 @@ func TestOfflineRateLimitCancellationPreventsFetch(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("cancelled limiter must not dispatch HTTP")
 				return nil, context.Canceled
 			})),
@@ -127,7 +127,7 @@ func TestOfflineSearchCandidateFallbacks(t *testing.T) {
 				BaseScraper: scraperutil.BaseScraper{
 					BaseURL:     "https://www.jav321.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						require.Equal(t, http.MethodPost, req.Method)
 						require.Equal(t, "/search", req.URL.Path)

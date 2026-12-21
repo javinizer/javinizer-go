@@ -45,7 +45,7 @@ func TestOfflineEdgesRedirectedDetailAndMissingTrailer(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(0),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				require.Equal(t, productURLForTest, req.URL.String())
 				// Model the final response URL after a redirect without contacting a server.

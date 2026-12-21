@@ -16,9 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type mediaBoundaryTransport func(*http.Request) (*http.Response, error)
-
-func (f mediaBoundaryTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 func TestFetchPageCancellationAndChallenge(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{RateLimiter: ratelimit.NewLimiter(time.Hour)}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -29,7 +26,7 @@ func TestFetchPageCancellationAndChallenge(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	calls := 0
 	s.RateLimiter = ratelimit.NewLimiter(0)
-	s.Client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
 	}))

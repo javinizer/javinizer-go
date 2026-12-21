@@ -18,7 +18,7 @@ func TestFC2DetailIdentityPrecedenceAcrossCallers(t *testing.T) {
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
 	s.Client.SetRetryCount(0)
 	var requests []string
-	s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, http.MethodGet, req.Method)
 		requests = append(requests, req.URL.String())
 		return &http.Response{

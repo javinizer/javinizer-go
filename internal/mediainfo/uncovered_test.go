@@ -2,7 +2,6 @@ package mediainfo
 
 import (
 	"context"
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -155,9 +154,7 @@ func TestAnalyzeAVI_Uncovered_ChunkWithOddSize(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// Write an unknown chunk with odd size (should trigger word alignment)
 	writeBytes(t, f, []byte("JUNK"))
@@ -184,9 +181,7 @@ func TestAnalyzeAVI_Uncovered_AvihWithOddSize(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// avih with odd size (57 bytes)
 	writeBytes(t, f, []byte("avih"))
@@ -206,11 +201,6 @@ func TestAnalyzeAVI_Uncovered_AvihWithOddSize(t *testing.T) {
 	info, err := analyzeAVI(f)
 	require.NoError(t, err)
 	assert.Equal(t, "avi", info.Container)
-}
-
-func writeByte(t *testing.T, f *os.File, b byte) {
-	err := binary.Write(f, binary.LittleEndian, b)
-	require.NoError(t, err)
 }
 
 // --- MKV canProbe uncovered ---
@@ -318,74 +308,17 @@ func TestAnalyzeAVI_Uncovered_HdrlWithStrlSubList(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 0xFFFF) // Large placeholder size
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 0xFFFF)
 
 	// LIST hdrl
-	writeBytes(t, f, []byte("LIST"))
 	hdrlSize := uint32(4 + 8 + 56 + 8 + 4 + 8 + 48 + 8 + 40) // hdrl type + avih + LIST strl + strl type + strh + strf
-	writeUint32LE(t, f, hdrlSize)
-	writeBytes(t, f, []byte("hdrl"))
-
-	// avih
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 40000) // 25fps
-	writeUint32LE(t, f, 0)     // MaxBytesPerSec
-	writeUint32LE(t, f, 0)     // PaddingGranularity
-	writeUint32LE(t, f, 0)     // Flags
-	writeUint32LE(t, f, 100)   // TotalFrames
-	writeUint32LE(t, f, 0)     // InitialFrames
-	writeUint32LE(t, f, 1)     // Streams
-	writeUint32LE(t, f, 0)     // SuggestedBufferSize
-	writeUint32LE(t, f, 1280)  // Width
-	writeUint32LE(t, f, 720)   // Height
-	for i := 0; i < 4; i++ {
-		writeUint32LE(t, f, 0) // Reserved
-	}
+	writeAVILISTHeader(t, f, "hdrl", hdrlSize)
+	writeAVIHdrChunk(t, f, 40000, 0, 100, 1, 1280, 720)
 
 	// LIST strl inside hdrl
-	writeBytes(t, f, []byte("LIST"))
 	strlSize := uint32(4 + 8 + 48 + 8 + 40) // strl type + strh + strf
-	writeUint32LE(t, f, strlSize)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)    // Flags
-	writeUint16LE(t, f, 0)    // Priority
-	writeUint16LE(t, f, 0)    // Language
-	writeUint32LE(t, f, 0)    // InitialFrames
-	writeUint32LE(t, f, 1)    // Scale
-	writeUint32LE(t, f, 25)   // Rate
-	writeUint32LE(t, f, 0)    // Start
-	writeUint32LE(t, f, 100)  // Length
-	writeUint32LE(t, f, 0)    // SuggestedBufferSize
-	writeUint32LE(t, f, 0)    // Quality
-	writeUint32LE(t, f, 0)    // SampleSize
-	writeUint16LE(t, f, 0)    // Frame.left
-	writeUint16LE(t, f, 0)    // Frame.top
-	writeUint16LE(t, f, 1280) // Frame.right
-	writeUint16LE(t, f, 720)  // Frame.bottom
-
-	// strf (BITMAPINFOHEADER)
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 40)
-	writeUint32LE(t, f, 40) // biSize
-	writeInt32LE(t, f, 1280)
-	writeInt32LE(t, f, 720)
-	writeUint16LE(t, f, 1)           // biPlanes
-	writeUint16LE(t, f, 24)          // biBitCount
-	writeBytes(t, f, []byte("H264")) // biCompression
-	writeUint32LE(t, f, 0)           // biSizeImage
-	writeInt32LE(t, f, 0)            // biXPelsPerMeter
-	writeInt32LE(t, f, 0)            // biYPelsPerMeter
-	writeUint32LE(t, f, 0)           // biClrUsed
-	writeUint32LE(t, f, 0)           // biClrImportant
+	writeAVILISTHeader(t, f, "strl", strlSize)
+	writeAVIVideoStream(t, f, "H264", "H264", 1, 25, 100, 1280, 720)
 
 	_ = f.Close()
 
@@ -417,9 +350,7 @@ func TestAnalyzeAVI_Uncovered_UnknownListType(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// LIST with unknown type (should be skipped)
 	writeBytes(t, f, []byte("LIST"))
@@ -580,40 +511,8 @@ func TestParseStrlList_Uncovered_AudioCodecFromFormatTag(t *testing.T) {
 	f, err := os.Create(testPath)
 	require.NoError(t, err)
 
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 70)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh audio
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 48000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 480000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-
-	// strf AC3
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 18)
-	writeUint16LE(t, f, 0x2000) // AC3
-	writeUint16LE(t, f, 6)      // 5.1 channels
-	writeUint32LE(t, f, 48000)
-	writeUint32LE(t, f, 460800)
-	writeUint16LE(t, f, 6)
-	writeUint16LE(t, f, 0)
+	writeAVILISTHeader(t, f, "strl", 70)
+	writeAVIAudioStream(t, f, 1, 48000, 480000, 0x2000, 6, 48000, 460800, 6, 0, false)
 
 	_ = f.Close()
 

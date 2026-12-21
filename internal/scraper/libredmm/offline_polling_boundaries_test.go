@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type pollingFixtureTransport func(*http.Request) (*http.Response, error)
-
-func (f pollingFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestScrapeURLCancellationDuringPendingPoll(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -30,7 +26,7 @@ func TestScrapeURLCancellationDuringPendingPoll(t *testing.T) {
 			Enabled:     true,
 			BaseURL:     "https://www.libredmm.com",
 			RateLimiter: ratelimit.NewLimiter(0),
-			Client: resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				requestedPath = req.URL.Path
 				return &http.Response{StatusCode: 202, Header: make(http.Header), Request: req, Body: &pollingResponseBody{Reader: strings.NewReader(`{"err":"queued"}`), closed: responseRead}}, nil

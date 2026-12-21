@@ -7,47 +7,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/go-resty/resty/v2"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// missRoundTripper routes all requests to the test server regardless of URL host.
-type missRoundTripper struct {
-	server *httptest.Server
-}
-
-func (rt *missRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	proxyReq.Host = rt.server.Listener.Addr().String()
-	return http.DefaultTransport.RoundTrip(proxyReq)
-}
-
-// newAVEHTTPTScraper creates a scraper wired to a httptest.Server via round-tripper.
-func newAVEHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
-	client := resty.New()
-	client.SetTransport(&missRoundTripper{server: server})
-	client.SetTimeout(5 * time.Second)
-
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     enabled,
-			BaseURL:     "https://www.aventertainments.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, Language: "en", BaseURL: "https://www.aventertainments.com"},
-		},
-		language: "en",
-	}
-}
 
 // --- Helper: build mock search result page ---
 func buildAVESearchHTML(detailURLs ...string) string {

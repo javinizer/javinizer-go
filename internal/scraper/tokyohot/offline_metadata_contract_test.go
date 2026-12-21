@@ -12,17 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type metadataContractTransport func(*http.Request) (*http.Response, error)
-
-func (f metadataContractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func TestOfflineMetadataScrapeOpaquePathUsesHTMLProductID(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
 	s.Client.SetRetryCount(0)
 	calls := 0
-	s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, http.MethodGet, req.Method)
 		assert.Equal(t, "https://www.tokyo-hot.com/pages/detail?lang=en", req.URL.String())
@@ -70,7 +64,7 @@ func TestOfflineMetadataSearchLinksNeverBecomeDetailCandidates(t *testing.T) {
 			s := newScraper(&models.ScraperSettings{Enabled: true, Language: "en"}, nil, models.FlareSolverrConfig{})
 			s.Client.SetRetryCount(0)
 			calls := 0
-			s.Client.SetTransport(metadataContractTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				assert.Equal(t, http.MethodGet, req.Method)
 				assert.Equal(t, "https://www.tokyo-hot.com/product/?q=N1234", req.URL.String())

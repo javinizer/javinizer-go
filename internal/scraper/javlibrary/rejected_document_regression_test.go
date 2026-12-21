@@ -13,10 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type rejectedDocumentTransport func(*http.Request) (*http.Response, error)
-
-func (f rejectedDocumentTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // x/net/html's documented 512-node limit includes implied html/body nodes.
 // These fixtures are only about 2KB and do not require a failing reader seam.
 func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
@@ -36,7 +32,7 @@ func TestRejectedDocumentRetainsSafeMetadataFallback(t *testing.T) {
 			t.Run(tc.name+"/"+map[bool]string{false: "direct detail", true: "search detail"}[search], func(t *testing.T) {
 				s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 				calls := 0
-				s.Client = resty.New().SetTransport(rejectedDocumentTransport(func(req *http.Request) (*http.Response, error) {
+				s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					calls++
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Known title - JAVLibrary</title><div id="video_info"></div>` + tc.snippet + strings.Repeat("<dl>", 511)))}, nil
 				}))

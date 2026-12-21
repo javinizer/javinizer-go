@@ -41,7 +41,7 @@ func TestKeywordSearchKeepsURLBytesAndResult(t *testing.T) {
 			calls := 0
 			s := &scraper{
 				BaseScraper: scraperutil.BaseScraper{
-					Client: resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						require.Equal(t, http.MethodGet, req.Method)
 						require.Equal(t, tc.wantURL, req.URL.String())

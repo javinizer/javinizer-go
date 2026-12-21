@@ -208,7 +208,9 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTFC2{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -255,12 +257,6 @@ func TestMiss2_ResolveSearchQuery(t *testing.T) {
 	// Non-matching returns false
 	_, ok = s.ResolveSearchQuery("not-an-id")
 	assert.False(t, ok)
-}
-
-type errorRTFC2 struct{}
-
-func (rt *errorRTFC2) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }
 
 // --- ScrapeURL: success with detail page ---

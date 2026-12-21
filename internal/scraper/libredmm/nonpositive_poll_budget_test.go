@@ -32,7 +32,7 @@ func TestNonpositivePollBudgetStillMakesOneBoundedAttempt(t *testing.T) {
 							Enabled:     true,
 							BaseURL:     defaultBaseURL,
 							RateLimiter: ratelimit.NewLimiter(0),
-							Client: resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+							Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 								requests.Add(1)
 								requestURL = req.URL.String()
 								return &http.Response{

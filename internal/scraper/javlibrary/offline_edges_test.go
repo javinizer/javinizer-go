@@ -17,10 +17,6 @@ import (
 	"golang.org/x/net/html"
 )
 
-type offlineEdgesTransport func(*http.Request) (*http.Response, error)
-
-func (f offlineEdgesTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestOfflineEdgesConstructorInvalidProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://environment.invalid:8080")
 	proxy := &models.ProxyConfig{Enabled: true, DefaultProfile: "broken", Profiles: map[string]models.ProxyProfile{"broken": {URL: "http://%invalid"}}}
@@ -48,7 +44,7 @@ func TestOfflineEdgesCancelledFetchDoesNotDispatch(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineEdgesTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("cancelled fetch dispatched")
 				return nil, io.ErrUnexpectedEOF
 			})),
@@ -64,7 +60,7 @@ func TestOfflineEdgesSearchDetailTransportFailure(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	s.RateLimiter = ratelimit.NewLimiter(0)
 	calls := 0
-	s.Client = resty.New().SetTransport(offlineEdgesTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if calls == 1 {
 			require.Equal(t, "/en/vl_searchbyid.php", req.URL.Path)
@@ -84,7 +80,7 @@ func TestOfflineEdgesSearchDetailTransportFailure(t *testing.T) {
 func TestOfflineEdgesMalformedRatingAndCoverGallery(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
-			Client: resty.New().SetTransport(offlineEdgesTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("non-DMM cover must not dispatch HTTP")
 				return nil, io.ErrUnexpectedEOF
 			})),

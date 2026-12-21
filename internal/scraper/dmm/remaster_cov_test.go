@@ -3,7 +3,6 @@ package dmm
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -89,7 +88,7 @@ func TestSearch_DisplayIDPreserved_FusedAndSeparated(t *testing.T) {
 func TestResolveRemaster_QueryErrorPaths(t *testing.T) {
 	t.Run("transport error", func(t *testing.T) {
 		s, _ := newRemasterTestScraper(t)
-		s.client.SetTransport(&errTransport{})
+		s.client.SetTransport(newErrorTransport(errors.New("boom")))
 		_, err := s.ResolveContentIDCtx(context.Background(), "RCT-156H")
 		require.Error(t, err)
 	})
@@ -167,25 +166,8 @@ func TestGetURL_SearchCancelledMidLoop(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-type errTransport struct{}
-
-func (t *errTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, errors.New("boom")
-}
-
 func statusTransport(status int) http.RoundTripper {
-	return &statusRT{status: status}
-}
-
-type statusRT struct{ status int }
-
-func (st *statusRT) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: st.status,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("")),
-		Request:    req,
-	}, nil
+	return newStatusTransport(status)
 }
 
 // A lone same-series candidate with the wrong number must not be accepted:
@@ -364,7 +346,7 @@ func TestVerifyCandidateDisplayID_EdgeInputs(t *testing.T) {
 	assert.Equal(t, displayUnverifiable, st)
 
 	s2, _ := newRemasterTestScraper(t)
-	s2.client.SetTransport(&errTransport{})
+	s2.client.SetTransport(newErrorTransport(errors.New("boom")))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	st, err = s2.verifyCandidateDisplayID(ctx, "rct156h", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/"})
@@ -372,7 +354,7 @@ func TestVerifyCandidateDisplayID_EdgeInputs(t *testing.T) {
 	assert.Equal(t, displayUnverifiable, st)
 
 	s3, _ := newRemasterTestScraper(t)
-	s3.client.SetTransport(&errTransport{})
+	s3.client.SetTransport(newErrorTransport(errors.New("boom")))
 	st, err = s3.verifyCandidateDisplayID(context.Background(), "rct156h", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=1rct00156h/"})
 	require.NoError(t, err)
 	assert.Equal(t, displayUnverifiable, st)

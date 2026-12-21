@@ -2,9 +2,6 @@ package fc2
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -41,7 +38,7 @@ func TestScrapeURLV3_Success(t *testing.T) {
 
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &fc2MockTransport{response: detailHTML, statusCode: 200}
+	httpClient.Transport = newCannedHTMLTransport(200, detailHTML)
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -57,21 +54,6 @@ func TestScrapeURLV3_Success(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "FC2-PPV-123456", result.ID)
-}
-
-// fc2MockTransport returns a canned response for all requests
-type fc2MockTransport struct {
-	response   string
-	statusCode int
-}
-
-func (mt *fc2MockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
 }
 
 // TestScrapeURLV3_HTTPStatusErrors tests ScrapeURL with various HTTP errors.
@@ -95,7 +77,7 @@ func TestScrapeURLV3_HTTPStatusErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := resty.New()
 			httpClient := client.GetClient()
-			httpClient.Transport = &fc2MockTransport{response: "", statusCode: tt.statusCode}
+			httpClient.Transport = newCannedHTMLTransport(tt.statusCode, "")
 
 			scraper := &scraper{
 				BaseScraper: scraperutil.BaseScraper{
@@ -119,10 +101,7 @@ func TestScrapeURLV3_HTTPStatusErrors(t *testing.T) {
 func TestScrapeURLV3_NotFoundPage(t *testing.T) {
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &fc2MockTransport{
-		response:   `<html><body>お探しの商品が見つかりませんでした</body></html>`,
-		statusCode: 200,
-	}
+	httpClient.Transport = newCannedHTMLTransport(200, `<html><body>お探しの商品が見つかりませんでした</body></html>`)
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

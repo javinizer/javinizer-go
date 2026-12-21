@@ -2,9 +2,6 @@ package fc2
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -14,40 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// fc2RoundTripper maps URLs to HTML responses for testing
-type fc2RoundTripper struct {
-	responses map[string]string
-}
-
-func (rt *fc2RoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if body, ok := rt.responses[req.URL.String()]; ok {
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-			Body:       io.NopCloser(strings.NewReader(body)),
-			Request:    req,
-		}, nil
-	}
-	// Match by path
-	for url, body := range rt.responses {
-		parsed, _ := req.URL.Parse(url)
-		if parsed != nil && parsed.Path == req.URL.Path {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL with mock transport
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -70,11 +33,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&fc2RoundTripper{
-		responses: map[string]string{
-			"https://adult.contents.fc2.com/article/12345678/": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://adult.contents.fc2.com/article/12345678/": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -145,11 +106,9 @@ func TestSearchV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&fc2RoundTripper{
-		responses: map[string]string{
-			"https://adult.contents.fc2.com/article/12345678/": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://adult.contents.fc2.com/article/12345678/": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -203,11 +162,9 @@ func TestSearchV2_InvalidID(t *testing.T) {
 // TestFetchPageCtxV2_Success tests fetchPageCtx with successful response
 func TestFetchPageCtxV2_Success(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&fc2RoundTripper{
-		responses: map[string]string{
-			"https://adult.contents.fc2.com/test": "<html><body>hello</body></html>",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://adult.contents.fc2.com/test": "<html><body>hello</body></html>",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -228,9 +185,7 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 // TestFetchPageCtxV2_Non200 tests fetchPageCtx with non-200 status
 func TestFetchPageCtxV2_Non200(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&fc2RoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -252,11 +207,9 @@ func TestSearchV2_NotFoundPage(t *testing.T) {
 	notFoundHTML := `<html><body><div class="wrapper-not-found"><h1>お探しの商品が見つかりませんでした</h1></div></body></html>`
 
 	client := resty.New()
-	client.SetTransport(&fc2RoundTripper{
-		responses: map[string]string{
-			"https://adult.contents.fc2.com/article/99999999/": notFoundHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://adult.contents.fc2.com/article/99999999/": notFoundHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

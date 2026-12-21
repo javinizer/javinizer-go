@@ -35,7 +35,7 @@ func TestScrapeURL_Miss2_ExtractIDFailure(t *testing.T) {
 <div class="movie-panel-info"><div class="panel-block"><strong>片商:</strong><span class="value"><a>Fixture maker</a></span></div></div>
 </body></html>`
 	requests := 0
-	s.Client.SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
 		assert.Equal(t, http.MethodGet, req.Method)
 		assert.Equal(t, target, req.URL.String())

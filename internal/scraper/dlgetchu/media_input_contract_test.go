@@ -22,7 +22,7 @@ func TestScrapeURLUsesPageIdentityAndDeduplicatesScreenshots(t *testing.T) {
 	calls := 0
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	s.Client.SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		require.Equal(t, http.MethodGet, req.Method)
 		require.Equal(t, sourceURL, req.URL.String())
@@ -50,7 +50,7 @@ func TestGetURLNumericCandidateAvoidsSearch(t *testing.T) {
 	calls := 0
 	s := newScraper(&models.ScraperSettings{Enabled: true, BaseURL: "https://dl.getchu.com"}, nil, models.FlareSolverrConfig{})
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
-	s.Client.SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		require.Equal(t, http.MethodGet, req.Method)
 		require.Equal(t, wantURL, req.URL.String(), "a valid numeric detail page must bypass keyword searches")
