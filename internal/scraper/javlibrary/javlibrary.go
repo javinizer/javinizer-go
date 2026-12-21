@@ -750,6 +750,21 @@ func parseRatingScore(raw string) *models.Rating {
 }
 
 // extractScreenshotURLs extracts screenshot/image gallery URLs from the page
+var screenshotURLPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`data-src="([^"]+\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*sample[^"]*\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*jp-\d+\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*pic\d+\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*c\.impact\.jp[^"]*\/(\d+)\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*impact\.jp[^"]*\d{2,}\.jpg[^"]*)"`),
+	regexp.MustCompile(`src="([^"]*\/(\d+)\.jpg[^"]*)"`),
+	regexp.MustCompile(`id="video_gallery"[^>]*>[\s\S]*?href="([^"]*\.jpg[^"]*)"`),
+	regexp.MustCompile(`href="([^"]*sample[^"]*\.jpg[^"]*)"`),
+	regexp.MustCompile(`href="([^"]*jp-\d+\.jpg[^"]*)"`),
+	regexp.MustCompile(`href="([^"]*impact\.jp[^"]*\.jpg[^"]*)"`),
+	regexp.MustCompile(`href="([^"]*\/(\d+)\.jpg[^"]*)"`),
+}
+
 func (s *scraper) extractScreenshotURLs(html string) []string {
 	var screenshotURLs []string
 	seen := make(map[string]bool)
@@ -778,113 +793,11 @@ func (s *scraper) extractScreenshotURLs(html string) []string {
 		screenshotURLs = append(screenshotURLs, url)
 	}
 
-	// Look for data-src attributes (lazy loading) - must check before src
-	re := regexp.MustCompile(`data-src="([^"]+\.jpg[^"]*)"`)
-	matches := re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Look for sample movie images - pattern: src="URL" with "sample" in URL
-	re = regexp.MustCompile(`src="([^"]*sample[^"]*\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Also look for jp-1.jpg, jp-2.jpg, etc. patterns (JavLibrary/DMM screenshot pattern)
-	// Pattern: ID + jp + number + .jpg (e.g., abp880jp-1.jpg, 118abp880jp-1.jpg)
-	re = regexp.MustCompile(`src="([^"]*jp-\d+\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Also look for pic01, pic02, etc. patterns
-	re = regexp.MustCompile(`src="([^"]*pic\d+\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Look for c.impact.jp URLs (JavLibrary's image CDN) with digit-digit.jpg pattern
-	// e.g., /abc123/01.jpg, /abak-001/01.jpg
-	re = regexp.MustCompile(`src="([^"]*c\.impact\.jp[^"]*\/(\d+)\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Also try broader pattern for c.impact.jp with any digits before .jpg
-	re = regexp.MustCompile(`src="([^"]*impact\.jp[^"]*\d{2,}\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Look for any src attribute containing .jpg that looks like a screenshot
-	// Require numeric pattern (e.g., /04.jpg, /001.jpg) typical of gallery screenshots
-	re = regexp.MustCompile(`src="([^"]*\/(\d+)\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Look for href links to images in gallery divs (gallery links to full-size images)
-	re = regexp.MustCompile(`id="video_gallery"[^>]*>[\s\S]*?href="([^"]*\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Fallback: look for any href links to jpg files in the page body
-	// that look like screenshots (contain sample, jp-, pic, or impact)
-	re = regexp.MustCompile(`href="([^"]*sample[^"]*\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	re = regexp.MustCompile(`href="([^"]*jp-\d+\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	re = regexp.MustCompile(`href="([^"]*impact\.jp[^"]*\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
-		}
-	}
-
-	// Broader fallback: any href to .jpg with numeric pattern typical of gallery screenshots
-	re = regexp.MustCompile(`href="([^"]*\/(\d+)\.jpg[^"]*)"`)
-	matches = re.FindAllStringSubmatch(html, -1)
-	for _, m := range matches {
-		if len(m) > 1 {
-			addURL(m[1])
+	for _, re := range screenshotURLPatterns {
+		for _, m := range re.FindAllStringSubmatch(html, -1) {
+			if len(m) > 1 {
+				addURL(m[1])
+			}
 		}
 	}
 

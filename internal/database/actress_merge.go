@@ -164,6 +164,44 @@ func actressCanonicalTranslationKey(actress *models.Actress) string {
 	return strings.Join(parts, "\x00")
 }
 
+func mergeMovieCreditTx(tx *gorm.DB, source, target *models.MovieCredit, beforeTransfer func() error) error {
+	updates := map[string]interface{}{colUpdatedAt: time.Now().UTC()}
+	if source.UserOverride && !target.UserOverride {
+		updates["override_name"] = source.OverrideName
+		updates["user_override"] = true
+	}
+	if source.Suppressed && !target.Suppressed {
+		updates["suppressed"] = true
+	}
+	if source.Origin == string(models.CreditOriginUser) && target.Origin != string(models.CreditOriginUser) {
+		updates["origin"] = string(models.CreditOriginUser)
+	}
+	if source.DisplayForceCanonical && !target.DisplayForceCanonical {
+		updates[colForceCanonical] = true
+	}
+	if source.ManualOrder != nil && target.ManualOrder == nil {
+		updates["manual_order"] = *source.ManualOrder
+	}
+	if source.OrderPinned && !target.OrderPinned {
+		updates["order_index"] = source.OrderIndex
+		updates["order_pinned"] = true
+	}
+	if len(updates) > 1 {
+		if err := tx.Model(&models.MovieCredit{}).Where("id = ?", target.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	if beforeTransfer != nil {
+		if err := beforeTransfer(); err != nil {
+			return err
+		}
+	}
+	if err := transferCollisionsTx(tx, source.ID, target.ID); err != nil {
+		return err
+	}
+	return tx.Where("id = ?", source.ID).Delete(&models.MovieCredit{}).Error
+}
+
 func moveCredits(tx *gorm.DB, sourceID, targetID uint, targetCanonicalName, sourceCanonicalName, mergedCanonicalName string) error {
 	var sourceCredits []models.MovieCredit
 	if err := tx.Where("actress_id = ?", sourceID).Find(&sourceCredits).Error; err != nil {
@@ -176,41 +214,13 @@ func moveCredits(tx *gorm.DB, sourceID, targetID uint, targetCanonicalName, sour
 			Where("movie_content_id = ? AND actress_id = ?", sc.MovieContentID, targetID).
 			First(&targetCredit).Error
 		if err == nil {
-			updates := map[string]interface{}{colUpdatedAt: time.Now().UTC()}
-			if sc.UserOverride && !targetCredit.UserOverride {
-				updates["override_name"] = sc.OverrideName
-				updates["user_override"] = true
-			}
-			if sc.Suppressed && !targetCredit.Suppressed {
-				updates["suppressed"] = true
-			}
-			if sc.Origin == string(models.CreditOriginUser) && targetCredit.Origin != string(models.CreditOriginUser) {
-				updates["origin"] = string(models.CreditOriginUser)
-			}
-			if sc.DisplayForceCanonical && !targetCredit.DisplayForceCanonical {
-				updates["display_force_canonical"] = true
-			}
-			if sc.ManualOrder != nil && targetCredit.ManualOrder == nil {
-				updates["manual_order"] = *sc.ManualOrder
-			}
-			if sc.OrderPinned && !targetCredit.OrderPinned {
-				updates["order_index"] = sc.OrderIndex
-				updates["order_pinned"] = true
-			}
-			if len(updates) > 1 {
-				if err := tx.Model(&models.MovieCredit{}).Where("id = ?", targetCredit.ID).Updates(updates).Error; err != nil {
-					return err
-				}
-			}
+			var beforeTransfer func() error
 			if sc.Suppressed || targetCredit.Suppressed {
-				if err := removeLegacyActressAssociationTx(tx, sc.MovieContentID, targetID); err != nil {
-					return err
+				beforeTransfer = func() error {
+					return removeLegacyActressAssociationTx(tx, sc.MovieContentID, targetID)
 				}
 			}
-			if err := transferCollisionsTx(tx, sc.ID, targetCredit.ID); err != nil {
-				return err
-			}
-			if err := tx.Where("id = ?", sc.ID).Delete(&models.MovieCredit{}).Error; err != nil {
+			if err := mergeMovieCreditTx(tx, sc, &targetCredit, beforeTransfer); err != nil {
 				return err
 			}
 		} else if errors.Is(err, gorm.ErrRecordNotFound) {

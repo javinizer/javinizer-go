@@ -2,7 +2,6 @@ package aventertainment
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -105,17 +104,9 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
+	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, detailURL, "AVEntertainment", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch AVEntertainment detail page: %w", err)
-	}
-	if err := scraperutil.CheckHTTPStatus("AVEntertainment", status); err != nil {
 		return nil, err
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse AVEntertainment detail page: %w", err)
 	}
 
 	return parseDetailPage(doc, html, detailURL, id, s.language, s.scrapeBonus), nil
@@ -156,25 +147,6 @@ func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
 	return "", false
 }
 
-func classifyAVEProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
-	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return true, err
-		}
-		if se, ok := models.AsScraperError(err); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
-			return true, err
-		}
-		return false, err
-	}
-	if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
-		return true, scraperutil.CheckHTTPStatus("AVEntertainment", status)
-	}
-	if status != http.StatusOK && status != http.StatusNotFound {
-		return false, scraperutil.CheckHTTPStatus("AVEntertainment", status)
-	}
-	return false, nil
-}
-
 // GetURL resolves a detail page URL from movie ID.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	id = strings.TrimSpace(id)
@@ -201,7 +173,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		searchURL := s.applyLanguage(s.BaseURL + endpoint)
 		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
-			abort, probeErr := classifyAVEProbeError(ctx, status, err)
+			abort, probeErr := scraperutil.ClassifyProbeError(ctx, "AVEntertainment", status, err)
 			if abort {
 				return "", probeErr
 			}
@@ -245,7 +217,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		candidate := candidateOrder[i]
 		html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, candidate, "AVEntertainment", true)
 		if err != nil || status != http.StatusOK {
-			abort, probeErr := classifyAVEProbeError(ctx, status, err)
+			abort, probeErr := scraperutil.ClassifyProbeError(ctx, "AVEntertainment", status, err)
 			if abort {
 				return "", probeErr
 			}

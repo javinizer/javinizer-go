@@ -81,17 +81,9 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 	}
 
 	detailURL := s.applyLanguage(rawURL)
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, detailURL, "Caribbeancom", true)
+	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, detailURL, "Caribbeancom", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Caribbeancom detail page: %w", err)
-	}
-	if err := scraperutil.CheckHTTPStatus("Caribbeancom", status); err != nil {
 		return nil, err
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse Caribbeancom detail page: %w", err)
 	}
 
 	if !isMovieDetailPage(doc, html) {

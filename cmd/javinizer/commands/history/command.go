@@ -82,10 +82,7 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 		operation, _ := cmd.Flags().GetString("operation")
 		status, _ := cmd.Flags().GetString("status")
 
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := commandutil.CommandContext(cmd.Context())
 
 		records, err := repo.ListFiltered(ctx, database.HistoryFilter{
 			Operation: models.HistoryOperation(operation),
@@ -153,10 +150,7 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 }
 
 func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewHistoryRepository(db)
 
@@ -184,10 +178,7 @@ func runHistoryStats(cmd *cobra.Command, args []string, configFile string) error
 }
 
 func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	movieID := args[0]
 
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
@@ -246,10 +237,7 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 }
 
 func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewHistoryRepository(db)
 
@@ -285,10 +273,7 @@ func runHistoryClean(cmd *cobra.Command, args []string, configFile string) error
 
 // runHistoryListBatch shows batch-centric view when --batch flag is provided (D-06, HIST-01, HIST-02).
 func runHistoryListBatch(cmd *cobra.Command, batchID string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		jobRepo := database.NewJobRepository(db)
 		batchFileOpRepo := database.NewBatchFileOperationRepository(db)

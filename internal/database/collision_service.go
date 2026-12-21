@@ -752,36 +752,7 @@ func reassignCreditDeferredTx(tx *gorm.DB, credit *models.MovieCredit, targetAct
 		First(&targetCredit).Error
 	if err == nil {
 		survivingSuppressed := targetCredit.Suppressed || credit.Suppressed
-		updates := map[string]interface{}{colUpdatedAt: time.Now().UTC()}
-		if credit.UserOverride && !targetCredit.UserOverride {
-			updates["override_name"] = credit.OverrideName
-			updates["user_override"] = true
-		}
-		if credit.Suppressed && !targetCredit.Suppressed {
-			updates["suppressed"] = true
-		}
-		if credit.Origin == string(models.CreditOriginUser) && targetCredit.Origin != string(models.CreditOriginUser) {
-			updates["origin"] = string(models.CreditOriginUser)
-		}
-		if credit.DisplayForceCanonical && !targetCredit.DisplayForceCanonical {
-			updates["display_force_canonical"] = true
-		}
-		if credit.ManualOrder != nil && targetCredit.ManualOrder == nil {
-			updates["manual_order"] = *credit.ManualOrder
-		}
-		if credit.OrderPinned && !targetCredit.OrderPinned {
-			updates["order_index"] = credit.OrderIndex
-			updates["order_pinned"] = true
-		}
-		if len(updates) > 1 {
-			if err := tx.Model(&models.MovieCredit{}).Where("id = ?", targetCredit.ID).Updates(updates).Error; err != nil {
-				return err
-			}
-		}
-		if err := transferCollisionsTx(tx, credit.ID, targetCredit.ID); err != nil {
-			return err
-		}
-		if err := tx.Where("id = ?", credit.ID).Delete(&models.MovieCredit{}).Error; err != nil {
+		if err := mergeMovieCreditTx(tx, credit, &targetCredit, nil); err != nil {
 			return err
 		}
 		if err := reassignLegacyActressTx(tx, credit.MovieContentID, credit.ActressID, targetActressID, survivingSuppressed); err != nil {

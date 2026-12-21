@@ -59,24 +59,32 @@ type replacementCreateSpec[T any] struct {
 	validateMode   func(matchMode string) string
 }
 
+func bindReplacementRequest(c *gin.Context, validateMode func(string) string) (wordReplacementCreateRequest, bool) {
+	var req wordReplacementCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		return req, false
+	}
+	req.Original = strings.TrimSpace(req.Original)
+	req.Replacement = strings.TrimSpace(req.Replacement)
+	if req.Original == "" {
+		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: originalRequiredMessage})
+		return req, false
+	}
+	if validateMode != nil {
+		if msg := validateMode(req.MatchMode); msg != "" {
+			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: msg})
+			return req, false
+		}
+	}
+	return req, true
+}
+
 func createReplacementHandler[T any](spec replacementCreateSpec[T], invalidate invalidateCaches) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req wordReplacementCreateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := bindReplacementRequest(c, spec.validateMode)
+		if !ok {
 			return
-		}
-		req.Original = strings.TrimSpace(req.Original)
-		req.Replacement = strings.TrimSpace(req.Replacement)
-		if req.Original == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: originalRequiredMessage})
-			return
-		}
-		if spec.validateMode != nil {
-			if msg := spec.validateMode(req.MatchMode); msg != "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: msg})
-				return
-			}
 		}
 		existing, err := spec.findByOriginal(c.Request.Context(), req.Original)
 		if err != nil && !database.IsNotFound(err) {
@@ -113,22 +121,9 @@ type replacementUpdateSpec[T any] struct {
 
 func updateReplacementHandler[T any](spec replacementUpdateSpec[T], invalidate invalidateCaches) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req wordReplacementUpdateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := bindReplacementRequest(c, spec.validateMode)
+		if !ok {
 			return
-		}
-		req.Original = strings.TrimSpace(req.Original)
-		req.Replacement = strings.TrimSpace(req.Replacement)
-		if req.Original == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: originalRequiredMessage})
-			return
-		}
-		if spec.validateMode != nil {
-			if msg := spec.validateMode(req.MatchMode); msg != "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: msg})
-				return
-			}
 		}
 		existing, err := spec.findByOriginal(c.Request.Context(), req.Original)
 		if err != nil && !database.IsNotFound(err) {

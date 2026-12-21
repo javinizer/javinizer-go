@@ -18,6 +18,11 @@ func CleanString(v string) string {
 
 // NormalizeLanguage maps a language code to one of the supported canonical codes: ja, en, or zh.
 func NormalizeLanguage(lang string) string {
+	return NormalizeLanguageDefault(lang, "en")
+}
+
+// NormalizeLanguageDefault maps a language code to ja, en, or zh, returning fallback for unrecognized values.
+func NormalizeLanguageDefault(lang, fallback string) string {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "ja":
 		return "ja"
@@ -26,7 +31,7 @@ func NormalizeLanguage(lang string) string {
 	case "zh", "cn", "tw":
 		return "zh"
 	default:
-		return "en"
+		return fallback
 	}
 }
 

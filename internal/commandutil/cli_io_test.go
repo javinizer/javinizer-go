@@ -153,3 +153,58 @@ func TestPrintReplacementList(t *testing.T) {
 	})
 	assert.Equal(t, []string{"a", "b"}, printed)
 }
+
+func TestCommandContextAndReplacementHelpers(t *testing.T) {
+	var nilCtx context.Context
+	assert.Equal(t, context.Background(), CommandContext(nilCtx))
+
+	type ctxKey struct{}
+	custom := context.WithValue(context.Background(), ctxKey{}, "ok")
+	assert.Equal(t, custom, CommandContext(custom))
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	dbPath := filepath.Join(dir, "test.sqlite")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("config_version: 3\ndatabase:\n  type: sqlite\n  dsn: "+dbPath+"\n"), 0o600))
+	t.Setenv("JAVINIZER_DB", "")
+
+	cmd := &cobra.Command{}
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	var removed string
+	err := RunRemoveReplacement(cmd, "orig", cfgPath, "item replacement", "Removed '%s'\n", func(_ context.Context, _ *database.DB, orig string) error {
+		removed = orig
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "orig", removed)
+
+	sentinel := errors.New("delete failed")
+	err = RunRemoveReplacement(cmd, "orig", cfgPath, "item replacement", "Removed '%s'\n", func(_ context.Context, _ *database.DB, _ string) error {
+		return sentinel
+	})
+	require.ErrorIs(t, err, sentinel)
+	require.ErrorContains(t, err, "failed to remove item replacement:")
+
+	err = RunExportReplacements(cmd, nil, cfgPath, "item replacements", "item(s)",
+		func(_ context.Context, _ *database.DB) ([]string, error) {
+			return []string{"b", "a"}, nil
+		},
+		func(s string) string { return s },
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "[\n  \"a\",\n  \"b\"\n]\n", stdout.String())
+	assert.Equal(t, "Exported 2 item(s) to stdout\n", stderr.String())
+
+	listErr := errors.New("list failed")
+	err = RunExportReplacements(cmd, nil, cfgPath, "item replacements", "item(s)",
+		func(_ context.Context, _ *database.DB) ([]string, error) {
+			return nil, listErr
+		},
+		func(s string) string { return s },
+	)
+	require.ErrorIs(t, err, listErr)
+	require.ErrorContains(t, err, "failed to list item replacements:")
+}

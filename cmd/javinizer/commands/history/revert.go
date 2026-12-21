@@ -112,10 +112,7 @@ func runHistoryRevert(cmd *cobra.Command, args []string, configFile string) erro
 		jobRepo := database.NewJobRepository(db)
 		batchFileOpRepo := database.NewBatchFileOperationRepository(db)
 
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
+		ctx := commandutil.CommandContext(cmd.Context())
 
 		// Validate job exists
 		job, err := jobRepo.FindByID(ctx, batchID)

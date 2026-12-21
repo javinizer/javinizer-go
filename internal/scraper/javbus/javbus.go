@@ -19,12 +19,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
 
-const (
-	defaultBaseURL  = "https://www.javbus.com"
-	defaultAge      = "verified"
-	defaultDV       = "1"
-	defaultExistMag = "mag"
-)
+const defaultBaseURL = "https://www.javbus.com"
 
 var (
 	titleRegex   = regexp.MustCompile(`(?i)^([a-z0-9_-]+)\s+(.*?)\s*-\s*javbus`)
@@ -601,16 +596,7 @@ func extractDescription(doc *goquery.Document) string {
 }
 
 func normalizeLanguage(lang string) string {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "en":
-		return "en"
-	case "ja":
-		return "ja"
-	case "zh", "cn", "tw":
-		return "zh"
-	default:
-		return "zh"
-	}
+	return scraperutil.NormalizeLanguageDefault(lang, "zh")
 }
 
 func (s *scraper) applyLanguageToURL(rawURL string) string {

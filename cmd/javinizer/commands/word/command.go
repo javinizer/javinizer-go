@@ -133,34 +133,22 @@ func runWordAdd(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runWordRemove(cmd *cobra.Command, args []string, configFile string) error {
-	original := args[0]
-
-	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
-		repo := database.NewWordReplacementRepository(db)
-
-		if err := repo.Delete(context.Background(), original); err != nil {
-			return fmt.Errorf("failed to remove word replacement: %w", err)
-		}
-
-		fmt.Printf("Word replacement removed: '%s'\n", original)
-
-		return nil
-	})
+	return commandutil.RunRemoveReplacement(
+		cmd, args[0], configFile, "word replacement", "Word replacement removed: '%s'\n",
+		func(ctx context.Context, db *database.DB, original string) error {
+			return database.NewWordReplacementRepository(db).Delete(ctx, original)
+		},
+	)
 }
 
 func runWordExport(cmd *cobra.Command, args []string, configFile string) error {
-	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
-		repo := database.NewWordReplacementRepository(db)
-
-		replacements, err := repo.List(context.Background())
-		if err != nil {
-			return fmt.Errorf("failed to list word replacements: %w", err)
-		}
-
-		return commandutil.ExportSortedJSON(cmd, args, replacements, func(r models.WordReplacement) string {
-			return r.Original
-		}, "word replacement(s)")
-	})
+	return commandutil.RunExportReplacements(
+		cmd, args, configFile, "word replacements", "word replacement(s)",
+		func(ctx context.Context, db *database.DB) ([]models.WordReplacement, error) {
+			return database.NewWordReplacementRepository(db).List(ctx)
+		},
+		func(r models.WordReplacement) string { return r.Original },
+	)
 }
 
 func runWordImport(cmd *cobra.Command, args []string, configFile string) error {

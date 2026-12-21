@@ -198,17 +198,9 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("Jav321", "URL is not a direct video page")
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "Jav321", true)
+	doc, _, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, rawURL, "Jav321", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch Jav321 detail page: %w", err)
-	}
-	if err := scraperutil.CheckHTTPStatus("Jav321", status); err != nil {
 		return nil, err
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse Jav321 detail page: %w", err)
 	}
 
 	return parseDetailPage(doc, rawURL, id), nil
