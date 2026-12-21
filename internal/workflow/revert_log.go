@@ -22,13 +22,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-// generatedFilesJSON and fileMove moved to internal/models/revert_types.go.
-// The workflow package imports models.GeneratedFilesJSON and models.FileMove instead of
-// defining duplicate types.
-//
-// generatedFilesJSON mirrors the history package structure so workflow stays dependency-free.
-// no longer mirrors — both import from models.
-
 // nfoSnapshotResult holds the result of reading an NFO snapshot.
 type nfoSnapshotResult struct {
 	Content   string
@@ -36,144 +29,70 @@ type nfoSnapshotResult struct {
 }
 
 // OperationID correlates a RevertLog record with an Apply operation.
-// Per CONTEXT.md: returned by Begin, passed to Complete for correlation.
 type OperationID = string
 
 // RevertLog is the seam for revert-history lifecycle.
-// Per CONTEXT.md: Begin is called before Apply mutates the filesystem (crash-safety guarantee).
-// Complete is called after Apply succeeds (records the outcome for undo).
-// Recovery recording is always active when configured; persistent Undo backup
-// retention is opt-in via output.allow_revert.
-//
-// Begin writes a database record with movie ID, original path, and operation
-// type — no filesystem access. CaptureSnapshot reads the NFO and updates the record.
-// If CaptureSnapshot fails, Begin's record still exists — Apply proceeds with partial revert
-// safety. The NFO snapshot is optional enrichment, not a precondition.
+// Begin writes the pre-mutation DB record before filesystem changes;
+// CaptureSnapshot optionally records the existing NFO; Complete records the outcome.
 type RevertLog interface {
-	// Begin persists a pre-mutation record before Apply starts filesystem changes.
-	// Returns an OperationID for correlating with the revert record.
-	// Must be called BEFORE any filesystem mutation.
-	// pure database write — no filesystem I/O.
+	// Begin persists a pre-mutation record before any filesystem I/O.
 	Begin(ctx context.Context, cmd ApplyCmd) (OperationID, error)
 
-	// CaptureSnapshot reads the existing NFO file and updates the revert record
-	// with the snapshot content. Call after Begin, before filesystem mutation.
-	// If snapshot fails, the revert record still exists — partial safety is better
-	// than none. filesystem I/O separated from Begin's DB write.
+	// CaptureSnapshot reads the existing NFO and updates the revert record.
+	// Failures are logged and ignored so Begin's record remains usable.
 	CaptureSnapshot(ctx context.Context, opID OperationID, cmd ApplyCmd)
 
-	// Complete records the outcome after Apply finishes — success or failure.
-	// When result is non-nil (success path), the pre-record is updated with post-apply state.
-	// When result is nil (failure path), the pre-record is marked as failed to prevent
-	// orphaned records with RevertStatusApplied that are indistinguishable from successful applies.
+	// Complete records the post-Apply outcome (or marks failed when result is nil).
 	Complete(ctx context.Context, opID OperationID, result *ApplyResult) error
 
-	// CompleteFailed records a failed apply while preserving any filesystem
-	// mutations already performed (e.g. an organize that moved the file). Unlike
-	// Complete with a nil result, the partial result's NewPath/generated files
-	// are persisted so the record remains revertable. The record is marked
-	// RevertStatusFailed. Use this when a later pipeline step fails after an
-	// earlier step has already mutated the filesystem.
+	// CompleteFailed records a failed apply while retaining partial filesystem mutations.
 	CompleteFailed(ctx context.Context, opID OperationID, result *ApplyResult) error
 
-	// RecordMoveIntent journals a pending source→destination move BEFORE the
-	// move consumes the source (deferred artifact publication): the ledger entry
-	// rides the MoveBack channel recovery already understands — a crash before
-	// execution leaves an entry recovery skips idempotently (destination
-	// absent), a crash after execution arms the rename-back. It must not touch
-	// the row's completion columns: this is intent, not an executed move.
+	// RecordMoveIntent journals a pending move before consuming the source without
+	// touching completion columns.
 	RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error
 
-	// ReconcileMoveIntents replaces the row's pending MoveBack intents with the
-	// confirmed outcomes once execution is over (post-execute, pre-completion):
-	// planned-but-skipped moves are retracted so a later revert never renames a
-	// retained destination over its source.
+	// ReconcileMoveIntents replaces pending MoveBack intents with confirmed outcomes.
 	ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error
 
-	// ReconcileDeleteIntents replaces the row's pending PlannedDeletes with the
-	// subset pinned to keep once execution outcomes are known (post-execute,
-	// pre-completion): pins whose install never landed are retracted so a later
-	// revert never hash-matches a same-content foreign occupant into deletion.
+	// ReconcileDeleteIntents replaces pending PlannedDeletes with confirmed installs.
 	ReconcileDeleteIntents(ctx context.Context, opID OperationID, keep []string) error
 
-	// RecordDeleteIntent journals an artifactS intended final deletion BEFORE
-	// its install lands, pinned to the content hash: the entry closes the
-	// journal gap (crash between intent and install) AND the stray-delete gap
-	// (a reverter deletes only bytes matching the pinned content). Completion
-	// columns stay untouched — this is intent, not outcome.
+	// RecordDeleteIntent journals hash-pinned delete intents before install without
+	// touching completion columns.
 	RecordDeleteIntent(ctx context.Context, opID OperationID, entries []models.DeleteEntry) error
 
-	// FinalizeDeleteIntentCopyDigest seals a copy install's INTERIM partial
-	// pin (DeleteEntry CopySize/CopyPartialSHA256, journaled before execute so
-	// the intent never pre-streams the payload) into the full-hash shape once
-	// the publish's single verified stream returns the teed sha256: the
-	// durable pin then authenticates exactly the bytes the destination
-	// received, and a post-seal crash recovers with the full-hash proof. The
-	// seal is what grants removal power (codex P1, PRRT_kwDORn9KaM6novbT):
-	// recovery RETAINS a row still in the interim shape — the crash-surviving
-	// bounded proof cannot distinguish the landed copy from a payload edited
-	// between the digest windows — so a missing/already-sealed entry is an
-	// idempotent no-op, not an error.
+	// FinalizeDeleteIntentCopyDigest upgrades an interim partial copy pin to the
+	// teed full sha256. Unsealed interim rows are retained on recovery; missing or
+	// already-sealed entries are idempotent no-ops.
 	FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error
 
-	// RecordReplacement implements the downloader's ReplacementRecorder seam
-	// (POSTER-WRITE-HARDENING P3): the pre-existing bytes at replacedPath have
-	// already been moved aside to backupPath under the downloader's
-	// per-destination lock; this journals the pair on the operation row BEFORE
-	// the new bytes install. Appends are serialized per operation row and each
-	// entry carries a restart-persistent per-destination sequence (assigned
-	// inside the downloader's destination lock, so call order is the true
-	// replace order). Complete/CompleteFailed merge these incremental entries
-	// into the final generated-files ledger.
-	// Wave-25 (codex P3 PR#215): the optional trailing backupFacts stamp the
-	// set-aside backup's size + mtime into the entry so history's removal gate
-	// can verify the object at backupPath is the OWNED set-aside before
-	// unlinking it (journal-append and stamp are one atomic write here).
+	// RecordReplacement journals a set-aside backup before new bytes install,
+	// optionally stamping backupFacts in the same atomic write for ownership checks.
 	RecordReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, backupFacts ...models.ReplacementBackupFacts) error
 
-	// ReleaseReplacement retracts a journal entry the downloader rolled back
-	// itself (record landed, install failed, backup restored over the
-	// destination). The row must not keep pointing at the consumed backup.
+	// ReleaseReplacement retracts a journal entry rolled back by the downloader.
 	ReleaseReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 
-	// MarkReplacementRestorePending disarms a journaled entry the downloader
-	// rolled back but whose backup re-arm was REFUSED with the occupied-name
-	// classes (fsutil.PublishRefusal): the backup name is foreign-occupied or
-	// absent, so leaving the entry armed would aim the next revert at bytes
-	// this operation does not own. The rollback already restored the
-	// destination, so the entry is marked RestorePending with the wave-19
-	// rearm-refused kind — certified destination, consumption retry without
-	// any backup-path operation (codex P2, PR#215 wave-19).
+	// MarkReplacementRestorePending marks an entry restore-pending with
+	// models.RestorePendingKindRearmRefused after backup re-arm refusal.
 	MarkReplacementRestorePending(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 
-	// MarkReplacementRestorePendingKind is MarkReplacementRestorePending with
-	// an explicit restore-pending kind (wave-21, codex P2 PR#215): the
-	// downloader's rollback re-arm now disarms the journal entry for EVERY
-	// re-arm failure class, and the kind alone routes on backup-name
-	// ownership — models.RestorePendingKindRearmRefused for the unowned
-	// (foreign-occupied or absent) name, models.RestorePendingKindClean when
-	// the failed re-arm demonstrably published this operation's own bytes
-	// (the fsutil.PublishCompleted class). Unknown kinds are rejected, never
-	// persisted.
+	// MarkReplacementRestorePendingKind marks an entry restore-pending with an
+	// explicit routing kind (rearm-refused or clean); unknown kinds are rejected.
 	MarkReplacementRestorePendingKind(ctx context.Context, opID OperationID, replacedPath, backupPath, kind string) error
 
-	// ConfirmReplacement marks the journaled entry installed after the new
-	// bytes landed (P3 R4-3 crash-window marker).
+	// ConfirmReplacement marks a journaled replacement installed.
 	ConfirmReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 }
 
-// RevertLogConfig holds the subset of configuration needed by dbRevertLog.
-// Uses *nfo.Config directly — no duplication of NFO template resolution fields.
-// The NFO package owns FilenameTemplate, PerFile, GroupActress, GroupActressName,
-// and FirstNameOrder; this struct only adds the workflow-level AllowRevert toggle.
+// RevertLogConfig holds the configuration needed by dbRevertLog.
 type RevertLogConfig struct {
 	AllowRevert bool
 	NFOCfg      *nfo.Config
 }
 
 // NewRevertLogConfig constructs a RevertLogConfig from its constituent fields.
-// Provided so that callers outside the workflow package (e.g. API batch tests)
-// can build a RevertLogConfig without constructing a full *nfo.Config.
 func NewRevertLogConfig(allowRevert bool, nfoCfg *nfo.Config) *RevertLogConfig {
 	return &RevertLogConfig{
 		AllowRevert: allowRevert,
@@ -194,9 +113,7 @@ func (c *RevertLogConfig) ToNFONameConfig(isMultiPart bool, partSuffix string, p
 	}
 }
 
-// noOpRevertLog is a no-op adapter used when no repository/config is available
-// (e.g. scrape-only workflows, or defensive nil-deps paths). Operation recording
-// is NOT gated by AllowRevert — see NewRevertLogFromConfig.
+// noOpRevertLog is used when no repository or config is available.
 type noOpRevertLog struct{}
 
 func (noOpRevertLog) Begin(_ context.Context, _ ApplyCmd) (OperationID, error) {
@@ -204,7 +121,6 @@ func (noOpRevertLog) Begin(_ context.Context, _ ApplyCmd) (OperationID, error) {
 }
 
 func (noOpRevertLog) CaptureSnapshot(_ context.Context, _ OperationID, _ ApplyCmd) {
-	// no-op when revert is disabled
 }
 
 func (noOpRevertLog) Complete(_ context.Context, _ OperationID, _ *ApplyResult) error {
@@ -234,9 +150,6 @@ func (noOpRevertLog) CompleteFailed(_ context.Context, _ OperationID, _ *ApplyRe
 }
 
 func (noOpRevertLog) RecordReplacement(_ context.Context, _ OperationID, _, _ string, _ ...models.ReplacementBackupFacts) error {
-	// No durable store — journal nothing. Callers must not arm the downloader
-	// ledger with a no-op recorder: workflow threads the recorder only when the
-	// concrete RevertLog is the DB-backed implementation (see replacementRecorder).
 	return nil
 }
 
@@ -257,8 +170,6 @@ func (noOpRevertLog) ConfirmReplacement(_ context.Context, _ OperationID, _, _ s
 }
 
 // dbRevertLog persists BatchFileOperation records via BatchFileOperationRepository.
-// Per CONTEXT.md: the existing models.BatchFileOperation model and history.go snapshot
-// functions are the persistence mechanism.
 type dbRevertLog struct {
 	repo           database.BatchFileOperationRepositoryInterface
 	cfg            *RevertLogConfig
@@ -331,11 +242,6 @@ func newPreOrganizeRecord(batchJobID, movieID, originalPath, nfoSnapshot, nfoPat
 	}
 }
 
-// mergeReplacementLedger carries replacement entries journaled incrementally
-// by RecordReplacement into the freshly-built generated-files payload so
-// Complete/CompleteFailed never drop the revert-ledger's move-back journal.
-// newRaw == "" (no delete/move-back output) upgrades to a payload carrying
-// just the replacements; unparseable prior content degrades to newRaw.
 // appendLedgerRoot adds root to the ledger's seeded discovery roots (dedup).
 func appendLedgerRoot(raw, root string) string {
 	if raw == "" {
@@ -355,16 +261,9 @@ func appendLedgerRoot(raw, root string) string {
 	return data
 }
 
-// promotePinnedDeletes distinguishes a GRADUATED arm merge (outcome
-// completions and reconciliations pass true) from a still-PENDING intent arm
-// (RecordMoveIntent passes false). A graduated arm wins over a pending delete
-// pinned to the same path: the armed inverse restores those bytes onto their
-// source on revert, so the pinned delete must not survive to fire first and
-// destroy them. A pending arm keeps the pin: the record only proves the
-// inverse is INTENDED — until the source removal is confirmed the pin is the
-// sole ownership proof inside the intent→consumption crash window, and the
-// reverter fires it only when the surviving source suppresses the rename-back.
-// Graduation (an outcome completion or ReconcileMoveIntents) consumes it.
+// When promotePinnedDeletes is true (graduated outcomes/reconciles), armed
+// MoveBack entries consume pending delete pins at the same path; when false
+// (RecordMoveIntent), pins stay as crash-window proof until consumption.
 func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes bool) string {
 	if priorRaw == "" {
 		return newRaw
@@ -374,11 +273,6 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 		return newRaw
 	}
 	if newRaw == "" {
-		// An outcome with no generated payload still GRADUATES already-armed
-		// pending intents: pins under a graduated arm are consumed here (a
-		// pending-intent merge passes promotePinnedDeletes=false and keeps
-		// them). Pins whose destination never armed always survive, so a
-		// payloadless completion cannot erase unrelated pending deletes.
 		retained := prior.PlannedDeletes
 		if promotePinnedDeletes && len(prior.MoveBack) > 0 {
 			armed := make(map[string]bool, len(prior.MoveBack))
@@ -404,11 +298,8 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	fresh.UndoStarted = fresh.UndoStarted || prior.UndoStarted
 	fresh.PublicationPending = fresh.PublicationPending || prior.PublicationPending
 	fresh.PrimaryResident = fresh.PrimaryResident || prior.PrimaryResident
-	// Completion reports an NFO path even when publication replaced an
-	// existing NFO. A replacement alone does not grant deletion ownership:
-	// retain it only if the pre-completion ledger already recorded a create
-	// intent (a legitimate create-then-replace chain). Otherwise Undo would
-	// restore the backup and then delete it, including after folder rebasing.
+	// A replaced NFO only keeps deletion ownership if an earlier create intent
+	// existed; otherwise Undo would restore the backup and then delete it.
 	keys := fsutil.NewDestKeyResolver()
 	preexisting := make(map[string]bool, len(prior.Replacements))
 	for _, replacement := range prior.Replacements {
@@ -441,10 +332,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	if len(fresh.Roots) == 0 {
 		fresh.Roots = prior.Roots
 	}
-	// Pending move intents (RecordMoveIntent) live in MoveBack until the outcome
-	// completion rewrites them from the final result; dropping prior entries in
-	// between erases an armed inverse for an already-moved file. Carry them
-	// forward, deduplicated by endpoint pair.
+	// Carry prior pending move intents forward, deduplicated by endpoint pair.
 	for _, priorMB := range prior.MoveBack {
 		dupe := false
 		for _, freshMB := range fresh.MoveBack {
@@ -482,10 +370,7 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 		}
 		fresh.PlannedDeletes = keptPinned
 	}
-	// Pending deletes graduate to plain entries when the outcome completion
-	// restates the path in Delete or promotes into the move-back above;
-	// pending entries the outcome never restated (crash mid-publish) stay,
-	// still hash-pinned.
+	// Retain hash-pinned PlannedDeletes not yet graduated into Delete or MoveBack.
 	for _, priorPD := range prior.PlannedDeletes {
 		if promotePinnedDeletes && moveBackTargets[priorPD.Path] {
 			continue
@@ -511,11 +396,8 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 			fresh.PlannedDeletes = append(fresh.PlannedDeletes, priorPD)
 		}
 	}
-	// A restored replacement remains user-owned after the directory inverse.
-	// Keep that exclusion durable: replay consumes replacement entries before
-	// directory restoration, so a later retry cannot reconstruct it from them.
-	// An earlier create/delete intent still owns its output even when that
-	// same operation subsequently replaces it; preserve that original inverse.
+	// Keep restored replacements user-owned across directory undo, except when
+	// an earlier create/delete intent already owned that output.
 	if fresh.DirectoryMove != nil {
 		owned := make(map[string]bool, len(prior.Delete)+len(prior.PlannedDeletes))
 		for _, path := range prior.Delete {
@@ -551,9 +433,7 @@ func buildGeneratedFilesJSON(_ logging.Logger, nfoPath string, subtitleMoves []m
 		moveBackList := make([]models.FileMove, 0, len(subtitleMoves))
 		for _, sr := range subtitleMoves {
 			switch {
-			// #224 phase E mode distinction: a copy-installed subtitle retains
-			// its source, so the revert artifact is the installed copy (delete
-			// it); only a move-installed subtitle moves back.
+			// Copied subtitles keep their source, so revert deletes the copy; moved subtitles move back.
 			case sr.Copied && sr.NewPath != "":
 				gf.Delete = append(gf.Delete, sr.NewPath)
 			case sr.Moved && sr.OriginalPath != "" && sr.NewPath != "":
@@ -572,14 +452,8 @@ func buildGeneratedFilesJSON(_ logging.Logger, nfoPath string, subtitleMoves []m
 	return models.MarshalLedgerJSON(gf)
 }
 
-// completionLedgerMerge computes the completion-transaction journal: the apply
-// outcome's generated-files payload (newRaw) merges into the row's FRESH
-// in-transaction journal bytes (currentRaw) — replacement entries and seeded
-// discovery roots on the fresh row carry into the merged ledger — and the
-// organizer's leaf folder is appended as a discovery root (R4-2: media
-// actually lands there, so the sweeper's bounded recursion starts there).
-// persist=false reports an idempotent no-op (merged bytes identical to what
-// the row already carries, e.g. a retried completion).
+// completionLedgerMergeOpt merges newRaw into currentRaw, appends folderRoot
+// as a discovery root, and reconciles recovery state. persist=false marks a no-op.
 func completionLedgerMergeOpt(currentRaw, newRaw, folderRoot string, promotePinnedDeletes bool, recovery ...*models.PublicationRecovery) (next models.GeneratedFilesJSON, persist bool, merged string, err error) {
 	merged = mergeReplacementLedgerIntents(currentRaw, newRaw, promotePinnedDeletes)
 	if folderRoot != "" {
@@ -597,9 +471,6 @@ func completionLedgerMergeOpt(currentRaw, newRaw, folderRoot string, promotePinn
 	}
 	gf, perr := models.ParseGeneratedFiles(merged)
 	if perr != nil {
-		// Unreachable through mergeReplacementLedger's byte contract (its output
-		// is always empty or marshaled JSON); refuse the transaction rather than
-		// persist a blob journal readers cannot parse.
 		return models.GeneratedFilesJSON{}, false, "", perr
 	}
 	return gf, true, merged, nil
@@ -655,8 +526,6 @@ func (l *dbRevertLog) persistNonJournalColumns(ctx context.Context, opID Operati
 	return err
 }
 
-// ctx is accepted for future use when repository methods support context propagation
-// Begin is a pure database write — no filesystem I/O.
 func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, error) {
 	if cmd.Movie == nil {
 		return "", nil
@@ -667,11 +536,7 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 
 	sourceDir := filepath.Dir(cmd.Match.Path)
 
-	// write the DB record without NFO snapshot.
-	// CaptureSnapshot will fill in the snapshot content separately.
-	// Seed the discovery root NOW, pre-mutation: the row must name where
-	// downloads will land even if the process dies before any journal entry
-	// exists (codex P3 R3-3 — the pre-journal crash window).
+	// Seed the discovery root pre-mutation to cover crashes before any journal entry.
 	retainUndo := l.cfg == nil || l.cfg.AllowRevert
 	seedLedger := models.GeneratedFilesJSON{UndoRetention: &retainUndo}
 	if cmd.DestPath != "" {
@@ -680,7 +545,7 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 	seed, _ := json.Marshal(seedLedger)
 	preRecord := newPreOrganizeRecord(
 		l.jobID, cmd.Movie.ID, cmd.Match.Path,
-		"", "", sourceDir, // no snapshot yet
+		"", "", sourceDir,
 		opType, false,
 	)
 	preRecord.GeneratedFiles = string(seed)
@@ -691,9 +556,7 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 	return fmt.Sprintf("%d", preRecord.ID), nil
 }
 
-// ReconcileMoveIntents implements RevertLog: once execution outcomes are known
-// the pending intents are replaced wholesale by the confirmed set — retracted
-// (skipped) plans leave no rename-back residue for the reverter to run.
+// ReconcileMoveIntents replaces pending MoveBack intents with confirmed outcomes.
 func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error {
 	if opID == "" {
 		return nil
@@ -709,9 +572,7 @@ func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID
 
 	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		gf.MoveBack = append([]models.FileMove(nil), keep...)
-		// Kept move destinations consume pending deletes pinned to the same
-		// path (deferred sibling publication): the confirmed move-back arm
-		// owns that target's revert, so the pinned delete must not survive.
+		// Drop pending delete pins covered by a confirmed move-back arm.
 		if len(gf.PlannedDeletes) > 0 {
 			keepTargets := make(map[string]bool, len(keep))
 			for _, fm := range keep {
@@ -737,11 +598,7 @@ func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID
 	return txErr
 }
 
-// ReconcileDeleteIntents implements RevertLog: the pending delete intents are
-// replaced wholesale by the confirmed-install set through the same serialized
-// single-writer transaction channel as move reconciliations — pins naming
-// unconfirmed destinations are retracted so the reverter's hash check can
-// never condemn a same-content foreign occupant.
+// ReconcileDeleteIntents retains only confirmed PlannedDeletes entries.
 func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID OperationID, keep []string) error {
 	if opID == "" {
 		return nil
@@ -782,13 +639,8 @@ func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID Operation
 	return txErr
 }
 
-// FinalizeDeleteIntentCopyDigest implements RevertLog: the interim partial
-// pin naming path is rewritten in place to the full-hash shape through the
-// same serialized single-writer transaction channel as the reconciliations.
-// The seal is a pure strength upgrade (partial proof → streamed full digest
-// of the very bytes the publish landed); an entry that is absent, pinned to
-// another shape, or already sealed is left untouched so crash-retried seals
-// stay idempotent.
+// FinalizeDeleteIntentCopyDigest upgrades an interim partial copy pin to its
+// full sha256; absent, mismatched, or already-sealed entries are no-ops.
 func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error {
 	if opID == "" {
 		return nil
@@ -817,10 +669,6 @@ func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID O
 		if !sealed {
 			return models.GeneratedFilesJSON{}, false, nil
 		}
-		// A true seal always rewrites the entry's shape ({CopySize,
-		// CopyPartialSHA256} → {SHA256}), so the marshaled journal differs from
-		// the row's blob by construction — the sibling reconciliations'
-		// identical-content guard has no reachable state here and is omitted.
 		return gf, true, nil
 	})
 	if errors.Is(txErr, database.ErrNotFound) {
@@ -829,9 +677,7 @@ func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID O
 	return txErr
 }
 
-// RecordMoveIntent implements RevertLog: the pending-move entry lands in the
-// row's generated-files journal through the same serialized single-writer
-// transaction channel as completions and replacement records.
+// RecordMoveIntent appends a pending MoveBack entry under the serialized journal lock.
 func (l *dbRevertLog) RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error {
 	if opID == "" {
 		return nil
@@ -871,10 +717,7 @@ func (l *dbRevertLog) RecordDeleteIntent(ctx context.Context, opID OperationID, 
 	return err
 }
 
-// CaptureSnapshot reads the existing NFO file and updates the revert record
-// with the snapshot content. filesystem I/O separated from Begin's
-// DB write. If the snapshot fails, the revert record still exists — partial safety
-// is better than none.
+// CaptureSnapshot reads the existing NFO file and stores it on the revert record.
 func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd ApplyCmd) {
 	if opID == "" || cmd.Movie == nil {
 		return
@@ -934,39 +777,20 @@ func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd
 		effectiveNFOPath = snapshotCandidates[0]
 	}
 
-	// Update the existing record with snapshot data
 	preRecord.NFOSnapshot = snapshotResult.Content
 	preRecord.NFOPath = effectiveNFOPath
 	if preRecord.OriginalDirPath == "" {
 		preRecord.OriginalDirPath = sourceDir
 	}
 
-	// Wave-10: non-journal columns only — the generated_files column is owned
-	// by UpdateJournalInTx, so a concurrent journal append between FindByID
-	// and this write must not be clobbered by a full Save of the snapshot.
-	// Wave-15: a concurrent revert committed first is tolerated (warned,
-	// never clobbered) inside persistNonJournalColumns.
+	// Update non-journal columns only so concurrent journal appends and reverts are preserved.
 	if updateErr := l.persistNonJournalColumns(ctx, opID, preRecord, expected); updateErr != nil {
 		resolveLogger(l.logger).Warnf("[revert-log] CaptureSnapshot: failed to update record %s: %v", opID, updateErr)
 	}
 }
 
-// noopJournal reports whether result's apply mutated NOTHING on the
-// filesystem, so its row must journal no target fields and finalize
-// completed-noop (codex P1/P2 PR #241 + batch-2 F1/F2):
-//   - authorized intra-batch duplicate skips (OrganizeResult.DuplicateSkipped)
-//     — NewPath names the batch winner's shared destination for display only;
-//   - pre-publication organize terminals (ApplyResult.PrePublication for plan
-//     rejections/context aborts — the organizer returns no result on those
-//     legs — or OrganizeResult.PrePublication for strategy failures before any
-//     publish) — the destination never received this file's bytes, and the
-//     intent path may again be a shared destination a promoted claimant later
-//     publishes.
-//
-// Journaling target fields from such results arms this row's revert against
-// another claimant's published bytes (moving/deleting them onto this row's
-// source); finalizing them failed-with-empty-NewPath leaves the reverter
-// probing a "" anchor (anchor_missing) forever, blocking fully-reverted.
+// noopJournal reports whether result made no filesystem mutations (duplicate
+// skip or pre-publication abort), so the row must not journal shared target paths.
 func noopJournal(result *ApplyResult) bool {
 	if result == nil {
 		return false
@@ -978,7 +802,6 @@ func noopJournal(result *ApplyResult) bool {
 	return org != nil && (org.DuplicateSkipped || org.PrePublication)
 }
 
-// ctx is accepted for future use when repository methods support context propagation
 func (l *dbRevertLog) Complete(ctx context.Context, opID OperationID, result *ApplyResult) error {
 	if err := l.completeOperation(ctx, opID, result, false); err != nil {
 		return err
@@ -1058,23 +881,13 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 	var inPlaceRenamed bool
 	var subtitles []models.SubtitleMove
 	var folderRoot string
-	// codex P1 (PR #241): an authorized intra-batch duplicate skip is a true
-	// NO-OP for journal purposes — its OrganizeResult.NewPath names the
-	// WINNER's shared destination for display only. Persisting it would make
-	// the history reverter arm the winner's video as the loser's primary moved
-	// file (moving the winner's bytes onto the loser's path if that source was
-	// later removed). The winner's own operation row stays the sole subject.
-	// codex batch-2 F1/F2: pre-publication failure terminals obey the same
-	// rule — the destination was never published by this operation.
 	if org := result.OrganizeResult; org != nil && !noop {
 		if !org.PrimaryResident {
 			newPath = org.NewPath
 		}
 		inPlaceRenamed = org.InPlaceRenamed
 		for _, sr := range org.Subtitles {
-			// A successor-refused seat owns nothing at the destination (codex P1,
-			// PRRT_kwDORn9KaM6p3Dq8): graduating it would put the explicitly
-			// unproven occupant into the unconditional delete ledger.
+			// Skip successor-refused seats so foreign occupants never enter the delete ledger.
 			if (sr.Moved || sr.Copied) && !sr.SuccessorRefused {
 				subtitles = append(subtitles, sr.SubtitleMove)
 			}
@@ -1085,13 +898,7 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 		folderRoot = org.FolderPath
 	}
 
-	// codex P1 (PR #241): a skipped duplicate generates NOTHING — its apply
-	// short-circuits before merge/download/NFO — but the STRICT journal no-op
-	// is enforced here too: any generated path paired with a DuplicateSkipped
-	// result names the WINNER's shared artifact, and journaling it onto the
-	// loser's row would arm a loser revert to DELETE the winner's files. The
-	// same strict gate covers pre-publication terminals (batch-2 F1/F2): no
-	// subtitle/extras/NFO finger of the failed row may name a shared path.
+	// Never journal shared winner/destination paths onto a noop row.
 	nfoPath, foundNFOPath, downloadPaths := result.NFOPath, result.FoundNFOPath, result.DownloadPaths
 	if noop {
 		nfoPath, foundNFOPath, downloadPaths = "", "", nil
@@ -1136,18 +943,12 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 	return nil
 }
 
-// replacementLedgerLocks serializes read-modify-writes per operation row
-// across every ledger mutation (record/release/confirm/seed/complete) and
-// the sweeper's consumption — ALL parties hold the SAME process registry
-// (codex P3 R15-1).
+// replacementLedgerLocks serializes per-operation journal read-modify-writes
+// shared with the history sweeper.
 var replacementLedgerLocks = fsutil.SharedJournalLocks()
 
-// RecordReplacement journals one replaced byte pair onto the operation row.
-// The caller (downloader installOverwriting) already holds the
-// per-destination lock and has moved the pre-existing bytes aside — the
-// per-destination sequence assigned here is therefore the true replace order
-// within this process; the sequence floor is read back from the database so
-// it stays monotonic across restarts.
+// RecordReplacement journals a replaced backup onto the operation row using a
+// monotonic restart-persistent per-destination sequence.
 func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, backupFacts ...models.ReplacementBackupFacts) error {
 	if opID == "" {
 		return fmt.Errorf("revert log RecordReplacement: empty operation ID")
@@ -1160,28 +961,14 @@ func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, r
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
 
-	// The sequence floor is computed OUTSIDE the row transaction: per-destination
-	// .dlbusy markers already exclude any cross-process armer of THIS
-	// destination, and the floor depends only on other rows for the same
-	// destination — a concurrent foreign-destination append to this row cannot
-	// shift it.
+	// Computed outside the row tx: .dlbusy excludes cross-process armers of this destination.
 	seq, err := nextDestSequence(ctx, l.repo, replacedPath)
 	if err != nil {
 		return fmt.Errorf("revert log RecordReplacement: sequence for %s: %w", replacedPath, err)
 	}
 
-	// Review 4960250562: the append merges against the row re-read INSIDE a
-	// BEGIN IMMEDIATE transaction, so a revert/sweep consuming a different
-	// destination of this row in another process can no longer be resurrected
-	// by a stale snapshot here (nor clobber this arm).
+	// Append against the fresh in-tx row so concurrent cross-process sweeps aren't lost.
 	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
-		// Legacy tolerance: rows written before the journal existed (or with no
-		// ledger at all) start from the zero value; malformed content still
-		// refuses rather than silently dropping the persisted ledger.
-		// Wave-25: stamp the set-aside backup's identity facts into the same
-		// journal write — the removal gate (history removeReplacementBackup)
-		// later binds its unlink to these facts, so an unstamped entry reads as
-		// legacy while a stamped entry can only ever name the OWNED object.
 		var facts models.ReplacementBackupFacts
 		if len(backupFacts) > 0 {
 			facts = backupFacts[0]
@@ -1243,33 +1030,15 @@ func (l *dbRevertLog) ReleaseReplacement(ctx context.Context, opID OperationID, 
 	return nil
 }
 
-// MarkReplacementRestorePending durably marks the matching journal entry
-// restore-pending with the wave-19 rearm-refused kind (codex P2 PR#215): the
-// downloader's rollback already restored the destination bytes but the
-// backup re-arm was REFUSED with the occupied-name classes
-// (fsutil.PublishRefusal) — the name is foreign-occupied or absent. The
-// marker certifies the destination and keeps every retry off the unowned
-// name. The kind-carrying generalization lives in
-// MarkReplacementRestorePendingKind; this is the wave-19 shorthand it
-// delegates to.
+// MarkReplacementRestorePending marks an entry restore-pending with
+// models.RestorePendingKindRearmRefused.
 func (l *dbRevertLog) MarkReplacementRestorePending(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
 	return l.MarkReplacementRestorePendingKind(ctx, opID, replacedPath, backupPath, models.RestorePendingKindRearmRefused)
 }
 
-// MarkReplacementRestorePendingKind is MarkReplacementRestorePending with an
-// explicit restore-pending kind (wave-21, codex P2 PR#215). The downloader's
-// rollback re-arm disarms the journaled entry for EVERY failure class, with
-// the kind routing the retry: models.RestorePendingKindRearmRefused for an
-// unowned (foreign-occupied or absent) backup name — retries consume
-// journal-only — and models.RestorePendingKindClean when the failed re-arm
-// demonstrably published this operation's own bytes at the name (the
-// fsutil.PublishCompleted class — retries reap it first). Matching follows
-// the downloader seam's exact-spelling convention (same as
-// Record/Release/ConfirmReplacement); a missing entry is tolerated
-// (idempotent, exactly like ReleaseReplacement), a missing row is not. The
-// merge discipline (one-way upgrade, never a downgrade to clean) lives in
-// models.ReplacementEntry.SetRestorePending. Any other kind is rejected:
-// this build must never persist a marker whose routing it cannot interpret.
+// MarkReplacementRestorePendingKind marks an entry restore-pending with an
+// explicit routing kind (clean or rearm-refused). Missing entries are
+// idempotent; unknown kinds are rejected.
 func (l *dbRevertLog) MarkReplacementRestorePendingKind(ctx context.Context, opID OperationID, replacedPath, backupPath, kind string) error {
 	if opID == "" {
 		return fmt.Errorf("revert log MarkReplacementRestorePending: empty operation ID")
@@ -1359,13 +1128,8 @@ func (l *dbRevertLog) confirmReplacement(ctx context.Context, opID OperationID, 
 	return nil
 }
 
-// seedRoot appends a discovery root to the operation ledger (dedup). R12-2:
-// failures SURFACE (silent log-and-proceed would arm a destructive download
-// whose pre-journal crash window the startup sweep cannot discover). Used
-// by the orchestrator right after organize: media land in the organizer's
-// leaf folder — possibly nested beyond the sweeper's walk bound (codex P3
-// R7-3) — so the exact folder is recorded while the run is still alive,
-// closing the pre-Complete discovery gap entirely.
+// seedRoot appends a discovery root to the operation ledger (dedup). Errors
+// surface so the startup sweep never misses nested folders beyond its walk bound.
 func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root string) error {
 	if opID == "" || root == "" {
 		return nil
@@ -1376,9 +1140,6 @@ func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root strin
 	}
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
-	// Review 4960250562: root seeding rides the same transaction as every other
-	// journal mutation. Admission rejects malformed/closed ledgers before this
-	// callback; an existing root deduplicates without changing the journal.
 	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		for _, r := range gf.Roots {
 			if r == root {
@@ -1397,13 +1158,8 @@ func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root strin
 	return nil
 }
 
-// nextDestSequence returns the next per-destination sequence: the maximum
-// DestSeq already journaled for this destination across ALL operations
-// (applied and failed rows both count — a failed record's backups are still
-// restorable), plus one. Restart-persistent because it derives from rows.
-// Audit: this workflow grouping follows fsutil's platform separator seam;
-// POSIX journals use `/` spellings and keep literal backslashes distinct,
-// while Windows legacy slash/backslash spellings remain one destination.
+// nextDestSequence returns max DestSeq+1 across all operations for destination,
+// grouped via fsutil.DestKey (POSIX keeps backslashes distinct; Windows folds slashes).
 func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, destination string) (int64, error) {
 	rows, err := repo.FindOperationsByDestination(ctx, destination)
 	if err != nil {
@@ -1424,18 +1180,9 @@ func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepos
 	return maxSeq + 1, nil
 }
 
-// NewRevertLogFromConfig creates the appropriate RevertLog based on config.
-//
-// Operation recording is independent of the AllowRevert toggle: BatchFileOperation
-// records are always persisted (when a repository is available) so that the
-// operations list and per-file history remain visible even when revert is not
-// opted in. The captured AllowRevert policy also controls successful backup
-// retention; failed/incomplete operations retain durable recovery. The setting gates the revert *action*,
-// which is enforced separately by the revert/revert-check HTTP handlers (they
-// return 403 when AllowRevert is false).
-//
-// Returns noOpRevertLog only when there is no repository or no config to write
-// to (defensive — callers in production always pass non-nil repo and cfg).
+// NewRevertLogFromConfig creates a DB-backed RevertLog when repo and cfg are
+// non-nil (otherwise noOpRevertLog). Recording is independent of AllowRevert;
+// AllowRevert only gates successful-backup retention and revert HTTP actions.
 func NewRevertLogFromConfig(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, logger logging.Logger) RevertLog {
 	if cfg == nil || repo == nil {
 		return noOpRevertLog{}
