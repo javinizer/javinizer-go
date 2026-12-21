@@ -92,7 +92,7 @@ func TestDeferredCopyPrimaryPinDigestFaultAborts(t *testing.T) {
 	require.NoError(t, err)
 	defer stage.cleanup()
 	stagedPlan, _ := copyIntentPlans(t, real, stage, match, source, dest)
-	stage.fs = &denyOpenAfterPrepareFS{Fs: base, path: source, armed: true}
+	stage.fs = newDenyOpenAfterPrepareFS(base, source)
 	state := &applyPipelineState{operationID: "op", organizeResult: &organizer.OrganizeResult{NewPath: stagedPlan.TargetPath, FolderPath: stagedPlan.TargetDir}}
 
 	publishErr := stage.publish(context.Background(), orch, state, nil)

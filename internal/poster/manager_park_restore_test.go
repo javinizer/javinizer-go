@@ -25,16 +25,28 @@ func jpegBytes(w, h int) []byte {
 	return buf.Bytes()
 }
 
-type createFailSuffixFS struct {
-	afero.Fs
-	suffix string
+func renameFailFS(base afero.Fs, fail func(old, new string) bool) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onRename: func(o, n string) error {
+			if fail(filepath.ToSlash(o), filepath.ToSlash(n)) {
+				return errors.New("rename wedged")
+			}
+			return base.Rename(o, n)
+		},
+	}
 }
 
-func (f createFailSuffixFS) Create(n string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(n), f.suffix) {
-		return nil, errors.New("create wedged")
+func statFailFS(base afero.Fs, path string) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onStat: func(n string) (os.FileInfo, error) {
+			if filepath.ToSlash(n) == filepath.ToSlash(path) {
+				return nil, os.ErrPermission
+			}
+			return base.Stat(n)
+		},
 	}
-	return f.Fs.Create(n)
 }
 
 // audit F-R3-2b: a failed download (undecodable body + failing crop-copy)
@@ -51,7 +63,15 @@ func TestDownloadFromURL_FailureRestoresParkedPair(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-1-full.jpg", []byte("originalfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-1.jpg", []byte("originalcrop"), 0o644))
-	fs := createFailSuffixFS{Fs: base, suffix: "BAD-1.jpg"}
+	fs := &hookFS{
+		Fs: base,
+		onCreate: func(n string) (afero.File, error) {
+			if strings.HasSuffix(filepath.ToSlash(n), "BAD-1.jpg") {
+				return nil, errors.New("create wedged")
+			}
+			return base.Create(n)
+		},
+	}
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-1", srv.URL+"/img.jpg", "", "")
@@ -66,21 +86,6 @@ func TestDownloadFromURL_FailureRestoresParkedPair(t *testing.T) {
 	assert.Error(t, bakErr, "no stray parked files")
 }
 
-type renameFailWhereFS struct {
-	afero.Fs
-	fail func(old, new string) bool
-}
-
-// Comparison is path-separator-tolerant: MemMapFs paths are always
-// "/"...'-separated even on Windows, while the manager joins with
-// filepath.Join (backslashes there). Normalize both ends.
-func (f renameFailWhereFS) Rename(o, n string) error {
-	if f.fail(filepath.ToSlash(o), filepath.ToSlash(n)) {
-		return errors.New("rename wedged")
-	}
-	return f.Fs.Rename(o, n)
-}
-
 // Parking failure: an existing full leg whose park rename wedges aborts the
 // download BEFORE any byte damage — canon untouched.
 func TestDownloadFromURL_ParkFailureAbortsClean(t *testing.T) {
@@ -93,7 +98,7 @@ func TestDownloadFromURL_ParkFailureAbortsClean(t *testing.T) {
 	dir := "/tmp/javinizer-test/posters/job1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-2-full.jpg", []byte("originalfull"), 0o644))
-	fs := renameFailWhereFS{Fs: base, fail: func(_, n string) bool { return strings.HasSuffix(n, ".dlbak") }}
+	fs := renameFailFS(base, func(_, n string) bool { return strings.HasSuffix(n, ".dlbak") })
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-2", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to park previous full poster")
@@ -116,9 +121,9 @@ func TestDownloadFromURL_FinalizeFailureRestoresPair(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-3-full.jpg", []byte("originalfull"), 0o644))
 	target := dir + "/BAD-3-full.jpg"
-	fs := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	fs := renameFailFS(base, func(o, n string) bool {
 		return n == filepath.ToSlash(target) && !strings.HasSuffix(o, ".dlbak") // finalize (and restore) fail; park succeeds
-	}}
+	})
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-3", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to finalize image download")
@@ -140,7 +145,7 @@ func TestDownloadFromURL_CropParkFailureRestoresFull(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-4-full.jpg", []byte("origfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-4.jpg", []byte("origcrop"), 0o644))
-	fs := renameFailWhereFS{Fs: base, fail: func(_, n string) bool { return strings.Contains(n, "BAD-4.jpg.") && strings.HasSuffix(n, ".dlbak") }}
+	fs := renameFailFS(base, func(_, n string) bool { return strings.Contains(n, "BAD-4.jpg.") && strings.HasSuffix(n, ".dlbak") })
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-4", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to park previous cropped poster")
@@ -169,7 +174,7 @@ func TestDownloadFromURL_CropParkFailureRestoreWarns(t *testing.T) {
 		return (strings.Contains(n, "BAD-5.jpg.") && strings.HasSuffix(n, ".dlbak")) ||
 			(strings.HasSuffix(o, ".dlbak") && n == filepath.ToSlash(dir)+"/BAD-5-full.jpg")
 	}
-	fs := renameFailWhereFS{Fs: base, fail: wedged}
+	fs := renameFailFS(base, wedged)
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "BAD-5", srv.URL+"/img.jpg", "", "")
 	require.ErrorContains(t, err, "failed to park previous cropped poster")
@@ -191,11 +196,19 @@ func TestDownloadFromURL_DeferRestoreWarns(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-6-full.jpg", []byte("origfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/BAD-6.jpg", []byte("origcrop"), 0o644))
-	fs := &doubleWedgeFS{
-		Fs:               base,
-		failCreateSuffix: "BAD-6.jpg",
-		failRename: func(o, n string) bool {
-			return strings.HasSuffix(o, ".dlbak") && (n == filepath.ToSlash(dir)+"/BAD-6-full.jpg" || n == filepath.ToSlash(dir)+"/BAD-6.jpg")
+	fs := &hookFS{
+		Fs: base,
+		onCreate: func(n string) (afero.File, error) {
+			if strings.HasSuffix(filepath.ToSlash(n), "BAD-6.jpg") {
+				return nil, errors.New("create wedged")
+			}
+			return base.Create(n)
+		},
+		onRename: func(o, n string) error {
+			if strings.HasSuffix(filepath.ToSlash(o), ".dlbak") && (filepath.ToSlash(n) == filepath.ToSlash(dir)+"/BAD-6-full.jpg" || filepath.ToSlash(n) == filepath.ToSlash(dir)+"/BAD-6.jpg") {
+				return errors.New("rename wedged")
+			}
+			return base.Rename(o, n)
 		},
 	}
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
@@ -206,26 +219,6 @@ func TestDownloadFromURL_DeferRestoreWarns(t *testing.T) {
 		require.NoError(t, stErr)
 		assert.Len(t, baks, 1, "wedged restore keeps the parked original: %s", pattern)
 	}
-}
-
-type doubleWedgeFS struct {
-	afero.Fs
-	failCreateSuffix string
-	failRename       func(o, n string) bool
-}
-
-func (f *doubleWedgeFS) Create(n string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(n), f.failCreateSuffix) {
-		return nil, errors.New("create wedged")
-	}
-	return f.Fs.Create(n)
-}
-
-func (f *doubleWedgeFS) Rename(o, n string) error {
-	if f.failRename(filepath.ToSlash(o), filepath.ToSlash(n)) {
-		return errors.New("rename wedged")
-	}
-	return f.Fs.Rename(o, n)
 }
 
 // Success path: the new bytes land and the parked copies are discarded.
@@ -254,18 +247,6 @@ func TestDownloadFromURL_SuccessDiscardsParkedPair(t *testing.T) {
 	assert.NotEqual(t, "stalefull", string(full), "new bytes landed at canonical")
 }
 
-type statFailExactFS struct {
-	afero.Fs
-	path string
-}
-
-func (f statFailExactFS) Stat(n string) (os.FileInfo, error) {
-	if filepath.ToSlash(n) == filepath.ToSlash(f.path) {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Stat(n)
-}
-
 // local codex review P1 (full leg): an UNDECIDABLE stat on the canonical full
 // poster must refuse the download outright — treating it as absence would
 // remove/replace healthy bytes nothing parked.
@@ -280,7 +261,7 @@ func TestDownloadFromURL_FullStatErrorRefusesDownload(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/FULLST-1-full.jpg", []byte("originalfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/FULLST-1.jpg", []byte("originalcrop"), 0o644))
-	fs := statFailExactFS{Fs: base, path: dir + "/FULLST-1-full.jpg"}
+	fs := statFailFS(base, dir+"/FULLST-1-full.jpg")
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "FULLST-1", srv.URL+"/img.jpg", "", "")
@@ -311,7 +292,7 @@ func TestDownloadFromURL_FinalizeFailureRestoreAlsoFails(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/FIN-2-full.jpg", []byte("originalfull"), 0o644))
 	// Every rename landing ON the canonical full name fails: the finalize and
 	// the subsequent restore attempt alike.
-	fs := renameFailWhereFS{Fs: base, fail: func(_, n string) bool { return strings.HasSuffix(n, "/FIN-2-full.jpg") }}
+	fs := renameFailFS(base, func(_, n string) bool { return strings.HasSuffix(n, "/FIN-2-full.jpg") })
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "FIN-2", srv.URL+"/img.jpg", "", "")
@@ -336,8 +317,8 @@ func TestDownloadFromURL_CropStatErrorRestoreAlsoFails(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/CST-2-full.jpg", []byte("originalfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/CST-2.jpg", []byte("originalcrop"), 0o644))
-	inner := renameFailWhereFS{Fs: base, fail: func(o, _ string) bool { return strings.HasSuffix(o, ".dlbak") }}
-	fs := statFailExactFS{Fs: inner, path: dir + "/CST-2.jpg"}
+	inner := renameFailFS(base, func(o, _ string) bool { return strings.HasSuffix(o, ".dlbak") })
+	fs := statFailFS(inner, dir+"/CST-2.jpg")
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "CST-2", srv.URL+"/img.jpg", "", "")
@@ -363,7 +344,7 @@ func TestDownloadFromURL_CropStatErrorRestoresFullLeg(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/CROPST-1-full.jpg", []byte("originalfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/CROPST-1.jpg", []byte("originalcrop"), 0o644))
-	fs := statFailExactFS{Fs: base, path: dir + "/CROPST-1.jpg"}
+	fs := statFailFS(base, dir+"/CROPST-1.jpg")
 	pm := NewPosterManager(fs, "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "CROPST-1", srv.URL+"/img.jpg", "", "")

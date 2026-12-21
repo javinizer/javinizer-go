@@ -14,25 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type pr260OpenFailureFs struct {
-	afero.Fs
-	path string
-}
-
-func (f *pr260OpenFailureFs) Open(name string) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, errors.New("pr260: source open denied")
-	}
-	return f.Fs.Open(name)
-}
-
-func (f *pr260OpenFailureFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, errors.New("pr260: source open denied")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 type pr260FailureArtifactFencer struct{}
 
 func (pr260FailureArtifactFencer) WithApplyPublicationFence(_ context.Context, _ string, _ int64, fn func(*models.Movie) error) error {
@@ -43,29 +24,29 @@ func (pr260FailureArtifactFencer) WithApplyArtifactPublicationFence(_ context.Co
 	return fn(&models.Movie{})
 }
 
-type pr260StatFailureFs struct {
-	afero.Fs
-	path string
-}
-
-func (f *pr260StatFailureFs) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, errors.New("pr260: source stat denied")
+func newPR260StatFailureFS(base afero.Fs, path string) afero.Fs {
+	cleanTarget := filepath.Clean(path)
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onStat: func(name string) (os.FileInfo, error) {
+				if filepath.Clean(name) == cleanTarget {
+					return nil, errors.New("pr260: source stat denied")
+				}
+				return base.Stat(name)
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == cleanTarget {
+				return nil, false, errors.New("pr260: source stat denied")
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
 	}
-	return f.Fs.Stat(name)
-}
-
-// The admission and revalidation lookups are no-follow: the wedge must sit on
-// LstatIfPossible too, or the filesystem's own Lstater answers around it.
-func (f *pr260StatFailureFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, false, errors.New("pr260: source stat denied")
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // Organize mode defers the video, so prepareArtifact never opens the source;
@@ -73,7 +54,7 @@ func (f *pr260StatFailureFs) LstatIfPossible(name string) (os.FileInfo, bool, er
 // staging payload lands and must retain every input.
 func TestPR260ArtifactStagingSourceOpenFailureRetainsInputs(t *testing.T) {
 	baseFS, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "source-open-failure")
-	fs := &pr260StatFailureFs{Fs: baseFS, path: source}
+	fs := newPR260StatFailureFS(baseFS, source)
 	dest := filepath.Join(root, "published")
 	cmd := ApplyCmd{
 		Movie:            &models.Movie{ContentID: "pr260-source-open-failure"},
@@ -90,27 +71,6 @@ func TestPR260ArtifactStagingSourceOpenFailureRetainsInputs(t *testing.T) {
 	pr260AssertNoFinals(t, baseFS, dest)
 	pr260AssertRetained(t, baseFS, source, subtitle, multipart, unrelated)
 	pr260AssertStageGone(t, baseFS, root)
-}
-
-type pr260AllocationFailureFs struct {
-	afero.Fs
-	parent    string
-	failMkdir bool
-	failTemp  bool
-}
-
-func (f *pr260AllocationFailureFs) MkdirAll(name string, perm os.FileMode) error {
-	if f.failMkdir && filepath.Clean(name) == filepath.Clean(f.parent) {
-		return errors.New("pr260: staging parent denied")
-	}
-	return f.Fs.MkdirAll(name, perm)
-}
-
-func (f *pr260AllocationFailureFs) Mkdir(name string, perm os.FileMode) error {
-	if f.failTemp && strings.HasPrefix(filepath.Base(name), ".javinizer-apply-") {
-		return errors.New("pr260: staging directory denied")
-	}
-	return f.Fs.Mkdir(name, perm)
 }
 
 func pr260ArtifactFailureCommand(movie *models.Movie, match models.FileMatchInfo, dest string) ApplyCmd {
@@ -137,7 +97,21 @@ func TestPR260ArtifactStagingAllocationFailuresPreserveInputs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseFS, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, tt.name)
-			fs := &pr260AllocationFailureFs{Fs: baseFS, parent: root, failMkdir: tt.failMkdir, failTemp: tt.failTemp}
+			fs := &hookFS{
+				Fs: baseFS,
+				onMkdirAll: func(name string, perm os.FileMode) error {
+					if tt.failMkdir && filepath.Clean(name) == filepath.Clean(root) {
+						return errors.New("pr260: staging parent denied")
+					}
+					return baseFS.MkdirAll(name, perm)
+				},
+				onMkdir: func(name string, perm os.FileMode) error {
+					if tt.failTemp && strings.HasPrefix(filepath.Base(name), ".javinizer-apply-") {
+						return errors.New("pr260: staging directory denied")
+					}
+					return baseFS.Mkdir(name, perm)
+				},
+			}
 			dest := filepath.Join(root, "published")
 			cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-" + tt.name}, match, dest)
 
@@ -154,7 +128,15 @@ func TestPR260ArtifactStagingAllocationFailuresPreserveInputs(t *testing.T) {
 func TestPR260ArtifactStagingRenameFailureRetainsSourceAfterPartialPublish(t *testing.T) {
 	baseFS, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "rename-failure")
 	dest := filepath.Join(root, "published")
-	fs := &pr260RenameFailureFs{Fs: baseFS}
+	fs := &hookFS{
+		Fs: baseFS,
+		onRename: func(oldname, newname string) error {
+			if strings.Contains(oldname, ".dlbusy") || strings.Contains(newname, ".dlbusy") {
+				return baseFS.Rename(oldname, newname)
+			}
+			return errors.New("pr260: artifact install rename denied")
+		},
+	}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-rename-failure"}, match, dest)
 	orch := &applyOrchImpl{fs: fs}
 	stage, _, err := orch.prepareArtifact(context.Background(), cmd)
@@ -175,15 +157,6 @@ func TestPR260ArtifactStagingRenameFailureRetainsSourceAfterPartialPublish(t *te
 	exists, err := afero.Exists(baseFS, root)
 	require.NoError(t, err)
 	assert.True(t, exists, "failed quarantine must retain the staging root")
-}
-
-type pr260RenameFailureFs struct{ afero.Fs }
-
-func (f *pr260RenameFailureFs) Rename(oldname, newname string) error {
-	if strings.Contains(oldname, ".dlbusy") || strings.Contains(newname, ".dlbusy") {
-		return f.Fs.Rename(oldname, newname)
-	}
-	return errors.New("pr260: artifact install rename denied")
 }
 
 func TestPR260ArtifactStagingCancelledPublishCleansOwnedStage(t *testing.T) {

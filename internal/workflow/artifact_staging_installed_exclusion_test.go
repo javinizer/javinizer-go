@@ -243,25 +243,6 @@ func TestDeferredCopyPublishCompletedSidecarForeignSwapSurvives(t *testing.T) {
 	pr260AssertRetained(t, env.fs, env.source, env.subtitle, env.multipart, env.unrelated)
 }
 
-// denyOpenReadFS refuses fs.Open of one path while armed: the execute leg's
-// subtitle copy fails as a PLAIN error (destination never touched), so the
-// seat proves nothing installed and the staged copy must still rehome.
-type denyOpenReadFS struct {
-	afero.Fs
-	path string
-	deny *atomic.Bool
-}
-
-func (f *denyOpenReadFS) Open(name string) (afero.File, error) {
-	if f.deny.Load() && filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, errors.New("deny-open-read fault")
-	}
-	return f.Fs.Open(name)
-}
-
-// A genuinely uninstalled sidecar keeps its reported refusal. Its staged copy
-// cannot enter the generic replacement tree or acquire an Undo deletion pin,
-// even when the canonical destination is absent.
 func TestDeferredCopyPlainErrorSidecarRetainsRefusal(t *testing.T) {
 	env := setupCopyIntentE2E(t, "copy-plain-error-rehome")
 	probePlan, err := env.org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, ForceUpdate: true, OperationMode: operationmode.OperationModeOrganize})
@@ -271,7 +252,15 @@ func TestDeferredCopyPlainErrorSidecarRetainsRefusal(t *testing.T) {
 	subTarget := subMoves[0].NewPath
 
 	flag := &atomic.Bool{}
-	denyFS := &denyOpenReadFS{Fs: env.fs, path: env.subtitle, deny: flag}
+	denyFS := &hookFS{
+		Fs: env.fs,
+		onOpen: func(name string) (afero.File, error) {
+			if flag.Load() && filepath.Clean(name) == filepath.Clean(env.subtitle) {
+				return nil, errors.New("deny-open-read fault")
+			}
+			return env.fs.Open(name)
+		},
+	}
 	engine := template.NewEngine()
 	denyOrg := organizer.NewOrganizer(denyFS, &organizer.Config{FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, engine, nil)
 	env.orch.organizer = &pr260PublicationFaultOrganizer{Organizer: denyOrg, preExecute: func(*organizer.OrganizePlan) {

@@ -14,18 +14,18 @@ import (
 	"testing"
 )
 
-type nfoSnapshotReadProbe struct {
-	afero.Fs
-	expected, correct, foreign string
-	reads                      []string
-}
-
-func (f *nfoSnapshotReadProbe) Open(p string) (afero.File, error) {
-	f.reads = append(f.reads, p)
-	if p == f.expected {
-		return f.Fs.Open(f.correct)
-	}
-	return f.Fs.Open(f.foreign)
+func newNFOSnapshotReadProbe(base afero.Fs, expected, correct, foreign string) (afero.Fs, *[]string) {
+	var reads []string
+	return &hookFS{
+		Fs: base,
+		onOpen: func(p string) (afero.File, error) {
+			reads = append(reads, p)
+			if p == expected {
+				return base.Open(correct)
+			}
+			return base.Open(foreign)
+		},
+	}, &reads
 }
 func checkNFONativeSnapshotPath(t *testing.T, input, expected string) {
 	t.Helper()
@@ -34,9 +34,9 @@ func checkNFONativeSnapshotPath(t *testing.T, input, expected string) {
 	foreign := filepath.Join(string(filepath.Separator), "foreign.nfo")
 	require.NoError(t, afero.WriteFile(base, correct, []byte("intended snapshot"), 0644))
 	require.NoError(t, afero.WriteFile(base, foreign, []byte("wrong volume"), 0644))
-	fs := &nfoSnapshotReadProbe{Fs: base, expected: expected, correct: correct, foreign: foreign}
+	fs, reads := newNFOSnapshotReadProbe(base, expected, correct, foreign)
 	got := readNFOSnapshot(logging.GlobalLogger(), fs, input)
-	require.Equal(t, []string{expected}, fs.reads)
+	require.Equal(t, []string{expected}, *reads)
 	require.Equal(t, expected, got.FoundPath)
 	require.Equal(t, "intended snapshot", got.Content)
 	data, err := afero.ReadFile(base, foreign)
@@ -63,7 +63,7 @@ func checkNFONativeCapturePersistence(t *testing.T, source, path string) {
 	foreign := filepath.Join(string(filepath.Separator), "foreign.nfo")
 	require.NoError(t, afero.WriteFile(base, correct, []byte("intended snapshot"), 0644))
 	require.NoError(t, afero.WriteFile(base, foreign, []byte("wrong volume"), 0644))
-	fs := &nfoSnapshotReadProbe{Fs: base, expected: filepath.Clean(path), correct: correct, foreign: foreign}
+	fs, _ := newNFOSnapshotReadProbe(base, filepath.Clean(path), correct, foreign)
 	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	record := &models.BatchFileOperation{ID: 55, OriginalPath: source, RevertStatus: models.RevertStatusApplied}
 	repo.On("FindByID", mock.Anything, uint(55)).Return(record, nil).Once()

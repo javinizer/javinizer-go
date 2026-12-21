@@ -275,15 +275,18 @@ func TestSyncDir_CurrentWorkingDir(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAtomicReplaceFile_CreateNewFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "newfile.yaml")
+	for _, filename := range []string{"newfile.yaml", "valid.yaml"} {
+		t.Run(filename, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), filename)
 
-	err := defaultStorage().atomicReplace(path, []byte("content"))
-	require.NoError(t, err)
+			err := defaultStorage().atomicReplace(path, []byte("content"))
+			require.NoError(t, err)
 
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "content", string(data))
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "content", string(data))
+		})
+	}
 }
 
 func TestAtomicReplaceFile_ReplaceExistingFile(t *testing.T) {

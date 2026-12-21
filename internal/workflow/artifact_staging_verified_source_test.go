@@ -136,31 +136,24 @@ func verifiedMemFixture(t *testing.T, slug string) (afero.Fs, string, string, st
 	return base, root, source, subtitle, multipart, unrelated, match
 }
 
-// plantAfterSourceRenameFS plants a foreign file at the source name as soon
-// as the take-aside rename has consumed it — the mid-composite F1 window.
-type plantAfterSourceRenameFS struct {
-	afero.Fs
-	sourcePath string
-	plant      []byte
-	fired      bool
-}
-
-func (f *plantAfterSourceRenameFS) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.fired && filepath.Clean(oldname) == filepath.Clean(f.sourcePath) {
-		f.fired = true
-		_ = afero.WriteFile(f.Fs, f.sourcePath, f.plant, 0o644)
-	}
-	return err
-}
-
 // F1, move leg, mid-composite window: the plant lands after the claim take
 // re-proved the admitted object. The publication still lands the ADMITTED
 // bytes and the plant is left at the source name, never consumed.
 func TestDeferredMovePublishesAdmittedDespitePostClaimPlant(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := verifiedMemFixture(t, "verified-plant-move")
 	dest := filepath.Join(root, "library")
-	faultFS := &plantAfterSourceRenameFS{Fs: base, sourcePath: source, plant: []byte("planted foreign video")}
+	fired := false
+	faultFS := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !fired && filepath.Clean(oldname) == filepath.Clean(source) {
+				fired = true
+				_ = afero.WriteFile(base, source, []byte("planted foreign video"), 0o644)
+			}
+			return err
+		},
+	}
 	org := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 	orch := &applyOrchImpl{fs: faultFS, organizer: org}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-plant-move"}, match, dest)
@@ -172,7 +165,7 @@ func TestDeferredMovePublishesAdmittedDespitePostClaimPlant(t *testing.T) {
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the plant actually landed mid-composite")
+	require.True(t, fired, "the plant actually landed mid-composite")
 	target := filepath.Join(dest, "movie", "movie.mp4")
 	got, err := afero.ReadFile(base, target)
 	require.NoError(t, err)
@@ -191,24 +184,6 @@ func TestDeferredMovePublishesAdmittedDespitePostClaimPlant(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// swapAtStagingDrawFS rename-swaps the source once the publish's staging draw
-// begins — after the verified copy opened and proved the source handle.
-type swapAtStagingDrawFS struct {
-	afero.Fs
-	sourcePath string
-	replBytes  []byte
-	fired      bool
-}
-
-func (f *swapAtStagingDrawFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if !f.fired && strings.Contains(name, ".nrstg.") {
-		f.fired = true
-		_ = f.Fs.Remove(f.sourcePath)
-		_ = afero.WriteFile(f.Fs, f.sourcePath, f.replBytes, 0o644)
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 // F1, copy leg, descriptor pinning: the source entry is swapped after the
 // verified open. The stream reads the pinned handle, so the destination still
 // receives the admitted bytes and the replacement entry is never read for the
@@ -216,7 +191,18 @@ func (f *swapAtStagingDrawFS) OpenFile(name string, flag int, perm os.FileMode) 
 func TestDeferredCopyPublishesAdmittedBytesDespitePostOpenSwap(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := verifiedMemFixture(t, "verified-swap-copy")
 	dest := filepath.Join(root, "library")
-	faultFS := &swapAtStagingDrawFS{Fs: base, sourcePath: source, replBytes: []byte("replacement video — different length")}
+	fired := false
+	faultFS := &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if !fired && strings.Contains(name, ".nrstg.") {
+				fired = true
+				_ = base.Remove(source)
+				_ = afero.WriteFile(base, source, []byte("replacement video — different length"), 0o644)
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	org := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 	orch := &applyOrchImpl{fs: faultFS, organizer: org}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-swap-copy"}, match, dest)
@@ -228,7 +214,7 @@ func TestDeferredCopyPublishesAdmittedBytesDespitePostOpenSwap(t *testing.T) {
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the swap actually landed after the verified open")
+	require.True(t, fired, "the swap actually landed after the verified open")
 	target := filepath.Join(dest, "movie", "movie.mp4")
 	got, err := afero.ReadFile(base, target)
 	require.NoError(t, err)
@@ -475,7 +461,18 @@ func TestDeferredCopyRefusesSubtitleSwappedInsideExecute(t *testing.T) {
 func TestDeferredMovePublishesAdmittedSubtitleDespitePostClaimPlant(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := verifiedMemFixture(t, "verified-sub-plant-move")
 	dest := filepath.Join(root, "library")
-	faultFS := &plantAfterSourceRenameFS{Fs: base, sourcePath: subtitle, plant: []byte("planted foreign subtitle")}
+	fired := false
+	faultFS := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !fired && filepath.Clean(oldname) == filepath.Clean(subtitle) {
+				fired = true
+				_ = afero.WriteFile(base, subtitle, []byte("planted foreign subtitle"), 0o644)
+			}
+			return err
+		},
+	}
 	org := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, template.NewEngine(), nil)
 	orch := &applyOrchImpl{fs: faultFS, organizer: org}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-sub-plant-move"}, match, dest)
@@ -487,7 +484,7 @@ func TestDeferredMovePublishesAdmittedSubtitleDespitePostClaimPlant(t *testing.T
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the plant actually landed mid-composite")
+	require.True(t, fired, "the plant actually landed mid-composite")
 	require.Len(t, state.organizeResult.Subtitles, 1)
 	assert.True(t, state.organizeResult.Subtitles[0].Moved, "the admitted subtitle's install succeeded")
 	target := filepath.Join(dest, "movie", "movie.srt")
@@ -527,43 +524,26 @@ func TestDeferredMovePublishesAdmittedSubtitleDespitePostClaimPlant(t *testing.T
 // production sharing lets the simulated adversary relocate the admitted entry
 // aside and plant the replacement as a NEW object — the exact mid-flight
 // shape the composite is bound against on every platform.
-type swapAfterSourceOpenFS struct {
-	afero.Fs
-	sourcePath string
-	aside      string
-	replBytes  []byte
-	armed      bool
-	fired      bool
-}
-
-func (f *swapAfterSourceOpenFS) Open(name string) (afero.File, error) {
-	file, err := openSwapPinnedSource(f.Fs, name)
-	if err == nil && f.armed && !f.fired && filepath.Clean(name) == filepath.Clean(f.sourcePath) {
-		f.fired = true
-		_ = f.Fs.Rename(f.sourcePath, f.aside)
-		_ = afero.WriteFile(f.Fs, f.sourcePath, f.replBytes, 0o644)
-	}
-	return file, err
-}
-
-// F1 sidecar leg, copy lane, descriptor pinning: the subtitle entry is
-// swapped after the verified open. The destination receives the ADMITTED
-// bytes and the replacement entry is never read for the publish (the
-// video-leg twin of TestDeferredCopyPublishesAdmittedBytesDespitePostOpenSwap).
-// POSIX streams the pinned handle directly; on Windows the admission identity
-// cannot be re-proven off the swapped NAME (the strong-identity route,
-// fsutil.BoundObjectIdentity, re-opens the cleaned path and cross-checks the
-// handle stat against it — Win32FileAttributeData carries no volume/index key),
-// so the leg refuses typed BEFORE a byte flows — the same fail-closed class
-// pair as the pre-open swap twin. The refusal is terminal: Windows retains
-// both source objects and never publishes the staged twin as a fallback.
 func TestDeferredCopyPublishesAdmittedSubtitleDespitePostOpenSwap(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "verified-sub-open-swap")
 	dest := filepath.Join(root, "library")
 	aside := filepath.Join(root, "incoming", "swapped-aside.srt")
-	faultFS := &swapAfterSourceOpenFS{Fs: base, sourcePath: subtitle, aside: aside, replBytes: []byte("replacement subtitle")}
+	armed := false
+	fired := false
+	faultFS := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			file, err := openSwapPinnedSource(base, name)
+			if err == nil && armed && !fired && filepath.Clean(name) == filepath.Clean(subtitle) {
+				fired = true
+				_ = base.Rename(subtitle, aside)
+				_ = afero.WriteFile(base, subtitle, []byte("replacement subtitle"), 0o644)
+			}
+			return file, err
+		},
+	}
 	real := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, template.NewEngine(), nil)
-	fault := &pr260PublicationFaultOrganizer{Organizer: real, preExecute: func(*organizer.OrganizePlan) { faultFS.armed = true }}
+	fault := &pr260PublicationFaultOrganizer{Organizer: real, preExecute: func(*organizer.OrganizePlan) { armed = true }}
 	orch := &applyOrchImpl{fs: faultFS, organizer: fault}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-sub-open-swap"}, match, dest)
 	cmd.Organize.Skip = false
@@ -574,7 +554,7 @@ func TestDeferredCopyPublishesAdmittedSubtitleDespitePostOpenSwap(t *testing.T) 
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the swap actually landed after the verified open")
+	require.True(t, fired, "the swap actually landed after the verified open")
 	require.Len(t, state.organizeResult.Subtitles, 1)
 	seat := state.organizeResult.Subtitles[0]
 	target := filepath.Join(dest, "movie", "movie.srt")
@@ -613,47 +593,34 @@ func TestDeferredCopyPublishesAdmittedSubtitleDespitePostOpenSwap(t *testing.T) 
 	}
 }
 
-// faultClaimStatFS faults the verified move's POST-TAKE claim lookup once —
-// the claim name is sourcePath+".vac."+token, so the fault keys on that
-// prefix and never touches the video leg's claims. The reservation release
-// and the take's own destination classification look the claim name up too,
-// so the fault gates on the take itself: once the source rename lands, the
-// NEXT claim-name lookup is the post-take re-proof (the leg under test).
-type faultClaimStatFS struct {
-	afero.Fs
-	sourcePath string
-	taken      bool
-	fired      bool
-}
-
-func (f *faultClaimStatFS) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && filepath.Clean(oldname) == filepath.Clean(f.sourcePath) {
-		f.taken = true
-	}
-	return err
-}
-
-func (f *faultClaimStatFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.taken && !f.fired && strings.HasPrefix(filepath.Clean(name), filepath.Clean(f.sourcePath)+".vac.") {
-		f.fired = true
-		return nil, false, errors.New("claim stat fault")
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-// F1 sidecar stat-fault leg, move lane: the post-take re-proof lookup fails.
-// The taken-aside ADMITTED subtitle rides back onto its source (no-replace),
-// the seat records the stat fault, and the admitted original stays retained.
-// A failed subtitle cannot be retried by the generic staged-sibling lane.
 func TestDeferredMoveSubtitleClaimStatFaultRestoresWithoutFallback(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := verifiedMemFixture(t, "verified-sub-claim-stat")
 	dest := filepath.Join(root, "library")
-	faultFS := &faultClaimStatFS{Fs: base, sourcePath: subtitle}
+	taken := false
+	fired := false
+	faultFS := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onRename: func(oldname, newname string) error {
+				err := base.Rename(oldname, newname)
+				if err == nil && filepath.Clean(oldname) == filepath.Clean(subtitle) {
+					taken = true
+				}
+				return err
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if taken && !fired && strings.HasPrefix(filepath.Clean(name), filepath.Clean(subtitle)+".vac.") {
+				fired = true
+				return nil, false, errors.New("claim stat fault")
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	org := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, template.NewEngine(), nil)
 	orch := &applyOrchImpl{fs: faultFS, organizer: org}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-sub-claim-stat"}, match, dest)
@@ -665,7 +632,7 @@ func TestDeferredMoveSubtitleClaimStatFaultRestoresWithoutFallback(t *testing.T)
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the stat fault actually hit the subtitle claim")
+	require.True(t, fired, "the stat fault actually hit the subtitle claim")
 	require.Len(t, state.organizeResult.Subtitles, 1)
 	seat := state.organizeResult.Subtitles[0]
 	require.Error(t, seat.Error)
@@ -686,33 +653,23 @@ func TestDeferredMoveSubtitleClaimStatFaultRestoresWithoutFallback(t *testing.T)
 	assert.True(t, e)
 }
 
-// faultSourceOpenFS faults the verified copy's source open once while armed —
-// arming rides the fault organizer's preExecute hook so admission-phase
-// readers (staging copy, identity capture) never see it.
-type faultSourceOpenFS struct {
-	afero.Fs
-	sourcePath string
-	armed      bool
-	fired      bool
-}
-
-func (f *faultSourceOpenFS) Open(name string) (afero.File, error) {
-	if f.armed && !f.fired && filepath.Clean(name) == filepath.Clean(f.sourcePath) {
-		f.fired = true
-		return nil, errors.New("source open fault")
-	}
-	return f.Fs.Open(name)
-}
-
-// F1 sidecar stat-fault leg, copy lane: the source open itself fails. The
-// seat records the fault, nothing is consumed (copy mode retains sources),
-// and the admitted staged twin never bypasses the failed publication.
 func TestDeferredCopySubtitleSourceOpenFaultRetainsRefusal(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := verifiedMemFixture(t, "verified-sub-open-fault")
 	dest := filepath.Join(root, "library")
-	faultFS := &faultSourceOpenFS{Fs: base, sourcePath: subtitle}
+	armed := false
+	fired := false
+	faultFS := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if armed && !fired && filepath.Clean(name) == filepath.Clean(subtitle) {
+				fired = true
+				return nil, errors.New("source open fault")
+			}
+			return base.Open(name)
+		},
+	}
 	real := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}}, template.NewEngine(), nil)
-	fault := &pr260PublicationFaultOrganizer{Organizer: real, preExecute: func(*organizer.OrganizePlan) { faultFS.armed = true }}
+	fault := &pr260PublicationFaultOrganizer{Organizer: real, preExecute: func(*organizer.OrganizePlan) { armed = true }}
 	orch := &applyOrchImpl{fs: faultFS, organizer: fault}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "verified-sub-open-fault"}, match, dest)
 	cmd.Organize.Skip = false
@@ -723,7 +680,7 @@ func TestDeferredCopySubtitleSourceOpenFaultRetainsRefusal(t *testing.T) {
 	defer stage.cleanup()
 
 	require.NoError(t, publishErr)
-	require.True(t, faultFS.fired, "the open fault actually hit the subtitle source")
+	require.True(t, fired, "the open fault actually hit the subtitle source")
 	require.Len(t, state.organizeResult.Subtitles, 1)
 	seat := state.organizeResult.Subtitles[0]
 	require.Error(t, seat.Error)

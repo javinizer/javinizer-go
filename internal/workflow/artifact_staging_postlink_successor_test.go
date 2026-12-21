@@ -37,47 +37,36 @@ import (
 // fresh install aside and replanting the name at exactly the post-link proof
 // boundary. Pre-link lookups of the still-absent destination pass through
 // untouched (classification, no-clobber classification, busy-marker arming).
-type faultPostLinkSuccessorFS struct {
-	afero.Fs
-	target  string
-	payload []byte
-	armed   bool
-	fired   bool
-}
-
-func (f *faultPostLinkSuccessorFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.armed && !f.fired && f.target != "" && filepath.Clean(name) == filepath.Clean(f.target) {
-		if _, err := f.Fs.Stat(name); err == nil {
-			f.fired = true
-			if rmErr := f.Fs.Remove(name); rmErr == nil {
-				_ = afero.WriteFile(f.Fs, name, f.payload, 0o644)
-			}
-		}
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-// End-to-end: the batch's record-reflection must NOT treat the explicitly
-// unproven successor as this batch's installed output. Before the fix the
-// ObservePublishResult leg on the PublishCompleted branch recorded the
-// successor's identity and the batch rollback's UnlinkVerified deleted the
-// foreign bytes; after the fix the successor is retained byte-intact (the
-// leg is never marked installed, so rollback's UnlinkVerified never runs
-// against its identity) while the error keeps the publish-completed doubt
-// class for the existing pending-kind routing.
 func TestDeferredHardLinkPostLinkSuccessorRetainedNotAdopted(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "hardlink-postlink-successor")
 	dest := filepath.Join(root, "library")
-	faultFS := &faultPostLinkSuccessorFS{Fs: base, payload: []byte("foreign successor — another writer's bytes, retained intact")}
+	payload := []byte("foreign successor — another writer's bytes, retained intact")
+	target := ""
+	armed := false
+	fired := false
+	faultFS := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if armed && !fired && target != "" && filepath.Clean(name) == filepath.Clean(target) {
+				if _, err := base.Stat(name); err == nil {
+					fired = true
+					if rmErr := base.Remove(name); rmErr == nil {
+						_ = afero.WriteFile(base, name, payload, 0o644)
+					}
+				}
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	real := organizer.NewOrganizer(faultFS, &organizer.Config{FolderFormat: "movie", FileFormat: "movie", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 	fault := &pr260PublicationFaultOrganizer{Organizer: real, preExecute: func(plan *organizer.OrganizePlan) {
 		if filepath.Clean(plan.SourcePath) == filepath.Clean(source) {
-			faultFS.target = plan.TargetPath
-			faultFS.armed = true
+			target = plan.TargetPath
+			armed = true
 		}
 	}}
 	orch := &applyOrchImpl{fs: faultFS, organizer: fault}
@@ -94,8 +83,7 @@ func TestDeferredHardLinkPostLinkSuccessorRetainedNotAdopted(t *testing.T) {
 	require.ErrorIs(t, publishErr, fsutil.ErrPublishCompleted, "the doubt class stays — this operation's own bytes may still stand under another name")
 	require.ErrorIs(t, publishErr, fsutil.ErrTakeAsideForeign, "the typed admission refusal rides the surface error")
 	require.ErrorIs(t, publishErr, fsutil.ErrPublishSuccessorUnproven, "the explicitly-unproven successor class distinguishes this from a proven install")
-	require.True(t, faultFS.fired, "the successor genuinely replanted the destination inside the link→lstat window")
-	target := faultFS.target
+	require.True(t, fired, "the successor genuinely replanted the destination inside the link→lstat window")
 	require.NotEmpty(t, target, "the deferred video plan carried a real target")
 	got, readErr := afero.ReadFile(base, target)
 	require.NoError(t, readErr, "rollback must NOT UnlinkVerified the successor: its identity was never recorded as this batch's installed output")

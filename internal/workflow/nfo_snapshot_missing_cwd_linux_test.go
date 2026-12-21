@@ -12,16 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type missingCWDSnapshotFS struct {
-	afero.Fs
-	opened []string
-}
-
-func (f *missingCWDSnapshotFS) Open(path string) (afero.File, error) {
-	f.opened = append(f.opened, path)
-	return f.Fs.Open(path)
-}
-
 func TestReadNFOSnapshotSkipsRelativeCandidateWithoutWorkingDirectory(t *testing.T) {
 	// Do not parallelize: t.Chdir retains the descriptor needed to restore cwd
 	// after removing only this test's freshly created, empty child directory.
@@ -34,7 +24,15 @@ func TestReadNFOSnapshotSkipsRelativeCandidateWithoutWorkingDirectory(t *testing
 	absoluteNFO := filepath.Join(root, "movie.nfo")
 	content := []byte("<movie><title>absolute fallback</title></movie>")
 	require.NoError(t, os.WriteFile(absoluteNFO, content, 0o600))
-	fs := &missingCWDSnapshotFS{Fs: afero.NewOsFs()}
+	base := afero.NewOsFs()
+	var opened []string
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(path string) (afero.File, error) {
+			opened = append(opened, path)
+			return base.Open(path)
+		},
+	}
 
 	t.Run("relative candidate is skipped and absolute fallback is read", func(t *testing.T) {
 		t.Chdir(emptyCWD)
@@ -45,7 +43,7 @@ func TestReadNFOSnapshotSkipsRelativeCandidateWithoutWorkingDirectory(t *testing
 		result := readNFOSnapshot(logging.GlobalLogger(), fs, "movie.nfo", absoluteNFO)
 		require.Equal(t, absoluteNFO, result.FoundPath)
 		require.Equal(t, string(content), result.Content)
-		require.Equal(t, []string{absoluteNFO}, fs.opened, "unresolvable candidate must not reach filesystem I/O")
+		require.Equal(t, []string{absoluteNFO}, opened, "unresolvable candidate must not reach filesystem I/O")
 	})
 
 	wd, err := os.Getwd()

@@ -201,18 +201,6 @@ func TestScrapePosterGenerator_FallsBackToCoverURLWhenPosterURLFails(t *testing.
 	assert.Equal(t, int32(2), coverHits.Load())
 }
 
-type measureOpenFailFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f measureOpenFailFS) Open(name string) (afero.File, error) {
-	if bytes.HasSuffix([]byte(name), []byte(f.suffix)) {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return f.Fs.Open(name)
-}
-
 func TestDownloadFromURL_MeasureFailureAfterInstallReturnsError(t *testing.T) {
 	payload := encodePosterTestJPEG(t, 400, 300)
 	client := &scriptedHTTPClient{
@@ -225,7 +213,16 @@ func TestDownloadFromURL_MeasureFailureAfterInstallReturnsError(t *testing.T) {
 			}, nil
 		},
 	}
-	fs := measureOpenFailFS{Fs: afero.NewMemMapFs(), suffix: "-full.jpg"}
+	base := afero.NewMemMapFs()
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if bytes.HasSuffix([]byte(name), []byte("-full.jpg")) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return base.Open(name)
+		},
+	}
 	pm := NewPosterManager(fs, "/tmp", client, 0).WithSSRFCheck(func(_ string) error { return nil })
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "MEAS-1", "http://example.com/img.jpg", "", "")
 	require.Error(t, err)

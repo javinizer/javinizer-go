@@ -303,79 +303,40 @@ func TestRevertLog_SeedRoot_FailureSurfaces(t *testing.T) {
 	db, repo, rl := newP3RecorderHarness(t, ":memory:")
 	defer func() { _ = db.Close() }()
 
-	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("outage")}
+	flaky, flakyErr := newFailUpdateBFORepo(repo, errors.New("outage"))
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil).(*dbRevertLog)
 
 	ctx := context.Background()
 	opID := beginP3Op(t, rl, "SED-001")
 	require.Error(t, broken.seedRoot(ctx, opID, "/out/leaf"), "persist failure must surface")
-	flaky.err = nil
+	*flakyErr = nil
 	require.NoError(t, broken.seedRoot(ctx, opID, "/out/leaf"), "healed repo seeds cleanly")
 	require.Error(t, broken.seedRoot(ctx, "424242", "/out/leaf"), "missing row surfaces")
 }
 
-type failUpdateBFORepo struct {
-	repo *database.BatchFileOperationRepository
-	err  error
-}
-
-func (f *failUpdateBFORepo) Create(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.Create(ctx, op)
-}
-func (f *failUpdateBFORepo) CreateBatch(ctx context.Context, ops []*models.BatchFileOperation) error {
-	return f.repo.CreateBatch(ctx, ops)
-}
-func (f *failUpdateBFORepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	return f.repo.FindByID(ctx, id)
-}
-func (f *failUpdateBFORepo) FindByBatchJobID(ctx context.Context, id string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobID(ctx, id)
-}
-func (f *failUpdateBFORepo) FindByBatchJobIDAndRevertStatus(ctx context.Context, id string, s models.RevertStatusEnum) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobIDAndRevertStatus(ctx, id, s)
-}
-func (f *failUpdateBFORepo) Update(ctx context.Context, op *models.BatchFileOperation) error {
-	if f.err != nil {
-		return f.err
-	}
-	return f.repo.Update(ctx, op)
-}
-func (f *failUpdateBFORepo) UpdateNonJournalFields(ctx context.Context, op *models.BatchFileOperation) error {
-	if f.err != nil {
-		return f.err
-	}
-	return f.repo.UpdateNonJournalFields(ctx, op)
-}
-func (f *failUpdateBFORepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if f.err != nil {
-		return f.err
-	}
-	return f.repo.UpdateJournalInTx(ctx, id, fn)
-}
-func (f *failUpdateBFORepo) UpdateRevertStatus(ctx context.Context, id uint, s models.RevertStatusEnum) error {
-	return f.repo.UpdateRevertStatus(ctx, id, s)
-}
-func (f *failUpdateBFORepo) CountByBatchJobID(context.Context, string) (int64, error) { return 0, nil }
-func (f *failUpdateBFORepo) CountByBatchJobIDAndRevertStatus(context.Context, string, models.RevertStatusEnum) (int64, error) {
-	return 0, nil
-}
-func (f *failUpdateBFORepo) CountByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failUpdateBFORepo) CountRevertedByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failUpdateBFORepo) CountNoOpByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failUpdateBFORepo) FindOperationsByDestination(ctx context.Context, d string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsByDestination(ctx, d)
-}
-func (f *failUpdateBFORepo) FindOperationsWithReplacements(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithReplacements(ctx)
-}
-func (f *failUpdateBFORepo) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithLedger(ctx)
+func newFailUpdateBFORepo(repo database.BatchFileOperationRepositoryInterface, initialErr error) (database.BatchFileOperationRepositoryInterface, *error) {
+	failErr := initialErr
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdate: func(ctx context.Context, op *models.BatchFileOperation) error {
+			if failErr != nil {
+				return failErr
+			}
+			return repo.Update(ctx, op)
+		},
+		onUpdateNonJournalFields: func(ctx context.Context, op *models.BatchFileOperation) error {
+			if failErr != nil {
+				return failErr
+			}
+			return repo.UpdateNonJournalFields(ctx, op)
+		},
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if failErr != nil {
+				return failErr
+			}
+			return repo.UpdateJournalInTx(ctx, id, fn)
+		},
+	}, &failErr
 }
 
 // codex P3 R12-2 gate at the orchestrator: overwrite runs refuse to
@@ -391,7 +352,7 @@ func TestStepDownload_SeedFailureBlocksOverwriteOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("outage")}
+	flaky, flakyErr := newFailUpdateBFORepo(repo, errors.New("outage"))
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	capture := &capturingDownloader{outcome: &downloader.DownloadOutcome{}}
 	o := &applyOrchImpl{downloader: capture, revertLog: broken}
@@ -408,7 +369,7 @@ func TestStepDownload_SeedFailureBlocksOverwriteOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	// Healthy log passes both modes.
-	flaky.err = nil
+	*flakyErr = nil
 	healthy := &applyOrchImpl{downloader: capture, revertLog: goodLog}
 	err = healthy.stepDownload(ctx, ApplyCmd{Movie: state.movie, Match: models.FileMatchInfo{Path: "/src/gate.mkv"}, Download: true, OverwriteExistingMedia: true}, opID, state, &stepCompletion{})
 	require.NoError(t, err)
@@ -487,7 +448,7 @@ func TestRevertLog_RepoFailureLegs(t *testing.T) {
 	dest := "/dst/FL/poster.jpg"
 	require.NoError(t, rl.RecordReplacement(ctx, opID, dest, dest+".b"))
 
-	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("find wedged")}
+	flaky, _ := newFailUpdateBFORepo(repo, errors.New("find wedged"))
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	opIDStr := opID
 
@@ -498,18 +459,14 @@ func TestRevertLog_RepoFailureLegs(t *testing.T) {
 	require.Error(t, broken.(*dbRevertLog).seedRoot(ctx, opIDStr, "/out/z"))
 
 	// nextDestSequence on a repo whose destination scan fails.
-	flaky2 := &failDestScanRepo{BatchFileOperationRepositoryInterface: database.BatchFileOperationRepositoryInterface(repo), err: errors.New("scan wedged")}
+	flaky2 := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			return nil, errors.New("scan wedged")
+		},
+	}
 	broken2 := NewDBRevertLog(flaky2, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	require.Error(t, broken2.RecordReplacement(ctx, opIDStr, dest, dest+".d"))
-}
-
-type failDestScanRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	err error
-}
-
-func (f *failDestScanRepo) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	return nil, f.err
 }
 
 // mergeReplacementLedger fallbacks: unparseable prior wins nothing; empty new
@@ -571,72 +528,23 @@ func TestComplete_FindByIDFailureLegs(t *testing.T) {
 	ctx := context.Background()
 	opID := beginP3Op(t, rl, "CPL-001")
 
-	flaky := &failFindBFORepo{repo: repo, err: errors.New("read wedged")}
+	findErr := errors.New("read wedged")
+	flaky := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+			if findErr != nil {
+				return nil, findErr
+			}
+			return repo.FindByID(ctx, id)
+		},
+	}
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", afero.NewMemMapFs(), nil, nil)
 	require.Error(t, broken.Complete(ctx, opID, &ApplyResult{}))
 	require.Error(t, broken.CompleteFailed(ctx, opID, nil))
 
-	flaky.err = nil
+	findErr = nil
 	require.NoError(t, broken.Complete(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "CPL-001"}}))
 	require.NoError(t, broken.CompleteFailed(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "CPL-001"}, OrganizeResult: &organizer.OrganizeResult{}}))
-}
-
-type failFindBFORepo struct {
-	repo *database.BatchFileOperationRepository
-	err  error
-}
-
-func (f *failFindBFORepo) Create(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.Create(ctx, op)
-}
-func (f *failFindBFORepo) CreateBatch(ctx context.Context, ops []*models.BatchFileOperation) error {
-	return f.repo.CreateBatch(ctx, ops)
-}
-func (f *failFindBFORepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	if f.err != nil {
-		return nil, errors.New("read wedged")
-	}
-	return f.repo.FindByID(ctx, id)
-}
-func (f *failFindBFORepo) FindByBatchJobID(ctx context.Context, id string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobID(ctx, id)
-}
-func (f *failFindBFORepo) FindByBatchJobIDAndRevertStatus(ctx context.Context, id string, s models.RevertStatusEnum) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobIDAndRevertStatus(ctx, id, s)
-}
-func (f *failFindBFORepo) Update(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.Update(ctx, op)
-}
-func (f *failFindBFORepo) UpdateNonJournalFields(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.UpdateNonJournalFields(ctx, op)
-}
-func (f *failFindBFORepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return f.repo.UpdateJournalInTx(ctx, id, fn)
-}
-func (f *failFindBFORepo) UpdateRevertStatus(ctx context.Context, id uint, s models.RevertStatusEnum) error {
-	return f.repo.UpdateRevertStatus(ctx, id, s)
-}
-func (f *failFindBFORepo) CountByBatchJobID(context.Context, string) (int64, error) { return 0, nil }
-func (f *failFindBFORepo) CountByBatchJobIDAndRevertStatus(context.Context, string, models.RevertStatusEnum) (int64, error) {
-	return 0, nil
-}
-func (f *failFindBFORepo) CountByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failFindBFORepo) CountRevertedByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failFindBFORepo) CountNoOpByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *failFindBFORepo) FindOperationsByDestination(ctx context.Context, d string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsByDestination(ctx, d)
-}
-func (f *failFindBFORepo) FindOperationsWithReplacements(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithReplacements(ctx)
-}
-func (f *failFindBFORepo) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithLedger(ctx)
 }
 
 // All remaining reachable mutator error legs: no-row, unparseable ledger, no-op release.

@@ -257,30 +257,27 @@ func TestDurableUndoAdmissionRejectsCheckpointWhileStatusApplied(t *testing.T) {
 	}
 }
 
-type durableAdmissionCallbackFailureRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	err       error
-	attempted bool
-}
-
-func (r *durableAdmissionCallbackFailureRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		next, persist, err := fn(current)
-		if err != nil {
-			return next, persist, err
-		}
-		r.attempted = persist && next.UndoStarted
-		return next, persist, r.err
-	})
-}
-
 func TestDurableUndoAdmissionFailurePrecedesFilesystemMutation(t *testing.T) {
 	for _, replacement := range []bool{false, true} {
 		for _, failure := range []string{"callback", "commit"} {
 			t.Run(fmt.Sprintf("replacement=%v/%s", replacement, failure), func(t *testing.T) {
 				f := newDurableAdmissionFixture(t, replacement)
 				var repo database.BatchFileOperationRepositoryInterface = f.repo
-				callback := &durableAdmissionCallbackFailureRepo{BatchFileOperationRepositoryInterface: f.repo, err: errors.New("injected Undo admission callback failure")}
+				callbackErr := errors.New("injected Undo admission callback failure")
+				attempted := false
+				callback := &hookJournalRepo{
+					BatchFileOperationRepositoryInterface: f.repo,
+					onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+						return f.repo.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+							next, persist, err := fn(current)
+							if err != nil {
+								return next, persist, err
+							}
+							attempted = persist && next.UndoStarted
+							return next, persist, callbackErr
+						})
+					},
+				}
 				var commits atomic.Int32
 				clearHook := func() {}
 				if failure == "callback" {
@@ -309,8 +306,8 @@ func TestDurableUndoAdmissionFailurePrecedesFilesystemMutation(t *testing.T) {
 				require.Equal(t, 1, result.Failed)
 				require.Zero(t, untouched.writes)
 				if failure == "callback" {
-					require.True(t, callback.attempted, "failure follows the real admission callback")
-					require.Contains(t, result.Outcomes[0].Error, callback.err.Error())
+					require.True(t, attempted, "failure follows the real admission callback")
+					require.Contains(t, result.Outcomes[0].Error, callbackErr.Error())
 				} else {
 					require.Equal(t, int32(1), commits.Load(), "native SQLite commit hook rejected the admission write")
 				}

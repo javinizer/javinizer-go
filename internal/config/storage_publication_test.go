@@ -330,7 +330,7 @@ func TestCreateFromEmbedded_PublicationFailuresCleanPrivateStage(t *testing.T) {
 	for _, allowedRenames := range []int{0, 1, 2} {
 		t.Run(fmt.Sprintf("after-%d-renames", allowedRenames), func(t *testing.T) {
 			base := afero.NewMemMapFs()
-			fs := &countingFs{Fs: base, openFailAfter: -1, renameFailAfter: allowedRenames}
+			fs := newCountingOpenRenameFS(base, -1, allowedRenames)
 			_, err := NewConfigStorage(fs, noopLockFactory).LoadOrCreate("/config.yaml")
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "rename boom")
@@ -354,7 +354,7 @@ func TestCreateFromEmbedded_LockFailureDoesNotPublish(t *testing.T) {
 func TestCreateFromEmbedded_RecheckErrorReleasesLock(t *testing.T) {
 	failure := errors.New("injected recheck failure")
 	locked := false
-	cs := NewConfigStorage(&statErrFs{Fs: afero.NewMemMapFs(), statErr: failure}, func(string) (func(), error) {
+	cs := NewConfigStorage(newStatErrFS(afero.NewMemMapFs(), failure), func(string) (func(), error) {
 		locked = true
 		return func() { locked = false }, nil
 	})
@@ -446,33 +446,30 @@ func TestLoadOrCreate_LongConfigBasename(t *testing.T) {
 	assert.Equal(t, name, entries[0].Name())
 }
 
-type reusedInitializationStageFs struct {
-	afero.Fs
-	target string
-	reused string
-}
-
-func (fs *reusedInitializationStageFs) Rename(old, new string) error {
-	if err := fs.Fs.Rename(old, new); err != nil {
-		return err
-	}
-	if new == fs.target {
-		fs.reused = old
-		return afero.WriteFile(fs.Fs, old, []byte("new owner"), FilePerm)
-	}
-	return nil
-}
-
 func TestCreateFromEmbedded_DoesNotRemoveReusedStageName(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &reusedInitializationStageFs{Fs: base, target: "/config.yaml"}
-	_, err := NewConfigStorage(fs, noopLockFactory).LoadOrCreate(fs.target)
+	const target = "/config.yaml"
+	var reused string
+	fs := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if err := base.Rename(oldname, newname); err != nil {
+				return err
+			}
+			if newname == target {
+				reused = oldname
+				return afero.WriteFile(base, oldname, []byte("new owner"), FilePerm)
+			}
+			return nil
+		},
+	}
+	_, err := NewConfigStorage(fs, noopLockFactory).LoadOrCreate(target)
 	require.NoError(t, err)
-	require.NotEmpty(t, fs.reused)
-	got, err := afero.ReadFile(base, fs.reused)
+	require.NotEmpty(t, reused)
+	got, err := afero.ReadFile(base, reused)
 	require.NoError(t, err)
 	assert.Equal(t, "new owner", string(got), "cleanup must stop when the owned stage has been published")
-	_, err = base.Stat(fs.target)
+	_, err = base.Stat(target)
 	require.NoError(t, err)
 }
 

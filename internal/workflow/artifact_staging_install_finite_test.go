@@ -12,34 +12,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type pr260FiniteWalkFS struct {
-	afero.Fs
-	root string
-	fail bool
-}
-
-func (f *pr260FiniteWalkFS) Stat(name string) (os.FileInfo, error) {
-	if f.fail && name == f.root {
-		return nil, errors.New("root inspect denied")
-	}
-	return f.Fs.Stat(name)
-}
 func TestPR260FiniteInstallRootInspectAndPreservedMedia(t *testing.T) {
 	base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "install-root")
 	dest := filepath.Join(root, "published")
-	fs := &pr260FiniteWalkFS{Fs: base}
+	failRoot := ""
+	fail := false
+	fs := &hookFS{
+		Fs: base,
+		onStat: func(name string) (os.FileInfo, error) {
+			if fail && name == failRoot {
+				return nil, errors.New("root inspect denied")
+			}
+			return base.Stat(name)
+		},
+	}
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "pr260-install-root"}, match, dest)
 	stage, _, err := (&applyOrchImpl{fs: fs}).prepareArtifact(context.Background(), cmd)
 	require.NoError(t, err)
 	defer stage.cleanup()
 	stage.inPlace = true
-	fs.root = stage.root
-	fs.fail = true
+	failRoot = stage.root
+	fail = true
 	_, err = stage.installTree("", "", nil, "", "", nil)
 	require.ErrorContains(t, err, "inspect staged artifact root")
 	pr260AssertNoFinals(t, base, dest)
 	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
-	fs.fail = false
+	fail = false
 	staged := filepath.Join(stage.root, "poster.jpg")
 	target := filepath.Join(dest, "poster.jpg")
 	require.NoError(t, afero.WriteFile(base, staged, []byte("replacement"), 0o644))

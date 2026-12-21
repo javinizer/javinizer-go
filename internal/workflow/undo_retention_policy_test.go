@@ -117,25 +117,22 @@ func TestUndoPolicyCapturedBeforePublication(t *testing.T) {
 	}
 }
 
-type afterCommitReadFaultRepo struct {
-	database.BatchFileOperationRepositoryInterface
-}
-
-func (r afterCommitReadFaultRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	row, err := r.BatchFileOperationRepositoryInterface.FindByID(ctx, id)
-	if err != nil || row == nil {
-		return row, err
-	}
-	ledger, err := models.ParseGeneratedFiles(row.GeneratedFiles)
-	if err == nil && ledger.ApplyTerminal != nil && ledger.ApplyTerminal.Outcome == "success" {
-		return nil, errors.New("synthetic crash-window read failure after durable commit")
-	}
-	return row, nil
-}
-
 func TestUndoPolicyRestartAfterCommitBeforeCleanup(t *testing.T) {
 	f := newUndoPolicyFixture(t, false)
-	f.log.repo = afterCommitReadFaultRepo{f.repo}
+	f.log.repo = &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: f.repo,
+		onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+			row, err := f.repo.FindByID(ctx, id)
+			if err != nil || row == nil {
+				return row, err
+			}
+			ledger, err := models.ParseGeneratedFiles(row.GeneratedFiles)
+			if err == nil && ledger.ApplyTerminal != nil && ledger.ApplyTerminal.Outcome == "success" {
+				return nil, errors.New("synthetic crash-window read failure after durable commit")
+			}
+			return row, nil
+		},
+	}
 	result, err := f.orch.Execute(t.Context(), f.cmd)
 	require.NoError(t, err)
 	require.Contains(t, result.RecoveryWarning, ErrBackupCleanupPending.Error())
@@ -274,23 +271,20 @@ func TestUndoPolicyLedgerMergePreservesExplicitPolicy(t *testing.T) {
 	}
 }
 
-type finalCommitFaultRepo struct {
-	database.BatchFileOperationRepositoryInterface
-}
-
-func (r finalCommitFaultRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(row *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		next, persist, err := fn(row)
-		if err == nil && next.ApplyTerminal != nil && next.ApplyTerminal.Outcome == "success" {
-			return next, false, context.Canceled
-		}
-		return next, persist, err
-	})
-}
-
 func TestUndoPolicyFinalJournalFailureRetainsRecovery(t *testing.T) {
 	f := newUndoPolicyFixture(t, false)
-	f.log.repo = finalCommitFaultRepo{f.repo}
+	f.log.repo = &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: f.repo,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			return f.repo.UpdateJournalInTx(ctx, id, func(row *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+				next, persist, err := fn(row)
+				if err == nil && next.ApplyTerminal != nil && next.ApplyTerminal.Outcome == "success" {
+					return next, false, context.Canceled
+				}
+				return next, persist, err
+			})
+		},
+	}
 	result, err := f.orch.Execute(t.Context(), f.cmd)
 	require.NoError(t, err, "published data must not be offered for ordinary Apply retry")
 	require.NotEmpty(t, result.RecoveryWarning)

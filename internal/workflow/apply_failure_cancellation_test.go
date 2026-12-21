@@ -42,8 +42,8 @@ func TestCanceledResidentApplyReconcilesRecovery(t *testing.T) {
 					require.NoError(t, err)
 					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
 					org := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-					log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil), repo: repo, mode: finalFailure}
+					repo, failReconcile := newReconciliationFaultRepo(env.repo)
+					log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, fs, nil, nil), fail: failReconcile, mode: finalFailure}
 					orch := newApplyOrchestrator(fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 					ctx, cancel := context.WithCancel(t.Context())
 					defer cancel()
@@ -275,23 +275,24 @@ func TestCanceledFailureRetractsPromotedDelete(t *testing.T) {
 
 var errReconcileTransaction = errors.New("synthetic reconciliation transaction failure")
 
-type reconciliationFaultRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	fail bool
-}
-
-func (r *reconciliationFaultRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if r.fail {
-		return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(*models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-			return models.GeneratedFilesJSON{}, false, errReconcileTransaction
-		})
-	}
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, fn)
+func newReconciliationFaultRepo(base database.BatchFileOperationRepositoryInterface) (database.BatchFileOperationRepositoryInterface, *bool) {
+	fail := false
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if fail {
+				return base.UpdateJournalInTx(ctx, id, func(*models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+					return models.GeneratedFilesJSON{}, false, errReconcileTransaction
+				})
+			}
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
+	}, &fail
 }
 
 type reconciliationFaultLog struct {
 	RevertLog
-	repo  *reconciliationFaultRepo
+	fail  *bool
 	mode  string
 	saved *ApplyResult
 }
@@ -299,8 +300,8 @@ type reconciliationFaultLog struct {
 func (l *reconciliationFaultLog) CompleteFailed(ctx context.Context, id OperationID, result *ApplyResult) error {
 	l.saved = result
 	if l.mode == "transaction" {
-		l.repo.fail = true
-		defer func() { l.repo.fail = false }()
+		*l.fail = true
+		defer func() { *l.fail = false }()
 	}
 	if l.mode == "deadline-under-lock" {
 		expired, cancel := context.WithTimeout(ctx, time.Millisecond)
@@ -368,8 +369,8 @@ func TestResidentPublicationTerminalWrites(t *testing.T) {
 			require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
 			primary := filepath.Join(targetDir, env.movie.ID+".mp4")
 			require.NoError(t, os.Link(env.source, primary))
-			repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-			log := &terminalPublicationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), repo: repo, checkpoint: checkpoint}
+			repo, failReconcile := newReconciliationFaultRepo(env.repo)
+			log := &terminalPublicationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), fail: failReconcile, checkpoint: checkpoint}
 			org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 			orch := newApplyOrchestrator(env.fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 			result, err := orch.Execute(t.Context(), ApplyCmd{Movie: &env.movie, Match: env.match, DestPath: env.dest, Organize: OrganizeOptions{MoveFiles: true}, OperationMode: operationmode.OperationModeOrganize, PublicationFence: postPublishFence{movie: &env.movie}})
@@ -408,7 +409,7 @@ func TestResidentPublicationTerminalWrites(t *testing.T) {
 
 type terminalPublicationFaultLog struct {
 	RevertLog
-	repo       *reconciliationFaultRepo
+	fail       *bool
 	checkpoint bool
 	saved      *ApplyResult
 }
@@ -417,8 +418,8 @@ func (l *terminalPublicationFaultLog) Complete(ctx context.Context, id Operation
 	fail := result.PublicationFinalized || (l.checkpoint && result.PublicationPending)
 	if fail {
 		l.saved = result
-		l.repo.fail = true
-		defer func() { l.repo.fail = false }()
+		*l.fail = true
+		defer func() { *l.fail = false }()
 	}
 	return l.RevertLog.Complete(ctx, id, result)
 }
@@ -456,8 +457,8 @@ func TestInPlaceResidentPublicationHoldAfterFailedReconciliation(t *testing.T) {
 	require.NoError(t, env.fs.Remove(env.multipart))
 	alias := filepath.Join(filepath.Dir(env.source), env.movie.ID+".mp4")
 	require.NoError(t, os.Link(env.source, alias))
-	repo := &reconciliationFaultRepo{BatchFileOperationRepositoryInterface: env.repo}
-	log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), repo: repo, mode: "transaction"}
+	repo, failReconcile := newReconciliationFaultRepo(env.repo)
+	log := &reconciliationFaultLog{RevertLog: NewDBRevertLog(repo, NewRevertLogConfig(true, nil), env.jobID, env.fs, nil, nil), fail: failReconcile, mode: "transaction"}
 	org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeInPlace}, template.NewEngine(), mt)
 	orch := newApplyOrchestrator(env.fs, org, nil, nil, ApplyConfig{}, template.NewEngine(), log, nil, nil)
 	ctx, cancel := context.WithCancel(t.Context())

@@ -104,7 +104,7 @@ func TestApplyGuardReplanFailureRestoresDisplacedVideo(t *testing.T) {
 
 func TestApplyCopiedSubtitleConfirmFailureRollsBackOwnedOutputs(t *testing.T) {
 	env := setupCopyIntentE2E(t, "sidecar-confirm-failure")
-	fs := &residentConfirmationFaultFS{Fs: env.fs}
+	fs, targetPtr, armedPtr := newResidentConfirmationFaultFS(env.fs)
 	real := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 	env.orch.fs, env.orch.organizer = fs, real
 	tracker := organizer.NewDuplicateTracker(false)
@@ -127,14 +127,14 @@ func TestApplyCopiedSubtitleConfirmFailureRollsBackOwnedOutputs(t *testing.T) {
 		require.NotNil(t, identity, "use the real copied sidecar's installed identity")
 		err := original(batch, destination, identity)
 		require.NoError(t, err, "the real bound observation must precede the confirmation fault")
-		fs.target, fs.armed = destination, true
+		*targetPtr, *armedPtr = destination, true
 		return err
 	}
 	result, err := env.orch.Execute(t.Context(), cmd)
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.ErrorContains(t, err, "inspect staged publication result")
 	require.Equal(t, 1, observations)
-	require.False(t, fs.armed, "ConfirmPublish must consume the one-shot Lstat failure")
+	require.False(t, *armedPtr, "ConfirmPublish must consume the one-shot Lstat failure")
 	require.NotNil(t, result)
 	require.NotEmpty(t, result.OperationID)
 	requirePublicationInputsUnchanged(t, env)

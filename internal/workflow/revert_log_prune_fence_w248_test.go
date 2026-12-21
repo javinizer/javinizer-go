@@ -20,24 +20,15 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w248FenceRejectRepo is the force-ordered stub: its Create reports the
-// committed retention claim unconditionally — the sweep-flip-before-insert
-// ordering made deterministic. Every other method delegates to the (nil)
-// embedded interface: Begin touches Create only, so nothing else is
-// reachable.
-type w248FenceRejectRepo struct {
-	database.BatchFileOperationRepositoryInterface
-}
-
-func (w248FenceRejectRepo) Create(context.Context, *models.BatchFileOperation) error {
-	return database.ErrJobPruning
-}
-
 // TestDBRevertLog_Begin_FenceRejectionYieldsNoOperationID pins the contract
 // on the stubbed seam: a fence-rejected pre-record aborts Begin before any
 // operation identity exists.
 func TestDBRevertLog_Begin_FenceRejectionYieldsNoOperationID(t *testing.T) {
-	rl := NewDBRevertLog(w248FenceRejectRepo{}, NewRevertLogConfig(true, nil), "job-w248", afero.NewMemMapFs(), nil, nil)
+	rl := NewDBRevertLog(&hookJournalRepo{
+		onCreate: func(context.Context, *models.BatchFileOperation) error {
+			return database.ErrJobPruning
+		},
+	}, NewRevertLogConfig(true, nil), "job-w248", afero.NewMemMapFs(), nil, nil)
 	opID, err := rl.Begin(context.Background(), ApplyCmd{
 		Movie:    &models.Movie{ID: "W248-001", Title: "Fence"},
 		Match:    models.FileMatchInfo{Path: "/src/W248-001.mp4", MovieID: "W248-001"},

@@ -16,18 +16,18 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-type failRemoveAllFS struct {
-	afero.Fs
-	failures int
-	attempts int
-}
-
-func (f *failRemoveAllFS) RemoveAll(p string) error {
-	f.attempts++
-	if f.attempts <= f.failures {
-		return errors.New("sharing violation")
-	}
-	return f.Fs.RemoveAll(p)
+func newFailRemoveAllFS(base afero.Fs, failures int) (afero.Fs, *int) {
+	attempts := 0
+	return &hookFS{
+		Fs: base,
+		onRemoveAll: func(p string) error {
+			attempts++
+			if attempts <= failures {
+				return errors.New("sharing violation")
+			}
+			return base.RemoveAll(p)
+		},
+	}, &attempts
 }
 
 func setSweepSeams(t *testing.T, liveness fsutil.ProcessLiveness, start *time.Time) {
@@ -206,14 +206,14 @@ func TestArtifactCleanup_RetriesTransientFailure(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stage", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/stage/file.bin", []byte("x"), 0o644))
-	fsy := &failRemoveAllFS{Fs: base, failures: 2}
+	fsy, attempts := newFailRemoveAllFS(base, 2)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	writeArtifactStageManifest(base, "/stage")
 
 	stage := &artifactStage{fs: fsy, root: "/stage"}
 	stage.cleanup()
 
-	assert.Equal(t, 3, fsy.attempts, "two transient failures then success")
+	assert.Equal(t, 3, *attempts, "two transient failures then success")
 	exists, _ := afero.DirExists(base, "/stage")
 	assert.False(t, exists)
 }
@@ -221,14 +221,14 @@ func TestArtifactCleanup_RetriesTransientFailure(t *testing.T) {
 func TestArtifactCleanup_RetainsOnPersistentFailure(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stage", 0o755))
-	fsy := &failRemoveAllFS{Fs: base, failures: 100}
+	fsy, attempts := newFailRemoveAllFS(base, 100)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	writeArtifactStageManifest(base, "/stage")
 
 	stage := &artifactStage{fs: fsy, root: "/stage"}
 	stage.cleanup()
 
-	assert.Equal(t, artifactRemoveAttempts, fsy.attempts, "bounded retries only")
+	assert.Equal(t, artifactRemoveAttempts, *attempts, "bounded retries only")
 	exists, _ := afero.DirExists(base, "/stage")
 	assert.False(t, exists, "the root was claimed by the quarantine rename")
 	entries, _ := afero.ReadDir(base, "/")
@@ -280,21 +280,22 @@ func TestWriteArtifactStageManifest_MarshalFailureWarnsOnly(t *testing.T) {
 	assert.NotPanics(t, func() { writeArtifactStageManifest(fs, "/stage") })
 }
 
-type failWriteFileFS struct {
-	afero.Fs
-}
-
-func (f *failWriteFileFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&(os.O_WRONLY|os.O_CREATE|os.O_APPEND) != 0 {
-		return nil, errors.New("write denied")
+func newFailWriteFileFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&(os.O_WRONLY|os.O_CREATE|os.O_APPEND) != 0 {
+				return nil, errors.New("write denied")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func TestWriteArtifactStageManifest_WriteFailureWarnsOnly(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stage", 0o755))
-	assert.NotPanics(t, func() { writeArtifactStageManifest(&failWriteFileFS{Fs: base}, "/stage") })
+	assert.NotPanics(t, func() { writeArtifactStageManifest(newFailWriteFileFS(base), "/stage") })
 }
 
 func TestArtifactStageReclaimable_MalformedManifestRetained(t *testing.T) {
@@ -330,23 +331,19 @@ func TestArtifactStageQuarantineName_RandFallback(t *testing.T) {
 	assert.Equal(t, "/lib/x"+artifactStageQuarantineMark+"0", artifactStageQuarantineName("/lib/x"))
 }
 
-type notExistRemoveAllFS struct {
-	afero.Fs
-}
-
-func (f *notExistRemoveAllFS) RemoveAll(string) error {
-	return os.ErrNotExist
-}
-
 func TestRemoveArtifactTreeWithRetry_NotExistIsSuccess(t *testing.T) {
-	assert.NoError(t, removeArtifactTreeWithRetry(&notExistRemoveAllFS{Fs: afero.NewMemMapFs()}, "/stage", artifactStageDirIdentity{}))
+	fs := &hookFS{
+		Fs:          afero.NewMemMapFs(),
+		onRemoveAll: func(string) error { return os.ErrNotExist },
+	}
+	assert.NoError(t, removeArtifactTreeWithRetry(fs, "/stage", artifactStageDirIdentity{}))
 }
 
 func TestSweepArtifactStaging_RetainedWhenDeleteKeepsFailing(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	root := seedStagingRoot(t, base, "/lib", nil)
-	fsy := &failRemoveAllFS{Fs: base, failures: 100}
+	fsy, _ := newFailRemoveAllFS(base, 100)
 
 	sweepArtifactStaging(fsy, "/lib")
 
@@ -364,20 +361,16 @@ func TestSweepArtifactStaging_RetainedWhenDeleteKeepsFailing(t *testing.T) {
 	assert.False(t, exists, "ownership claimed via quarantine rename")
 }
 
-type failRenameFS struct {
-	afero.Fs
-}
-
-func (f *failRenameFS) Rename(oldname, newname string) error {
-	return errors.New("quarantine claim denied")
-}
-
 func TestSweepArtifactStaging_RetainedWhenClaimRenameFails(t *testing.T) {
 	base := afero.NewMemMapFs()
 	root := seedStagingRoot(t, base, "/lib", nil)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	sweepArtifactStaging(&failRenameFS{Fs: base}, "/lib")
+	fs := &hookFS{
+		Fs:       base,
+		onRename: func(string, string) error { return errors.New("quarantine claim denied") },
+	}
+	sweepArtifactStaging(fs, "/lib")
 
 	exists, _ := afero.DirExists(base, root)
 	assert.True(t, exists, "a failed claim rename retains the root untouched")
@@ -449,7 +442,7 @@ func TestWriteArtifactStageProofSilentLegs(t *testing.T) {
 	require.True(t, ok, "valid manifest mirrors a proof")
 
 	// unwritable sidecar logs but never fails
-	fsy := &failWriteFileFS{Fs: fs}
+	fsy := newFailWriteFileFS(fs)
 	assert.NotPanics(t, func() { writeArtifactStageProof(fsy, root) })
 
 	// marshal denial also logs without failing
@@ -547,59 +540,65 @@ func artifactMarkerDestinationForTest(name string) string {
 	return strings.SplitN(name, ".jv-stage.", 2)[0]
 }
 
-type proofCarryDenyFS struct{ afero.Fs }
-
-func (f *proofCarryDenyFS) Rename(oldname, newname string) error {
-	if strings.HasSuffix(oldname, artifactStageProofSuffix) {
-		return errors.New("proof carry denied")
+func newProofCarryDenyFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if strings.HasSuffix(oldname, artifactStageProofSuffix) {
+				return errors.New("proof carry denied")
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
-// quarantineProofWriteDenyFS refuses writes of the sidecar under its
-// quarantined name only, so the pre-quarantine mirror still lands and the
-// restate leg is the one that fails.
-type quarantineProofWriteDenyFS struct{ afero.Fs }
-
-func (f *quarantineProofWriteDenyFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) && strings.Contains(filepath.Base(name), artifactStageQuarantineMark) {
-		return nil, errors.New("quarantine proof write denied")
+func newQuarantineProofWriteDenyFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) && strings.Contains(filepath.Base(name), artifactStageQuarantineMark) {
+				return nil, errors.New("quarantine proof write denied")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
-// originalProofWriteDenyFS refuses writes of the sidecar under the original
-// (pre-quarantine) name, so cleanup reaches the carry leg with no proof at all.
-type originalProofWriteDenyFS struct{ afero.Fs }
-
-func (f *originalProofWriteDenyFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) && !strings.Contains(filepath.Base(name), artifactStageQuarantineMark) {
-		return nil, errors.New("original proof write denied")
+func newOriginalProofWriteDenyFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) && !strings.Contains(filepath.Base(name), artifactStageQuarantineMark) {
+				return nil, errors.New("original proof write denied")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
-// proofWitnessRemoveAllFS records whether the ownership sidecar sat beside the
-// quarantined name at the moment destructive removal was attempted, and can
-// mimic a partial RemoveAll that consumes the in-tree manifest before a locked
-// payload refuses.
-type proofWitnessRemoveAllFS struct {
-	afero.Fs
-	attempts           int
-	missingProof       []string
-	manifestThenRefuse bool
+type proofWitness struct {
+	fs           afero.Fs
+	attempts     int
+	missingProof []string
 }
 
-func (f *proofWitnessRemoveAllFS) RemoveAll(path string) error {
-	f.attempts++
-	if ok, _ := afero.Exists(f.Fs, artifactStageProofPath(path)); !ok {
-		f.missingProof = append(f.missingProof, path)
+func newProofWitnessRemoveAllFS(base afero.Fs, manifestThenRefuse bool) *proofWitness {
+	w := &proofWitness{}
+	w.fs = &hookFS{
+		Fs: base,
+		onRemoveAll: func(path string) error {
+			w.attempts++
+			if ok, _ := afero.Exists(base, artifactStageProofPath(path)); !ok {
+				w.missingProof = append(w.missingProof, path)
+			}
+			if manifestThenRefuse {
+				_ = base.Remove(filepath.Join(path, artifactStageManifestName))
+				return errors.New("locked payload refuses removal")
+			}
+			return base.RemoveAll(path)
+		},
 	}
-	if f.manifestThenRefuse {
-		_ = f.Fs.Remove(filepath.Join(path, artifactStageManifestName))
-		return errors.New("locked payload refuses removal")
-	}
-	return f.Fs.RemoveAll(path)
+	return w
 }
 
 func quarantineResidue(t *testing.T, fs afero.Fs, parent string) string {
@@ -622,8 +621,8 @@ func TestArtifactCleanup_ProofCarryDeniedRestatesSidecar(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	root := seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base}
-	stage := &artifactStage{fs: &proofCarryDenyFS{Fs: witness}, root: root}
+	witness := newProofWitnessRemoveAllFS(base, false)
+	stage := &artifactStage{fs: newProofCarryDenyFS(witness.fs), root: root}
 
 	stage.cleanup()
 
@@ -647,9 +646,9 @@ func TestArtifactCleanup_RetainedWhenProofCannotFollowQuarantine(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	root := seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base}
-	deny := &quarantineProofWriteDenyFS{Fs: witness}
-	stage := &artifactStage{fs: &proofCarryDenyFS{Fs: deny}, root: root}
+	witness := newProofWitnessRemoveAllFS(base, false)
+	deny := newQuarantineProofWriteDenyFS(witness.fs)
+	stage := &artifactStage{fs: newProofCarryDenyFS(deny), root: root}
 
 	stage.cleanup()
 
@@ -669,8 +668,8 @@ func TestArtifactCleanup_MissingSidecarRestatedBeforeRemoval(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	root := seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base}
-	stage := &artifactStage{fs: &originalProofWriteDenyFS{Fs: witness}, root: root}
+	witness := newProofWitnessRemoveAllFS(base, false)
+	stage := &artifactStage{fs: newOriginalProofWriteDenyFS(witness.fs), root: root}
 
 	stage.cleanup()
 
@@ -681,28 +680,23 @@ func TestArtifactCleanup_MissingSidecarRestatedBeforeRemoval(t *testing.T) {
 	assert.Empty(t, entries, "tree and sidecar fully removed")
 }
 
-// unstampableStagingFS refuses to persist either ownership marker, so a root
-// stays unprovable: no in-tree manifest, hence no restatable sidecar.
-type unstampableStagingFS struct{ afero.Fs }
-
-func (f *unstampableStagingFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageManifestName) || strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) {
-		return nil, errors.New("staging markers unwritable")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// A root that can restate no ownership evidence at all (no manifest, hence no
-// sidecar) is retained rather than deleted: residue is recoverable, a wrong
-// delete is not.
 func TestArtifactCleanup_UnprovableRootRetained(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stage", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/stage/file.bin", []byte("x"), 0o644))
-	witness := &proofWitnessRemoveAllFS{Fs: base}
+	witness := newProofWitnessRemoveAllFS(base, false)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	stage := &artifactStage{fs: &unstampableStagingFS{Fs: witness}, root: "/stage"}
+	unstampable := &hookFS{
+		Fs: witness.fs,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageManifestName) || strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) {
+				return nil, errors.New("staging markers unwritable")
+			}
+			return witness.fs.OpenFile(name, flag, perm)
+		},
+	}
+	stage := &artifactStage{fs: unstampable, root: "/stage"}
 	stage.cleanup()
 
 	assert.Zero(t, witness.attempts, "an unprovable root is retained, never deleted")
@@ -720,8 +714,8 @@ func TestArtifactCleanup_RestatedSidecarPreservesSweepAssociation(t *testing.T) 
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	root := seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base, manifestThenRefuse: true}
-	stage := &artifactStage{fs: &proofCarryDenyFS{Fs: witness}, root: root}
+	witness := newProofWitnessRemoveAllFS(base, true)
+	stage := &artifactStage{fs: newProofCarryDenyFS(witness.fs), root: root}
 
 	stage.cleanup()
 
@@ -741,41 +735,22 @@ func TestArtifactCleanup_RestatedSidecarPreservesSweepAssociation(t *testing.T) 
 	assert.False(t, proofGone, "sidecar removed with the residue")
 }
 
-// manifestWriteDenyFS refuses only WRITES of the in-tree ownership manifest:
-// the completion stamp can never persist, so any restated sidecar carries a
-// zero completion stamp — the Windows/SMB failure shape the sweep gate
-// guards against.
-type manifestWriteDenyFS struct{ afero.Fs }
-
-func (f *manifestWriteDenyFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageManifestName) && flag&(os.O_WRONLY|os.O_CREATE|os.O_APPEND) != 0 {
-		return nil, errors.New("manifest write denied")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// proofReadDenyFS refuses OPENS of the ownership sidecar: the proof was
-// written, but the pre-removal re-read cannot verify it, so the sweep retains.
-type proofReadDenyFS struct{ afero.Fs }
-
-func (f *proofReadDenyFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) {
-		return nil, errors.New("proof read denied")
-	}
-	return f.Fs.Open(name)
-}
-
-// The manifest rewrite with the completion stamp fails (locked/ACL'd file on
-// SMB): the sweep must NOT open RemoveAll. The restated proof it can still
-// write carries the stale zero stamp and fails the gate; the retained tree
-// keeps its original manifest and stays reclaimable for a healthy retry.
 func TestSweepArtifactStaging_RetainsWhenCompletionStampUnwritable(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base}
+	witness := newProofWitnessRemoveAllFS(base, false)
 
-	sweepArtifactStaging(&manifestWriteDenyFS{Fs: witness}, "/lib")
+	manifestDeny := &hookFS{
+		Fs: witness.fs,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageManifestName) && flag&(os.O_WRONLY|os.O_CREATE|os.O_APPEND) != 0 {
+				return nil, errors.New("manifest write denied")
+			}
+			return witness.fs.OpenFile(name, flag, perm)
+		},
+	}
+	sweepArtifactStaging(manifestDeny, "/lib")
 
 	assert.Zero(t, witness.attempts, "no destructive removal without a re-readable completed proof")
 	residue := quarantineResidue(t, base, "/lib")
@@ -800,9 +775,9 @@ func TestSweepArtifactStaging_RetainsWhenSidecarProofUnwritable(t *testing.T) {
 	root := seedStagingRoot(t, base, "/lib", nil)
 	quarantine := root + artifactStageQuarantineMark + "beef"
 	require.NoError(t, base.Rename(root, quarantine))
-	witness := &proofWitnessRemoveAllFS{Fs: base}
+	witness := newProofWitnessRemoveAllFS(base, false)
 
-	sweepArtifactStaging(&quarantineProofWriteDenyFS{Fs: witness}, "/lib")
+	sweepArtifactStaging(newQuarantineProofWriteDenyFS(witness.fs), "/lib")
 
 	assert.Zero(t, witness.attempts, "no destructive removal when the proof cannot restate beside the quarantined name")
 	exists, _ := afero.DirExists(base, quarantine)
@@ -820,9 +795,18 @@ func TestSweepArtifactStaging_RetainsWhenProofUnreadable(t *testing.T) {
 	base := afero.NewMemMapFs()
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 	seedStagingRoot(t, base, "/lib", nil)
-	witness := &proofWitnessRemoveAllFS{Fs: base}
+	witness := newProofWitnessRemoveAllFS(base, false)
 
-	sweepArtifactStaging(&proofReadDenyFS{Fs: witness}, "/lib")
+	proofReadDeny := &hookFS{
+		Fs: witness.fs,
+		onOpen: func(name string) (afero.File, error) {
+			if strings.HasSuffix(artifactMarkerDestinationForTest(name), artifactStageProofSuffix) {
+				return nil, errors.New("proof read denied")
+			}
+			return witness.fs.Open(name)
+		},
+	}
+	sweepArtifactStaging(proofReadDeny, "/lib")
 
 	assert.Zero(t, witness.attempts, "no destructive removal when the proof cannot be validated")
 	residue := quarantineResidue(t, base, "/lib")
@@ -844,9 +828,9 @@ func TestSweepArtifactStaging_RemovesOnlyWithCompletedProofBeside(t *testing.T) 
 	root := seedStagingRoot(t, base, "/lib", nil)
 	quarantine := root + artifactStageQuarantineMark + "cafe"
 	require.NoError(t, base.Rename(root, quarantine))
-	witness := &proofWitnessRemoveAllFS{Fs: base}
+	witness := newProofWitnessRemoveAllFS(base, false)
 
-	sweepArtifactStaging(witness, "/lib")
+	sweepArtifactStaging(witness.fs, "/lib")
 
 	assert.Equal(t, 1, witness.attempts, "one removal attempt on a healthy volume")
 	assert.Empty(t, witness.missingProof, "the completed sidecar proof sat beside the tree at removal time")
@@ -856,28 +840,6 @@ func TestSweepArtifactStaging_RemovesOnlyWithCompletedProofBeside(t *testing.T) 
 	assert.False(t, proofGone, "the proof sidecar is removed with the residue")
 }
 
-type quarantineRootReplantFS struct {
-	afero.Fs
-	oldRoot string
-	done    bool
-}
-
-func (fs *quarantineRootReplantFS) Rename(oldname, newname string) error {
-	if err := fs.Fs.Rename(oldname, newname); err != nil {
-		return err
-	}
-	if !fs.done && filepath.Clean(oldname) == filepath.Clean(fs.oldRoot) {
-		fs.done = true
-		if err := fs.Fs.MkdirAll(oldname, 0o755); err != nil {
-			return err
-		}
-		return afero.WriteFile(fs.Fs, filepath.Join(oldname, "foreign.bin"), []byte("foreign"), 0o644)
-	}
-	return nil
-}
-
-// codex P1 (PRRT_kwDORn9KaM6qLkJz): after quarantine rename, a re-planted
-// original root refuses before completion marking or RemoveAll.
 func TestSweepArtifactStagingRefusesReplantedRootAfterQuarantineRename(t *testing.T) {
 	base := afero.NewMemMapFs()
 	parent := "/lib"
@@ -885,7 +847,24 @@ func TestSweepArtifactStagingRefusesReplantedRootAfterQuarantineRename(t *testin
 	root := seedStagingRoot(t, base, parent, nil)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	sweepArtifactStaging(&quarantineRootReplantFS{Fs: base, oldRoot: root}, parent)
+	done := false
+	replant := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if err := base.Rename(oldname, newname); err != nil {
+				return err
+			}
+			if !done && filepath.Clean(oldname) == filepath.Clean(root) {
+				done = true
+				if err := base.MkdirAll(oldname, 0o755); err != nil {
+					return err
+				}
+				return afero.WriteFile(base, filepath.Join(oldname, "foreign.bin"), []byte("foreign"), 0o644)
+			}
+			return nil
+		},
+	}
+	sweepArtifactStaging(replant, parent)
 
 	rootExists, err := afero.DirExists(base, root)
 	require.NoError(t, err)

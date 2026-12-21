@@ -11,18 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type vanishingOpenFS struct {
-	afero.Fs
-	vanishSuffix string
-}
-
-func (f vanishingOpenFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(name, f.vanishSuffix) {
-		return nil, os.ErrNotExist
-	}
-	return f.Fs.Open(name)
-}
-
 func TestPosterWitnessHelpers(t *testing.T) {
 	assert.Equal(t, ".promote-A%2FB.json", PromoteWitnessName("A/B"))
 	assert.Equal(t, ".crop-S%2F1.json", CropWitnessName("S/1"))
@@ -52,7 +40,15 @@ func TestPosterWitnessHelpers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, name)
 
-	name, err = FindPendingCropWitness(vanishingOpenFS{Fs: fs, vanishSuffix: ".json"}, dir, "IPX-123")
+	name, err = FindPendingCropWitness(&hookFS{
+		Fs: fs,
+		onOpen: func(n string) (afero.File, error) {
+			if strings.HasSuffix(n, ".json") {
+				return nil, os.ErrNotExist
+			}
+			return fs.Open(n)
+		},
+	}, dir, "IPX-123")
 	require.NoError(t, err)
 	assert.Empty(t, name)
 

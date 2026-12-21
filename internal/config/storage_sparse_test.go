@@ -164,26 +164,9 @@ func TestSaveSparse_Method_ExistingNonMappingRootReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "not a YAML mapping")
 }
 
-type errFs struct {
-	afero.Fs
-	openErr  error
-	mkdirErr error
-}
-
-func (f *errFs) Open(name string) (afero.File, error) {
-	return nil, f.openErr
-}
-
-func (f *errFs) MkdirAll(path string, perm os.FileMode) error {
-	if f.mkdirErr != nil {
-		return f.mkdirErr
-	}
-	return f.Fs.MkdirAll(path, perm)
-}
-
 func TestSaveSparse_Method_ReadErrorReturnsError(t *testing.T) {
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&errFs{Fs: base, openErr: errors.New("boom")}, noopLockFactory)
+	cs := NewConfigStorage(&hookFS{Fs: base, onOpen: func(string) (afero.File, error) { return nil, errors.New("boom") }}, noopLockFactory)
 	cfg := DefaultConfig(nil, nil)
 	err := cs.SaveSparse(cfg, "/cfg/config.yaml", BuildSparseSaveContext())
 	require.Error(t, err)
@@ -192,7 +175,7 @@ func TestSaveSparse_Method_ReadErrorReturnsError(t *testing.T) {
 
 func TestSaveSparse_Method_MkdirAllErrorReturnsError(t *testing.T) {
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&errFs{Fs: base, mkdirErr: errors.New("mkdir boom")}, noopLockFactory)
+	cs := NewConfigStorage(&hookFS{Fs: base, onMkdirAll: func(string, os.FileMode) error { return errors.New("mkdir boom") }}, noopLockFactory)
 	cfg := DefaultConfig(nil, nil)
 	err := cs.SaveSparse(cfg, "/cfg/config.yaml", BuildSparseSaveContext())
 	require.Error(t, err)

@@ -101,21 +101,6 @@ func primeW241InPlaceTracker(t *testing.T) *organizer.DuplicateTracker {
 	return tracker
 }
 
-// vanishedOldDirFsW241 reports the owner's old directory as permanently
-// absent — the post-priming vanish wedge: planning never stats OldDir
-// (ReadDir lands first), execute's first act does.
-type vanishedOldDirFsW241 struct {
-	afero.Fs
-	oldDir string
-}
-
-func (p *vanishedOldDirFsW241) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(p.oldDir) {
-		return nil, &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
-	}
-	return p.Fs.Stat(name)
-}
-
 // w241IPRead reads path through the test's slash spelling, Windows-safe.
 func w241IPRead(t *testing.T, fs afero.Fs, path string) []byte {
 	t.Helper()
@@ -160,7 +145,15 @@ func TestApply_InPlaceVanishedOldDir_RevertCannotDragStandbyDirectory(t *testing
 		}
 		t.Run(mode, func(t *testing.T) {
 			repo, base, _, orchFor, cmdFor := newW241InPlaceRig(t, false)
-			poison := &vanishedOldDirFsW241{Fs: base, oldDir: "/pool/oldA"}
+			poison := &hookFS{
+				Fs: base,
+				onStat: func(name string) (os.FileInfo, error) {
+					if filepath.Clean(name) == filepath.Clean("/pool/oldA") {
+						return nil, &os.PathError{Op: "stat", Path: name, Err: os.ErrNotExist}
+					}
+					return base.Stat(name)
+				},
+			}
 
 			failRes, failErr := orchFor(poison).Execute(ctx, cmdFor("ABC-100", w241IPOwnerSrc, "vidfile ownA.mkv", force))
 			require.Error(t, failErr, "the vanished source dir fails the organize step")
@@ -277,41 +270,24 @@ func TestApply_InPlaceInnerRefusalRollbackLanded_RevertNoOpEverywhere(t *testing
 	require.ErrorIs(t, err, history.ErrBatchAlreadyReverted)
 }
 
-// w241IPRollbackRefusedFs refuses exactly ONE rename of the rollback pair —
-// the failed owner's directory rollback — deterministically and
-// cross-platform.
-type w241IPRollbackRefusedFs struct {
-	afero.Fs
-	old, new string
-	fired    atomic.Bool
-}
-
-func (p *w241IPRollbackRefusedFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(p.old) && filepath.Clean(newname) == filepath.Clean(p.new) && p.fired.CompareAndSwap(false, true) {
-		return &os.PathError{Op: "rename", Path: oldname, Err: syscall.EACCES}
-	}
-	return p.Fs.Rename(oldname, newname)
-}
-
-// TestApply_InPlaceRenameSurvived_SettlesAndJournalsActualBytes is codex P1
-// finding leg (c) with the pinned decision: the inner rename is refused AND
-// the directory rollback is refused, so the directory rename SURVIVES on
-// disk. Surviving mutation is publication-equivalent — the destination NAME
-// physically changed to the failed owner's target — so the claim SETTLES
-// (never releases: no standby can promote and double-attach onto it), the
-// row keeps journal semantics (revertable-failed, NOT completed-noop), and
-// the journal names where the bytes actually went — the OLD file name inside
-// the renamed directory — making the failed row's revert an exact-inverse
-// unwind of precisely the surviving mutation.
 func TestApply_InPlaceRenameSurvived_SettlesAndJournalsActualBytes(t *testing.T) {
 	ctx := context.Background()
 	repo, base, _, orchFor, cmdFor := newW241InPlaceRig(t, true)
 
-	poison := &w241IPRollbackRefusedFs{Fs: base, old: "/pool/shared", new: "/pool/oldA"}
+	var fired atomic.Bool
+	poison := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean("/pool/shared") && filepath.Clean(newname) == filepath.Clean("/pool/oldA") && fired.CompareAndSwap(false, true) {
+				return &os.PathError{Op: "rename", Path: oldname, Err: syscall.EACCES}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	failRes, failErr := orchFor(poison).Execute(ctx, cmdFor("ABC-100", w241IPOwnerSrc, "vidfile ownA.mkv", false))
 	require.Error(t, failErr)
 	assert.False(t, fsutil.PublishCompleted(failErr), "the inner publish never landed")
-	assert.True(t, poison.fired.Load(), "the rollback rename was attempted and refused")
+	assert.True(t, fired.Load(), "the rollback rename was attempted and refused")
 	require.NotNil(t, failRes)
 	assert.False(t, failRes.PrePublication,
 		"a surviving rename is NOT pre-publication — journal semantics stand")

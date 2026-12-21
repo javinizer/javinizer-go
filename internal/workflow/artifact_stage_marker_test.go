@@ -13,58 +13,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type artifactMarkerFailureFS struct {
-	afero.Fs
-	root string
-	mode string
-}
-
-func (f *artifactMarkerFailureFS) OpenFile(path string, flag int, mode os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(path, flag, mode)
-	if err == nil && strings.Contains(path, ".jv-stage.artifact-marker.") {
-		return &artifactMarkerFailureFile{File: file, fs: f}, nil
+func newArtifactMarkerFailureFS(base afero.Fs, root, mode string) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(path string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(path, flag, perm)
+			if err != nil || !strings.Contains(path, ".jv-stage.artifact-marker.") {
+				return file, err
+			}
+			return &hookFile{
+				File: file,
+				onWrite: func(body []byte) (int, error) {
+					switch mode {
+					case "write error":
+						n, _ := file.Write(body[:len(body)/2])
+						return n, errors.New("marker write denied")
+					case "short write":
+						return file.Write(body[:len(body)-1])
+					}
+					return file.Write(body)
+				},
+				onClose: func() error {
+					if err := file.Close(); err != nil {
+						return err
+					}
+					switch mode {
+					case "close error":
+						return errors.New("marker close denied")
+					case "root replaced after write":
+						info, err := base.Stat(root)
+						if err != nil {
+							return err
+						}
+						if err := base.Rename(root, root+".retained"); err != nil {
+							return err
+						}
+						if err := base.MkdirAll(root, 0o700); err != nil {
+							return err
+						}
+						stamp := info.ModTime().Add(time.Second)
+						return base.Chtimes(root, stamp, stamp)
+					}
+					return nil
+				},
+			}, nil
+		},
 	}
-	return file, err
-}
-
-type artifactMarkerFailureFile struct {
-	afero.File
-	fs *artifactMarkerFailureFS
-}
-
-func (f *artifactMarkerFailureFile) Write(body []byte) (int, error) {
-	switch f.fs.mode {
-	case "write error":
-		n, _ := f.File.Write(body[:len(body)/2])
-		return n, errors.New("marker write denied")
-	case "short write":
-		return f.File.Write(body[:len(body)-1])
-	}
-	return f.File.Write(body)
-}
-
-func (f *artifactMarkerFailureFile) Close() error {
-	if err := f.File.Close(); err != nil {
-		return err
-	}
-	switch f.fs.mode {
-	case "close error":
-		return errors.New("marker close denied")
-	case "root replaced after write":
-		info, err := f.fs.Fs.Stat(f.fs.root)
-		if err != nil {
-			return err
-		}
-		if err := f.fs.Fs.Rename(f.fs.root, f.fs.root+".retained"); err != nil {
-			return err
-		}
-		if err := f.fs.Fs.MkdirAll(f.fs.root, 0o700); err != nil {
-			return err
-		}
-		stamp := info.ModTime().Add(time.Second)
-		return f.fs.Fs.Chtimes(f.fs.root, stamp, stamp)
-	}
-	return nil
 }
 
 func TestArtifactStageBoundMarkerFailureRetainsOriginal(t *testing.T) {
@@ -79,7 +73,7 @@ func TestArtifactStageBoundMarkerFailureRetainsOriginal(t *testing.T) {
 			if failure == "unknown identity" {
 				identity = artifactStageDirIdentity{}
 			}
-			fs := &artifactMarkerFailureFS{Fs: base, root: root, mode: failure}
+			fs := newArtifactMarkerFailureFS(base, root, failure)
 			err := writeArtifactStageBoundMarker(fs, root, path, []byte("replacement marker"), identity)
 			require.Error(t, err)
 			if failure == "root replaced after write" {

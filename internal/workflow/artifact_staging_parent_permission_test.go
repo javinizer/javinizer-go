@@ -19,22 +19,21 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-type deniedStageParentFS struct {
-	afero.Fs
-	parent string
-	denied error
-}
-
-func (f *deniedStageParentFS) Mkdir(path string, perm os.FileMode) error {
-	if filepath.Clean(filepath.Dir(path)) == filepath.Clean(f.parent) && strings.HasPrefix(filepath.Base(path), artifactStageDirPrefix) {
-		return fmt.Errorf("staging parent: %w", f.denied)
+func newDeniedStageParentFS(base afero.Fs, parent string, denied error) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onMkdir: func(path string, perm os.FileMode) error {
+			if filepath.Clean(filepath.Dir(path)) == filepath.Clean(parent) && strings.HasPrefix(filepath.Base(path), artifactStageDirPrefix) {
+				return fmt.Errorf("staging parent: %w", denied)
+			}
+			return base.Mkdir(path, perm)
+		},
 	}
-	return f.Fs.Mkdir(path, perm)
 }
 
 func TestArtifactStageParentPermissionFallback(t *testing.T) {
 	fs, root, source, _, _, _, match := pr260FencedFiles(t, "permission-fallback")
-	wrapped := &deniedStageParentFS{Fs: fs, parent: root, denied: os.ErrPermission}
+	wrapped := newDeniedStageParentFS(fs, root, os.ErrPermission)
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "permission-fallback"}, match, filepath.Dir(source))
 	cmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
 	cmd.Organize.MoveFiles, cmd.Organize.Skip = true, false
@@ -53,7 +52,7 @@ func TestArtifactStageParentPermissionFallback(t *testing.T) {
 func TestArtifactStageParentUnexpectedErrorRefusesFallback(t *testing.T) {
 	fs, root, source, _, _, _, match := pr260FencedFiles(t, "parent-io-error")
 	denied := errors.New("unrelated parent IO failure")
-	wrapped := &deniedStageParentFS{Fs: fs, parent: root, denied: denied}
+	wrapped := newDeniedStageParentFS(fs, root, denied)
 	cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "parent-io-error"}, match, filepath.Join(root, "library"))
 	_, _, err := (&applyOrchImpl{fs: wrapped}).prepareArtifact(context.Background(), cmd)
 	require.ErrorIs(t, err, denied)

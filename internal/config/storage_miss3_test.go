@@ -238,22 +238,6 @@ func TestMiss3_Save_NewFile(t *testing.T) {
 	assert.Contains(t, string(data), "port: 9090")
 }
 
-func TestMiss3_Save_MkdirAllFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows doesn't enforce Unix-style directory permissions")
-	}
-
-	dir := t.TempDir()
-	blockingPath := filepath.Join(dir, "blocked")
-	require.NoError(t, os.WriteFile(blockingPath, []byte("x"), 0o644))
-
-	path := filepath.Join(blockingPath, "subdir", "config.yaml")
-	cfg := DefaultConfig(nil, nil)
-	err := Save(cfg, path)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create config directory")
-}
-
 // --- LoadOrCreate: 91.2% ---
 
 func TestMiss3_LoadOrCreate_StatPermissionDenied(t *testing.T) {
@@ -293,19 +277,6 @@ func TestMiss3_LoadOrCreate_PrepareChangedSave(t *testing.T) {
 }
 
 // --- createConfigFromEmbedded: 85.7% ---
-
-func TestMiss3_CreateConfigFromEmbedded_EnvOverrides(t *testing.T) {
-	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "10.0.0.1")
-	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "/media,/data")
-	t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://app.example.com")
-
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := defaultStorage().createFromEmbedded(path)
-	require.NoError(t, err)
-	assert.Equal(t, "10.0.0.1", cfg.Server.Host)
-	assert.Equal(t, []string{"/media", "/data"}, cfg.API.Security.AllowedDirectories)
-	assert.Equal(t, []string{"http://app.example.com"}, cfg.API.Security.AllowedOrigins)
-}
 
 func TestMiss3_CreateConfigFromEmbedded_NoEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

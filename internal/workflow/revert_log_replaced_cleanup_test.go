@@ -44,24 +44,6 @@ func TestCompletionDeletionRequiresCreationOwnership(t *testing.T) {
 	}
 }
 
-// A failed transaction must leave the original replacement journal intact;
-// retries must recompute ownership from that durable row, not from a failed
-// completion's in-memory projection.
-type replacementCleanupFailRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	failure error
-}
-
-func (r *replacementCleanupFailRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(row *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		next, persist, err := fn(row)
-		if err == nil && r.failure != nil {
-			return models.GeneratedFilesJSON{}, false, r.failure
-		}
-		return next, persist, err
-	})
-}
-
 func TestReplacementCleanupCompletionTransactionRetry(t *testing.T) {
 	for _, failure := range []error{errors.New("commit refused"), context.Canceled} {
 		t.Run(failure.Error(), func(t *testing.T) {
@@ -74,7 +56,19 @@ func TestReplacementCleanupCompletionTransactionRetry(t *testing.T) {
 			prior := models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: dest, Backup: dest + ".backup", DestSeq: 1}}})
 			row := &models.BatchFileOperation{BatchJobID: "replacement-retry", MovieID: "ABC-123", OriginalPath: filepath.Join(root, "video.mp4"), OperationType: models.OperationTypeUpdate, RevertStatus: models.RevertStatusApplied, GeneratedFiles: prior}
 			require.NoError(t, repo.Create(ctx, row))
-			broken := &replacementCleanupFailRepo{BatchFileOperationRepositoryInterface: repo, failure: failure}
+			failErr := failure
+			broken := &hookJournalRepo{
+				BatchFileOperationRepositoryInterface: repo,
+				onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+					return repo.UpdateJournalInTx(ctx, id, func(row *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+						next, persist, err := fn(row)
+						if err == nil && failErr != nil {
+							return models.GeneratedFilesJSON{}, false, failErr
+						}
+						return next, persist, err
+					})
+				},
+			}
 			log := NewDBRevertLog(broken, nil, "replacement-retry", afero.NewOsFs(), nil, nil).(*dbRevertLog)
 			outcome := models.MarshalLedgerJSON(models.GeneratedFilesJSON{Delete: []string{dest, fresh}})
 			_, err := log.mergeJournalInTx(ctx, row.ID, "1", "test", outcome, "")
@@ -82,7 +76,7 @@ func TestReplacementCleanupCompletionTransactionRetry(t *testing.T) {
 			saved, err := repo.FindByID(ctx, row.ID)
 			require.NoError(t, err)
 			require.Equal(t, prior, saved.GeneratedFiles)
-			broken.failure = nil
+			failErr = nil
 			_, err = log.mergeJournalInTx(ctx, row.ID, "1", "test", outcome, "")
 			require.NoError(t, err)
 			saved, err = repo.FindByID(ctx, row.ID)

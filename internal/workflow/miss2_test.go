@@ -607,101 +607,81 @@ func TestBuildGeneratedFilesJSON_MarshalRecoveryPath(t *testing.T) {
 // resolveMediaPaths additional coverage
 // ---------------------------------------------------------------------------
 
-func TestResolveMediaPaths_SkipNFO(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	orch := &previewOrchImpl{
-		fs:      fs,
-		matcher: &mockMatcherForPreview{},
-		previewCfg: PreviewConfig{
-			PathCfg: PreviewPathConfig{
-				MediaFormatConfig: organizer.MediaFormatConfig{
-					PosterFormat:  ".jpg",
-					FanartFormat:  ".jpg",
-					TrailerFormat: ".mp4",
-				},
-			},
-			NFOEnabled: true,
-			Downloads: downloadToggles{
-				Poster:  true,
-				Cover:   true,
-				Trailer: true,
+func TestResolveMediaPaths_SkipToggles(t *testing.T) {
+	cases := []struct {
+		name         string
+		skipNFO      bool
+		skipDownload bool
+		check        func(*testing.T, mediaPathsResult)
+	}{
+		{
+			name:    "skip_nfo",
+			skipNFO: true,
+			check: func(t *testing.T, result mediaPathsResult) {
+				assert.Empty(t, result.NFOPath)
+				assert.Empty(t, result.NFOPaths)
+				assert.NotEmpty(t, result.PosterPath)
 			},
 		},
-		nfoNameCfg:     nfo.NFONameConfig{},
-		templateEngine: template.NewEngine(),
-		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
-	}
-
-	plan := &organizer.OrganizePlan{
-		TargetDir:    "/output/TEST-001",
-		TargetPath:   "/output/TEST-001/TEST-001.mp4",
-		FolderName:   "TEST-001",
-		BaseFileName: "TEST-001",
-	}
-	encoded := plan.EncodePaths(organizer.PathEncodingInfo{})
-
-	result := orch.resolveMediaPaths(
-		&models.Movie{ID: "TEST-001"},
-		[]models.FileMatchInfo{{Path: "/source/TEST-001.mp4"}},
-		plan,
-		encoded,
-		[]string{"/output/TEST-001/TEST-001.mp4"},
-		operationmode.OperationModeOrganize,
-		true,  // skipNFO
-		false, // don't skip download
-	)
-	assert.Empty(t, result.NFOPath)
-	assert.Empty(t, result.NFOPaths)
-	assert.NotEmpty(t, result.PosterPath)
-}
-
-func TestResolveMediaPaths_SkipDownload(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	orch := &previewOrchImpl{
-		fs:      fs,
-		matcher: &mockMatcherForPreview{},
-		previewCfg: PreviewConfig{
-			PathCfg: PreviewPathConfig{
-				MediaFormatConfig: organizer.MediaFormatConfig{
-					PosterFormat:  ".jpg",
-					FanartFormat:  ".jpg",
-					TrailerFormat: ".mp4",
-				},
-			},
-			NFOEnabled: true,
-			Downloads: downloadToggles{
-				Poster:  true,
-				Cover:   true,
-				Trailer: true,
+		{
+			name:         "skip_download",
+			skipDownload: true,
+			check: func(t *testing.T, result mediaPathsResult) {
+				assert.NotEmpty(t, result.NFOPath)
+				assert.Empty(t, result.PosterPath)
+				assert.Empty(t, result.FanartPath)
+				assert.Empty(t, result.TrailerPath)
 			},
 		},
-		nfoNameCfg:     nfo.NFONameConfig{},
-		templateEngine: template.NewEngine(),
-		pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
 	}
 
-	plan := &organizer.OrganizePlan{
-		TargetDir:    "/output/TEST-001",
-		TargetPath:   "/output/TEST-001/TEST-001.mp4",
-		FolderName:   "TEST-001",
-		BaseFileName: "TEST-001",
-	}
-	encoded := plan.EncodePaths(organizer.PathEncodingInfo{})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			orch := &previewOrchImpl{
+				fs:      fs,
+				matcher: &mockMatcherForPreview{},
+				previewCfg: PreviewConfig{
+					PathCfg: PreviewPathConfig{
+						MediaFormatConfig: organizer.MediaFormatConfig{
+							PosterFormat:  ".jpg",
+							FanartFormat:  ".jpg",
+							TrailerFormat: ".mp4",
+						},
+					},
+					NFOEnabled: true,
+					Downloads: downloadToggles{
+						Poster:  true,
+						Cover:   true,
+						Trailer: true,
+					},
+				},
+				nfoNameCfg:     nfo.NFONameConfig{},
+				templateEngine: template.NewEngine(),
+				pathResolver:   pathResolverFromConfig(PreviewPathConfig{}, template.NewEngine()),
+			}
 
-	result := orch.resolveMediaPaths(
-		&models.Movie{ID: "TEST-001"},
-		[]models.FileMatchInfo{{Path: "/source/TEST-001.mp4"}},
-		plan,
-		encoded,
-		[]string{"/output/TEST-001/TEST-001.mp4"},
-		operationmode.OperationModeOrganize,
-		false, // don't skip NFO
-		true,  // skip download
-	)
-	assert.NotEmpty(t, result.NFOPath)
-	assert.Empty(t, result.PosterPath)
-	assert.Empty(t, result.FanartPath)
-	assert.Empty(t, result.TrailerPath)
+			plan := &organizer.OrganizePlan{
+				TargetDir:    "/output/TEST-001",
+				TargetPath:   "/output/TEST-001/TEST-001.mp4",
+				FolderName:   "TEST-001",
+				BaseFileName: "TEST-001",
+			}
+			encoded := plan.EncodePaths(organizer.PathEncodingInfo{})
+
+			result := orch.resolveMediaPaths(
+				&models.Movie{ID: "TEST-001"},
+				[]models.FileMatchInfo{{Path: "/source/TEST-001.mp4"}},
+				plan,
+				encoded,
+				[]string{"/output/TEST-001/TEST-001.mp4"},
+				operationmode.OperationModeOrganize,
+				tc.skipNFO,
+				tc.skipDownload,
+			)
+			tc.check(t, result)
+		})
+	}
 }
 
 func TestResolveMediaPaths_OrganizeModeNoSourcePath(t *testing.T) {

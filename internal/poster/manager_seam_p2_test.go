@@ -96,9 +96,9 @@ func TestPromoteStagedPoster_PartialFailureRestoresFirstLeg(t *testing.T) {
 	require.NoError(t, err)
 	// Wedge ONLY the staged→canonical promote rename of the crop leg; the
 	// aside/backup/restore renames (from a .bak sibling) stay live.
-	wedged := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	wedged := renameFailFS(base, func(o, n string) bool {
 		return strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/ST-P2.jpg")
-	}}
+	})
 	pmWedged := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	_, err2 := pmWedged.PromoteStagedPoster(staged)
@@ -190,7 +190,7 @@ func TestPromoteStagedPoster_StagingStatErrorAborts(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/tmp/p2/posters/job1", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/tmp/p2/posters/job1/ST-P4.stage-x.jpg", []byte("s"), 0o644))
-	wedged := statFailExactFS{Fs: base, path: "/tmp/p2/posters/job1/ST-P4.stage-x-full.jpg"}
+	wedged := statFailFS(base, "/tmp/p2/posters/job1/ST-P4.stage-x-full.jpg")
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P4.stage-x", "ST-P4", ""))
 	require.ErrorContains(t, err, "promote staging stat")
@@ -204,7 +204,7 @@ func TestPromoteStagedPoster_CanonicalStatErrorAborts(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5.stage-x-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5.stage-x.jpg", []byte("s-crop"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5-full.jpg", []byte("c"), 0o644))
-	wedged := statFailExactFS{Fs: base, path: dir + "/ST-P5-full.jpg"}
+	wedged := statFailFS(base, dir+"/ST-P5-full.jpg")
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P5.stage-x", "ST-P5", ""))
 	require.ErrorContains(t, err, "promote canonical stat")
@@ -223,9 +223,9 @@ func TestPromoteStagedPoster_AsideFailureRestoresEarlierLegs(t *testing.T) {
 	dir2 := dir + "/"
 	require.NoError(t, afero.WriteFile(base, dir2+"ST-P6.stage-x-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir2+"ST-P6.stage-x.jpg", []byte("s-crop"), 0o644))
-	wedged := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	wedged := renameFailFS(base, func(o, n string) bool {
 		return strings.HasSuffix(n, ".bak") && strings.Contains(o, "ST-P6.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P6.stage-x", "ST-P6", ""))
 	require.ErrorContains(t, err, "back up")
@@ -244,9 +244,9 @@ func TestPromoteStagedPoster_Phase2FailureWithoutBackup(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P7.stage-x-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P7.stage-x.jpg", []byte("s-crop"), 0o644))
-	wedged := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	wedged := renameFailFS(base, func(o, n string) bool {
 		return strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/ST-P7.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P7.stage-x", "ST-P7", ""))
 	require.ErrorContains(t, err, "promote staged poster")
@@ -267,9 +267,9 @@ func TestPromoteStagedPoster_RestoreFailureWarnsKeepsBackup(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P8.stage-x-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P8.stage-x.jpg", []byte("s-crop"), 0o644))
 	// Wedge staged→final AND backup→final (restore): both error paths fire.
-	wedged := renameFailWhereFS{Fs: base, fail: func(_, n string) bool {
+	wedged := renameFailFS(base, func(_, n string) bool {
 		return strings.HasSuffix(n, "/ST-P8-full.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P8.stage-x", "ST-P8", ""))
 	require.ErrorContains(t, err, "promote staged poster")
@@ -283,7 +283,7 @@ func TestPromoteStagedPoster_BackupSweepWarnIsNonFatal(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9-stagez-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9-stagez.jpg", []byte("s"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9.jpg", []byte("c"), 0o644))
-	wedged := removeFailWhereFS{Fs: base, fail: func(n string) bool { return strings.HasSuffix(n, ".bak") }}
+	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") })
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	res, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P9-stagez", "ST-P9", dir+"/ST-P9.jpg"))
 	require.NoError(t, err)
@@ -306,7 +306,7 @@ func TestStagedPoster_DiscardRemoveFailureWarns(t *testing.T) {
 	dir := "/tmp/p2/posters/job1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-P10.stage-x.jpg", []byte("s"), 0o644))
-	pm := NewPosterManager(removeFailWhereFS{Fs: base, fail: func(string) bool { return true }}, "/tmp/p2", nil, 0)
+	pm := NewPosterManager(removeFailFS(base, func(string) bool { return true }), "/tmp/p2", nil, 0)
 	pm.DiscardStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P10.stage-x", "ST-P10", "")) // warn-only, must not panic
 }
 
@@ -390,7 +390,7 @@ func TestPromoteStagedPoster_CanonicalStatWedgedRestoresAsidedLeg(t *testing.T) 
 
 	// The crop leg's canonical Stat fails transiently: the full leg has
 	// already been asided to .bak — the restore must put it back.
-	wedged := statFailExactFS{Fs: base, path: dir + "/PC-1.jpg"}
+	wedged := statFailFS(base, dir+"/PC-1.jpg")
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "PC-1.stage-x", "PC-1", ""))
 	require.ErrorContains(t, err, "promote canonical stat")
@@ -421,13 +421,13 @@ func TestPromoteStagedPoster_RestoreRenameWedgedKeepsBackup(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dir+"/R-4.stage-x-full.jpg", []byte("s-full"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/R-4.stage-x.jpg", []byte("s-crop"), 0o644))
 
-	wedged := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	wedged := renameFailFS(base, func(o, n string) bool {
 		// crop-leg phase-2 install wedges; the full-leg restore rename wedges too.
 		if strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/R-4.jpg") {
 			return true
 		}
 		return strings.Contains(o, ".bak") && strings.HasSuffix(n, "/R-4-full.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "R-4.stage-x", "R-4", ""))
 	require.ErrorContains(t, err, "promote staged poster")
