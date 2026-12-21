@@ -233,16 +233,15 @@ func matchWitnessIDOrFilename(name, prefix, payloadID, want string) bool {
 	return strings.EqualFold(strings.TrimSpace(raw), want)
 }
 
-// HasPendingPromoteWitness reports whether dir holds a promote witness naming posterID.
-func HasPendingPromoteWitness(fs afero.Fs, dir, posterID string) (bool, error) {
+func hasPendingWitness[T any](fs afero.Fs, dir, prefix, errLabel, posterID string, extractID func(T) string) (bool, error) {
 	want := strings.TrimSpace(posterID)
-	hit, err := scanJSONWitnessDir(fs, dir, PromoteWitnessPrefix, "promote witness scan", func(name string, data []byte) (string, bool) {
-		var w PromoteWitness
+	hit, err := scanJSONWitnessDir(fs, dir, prefix, errLabel, func(name string, data []byte) (string, bool) {
+		var w T
 		payloadID := ""
 		if json.Unmarshal(data, &w) == nil {
-			payloadID = w.PosterID
+			payloadID = extractID(w)
 		}
-		if matchWitnessIDOrFilename(name, PromoteWitnessPrefix, payloadID, want) {
+		if matchWitnessIDOrFilename(name, prefix, payloadID, want) {
 			return name, true
 		}
 		return "", false
@@ -250,21 +249,14 @@ func HasPendingPromoteWitness(fs afero.Fs, dir, posterID string) (bool, error) {
 	return hit != "", err
 }
 
+// HasPendingPromoteWitness reports whether dir holds a promote witness naming posterID.
+func HasPendingPromoteWitness(fs afero.Fs, dir, posterID string) (bool, error) {
+	return hasPendingWitness(fs, dir, PromoteWitnessPrefix, "promote witness scan", posterID, func(w PromoteWitness) string { return w.PosterID })
+}
+
 // HasPendingEvictWitness reports whether dir holds an eviction witness naming posterID.
 func HasPendingEvictWitness(fs afero.Fs, dir, posterID string) (bool, error) {
-	want := strings.TrimSpace(posterID)
-	hit, err := scanJSONWitnessDir(fs, dir, EvictWitnessPrefix, "eviction witness scan", func(name string, data []byte) (string, bool) {
-		var w EvictWitness
-		payloadID := ""
-		if json.Unmarshal(data, &w) == nil {
-			payloadID = w.OldID
-		}
-		if matchWitnessIDOrFilename(name, EvictWitnessPrefix, payloadID, want) {
-			return name, true
-		}
-		return "", false
-	})
-	return hit != "", err
+	return hasPendingWitness(fs, dir, EvictWitnessPrefix, "eviction witness scan", posterID, func(w EvictWitness) string { return w.OldID })
 }
 
 // HasPendingRekeyWitness reports whether dir holds a rekey witness referencing posterID as old or new ID.

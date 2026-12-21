@@ -21,9 +21,6 @@ type SortEventStep string
 const (
 	sortStepQueued   SortEventStep = "queued"
 	sortStepScrape   SortEventStep = "scrape"
-	sortStepOrganize SortEventStep = "organize"
-	sortStepDownload SortEventStep = "download"
-	sortStepNFO      SortEventStep = "nfo"
 	sortStepApply    SortEventStep = "apply"
 	sortStepComplete SortEventStep = "complete"
 	sortStepFailed   SortEventStep = "failed"

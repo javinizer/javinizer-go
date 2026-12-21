@@ -3,6 +3,7 @@ package profile
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 
@@ -49,7 +50,7 @@ func MarshalYAML(p *Profile) ([]byte, error) {
 		Description:      p.Description,
 		SourceDir:        p.SourceDir,
 		DestinationDir:   p.DestinationDir,
-		SelectedScrapers: cloneStringSlice(p.SelectedScrapers),
+		SelectedScrapers: slices.Clone(p.SelectedScrapers),
 	}
 
 	if p.DefaultApplyPlan != nil {

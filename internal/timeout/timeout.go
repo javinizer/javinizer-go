@@ -11,7 +11,6 @@ type Source string
 const (
 	sourcePrefixConfig   = "config:"
 	sourcePrefixFallback = "fallback:"
-	sourcePrefixExplicit = "explicit:"
 )
 
 // Timeout carries a resolved duration alongside its provenance source tag.

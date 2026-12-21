@@ -86,94 +86,41 @@ func (sm *settingsManager) moveCursor(delta int) {
 // toggle flips the setting at the current cursor position and pushes
 // the full snapshot to the processor. Returns a human-readable description
 // of the change for logging.
+type settingToggle struct {
+	field   func(*settingsSnapshot) *bool
+	onDesc  string
+	offDesc string
+}
+
+var settingToggles = [...]settingToggle{
+	{func(s *settingsSnapshot) *bool { return &s.DryRun }, "Dry run mode enabled", "Dry run mode disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.ForceUpdate }, "Force update enabled - will replace existing files", "Force update disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.ForceRefresh }, "Force refresh enabled - will clear DB and rescrape", "Force refresh disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.MoveFiles }, "Move mode enabled - files will be moved instead of copied", "Copy mode enabled - files will be copied"},
+	{func(s *settingsSnapshot) *bool { return &s.ScrapeEnabled }, "Metadata scraping enabled", "Metadata scraping disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.DownloadEnabled }, "Media downloads enabled", "Media downloads disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.DownloadExtrafanart }, "Extrafanart downloads enabled", "Extrafanart downloads disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.OrganizeEnabled }, "File organization enabled", "File organization disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.NFOEnabled }, "NFO generation enabled", "NFO generation disabled"},
+	{func(s *settingsSnapshot) *bool { return &s.UpdateMode }, "Update mode enabled - files will remain in place, only metadata updated", "Update mode disabled - file organization re-enabled"},
+}
+
 func (sm *settingsManager) toggle() string {
 	var desc string
-
-	switch sm.cursor {
-	case 0:
-		sm.snapshot.DryRun = !sm.snapshot.DryRun
-		if sm.snapshot.DryRun {
-			desc = "Dry run mode enabled"
-		} else {
-			desc = "Dry run mode disabled"
+	if sm.cursor >= 0 && sm.cursor < len(settingToggles) {
+		t := settingToggles[sm.cursor]
+		field := t.field(&sm.snapshot)
+		*field = !*field
+		if sm.cursor == len(settingToggles)-1 {
+			sm.snapshot.OrganizeEnabled = !*field
 		}
-
-	case 1:
-		sm.snapshot.ForceUpdate = !sm.snapshot.ForceUpdate
-		if sm.snapshot.ForceUpdate {
-			desc = "Force update enabled - will replace existing files"
+		if *field {
+			desc = t.onDesc
 		} else {
-			desc = "Force update disabled"
-		}
-
-	case 2:
-		sm.snapshot.ForceRefresh = !sm.snapshot.ForceRefresh
-		if sm.snapshot.ForceRefresh {
-			desc = "Force refresh enabled - will clear DB and rescrape"
-		} else {
-			desc = "Force refresh disabled"
-		}
-
-	case 3:
-		sm.snapshot.MoveFiles = !sm.snapshot.MoveFiles
-		if sm.snapshot.MoveFiles {
-			desc = "Move mode enabled - files will be moved instead of copied"
-		} else {
-			desc = "Copy mode enabled - files will be copied"
-		}
-
-	case 4:
-		sm.snapshot.ScrapeEnabled = !sm.snapshot.ScrapeEnabled
-		if sm.snapshot.ScrapeEnabled {
-			desc = "Metadata scraping enabled"
-		} else {
-			desc = "Metadata scraping disabled"
-		}
-
-	case 5:
-		sm.snapshot.DownloadEnabled = !sm.snapshot.DownloadEnabled
-		if sm.snapshot.DownloadEnabled {
-			desc = "Media downloads enabled"
-		} else {
-			desc = "Media downloads disabled"
-		}
-
-	case 6:
-		sm.snapshot.DownloadExtrafanart = !sm.snapshot.DownloadExtrafanart
-		if sm.snapshot.DownloadExtrafanart {
-			desc = "Extrafanart downloads enabled"
-		} else {
-			desc = "Extrafanart downloads disabled"
-		}
-
-	case 7:
-		sm.snapshot.OrganizeEnabled = !sm.snapshot.OrganizeEnabled
-		if sm.snapshot.OrganizeEnabled {
-			desc = "File organization enabled"
-		} else {
-			desc = "File organization disabled"
-		}
-
-	case 8:
-		sm.snapshot.NFOEnabled = !sm.snapshot.NFOEnabled
-		if sm.snapshot.NFOEnabled {
-			desc = "NFO generation enabled"
-		} else {
-			desc = "NFO generation disabled"
-		}
-
-	case 9:
-		sm.snapshot.UpdateMode = !sm.snapshot.UpdateMode
-		if sm.snapshot.UpdateMode {
-			sm.snapshot.OrganizeEnabled = false
-			desc = "Update mode enabled - files will remain in place, only metadata updated"
-		} else {
-			sm.snapshot.OrganizeEnabled = true
-			desc = "Update mode disabled - file organization re-enabled"
+			desc = t.offDesc
 		}
 	}
 
-	// Push the full snapshot to the processor
 	sm.apply()
 
 	return desc

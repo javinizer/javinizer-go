@@ -2,6 +2,7 @@ package config
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -18,19 +19,19 @@ func (c *Config) Clone() *Config {
 	cp := *c
 
 	// Deep-copy API.Security slice fields
-	cp.API.Security.AllowedDirectories = cloneStringSlice(c.API.Security.AllowedDirectories)
-	cp.API.Security.DeniedDirectories = cloneStringSlice(c.API.Security.DeniedDirectories)
-	cp.API.Security.AllowedOrigins = cloneStringSlice(c.API.Security.AllowedOrigins)
-	cp.API.Security.AllowedUNCServers = cloneStringSlice(c.API.Security.AllowedUNCServers)
-	cp.API.Security.TrustedProxies = cloneStringSlice(c.API.Security.TrustedProxies)
+	cp.API.Security.AllowedDirectories = slices.Clone(c.API.Security.AllowedDirectories)
+	cp.API.Security.DeniedDirectories = slices.Clone(c.API.Security.DeniedDirectories)
+	cp.API.Security.AllowedOrigins = slices.Clone(c.API.Security.AllowedOrigins)
+	cp.API.Security.AllowedUNCServers = slices.Clone(c.API.Security.AllowedUNCServers)
+	cp.API.Security.TrustedProxies = slices.Clone(c.API.Security.TrustedProxies)
 
 	// Deep-copy Metadata slice and map fields
-	cp.Metadata.IgnoreGenres = cloneStringSlice(c.Metadata.IgnoreGenres)
-	cp.WebUI.Favorites.Genre = cloneStringSlice(c.WebUI.Favorites.Genre)
-	cp.Metadata.RequiredFields = cloneStringSlice(c.Metadata.RequiredFields)
-	cp.Metadata.Priority.Priority = cloneStringSlice(c.Metadata.Priority.Priority)
+	cp.Metadata.IgnoreGenres = slices.Clone(c.Metadata.IgnoreGenres)
+	cp.WebUI.Favorites.Genre = slices.Clone(c.WebUI.Favorites.Genre)
+	cp.Metadata.RequiredFields = slices.Clone(c.Metadata.RequiredFields)
+	cp.Metadata.Priority.Priority = slices.Clone(c.Metadata.Priority.Priority)
 	cp.Metadata.Priority.Fields = deepCopyFieldsMap(c.Metadata.Priority.Fields)
-	cp.Metadata.ActressDatabase.TrustedCollisionSources = cloneStringSlice(c.Metadata.ActressDatabase.TrustedCollisionSources)
+	cp.Metadata.ActressDatabase.TrustedCollisionSources = slices.Clone(c.Metadata.ActressDatabase.TrustedCollisionSources)
 
 	// Deep-copy OpenAICompatible.EnableThinking *bool pointer
 	if c.Metadata.Translation.OpenAICompatible.EnableThinking != nil {
@@ -39,25 +40,25 @@ func (c *Config) Clone() *Config {
 	}
 
 	// Deep-copy Completeness slice fields
-	cp.Metadata.Completeness.Tiers.Essential.Fields = cloneStringSlice(c.Metadata.Completeness.Tiers.Essential.Fields)
-	cp.Metadata.Completeness.Tiers.Important.Fields = cloneStringSlice(c.Metadata.Completeness.Tiers.Important.Fields)
-	cp.Metadata.Completeness.Tiers.NiceToHave.Fields = cloneStringSlice(c.Metadata.Completeness.Tiers.NiceToHave.Fields)
+	cp.Metadata.Completeness.Tiers.Essential.Fields = slices.Clone(c.Metadata.Completeness.Tiers.Essential.Fields)
+	cp.Metadata.Completeness.Tiers.Important.Fields = slices.Clone(c.Metadata.Completeness.Tiers.Important.Fields)
+	cp.Metadata.Completeness.Tiers.NiceToHave.Fields = slices.Clone(c.Metadata.Completeness.Tiers.NiceToHave.Fields)
 
 	// Deep-copy NFO slice fields
-	cp.Metadata.NFO.Extra.Tag = cloneStringSlice(c.Metadata.NFO.Extra.Tag)
-	cp.Metadata.NFO.Extra.Credits = cloneStringSlice(c.Metadata.NFO.Extra.Credits)
+	cp.Metadata.NFO.Extra.Tag = slices.Clone(c.Metadata.NFO.Extra.Tag)
+	cp.Metadata.NFO.Extra.Credits = slices.Clone(c.Metadata.NFO.Extra.Credits)
 
 	// Deep-copy Matching slice fields
-	cp.Matching.Extensions = cloneStringSlice(c.Matching.Extensions)
-	cp.Matching.ExcludePatterns = cloneStringSlice(c.Matching.ExcludePatterns)
+	cp.Matching.Extensions = slices.Clone(c.Matching.Extensions)
+	cp.Matching.ExcludePatterns = slices.Clone(c.Matching.ExcludePatterns)
 
 	// Deep-copy Output slice fields
-	cp.Output.Template.SubfolderFormat = cloneStringSlice(c.Output.Template.SubfolderFormat)
-	cp.Output.Operation.SubtitleExtensions = cloneStringSlice(c.Output.Operation.SubtitleExtensions)
+	cp.Output.Template.SubfolderFormat = slices.Clone(c.Output.Template.SubfolderFormat)
+	cp.Output.Operation.SubtitleExtensions = slices.Clone(c.Output.Operation.SubtitleExtensions)
 
 	// Deep-copy Scrapers reference-type fields
-	cp.Scrapers.Priority = cloneStringSlice(c.Scrapers.Priority)
-	cp.Scrapers.TrustedMediaCIDRs = cloneStringSlice(c.Scrapers.TrustedMediaCIDRs)
+	cp.Scrapers.Priority = slices.Clone(c.Scrapers.Priority)
+	cp.Scrapers.TrustedMediaCIDRs = slices.Clone(c.Scrapers.TrustedMediaCIDRs)
 	cp.Scrapers.Proxy.Profiles = maps.Clone(c.Scrapers.Proxy.Profiles)
 	cp.Output.Download.DownloadProxy.Profiles = maps.Clone(c.Output.Download.DownloadProxy.Profiles)
 
@@ -86,15 +87,4 @@ func (c *Config) Clone() *Config {
 	}
 
 	return &cp
-}
-
-// cloneStringSlice returns a deep copy of a string slice.
-// Returns nil if the input is nil.
-func cloneStringSlice(s []string) []string {
-	if s == nil {
-		return nil
-	}
-	cp := make([]string, len(s))
-	copy(cp, s)
-	return cp
 }

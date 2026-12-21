@@ -306,6 +306,46 @@ func TestOverriddenSections(t *testing.T) {
 	}))
 }
 
+func TestCloneProfileOverrides_PointerAndSliceSemantics(t *testing.T) {
+	assert.Nil(t, clonePtr[bool](nil))
+
+	var nilSlice []string
+	emptySlice := []string{}
+	populated := []string{"a", "b"}
+	src := ProfileOverrides{
+		Matching: &MatchingOverride{
+			Extensions:      &nilSlice,
+			ExcludePatterns: &emptySlice,
+		},
+		Metadata: &MetadataOverride{
+			NFO: &NFOOverride{
+				Tag: &populated,
+			},
+			Translation: &TranslationOverride{
+				Fields: &TranslationFieldsOverride{},
+			},
+		},
+	}
+
+	cp := cloneProfileOverrides(src)
+	require.NotNil(t, cp.Matching)
+	require.NotNil(t, cp.Matching.Extensions)
+	assert.Nil(t, *cp.Matching.Extensions)
+	assert.NotSame(t, src.Matching.Extensions, cp.Matching.Extensions)
+	require.NotNil(t, cp.Matching.ExcludePatterns)
+	assert.NotNil(t, *cp.Matching.ExcludePatterns)
+	assert.Empty(t, *cp.Matching.ExcludePatterns)
+	assert.NotSame(t, src.Matching.ExcludePatterns, cp.Matching.ExcludePatterns)
+
+	require.NotNil(t, cp.Metadata.NFO.Tag)
+	assert.Equal(t, []string{"a", "b"}, *cp.Metadata.NFO.Tag)
+	(*cp.Metadata.NFO.Tag)[0] = "z"
+	assert.Equal(t, []string{"a", "b"}, *src.Metadata.NFO.Tag)
+
+	require.NotNil(t, cp.Metadata.Translation.Fields)
+	assert.NotSame(t, src.Metadata.Translation.Fields, cp.Metadata.Translation.Fields)
+}
+
 func TestApplyProfile_FullOverridesAndIsolation(t *testing.T) {
 	_, err := ApplyProfile(nil, &Profile{Slug: "s", Name: "S"})
 	require.Error(t, err)
