@@ -49,35 +49,28 @@ import (
 // claim→move handoff: the very instant the reservation handle closes (the
 // claim's last act before the caller's pre-move verify), the swap hook runs
 // against the reserved .dlq. name.
-type w30SwapOnCloseFile struct {
-	afero.File
-	name    string
-	onClose func(name string)
-}
-
-func (f w30SwapOnCloseFile) Close() error {
-	err := f.File.Close()
-	if err == nil && f.onClose != nil {
-		f.onClose(f.name)
-	}
-	return err
-}
-
-// w30ReservationSwapFs wraps the FIRST quarantine-reservation create with
-// the swap-on-close file — the claim→verify handoff replay (finding F1).
-type w30ReservationSwapFs struct {
-	afero.Fs
-	swap  func(name string)
-	fired bool
-}
-
-func (f *w30ReservationSwapFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && f.swap != nil && !f.fired && flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) {
-		f.fired = true
-		return w30SwapOnCloseFile{File: file, name: name, onClose: f.swap}, nil
-	}
-	return file, err
+func newW30ReservationSwapFs(base afero.Fs, swap func(name string)) (*hookFS, *bool) {
+	fired := false
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && swap != nil && !fired && flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) {
+				fired = true
+				return &hookFile{
+					File: file,
+					close: func() error {
+						cerr := file.Close()
+						if cerr == nil {
+							swap(name)
+						}
+						return cerr
+					},
+				}, nil
+			}
+			return file, err
+		},
+	}, &fired
 }
 
 // F1 headline, metadata leg (every platform): the reservation placeholder is
@@ -88,17 +81,17 @@ func TestRollbackBackupQuarantineW30_ForeignReservationSwapRefused(t *testing.T)
 	base := afero.NewMemMapFs()
 	const backup = "/w30s/poster.jpg.dlbak.abcd"
 	w32RollbackBackup(t, base, backup, "old")
-	fs := &w30ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, fired := newW30ReservationSwapFs(base, func(name string) {
 		require.NoError(t, base.Remove(name))
 		require.NoError(t, afero.WriteFile(base, name, []byte("foreign reservation occupant"), 0o600))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedRollbackBackup(fs, backup, nil, "w30 unit")
 	require.Error(t, err)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision,
 		"a reservation proven foreign is the typed collision class")
 	require.Contains(t, err.Error(), "no longer names the claimed empty placeholder")
-	require.True(t, fs.fired)
+	require.True(t, *fired)
 	require.Equal(t, "old", string(readW31(t, base, backup)),
 		"the journaled backup never moved — the refusal pre-empts the rename")
 	names := w32RollbackQuarNames(t, base, "/w30s")
@@ -120,16 +113,16 @@ func TestRollbackBackupQuarantineW30_ReservationDevInodeMismatchRefused(t *testi
 	foreign := filepath.Join(tmp, "foreign-placeholder")
 	require.NoError(t, os.WriteFile(foreign, nil, 0o600))
 
-	fs := &w30ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, fired := newW30ReservationSwapFs(base, func(name string) {
 		claimInfo, lerr := os.Lstat(name)
 		require.NoError(t, lerr)
 		require.NoError(t, os.Chtimes(foreign, claimInfo.ModTime(), claimInfo.ModTime()))
 		require.NoError(t, os.Remove(name))
 		require.NoError(t, os.Rename(foreign, name))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedRollbackBackup(fs, backup, nil, "w30 unit")
-	require.True(t, fs.fired)
+	require.True(t, *fired)
 	require.Error(t, err)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision)
 	require.Contains(t, err.Error(), "dev/inode mismatch")
@@ -145,9 +138,9 @@ func TestRollbackBackupQuarantineW30_ReservationVanishRefuses(t *testing.T) {
 	base := afero.NewMemMapFs()
 	const backup = "/w30v/poster.jpg.dlbak.abcd"
 	w32RollbackBackup(t, base, backup, "old")
-	fs := &w30ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, _ := newW30ReservationSwapFs(base, func(name string) {
 		require.NoError(t, base.Remove(name))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedRollbackBackup(fs, backup, nil, "w30 unit")
 	require.Error(t, err)
@@ -155,28 +148,6 @@ func TestRollbackBackupQuarantineW30_ReservationVanishRefuses(t *testing.T) {
 	require.NotErrorIs(t, err, fsutil.ErrPublishCollision, "a vanish is indeterminate, not proven-foreign")
 	require.Equal(t, "old", string(readW31(t, base, backup)))
 	require.Empty(t, w32RollbackQuarNames(t, base, "/w30v"), "nothing relocated, nothing planted")
-}
-
-// w30QuarStatFailFs fails the Stat of every freshly-claimed quarantine
-// reservation (the claim's post-create identity capture, F1's new leg).
-type w30QuarStatFailFs struct {
-	afero.Fs
-	err error
-}
-
-type w30QuarStatFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w30QuarStatFailFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-func (f *w30QuarStatFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) {
-		return w30QuarStatFailFile{File: file, err: f.err}, nil
-	}
-	return file, err
 }
 
 // The claim's reservation-Stat wedge: the unknown-state placeholder is
@@ -190,7 +161,19 @@ func TestRollbackBackupQuarantineW30_ReservationStatFailureRetainsPlaceholder(t 
 	const backup = "/w30t/poster.jpg.dlbak.abcd"
 	w32RollbackBackup(t, base, backup, "old")
 	sentinel := errors.New("w30 quarantine reservation stat wedged")
-	fs := &w30QuarStatFailFs{Fs: base, err: sentinel}
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) {
+				return &hookFile{
+					File: file,
+					stat: func() (os.FileInfo, error) { return nil, sentinel },
+				}, nil
+			}
+			return file, err
+		},
+	}
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -350,23 +333,6 @@ func TestInstallOverwritingW30_MoveBackFailureMarkFailureLogsBothCauses(t *testi
 // wedged (wedging a placeholder's warn-only release would clobber the
 // just-moved set-aside with the claimant mid-test). The wedge therefore keys
 // on the unlink of a NON-EMPTY .dlq. object: the quarantined verified backup.
-type w30UnlinkFailClaimFs struct {
-	afero.Fs
-	err      error
-	claimant []byte
-}
-
-func (f *w30UnlinkFailClaimFs) Remove(name string) error {
-	if strings.Contains(name, rollbackQuarantineSuffix) {
-		if info, serr := f.Fs.Stat(name); serr == nil && info.Size() > 0 {
-			backup := strings.SplitN(name, rollbackQuarantineSuffix, 2)[0]
-			_ = afero.WriteFile(f.Fs, backup, f.claimant, 0o644)
-			return f.err
-		}
-	}
-	return f.Fs.Remove(name)
-}
-
 // F2 pipeline, joined routing leg: the quarantine unlink fails AND the
 // move-back is refused — the joined error carries the restore-failed class,
 // so the caller's rmErr leg persists the rearm-refused pending kind instead
@@ -374,7 +340,20 @@ func (f *w30UnlinkFailClaimFs) Remove(name string) error {
 func TestInstallOverwritingW30_UnlinkFailureWithRefusedMoveBackMarksRearmRefused(t *testing.T) {
 	base := afero.NewMemMapFs()
 	claimant := []byte("foreign claimant at the journaled name")
-	fs := &w30UnlinkFailClaimFs{Fs: base, err: errors.New("w30 quarantine unlink wedged"), claimant: claimant}
+	unlinkErr := errors.New("w30 quarantine unlink wedged")
+	fs := &hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if strings.Contains(name, rollbackQuarantineSuffix) {
+				if info, serr := base.Stat(name); serr == nil && info.Size() > 0 {
+					backup := strings.SplitN(name, rollbackQuarantineSuffix, 2)[0]
+					_ = afero.WriteFile(base, backup, claimant, 0o644)
+					return unlinkErr
+				}
+			}
+			return base.Remove(name)
+		},
+	}
 	old := []byte("old bytes on disk")
 	staged, dest := w25InstallFixture(t, fs, old)
 

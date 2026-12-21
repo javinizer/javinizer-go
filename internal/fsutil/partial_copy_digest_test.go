@@ -122,25 +122,24 @@ func (f *partialDigestFaultFile) Close() error {
 	return f.File.Close()
 }
 
-type partialDigestFaultFS struct {
-	afero.Fs
-	openErr error
-	file    *partialDigestFaultFile
-}
-
-func (f *partialDigestFaultFS) Open(name string) (afero.File, error) {
-	if f.openErr != nil {
-		return nil, f.openErr
+func newPartialDigestFaultFS(base afero.Fs, openErr error, file *partialDigestFaultFile) *hookFS {
+	return &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			if openErr != nil {
+				return nil, openErr
+			}
+			fh, err := base.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			if file == nil {
+				return fh, nil
+			}
+			file.File = fh
+			return file, nil
+		},
 	}
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if f.file == nil {
-		return fh, nil
-	}
-	f.file.File = fh
-	return f.file, nil
 }
 
 func TestPartialCopyDigest_FaultLegs(t *testing.T) {
@@ -155,7 +154,7 @@ func TestPartialCopyDigest_FaultLegs(t *testing.T) {
 
 	t.Run("open refused", func(t *testing.T) {
 		base, path := seed(t)
-		_, _, err := PartialCopyDigest(&partialDigestFaultFS{Fs: base, openErr: errSentinel}, path)
+		_, _, err := PartialCopyDigest(newPartialDigestFaultFS(base, errSentinel, nil), path)
 		require.ErrorContains(t, err, "open artifact for partial digest")
 		require.ErrorIs(t, err, errSentinel)
 	})
@@ -169,7 +168,7 @@ func TestPartialCopyDigest_FaultLegs(t *testing.T) {
 
 	t.Run("handle stat refused", func(t *testing.T) {
 		base, path := seed(t)
-		_, _, err := PartialCopyDigest(&partialDigestFaultFS{Fs: base, file: &partialDigestFaultFile{statErr: errSentinel}}, path)
+		_, _, err := PartialCopyDigest(newPartialDigestFaultFS(base, nil, &partialDigestFaultFile{statErr: errSentinel}), path)
 		require.ErrorContains(t, err, "inspect artifact for partial digest")
 		require.ErrorIs(t, err, errSentinel)
 	})
@@ -183,21 +182,21 @@ func TestPartialCopyDigest_FaultLegs(t *testing.T) {
 
 	t.Run("head read refused", func(t *testing.T) {
 		base, path := seed(t)
-		_, _, err := PartialCopyDigest(&partialDigestFaultFS{Fs: base, file: &partialDigestFaultFile{readAtErr: errSentinel, readAtFrom: 0}}, path)
+		_, _, err := PartialCopyDigest(newPartialDigestFaultFS(base, nil, &partialDigestFaultFile{readAtErr: errSentinel, readAtFrom: 0}), path)
 		require.ErrorContains(t, err, "head")
 		require.ErrorIs(t, err, errSentinel)
 	})
 
 	t.Run("tail read refused", func(t *testing.T) {
 		base, path := seed(t)
-		_, _, err := PartialCopyDigest(&partialDigestFaultFS{Fs: base, file: &partialDigestFaultFile{readAtErr: errSentinel, readAtFrom: 1}}, path)
+		_, _, err := PartialCopyDigest(newPartialDigestFaultFS(base, nil, &partialDigestFaultFile{readAtErr: errSentinel, readAtFrom: 1}), path)
 		require.ErrorContains(t, err, "tail")
 		require.ErrorIs(t, err, errSentinel)
 	})
 
 	t.Run("close refused", func(t *testing.T) {
 		base, path := seed(t)
-		_, _, err := PartialCopyDigest(&partialDigestFaultFS{Fs: base, file: &partialDigestFaultFile{closeErr: errSentinel}}, path)
+		_, _, err := PartialCopyDigest(newPartialDigestFaultFS(base, nil, &partialDigestFaultFile{closeErr: errSentinel}), path)
 		require.ErrorContains(t, err, "close partial digest")
 		require.ErrorIs(t, err, errSentinel)
 	})

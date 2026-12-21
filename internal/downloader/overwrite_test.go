@@ -22,32 +22,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type statErrorFS struct {
-	afero.Fs
-	path string
-	err  error
+func newStatErrorFS(base afero.Fs, path string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if filepath.Clean(name) == filepath.Clean(nativePath(path)) {
+				return nil, err
+			}
+			return base.Stat(name)
+		},
+	}
 }
 
 func nativePath(path string) string {
 	return filepath.FromSlash(path)
-}
-
-func (f statErrorFS) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(nativePath(f.path)) {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-type rejectExistingRenameFS struct {
-	afero.Fs
-}
-
-func (f rejectExistingRenameFS) Rename(oldname, newname string) error {
-	if _, err := f.Fs.Stat(newname); err == nil {
-		return errors.New("replace existing destination rejected")
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func TestDownload_OverwriteExistingReplacesAndClassifies(t *testing.T) {
@@ -682,7 +670,7 @@ func TestDownload_OverwriteStatErrorDoesNotFetch(t *testing.T) {
 	base := afero.NewMemMapFs()
 	path := nativePath("/output/TEST-005-fanart.jpg")
 	statErr := errors.New("permission denied")
-	fs := statErrorFS{Fs: base, path: path, err: statErr}
+	fs := newStatErrorFS(base, path, statErr)
 	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
 	result, err := d.download(context.Background(), server.URL+"/cover.jpg", path, MediaTypeCover, true, nil)
 	require.Error(t, err)
@@ -706,7 +694,7 @@ func TestDownload_OverwriteReplaceFailurePreservesExisting(t *testing.T) {
 	path := "/output/TEST-006-fanart.jpg"
 	old := []byte("old bytes")
 	require.NoError(t, afero.WriteFile(base, path, old, 0644))
-	fs := rejectStagedRenameFS{Fs: base}
+	fs := newRejectStagedRenameFS(base)
 	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
 	rec := &armedTestLedger{}
 	result, err := d.download(context.Background(), server.URL+"/cover.jpg", path, MediaTypeCover, true, nil, downloadLedger{opID: "test-op-006", recorder: rec})

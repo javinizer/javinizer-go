@@ -19,23 +19,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w7mMarkerObserverFs records whether the durable busy marker exists at the
-// moment the staged bytes are swapped onto the destination.
-type w7mMarkerObserverFs struct {
-	afero.Fs
-	dest      string
-	sawAtSwap bool
-}
-
-func (f *w7mMarkerObserverFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		if _, err := f.Fs.Stat(fsutil.ReplacementBusyPath(f.dest)); err == nil {
-			f.sawAtSwap = true
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 // Marker pre-held + destination missing: the create path must NOT silently
 // install under a live foreign owner. The refusal keeps the established busy
 // semantics — skip+warn, no error, destination untouched (here: still
@@ -113,7 +96,18 @@ func TestInstallOverwritingW7M_CreatePathSucceedsUnderHeldMarker(t *testing.T) {
 	require.NoError(t, base.MkdirAll(filepath.Dir(dest), 0o755))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w7mMarkerObserverFs{Fs: base, dest: dest}
+	var sawAtSwap bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				if _, err := base.Stat(fsutil.ReplacementBusyPath(dest)); err == nil {
+					sawAtSwap = true
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	skipped, replaced, err := d.installOverwriting(context.Background(), staged, dest,
@@ -121,7 +115,7 @@ func TestInstallOverwritingW7M_CreatePathSucceedsUnderHeldMarker(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, skipped)
 	require.False(t, replaced, "an absent destination stays classified as a create")
-	require.True(t, fs.sawAtSwap, "the marker is held through the create-path swap")
+	require.True(t, sawAtSwap, "the marker is held through the create-path swap")
 	got, readErr := afero.ReadFile(base, dest)
 	require.NoError(t, readErr)
 	require.Equal(t, "new", string(got))

@@ -22,12 +22,13 @@ var (
 	covW14BNoClobberErr = errors.New("w14b existing backup was clobbered")
 )
 
-// pathNormalizingChmodFs compensates for afero.MemMapFs.Chmod looking up
-// the unnormalized path on Windows, unlike its other path operations.
-type pathNormalizingChmodFs struct{ afero.Fs }
-
-func (f *pathNormalizingChmodFs) Chmod(name string, mode os.FileMode) error {
-	return f.Fs.Chmod(filepath.FromSlash(name), mode)
+func newPathNormalizingChmodFs(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		chmod: func(name string, mode os.FileMode) error {
+			return base.Chmod(filepath.FromSlash(name), mode)
+		},
+	}
 }
 
 type covW14BReleaseFailingLedger struct {
@@ -43,7 +44,7 @@ func (l *covW14BReleaseFailingLedger) ReleaseReplacement(context.Context, string
 
 func TestInstallOverwriting_RetractionFailureRearmsBackup(t *testing.T) {
 	base := afero.NewMemMapFs()
-	chmodFS := &pathNormalizingChmodFs{Fs: base}
+	chmodFS := newPathNormalizingChmodFs(base)
 	dir := "/out/W14B-REARM"
 	dest := dir + "/poster.jpg"
 	staged := dest + ".tmp"
@@ -57,7 +58,7 @@ func TestInstallOverwriting_RetractionFailureRearmsBackup(t *testing.T) {
 	require.NoError(t, base.Chtimes(dest, mtime, mtime))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := rejectStagedRenameFS{Fs: chmodFS}
+	fs := newRejectStagedRenameFS(chmodFS)
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	recorder := &covW14BReleaseFailingLedger{
 		armedTestLedger: &armedTestLedger{},
@@ -97,7 +98,7 @@ func TestInstallOverwriting_RetractionFailureRearmsBackup(t *testing.T) {
 // destination and delete them. The refusal preserves both sides
 // byte-identical and reports the typed collision class.
 func TestRearmReplacementBackup_OccupiedBackupNameIsRefused(t *testing.T) {
-	fs := &pathNormalizingChmodFs{Fs: afero.NewMemMapFs()}
+	fs := newPathNormalizingChmodFs(afero.NewMemMapFs())
 	dir := "/out/W14B-IDEMPOTENT"
 	dest := dir + "/poster.jpg"
 	backup := dest + ".dlbak.0123456789abcdef"
@@ -126,47 +127,9 @@ func TestRearmReplacementBackup_OccupiedBackupNameIsRefused(t *testing.T) {
 	require.Equal(t, "restored destination", string(got), "the restored destination is untouched")
 }
 
-type covW14BPreRearmedFS struct {
-	afero.Fs
-	dest      string
-	destOpens int
-}
-
-func (f *covW14BPreRearmedFS) Open(name string) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.dest) {
-		f.destOpens++
-		return nil, covW14BNoClobberErr
-	}
-	return f.Fs.Open(name)
-}
-
-func (f *covW14BPreRearmedFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(oldname, ".tmp") {
-		return covW14BInstallErr
-	}
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.Contains(filepath.Base(oldname), ".dlbak.") {
-		data, err := afero.ReadFile(f.Fs, oldname)
-		if err != nil {
-			return err
-		}
-		info, err := f.Fs.Stat(oldname)
-		if err != nil {
-			return err
-		}
-		if err := afero.WriteFile(f.Fs, newname, data, info.Mode().Perm()); err != nil {
-			return err
-		}
-		if err := f.Fs.Chmod(newname, info.Mode().Perm()); err != nil {
-			return err
-		}
-		return f.Fs.Chtimes(newname, info.ModTime(), info.ModTime())
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestInstallOverwriting_RetractionFailureWithPreexistingBackupDoesNotClobber(t *testing.T) {
 	base := afero.NewMemMapFs()
-	chmodFS := &pathNormalizingChmodFs{Fs: base}
+	chmodFS := newPathNormalizingChmodFs(base)
 	dir := "/out/W14B-IDEMPOTENT-ROLLBACK"
 	dest := dir + "/poster.jpg"
 	staged := dest + ".tmp"
@@ -176,7 +139,40 @@ func TestInstallOverwriting_RetractionFailureWithPreexistingBackupDoesNotClobber
 	require.NoError(t, afero.WriteFile(base, dest, old, 0o601))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := &covW14BPreRearmedFS{Fs: chmodFS, dest: dest}
+	var destOpens int
+	fs := &hookFS{
+		Fs: chmodFS,
+		open: func(name string) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(dest) {
+				destOpens++
+				return nil, covW14BNoClobberErr
+			}
+			return chmodFS.Open(name)
+		},
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(oldname, ".tmp") {
+				return covW14BInstallErr
+			}
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.Contains(filepath.Base(oldname), ".dlbak.") {
+				data, err := afero.ReadFile(chmodFS, oldname)
+				if err != nil {
+					return err
+				}
+				info, err := chmodFS.Stat(oldname)
+				if err != nil {
+					return err
+				}
+				if err := afero.WriteFile(chmodFS, newname, data, info.Mode().Perm()); err != nil {
+					return err
+				}
+				if err := chmodFS.Chmod(newname, info.Mode().Perm()); err != nil {
+					return err
+				}
+				return chmodFS.Chtimes(newname, info.ModTime(), info.ModTime())
+			}
+			return chmodFS.Rename(oldname, newname)
+		},
+	}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	recorder := &covW14BReleaseFailingLedger{
 		armedTestLedger: &armedTestLedger{},
@@ -189,7 +185,7 @@ func TestInstallOverwriting_RetractionFailureWithPreexistingBackupDoesNotClobber
 	})
 	require.ErrorContains(t, err, covW14BInstallErr.Error())
 	require.Equal(t, 1, recorder.releases)
-	require.Zero(t, fs.destOpens, "existing backup makes re-arm return before opening the restored destination")
+	require.Zero(t, destOpens, "existing backup makes re-arm return before opening the restored destination")
 	records := recorder.get()
 	require.Len(t, records, 1, "entry kept pending persisted journal state")
 	require.Len(t, recorder.getPendings(), 1,
@@ -199,45 +195,39 @@ func TestInstallOverwriting_RetractionFailureWithPreexistingBackupDoesNotClobber
 	require.Equal(t, old, backupBytes, "pre-existing re-arm remains untouched")
 }
 
-type covW14BBackupStatErrorFS struct {
-	afero.Fs
-	path string
-	err  error
-}
-
-func (f covW14BBackupStatErrorFS) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
 func TestRearmReplacementBackup_BackupStatFailure(t *testing.T) {
 	base := afero.NewMemMapFs()
 	backup := "/out/W14B-STAT/poster.jpg.dlbak.0123456789abcdef"
-	fs := covW14BBackupStatErrorFS{Fs: base, path: backup, err: covW14BStatErr}
+	fs := &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if filepath.Clean(name) == filepath.Clean(backup) {
+				return nil, covW14BStatErr
+			}
+			return base.Stat(name)
+		},
+	}
 
 	err := rearmReplacementBackup(fs, "/out/W14B-STAT/poster.jpg", backup)
 	require.ErrorIs(t, err, covW14BStatErr)
 }
 
-type covW14BRearmFailureFS struct {
-	afero.Fs
-	dest string
-}
-
-func (f covW14BRearmFailureFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, ".dlrstr.") {
-		return nil, covW14BRearmErr
+func newCovW14BRearmFailureFS(base afero.Fs, dest string) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(name, ".dlrstr.") {
+				return nil, covW14BRearmErr
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(oldname, ".tmp") {
+				return covW14BInstallErr
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f covW14BRearmFailureFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(oldname, ".tmp") {
-		return covW14BInstallErr
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func TestInstallOverwriting_RetractionFailureRearmFailureIsLoggedAndOriginalErrorReturned(t *testing.T) {
@@ -251,7 +241,7 @@ func TestInstallOverwriting_RetractionFailureRearmFailureIsLoggedAndOriginalErro
 	require.NoError(t, afero.WriteFile(base, dest, old, 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := covW14BRearmFailureFS{Fs: base, dest: dest}
+	fs := newCovW14BRearmFailureFS(base, dest)
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	recorder := &covW14BReleaseFailingLedger{
 		armedTestLedger: &armedTestLedger{},

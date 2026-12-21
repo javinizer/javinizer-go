@@ -40,48 +40,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w67FullSwapFs replays a foreign substitution of the full-download scratch
-// name (".full.tmp") at the fireOn-th no-follow lookup of that name. The
-// overwrite-mode full-download leg looks the name up in this order: #1 the
-// create-install's destination classification, #2 publishNoReplaceVirtual's
-// pre-publish probe, #3 the wave-67 producer record (the install's
-// post-publish verification capture), #4 the install-time bind's Lstat.
-// Firing at #4 lands the substitute INSIDE the producer-record→bind window
-// the pre-wave-67 caller-side capture used to authenticate.
-type w67FullSwapFs struct {
-	afero.Fs
-	fireOn    int // which no-follow lookup of the full-download name replays the swap
-	plant     []byte
-	mu        sync.Mutex
-	calls     int
-	candidate string
-	swapped   bool
-	swapErr   error
-}
-
-func (f *w67FullSwapFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	f.mu.Lock()
-	if !f.swapped && f.swapErr == nil && strings.HasSuffix(name, ".full.tmp") {
-		f.calls++
-		if f.calls == f.fireOn {
-			f.candidate = name
-			if rerr := f.Fs.Rename(name, name+".hidden"); rerr != nil {
-				f.swapErr = rerr
-			} else if werr := afero.WriteFile(f.Fs, name, f.plant, 0o600); werr != nil {
-				f.swapErr = werr
-			} else {
-				f.swapped = true
-			}
-		}
-	}
-	f.mu.Unlock()
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // w67FallbackMovie carries valid CONTAINMENT geometry whose source aspect
 // provably mismatches the two-tone 1000x600 source: the manual crop refuses
 // on the aspect guard and downloadPoster falls back to installing the FULL
@@ -105,7 +63,36 @@ func TestDownloadPosterW67_FullCandidateSwapBetweenProducerAndBindRefused(t *tes
 
 	base := afero.NewMemMapFs()
 	plant := []byte("w67 foreign substitute — planted post-producer-record, pre-bind")
-	fsW := &w67FullSwapFs{Fs: base, fireOn: 4, plant: plant}
+	var mu sync.Mutex
+	var calls int
+	var candidate string
+	var swapped bool
+	var swapErr error
+	fsW := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			mu.Lock()
+			if !swapped && swapErr == nil && strings.HasSuffix(name, ".full.tmp") {
+				calls++
+				if calls == 4 {
+					candidate = name
+					if rerr := base.Rename(name, name+".hidden"); rerr != nil {
+						swapErr = rerr
+					} else if werr := afero.WriteFile(base, name, plant, 0o600); werr != nil {
+						swapErr = werr
+					} else {
+						swapped = true
+					}
+				}
+			}
+			mu.Unlock()
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	movie := w67FallbackMovie(t, "W67-FULL", server.URL+"/cover.jpg")
 	dest := filepath.Join(root, filepath.Base(w42ResolvePosterDest(NewDownloader(nil, base, w42CropPosterConfig(), nil), movie)))
 	d := NewDownloader(server.Client(), fsW, w42CropPosterConfig(), nil)
@@ -125,9 +112,9 @@ func TestDownloadPosterW67_FullCandidateSwapBetweenProducerAndBindRefused(t *tes
 	_, statErr := base.Stat(dest)
 	require.ErrorIs(t, statErr, os.ErrNotExist, "the substitute must never reach the destination")
 
-	require.True(t, fsW.swapped, "the producer-record→bind swap replay fired")
-	require.NoError(t, fsW.swapErr)
-	require.Equal(t, plant, mustReadDownloaderW7(t, base, fsW.candidate),
+	require.True(t, swapped, "the producer-record→bind swap replay fired")
+	require.NoError(t, swapErr)
+	require.Equal(t, plant, mustReadDownloaderW7(t, base, candidate),
 		"the refusal kept the surviving name byte-intact for manual cleanup")
 
 	entries, readErr := afero.ReadDir(base, filepath.Dir(dest))
@@ -136,12 +123,10 @@ func TestDownloadPosterW67_FullCandidateSwapBetweenProducerAndBindRefused(t *tes
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	require.ElementsMatch(t, []string{filepath.Base(fsW.candidate), filepath.Base(fsW.candidate) + ".hidden"}, names,
+	require.ElementsMatch(t, []string{filepath.Base(candidate), filepath.Base(candidate) + ".hidden"}, names,
 		"the retained candidate keeps the substitute; the crop scratch stayed absent")
 
-	// The parked genuine object is the full download the returned producer
-	// record named — 1000x600, never the substitute's bytes.
-	_, w, h := decodeResultPoster(t, base, fsW.candidate+".hidden")
+	_, w, h := decodeResultPoster(t, base, candidate+".hidden")
 	require.Equal(t, 1000, w)
 	require.Equal(t, 600, h)
 

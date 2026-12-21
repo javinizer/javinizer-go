@@ -22,46 +22,33 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w15DestRaceFs models a foreign writer claiming the destination INSIDE the
-// create path's classify→publish window, plus the refusal the platform's
-// no-replace primitive gives at the publish itself — renameat2
-// (RENAME_NOREPLACE) on Linux, MoveFileExW without MOVEFILE_REPLACE_EXISTING
-// on Windows, link(2)'s EEXIST elsewhere. The racer's bytes land first, then
-// the rename refuses with an exists-class error, exactly once; every later
-// rename (the set-aside handoff, the final install replace) forwards
-// unchanged.
-type w15DestRaceFs struct {
-	afero.Fs
-	dest   string
-	racer  []byte
-	armed  bool
-	landed bool
+func newW15DestRaceFs(base afero.Fs, dest string, racer []byte) (*hookFS, *bool) {
+	var landed bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !landed && filepath.Clean(newname) == filepath.Clean(dest) {
+				landed = true
+				if err := afero.WriteFile(base, dest, racer, 0o644); err != nil {
+					return err
+				}
+				return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &landed
 }
 
-func (f *w15DestRaceFs) Rename(oldname, newname string) error {
-	if f.armed && !f.landed && filepath.Clean(newname) == filepath.Clean(f.dest) {
-		f.landed = true
-		if err := afero.WriteFile(f.Fs, f.dest, f.racer, 0o644); err != nil {
-			return err
-		}
-		return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
+func newW15PublishWedgeFs(base afero.Fs, dest string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-// w15PublishWedgeFs fails the destination publish with a non-exists error to
-// pin the plain-failure leg (no reclassification).
-type w15PublishWedgeFs struct {
-	afero.Fs
-	dest string
-	err  error
-}
-
-func (f *w15PublishWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The finding's window: a racer claims the destination between the create
@@ -79,7 +66,7 @@ func TestInstallOverwritingW15_CreateRaceReclassifiesIntoArmedOverwrite(t *testi
 	// Destination ABSENT — the create path.
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w15DestRaceFs{Fs: base, dest: dest, racer: []byte("racer-bytes"), armed: true}
+	fs, landed := newW15DestRaceFs(base, dest, []byte("racer-bytes"))
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -88,7 +75,7 @@ func TestInstallOverwritingW15_CreateRaceReclassifiesIntoArmedOverwrite(t *testi
 	require.NoError(t, err)
 	require.False(t, skipped)
 	require.True(t, replaced, "the racer reclassified the install as an overwrite")
-	require.True(t, fs.landed, "the injected race fired")
+	require.True(t, *landed, "the injected race fired")
 
 	require.Equal(t, "new", string(mustReadDownloaderW7(t, base, dest)), "staged bytes installed")
 	require.Len(t, recorder.get(), 1, "the racer's set-aside journaled exactly once")
@@ -114,7 +101,7 @@ func TestInstallOverwritingW15_CreateRaceUnarmedLedgerRefuses(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w15DestRaceFs{Fs: base, dest: dest, racer: []byte("racer-bytes"), armed: true}
+	fs, _ := newW15DestRaceFs(base, dest, []byte("racer-bytes"))
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -172,7 +159,7 @@ func TestInstallOverwritingW15_CreatePublishWedgeSurfacesError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
 	sentinel := errors.New("w15 publish wedged")
-	fs := &w15PublishWedgeFs{Fs: base, dest: dest, err: sentinel}
+	fs := newW15PublishWedgeFs(base, dest, sentinel)
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 

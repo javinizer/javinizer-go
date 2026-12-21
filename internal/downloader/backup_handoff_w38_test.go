@@ -76,7 +76,7 @@ func TestHandoffViaVerifiedRenameW38_ScratchClaimFailureReleasesReservation(t *t
 func TestHandoffViaVerifiedRenameW38_TakeMovedForeignObjectRestored(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest, backup, claim := w38Pair(t, base, "/out/w38-takeswap")
-	fs := &w37xDestSwapOnTakeFs{Fs: base, dest: backup}
+	fs, _ := newW37xDestSwapOnTakeFs(base, backup)
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision, "the take-aside proof refused the foreign object")
@@ -94,7 +94,20 @@ func TestHandoffViaVerifiedRenameW38_ReoccupiedAfterTakePreservesPlant(t *testin
 	dir := "/out/w38-reoccupied"
 	dest, backup, claim := w38Pair(t, base, dir)
 	plant := []byte("racer reclaimed the freed name")
-	fs := &w38PlantAfterTakeFs{Fs: base, takeSrc: backup, plantPath: backup, plant: plant}
+	var done bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !done && oldname == backup && strings.Contains(newname, rollbackQuarantineSuffix) {
+				done = true
+				if perr := afero.WriteFile(base, backup, plant, 0o600); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision, "the re-occupancy is the typed collision class")
@@ -123,7 +136,32 @@ func TestHandoffViaVerifiedRenameW38_ReoccupiedThenVanishedRestoredAndReleased(t
 	base := afero.NewMemMapFs()
 	dest, backup, claim := w38Pair(t, base, "/out/w38-reoccupied-vanished")
 	plant := []byte("transient racer")
-	fs := &w38PlantThenVanishAfterTakeFs{Fs: base, takeSrc: backup, plantPath: backup, plant: plant}
+	var taken bool
+	var lookups int
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !taken && oldname == backup && strings.Contains(newname, rollbackQuarantineSuffix) {
+				taken = true
+				if perr := afero.WriteFile(base, backup, plant, 0o600); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+		stat: func(name string) (os.FileInfo, error) {
+			if taken && name == backup {
+				lookups++
+				if lookups == 2 {
+					if err := base.Remove(name); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return base.Stat(name)
+		},
+	}
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision, "the freedom-proof occupancy is still the typed refusal")
@@ -141,7 +179,24 @@ func TestHandoffViaVerifiedRenameW38_IndeterminateFreedomProofRefuses(t *testing
 	base := afero.NewMemMapFs()
 	dest, backup, claim := w38Pair(t, base, "/out/w38-freedom-indet")
 	sentinel := errors.New("w38 freedom lookup wedged")
-	fs := &w38FailFreedomStatAfterTakeFs{Fs: base, takeSrc: backup, err: sentinel}
+	var taken, fired bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && oldname == backup && strings.Contains(newname, rollbackQuarantineSuffix) {
+				taken = true
+			}
+			return err
+		},
+		stat: func(name string) (os.FileInfo, error) {
+			if taken && !fired && name == backup {
+				fired = true
+				return nil, sentinel
+			}
+			return base.Stat(name)
+		},
+	}
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, sentinel)
@@ -160,7 +215,29 @@ func TestHandoffViaVerifiedRenameW38_NoReplaceMoveCollisionKeepsPlant(t *testing
 	dir := "/out/w38-move-collision"
 	dest, backup, claim := w38Pair(t, base, dir)
 	plant := []byte("racer between the freedom proof and the move")
-	fs := &w38PlantOnPublishClassifyFs{Fs: base, takeSrc: backup, plantPath: backup, plant: plant}
+	var taken bool
+	var armed int
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && oldname == backup && strings.Contains(newname, rollbackQuarantineSuffix) {
+				taken = true
+			}
+			return err
+		},
+		stat: func(name string) (os.FileInfo, error) {
+			if taken && name == backup {
+				armed++
+				if armed == 2 {
+					if perr := afero.WriteFile(base, backup, plant, 0o600); perr != nil {
+						return nil, perr
+					}
+				}
+			}
+			return base.Stat(name)
+		},
+	}
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision, "the publish reported the racer — the collision class surface")
@@ -174,7 +251,15 @@ func TestHandoffViaVerifiedRenameW38_MoveFailureRestoresAndReleases(t *testing.T
 	base := afero.NewMemMapFs()
 	dest, backup, claim := w38Pair(t, base, "/out/w38-move-fail")
 	sentinel := errors.New("w38 handed move wedged")
-	fs := &w38FailDestPublishFs{Fs: base, moveSrc: dest, err: sentinel}
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if oldname == dest {
+				return sentinel
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 
 	err := handoffViaVerifiedRename(fs, dest, backup, claim)
 	require.ErrorIs(t, err, sentinel)
@@ -207,138 +292,4 @@ func TestHandoffViaVerifiedRenameW38_ScratchUnlinkWedgeLeavesInertLitter(t *test
 		}
 	}
 	require.Len(t, scratches, 1, "the taken-aside placeholder lingers as inert litter")
-}
-
-// --- wedge doubles ---------------------------------------------------------
-
-// w38PlantAfterTakeFs plants at plantPath right after the take-aside rename
-// (takeSrc→scratch) succeeds — the re-occupancy mid-window replay.
-type w38PlantAfterTakeFs struct {
-	afero.Fs
-	takeSrc   string
-	plantPath string
-	plant     []byte
-	done      bool
-}
-
-func (f *w38PlantAfterTakeFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.done && oldname == f.takeSrc && strings.Contains(newname, rollbackQuarantineSuffix) {
-		f.done = true
-		if perr := afero.WriteFile(f.Fs, f.plantPath, f.plant, 0o600); perr != nil {
-			return perr
-		}
-	}
-	return err
-}
-
-// w38FailFreedomStatAfterTakeFs answers indeterminately at the FIRST lookup
-// of the source name after the take-aside rename (the freedom proof).
-type w38FailFreedomStatAfterTakeFs struct {
-	afero.Fs
-	takeSrc string
-	err     error
-	taken   bool
-	fired   bool
-}
-
-func (f *w38FailFreedomStatAfterTakeFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && oldname == f.takeSrc && strings.Contains(newname, rollbackQuarantineSuffix) {
-		f.taken = true
-	}
-	return err
-}
-
-func (f *w38FailFreedomStatAfterTakeFs) Stat(name string) (os.FileInfo, error) {
-	if f.taken && !f.fired && name == f.takeSrc {
-		f.fired = true
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-// w38PlantOnPublishClassifyFs plants at plantPath at the SECOND post-take
-// lookup of the name — the freedom proof (first) answers free, then the
-// racer claims it before the no-replace move's own classification.
-type w38PlantOnPublishClassifyFs struct {
-	afero.Fs
-	takeSrc   string
-	plantPath string
-	plant     []byte
-	taken     bool
-	armed     int
-}
-
-func (f *w38PlantOnPublishClassifyFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && oldname == f.takeSrc && strings.Contains(newname, rollbackQuarantineSuffix) {
-		f.taken = true
-	}
-	return err
-}
-
-func (f *w38PlantOnPublishClassifyFs) Stat(name string) (os.FileInfo, error) {
-	if f.taken && name == f.plantPath {
-		f.armed++
-		if f.armed == 2 {
-			if perr := afero.WriteFile(f.Fs, f.plantPath, f.plant, 0o600); perr != nil {
-				return nil, perr
-			}
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w38PlantThenVanishAfterTakeFs plants at plantPath at the take-aside
-// instant and removes the plant again at the SECOND lookup of the name — the
-// freedom proof (first lookup) sees the occupant; the restore's own
-// classification (second lookup) finds the name free again.
-type w38PlantThenVanishAfterTakeFs struct {
-	afero.Fs
-	takeSrc   string
-	plantPath string
-	plant     []byte
-	taken     bool
-	lookups   int
-}
-
-func (f *w38PlantThenVanishAfterTakeFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.taken && oldname == f.takeSrc && strings.Contains(newname, rollbackQuarantineSuffix) {
-		f.taken = true
-		if perr := afero.WriteFile(f.Fs, f.plantPath, f.plant, 0o600); perr != nil {
-			return perr
-		}
-	}
-	return err
-}
-
-func (f *w38PlantThenVanishAfterTakeFs) Stat(name string) (os.FileInfo, error) {
-	if f.taken && name == f.plantPath {
-		f.lookups++
-		if f.lookups == 2 {
-			// The freedom proof (first lookup) answered occupied; the claimant
-			// vanishes before the restore's own classification (second lookup).
-			if err := f.Fs.Remove(name); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w38FailDestPublishFs fails the dest rename (the no-replace move), letting
-// the take-aside (backup name → scratch) proceed normally.
-type w38FailDestPublishFs struct {
-	afero.Fs
-	moveSrc string
-	err     error
-}
-
-func (f *w38FailDestPublishFs) Rename(oldname, newname string) error {
-	if oldname == f.moveSrc {
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
 }

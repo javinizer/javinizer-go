@@ -25,66 +25,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w64DeferLstatFailFs lets the capture-time Lstat succeed but wedges the
-// defer's re-Lstat with a non-ENOENT fault — the defer silently skips Chtimes.
-type w64DeferLstatFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-	calls  int
-}
-
-func (f *w64DeferLstatFailFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		f.calls++
-		if f.calls == 2 {
-			return nil, false, f.err
-		}
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-// Leg 1: the defer's re-Lstat faults (non-ENOENT) → Chtimes skipped, facts
-// still returned (the read already hashed the opened bytes).
 func TestW64_CaptureReplacementBackupFacts_DeferLstatFail(t *testing.T) {
 	base := afero.NewMemMapFs()
 	backup := "/w64/defer-lstat"
 	payload := []byte("w64 defer-lstat payload")
 	require.NoError(t, afero.WriteFile(base, backup, payload, 0o644))
-	fs := &w64DeferLstatFailFs{Fs: base, victim: backup, err: errors.New("w64 defer lstat wedge")}
+	var calls int
+	lstatErr := errors.New("w64 defer lstat wedge")
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if name == backup {
+				calls++
+				if calls == 2 {
+					return nil, false, lstatErr
+				}
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 
 	facts, err := captureReplacementBackupFacts(fs, backup)
 	require.NoError(t, err, "the defer's Lstat fault silently skips Chtimes; facts still returned")
 	require.Equal(t, int64(len(payload)), facts.Size)
 	require.Equal(t, w63ShaHex(payload), facts.SHA256, "the read hashed the opened bytes")
-	require.Equal(t, 2, fs.calls, "capture Lstat succeeded, the defer's re-Lstat wedged")
-}
-
-// w64SwapOnOpenFs swaps the backup path's object the instant the no-follow
-// open succeeds — the deterministic form of a directory writer winning the
-// open→close window (the open handle still names the original object). Used
-// on MemMapFs, where the name/size gate (not the OsFs kernel-identity gate)
-// arbitrates the deferred Chtimes.
-type w64SwapOnOpenFs struct {
-	afero.Fs
-	victim string
-	swap   func()
-	done   atomic.Bool
-}
-
-func (f *w64SwapOnOpenFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	base, err := f.Fs.OpenFile(name, flags, perm)
-	if err != nil {
-		return nil, err
-	}
-	if name == f.victim && f.done.CompareAndSwap(false, true) {
-		f.swap()
-	}
-	return base, nil
+	require.Equal(t, 2, calls, "capture Lstat succeeded, the defer's re-Lstat wedged")
 }
 
 // Leg 2: OsFs + SameFile mismatch — a foreign writer swaps the backup between
@@ -179,9 +148,20 @@ func TestW64_CaptureReplacementBackupFacts_MemMapFsBranchLegs(t *testing.T) {
 		substitute := "/w64/mem-substitute"
 		require.NoError(t, afero.WriteFile(base, substitute, []byte("w64 mem substitute of a different length"), 0o644))
 
-		fs := &w64SwapOnOpenFs{Fs: base, victim: backup, swap: func() {
-			_ = base.Rename(substitute, backup)
-		}}
+		var done atomic.Bool
+		fs := &hookFS{
+			Fs: base,
+			openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+				fh, err := base.OpenFile(name, flags, perm)
+				if err != nil {
+					return nil, err
+				}
+				if name == backup && done.CompareAndSwap(false, true) {
+					_ = base.Rename(substitute, backup)
+				}
+				return fh, nil
+			},
+		}
 
 		facts, err := captureReplacementBackupFacts(fs, backup)
 		require.NoError(t, err)

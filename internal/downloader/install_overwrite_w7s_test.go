@@ -119,7 +119,7 @@ func TestInstallOverwritingW7S_NilLstatInfoFailsClosed(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
 	recorder := &armedTestLedger{}
-	d := NewDownloader(nil, &w25NilLstatFs{Fs: base}, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
+	d := NewDownloader(nil, newW25NilLstatFs(base), &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	skipped, replaced, err := d.installOverwriting(context.Background(), staged, dest,
 		downloadLedger{opID: "w7s-nil-lstat", recorder: recorder})
 	require.Error(t, err)

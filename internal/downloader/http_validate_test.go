@@ -8,29 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// errOpenFS fails Open on the given path prefix (fault injection for the
-// validateDownloadedMedia read path).
-type errOpenFS struct {
-	afero.Fs
-	err error
-}
-
-func (f errOpenFS) Open(name string) (afero.File, error) { return nil, f.err }
-
-// errReadFile fails Read (fault injection for the short-read path).
-type errReadFile struct {
-	afero.File
-	err error
-}
-
-func (f errReadFile) Read([]byte) (int, error) { return 0, f.err }
-
-type openErrReadFS struct{ afero.Fs }
-
-func (fsx openErrReadFS) Open(name string) (afero.File, error) {
-	return errReadFile{File: mustBaseFile(fsx.Fs, name), err: errors.New("simulated read failure")}, nil
-}
-
 func mustBaseFile(fs afero.Fs, name string) afero.File {
 	f, err := fs.Open(name)
 	if err != nil {
@@ -94,7 +71,11 @@ func TestValidateDownloadedMedia(t *testing.T) {
 
 	t.Run("open failure surfaces as error", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := validateDownloadedMedia(errOpenFS{Fs: afero.NewMemMapFs(), err: errors.New("boom")}, "/gone", "", "/out/cover.jpg")
+		base := afero.NewMemMapFs()
+		_, _, err := validateDownloadedMedia(&hookFS{
+			Fs:   base,
+			open: func(string) (afero.File, error) { return nil, errors.New("boom") },
+		}, "/gone", "", "/out/cover.jpg")
 		require.Error(t, err)
 	})
 
@@ -102,7 +83,15 @@ func TestValidateDownloadedMedia(t *testing.T) {
 		t.Parallel()
 		fs := afero.NewMemMapFs()
 		tmp := writeTmp(fs, "opaque")
-		_, _, err := validateDownloadedMedia(openErrReadFS{Fs: fs}, tmp, "", "/out/cover.jpg")
+		_, _, err := validateDownloadedMedia(&hookFS{
+			Fs: fs,
+			open: func(name string) (afero.File, error) {
+				return &hookFile{
+					File: mustBaseFile(fs, name),
+					read: func([]byte) (int, error) { return 0, errors.New("simulated read failure") },
+				}, nil
+			},
+		}, tmp, "", "/out/cover.jpg")
 		require.Error(t, err)
 	})
 }

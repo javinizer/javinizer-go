@@ -19,31 +19,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// exdevCleanupWedgeFs drives the F1 replay deterministically: the same-volume
-// rename of the exact (src, dst) pair answers EXDEV (forcing the cross-device
-// leg — stage, bound publish, source cleanup), and exactly the post-publish
-// removal of the SOURCE is refused. Unlike the content-sniffing w241 wedge
-// this binds by name, so an occupied destination never participates in the
-// failure injection.
-type exdevCleanupWedgeFs struct {
-	afero.Fs
-	src, dst     string
-	removeFailed bool
-}
-
-func (w *exdevCleanupWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(w.src) && filepath.Clean(newname) == filepath.Clean(w.dst) {
-		return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
-	}
-	return w.Fs.Rename(oldname, newname)
-}
-
-func (w *exdevCleanupWedgeFs) Remove(name string) error {
-	if filepath.Clean(name) == filepath.Clean(w.src) && !w.removeFailed {
-		w.removeFailed = true
-		return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
-	}
-	return w.Fs.Remove(name)
+func newExdevCleanupWedgeFs(base afero.Fs, src, dst string) (*hookFS, *bool) {
+	var removeFailed bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean(src) && filepath.Clean(newname) == filepath.Clean(dst) {
+				return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
+			}
+			return base.Rename(oldname, newname)
+		},
+		remove: func(name string) error {
+			if filepath.Clean(name) == filepath.Clean(src) && !removeFailed {
+				removeFailed = true
+				return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
+			}
+			return base.Remove(name)
+		},
+	}, &removeFailed
 }
 
 func TestMoveFileFsDestReplaced_EXDEVCleanupFailure_KeepsDisplacementEvidence(t *testing.T) {
@@ -51,13 +44,13 @@ func TestMoveFileFsDestReplaced_EXDEVCleanupFailure_KeepsDisplacementEvidence(t 
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/out/dst.txt", []byte("resident-bytes"), 0o644))
-		fs := &exdevCleanupWedgeFs{Fs: base, src: "/in/src.txt", dst: "/out/dst.txt"}
+		fs, removeFailed := newExdevCleanupWedgeFs(base, "/in/src.txt", "/out/dst.txt")
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/in/src.txt", "/out/dst.txt")
 		require.Error(t, err)
 		require.ErrorIs(t, err, ErrPublishCompleted,
 			"the publish landed before the source cleanup refused — the typed ambiguity rides along")
-		require.True(t, fs.removeFailed, "the wedge really fired at the post-publish source removal")
+		require.True(t, *removeFailed, "the wedge really fired at the post-publish source removal")
 		assert.True(t, replaced,
 			"the bound staged publish displaced the resident occupant — its evidence must survive the cleanup failure")
 
@@ -72,7 +65,7 @@ func TestMoveFileFsDestReplaced_EXDEVCleanupFailure_KeepsDisplacementEvidence(t 
 	t.Run("vacant destination: same error, no displacement evidence", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
-		fs := &exdevCleanupWedgeFs{Fs: base, src: "/in/src.txt", dst: "/out/dst.txt"}
+		fs, _ := newExdevCleanupWedgeFs(base, "/in/src.txt", "/out/dst.txt")
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/in/src.txt", "/out/dst.txt")
 		require.Error(t, err)

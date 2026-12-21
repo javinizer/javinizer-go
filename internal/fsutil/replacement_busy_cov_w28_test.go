@@ -169,7 +169,17 @@ func TestAcquireReplacementBusyW28_DisappearedInspectionRefreshes(t *testing.T) 
 	writeW28StaleMarker(t, base, dest)
 	setW28DeadProbe(t)
 
-	fs := &w28DisappearOnReadFs{Fs: base, path: path}
+	var seen atomic.Bool
+	fs := &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			if name == path && seen.CompareAndSwap(false, true) {
+				_ = base.Remove(name)
+				return nil, os.ErrNotExist
+			}
+			return base.Open(name)
+		},
+	}
 	release, err := AcquireReplacementBusy(fs, dest)
 	require.NoError(t, err, "a marker that vanished before its bytes were captured must be refreshed")
 	release()
@@ -185,7 +195,16 @@ func TestAcquireReplacementBusyW28_TakeoverReadAndRecoveryErrorsFailClosed(t *te
 		writeW28StaleMarker(t, base, dest)
 		setW28DeadProbe(t)
 		readErr := errors.New("takeover read wedged")
-		fs := &w28TakeoverReadErrorFs{Fs: base, prefix: ReplacementBusyPath(dest) + ".takeover-", err: readErr}
+		prefix := ReplacementBusyPath(dest) + ".takeover-"
+		fs := &hookFS{
+			Fs: base,
+			open: func(name string) (afero.File, error) {
+				if strings.HasPrefix(name, prefix) {
+					return nil, readErr
+				}
+				return base.Open(name)
+			},
+		}
 
 		_, err := AcquireReplacementBusy(fs, dest)
 		require.ErrorIs(t, err, readErr)
@@ -198,7 +217,25 @@ func TestAcquireReplacementBusyW28_TakeoverReadAndRecoveryErrorsFailClosed(t *te
 		writeW28StaleMarker(t, base, dest)
 		setW28DeadProbe(t)
 		reserveErr := errors.New("restore reservation wedged")
-		fs := &w28MismatchReserveErrorFs{Fs: base, path: ReplacementBusyPath(dest), reserveErr: reserveErr}
+		markerPath := ReplacementBusyPath(dest)
+		var renamed atomic.Bool
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldpath, newpath string) error {
+				err := base.Rename(oldpath, newpath)
+				if err == nil && oldpath == markerPath {
+					renamed.Store(true)
+					_ = afero.WriteFile(base, newpath, []byte("pid=123,time=789"), 0o600)
+				}
+				return err
+			},
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if name == markerPath && renamed.Load() && flag&os.O_EXCL != 0 {
+					return nil, reserveErr
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+		}
 
 		_, err := AcquireReplacementBusy(fs, dest)
 		require.ErrorIs(t, err, reserveErr)
@@ -209,7 +246,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("restore placeholder close", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, false)
 		closeErr := errors.New("restore placeholder close wedged")
-		fs := &w28FailureFileFs{Fs: base, failPath: path, closeErr: closeErr}
+		fs := newW28FailureFileFs(base, path, "", nil, false, nil, closeErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, closeErr)
 	})
@@ -217,7 +254,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("restore rename", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, false)
 		renameErr := errors.New("restore rename wedged")
-		fs := &w28RenameFailureFs{Fs: base, oldPath: takeover, newPath: path, err: renameErr}
+		fs := newW28RenameFailureFs(base, takeover, path, renameErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, renameErr)
 	})
@@ -225,7 +262,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("reserve path", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, false)
 		reserveErr := errors.New("reserve path wedged")
-		fs := &w28OpenFileFailureFs{Fs: base, failPath: path, err: reserveErr}
+		fs := newW28OpenFileFailureFs(base, path, "", reserveErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, reserveErr)
 	})
@@ -243,7 +280,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("quarantine open", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, true)
 		openErr := errors.New("quarantine open wedged")
-		fs := &w28OpenFileFailureFs{Fs: base, failContains: replacementBusyQuarantineMark, err: openErr}
+		fs := newW28OpenFileFailureFs(base, "", replacementBusyQuarantineMark, openErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, openErr)
 	})
@@ -251,14 +288,14 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("quarantine write", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, true)
 		writeErr := errors.New("quarantine write wedged")
-		fs := &w28FailureFileFs{Fs: base, failContains: replacementBusyQuarantineMark, writeErr: writeErr}
+		fs := newW28FailureFileFs(base, "", replacementBusyQuarantineMark, writeErr, false, nil, nil)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, writeErr)
 	})
 
 	t.Run("quarantine short write", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, true)
-		fs := &w28FailureFileFs{Fs: base, failContains: replacementBusyQuarantineMark, shortWrite: true}
+		fs := newW28FailureFileFs(base, "", replacementBusyQuarantineMark, nil, true, nil, nil)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "short write")
@@ -267,7 +304,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("quarantine sync", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, true)
 		syncErr := errors.New("quarantine sync wedged")
-		fs := &w28FailureFileFs{Fs: base, failContains: replacementBusyQuarantineMark, syncErr: syncErr}
+		fs := newW28FailureFileFs(base, "", replacementBusyQuarantineMark, nil, false, syncErr, nil)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, syncErr)
 	})
@@ -275,7 +312,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 	t.Run("quarantine close", func(t *testing.T) {
 		base, path, takeover, content := newW28TakeoverFixture(t, true)
 		closeErr := errors.New("quarantine close wedged")
-		fs := &w28FailureFileFs{Fs: base, failContains: replacementBusyQuarantineMark, closeErr: closeErr}
+		fs := newW28FailureFileFs(base, "", replacementBusyQuarantineMark, nil, false, nil, closeErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, closeErr)
 	})
@@ -286,7 +323,7 @@ func TestReplacementBusyW28_ReturnTakeoverErrorBranches(t *testing.T) {
 		// Wave-59: releaseClaimedBusyObject delegates to the wave-44 bound
 		// unlink, so the terminal remove targets the fresh ".vac." name the
 		// vacate rename armed — w59TerminalRemoveFailFs learns that name.
-		fs := &w59TerminalRemoveFailFs{Fs: base, err: removeErr, fail: 1}
+		fs, _ := newW59TerminalRemoveFailFs(base, removeErr, 1)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, removeErr)
 	})
@@ -323,103 +360,44 @@ func newW28TakeoverFixture(t *testing.T, occupied bool) (afero.Fs, string, strin
 	return base, path, takeover, content
 }
 
-type w28DisappearOnReadFs struct {
-	afero.Fs
-	path string
-	seen atomic.Bool
-}
-
-func (f *w28DisappearOnReadFs) Open(name string) (afero.File, error) {
-	if name == f.path && f.seen.CompareAndSwap(false, true) {
-		_ = f.Fs.Remove(name)
-		return nil, os.ErrNotExist
+func newW28OpenFileFailureFs(base afero.Fs, failPath, failContains string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if (failPath != "" && name == failPath) || (failContains != "" && strings.Contains(name, failContains)) {
+				return nil, err
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.Open(name)
 }
 
-type w28TakeoverReadErrorFs struct {
-	afero.Fs
-	prefix string
-	err    error
-}
-
-func (f *w28TakeoverReadErrorFs) Open(name string) (afero.File, error) {
-	if strings.HasPrefix(name, f.prefix) {
-		return nil, f.err
+func newW28RenameFailureFs(base afero.Fs, oldPath, newPath string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if oldname == oldPath && newname == newPath {
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Open(name)
 }
 
-type w28MismatchReserveErrorFs struct {
-	afero.Fs
-	path       string
-	reserveErr error
-	renamed    atomic.Bool
-}
-
-func (f *w28MismatchReserveErrorFs) Rename(oldpath, newpath string) error {
-	err := f.Fs.Rename(oldpath, newpath)
-	if err == nil && oldpath == f.path {
-		f.renamed.Store(true)
-		_ = afero.WriteFile(f.Fs, newpath, []byte("pid=123,time=789"), 0o600)
+func newW28FailureFileFs(base afero.Fs, failPath, failContains string, writeErr error, shortWrite bool, syncErr, closeErr error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if (failPath != "" && name == failPath) || (failContains != "" && strings.Contains(name, failContains)) {
+				return &w28FailureFile{File: file, writeErr: writeErr, shortWrite: shortWrite, syncErr: syncErr, closeErr: closeErr}, nil
+			}
+			return file, nil
+		},
 	}
-	return err
-}
-
-func (f *w28MismatchReserveErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.path && f.renamed.Load() && flag&os.O_EXCL != 0 {
-		return nil, f.reserveErr
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w28OpenFileFailureFs struct {
-	afero.Fs
-	failPath     string
-	failContains string
-	err          error
-}
-
-func (f *w28OpenFileFailureFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if (f.failPath != "" && name == f.failPath) || (f.failContains != "" && strings.Contains(name, f.failContains)) {
-		return nil, f.err
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w28RenameFailureFs struct {
-	afero.Fs
-	oldPath string
-	newPath string
-	err     error
-}
-
-func (f *w28RenameFailureFs) Rename(oldpath, newpath string) error {
-	if oldpath == f.oldPath && newpath == f.newPath {
-		return f.err
-	}
-	return f.Fs.Rename(oldpath, newpath)
-}
-
-type w28FailureFileFs struct {
-	afero.Fs
-	failPath     string
-	failContains string
-	writeErr     error
-	shortWrite   bool
-	syncErr      error
-	closeErr     error
-}
-
-func (f *w28FailureFileFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if (f.failPath != "" && name == f.failPath) || (f.failContains != "" && strings.Contains(name, f.failContains)) {
-		return &w28FailureFile{File: file, writeErr: f.writeErr, shortWrite: f.shortWrite, syncErr: f.syncErr, closeErr: f.closeErr}, nil
-	}
-	return file, nil
 }
 
 type w28FailureFile struct {
@@ -530,25 +508,18 @@ func (f *w28InterleaveFs) OpenFile(name string, flag int, perm os.FileMode) (afe
 		return nil, err
 	}
 	if name == f.markerPath && flag&os.O_EXCL != 0 && f.markerCreates.Add(1) == 1 {
-		return &w28CloseSignalFile{
-			File:   file,
-			signal: func() { f.liveMarkerOnce.Do(func() { close(f.liveMarkerReady) }) },
+		return &hookFile{
+			File: file,
+			close: func() error {
+				cerr := file.Close()
+				if cerr == nil {
+					f.liveMarkerOnce.Do(func() { close(f.liveMarkerReady) })
+				}
+				return cerr
+			},
 		}, nil
 	}
 	return file, nil
-}
-
-type w28CloseSignalFile struct {
-	afero.File
-	signal func()
-}
-
-func (f *w28CloseSignalFile) Close() error {
-	err := f.File.Close()
-	if err == nil {
-		f.signal()
-	}
-	return err
 }
 
 func awaitW28Result(t *testing.T, ch <-chan w28AcquireResult) w28AcquireResult {

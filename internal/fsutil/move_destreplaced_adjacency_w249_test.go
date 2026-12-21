@@ -42,78 +42,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// probeWindowFs wedges a foreign mutation between a DestReplaced verb's dst
-// occupancy probe and its publish rename: LstatIfPossible(dst) answers from
-// the filesystem's real state and, one "scheduler tick" before the rename,
-// the wedge mutates the destination. Deterministic and goroutine-free — the
-// verbs probe dst exactly once per publish attempt.
-type probeWindowFs struct {
-	afero.Fs
-	dst     string
-	once    sync.Once
-	fired   bool
-	wedgeFn func(fs afero.Fs)
-}
-
-func (w *probeWindowFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	info, did, err := w.Fs.(afero.Lstater).LstatIfPossible(name)
-	if filepath.Clean(name) == filepath.Clean(w.dst) {
-		w.once.Do(func() {
-			w.fired = true
-			// The probe holds its truthful answer; the foreign mutation lands
-			// strictly before this call's caller issues the rename — inside
-			// the adjudicated probe → publish window.
-			w.wedgeFn(w.Fs)
-		})
-	}
-	return info, did, err
-}
-
-// adversarialRenameWedgeFs models the same window for the CROSS-DEVICE leg:
-// the union-merged occupancy probe runs inside the publish closure one
-// syscall ahead of ReplaceFile's rename of the staged name, so wedging the
-// FIRST staged-name → dst rename plants between that probe and the
-// publication. Same residual class as the same-device legs.
-type adversarialRenameWedgeFs struct {
-	afero.Fs
-	src, dst string
-	exdev    bool
-	once     sync.Once
-	fired    bool
-	wedgeFn  func(fs afero.Fs)
-}
-
-func (w *adversarialRenameWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(w.src) && filepath.Clean(newname) == filepath.Clean(w.dst) {
-		// The same-device pair answers EXDEV once, forcing the cross-device leg.
-		if !w.exdev {
-			w.exdev = true
-			return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
-		}
-	}
-	if filepath.Clean(newname) == filepath.Clean(w.dst) {
-		// The staged publish rename: the closure's occupancy probe already
-		// answered (one Lstat earlier) — the foreign plant lands here.
-		w.once.Do(func() {
-			w.fired = true
-			w.wedgeFn(w.Fs)
-		})
-	}
-	return w.Fs.Rename(oldname, newname)
+func newProbeWindowFs(base afero.Fs, dst string, wedgeFn func(fs afero.Fs)) (*hookLstaterFS, *bool) {
+	var once sync.Once
+	var fired bool
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			info, did, err := base.(afero.Lstater).LstatIfPossible(name)
+			if filepath.Clean(name) == filepath.Clean(dst) {
+				once.Do(func() {
+					fired = true
+					wedgeFn(base)
+				})
+			}
+			return info, did, err
+		},
+	}, &fired
 }
 
 func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
 	t.Run("move leg: occupant planted after the probe is displaced with no crumb", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
-		fs := &probeWindowFs{Fs: base, dst: "/out/dst.txt", wedgeFn: func(under afero.Fs) {
+		fs, fired := newProbeWindowFs(base, "/out/dst.txt", func(under afero.Fs) {
 			require.NoError(t, under.MkdirAll("/out", 0o755))
 			require.NoError(t, afero.WriteFile(under, "/out/dst.txt", []byte("planted-foreign-bytes"), 0o644))
-		}}
+		})
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/in/src.txt", "/out/dst.txt")
 		require.NoError(t, err, "the publish genuinely completed — no error is defensible for a landed rename")
-		require.True(t, fs.fired, "the plant landed inside the probe → rename window")
+		require.True(t, *fired, "the plant landed inside the probe → rename window")
 		assert.False(t, replaced,
 			"the probe answered BEFORE the plant — the adjudicated residual: displacement without a crumb")
 		content, rerr := afero.ReadFile(base, "/out/dst.txt")
@@ -129,13 +87,13 @@ func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/out/dst.txt", []byte("resident-bytes"), 0o644))
-		fs := &probeWindowFs{Fs: base, dst: "/out/dst.txt", wedgeFn: func(under afero.Fs) {
+		fs, fired := newProbeWindowFs(base, "/out/dst.txt", func(under afero.Fs) {
 			require.NoError(t, under.Remove("/out/dst.txt"))
-		}}
+		})
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/in/src.txt", "/out/dst.txt")
 		require.NoError(t, err)
-		require.True(t, fs.fired)
+		require.True(t, *fired)
 		assert.True(t, replaced,
 			"the probe answered BEFORE the vacate — the opposite adjudicated residual: a crumb with nothing displaced")
 		content, rerr := afero.ReadFile(base, "/out/dst.txt")
@@ -147,13 +105,13 @@ func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
 		t.Run("plant", func(t *testing.T) {
 			base := afero.NewMemMapFs()
 			require.NoError(t, afero.WriteFile(base, "/src.txt", []byte("winner-bytes"), 0o644))
-			fs := &probeWindowFs{Fs: base, dst: "/dst.txt", wedgeFn: func(under afero.Fs) {
+			fs, fired := newProbeWindowFs(base, "/dst.txt", func(under afero.Fs) {
 				require.NoError(t, afero.WriteFile(under, "/dst.txt", []byte("planted-foreign-bytes"), 0o644))
-			}}
+			})
 
 			replaced, err := RenameDestReplaced(fs, "/src.txt", "/dst.txt")
 			require.NoError(t, err)
-			require.True(t, fs.fired)
+			require.True(t, *fired)
 			assert.False(t, replaced, "displacement inside the probe → rename window carries no crumb")
 			content, rerr := afero.ReadFile(base, "/dst.txt")
 			require.NoError(t, rerr)
@@ -164,13 +122,13 @@ func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
 			base := afero.NewMemMapFs()
 			require.NoError(t, afero.WriteFile(base, "/src.txt", []byte("winner-bytes"), 0o644))
 			require.NoError(t, afero.WriteFile(base, "/dst.txt", []byte("resident-bytes"), 0o644))
-			fs := &probeWindowFs{Fs: base, dst: "/dst.txt", wedgeFn: func(under afero.Fs) {
+			fs, fired := newProbeWindowFs(base, "/dst.txt", func(under afero.Fs) {
 				require.NoError(t, under.Remove("/dst.txt"))
-			}}
+			})
 
 			replaced, err := RenameDestReplaced(fs, "/src.txt", "/dst.txt")
 			require.NoError(t, err)
-			require.True(t, fs.fired)
+			require.True(t, *fired)
 			assert.True(t, replaced, "a vacate inside the window keeps the probe's crumb — nothing was displaced")
 			content, rerr := afero.ReadFile(base, "/dst.txt")
 			require.NoError(t, rerr)
@@ -181,14 +139,31 @@ func TestDestReplaced_ProbeAdjacencyWindow(t *testing.T) {
 	t.Run("cross-device leg: plant between the closure probe and the publish lands silently too", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
-		fs := &adversarialRenameWedgeFs{Fs: base, src: "/in/src.txt", dst: "/out/dst.txt", wedgeFn: func(under afero.Fs) {
-			require.NoError(t, afero.WriteFile(under, "/out/dst.txt", []byte("planted-foreign-bytes"), 0o644))
-		}}
+		var exdev, fired bool
+		var once sync.Once
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if filepath.Clean(oldname) == filepath.Clean("/in/src.txt") && filepath.Clean(newname) == filepath.Clean("/out/dst.txt") {
+					if !exdev {
+						exdev = true
+						return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
+					}
+				}
+				if filepath.Clean(newname) == filepath.Clean("/out/dst.txt") {
+					once.Do(func() {
+						fired = true
+						require.NoError(t, afero.WriteFile(base, "/out/dst.txt", []byte("planted-foreign-bytes"), 0o644))
+					})
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/in/src.txt", "/out/dst.txt")
 		require.NoError(t, err)
-		require.True(t, fs.exdev, "the move really took the cross-device leg")
-		require.True(t, fs.fired, "the plant landed between the publish closure's probe and its rename")
+		require.True(t, exdev, "the move really took the cross-device leg")
+		require.True(t, fired, "the plant landed between the publish closure's probe and its rename")
 		assert.False(t, replaced,
 			"the staged publish's bound probe shares the same adjacency ceiling — displacement in its window carries no crumb")
 		content, rerr := afero.ReadFile(base, "/out/dst.txt")

@@ -24,31 +24,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w34StatFailFile fails Stat deterministically (the opened-handle leg).
-type w34StatFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w34StatFailFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-// w34NilStatFile answers Stat with (nil, nil) — the shape-refusal leg.
-type w34NilStatFile struct{ afero.File }
-
-func (f w34NilStatFile) Stat() (os.FileInfo, error) { return nil, nil }
-
-// w34CloseTrackFile observes the Windows-posture close in
-// moveVerifiedRollbackBackupToQuarantine.
-type w34CloseTrackFile struct {
-	afero.File
-	closed *bool
-}
-
-func (f w34CloseTrackFile) Close() error {
-	*f.closed = true
-	return f.File.Close()
-}
-
 // The post-Lstat reopen of the backup failing with a NON-ENOENT error keeps
 // the entry armed: plain error out, backup intact, no quarantine debris.
 func TestRollbackBackupQuarantineCovW34_ReopenFailureKeepsBackup(t *testing.T) {
@@ -82,7 +57,10 @@ func TestRollbackBackupQuarantineCovW34_OpenedStatFailureKeepsBackup(t *testing.
 			if oerr != nil {
 				return nil, true, oerr
 			}
-			return w34StatFailFile{File: real, err: statErr}, true, nil
+			return &hookFile{
+				File: real,
+				stat: func() (os.FileInfo, error) { return nil, statErr },
+			}, true, nil
 		}
 		return nil, false, nil
 	}}
@@ -106,7 +84,10 @@ func TestRollbackBackupQuarantineCovW34_OpenedShapelessRefuses(t *testing.T) {
 			if oerr != nil {
 				return nil, true, oerr
 			}
-			return w34NilStatFile{File: real}, true, nil
+			return &hookFile{
+				File: real,
+				stat: func() (os.FileInfo, error) { return nil, nil },
+			}, true, nil
 		}
 		return nil, false, nil
 	}}
@@ -224,7 +205,13 @@ func TestRollbackBackupQuarantineCovW34_WindowsPostureMoveClosesHandle(t *testin
 	// captured identity (the wave-30 production claim hands it over).
 	reservation, rerr := lstatBackupCandidate(base, quarantine)
 	require.NoError(t, rerr)
-	err = moveVerifiedRollbackBackupToQuarantine(base, backup, quarantine, reservation, w34CloseTrackFile{File: src, closed: &closed})
+	err = moveVerifiedRollbackBackupToQuarantine(base, backup, quarantine, reservation, &hookFile{
+		File: src,
+		close: func() error {
+			closed = true
+			return src.Close()
+		},
+	})
 	require.NoError(t, err)
 	require.True(t, closed, "the Windows-posture move closes the handle before the publish rename")
 	require.Equal(t, "old bytes", string(mustReadDownloaderW7(t, base, quarantine)),
@@ -254,7 +241,13 @@ func TestRollbackBackupQuarantineCovW34_PosixPostureMoveKeepsHandleOpen(t *testi
 	closed := false
 	reservation, rerr := lstatBackupCandidate(base, quarantine)
 	require.NoError(t, rerr)
-	err = moveVerifiedRollbackBackupToQuarantine(base, backup, quarantine, reservation, w34CloseTrackFile{File: src, closed: &closed})
+	err = moveVerifiedRollbackBackupToQuarantine(base, backup, quarantine, reservation, &hookFile{
+		File: src,
+		close: func() error {
+			closed = true
+			return src.Close()
+		},
+	})
 	require.NoError(t, err)
 	require.False(t, closed, "the POSIX move never closes the handle — the caller owns its lifecycle")
 	require.Equal(t, "old bytes", string(mustReadDownloaderW7(t, base, quarantine)))

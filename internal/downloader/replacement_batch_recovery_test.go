@@ -90,17 +90,6 @@ func TestReplacementBatchRecoveryReleasedUninstalled(t *testing.T) {
 	require.Empty(t, snapshot.Deletes)
 }
 
-type recoveryArmDeniedFS struct{ afero.Fs }
-
-func (f recoveryArmDeniedFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f recoveryArmDeniedFS) OpenFile(p string, flags int, mode os.FileMode) (afero.File, error) {
-	if flags&os.O_CREATE != 0 {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.OpenFile(p, flags, mode)
-}
 func TestReplacementBatchRecoveryFailedArm(t *testing.T) {
 	for _, kind := range []string{"move", "delete", "foreign"} {
 		t.Run(kind, func(t *testing.T) {
@@ -110,7 +99,17 @@ func TestReplacementBatchRecoveryFailedArm(t *testing.T) {
 			info, err := native.Stat(path)
 			require.NoError(t, err)
 			id := fsutil.NewObservedBoundInstallIdentity(native, path, info)
-			var fs afero.Fs = recoveryArmDeniedFS{native}
+			var fs afero.Fs = &hookLstaterFS{
+				hookFS: hookFS{
+					Fs: native,
+					openFile: func(p string, flags int, mode os.FileMode) (afero.File, error) {
+						if flags&os.O_CREATE != 0 {
+							return nil, os.ErrPermission
+						}
+						return native.OpenFile(p, flags, mode)
+					},
+				},
+			}
 			origin := path + ".original"
 			if kind == "delete" {
 				origin = ""

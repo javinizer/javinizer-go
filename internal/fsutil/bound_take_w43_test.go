@@ -52,7 +52,22 @@ func TestTakeAsideW43_PlantInEveryWindow(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-win1")
 		srcInfo, _ := base.Stat(src)
 		plant := []byte("plant between the re-proof and the vacate")
-		fs := &w43PlantOnVacateRenameFs{Fs: base, scratch: scratch, plant: plant}
+		var done bool
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+					done = true
+					if err := base.Remove(oldname); err != nil {
+						return err
+					}
+					if err := afero.WriteFile(base, oldname, plant, 0o600); err != nil {
+						return err
+					}
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -68,7 +83,21 @@ func TestTakeAsideW43_PlantInEveryWindow(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-win2")
 		srcInfo, _ := base.Stat(src)
 		plant := []byte("plant winning the vacate-to-publish gap")
-		fs := &w43PlantOnPublishClassifyFs{Fs: base, scratch: scratch, plant: plant}
+		calls := 0
+		fs := &hookFS{
+			Fs: base,
+			stat: func(name string) (os.FileInfo, error) {
+				if name == scratch {
+					calls++
+					if calls == 2 {
+						if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
+							return nil, err
+						}
+					}
+				}
+				return base.Stat(name)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -89,7 +118,30 @@ func TestTakeAsideW43_PlantInEveryWindow(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-win3")
 		srcInfo, _ := base.Stat(src)
 		occupant := []byte("foreign swap at the vacated name")
-		fs := &w43SwapVacAfterPublishFs{Fs: base, src: src, scratch: scratch, plant: occupant}
+		var vac string
+		var done bool
+		fs := &hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
+					vac = name
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+			rename: func(oldname, newname string) error {
+				err := base.Rename(oldname, newname)
+				if err == nil && !done && oldname == src && newname == scratch {
+					done = true
+					if rerr := base.Remove(vac); rerr != nil {
+						return rerr
+					}
+					if werr := afero.WriteFile(base, vac, occupant, 0o600); werr != nil {
+						return werr
+					}
+				}
+				return err
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err, "the publish landed — the refused vacated-name cleanup is warn-only")
@@ -107,7 +159,19 @@ func TestTakeAsideW43_VacateLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-vacvanish")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VacateVanishFs{Fs: base, scratch: scratch}
+		var done bool
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+					done = true
+					if err := base.Remove(oldname); err != nil {
+						return err
+					}
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -124,7 +188,7 @@ func TestTakeAsideW43_VacateLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-vaccoll")
 		srcInfo, _ := base.Stat(src)
 		plant := []byte("plant riding the vacated name")
-		fs := &w43PlantAfterVacReleaseFs{Fs: base, plant: plant}
+		fs := newW43PlantAfterVacReleaseFs(base, plant)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -142,7 +206,20 @@ func TestTakeAsideW43_VacateLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-vacgone")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VanishVacAfterVacateFs{Fs: base, scratch: scratch}
+		var done bool
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				err := base.Rename(oldname, newname)
+				if err == nil && !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+					done = true
+					if rerr := base.Remove(newname); rerr != nil {
+						return rerr
+					}
+				}
+				return err
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -159,7 +236,7 @@ func TestTakeAsideW43_VacateLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-vacindet")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 post-vacate lookup wedged")
-		fs := &w43FailPostVacateLookupFs{Fs: base, err: sentinel}
+		fs, _ := newW43FailPostVacateLookupFs(base, sentinel)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -178,7 +255,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimswap")
 		srcInfo, _ := base.Stat(src)
 		occupant := []byte("foreign swap inside the claim-release window")
-		fs := &w43VacClaimCloseFs{Fs: base, plant: occupant}
+		fs := newW43VacClaimCloseFs(base, occupant, false)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -198,7 +275,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimvanish")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VacClaimCloseFs{Fs: base, removeOnly: true}
+		fs := newW43VacClaimCloseFs(base, nil, true)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err, "an already-free vacated name releases itself")
@@ -228,24 +305,24 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimrace")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VacClaimOpenFailFs{Fs: base, err: os.ErrExist, maxClaims: 1}
+		fs, claims := newW43VacClaimOpenFailFs(base, os.ErrExist, 1)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err, "the first draw collided with a racer; the re-draw claimed")
 		require.NoError(t, hold.Unlink())
-		require.EqualValues(t, 1, fs.claims, "exactly one lost draw")
+		require.EqualValues(t, 1, *claims, "exactly one lost draw")
 	})
 
 	t.Run("repeated claim collisions exhaust the draw loop", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimexh")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VacClaimOpenFailFs{Fs: base, err: os.ErrExist, maxClaims: -1}
+		fs, claims := newW43VacClaimOpenFailFs(base, os.ErrExist, -1)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
 		require.ErrorContains(t, err, "take-aside vacated names exhausted")
-		require.EqualValues(t, takeAsideVacClaimTries, fs.claims)
+		require.EqualValues(t, takeAsideVacClaimTries, *claims)
 		_, serr := base.Stat(scratch)
 		require.ErrorIs(t, serr, os.ErrNotExist, "the still-claimed reservation was dropped re-proven")
 	})
@@ -255,7 +332,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimerr")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 claim open wedged")
-		fs := &w43VacClaimOpenFailFs{Fs: base, err: sentinel, maxClaims: 1}
+		fs, _ := newW43VacClaimOpenFailFs(base, sentinel, 1)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -269,7 +346,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimstat")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 claim stat wedged")
-		fs := &w43VacClaimHandleFailFs{Fs: base, statErr: sentinel}
+		fs := newW43VacClaimHandleFailFs(base, sentinel, nil, nil)
 
 		var logs bytes.Buffer
 		restoreLog := logging.SetOutput(&logs)
@@ -290,7 +367,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-claimclose")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 claim close wedged")
-		fs := &w43VacClaimHandleFailFs{Fs: base, closeErr: sentinel}
+		fs := newW43VacClaimHandleFailFs(base, nil, sentinel, nil)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -304,7 +381,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-relfail")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 release unlink wedged")
-		fs := &w43VacRemoveFailFs{Fs: base, err: sentinel, failAt: 1}
+		fs := newW43VacRemoveFailFs(base, sentinel, 1)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -324,7 +401,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-relindet")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 release lookup wedged")
-		fs := &w43FailNthVacStatFs{Fs: base, n: 1, err: sentinel}
+		fs := newW43FailNthVacStatFs(base, 1, sentinel)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -343,11 +420,11 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-relvanish2")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VacReleaseReproofRaceFs{Fs: base, removeOnly: true}
+		fs, done := newW43VacReleaseReproofRaceFs(base, nil, true)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err, "gone between the proofs through nobody's unlink of ours — the release completed itself and the take proceeds")
-		require.True(t, fs.done, "the racer actually fired inside the verify→re-proof window")
+		require.True(t, *done, "the racer actually fired inside the verify→re-proof window")
 		require.Equal(t, "journal bytes", string(w38Read(t, base, scratch)))
 		require.Empty(t, w43VacNames(t, base, "/out/w43-relvanish2"))
 		require.NoError(t, hold.Unlink())
@@ -358,7 +435,7 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-relreproof")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 release re-proof wedged")
-		fs := &w43FailNthVacStatFs{Fs: base, n: 2, err: sentinel}
+		fs := newW43FailNthVacStatFs(base, 2, sentinel)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -376,13 +453,13 @@ func TestTakeAsideW43_VacatedClaimLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-relswap2")
 		srcInfo, _ := base.Stat(src)
 		occupant := []byte("foreign swap inside the release's verify→re-proof window")
-		fs := &w43VacReleaseReproofRaceFs{Fs: base, plant: occupant}
+		fs, done := newW43VacReleaseReproofRaceFs(base, occupant, false)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
 		require.ErrorIs(t, err, ErrTakeAsideForeign)
 		require.ErrorContains(t, err, "changed identity between the proof and the unlink")
-		require.True(t, fs.done, "the swap actually fired inside the verify→re-proof window")
+		require.True(t, *done, "the swap actually fired inside the verify→re-proof window")
 		vacNames := w43VacNames(t, base, "/out/w43-relswap2")
 		require.Len(t, vacNames, 1)
 		require.Equal(t, occupant, w38Read(t, base, "/out/w43-relswap2/"+vacNames[0]),
@@ -404,7 +481,7 @@ func TestClaimTakeAsideVacNameW19_CloseFailureForeignSwapRetains(t *testing.T) {
 	scratch := "/out/scratch"
 	plant := []byte("foreign plant swapped onto the vacated claim")
 	closeErr := errors.New("w19 claim close wedged")
-	fs := &w43VacClaimHandleFailFs{Fs: base, closeErr: closeErr, plant: plant}
+	fs := newW43VacClaimHandleFailFs(base, nil, closeErr, plant)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -428,7 +505,28 @@ func TestTakeAsideW43_CleanupLegs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-cleanvanish")
 		srcInfo, _ := base.Stat(src)
-		fs := &w43VanishVacAtPostMoveFs{Fs: base, scratch: scratch}
+		var vac string
+		calls := 0
+		fs := &hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
+					vac = name
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+			stat: func(name string) (os.FileInfo, error) {
+				if name == scratch {
+					calls++
+					if calls == 3 {
+						if err := base.Remove(vac); err != nil {
+							return nil, err
+						}
+					}
+				}
+				return base.Stat(name)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err)
@@ -442,7 +540,7 @@ func TestTakeAsideW43_CleanupLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w43-cleanfail")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w43 cleanup unlink wedged")
-		fs := &w43VacRemoveFailFs{Fs: base, err: sentinel, failAt: 3}
+		fs := newW43VacRemoveFailFs(base, sentinel, 3)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.NoError(t, err, "the cleanup wedge is warn-only — the take stands")
@@ -458,7 +556,27 @@ func TestTakeAsideW43_CleanupLegs(t *testing.T) {
 		srcInfo, _ := base.Stat(src)
 		moveErr := errors.New("w43 publish wedged")
 		plant := []byte("foreign swap of the restored reservation")
-		fs := &w43SwapAfterRidebackFs{Fs: base, src: src, scratch: scratch, moveErr: moveErr, plant: plant}
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if oldname == src && newname == scratch {
+					return moveErr
+				}
+				if strings.Contains(oldname, ".vac.") && newname == scratch {
+					err := base.Rename(oldname, newname)
+					if err == nil {
+						if rerr := base.Remove(newname); rerr != nil {
+							return rerr
+						}
+						if werr := afero.WriteFile(base, newname, plant, 0o600); werr != nil {
+							return werr
+						}
+					}
+					return err
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -481,271 +599,111 @@ func vacNameOf(t *testing.T, fs afero.Fs, dir string) string {
 
 // --- wedge doubles ---------------------------------------------------------
 
-// w43PlantOnVacateRenameFs plants at the scratch name inside the
-// verify→vacate window (immediately before the vacate rename), so the
-// no-replace vacate moves the PLANT onto the vacated name — the post-vacate
-// identity re-proof must refuse.
-type w43PlantOnVacateRenameFs struct {
-	afero.Fs
-	scratch string
-	plant   []byte
-	done    bool
-}
-
-func (f *w43PlantOnVacateRenameFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if err := f.Fs.Remove(oldname); err != nil {
-			return err
-		}
-		if err := afero.WriteFile(f.Fs, oldname, f.plant, 0o600); err != nil {
-			return err
-		}
+func newW43PlantAfterVacReleaseFs(base afero.Fs, plant []byte) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if err := base.Remove(name); err != nil {
+				return err
+			}
+			if !done && strings.Contains(name, ".vac.") {
+				done = true
+				return afero.WriteFile(base, name, plant, 0o600)
+			}
+			return nil
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
-// w43PlantOnPublishClassifyFs plants at the scratch name at its second
-// lookup — the vacate freed it (lookup 1 was the reservation re-proof) and
-// the racer claims it inside the vacate→publish gap, so the no-replace
-// publish's own classification finds the plant.
-type w43PlantOnPublishClassifyFs struct {
-	afero.Fs
-	scratch string
-	plant   []byte
-	calls   int
+func newW43VacReleaseReproofRaceFs(base afero.Fs, plant []byte, removeOnly bool) (*hookFS, *bool) {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			info, err := base.Stat(name)
+			if err == nil && !done && strings.Contains(name, ".vac.") {
+				done = true
+				if rerr := base.Remove(name); rerr != nil {
+					return nil, rerr
+				}
+				if !removeOnly {
+					if werr := afero.WriteFile(base, name, plant, 0o600); werr != nil {
+						return nil, werr
+					}
+				}
+			}
+			return info, err
+		},
+	}, &done
 }
 
-func (f *w43PlantOnPublishClassifyFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.scratch {
-		f.calls++
-		if f.calls == 2 {
-			if err := afero.WriteFile(f.Fs, name, f.plant, 0o600); err != nil {
+func newW43FailPostVacateLookupFs(base afero.Fs, err error) (*hookFS, *bool) {
+	var armed, done bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			rerr := base.Rename(oldname, newname)
+			if rerr == nil && strings.Contains(newname, ".vac.") {
+				armed = true
+			}
+			return rerr
+		},
+		stat: func(name string) (os.FileInfo, error) {
+			if armed && !done && strings.Contains(name, ".vac.") {
+				done = true
 				return nil, err
 			}
-		}
-	}
-	return f.Fs.Stat(name)
+			return base.Stat(name)
+		},
+	}, &done
 }
 
-// w43SwapVacAfterPublishFs replays a foreign swap at the vacated name in the
-// publish→cleanup window: the vacated name is learned from its O_EXCL claim
-// and swapped (remove + recreate — never a bare MemMap overwrite, the
-// w35-documented live-view hazard) the instant src→scratch lands.
-type w43SwapVacAfterPublishFs struct {
-	afero.Fs
-	src     string
-	scratch string
-	vac     string
-	plant   []byte
-	done    bool
-}
-
-func (f *w43SwapVacAfterPublishFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
-		f.vac = name
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f *w43SwapVacAfterPublishFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.done && oldname == f.src && newname == f.scratch {
-		f.done = true
-		if rerr := f.Fs.Remove(f.vac); rerr != nil {
-			return rerr
-		}
-		if werr := afero.WriteFile(f.Fs, f.vac, f.plant, 0o600); werr != nil {
-			return werr
-		}
-	}
-	return err
-}
-
-// w43VacateVanishFs removes the scratch reservation inside the verify→vacate
-// window so the no-replace vacate answers ENOENT — the reservation-vanished
-// leg.
-type w43VacateVanishFs struct {
-	afero.Fs
-	scratch string
-	done    bool
-}
-
-func (f *w43VacateVanishFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if err := f.Fs.Remove(oldname); err != nil {
-			return err
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-// w43PlantAfterVacReleaseFs plants at the just-released vacated name inside
-// the release→vacate window: the plant's arrival is scripted atomically
-// with the claim release's own unlink completing — the only instant the
-// vacated name is provably free ahead of the no-replace vacate publish, so
-// the publish's destination classification finds the draw occupied.
-// Hooking the release Remove (not a Stat ordinal) keeps the plant in the
-// right window no matter how many proofs the release itself runs ahead of
-// the classification (wave-58 added the unlink-adjacent re-proof, shifting
-// the ordinals the wave-43 Stat-count trigger relied on).
-type w43PlantAfterVacReleaseFs struct {
-	afero.Fs
-	plant []byte
-	done  bool
-}
-
-func (f *w43PlantAfterVacReleaseFs) Remove(name string) error {
-	if err := f.Fs.Remove(name); err != nil {
-		return err
-	}
-	if !f.done && strings.Contains(name, ".vac.") {
-		f.done = true
-		return afero.WriteFile(f.Fs, name, f.plant, 0o600)
-	}
-	return nil
-}
-
-// w43VacReleaseReproofRaceFs replays a racer inside the wave-58 claim
-// release's verify→re-proof window: the FIRST vacated-name lookup (the
-// release verify) answers with the still-intact claim, then the claim
-// either vanishes on its own (removeOnly — the unlink-adjacent re-proof
-// answers ENOENT and the release completes itself) or is swapped for a
-// foreign occupant (remove + recreate — never a bare MemMap overwrite, the
-// w35-documented live-view hazard — so the re-proof refuses its identity)
-// before the release's second lookup runs.
-type w43VacReleaseReproofRaceFs struct {
-	afero.Fs
-	plant      []byte
-	removeOnly bool
-	done       bool
-}
-
-func (f *w43VacReleaseReproofRaceFs) Stat(name string) (os.FileInfo, error) {
-	info, err := f.Fs.Stat(name)
-	if err == nil && !f.done && strings.Contains(name, ".vac.") {
-		f.done = true
-		if rerr := f.Fs.Remove(name); rerr != nil {
-			return nil, rerr
-		}
-		if !f.removeOnly {
-			if werr := afero.WriteFile(f.Fs, name, f.plant, 0o600); werr != nil {
-				return nil, werr
+func newW43FailNthVacStatFs(base afero.Fs, n int, err error) *hookFS {
+	var calls int
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if strings.Contains(name, ".vac.") {
+				calls++
+				if calls == n {
+					return nil, err
+				}
 			}
-		}
+			return base.Stat(name)
+		},
 	}
-	return info, err
 }
 
-// w43FailPostVacateLookupFs wedges the FIRST vacated-name lookup AFTER a
-// no-replace vacate rename landed — the post-vacate identity-binding
-// instant (the take's post-vacate re-proof, the bound unlink's terminal
-// re-bind). Arming off the rename (not a Stat ordinal) keeps the wedge at
-// the binding instant no matter how many lookups the claim release runs
-// ahead of it (wave-58 dual-reproof).
-type w43FailPostVacateLookupFs struct {
-	afero.Fs
-	err   error
-	armed bool
-	done  bool
-}
-
-func (f *w43FailPostVacateLookupFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, ".vac.") {
-		f.armed = true
-	}
-	return err
-}
-
-func (f *w43FailPostVacateLookupFs) Stat(name string) (os.FileInfo, error) {
-	if f.armed && !f.done && strings.Contains(name, ".vac.") {
-		f.done = true
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-// w43VanishVacAfterVacateFs removes the vacated name immediately after the
-// vacate rename landed — the post-vacate re-proof answers ENOENT.
-type w43VanishVacAfterVacateFs struct {
-	afero.Fs
-	scratch string
-	done    bool
-}
-
-func (f *w43VanishVacAfterVacateFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if rerr := f.Fs.Remove(newname); rerr != nil {
-			return rerr
-		}
-	}
-	return err
-}
-
-// w43FailNthVacStatFs wedges the nth lookup of a ".vac." name with a
-// sentinel (1 = claim-release verify, 2 = the release's unlink-adjacent
-// re-proof).
-type w43FailNthVacStatFs struct {
-	afero.Fs
-	n     int
-	err   error
-	calls int
-}
-
-func (f *w43FailNthVacStatFs) Stat(name string) (os.FileInfo, error) {
-	if strings.Contains(name, ".vac.") {
-		f.calls++
-		if f.calls == f.n {
-			return nil, f.err
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w43VacClaimCloseFs wraps the O_EXCL vacated-name claim handle and replays
-// the claim→release race at its close: either a foreign swap (plant) or the
-// claim vanishing on its own (removeOnly).
-type w43VacClaimCloseFs struct {
-	afero.Fs
-	plant      []byte
-	removeOnly bool
-	done       bool
-}
-
-func (f *w43VacClaimCloseFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || f.done || flag&os.O_EXCL == 0 || !strings.Contains(name, ".vac.") {
-		return file, err
-	}
-	f.done = true
-	return &w43VacClaimCloseFile{File: file, name: name, fs: f.Fs, plant: f.plant, removeOnly: f.removeOnly}, nil
-}
-
-type w43VacClaimCloseFile struct {
-	afero.File
-	name       string
-	fs         afero.Fs
-	plant      []byte
-	removeOnly bool
-}
-
-func (f *w43VacClaimCloseFile) Close() error {
-	err := f.File.Close()
-	if err == nil {
-		if rerr := f.fs.Remove(f.name); rerr != nil {
-			return rerr
-		}
-		if !f.removeOnly {
-			if werr := afero.WriteFile(f.fs, f.name, f.plant, 0o600); werr != nil {
-				return werr
+func newW43VacClaimCloseFs(base afero.Fs, plant []byte, removeOnly bool) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil || done || flag&os.O_EXCL == 0 || !strings.Contains(name, ".vac.") {
+				return file, err
 			}
-		}
+			done = true
+			return &hookFile{
+				File: file,
+				close: func() error {
+					cerr := file.Close()
+					if cerr == nil {
+						if rerr := base.Remove(name); rerr != nil {
+							return rerr
+						}
+						if !removeOnly {
+							if werr := afero.WriteFile(base, name, plant, 0o600); werr != nil {
+								return werr
+							}
+						}
+					}
+					return cerr
+				},
+			}, nil
+		},
 	}
-	return err
 }
 
 // w43FailReader wedges the vacated-name entropy draw.
@@ -753,152 +711,68 @@ type w43FailReader struct{ err error }
 
 func (r *w43FailReader) Read([]byte) (int, error) { return 0, r.err }
 
-// w43VacClaimOpenFailFs fails ".vac." O_EXCL claims: maxClaims > 0 fails
-// only that many initial claims (os.ErrExist models a racer's re-draw),
-// maxClaims < 0 fails every claim (the exhausted-loop leg).
-type w43VacClaimOpenFailFs struct {
-	afero.Fs
-	err       error
-	maxClaims int
-	claims    int
-}
-
-func (f *w43VacClaimOpenFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
-		if f.maxClaims < 0 || f.claims < f.maxClaims {
-			f.claims++
-			return nil, f.err
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// w43VacClaimHandleFailFs wraps the first ".vac." claim handle so its Stat
-// (or Close) fails — the claim drops its own unreadable/unclosable
-// reservation and refuses.
-type w43VacClaimHandleFailFs struct {
-	afero.Fs
-	statErr  error
-	closeErr error
-	plant    []byte // non-nil: swap the candidate for these bytes at Close (the F1 close-failure foreign-swap leg)
-	done     bool
-}
-
-func (f *w43VacClaimHandleFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || f.done || flag&os.O_EXCL == 0 || !strings.Contains(name, ".vac.") {
-		return file, err
-	}
-	f.done = true
-	return &w43VacClaimHandleFailFile{File: file, fs: f.Fs, name: name, statErr: f.statErr, closeErr: f.closeErr, plant: f.plant}, nil
-}
-
-type w43VacClaimHandleFailFile struct {
-	afero.File
-	fs       afero.Fs
-	name     string
-	statErr  error
-	closeErr error
-	plant    []byte
-}
-
-func (f *w43VacClaimHandleFailFile) Stat() (os.FileInfo, error) {
-	if f.statErr != nil {
-		return nil, f.statErr
-	}
-	return f.File.Stat()
-}
-
-func (f *w43VacClaimHandleFailFile) Close() error {
-	_ = f.File.Close()
-	if f.closeErr != nil {
-		if f.plant != nil {
-			// Wave-r19 (F1): swap the candidate for a foreign plant before the
-			// identity-bound release — the close-failure cleanup must refuse it
-			// byte-intact (never a pathname Remove of an unproven object).
-			_ = f.fs.Remove(f.name)
-			_ = afero.WriteFile(f.fs, f.name, f.plant, 0o600)
-		}
-		return f.closeErr
-	}
-	return nil
-}
-
-// w43VacRemoveFailFs wedges the failAt-th Remove of a ".vac." name (1 = the
-// claim release, 2 = the bound cleanup's terminal release (wave-r19, F2),
-// 3 = the bound cleanup's verified terminal unlink).
-type w43VacRemoveFailFs struct {
-	afero.Fs
-	err    error
-	failAt int
-	calls  int
-}
-
-func (f *w43VacRemoveFailFs) Remove(name string) error {
-	if strings.Contains(name, ".vac.") {
-		f.calls++
-		if f.calls == f.failAt {
-			return f.err
-		}
-	}
-	return f.Fs.Remove(name)
-}
-
-// w43VanishVacAtPostMoveFs removes the vacated name at the post-move
-// re-proof (scratch lookup 3) so the success-path cleanup finds it already
-// gone.
-type w43VanishVacAtPostMoveFs struct {
-	afero.Fs
-	scratch string
-	vac     string
-	calls   int
-}
-
-func (f *w43VanishVacAtPostMoveFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
-		f.vac = name
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f *w43VanishVacAtPostMoveFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.scratch {
-		f.calls++
-		if f.calls == 3 {
-			if err := f.Fs.Remove(f.vac); err != nil {
-				return nil, err
+func newW43VacClaimOpenFailFs(base afero.Fs, err error, maxClaims int) (*hookFS, *int) {
+	var claims int
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_EXCL != 0 && strings.Contains(name, ".vac.") {
+				if maxClaims < 0 || claims < maxClaims {
+					claims++
+					return nil, err
+				}
 			}
-		}
-	}
-	return f.Fs.Stat(name)
+			return base.OpenFile(name, flag, perm)
+		},
+	}, &claims
 }
 
-// w43SwapAfterRidebackFs wedges the src publish outright, then swaps the
-// just-restored reservation placeholder inside the ride-back→drop window —
-// the drop's re-proof must refuse and retain (never unlink) the occupant.
-type w43SwapAfterRidebackFs struct {
-	afero.Fs
-	src     string
-	scratch string
-	moveErr error
-	plant   []byte
+func newW43VacClaimHandleFailFs(base afero.Fs, statErr, closeErr error, plant []byte) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil || done || flag&os.O_EXCL == 0 || !strings.Contains(name, ".vac.") {
+				return file, err
+			}
+			done = true
+			return &hookFile{
+				File: file,
+				stat: func() (os.FileInfo, error) {
+					if statErr != nil {
+						return nil, statErr
+					}
+					return file.Stat()
+				},
+				close: func() error {
+					_ = file.Close()
+					if closeErr != nil {
+						if plant != nil {
+							_ = base.Remove(name)
+							_ = afero.WriteFile(base, name, plant, 0o600)
+						}
+						return closeErr
+					}
+					return nil
+				},
+			}, nil
+		},
+	}
 }
 
-func (f *w43SwapAfterRidebackFs) Rename(oldname, newname string) error {
-	if oldname == f.src && newname == f.scratch {
-		return f.moveErr
-	}
-	if strings.Contains(oldname, ".vac.") && newname == f.scratch {
-		err := f.Fs.Rename(oldname, newname)
-		if err == nil {
-			if rerr := f.Fs.Remove(newname); rerr != nil {
-				return rerr
+func newW43VacRemoveFailFs(base afero.Fs, err error, failAt int) *hookFS {
+	var calls int
+	return &hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if strings.Contains(name, ".vac.") {
+				calls++
+				if calls == failAt {
+					return err
+				}
 			}
-			if werr := afero.WriteFile(f.Fs, newname, f.plant, 0o600); werr != nil {
-				return werr
-			}
-		}
-		return err
+			return base.Remove(name)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }

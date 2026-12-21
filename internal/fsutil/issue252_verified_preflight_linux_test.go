@@ -292,14 +292,6 @@ func TestIssue252VerifiedPreflightRefusalAttributesNoOutput(t *testing.T) {
 	}
 }
 
-type issue252InterruptedSource struct {
-	afero.File
-	closed bool
-}
-
-func (*issue252InterruptedSource) Read([]byte) (int, error) { return 0, syscall.EINTR }
-func (f *issue252InterruptedSource) Close() error           { f.closed = true; return f.File.Close() }
-
 // These APIs have no context parameter. This covers interrupted source I/O
 // after a successful preflight, without claiming context cancellation support.
 func TestIssue252VerifiedInterruptedStreamPreservesSource(t *testing.T) {
@@ -312,7 +304,12 @@ func TestIssue252VerifiedInterruptedStreamPreservesSource(t *testing.T) {
 			fs := afero.NewOsFs()
 			input, err := fs.Open(src)
 			require.NoError(t, err)
-			file := &issue252InterruptedSource{File: input}
+			var closed bool
+			file := &hookFile{
+				File:  input,
+				read:  func([]byte) (int, error) { return 0, syscall.EINTR },
+				close: func() error { closed = true; return input.Close() },
+			}
 			proof := func(string, os.FileInfo) error { return nil }
 			var installed *BoundInstallIdentity
 			var digest string
@@ -325,7 +322,7 @@ func TestIssue252VerifiedInterruptedStreamPreservesSource(t *testing.T) {
 				digest, installed, err = streamVerifiedSourceDigest(fs, file, src, dst, proof, "copy", "source", 0o600)
 			}
 			require.ErrorIs(t, err, syscall.EINTR)
-			require.True(t, file.closed, "every early return closes the admitted source handle")
+			require.True(t, closed, "every early return closes the admitted source handle")
 			require.Nil(t, installed)
 			require.Empty(t, digest)
 			require.False(t, PublishCompleted(err))

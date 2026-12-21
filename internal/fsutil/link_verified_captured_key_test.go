@@ -11,19 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type weakLinkedDestinationLookupFS struct {
-	afero.Fs
-	source string
-}
-
-func (f *weakLinkedDestinationLookupFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	info, err := f.Fs.Stat(path)
-	if err == nil && path != f.source {
-		info = syslessInfo{FileInfo: info}
-	}
-	return info, false, err
-}
-
 func TestRejectedNativeHardLinkUnlinksOnlyAdmittedObject(t *testing.T) {
 	fs := afero.NewOsFs()
 	root := t.TempDir()
@@ -103,7 +90,16 @@ func TestRejectedNativeHardLinkRetainsSuccessorWithWeakLookup(t *testing.T) {
 	dev, ino, strong := streamedHandleIdentity(file, info)
 	require.True(t, strong)
 	require.NoError(t, file.Close())
-	fs := &weakLinkedDestinationLookupFS{Fs: base, source: src}
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(path string) (os.FileInfo, bool, error) {
+			info, err := base.Stat(path)
+			if err == nil && path != src {
+				info = syslessInfo{FileInfo: info}
+			}
+			return info, false, err
+		},
+	}
 	proof := VerifiedSourceProofFromBoundInstallIdentity(fs, newBoundInstallIdentity(info, dev, ino, strong))
 	installed, err := LinkFileNoReplaceVerifiedInstall(fs, src, dst, func(old, next string) error {
 		if err := os.Link(old, next); err != nil {

@@ -40,62 +40,6 @@ type stagingIOErrorReader struct{ err error }
 
 func (r stagingIOErrorReader) Read([]byte) (int, error) { return 0, r.err }
 
-type stagingIOFile struct {
-	afero.File
-	writeErr, closeErr error
-	writes, closes     int
-}
-
-func (f *stagingIOFile) Write(p []byte) (int, error) {
-	f.writes++
-	if f.writeErr != nil {
-		n, err := f.File.Write(p[:1])
-		if err != nil {
-			return n, err
-		}
-		return n, f.writeErr
-	}
-	return f.File.Write(p)
-}
-
-func (f *stagingIOFile) Close() error {
-	f.closes++
-	err := f.File.Close()
-	if err != nil {
-		return err
-	}
-	return f.closeErr
-}
-
-type stagingIOFS struct {
-	afero.Fs
-	createErr, writeErr, closeErr error
-	claims                        int
-	temp                          *stagingIOFile
-	removed                       []string
-}
-
-func (f *stagingIOFS) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	if flags&os.O_EXCL == 0 || !strings.HasSuffix(name, ".tmp") {
-		return f.Fs.OpenFile(name, flags, perm)
-	}
-	f.claims++
-	if f.createErr != nil {
-		return nil, f.createErr
-	}
-	file, err := f.Fs.OpenFile(name, flags, perm)
-	if err != nil {
-		return nil, err
-	}
-	f.temp = &stagingIOFile{File: file, writeErr: f.writeErr, closeErr: f.closeErr}
-	return f.temp, nil
-}
-
-func (f *stagingIOFS) Remove(name string) error {
-	f.removed = append(f.removed, name)
-	return f.Fs.Remove(name)
-}
-
 func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
@@ -118,7 +62,51 @@ func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 			require.NoError(t, base.MkdirAll(dir, 0o755))
 			require.NoError(t, afero.WriteFile(base, dest, []byte("existing canonical bytes"), 0o600))
 			require.NoError(t, afero.WriteFile(base, foreign, []byte("unowned staging bytes"), 0o600))
-			fs := &stagingIOFS{Fs: base, createErr: tc.createErr, writeErr: tc.writeErr, closeErr: tc.closeErr}
+			var claims, writes, closes int
+			var temp *hookFile
+			var removed []string
+			fs := &hookFS{
+				Fs: base,
+				openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+					if flags&os.O_EXCL == 0 || !strings.HasSuffix(name, ".tmp") {
+						return base.OpenFile(name, flags, perm)
+					}
+					claims++
+					if tc.createErr != nil {
+						return nil, tc.createErr
+					}
+					file, err := base.OpenFile(name, flags, perm)
+					if err != nil {
+						return nil, err
+					}
+					temp = &hookFile{
+						File: file,
+						write: func(p []byte) (int, error) {
+							writes++
+							if tc.writeErr != nil {
+								n, werr := file.Write(p[:1])
+								if werr != nil {
+									return n, werr
+								}
+								return n, tc.writeErr
+							}
+							return file.Write(p)
+						},
+						close: func() error {
+							closes++
+							if cerr := file.Close(); cerr != nil {
+								return cerr
+							}
+							return tc.closeErr
+						},
+					}
+					return temp, nil
+				},
+				remove: func(name string) error {
+					removed = append(removed, name)
+					return base.Remove(name)
+				},
+			}
 			var reader io.Reader = strings.NewReader("synthetic download bytes")
 			if tc.readErr != nil {
 				reader = io.MultiReader(reader, stagingIOErrorReader{err: tc.readErr})
@@ -138,16 +126,16 @@ func TestDownloadStagedIOFailuresPreserveExistingMedia(t *testing.T) {
 			require.Equal(t, dest, result.LocalPath)
 			require.Equal(t, 1, client.calls)
 			require.Equal(t, 1, body.closes)
-			require.Equal(t, 1, fs.claims)
+			require.Equal(t, 1, claims)
 			if tc.createErr != nil {
-				require.Nil(t, fs.temp)
-				require.Empty(t, fs.removed, "a failed claim owns no file to remove")
+				require.Nil(t, temp)
+				require.Empty(t, removed, "a failed claim owns no file to remove")
 			} else {
-				require.NotNil(t, fs.temp)
-				require.Positive(t, fs.temp.writes, "the copy must actually write before the injected failure")
-				require.Equal(t, 1, fs.temp.closes)
-				require.Equal(t, []string{fs.temp.Name()}, fs.removed, "only the owned staging file may be removed")
-				_, statErr := base.Stat(fs.temp.Name())
+				require.NotNil(t, temp)
+				require.Positive(t, writes, "the copy must actually write before the injected failure")
+				require.Equal(t, 1, closes)
+				require.Equal(t, []string{temp.Name()}, removed, "only the owned staging file may be removed")
+				_, statErr := base.Stat(temp.Name())
 				require.ErrorIs(t, statErr, os.ErrNotExist)
 			}
 			for path, want := range map[string]string{dest: "existing canonical bytes", foreign: "unowned staging bytes"} {

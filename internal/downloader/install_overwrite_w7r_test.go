@@ -20,29 +20,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w7rWindowOccupierFs simulates a foreign claimant landing in the
-// Lstat-to-OpenFile window: the first O_CREATE|O_EXCL attempt against a
-// mapped candidate finds the name observed-free by Lstat yet already
-// reserved by the time the exclusive create runs.
-type w7rWindowOccupierFs struct {
-	afero.Fs
-	occupied map[string]string
-}
-
-func (f *w7rWindowOccupierFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
-		clean := filepath.Clean(name)
-		if foreign, ok := f.occupied[clean]; ok {
-			delete(f.occupied, clean)
-			if err := afero.WriteFile(f.Fs, name, []byte(foreign), 0o600); err != nil {
-				return nil, err
-			}
-			return nil, os.ErrExist
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 func w7rSetupFixture(t *testing.T, dir string) (afero.Fs, string, string, *armedTestLedger) {
 	t.Helper()
 	base := afero.NewMemMapFs()
@@ -100,10 +77,26 @@ func TestInstallOverwritingW7R_WindowCollisionClimbsPastForeignReserve(t *testin
 	first := backupCandidateW22(dest, "w7r-window", 1)
 	second := backupCandidateW22(dest, "w7r-window", 2)
 	third := backupCandidateW22(dest, "w7r-window", 3)
-	wrapped := &w7rWindowOccupierFs{Fs: base, occupied: map[string]string{
+	occupied := map[string]string{
 		filepath.Clean(first):  "foreign-1",
 		filepath.Clean(second): "foreign-2",
-	}}
+	}
+	wrapped := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
+				clean := filepath.Clean(name)
+				if foreign, ok := occupied[clean]; ok {
+					delete(occupied, clean)
+					if err := afero.WriteFile(base, name, []byte(foreign), 0o600); err != nil {
+						return nil, err
+					}
+					return nil, os.ErrExist
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, wrapped, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
@@ -113,7 +106,7 @@ func TestInstallOverwritingW7R_WindowCollisionClimbsPastForeignReserve(t *testin
 	require.False(t, skipped)
 	require.True(t, replaced)
 
-	require.Empty(t, wrapped.occupied, "both window collisions were injected")
+	require.Empty(t, occupied, "both window collisions were injected")
 	require.Equal(t, "new", string(mustReadDownloaderW7(t, base, dest)))
 	require.Len(t, recorder.get(), 1)
 	require.Equal(t, third, recorder.get()[0].backupPath, "the claim climbs past window collisions")
@@ -130,7 +123,15 @@ func TestInstallOverwritingW7R_ReserveFailureFailsClosed(t *testing.T) {
 	resetBackupOrdinalW22(t)
 	base, dest, staged, recorder := w7rSetupFixture(t, "/out/W7R-RESERVE-ERR")
 	sentinel := errors.New("w7r reservation create wedged")
-	wrapped := &w7rReserveFailFs{Fs: base, err: sentinel}
+	wrapped := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_EXCL != 0 && strings.Contains(name, backupSuffixForDest+".") {
+				return nil, sentinel
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	d := NewDownloader(nil, wrapped, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
 	skipped, replaced, err := d.installOverwriting(context.Background(), staged, dest,
@@ -153,7 +154,19 @@ func TestInstallOverwritingW7R_ReservationCloseFailureDropsPlaceholder(t *testin
 	resetBackupOrdinalW22(t)
 	base, dest, staged, recorder := w7rSetupFixture(t, "/out/W7R-CLOSE-ERR")
 	sentinel := errors.New("w7r reservation close wedged")
-	wrapped := &w7rCloseFailFs{Fs: base, err: sentinel}
+	wrapped := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if flag&os.O_EXCL != 0 && strings.Contains(name, backupSuffixForDest+".") {
+				return newCovW1BCloseErrorFile(file, sentinel), nil
+			}
+			return file, nil
+		},
+	}
 	d := NewDownloader(nil, wrapped, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
 	skipped, replaced, err := d.installOverwriting(context.Background(), staged, dest,
@@ -168,32 +181,4 @@ func TestInstallOverwritingW7R_ReservationCloseFailureDropsPlaceholder(t *testin
 	require.Empty(t, recorder.get())
 	_, markerErr := base.Stat(fsutil.ReplacementBusyPath(dest))
 	require.ErrorIs(t, markerErr, os.ErrNotExist)
-}
-
-type w7rReserveFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w7rReserveFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, backupSuffixForDest+".") {
-		return nil, f.err
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w7rCloseFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w7rCloseFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if flag&os.O_EXCL != 0 && strings.Contains(name, backupSuffixForDest+".") {
-		return covW1BCloseErrorFile{File: file, err: f.err}, nil
-	}
-	return file, nil
 }

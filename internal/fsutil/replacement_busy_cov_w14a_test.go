@@ -63,7 +63,7 @@ func TestReplacementBusyW14A_ReadNotExistIsReclaimable(t *testing.T) {
 	_, statErr := fs.Stat(path)
 	require.NoError(t, statErr, "the underlying marker remains stat-able")
 
-	inspection, err := replacementBusyInspect(&w14AReadFailureFs{Fs: fs, err: os.ErrNotExist}, path)
+	inspection, err := replacementBusyInspect(newW14AReadFailureFs(fs, os.ErrNotExist), path)
 	require.NoError(t, err)
 	require.True(t, inspection.stale)
 	require.True(t, inspection.reclaimable)
@@ -81,7 +81,15 @@ func TestReplacementBusyW14A_MalformedFreshAndStale(t *testing.T) {
 	release, err := AcquireReplacementBusy(fs, "/out/w14a-malformed/missing")
 	require.NoError(t, err)
 	release()
-	release, err = AcquireReplacementBusy(&w14AStatNotExistFs{Fs: fs}, dest)
+	release, err = AcquireReplacementBusy(&hookFS{
+		Fs: fs,
+		stat: func(name string) (os.FileInfo, error) {
+			if strings.HasSuffix(name, ReplacementBusySuffix) {
+				return nil, os.ErrNotExist
+			}
+			return fs.Stat(name)
+		},
+	}, dest)
 	require.NoError(t, err, "a marker that disappears during inspection is reclaimable")
 	release()
 	require.NoError(t, afero.WriteFile(fs, path, []byte("partial"), 0o600))
@@ -130,7 +138,17 @@ func TestReplacementBusyW14A_ArbitrationErrors(t *testing.T) {
 		{name: "close", file: w14AFileFailure{closeErr: errors.New("close wedged")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fs := &w14AFileFailureFs{Fs: afero.NewMemMapFs(), failure: tc.file}
+			mem := afero.NewMemMapFs()
+			fs := &hookFS{
+				Fs: mem,
+				openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+					file, err := mem.OpenFile(name, flag, perm)
+					if err != nil {
+						return nil, err
+					}
+					return &w14AFileFailureFile{File: file, failure: tc.file}, nil
+				},
+			}
 			require.NoError(t, fs.MkdirAll("/out/w14a-errors", 0o755))
 			_, err := AcquireReplacementBusy(fs, dest)
 			require.Error(t, err)
@@ -139,17 +157,33 @@ func TestReplacementBusyW14A_ArbitrationErrors(t *testing.T) {
 
 	readErr := errors.New("marker read wedged")
 	require.NoError(t, afero.WriteFile(base, ReplacementBusyPath(dest), []byte("pid=999999999,time=1"), 0o600))
-	_, err = AcquireReplacementBusy(&w14AReadFailureFs{Fs: base, err: readErr}, dest)
+	_, err = AcquireReplacementBusy(newW14AReadFailureFs(base, readErr), dest)
 	require.ErrorIs(t, err, readErr)
 
 	statErr := errors.New("marker stat wedged")
 	require.NoError(t, afero.WriteFile(base, ReplacementBusyPath(dest), []byte("pid=999999999,time=1"), 0o600))
-	_, err = AcquireReplacementBusy(&w14AStatFailureFs{Fs: base, err: statErr}, dest)
+	_, err = AcquireReplacementBusy(&hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if strings.HasSuffix(name, ReplacementBusySuffix) {
+				return nil, statErr
+			}
+			return base.Stat(name)
+		},
+	}, dest)
 	require.ErrorIs(t, err, statErr)
 
 	removeErr := errors.New("marker remove wedged")
 	require.NoError(t, afero.WriteFile(base, ReplacementBusyPath(dest), []byte("pid=999999999,time=1"), 0o600))
-	_, err = AcquireReplacementBusy(&w14ARemoveFailureFs{Fs: base, err: removeErr}, dest)
+	_, err = AcquireReplacementBusy(&hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if strings.HasSuffix(name, ReplacementBusySuffix) || strings.Contains(name, ReplacementBusySuffix+".takeover-") {
+				return removeErr
+			}
+			return base.Remove(name)
+		},
+	}, dest)
 	require.ErrorIs(t, err, removeErr)
 
 	releaseReplacementBusy(base, ReplacementBusyPath(dest), "not-the-owner", nil)
@@ -167,17 +201,16 @@ type w14AFileFailure struct {
 	closeErr error
 }
 
-type w14AFileFailureFs struct {
-	afero.Fs
-	failure w14AFileFailure
-}
-
-func (f *w14AFileFailureFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
+func newW14AReadFailureFs(base afero.Fs, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			if strings.HasSuffix(name, ReplacementBusySuffix) {
+				return nil, err
+			}
+			return base.Open(name)
+		},
 	}
-	return &w14AFileFailureFile{File: file, failure: f.failure}, nil
 }
 
 type w14AFileFailureFile struct {
@@ -205,51 +238,4 @@ func (f *w14AFileFailureFile) Close() error {
 		return f.failure.closeErr
 	}
 	return err
-}
-
-type w14AReadFailureFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w14AReadFailureFs) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(name, ReplacementBusySuffix) {
-		return nil, f.err
-	}
-	return f.Fs.Open(name)
-}
-
-type w14AStatFailureFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w14AStatFailureFs) Stat(name string) (os.FileInfo, error) {
-	if strings.HasSuffix(name, ReplacementBusySuffix) {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-type w14ARemoveFailureFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w14ARemoveFailureFs) Remove(name string) error {
-	if strings.HasSuffix(name, ReplacementBusySuffix) || strings.Contains(name, ReplacementBusySuffix+".takeover-") {
-		return f.err
-	}
-	return f.Fs.Remove(name)
-}
-
-type w14AStatNotExistFs struct {
-	afero.Fs
-}
-
-func (f *w14AStatNotExistFs) Stat(name string) (os.FileInfo, error) {
-	if strings.HasSuffix(name, ReplacementBusySuffix) {
-		return nil, os.ErrNotExist
-	}
-	return f.Fs.Stat(name)
 }

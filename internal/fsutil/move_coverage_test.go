@@ -64,7 +64,15 @@ func TestCrossDeviceMoveFs_SourceRemoveFailure_KeepsBoth(t *testing.T) {
 	memFs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(memFs, "/src.txt", []byte("data"), 0644))
 
-	fs := &removeFailFs{Fs: memFs, failOn: "/src.txt"}
+	fs := &hookFS{
+		Fs: memFs,
+		remove: func(name string) error {
+			if name == "/src.txt" {
+				return fmt.Errorf("simulated remove failure")
+			}
+			return memFs.Remove(name)
+		},
+	}
 	_, err := crossDeviceMoveFsDestReplaced(fs, "/src.txt", "/dst.txt")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to remove source")
@@ -86,7 +94,15 @@ func TestCrossDeviceMoveFs_CopyFailureKeepsForeignDest(t *testing.T) {
 	memFs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(memFs, "/dst.txt", []byte("foreign"), 0644))
 
-	fs := &openFailFs{Fs: memFs, failOn: "/src.txt"}
+	fs := &hookFS{
+		Fs: memFs,
+		open: func(name string) (afero.File, error) {
+			if name == "/src.txt" {
+				return nil, fmt.Errorf("simulated open failure")
+			}
+			return memFs.Open(name)
+		},
+	}
 	_, err := crossDeviceMoveFsDestReplaced(fs, "/src.txt", "/dst.txt")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to copy file across devices")
@@ -94,32 +110,6 @@ func TestCrossDeviceMoveFs_CopyFailureKeepsForeignDest(t *testing.T) {
 	dstContent, statErr := afero.ReadFile(memFs, "/dst.txt")
 	assert.NoError(t, statErr)
 	assert.Equal(t, "foreign", string(dstContent), "foreign destination must survive a failed move")
-}
-
-// removeFailFs wraps afero.Fs and fails on Remove for a specific path.
-type removeFailFs struct {
-	afero.Fs
-	failOn string
-}
-
-func (r *removeFailFs) Remove(name string) error {
-	if name == r.failOn {
-		return fmt.Errorf("simulated remove failure")
-	}
-	return r.Fs.Remove(name)
-}
-
-// openFailFs wraps afero.Fs and fails on Open for a specific path.
-type openFailFs struct {
-	afero.Fs
-	failOn string
-}
-
-func (o *openFailFs) Open(name string) (afero.File, error) {
-	if name == o.failOn {
-		return nil, fmt.Errorf("simulated open failure")
-	}
-	return o.Fs.Open(name)
 }
 
 // --- AferoRemoveAll coverage ---

@@ -324,27 +324,19 @@ func TestInstallOverwritingW25_ConfirmRollbackForeignSwapDevIno(t *testing.T) {
 // Finding 2: a failed facts capture (the just-moved set-aside is unreadable)
 // rolls the set-aside back exactly like a record failure — the destination
 // bytes come back, no journal entry exists, no backup residue remains.
-type w25BackupStatFailFs struct {
-	afero.Fs
-	err error
-}
-
-// Stat fails exactly for the populated set-aside: the claim-phase candidates
-// (absent, 0-byte placeholders) read through while the CONTENT-carrying
-// backup — non-empty, the only .dlbak the capture can target — trips the
-// injected failure.
-func (f *w25BackupStatFailFs) Stat(name string) (os.FileInfo, error) {
-	info, err := f.Fs.Stat(name)
-	if err == nil && strings.Contains(name, ".dlbak.") && info != nil && info.Size() > 0 {
-		return nil, f.err
-	}
-	return info, err
-}
-
 func TestInstallOverwritingW25_FactsCaptureFailureRollsBackSetAside(t *testing.T) {
 	base := afero.NewMemMapFs()
 	sentinel := errors.New("w25 identity capture unavailable")
-	fs := &w25BackupStatFailFs{Fs: base, err: sentinel}
+	fs := &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			info, err := base.Stat(name)
+			if err == nil && strings.Contains(name, ".dlbak.") && info != nil && info.Size() > 0 {
+				return nil, sentinel
+			}
+			return info, err
+		},
+	}
 	staged, dest := w25InstallFixture(t, fs, []byte("old bytes on disk"))
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	ledger := &w25Ledger{}
@@ -370,22 +362,24 @@ func TestInstallOverwritingW25_FactsCaptureFailureRollsBackSetAside(t *testing.T
 
 // Unit-level identity helper legs: every refusal classification.
 
-type w25StatErrFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w25StatErrFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		return nil, f.err
+func newW25StatErrFs(base afero.Fs, victim string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if name == victim {
+				return nil, err
+			}
+			return base.Stat(name)
+		},
 	}
-	return f.Fs.Stat(name)
 }
 
-type w25NilStatFs struct{ afero.Fs }
-
-func (f *w25NilStatFs) Stat(string) (os.FileInfo, error) { return nil, nil }
+func newW25NilStatFs(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs:   base,
+		stat: func(string) (os.FileInfo, error) { return nil, nil },
+	}
+}
 
 func TestW25_InstalledDestIdentity_CaptureLegs(t *testing.T) {
 	base := afero.NewMemMapFs()
@@ -399,11 +393,11 @@ func TestW25_InstalledDestIdentity_CaptureLegs(t *testing.T) {
 	unknown := captureInstalledDestIdentity(base, "/w25u/dir")
 	require.False(t, unknown.known, "a directory cannot be the installed object")
 
-	unkFs := &w25StatErrFs{Fs: base, victim: "/w25u/file", err: errors.New("stat wedged")}
+	unkFs := newW25StatErrFs(base, "/w25u/file", errors.New("stat wedged"))
 	unknown = captureInstalledDestIdentity(unkFs, "/w25u/file")
 	require.False(t, unknown.known, "a stat failure fails closed to the unknown identity")
 
-	nilFs := &w25NilStatFs{Fs: base}
+	nilFs := newW25NilStatFs(base)
 	unknown = captureInstalledDestIdentity(nilFs, "/w25u/file")
 	require.False(t, unknown.known, "a nil stat answer fails closed")
 }
@@ -419,7 +413,7 @@ func TestW25_DestStillHoldsInstalledObject_Legs(t *testing.T) {
 	require.True(t, destStillHoldsInstalledObject(base, "/w25m/file", id),
 		"the untouched destination still names the installed object")
 
-	unkFs := &w25StatErrFs{Fs: base, victim: "/w25m/file", err: errors.New("stat wedged")}
+	unkFs := newW25StatErrFs(base, "/w25m/file", errors.New("stat wedged"))
 	require.False(t, destStillHoldsInstalledObject(unkFs, "/w25m/file", id),
 		"a read failure cannot verify the installed object")
 
@@ -441,11 +435,11 @@ func TestW25_CaptureReplacementBackupFacts_Legs(t *testing.T) {
 	require.Equal(t, int64(len("payload")), facts.Size)
 	require.NotZero(t, facts.ModUnix)
 
-	errFs := &w25StatErrFs{Fs: base, victim: "/w25f/backup", err: errors.New("stat wedged")}
+	errFs := newW25StatErrFs(base, "/w25f/backup", errors.New("stat wedged"))
 	_, err = captureReplacementBackupFacts(errFs, "/w25f/backup")
 	require.Error(t, err, "a stat failure fails the capture")
 
-	nilFs := &w25NilStatFs{Fs: base}
+	nilFs := newW25NilStatFs(base)
 	_, err = captureReplacementBackupFacts(nilFs, "/w25f/backup")
 	require.Error(t, err, "a nil stat answer fails the capture")
 }

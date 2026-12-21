@@ -135,29 +135,25 @@ func TestCoverCopyNoReplace_StreamFailureDiscardsStaging(t *testing.T) {
 	seedSrc(t, fs)
 	// kill the copy mid-stream by failing Reads: wrap Open to return a file
 	// whose Read always fails.
-	wrapped := &readFailFs{Fs: fs}
+	wrapped := &hookFS{
+		Fs: fs,
+		open: func(name string) (afero.File, error) {
+			fh, err := fs.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: fh,
+				read: func([]byte) (int, error) { return 0, errors.New("simulated read failure") },
+			}, nil
+		},
+	}
 	err := CopyFileNoReplace(wrapped, "/in/a.mp4", "/out/a.mp4")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stream into staging")
 	entries, derr := afero.ReadDir(fs, "/out")
 	require.NoError(t, derr)
 	assert.Empty(t, entries, "staged discard must not leave leftovers")
-}
-
-type readFailFile struct {
-	afero.File
-}
-
-func (r *readFailFile) Read(p []byte) (int, error) { return 0, errors.New("simulated read failure") }
-
-type readFailFs struct{ afero.Fs }
-
-func (r *readFailFs) Open(name string) (afero.File, error) {
-	fh, err := r.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &readFailFile{File: fh}, nil
 }
 
 // TestCoverCopyNoReplace_PublishFailureDiscardsStaging drives a collision INSIDE
@@ -200,24 +196,22 @@ func fsutil_cropErr(msg string) error { return errors.New(msg) }
 func cropVerifyErr() error            { return fmt.Errorf("verify failed: %w", ErrPublishStagedVerify) }
 func cropCompletedErr() error         { return fmt.Errorf("published then failed: %w", ErrPublishCompleted) }
 
-// renameFailFs fails Rename for a named destination — drives the replace-leg
-// publish-failure path of copyFileDataFs (covered line: discard of .mvstg).
-type renameFailFs struct {
-	afero.Fs
-	failRenameDst string
-}
-
-func (r *renameFailFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(r.failRenameDst) {
-		return errors.New("simulated publish rename failure")
+func newRenameFailFs(base afero.Fs, failRenameDst string) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(failRenameDst) {
+				return errors.New("simulated publish rename failure")
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return r.Fs.Rename(oldname, newname)
 }
 
 func TestCoverMoveFsCopyFileData_PublishFailureDiscards(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
-	wrapped := &renameFailFs{Fs: fs, failRenameDst: "/out/a.mp4"}
+	wrapped := newRenameFailFs(fs, "/out/a.mp4")
 	_, err := copyFileDataFsDestReplaced(wrapped, "/in/a.mp4", "/out/a.mp4")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to rename temp file to destination")
@@ -234,7 +228,7 @@ func TestCoverCopyNoReplace_PublishErrorLeg(t *testing.T) {
 	// generic error → discardStagedAfterFailedPublish removes the .nrstg name.
 	fs := afero.NewMemMapFs()
 	seedSrc(t, fs)
-	wrapped := &renameFailFs{Fs: fs, failRenameDst: "/out/a.mp4"}
+	wrapped := newRenameFailFs(fs, "/out/a.mp4")
 	err := CopyFileNoReplace(wrapped, "/in/a.mp4", "/out/a.mp4")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "publish")

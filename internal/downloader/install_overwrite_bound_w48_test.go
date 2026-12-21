@@ -534,7 +534,7 @@ func TestBindStagedProvenanceHandleW48(t *testing.T) {
 	})
 
 	t.Run("open failure is refuse-closed, never a bare fallback", func(t *testing.T) {
-		fs := w48OpenFileFailFs{Fs: afero.NewMemMapFs(), err: errors.New("w48 open wedge")}
+		fs := newW48OpenFileFailFs(afero.NewMemMapFs(), errors.New("w48 open wedge"))
 		require.NoError(t, afero.WriteFile(fs, "/staged", []byte("AAA"), 0o644))
 		rec := stagedInstallProvenance{identity: captureInstalledDestIdentity(fs, "/staged")}
 
@@ -545,7 +545,7 @@ func TestBindStagedProvenanceHandleW48(t *testing.T) {
 	})
 
 	t.Run("fd fstat failure is refuse-closed", func(t *testing.T) {
-		fs := w48StatFailOpenFileFs{Fs: afero.NewMemMapFs()}
+		fs := newW48StatFailOpenFileFs(afero.NewMemMapFs())
 		require.NoError(t, afero.WriteFile(fs, "/staged", []byte("AAA"), 0o644))
 		rec := stagedInstallProvenance{identity: captureInstalledDestIdentity(fs, "/staged")}
 
@@ -556,74 +556,67 @@ func TestBindStagedProvenanceHandleW48(t *testing.T) {
 	})
 }
 
-// w48OpenFileFailFs fails OpenFile (the no-follow re-open fault).
-type w48OpenFileFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f w48OpenFileFailFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	if flags&os.O_WRONLY == 0 && flags&os.O_RDWR == 0 && flags&os.O_CREATE == 0 {
-		return nil, f.err
+func newW48OpenFileFailFs(base afero.Fs, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+			if flags&os.O_WRONLY == 0 && flags&os.O_RDWR == 0 && flags&os.O_CREATE == 0 {
+				return nil, err
+			}
+			return base.OpenFile(name, flags, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flags, perm)
 }
 
-// w48StatFailOpenFileFs answers OpenFile with a descriptor whose Stat fails
-// (the re-opened fd cannot even prove its own identity).
-type w48StatFailOpenFileFs struct{ afero.Fs }
-
-func (f w48StatFailOpenFileFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	base, err := f.Fs.OpenFile(name, flags, perm)
-	if err != nil {
-		return nil, err
+func newW48StatFailOpenFileFs(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flags, perm)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: file,
+				stat: func() (os.FileInfo, error) { return nil, errors.New("w48 fd stat wedge") },
+			}, nil
+		},
 	}
-	return w48StatFailFile{File: base}, nil
 }
 
-type w48StatFailFile struct{ afero.File }
-
-func (w48StatFailFile) Stat() (os.FileInfo, error) { return nil, errors.New("w48 fd stat wedge") }
-
-// w57LstatFailFs wedges the path-identity capture (LstatIfPossible) while
-// leaving OpenFile intact, so the no-follow re-open still succeeds against an
-// existing candidate. It isolates bindCandidateProvenance's SECOND both-fail
-// leg — Lstat fails AND the re-opened handle's fstat fails (oerr == nil,
-// serr != nil, identity unknown) — from the first leg, where an absent name
-// fails BOTH Lstat and the open. Composed over w48StatFailOpenFileFs the
-// opened fd's Stat wedges, exercising the wave-57 serr != nil refusal.
-type w57LstatFailFs struct{ afero.Fs }
-
-func (w57LstatFailFs) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, false, errors.New("w57 lstat wedge")
-}
-
-// w54SubstFs wraps an OpenFile result so the descriptor's Stat reports a
-// FOREIGN size (wave-54, finding 2): Lstat captures the real object, the
-// no-follow open + fstat diverges — a racer substituted the candidate inside
-// the Lstat→open window. bindCandidateProvenance must refuse typed.
-type w54SubstFs struct{ afero.Fs }
-
-func (f w54SubstFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	base, err := f.Fs.OpenFile(name, flags, perm)
-	if err != nil {
-		return nil, err
+func newW57LstatFailFs(base afero.Fs) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(string) (os.FileInfo, bool, error) {
+			return nil, false, errors.New("w57 lstat wedge")
+		},
 	}
-	return w54SubstFile{File: base}, nil
 }
-
-type w54SubstFile struct{ afero.File }
 
 type w54SubstInfo struct{ os.FileInfo }
 
-func (w54SubstInfo) Size() int64 { return 9999 } // foreign size → fstat ≠ Lstat snapshot
+func (w54SubstInfo) Size() int64 { return 9999 }
 
-func (f w54SubstFile) Stat() (os.FileInfo, error) {
-	info, err := f.File.Stat()
-	if err != nil {
-		return nil, err
+func newW54SubstFs(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flags, perm)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: file,
+				stat: func() (os.FileInfo, error) {
+					info, serr := file.Stat()
+					if serr != nil {
+						return nil, serr
+					}
+					return w54SubstInfo{FileInfo: info}, nil
+				},
+			}, nil
+		},
 	}
-	return w54SubstInfo{FileInfo: info}, nil
 }
 
 // Finding 6, media leg: downloadPoster's candidate binding hands an open fd
@@ -647,7 +640,7 @@ func TestBindCandidateProvenanceW48(t *testing.T) {
 	})
 
 	t.Run("re-open failure degrades to the recorded-only posture", func(t *testing.T) {
-		fs := w48OpenFileFailFs{Fs: afero.NewMemMapFs(), err: errors.New("w48 candidate open wedge")}
+		fs := newW48OpenFileFailFs(afero.NewMemMapFs(), errors.New("w48 candidate open wedge"))
 		require.NoError(t, afero.WriteFile(fs, "/candidate", []byte("cropped"), 0o644))
 
 		prov, err := bindCandidateProvenance(fs, "/candidate", installedDestIdentity{})
@@ -658,7 +651,7 @@ func TestBindCandidateProvenanceW48(t *testing.T) {
 	})
 
 	t.Run("fd stat failure degrades to the recorded-only posture", func(t *testing.T) {
-		fs := w48StatFailOpenFileFs{Fs: afero.NewMemMapFs()}
+		fs := newW48StatFailOpenFileFs(afero.NewMemMapFs())
 		require.NoError(t, afero.WriteFile(fs, "/candidate", []byte("cropped"), 0o644))
 
 		prov, err := bindCandidateProvenance(fs, "/candidate", installedDestIdentity{})
@@ -688,7 +681,7 @@ func TestBindCandidateProvenanceW48(t *testing.T) {
 	// is refused closed (errCandidateProvenanceUnprobeable), with nothing
 	// recorded or touched.
 	t.Run("unprobeable fstat on a missing candidate refuses closed", func(t *testing.T) {
-		fs := w48StatFailOpenFileFs{Fs: afero.NewMemMapFs()}
+		fs := newW48StatFailOpenFileFs(afero.NewMemMapFs())
 		// Absent on the underlying FS: capture cannot prove identity; the
 		// open succeeds through the fake but its Stat wedged.
 		prov, err := bindCandidateProvenance(fs, "/candidate-w57", installedDestIdentity{})
@@ -706,7 +699,7 @@ func TestBindCandidateProvenanceW48(t *testing.T) {
 	// the fd's own fstat are unprobeable, so the leg guarded by
 	// `if serr != nil { ... if !provenance.identity.known` is actually reached.
 	t.Run("unprobeable fstat on an openable candidate refuses closed", func(t *testing.T) {
-		fs := w57LstatFailFs{Fs: w48StatFailOpenFileFs{Fs: afero.NewMemMapFs()}}
+		fs := newW57LstatFailFs(newW48StatFailOpenFileFs(afero.NewMemMapFs()))
 		// The candidate EXISTS on the underlying FS so the no-follow re-open
 		// succeeds; w57LstatFailFs wedges the Lstat gate (identity unknown),
 		// and w48StatFailFile wedges the opened fd's Stat.
@@ -723,7 +716,7 @@ func TestBindCandidateProvenanceW48(t *testing.T) {
 	// the open publishes the substitute. A fstat that diverges (foreign size)
 	// is refused typed; the substitute is preserved, nothing installed.
 	t.Run("fstat diverges from the Lstat snapshot refuses typed", func(t *testing.T) {
-		fs := w54SubstFs{Fs: afero.NewMemMapFs()}
+		fs := newW54SubstFs(afero.NewMemMapFs())
 		require.NoError(t, afero.WriteFile(fs, "/candidate", []byte("cropped"), 0o644))
 		prov, err := bindCandidateProvenance(fs, "/candidate", installedDestIdentity{})
 		require.ErrorIs(t, err, errStagedInputSubstituted)

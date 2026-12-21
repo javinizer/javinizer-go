@@ -45,7 +45,7 @@ func TestTakeAsideW44_UnlinkPlantInSecondRenameWindow(t *testing.T) {
 	t.Run("plant in the bind→vacate window rides back preserved", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-plantvac")
 		plant := []byte("plant swapped onto the scratch inside the second rename window")
-		fs := &w44PlantOnUnlinkVacateRenameFs{Fs: base, scratch: scratch, plant: plant}
+		fs := newW44PlantOnUnlinkVacateRenameFs(base, scratch, plant, nil)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -66,7 +66,7 @@ func TestTakeAsideW44_UnlinkPlantInSecondRenameWindow(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-plantcoll")
 		plant := []byte("plant the vacate moved")
 		plant2 := []byte("racer reclaiming the freed scratch")
-		fs := &w44PlantOnUnlinkVacateRenameFs{Fs: base, scratch: scratch, plant: plant, plant2: plant2}
+		fs := newW44PlantOnUnlinkVacateRenameFs(base, scratch, plant, plant2)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -94,7 +94,7 @@ func TestTakeAsideW44_UnlinkTerminalLegs(t *testing.T) {
 
 	t.Run("vacated object vanishing before the re-bind completed the hold", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-vacvanish")
-		fs := &w44VanishVacAfterUnlinkVacateFs{Fs: base, scratch: scratch}
+		fs := newW44VanishVacAfterUnlinkVacateFs(base, scratch)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		require.NoError(t, whold.Unlink(),
@@ -107,13 +107,13 @@ func TestTakeAsideW44_UnlinkTerminalLegs(t *testing.T) {
 	t.Run("indeterminate terminal lookup rewinds onto the scratch", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-vacindet")
 		sentinel := errors.New("w44 terminal lstat wedged")
-		fs := &w43FailPostVacateLookupFs{Fs: base, err: sentinel}
+		fs, done := newW43FailPostVacateLookupFs(base, sentinel)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
 		require.ErrorIs(t, err, sentinel,
 			"the indeterminate answer at the terminal identity re-bind refuses typed — the wrap text rides the wave-58 release's own arming, so only the class is pinned")
-		require.True(t, fs.done, "the wedge fired at the post-vacate binding instant, not inside the release's own proofs")
+		require.True(t, *done, "the wedge fired at the post-vacate binding instant, not inside the release's own proofs")
 		require.NotErrorIs(t, err, ErrTakeAsideRestoreFailed, "the rewind landed on the free scratch")
 		require.Equal(t, "journal bytes", string(w38Read(t, base, scratch)),
 			"the unproven object rewound onto the pre-Unlink name — nothing deleted on doubt")
@@ -125,7 +125,7 @@ func TestTakeAsideW44_UnlinkTerminalLegs(t *testing.T) {
 	t.Run("wedged terminal remove with a reclaimed scratch strands recoverable", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-wedgecoll")
 		sentinel := errors.New("w44 terminal remove wedged")
-		fs := &w44TerminalRemoveFailFs{Fs: base, err: sentinel, fail: -1, plantScratchOnFail: true}
+		fs := newW44TerminalRemoveFailFs(base, sentinel, -1, true)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -156,7 +156,7 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 	t.Run("collision at the fresh terminal name retains everything typed", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-vaccoll")
 		plant := []byte("racer owning the fresh terminal draw")
-		fs := &w43PlantAfterVacReleaseFs{Fs: base, plant: plant}
+		fs := newW43PlantAfterVacReleaseFs(base, plant)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -175,7 +175,7 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 	t.Run("hard vacate failure relocates nothing", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-vachard")
 		sentinel := errors.New("w44 vacate rename wedged")
-		fs := &w38RenameFailFs{Fs: base, from: scratch, err: sentinel}
+		fs := newW38RenameFailFs(base, scratch, sentinel)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -187,7 +187,20 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 
 	t.Run("publish-completed vacate retains both names — never an unverified delete", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-vaccompleted")
-		fs := &w44VacateCompletedFs{Fs: base, scratch: scratch}
+		var done bool
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+					done = true
+					if err := base.Rename(oldname, newname); err != nil {
+						return err
+					}
+					return fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w", oldname, newname, ErrPublishCompleted)
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -220,7 +233,7 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 	t.Run("foreign swap at the terminal claim release refuses and preserves", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w44-relswap")
 		occupant := []byte("foreign swap inside the terminal claim-release window")
-		fs := &w43VacClaimCloseFs{Fs: base, plant: occupant}
+		fs := newW43VacClaimCloseFs(base, occupant, false)
 		whold := &BoundAside{fs: fs, scratch: scratch, held: hold.held, moved: true}
 
 		err := whold.Unlink()
@@ -234,148 +247,100 @@ func TestTakeAsideW44_UnlinkVacatePublishLegs(t *testing.T) {
 
 // --- wedge doubles ---------------------------------------------------------
 
-// w44TerminalRemoveFailFs wedges the bound unlink's TERMINAL remove: the
-// terminal name is learned as the ".vac."-carrying rename target (the
-// scratch→terminal vacate arms it), and the first fail Removes of the armed
-// name answer err (fail < 0 wedges every armed remove). plantScratchOnFail
-// replays a racer reclaiming the freed scratch name inside the
-// remove→rewind window so the rewind's no-replace ride-back collides.
-type w44TerminalRemoveFailFs struct {
-	afero.Fs
-	err                error
-	fail               int
-	plantScratchOnFail bool
-	armed              atomic.Value // string: the armed terminal name
-	fails              int
-}
-
-func (f *w44TerminalRemoveFailFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	// Arm only a terminal name carrying a REAL object — a test's own
-	// TakeAside fixture housekeeping vacates the 0-byte reservation
-	// placeholder beneath the same suffix shape and is never the unlink
-	// under test.
-	if err == nil && strings.Contains(newname, ".vac.") {
-		if info, serr := f.Fs.Stat(newname); serr == nil && info.Size() > 0 {
-			f.armed.Store(newname)
-		}
-	}
-	return err
-}
-
-func (f *w44TerminalRemoveFailFs) Remove(name string) error {
-	if name == f.armed.Load() && (f.fail < 0 || f.fails < f.fail) {
-		f.fails++
-		if f.plantScratchOnFail {
-			scratch := name[:strings.Index(name, ".vac.")]
-			if err := afero.WriteFile(f.Fs, scratch, []byte("racer on the freed scratch"), 0o600); err != nil {
+func newW44TerminalRemoveFailFs(base afero.Fs, err error, fail int, plantScratchOnFail bool) *hookFS {
+	var armed atomic.Value
+	var fails int
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			rerr := base.Rename(oldname, newname)
+			if rerr == nil && strings.Contains(newname, ".vac.") {
+				if info, serr := base.Stat(newname); serr == nil && info.Size() > 0 {
+					armed.Store(newname)
+				}
+			}
+			return rerr
+		},
+		remove: func(name string) error {
+			if name == armed.Load() && (fail < 0 || fails < fail) {
+				fails++
+				if plantScratchOnFail {
+					scratch := name[:strings.Index(name, ".vac.")]
+					if werr := afero.WriteFile(base, scratch, []byte("racer on the freed scratch"), 0o600); werr != nil {
+						return werr
+					}
+				}
 				return err
 			}
-		}
-		return f.err
+			return base.Remove(name)
+		},
 	}
-	return f.Fs.Remove(name)
 }
 
-// w44TerminalRemoveEnoentFs unlinks the armed terminal name itself and
-// answers os.ErrNotExist — a racer winning the terminal unlink after the
-// identity re-bind (the documented terminal boundary).
-type w44TerminalRemoveEnoentFs struct {
-	afero.Fs
-	armed atomic.Value // string: the armed terminal name
-}
-
-func (f *w44TerminalRemoveEnoentFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, ".vac.") {
-		if info, serr := f.Fs.Stat(newname); serr == nil && info.Size() > 0 {
-			f.armed.Store(newname)
-		}
-	}
-	return err
-}
-
-func (f *w44TerminalRemoveEnoentFs) Remove(name string) error {
-	if name == f.armed.Load() {
-		if err := f.Fs.Remove(name); err != nil {
-			return err
-		}
-		return os.ErrNotExist
-	}
-	return f.Fs.Remove(name)
-}
-
-// w44PlantOnUnlinkVacateRenameFs replays a foreign swap at the scratch name
-// inside the bound unlink's bind→vacate window: the vacate rename moves the
-// PLANT onto the fresh terminal name, and the terminal identity re-bind
-// must refuse it (never delete it). plant2 non-nil additionally reclaims
-// the freed scratch name so the preservational ride-back collides.
-type w44PlantOnUnlinkVacateRenameFs struct {
-	afero.Fs
-	scratch string
-	plant   []byte
-	plant2  []byte
-	done    bool
-}
-
-func (f *w44PlantOnUnlinkVacateRenameFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if err := f.Fs.Remove(oldname); err != nil {
-			return err
-		}
-		if err := afero.WriteFile(f.Fs, oldname, f.plant, 0o600); err != nil {
-			return err
-		}
-		err := f.Fs.Rename(oldname, newname)
-		if err == nil && f.plant2 != nil {
-			if werr := afero.WriteFile(f.Fs, oldname, f.plant2, 0o600); werr != nil {
-				return werr
+func newW44TerminalRemoveEnoentFs(base afero.Fs) *hookFS {
+	var armed atomic.Value
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			rerr := base.Rename(oldname, newname)
+			if rerr == nil && strings.Contains(newname, ".vac.") {
+				if info, serr := base.Stat(newname); serr == nil && info.Size() > 0 {
+					armed.Store(newname)
+				}
 			}
-		}
-		return err
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-// w44VanishVacAfterUnlinkVacateFs removes the terminal name immediately
-// after the vacate rename landed — the post-vacate re-bind answers ENOENT
-// (the just-vacated object vanished through nobody's delete of ours).
-type w44VanishVacAfterUnlinkVacateFs struct {
-	afero.Fs
-	scratch string
-	done    bool
-}
-
-func (f *w44VanishVacAfterUnlinkVacateFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if rerr := f.Fs.Remove(newname); rerr != nil {
 			return rerr
-		}
+		},
+		remove: func(name string) error {
+			if name == armed.Load() {
+				if rerr := base.Remove(name); rerr != nil {
+					return rerr
+				}
+				return os.ErrNotExist
+			}
+			return base.Remove(name)
+		},
 	}
-	return err
 }
 
-// w44VacateCompletedFs performs the vacate rename for real and then reports
-// the POSIX hard-link fallback's completed-with-residue class (the staged
-// cleanup failed AND the rollback failed): the object sits at the terminal
-// name while an error rides up — the bound unlink must retain BOTH names
-// and refuse, never reporting a finalized delete over live residue.
-type w44VacateCompletedFs struct {
-	afero.Fs
-	scratch string
-	done    bool
+func newW44PlantOnUnlinkVacateRenameFs(base afero.Fs, scratch string, plant, plant2 []byte) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+				done = true
+				if err := base.Remove(oldname); err != nil {
+					return err
+				}
+				if err := afero.WriteFile(base, oldname, plant, 0o600); err != nil {
+					return err
+				}
+				err := base.Rename(oldname, newname)
+				if err == nil && plant2 != nil {
+					if werr := afero.WriteFile(base, oldname, plant2, 0o600); werr != nil {
+						return werr
+					}
+				}
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 }
 
-func (f *w44VacateCompletedFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if err := f.Fs.Rename(oldname, newname); err != nil {
+func newW44VanishVacAfterUnlinkVacateFs(base afero.Fs, scratch string) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !done && oldname == scratch && strings.Contains(newname, ".vac.") {
+				done = true
+				if rerr := base.Remove(newname); rerr != nil {
+					return rerr
+				}
+			}
 			return err
-		}
-		return fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w", oldname, newname, ErrPublishCompleted)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }

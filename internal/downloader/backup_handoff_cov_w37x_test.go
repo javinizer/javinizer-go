@@ -78,7 +78,7 @@ func TestReleaseExchangedPlaceholderW37_Legs(t *testing.T) {
 		base := afero.NewMemMapFs()
 		claim := claimOf(t, base, "/claim")
 		sentinel := errors.New("w37 lstat wedged")
-		fsys := &w37LstatFailFs{Fs: base, victim: "/dest", err: sentinel}
+		fsys := newW37LstatFailFs(base, "/dest", sentinel)
 		err := releaseExchangedPlaceholder(fsys, "/dest", claim)
 		require.ErrorIs(t, err, sentinel)
 	})
@@ -148,7 +148,7 @@ func TestReleaseExchangedPlaceholderW37_Legs(t *testing.T) {
 	t.Run("racer swapped dest pre-take — moved object restored byte-intact", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		claim := claimOf(t, base, "/dest")
-		fsys := &w37xDestSwapOnTakeFs{Fs: base, dest: "/dest"}
+		fsys, _ := newW37xDestSwapOnTakeFs(base, "/dest")
 		err := releaseExchangedPlaceholder(fsys, "/dest", claim)
 		require.ErrorIs(t, err, fsutil.ErrPublishCollision,
 			"the take-aside proof caught the mid-take swap")
@@ -234,22 +234,20 @@ func TestDestPlaceholderMatchesClaimW37_Legs(t *testing.T) {
 		"claim dev/ino with unexposed occupant identity degrades to the shape binding")
 }
 
-// w37LstatFailFs forces an indeterminate lookup for a single victim name.
-type w37LstatFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w37LstatFailFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		return nil, false, f.err
+func newW37LstatFailFs(base afero.Fs, victim string, err error) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if name == victim {
+				return nil, false, err
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, serr := base.Stat(name)
+			return info, false, serr
+		},
 	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // w37RemoveFailFs wedges the ONE bound unlink (wave-38/43: the take-aside's
@@ -344,25 +342,19 @@ func (f *w37xScratchSwapFs) Stat(name string) (os.FileInfo, error) {
 	return f.Fs.Stat(name)
 }
 
-// w37xDestSwapOnTakeFs replays a racer replacing the exchange-parked
-// placeholder at dest between the classification and the take-aside move:
-// the pre-move reservation re-proof and the take both ride Rename, so the
-// hook lands the swap immediately before relocating it.
-type w37xDestSwapOnTakeFs struct {
-	afero.Fs
-	dest string
-	done bool
-}
-
-func (f *w37xDestSwapOnTakeFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.dest && strings.Contains(newname, rollbackQuarantineSuffix) {
-		f.done = true
-		// The swap lands first: fresh (non-zero) content at dest, then the
-		// take moves THAT object onto the scratch — the proof must refuse.
-		_ = f.Fs.Remove(f.dest)
-		if err := afero.WriteFile(f.Fs, f.dest, []byte("racer pre-take swap"), 0o600); err != nil {
-			return err
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
+func newW37xDestSwapOnTakeFs(base afero.Fs, dest string) (*hookFS, *bool) {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done && oldname == dest && strings.Contains(newname, rollbackQuarantineSuffix) {
+				done = true
+				_ = base.Remove(dest)
+				if err := afero.WriteFile(base, dest, []byte("racer pre-take swap"), 0o600); err != nil {
+					return err
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &done
 }

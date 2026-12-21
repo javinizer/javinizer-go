@@ -25,27 +25,6 @@ type w25ModeInfo struct {
 
 func (i w25ModeInfo) Mode() os.FileMode { return i.mode }
 
-type w25SpecialDestinationFs struct {
-	afero.Fs
-	dest    string
-	renamed bool
-}
-
-func (f *w25SpecialDestinationFs) Stat(name string) (os.FileInfo, error) {
-	info, err := f.Fs.Stat(name)
-	if err == nil && filepath.Clean(name) == filepath.Clean(f.dest) {
-		return w25ModeInfo{FileInfo: info, mode: os.ModeNamedPipe | info.Mode().Perm()}, nil
-	}
-	return info, err
-}
-
-func (f *w25SpecialDestinationFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(f.dest) {
-		f.renamed = true
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestInstallOverwritingW25_SpecialDestinationRefusedBeforeRename(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest := "/out/W25-SPECIAL/poster.jpg"
@@ -54,7 +33,23 @@ func TestInstallOverwritingW25_SpecialDestinationRefusedBeforeRename(t *testing.
 	require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w25SpecialDestinationFs{Fs: base, dest: dest}
+	var renamed bool
+	fs := &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			info, err := base.Stat(name)
+			if err == nil && filepath.Clean(name) == filepath.Clean(dest) {
+				return w25ModeInfo{FileInfo: info, mode: os.ModeNamedPipe | info.Mode().Perm()}, nil
+			}
+			return info, err
+		},
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean(dest) {
+				renamed = true
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -64,7 +59,7 @@ func TestInstallOverwritingW25_SpecialDestinationRefusedBeforeRename(t *testing.
 	require.NoError(t, err)
 	require.True(t, skipped)
 	require.True(t, replaced)
-	require.False(t, fs.renamed, "special destination must not be moved into a backup")
+	require.False(t, renamed, "special destination must not be moved into a backup")
 	require.Empty(t, recorder.get(), "special destination must not be journaled")
 	require.Equal(t, "old", string(mustReadDownloaderW7(t, base, dest)))
 }
@@ -117,57 +112,6 @@ func TestInstallOverwritingW25_ConfirmFailureRemovesBackupBeforeSuccessfulReleas
 	requireNoDownloaderBackupW25(t, fs, filepath.Dir(dest))
 }
 
-type w25RemoveBackupErrorFs struct {
-	afero.Fs
-	err      error
-	match    int
-	armed    bool
-	postArms int
-	calls    int
-}
-
-// Wave-43: the take-asides' claim-bound housekeeping (vacated-name
-// release/cleanup, scratch+placeholder unlinks) runs on ".dlq." siblings
-// and rides through. Wave-44: the bound unlink NEVER path-removes the
-// scratch — its placeholder vacates onto a fresh claimed terminal name and
-// only that re-bound remove runs, on a ".vac." sibling — so the backup-
-// family remove count excludes ".vac." names entirely. Wave-r19: the
-// verified unlink's OWN bound terminal is likewise a ".vac." sibling, but
-// it holds the verified object (non-zero); the take-aside's 0-byte
-// placeholder removes (warn-only) and the bound-unlink's 0-byte terminal-
-// placeholder release ride through (size 0). Only the object-bearing
-// remove is the journaled backup's quarantine unlink, which must fail.
-// The scripted wedge keys on backup→quarantine-shaped publishes: the
-// FIRST is the fallback handoff's internal take-aside publish (backup →
-// its scratch), the SECOND is the rollback handoff's publish of the
-// journaled backup onto its quarantine name; after it, the FIRST object-
-// bearing backup-family remove is the rollback's quarantine unlink of the
-// journaled backup, which must fail.
-func (f *w25RemoveBackupErrorFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, rollbackQuarantineSuffix) &&
-		strings.Contains(filepath.Base(oldname), backupSuffixForDest+".") && !strings.Contains(oldname, rollbackQuarantineSuffix) {
-		f.match++
-		if f.match == 2 {
-			f.armed = true
-		}
-	}
-	return err
-}
-
-func (f *w25RemoveBackupErrorFs) Remove(name string) error {
-	if f.armed && strings.Contains(filepath.Base(name), backupSuffixForDest+".") {
-		if info, err := f.Fs.Stat(name); err == nil && info.Size() > 0 {
-			f.postArms++
-			if f.postArms == 1 {
-				f.calls++
-				return f.err
-			}
-		}
-	}
-	return f.Fs.Remove(name)
-}
-
 func TestInstallOverwritingW25_ConfirmRollbackBackupRemovalFailureKeepsOwnership(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest := "/out/W25-CONFIRM-RM-ERR/poster.jpg"
@@ -177,7 +121,34 @@ func TestInstallOverwritingW25_ConfirmRollbackBackupRemovalFailureKeepsOwnership
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
 	removeErr := errors.New("w25 backup remove failed")
-	fs := &w25RemoveBackupErrorFs{Fs: base, err: removeErr}
+	var match, postArms, calls int
+	var armed bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && strings.Contains(newname, rollbackQuarantineSuffix) &&
+				strings.Contains(filepath.Base(oldname), backupSuffixForDest+".") && !strings.Contains(oldname, rollbackQuarantineSuffix) {
+				match++
+				if match == 2 {
+					armed = true
+				}
+			}
+			return err
+		},
+		remove: func(name string) error {
+			if armed && strings.Contains(filepath.Base(name), backupSuffixForDest+".") {
+				if info, err := base.Stat(name); err == nil && info.Size() > 0 {
+					postArms++
+					if postArms == 1 {
+						calls++
+						return removeErr
+					}
+				}
+			}
+			return base.Remove(name)
+		},
+	}
 	recorder := &w25ConfirmRollbackLedger{
 		armedTestLedger: &armedTestLedger{}, fs: fs, confirmErr: errors.New("w25 confirmation failed"),
 	}
@@ -188,7 +159,7 @@ func TestInstallOverwritingW25_ConfirmRollbackBackupRemovalFailureKeepsOwnership
 	})
 	require.ErrorIs(t, err, removeErr)
 	require.Contains(t, err.Error(), "backup cleanup")
-	require.Equal(t, 1, fs.calls,
+	require.Equal(t, 1, calls,
 		"wave-43/44: the take-asides' claim-bound + terminal housekeeping rides through; only the journaled backup's quarantine unlink is wedged")
 	require.Zero(t, recorder.releaseCalls, "failed cleanup must not retract durable ownership")
 	records := recorder.get()
@@ -244,57 +215,38 @@ func w25RestoreFixture(t *testing.T) (afero.Fs, string, string) {
 	return fs, backup, dest
 }
 
-type w25NilLstatFs struct{ afero.Fs }
-
-func (f *w25NilLstatFs) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, true, nil
-}
-
-type w25OpenErrorFs struct {
-	afero.Fs
-	backup string
-	err    error
-}
-
-func (f *w25OpenErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.backup) {
-		return nil, f.err
+func newW25NilLstatFs(base afero.Fs) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat:  func(string) (os.FileInfo, bool, error) { return nil, true, nil },
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
-type w25OpenedInfoFile struct {
-	afero.File
-	info    os.FileInfo
-	statErr error
-}
-
-func (f *w25OpenedInfoFile) Stat() (os.FileInfo, error) {
-	if f.statErr != nil {
-		return nil, f.statErr
+func newW25OpenedInfoFs(base afero.Fs, backup string, info os.FileInfo, statErr error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil || filepath.Clean(name) != filepath.Clean(backup) {
+				return file, err
+			}
+			return &hookFile{
+				File: file,
+				stat: func() (os.FileInfo, error) {
+					if statErr != nil {
+						return nil, statErr
+					}
+					return info, nil
+				},
+			}, nil
+		},
 	}
-	return f.info, nil
-}
-
-type w25OpenedInfoFs struct {
-	afero.Fs
-	backup  string
-	info    os.FileInfo
-	statErr error
-}
-
-func (f *w25OpenedInfoFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || filepath.Clean(name) != filepath.Clean(f.backup) {
-		return file, err
-	}
-	return &w25OpenedInfoFile{File: file, info: f.info, statErr: f.statErr}, nil
 }
 
 func TestCopyBackupToDestW25_SourceValidationErrorLegs(t *testing.T) {
 	t.Run("nil lstat info", func(t *testing.T) {
 		base, backup, dest := w25RestoreFixture(t)
-		err := copyBackupToDest(&w25NilLstatFs{Fs: base}, backup, dest)
+		err := copyBackupToDest(newW25NilLstatFs(base), backup, dest)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 		require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)))
 	})
@@ -302,7 +254,15 @@ func TestCopyBackupToDestW25_SourceValidationErrorLegs(t *testing.T) {
 	t.Run("open error", func(t *testing.T) {
 		base, backup, dest := w25RestoreFixture(t)
 		sentinel := errors.New("w25 source open failed")
-		err := copyBackupToDest(&w25OpenErrorFs{Fs: base, backup: backup, err: sentinel}, backup, dest)
+		err := copyBackupToDest(&hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if filepath.Clean(name) == filepath.Clean(backup) {
+					return nil, sentinel
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+		}, backup, dest)
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)))
 	})
@@ -310,7 +270,7 @@ func TestCopyBackupToDestW25_SourceValidationErrorLegs(t *testing.T) {
 	t.Run("opened stat error", func(t *testing.T) {
 		base, backup, dest := w25RestoreFixture(t)
 		sentinel := errors.New("w25 opened stat failed")
-		fs := &w25OpenedInfoFs{Fs: base, backup: backup, statErr: sentinel}
+		fs := newW25OpenedInfoFs(base, backup, nil, sentinel)
 		err := copyBackupToDest(fs, backup, dest)
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)))
@@ -322,7 +282,7 @@ func TestCopyBackupToDestW25_SourceValidationErrorLegs(t *testing.T) {
 		require.NoError(t, base.Mkdir(dir, 0o755))
 		info, err := base.Stat(dir)
 		require.NoError(t, err)
-		fs := &w25OpenedInfoFs{Fs: base, backup: backup, info: info}
+		fs := newW25OpenedInfoFs(base, backup, info, nil)
 		err = copyBackupToDest(fs, backup, dest)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 		require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)))
@@ -357,7 +317,25 @@ func TestCopyBackupToDestW25_SymlinkSwapRefusedAndDestinationUntouched(t *testin
 	require.NoError(t, os.WriteFile(victim, []byte("protected"), 0o640))
 	require.NoError(t, os.WriteFile(dest, []byte("current"), 0o644))
 
-	fs := &w25SymlinkSwapFs{Fs: afero.NewOsFs(), backup: backup, oldBackup: oldBackup, victim: victim}
+	base := afero.NewOsFs()
+	var swapped bool
+	fs := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if filepath.Clean(name) == filepath.Clean(backup) && !swapped {
+					swapped = true
+					if err := base.Rename(backup, oldBackup); err != nil {
+						return nil, err
+					}
+					if err := os.Symlink(victim, backup); err != nil {
+						return nil, err
+					}
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+		},
+	}
 	err := copyBackupToDest(fs, backup, dest)
 	require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, fs, dest)))
@@ -365,55 +343,6 @@ func TestCopyBackupToDestW25_SymlinkSwapRefusedAndDestinationUntouched(t *testin
 	info, statErr := os.Lstat(backup)
 	require.NoError(t, statErr)
 	require.NotZero(t, info.Mode()&os.ModeSymlink)
-}
-
-type w25SymlinkSwapFs struct {
-	afero.Fs
-	backup    string
-	oldBackup string
-	victim    string
-	swapped   bool
-}
-
-func (f *w25SymlinkSwapFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f *w25SymlinkSwapFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.backup) && !f.swapped {
-		f.swapped = true
-		if err := f.Fs.Rename(f.backup, f.oldBackup); err != nil {
-			return nil, err
-		}
-		if err := os.Symlink(f.victim, f.backup); err != nil {
-			return nil, err
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w25IdentitySwapFs struct {
-	afero.Fs
-	backup      string
-	replacement string
-	swapped     bool
-}
-
-func (f *w25IdentitySwapFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.backup) && !f.swapped {
-		f.swapped = true
-		if err := f.Fs.Rename(f.backup, f.backup+".old"); err != nil {
-			return nil, err
-		}
-		if err := f.Fs.Rename(f.replacement, f.backup); err != nil {
-			return nil, err
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func TestCopyBackupToDestW25_IdentitySwapRefused(t *testing.T) {
@@ -430,7 +359,23 @@ func TestCopyBackupToDestW25_IdentitySwapRefused(t *testing.T) {
 		t.Skip("platform does not expose source identity")
 	}
 
-	fs := &w25IdentitySwapFs{Fs: afero.NewOsFs(), backup: backup, replacement: replacement}
+	base := afero.NewOsFs()
+	var swapped bool
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(backup) && !swapped {
+				swapped = true
+				if err := base.Rename(backup, backup+".old"); err != nil {
+					return nil, err
+				}
+				if err := base.Rename(replacement, backup); err != nil {
+					return nil, err
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	err = copyBackupToDest(fs, backup, dest)
 	require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, fs, dest)))
@@ -446,40 +391,21 @@ func TestCopyBackupToDestW25_NoFollowFlagIsPassed(t *testing.T) {
 	dest := filepath.Join(root, "dest.bin")
 	require.NoError(t, os.WriteFile(backup, []byte("old"), 0o640))
 	require.NoError(t, os.WriteFile(dest, []byte("current"), 0o644))
-	fs := &w25FlagFs{Fs: afero.NewOsFs(), backup: backup}
+	base := afero.NewOsFs()
+	var flags int
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(backup) {
+				flags = flag
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 
 	require.NoError(t, copyBackupToDest(fs, backup, dest))
-	require.NotZero(t, fs.flags&restoreSourceNoFollow)
+	require.NotZero(t, flags&restoreSourceNoFollow)
 	require.Equal(t, "old", string(mustReadDownloaderW7(t, fs, dest)))
-}
-
-type w25FlagFs struct {
-	afero.Fs
-	backup string
-	flags  int
-}
-
-func (f *w25FlagFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.backup) {
-		f.flags = flag
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w25RearmErrorFs struct {
-	afero.Fs
-	err          error
-	stagingCalls int
-}
-
-func (f *w25RearmErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, ".dlrstr.") {
-		f.stagingCalls++
-		if f.stagingCalls >= 2 {
-			return nil, f.err
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func TestInstallOverwritingW25_ConfirmReleaseRearmFailureKeepsOriginalError(t *testing.T) {
@@ -491,7 +417,20 @@ func TestInstallOverwritingW25_ConfirmReleaseRearmFailureKeepsOriginalError(t *t
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
 	releaseErr := errors.New("w25 release failed")
-	fs := &w25RearmErrorFs{Fs: base, err: errors.New("w25 re-arm failed")}
+	rearmErr := errors.New("w25 re-arm failed")
+	var stagingCalls int
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(name, ".dlrstr.") {
+				stagingCalls++
+				if stagingCalls >= 2 {
+					return nil, rearmErr
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	recorder := &w25ConfirmRollbackLedger{
 		armedTestLedger: &armedTestLedger{}, fs: fs,
 		confirmErr: errors.New("w25 confirmation failed"), releaseErr: releaseErr,

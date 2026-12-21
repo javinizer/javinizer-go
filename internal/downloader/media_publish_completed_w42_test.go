@@ -73,19 +73,15 @@ func TestDownloadPosterW42_PublishCompletedStagedUnverifiedRecordsCreatedAndKeep
 	base := afero.NewMemMapFs()
 	foreign := []byte("foreign-arbitrary-occupant")
 	joined := errors.Join(fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
-	fsW := &w41PublishCompletedRenameFs{Fs: base, err: joined, occupant: foreign}
 	movie := w42CropMovie("W42-STAGED", server.URL+"/cover.jpg")
 	dest := w42ResolvePosterDest(NewDownloader(nil, base, w42CropPosterConfig(), nil), movie)
-	fsW.dest = dest
+	fsW, staged := newW41PublishCompletedRenameFs(base, dest, joined, foreign)
 	d := NewDownloader(server.Client(), fsW, w42CropPosterConfig(), nil)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
 	defer restoreLog()
 
-	// Assert at the revert-facing accounting level: the completed publish is
-	// indistinguishable from the success leg — dest enters CreatedPaths, so a
-	// later revert leaves the new media behind instead of deleting it.
 	outcome, err := d.Download(context.Background(), DownloadCmd{Movie: movie, DestDir: "/output", OverwriteExistingMedia: true})
 	require.NoError(t, err)
 	require.Contains(t, outcome.CreatedPaths, dest, "CompletedPaths must record the completed publish as created")
@@ -105,27 +101,23 @@ func TestDownloadPosterW42_PublishCompletedStagedUnverifiedRecordsCreatedAndKeep
 	require.Equal(t, dest, result.LocalPath)
 	require.Greater(t, result.Size, int64(0), "finalizePosterResult accounted the published destination")
 
-	// The destination carries the CROPPED candidate bytes (the auto-crop
-	// keeps the right ~47.2% of the 1000px source), never the full download.
 	_, w, h := decodeResultPoster(t, base, dest)
 	require.InDelta(t, 472, w, 3, "the published bytes are the cropped candidate, not the full source")
 	require.Equal(t, 600, h)
 
-	require.NotEmpty(t, fsW.staged, "the seam must have observed the candidate name")
-	_, statErr := base.Stat(fsW.staged)
+	require.NotEmpty(t, *staged, "the seam must have observed the candidate name")
+	_, statErr := base.Stat(*staged)
 	require.NoError(t, statErr, "the candidate name was NOT removed")
-	require.Equal(t, foreign, mustReadDownloaderW7(t, base, fsW.staged),
+	require.Equal(t, foreign, mustReadDownloaderW7(t, base, *staged),
 		"the foreign occupant at the candidate name survives byte-intact — pre-wave-42 it was unlinked")
 
-	// WHICH deferred cleanup runs: the full-source scratch is still reaped
-	// (its name is provably ours); only the gated candidate name remains.
 	entries, readErr := afero.ReadDir(base, filepath.Dir(dest))
 	require.NoError(t, readErr)
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	require.ElementsMatch(t, []string{filepath.Base(dest), filepath.Base(fsW.staged)}, names,
+	require.ElementsMatch(t, []string{filepath.Base(dest), filepath.Base(*staged)}, names,
 		"full.tmp scratch reaped as before; only the retained candidate name stays")
 
 	require.Contains(t, logs.String(), "possibly foreign")
@@ -140,12 +132,11 @@ func TestDownloadPosterW42_PublishCompletedBenignRecordsCreated(t *testing.T) {
 	server := serveTwoToneSource(t)
 
 	base := afero.NewMemMapFs()
-	fsW := &w41PublishCompletedRenameFs{Fs: base}
 	movie := w42CropMovie("W42-BENIGN", server.URL+"/cover.jpg")
 	dest := w42ResolvePosterDest(NewDownloader(nil, base, w42CropPosterConfig(), nil), movie)
-	fsW.dest = dest
-	fsW.err = fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w",
+	completedErr := fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w",
 		dest+".staged", dest, fsutil.ErrPublishCompleted)
+	fsW, _ := newW41PublishCompletedRenameFs(base, dest, completedErr, nil)
 	d := NewDownloader(server.Client(), fsW, w42CropPosterConfig(), nil)
 
 	result, err := d.downloadPoster(context.Background(), movie, "/output", nil, true)
@@ -178,12 +169,10 @@ func TestDownloadPosterW42_PlainInstallFailureStillReapsBothScratchNames(t *test
 	base := afero.NewOsFs()
 	destDir := t.TempDir()
 	sentinel := errors.New("w42 publish wedged before landing")
-	fsW := &w15PublishWedgeFs{Fs: base}
 	movie := w42CropMovie("W42-PLAIN", server.URL+"/cover.jpg")
 	rd := NewDownloader(nil, base, w42CropPosterConfig(), nil)
 	dest := rd.pathResolver.ResolvePosterPath(movie, nil, true, rd.buildTemplateContext(movie, nil), destDir)
-	fsW.dest = dest
-	fsW.err = sentinel
+	fsW := newW15PublishWedgeFs(base, dest, sentinel)
 	d := NewDownloader(server.Client(), fsW, w42CropPosterConfig(), nil)
 
 	result, err := d.downloadPoster(context.Background(), movie, destDir, nil, true)

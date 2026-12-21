@@ -171,7 +171,7 @@ func TestBindCandidateProvenanceW66_ProducerRecordGate(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/candidate", []byte("cropped"), 0o644))
 		producer := captureInstalledDestIdentity(base, "/candidate")
 		require.True(t, producer.known)
-		fs := w57LstatFailFs{Fs: base}
+		fs := newW57LstatFailFs(base)
 
 		prov, err := bindCandidateProvenance(fs, "/candidate", producer)
 		require.NoError(t, err, "a wedged Lstat degrades to the fd-fstat-vs-producer binding, never to unprovenanced")
@@ -189,7 +189,7 @@ func TestBindCandidateProvenanceW66_ProducerRecordGate(t *testing.T) {
 		require.True(t, producer.known)
 		// w54SubstFs reports a FOREIGN size from the opened fd's Stat: the fd
 		// provably does not name the producer-written object.
-		fs := w57LstatFailFs{Fs: w54SubstFs{Fs: base}}
+		fs := newW57LstatFailFs(newW54SubstFs(base))
 
 		prov, err := bindCandidateProvenance(fs, "/candidate", producer)
 		require.ErrorIs(t, err, errStagedInputSubstituted)

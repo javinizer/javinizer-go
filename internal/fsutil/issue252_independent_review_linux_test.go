@@ -173,18 +173,6 @@ func TestReview252AdmissionPrecedesProbe(t *testing.T) {
 	}
 }
 
-type review252CountFile struct {
-	afero.File
-	reads int
-	bytes int
-}
-
-func (f *review252CountFile) Read(b []byte) (int, error) {
-	f.reads++
-	n, err := f.File.Read(b)
-	f.bytes += n
-	return n, err
-}
 func TestReview252NoPayloadReadOnUnsupported(t *testing.T) {
 	for _, install := range []bool{false, true} {
 		t.Run(map[bool]string{false: "digest-tail", true: "install-tail"}[install], func(t *testing.T) {
@@ -195,7 +183,16 @@ func TestReview252NoPayloadReadOnUnsupported(t *testing.T) {
 			file, err := os.Open(src)
 			require.NoError(t, err)
 			defer file.Close()
-			counted := &review252CountFile{File: file}
+			var reads, countBytes int
+			counted := &hookFile{
+				File: file,
+				read: func(b []byte) (int, error) {
+					reads++
+					n, rerr := file.Read(b)
+					countBytes += n
+					return n, rerr
+				},
+			}
 			oldRename, oldLink := renameNoReplaceKernel, publishNoReplaceLink
 			t.Cleanup(func() { renameNoReplaceKernel, publishNoReplaceLink = oldRename, oldLink })
 			renameNoReplaceKernel = func(string, string) error { return syscall.EINVAL }
@@ -206,9 +203,9 @@ func TestReview252NoPayloadReadOnUnsupported(t *testing.T) {
 				_, _, err = copyStreamNoReplaceDigestReproof(afero.NewOsFs(), counted, dst, nil, 0o600)
 			}
 			require.ErrorIs(t, err, ErrPublishNoReplaceUnsupported)
-			t.Logf("source reads=%d source payload bytes=%d", counted.reads, counted.bytes)
-			require.Zero(t, counted.bytes, "unsupported destination must consume no source payload bytes")
-			require.Zero(t, counted.reads, "unsupported destination must not invoke source read")
+			t.Logf("source reads=%d source payload bytes=%d", reads, countBytes)
+			require.Zero(t, countBytes, "unsupported destination must consume no source payload bytes")
+			require.Zero(t, reads, "unsupported destination must not invoke source read")
 			entries, err := os.ReadDir(filepath.Dir(dst))
 			require.NoError(t, err)
 			require.Empty(t, entries)

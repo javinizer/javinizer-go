@@ -29,101 +29,31 @@ var (
 	covW1BReleaseErr = errors.New("coverage release failure")
 )
 
-type covW1BReadErrorFile struct {
-	afero.File
-	err error
-}
-
-func (f covW1BReadErrorFile) Read([]byte) (int, error) { return 0, f.err }
-
-type covW1BCloseErrorFile struct {
-	afero.File
-	err error
-}
-
-func (f covW1BCloseErrorFile) Close() error {
-	_ = f.File.Close()
-	return f.err
-}
-
-type covW1BReadErrorFS struct {
-	afero.Fs
-	backup string
-	err    error
-}
-
-func (f covW1BReadErrorFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
+func newCovW1BCloseErrorFile(base afero.File, err error) *hookFile {
+	return &hookFile{
+		File: base,
+		close: func() error {
+			_ = base.Close()
+			return err
+		},
 	}
-	if filepath.Clean(name) == filepath.Clean(f.backup) {
-		return covW1BReadErrorFile{File: file, err: f.err}, nil
+}
+
+func newCovW1BInstallFS(base afero.Fs, dest, staged string, failReplace, failRestore bool) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				if failReplace && filepath.Clean(oldname) == filepath.Clean(staged) {
+					return covW1BSwapErr
+				}
+				if failRestore && strings.Contains(oldname, backupSuffixForDest) {
+					return covW1BRestoreErr
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return file, nil
-}
-
-type covW1BCloseErrorFS struct {
-	afero.Fs
-	err error
-}
-
-func (f covW1BCloseErrorFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if strings.Contains(name, ".dlrstr.") {
-		return covW1BCloseErrorFile{File: file, err: f.err}, nil
-	}
-	return file, nil
-}
-
-type covW1BSwapErrorFS struct {
-	afero.Fs
-	dest        string
-	failStaging bool
-	swapErr     error
-}
-
-func (f covW1BSwapErrorFS) Rename(oldname, newname string) error {
-	if f.failStaging && filepath.Clean(newname) == filepath.Clean(f.dest) && strings.Contains(oldname, ".dlrstr.") {
-		return f.swapErr
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-type covW1BStatErrorFS struct {
-	afero.Fs
-	path string
-	err  error
-}
-
-func (f covW1BStatErrorFS) Stat(name string) (os.FileInfo, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-type covW1BInstallFS struct {
-	afero.Fs
-	dest        string
-	staged      string
-	failReplace bool
-	failRestore bool
-}
-
-func (f covW1BInstallFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		if f.failReplace && filepath.Clean(oldname) == filepath.Clean(f.staged) {
-			return covW1BSwapErr
-		}
-		if f.failRestore && strings.Contains(oldname, backupSuffixForDest) {
-			return covW1BRestoreErr
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 type covW1BRecorder struct {
@@ -160,7 +90,22 @@ func TestCopyBackupToDest_CoverageW1B(t *testing.T) {
 		dest := "/out/copy-error.dest"
 		require.NoError(t, afero.WriteFile(base, backup, []byte("old"), 0o644))
 
-		fs := covW1BReadErrorFS{Fs: base, backup: backup, err: covW1BCopyErr}
+		fs := &hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				file, err := base.OpenFile(name, flag, perm)
+				if err != nil {
+					return nil, err
+				}
+				if filepath.Clean(name) == filepath.Clean(backup) {
+					return &hookFile{
+						File: file,
+						read: func([]byte) (int, error) { return 0, covW1BCopyErr },
+					}, nil
+				}
+				return file, nil
+			},
+		}
 		err := copyBackupToDest(fs, backup, dest)
 		require.ErrorIs(t, err, covW1BCopyErr)
 		entries, readErr := afero.ReadDir(base, "/out")
@@ -176,7 +121,19 @@ func TestCopyBackupToDest_CoverageW1B(t *testing.T) {
 		dest := "/out/close-error.dest"
 		require.NoError(t, afero.WriteFile(base, backup, []byte("old"), 0o644))
 
-		fs := covW1BCloseErrorFS{Fs: base, err: covW1BCloseErr}
+		fs := &hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				file, err := base.OpenFile(name, flag, perm)
+				if err != nil {
+					return nil, err
+				}
+				if strings.Contains(name, ".dlrstr.") {
+					return newCovW1BCloseErrorFile(file, covW1BCloseErr), nil
+				}
+				return file, nil
+			},
+		}
 		err := copyBackupToDest(fs, backup, dest)
 		require.ErrorIs(t, err, covW1BCloseErr)
 		entries, readErr := afero.ReadDir(base, "/out")
@@ -199,7 +156,15 @@ func TestCopyBackupToDest_CoverageW1B(t *testing.T) {
 		dest := "/out/swap-error.dest"
 		require.NoError(t, afero.WriteFile(base, backup, []byte("old"), 0o644))
 
-		fs := covW1BSwapErrorFS{Fs: base, dest: dest, failStaging: true, swapErr: covW1BSwapErr}
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if filepath.Clean(newname) == filepath.Clean(dest) && strings.Contains(oldname, ".dlrstr.") {
+					return covW1BSwapErr
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 		err := copyBackupToDest(fs, backup, dest)
 		require.ErrorContains(t, err, covW1BSwapErr.Error())
 		got, readErr := afero.ReadFile(base, backup)
@@ -243,7 +208,15 @@ func TestInstallOverwriting_CoverageW1B(t *testing.T) {
 	t.Run("stat failure", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		dest := "/out/stat-error.dest"
-		fs := covW1BStatErrorFS{Fs: base, path: dest, err: covW1BStatErr}
+		fs := &hookFS{
+			Fs: base,
+			stat: func(name string) (os.FileInfo, error) {
+				if filepath.Clean(name) == filepath.Clean(dest) {
+					return nil, covW1BStatErr
+				}
+				return base.Stat(name)
+			},
+		}
 		d := covW1BDownloader(fs)
 
 		_, _, err := d.installOverwriting(context.Background(), "/out/staged", dest, downloadLedger{})
@@ -257,7 +230,7 @@ func TestInstallOverwriting_CoverageW1B(t *testing.T) {
 		staged := "/out/record-restore.staged"
 		require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
 		require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
-		fs := covW1BInstallFS{Fs: base, dest: dest, failRestore: true}
+		fs := newCovW1BInstallFS(base, dest, "", false, true)
 		d := covW1BDownloader(fs)
 		recorder := &covW1BRecorder{recordErr: covW1BRecordErr}
 
@@ -277,7 +250,7 @@ func TestInstallOverwriting_CoverageW1B(t *testing.T) {
 		staged := "/out/swap-restore.staged"
 		require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
 		require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
-		fs := covW1BInstallFS{Fs: base, dest: dest, staged: staged, failReplace: true, failRestore: true}
+		fs := newCovW1BInstallFS(base, dest, staged, true, true)
 		d := covW1BDownloader(fs)
 		recorder := &covW1BRecorder{}
 
@@ -296,7 +269,7 @@ func TestInstallOverwriting_CoverageW1B(t *testing.T) {
 		staged := "/out/swap-release.staged"
 		require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
 		require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
-		fs := covW1BInstallFS{Fs: base, dest: dest, staged: staged, failReplace: true}
+		fs := newCovW1BInstallFS(base, dest, staged, true, false)
 		d := covW1BDownloader(fs)
 		recorder := &covW1BRecorder{releaseErr: covW1BReleaseErr}
 
@@ -308,18 +281,6 @@ func TestInstallOverwriting_CoverageW1B(t *testing.T) {
 		require.NoError(t, readErr)
 		require.Equal(t, []byte("old"), got)
 	})
-}
-
-type covW1BPosterInstallFailureFS struct {
-	afero.Fs
-	dest string
-}
-
-func (f covW1BPosterInstallFailureFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(oldname, ".crop.tmp") {
-		return covW1BSwapErr
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func covW1BPosterServer() *httptest.Server {
@@ -349,7 +310,15 @@ func TestDownloadPoster_CoverageW1B(t *testing.T) {
 		dest := "/out/COV-W1B-poster.jpg"
 		require.NoError(t, base.MkdirAll(destDir, 0o755))
 		require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
-		fs := covW1BPosterInstallFailureFS{Fs: base, dest: dest}
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(oldname, ".crop.tmp") {
+					return covW1BSwapErr
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 		d := covW1BPosterDownloader(fs, server.Client())
 		recorder := &covW1BRecorder{}
 		movie := &models.Movie{ID: "COV-W1B", Poster: models.PosterState{

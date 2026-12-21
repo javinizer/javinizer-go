@@ -18,22 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w45ChmodFailFs fails only Chmod so the strict mode-restoration cleanup path
-// in CreateExclusiveStagingFile is reachable on a virtual filesystem (the w7b
-// double lives in a !windows-tagged file and cannot be reused here).
-type w45ChmodFailFs struct {
-	afero.Fs
-}
-
-func (f w45ChmodFailFs) Chmod(_ string, _ os.FileMode) error {
-	return errors.New("injected w45 chmod failure")
-}
-
 // Virtual fallback leg: no kernel identity channel exists, so the failure leg
 // keeps the plain close+remove against the stored spelling — the failed
 // staging attempt must not leak the staged name.
 func TestCreateExclusiveStagingFileW45_VirtualFsCleansUp(t *testing.T) {
-	fs := w45ChmodFailFs{Fs: afero.NewMemMapFs()}
+	fs := &hookFS{
+		Fs:    afero.NewMemMapFs(),
+		chmod: func(string, os.FileMode) error { return errors.New("injected w45 chmod failure") },
+	}
 	require.NoError(t, fs.MkdirAll("/out", 0o755))
 
 	staged, file, err := CreateExclusiveStagingFile(fs, "/out/poster.jpg", ".rstr", 1, 0o666)

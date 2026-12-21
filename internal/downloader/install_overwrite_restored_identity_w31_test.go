@@ -199,7 +199,7 @@ func TestRemoveRollbackBackupW31_OwnershipLegs(t *testing.T) {
 	t.Run("indeterminate inspect keeps ownership", func(t *testing.T) {
 		fs, backup, copied := setup(t)
 		sentinel := errors.New("w31 stat wedged")
-		err := quarantineAndRemoveVerifiedRollbackBackup(&w25StatErrFs{Fs: fs, victim: backup, err: sentinel}, backup, copied, "w31")
+		err := quarantineAndRemoveVerifiedRollbackBackup(newW25StatErrFs(fs, backup, sentinel), backup, copied, "w31")
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, []byte("copied bytes"), readW31(t, fs, backup), "nothing was removed")
 	})

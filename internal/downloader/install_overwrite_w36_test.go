@@ -41,45 +41,31 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w36SwapOnCloseFile replays the foreign writer landing inside the
-// claim→move window: immediately after the reservation handle closes (the
-// exact instant claimOverwriteBackupPath returns control), the placeholder
-// is removed and a FOREIGN file with real bytes is planted at the same name.
-type w36SwapOnCloseFile struct {
-	afero.File
-	fs    afero.Fs
-	name  string
-	plant []byte
-}
-
-func (f w36SwapOnCloseFile) Close() error {
-	err := f.File.Close()
-	if err != nil {
-		return err
-	}
-	_ = f.fs.Remove(f.name)
-	return afero.WriteFile(f.fs, f.name, f.plant, 0o600)
-}
-
-// w36ReservationSwapFs wraps reservation creates of backup-candidate names:
-// up to swaps claims hand back swap-on-close files (-1 = every claim).
-type w36ReservationSwapFs struct {
-	afero.Fs
-	swaps   int
-	swapped []string
-	plant   []byte
-}
-
-func (f *w36ReservationSwapFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && f.swaps != 0 && flag&os.O_EXCL != 0 && strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
-		f.swapped = append(f.swapped, name)
-		if f.swaps > 0 {
-			f.swaps--
-		}
-		return w36SwapOnCloseFile{File: file, fs: f.Fs, name: name, plant: f.plant}, nil
-	}
-	return file, err
+func newW36ReservationSwapFs(base afero.Fs, swaps int, plant []byte) (*hookFS, *[]string) {
+	var swapped []string
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && swaps != 0 && flag&os.O_EXCL != 0 && strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
+				swapped = append(swapped, name)
+				if swaps > 0 {
+					swaps--
+				}
+				return &hookFile{
+					File: file,
+					close: func() error {
+						if cerr := file.Close(); cerr != nil {
+							return cerr
+						}
+						_ = base.Remove(name)
+						return afero.WriteFile(base, name, plant, 0o600)
+					},
+				}, nil
+			}
+			return file, err
+		},
+	}, &swapped
 }
 
 // The finding's headline: a foreign writer displacing the reservation inside
@@ -96,7 +82,7 @@ func TestInstallOverwritingW36_ReservationSwapClimbsForeignSurvives(t *testing.T
 	require.NoError(t, afero.WriteFile(base, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w36ReservationSwapFs{Fs: base, swaps: 1, plant: []byte("foreign reservation occupant")}
+	fs, swapped := newW36ReservationSwapFs(base, 1, []byte("foreign reservation occupant"))
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	skipped, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -105,12 +91,12 @@ func TestInstallOverwritingW36_ReservationSwapClimbsForeignSurvives(t *testing.T
 	require.NoError(t, err, "the displaced claim climbs to a fresh name — the install itself proceeds")
 	require.False(t, skipped)
 	require.True(t, replaced)
-	require.Len(t, fs.swapped, 1, "exactly one claim was displaced")
-	require.Equal(t, "foreign reservation occupant", string(mustReadDownloaderW7(t, base, fs.swapped[0])),
+	require.Len(t, *swapped, 1, "exactly one claim was displaced")
+	require.Equal(t, "foreign reservation occupant", string(mustReadDownloaderW7(t, base, (*swapped)[0])),
 		"the foreign occupant at the displaced name is byte-intact — never displaced by OUR move")
 	records := recorder.get()
 	require.Len(t, records, 1)
-	require.NotEqual(t, fs.swapped[0], records[0].backupPath, "the journal points at the FRESH name")
+	require.NotEqual(t, (*swapped)[0], records[0].backupPath, "the journal points at the FRESH name")
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, base, records[0].backupPath)),
 		"the previous destination bytes were set aside on the fresh name")
 	require.Equal(t, "new", string(mustReadDownloaderW7(t, base, dest)))
@@ -129,7 +115,7 @@ func TestInstallOverwritingW36_ReservationSwapExhaustionRefusesCollision(t *test
 	require.NoError(t, afero.WriteFile(base, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w36ReservationSwapFs{Fs: base, swaps: -1, plant: []byte("f")}
+	fs, swapped := newW36ReservationSwapFs(base, -1, []byte("f"))
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -139,7 +125,7 @@ func TestInstallOverwritingW36_ReservationSwapExhaustionRefusesCollision(t *test
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision,
 		"a reservation proven foreign is the collision class, climbed to exhaustion")
 	require.True(t, replaced)
-	require.Len(t, fs.swapped, backupNameClaimTries, "the bound is the claim bound")
+	require.Len(t, *swapped, backupNameClaimTries, "the bound is the claim bound")
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)), "destination untouched")
 	require.Empty(t, recorder.get(), "a refused set-aside never arms the ledger")
 	_, markerErr := base.Stat(fsutil.ReplacementBusyPath(dest))
@@ -159,28 +145,23 @@ func TestOverwriteBackupReservationW36_LookasideLegs(t *testing.T) {
 	require.NoError(t, overwriteBackupReservationStillOurs(base, placeholder, info),
 		"the untouched claimed placeholder verifies")
 
-	err = overwriteBackupReservationStillOurs(&w36LstatFailOnMissingFs{Fs: base, victim: placeholder}, placeholder, info)
+	err = overwriteBackupReservationStillOurs(&hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if name == placeholder {
+				return nil, false, errors.New("w36 reservation lstat wedged")
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, serr := base.Stat(name)
+			return info, false, serr
+		},
+	}, placeholder, info)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "inspect backup reservation")
 	err = overwriteBackupReservationStillOurs(base, "/w36h/never-existed", info)
 	require.Error(t, err, "a vanished reservation never verifies (ENOENT is indeterminate here)")
-}
-
-// w36LstatFailOnMissingFs forces the reservation lookup error leg.
-type w36LstatFailOnMissingFs struct {
-	afero.Fs
-	victim string
-}
-
-func (f *w36LstatFailOnMissingFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		return nil, false, errors.New("w36 reservation lstat wedged")
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // POSIX-only identity leg: a same-size (0-byte), same-mtime substitute at the
@@ -224,7 +205,19 @@ func TestInstallOverwritingW36_ClaimStatFailureDropsPlaceholder(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
 	sentinel := errors.New("w36 reservation stat wedged")
-	fs := &w36StatFailOpenFs{Fs: base, err: sentinel}
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && flag&os.O_EXCL != 0 && strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
+				return &hookFile{
+					File: file,
+					stat: func() (os.FileInfo, error) { return nil, sentinel },
+				}, nil
+			}
+			return file, err
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -248,26 +241,4 @@ func TestInstallOverwritingW36_ClaimStatFailureDropsPlaceholder(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, kept, "the unproven reservation is retained for manual cleanup, never unlinked blind")
-}
-
-// w36StatFailOpenFs fails the Stat of every freshly-claimed backup
-// reservation (the claim's post-create identity capture).
-type w36StatFailOpenFs struct {
-	afero.Fs
-	err error
-}
-
-type w36StatFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w36StatFailFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-func (f *w36StatFailOpenFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && flag&os.O_EXCL != 0 && strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
-		return w36StatFailFile{File: file, err: f.err}, nil
-	}
-	return file, err
 }

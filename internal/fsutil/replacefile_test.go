@@ -12,30 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// rejectExistingRenameFS mimics a Windows-style rename that refuses existing
-// destinations (ReplaceFile on virtual FS must surface the failure and keep
-// the pre-existing bytes).
-type rejectExistingRenameFS struct {
-	afero.Fs
-}
-
-func (f rejectExistingRenameFS) Rename(oldname, newname string) error {
-	if _, err := f.Fs.Stat(newname); err == nil {
-		return errors.New("replace existing destination rejected")
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-type recordingRenameFS struct {
-	afero.Fs
-	calls atomic.Int32
-}
-
-func (f *recordingRenameFS) Rename(oldname, newname string) error {
-	f.calls.Add(1)
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestReplaceFile_ReplacesExistingOnVirtualFS(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/output/source.tmp", []byte("new"), 0644))
@@ -51,12 +27,19 @@ func TestReplaceFile_ReplacesExistingOnVirtualFS(t *testing.T) {
 
 func TestReplaceFile_DispatchesToWrappedBackend(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &recordingRenameFS{Fs: base}
+	var calls atomic.Int32
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			calls.Add(1)
+			return base.Rename(oldname, newname)
+		},
+	}
 	require.NoError(t, afero.WriteFile(fs, "/output/source.tmp", []byte("new"), 0644))
 	require.NoError(t, afero.WriteFile(fs, "/output/destination.jpg", []byte("old"), 0644))
 
 	require.NoError(t, ReplaceFile(fs, "/output/source.tmp", "/output/destination.jpg"))
-	assert.Equal(t, int32(1), fs.calls.Load())
+	assert.Equal(t, int32(1), calls.Load())
 	got, err := afero.ReadFile(base, "/output/destination.jpg")
 	require.NoError(t, err)
 	assert.Equal(t, []byte("new"), got)
@@ -64,7 +47,15 @@ func TestReplaceFile_DispatchesToWrappedBackend(t *testing.T) {
 
 func TestReplaceFile_FailurePreservesDestination(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := rejectExistingRenameFS{Fs: base}
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if _, err := base.Stat(newname); err == nil {
+				return errors.New("replace existing destination rejected")
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	require.NoError(t, afero.WriteFile(base, "/output/source.tmp", []byte("new"), 0644))
 	old := []byte("old")
 	require.NoError(t, afero.WriteFile(base, "/output/destination.jpg", old, 0644))

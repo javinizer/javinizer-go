@@ -15,19 +15,12 @@ import (
 // unsupported: restore rename wedged" as TEXT while errors.Is(err, wedge)
 // failed. These tests drive the wedge through that exact chain on the host.
 
-type w13RenameWedgeFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w13RenameWedgeFs) Rename(_, _ string) error { return f.err }
-
-// The non-OsFs ReplaceFile leg (shared across build tags via
-// replaceFileVirtualFallback) must keep BOTH sentinels unwrap-reachable:
-// the refusal classification and the filesystem's original wedge.
 func TestReplaceFileW13_VirtualFallbackKeepsBothErrorsUnwrappable(t *testing.T) {
 	wedge := errors.New("restore rename wedged")
-	fs := &w13RenameWedgeFs{Fs: afero.NewMemMapFs(), err: wedge}
+	fs := &hookFS{
+		Fs:     afero.NewMemMapFs(),
+		rename: func(_, _ string) error { return wedge },
+	}
 
 	err := replaceFileVirtualFallback(fs, "/out/staged.rstr.3", "/out/poster.jpg.dlbusy")
 	require.Error(t, err)
@@ -60,7 +53,7 @@ func TestReplaceFileW13_VirtualFallbackSuccessReplacesDestination(t *testing.T) 
 func TestReplacementBusyW13_RestoreRenameWedgeSurvivesEveryWrapLayer(t *testing.T) {
 	base, path, takeover, content := newW28TakeoverFixture(t, false)
 	wedge := errors.New("restore rename wedged")
-	fs := &w28RenameFailureFs{Fs: base, oldPath: takeover, newPath: path, err: wedge}
+	fs := newW28RenameFailureFs(base, takeover, path, wedge)
 
 	err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.ErrorIs(t, err, wedge, "the wedge stays unwrap-reachable through every intermediate wrap layer")

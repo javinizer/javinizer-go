@@ -31,31 +31,18 @@ func (i restoreStubInfo) ModTime() time.Time { return i.modTime }
 func (i restoreStubInfo) IsDir() bool        { return i.mode.IsDir() }
 func (i restoreStubInfo) Sys() any           { return i.sys }
 
-type restoreStubFile struct {
-	afero.File
-	statInfo os.FileInfo
-	statErr  error
-}
-
-func (f restoreStubFile) Stat() (os.FileInfo, error) {
-	if f.statErr != nil || f.statInfo != nil {
-		return f.statInfo, f.statErr
+func newRestoreLstatStubFS(base afero.Fs, lstatFn func(string) (os.FileInfo, error)) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if lstatFn != nil {
+				info, err := lstatFn(name)
+				return info, true, err
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
 	}
-	return f.File.Stat()
-}
-
-type restoreLstatStubFS struct {
-	afero.Fs
-	lstatFn func(string) (os.FileInfo, error)
-}
-
-func (f restoreLstatStubFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.lstatFn != nil {
-		info, err := f.lstatFn(name)
-		return info, true, err
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 func TestRestoreSourceRefusedErrorAndLstat(t *testing.T) {
@@ -69,7 +56,7 @@ func TestRestoreSourceRefusedErrorAndLstat(t *testing.T) {
 	require.NoError(t, lerr)
 	assert.Equal(t, int64(2), info.Size())
 
-	stub := restoreLstatStubFS{Fs: mem}
+	stub := newRestoreLstatStubFS(mem, nil)
 	info2, lerr2 := LstatIfPossible(stub, "/f.txt")
 	require.NoError(t, lerr2)
 	assert.Equal(t, int64(2), info2.Size())
@@ -117,15 +104,15 @@ func TestOpenVerifiedRegularFileBranches(t *testing.T) {
 	})
 
 	t.Run("nil file info refused", func(t *testing.T) {
-		fs := restoreLstatStubFS{Fs: mem, lstatFn: func(string) (os.FileInfo, error) { return nil, nil }}
+		fs := newRestoreLstatStubFS(mem, func(string) (os.FileInfo, error) { return nil, nil })
 		_, _, _, err := OpenVerifiedRegularFile(baseSpec(fs, "/ok.txt"))
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	})
 
 	t.Run("symlink refused", func(t *testing.T) {
-		fs := restoreLstatStubFS{Fs: mem, lstatFn: func(string) (os.FileInfo, error) {
+		fs := newRestoreLstatStubFS(mem, func(string) (os.FileInfo, error) {
 			return restoreStubInfo{mode: os.ModeSymlink}, nil
-		}}
+		})
 		_, _, _, err := OpenVerifiedRegularFile(baseSpec(fs, "/ok.txt"))
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 		assert.Contains(t, err.Error(), "backup is a symlink")
@@ -138,13 +125,13 @@ func TestOpenVerifiedRegularFileBranches(t *testing.T) {
 
 	t.Run("open error with symlink recheck", func(t *testing.T) {
 		calls := 0
-		fs := restoreLstatStubFS{Fs: mem, lstatFn: func(string) (os.FileInfo, error) {
+		fs := newRestoreLstatStubFS(mem, func(string) (os.FileInfo, error) {
 			calls++
 			if calls == 1 {
 				return restoreStubInfo{mode: 0o644}, nil
 			}
 			return restoreStubInfo{mode: os.ModeSymlink}, nil
-		}}
+		})
 		spec := baseSpec(fs, "/ok.txt")
 		spec.RecheckSymlinkOnErr = true
 		spec.OpenFn = func(afero.Fs, string) (afero.File, error) { return nil, errors.New("eloop") }
@@ -164,7 +151,10 @@ func TestOpenVerifiedRegularFileBranches(t *testing.T) {
 		spec := baseSpec(mem, "/ok.txt")
 		spec.OpenFn = func(f afero.Fs, p string) (afero.File, error) {
 			raw, oerr := f.Open(p)
-			return restoreStubFile{File: raw, statErr: errors.New("fstat boom")}, oerr
+			return &hookFile{
+				File: raw,
+				stat: func() (os.FileInfo, error) { return nil, errors.New("fstat boom") },
+			}, oerr
 		}
 		_, _, _, err := OpenVerifiedRegularFile(spec)
 		require.ErrorContains(t, err, "fstat boom")
@@ -174,7 +164,10 @@ func TestOpenVerifiedRegularFileBranches(t *testing.T) {
 		spec := baseSpec(mem, "/ok.txt")
 		spec.OpenFn = func(f afero.Fs, p string) (afero.File, error) {
 			raw, oerr := f.Open(p)
-			return restoreStubFile{File: raw, statInfo: restoreStubInfo{mode: os.ModeDir}}, oerr
+			return &hookFile{
+				File: raw,
+				stat: func() (os.FileInfo, error) { return restoreStubInfo{mode: os.ModeDir}, nil },
+			}, oerr
 		}
 		_, _, _, err := OpenVerifiedRegularFile(spec)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
@@ -350,18 +343,12 @@ func TestOpenVerifiedRegularFile_OsFsSymlinkAndDevIno(t *testing.T) {
 	}
 
 	type symlinkOpenFS struct{ afero.Fs }
-	_, oerr := OpenRestoreSourceNoFollow(openNoFollowErrFS{Fs: osfs, err: ErrOpenNoFollowSymlink}, a, refuse)
+	_, oerr := OpenRestoreSourceNoFollow(&hookFS{
+		Fs:       osfs,
+		openFile: func(string, int, os.FileMode) (afero.File, error) { return nil, ErrOpenNoFollowSymlink },
+	}, a, refuse)
 	require.ErrorIs(t, oerr, ErrRestoreSourceRefused)
 	_ = symlinkOpenFS{}
-}
-
-type openNoFollowErrFS struct {
-	afero.Fs
-	err error
-}
-
-func (f openNoFollowErrFS) OpenFile(string, int, os.FileMode) (afero.File, error) {
-	return nil, f.err
 }
 
 func mustStat(t *testing.T, p string) os.FileInfo {

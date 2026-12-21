@@ -32,23 +32,20 @@ func w19UVFixture(t *testing.T, dir, content string) (afero.Fs, string, os.FileI
 	return base, name, info
 }
 
-// w19SrcVanishOnVacateFs removes the source name just before the no-replace
-// vacate rename lands — the publish rename answers ENOENT (the verified
-// object vanished under the bound unlink).
-type w19SrcVanishOnVacateFs struct {
-	afero.Fs
-	src  string
-	done bool
-}
-
-func (f *w19SrcVanishOnVacateFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.src && strings.Contains(newname, ".vac.") {
-		f.done = true
-		if err := f.Fs.Remove(oldname); err != nil {
-			return err
-		}
+func newW19SrcVanishOnVacateFs(base afero.Fs, src string) *hookFS {
+	var done bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done && oldname == src && strings.Contains(newname, ".vac.") {
+				done = true
+				if err := base.Remove(oldname); err != nil {
+					return err
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The terminal-name reservation failure (claimTakeAsideVacName) refuses
@@ -70,7 +67,7 @@ func TestUnlinkVerifiedW19_ClaimFailureRefuses(t *testing.T) {
 // object never moved, the foreign occupant is preserved.
 func TestUnlinkVerifiedW19_ReleaseFailureForeignRetains(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-rel", "verified bytes")
-	fs := &w43VacClaimCloseFs{Fs: base, plant: []byte("foreign swap at the terminal claim")}
+	fs := newW43VacClaimCloseFs(base, []byte("foreign swap at the terminal claim"), false)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
@@ -82,7 +79,7 @@ func TestUnlinkVerifiedW19_ReleaseFailureForeignRetains(t *testing.T) {
 // refuses the vacate — everything preserved byte-intact.
 func TestUnlinkVerifiedW19_VacateCollisionRefuses(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-coll", "verified bytes")
-	fs := &w43PlantAfterVacReleaseFs{Fs: base, plant: []byte("racer owning the fresh terminal draw")}
+	fs := newW43PlantAfterVacReleaseFs(base, []byte("racer owning the fresh terminal draw"))
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, ErrPublishCollision)
@@ -95,7 +92,7 @@ func TestUnlinkVerifiedW19_VacateCollisionRefuses(t *testing.T) {
 // vanished sentinel — never a consumed removal.
 func TestUnlinkVerifiedW19_VacateVanishedRefuses(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-van", "verified bytes")
-	fs := &w19SrcVanishOnVacateFs{Fs: base, src: name}
+	fs := newW19SrcVanishOnVacateFs(base, name)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideVanished)
@@ -106,7 +103,7 @@ func TestUnlinkVerifiedW19_VacateVanishedRefuses(t *testing.T) {
 // is the typed vanished sentinel.
 func TestUnlinkVerifiedW19_TerminalVanishedRefuses(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-tvan", "verified bytes")
-	fs := &w44VanishVacAfterUnlinkVacateFs{Fs: base, scratch: name}
+	fs := newW44VanishVacAfterUnlinkVacateFs(base, name)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideVanished)
@@ -118,7 +115,7 @@ func TestUnlinkVerifiedW19_TerminalVanishedRefuses(t *testing.T) {
 func TestUnlinkVerifiedW19_TerminalIndeterminateRewinds(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-tind", "verified bytes")
 	sentinel := errors.New("uv terminal lstat wedged")
-	fs := &w43FailPostVacateLookupFs{Fs: base, err: sentinel}
+	fs, _ := newW43FailPostVacateLookupFs(base, sentinel)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, sentinel)
@@ -131,7 +128,7 @@ func TestUnlinkVerifiedW19_TerminalIndeterminateRewinds(t *testing.T) {
 func TestUnlinkVerifiedW19_ForeignTerminalRewinds(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-foreign", "verified bytes")
 	plant := []byte("foreign plant swapped onto the terminal")
-	fs := &w44PlantOnUnlinkVacateRenameFs{Fs: base, scratch: name, plant: plant}
+	fs := newW44PlantOnUnlinkVacateRenameFs(base, name, plant, nil)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
@@ -145,7 +142,7 @@ func TestUnlinkVerifiedW19_ForeignTerminalRewinds(t *testing.T) {
 func TestUnlinkVerifiedW19_WedgedRemoveReclaimedStrands(t *testing.T) {
 	base, name, verified := w19UVFixture(t, "/uv-wedge", "verified bytes")
 	sentinel := errors.New("uv terminal remove wedged")
-	fs := &w44TerminalRemoveFailFs{Fs: base, err: sentinel, fail: -1, plantScratchOnFail: true}
+	fs := newW44TerminalRemoveFailFs(base, sentinel, -1, true)
 
 	err := UnlinkVerified(fs, name, verified)
 	require.ErrorIs(t, err, sentinel)

@@ -68,29 +68,6 @@ func w68WriteJPEG(t *testing.T, fs afero.Fs, path string, width, height int, col
 // inside the producer and the swap does not fire there; the downstream bind's
 // own Lstat is the first lookup, reads the substitute, and refuses typed
 // against the genuine producer record.
-type w68CropPostCloseSwapFs struct {
-	afero.Fs
-	poster  string
-	plant   []byte
-	mu      sync.Mutex
-	swapped bool
-}
-
-func (f *w68CropPostCloseSwapFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	f.mu.Lock()
-	if !f.swapped && filepath.Clean(name) == filepath.Clean(f.poster) {
-		f.swapped = true
-		_ = f.Fs.Rename(name, name+".hidden")
-		_ = afero.WriteFile(f.Fs, name, f.plant, 0o644)
-	}
-	f.mu.Unlock()
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // TestCropProducerW68_PreCloseFstatSurvivesPostCloseSubstitution (F1): the
 // crop producer captures the written object's identity FROM THE OPEN HANDLE
 // before close, so a substitute rotated onto the name inside the
@@ -109,12 +86,30 @@ func TestCropProducerW68_PreCloseFstatSurvivesPostCloseSubstitution(t *testing.T
 			w68WriteJPEG(t, fs, cover, 1000, 600, color.White) // landscape → right-side crop
 
 			plant := []byte("w68 post-close substitute — foreign bytes")
-			swapFs := &w68CropPostCloseSwapFs{Fs: fs, poster: poster, plant: plant}
+			var mu sync.Mutex
+			swapped := false
+			swapFs := &hookLstaterFS{
+				hookFS: hookFS{Fs: fs},
+				lstat: func(name string) (os.FileInfo, bool, error) {
+					mu.Lock()
+					if !swapped && filepath.Clean(name) == filepath.Clean(poster) {
+						swapped = true
+						_ = fs.Rename(name, name+".hidden")
+						_ = afero.WriteFile(fs, name, plant, 0o644)
+					}
+					mu.Unlock()
+					if ls, ok := fs.(afero.Lstater); ok {
+						return ls.LstatIfPossible(name)
+					}
+					info, err := fs.Stat(name)
+					return info, false, err
+				},
+			}
 
 			cropInfo, err := imageutil.RenderPosterFromCover(swapFs, cover, poster, 0, mode)
 			require.NoError(t, err)
 			require.NotNil(t, cropInfo)
-			require.False(t, swapFs.swapped, "the crop producer captured the identity from the open handle — no post-close lookup ran")
+			require.False(t, swapped, "the crop producer captured the identity from the open handle — no post-close lookup ran")
 
 			producer := installedIdentityFromFileInfo(cropInfo)
 			require.True(t, producer.known)

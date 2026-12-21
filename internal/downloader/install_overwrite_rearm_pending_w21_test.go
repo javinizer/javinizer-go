@@ -71,35 +71,6 @@ func TestRollbackRearmPendingKindW21_Trichotomy(t *testing.T) {
 	}
 }
 
-// w21RearmPublishCompletedFs fails the staged-install rename (driving the
-// rollback chain, the covW14B posture) AND makes the re-arm's no-replace
-// publish SUCCEED (the staged copy is renamed onto the backup name through
-// the real filesystem) while reporting fsutil.ErrPublishCompleted — the
-// POSIX hard-link fallback's "cleanup failed, rollback also failed" leg
-// replayed at the fs seam on a virtual filesystem. The re-arm publish is
-// keyed by its staged source (".dlrstr.") renaming INTO a ".dlbak." backup
-// name; the set-aside handoff (dest → backup placeholder) renames from the
-// destination itself and never trips the wedge.
-type w21RearmPublishCompletedFs struct {
-	afero.Fs
-	dest  string
-	fired bool
-}
-
-func (f *w21RearmPublishCompletedFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(oldname, ".tmp") {
-		return covW14BInstallErr
-	}
-	if !f.fired && strings.Contains(filepath.Base(oldname), ".dlrstr.") && strings.Contains(filepath.Base(newname), backupSuffixForDest) {
-		f.fired = true
-		if err := f.Fs.Rename(oldname, newname); err != nil {
-			return err
-		}
-		return fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w", oldname, newname, fsutil.ErrPublishCompleted)
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 // REPLACE leg: the publish-completed re-arm failure marks the entry
 // CLEAN-pending (the backup name carries this operation's own bytes), the
 // rolled-back destination is intact, and the owned backup survives for the
@@ -111,13 +82,29 @@ func TestInstallOverwritingW21_ReplaceLegPublishCompletedMarksCleanPending(t *te
 	dest, staged := w19SetupReplace(t, base, dir)
 
 	recorder := &covW14BReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, releaseErr: covW14BReleaseErr}
-	fs := &w21RearmPublishCompletedFs{Fs: base, dest: dest}
+	var fired bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(oldname, ".tmp") {
+				return covW14BInstallErr
+			}
+			if !fired && strings.Contains(filepath.Base(oldname), ".dlrstr.") && strings.Contains(filepath.Base(newname), backupSuffixForDest) {
+				fired = true
+				if err := base.Rename(oldname, newname); err != nil {
+					return err
+				}
+				return fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w", oldname, newname, fsutil.ErrPublishCompleted)
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
 	_, _, err := d.installOverwriting(context.Background(), staged, dest,
 		downloadLedger{opID: "w21-pubdone", recorder: recorder})
 	require.ErrorIs(t, err, covW14BInstallErr, "the rollback error stays the surfaced failure")
-	require.True(t, fs.fired, "the publish-completed wedge fired on the re-arm's publish")
+	require.True(t, fired, "the publish-completed wedge fired on the re-arm's publish")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the entry stays journaled — it converts instead of staying armed")
@@ -136,25 +123,6 @@ func TestInstallOverwritingW21_ReplaceLegPublishCompletedMarksCleanPending(t *te
 	require.Contains(t, logs.String(), "marked restore-pending (clean)")
 }
 
-// w21SecondStagingFailFs wedges ONLY the re-arm's staging open: the FIRST
-// exclusive ".dlrstr." staging open (the install-confirm rollback restore's
-// staged copy) passes; the second (the re-arm's) fails — a NON-refusal,
-// pre-publish failure leaving the backup name absent.
-type w21SecondStagingFailFs struct {
-	afero.Fs
-	opens int
-}
-
-func (f *w21SecondStagingFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(filepath.Base(name), ".dlrstr.") && flag&os.O_CREATE != 0 {
-		f.opens++
-		if f.opens > 1 {
-			return nil, errors.New("w21 re-arm staging open wedged")
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 // CONFIRM leg mirror: confirm fails, the rollback restore succeeds, the
 // release retract fails, and the re-arm's staging OPEN wedges — the entry
 // converts to rearm_refused pending, the destination stays the restored
@@ -165,7 +133,19 @@ func TestInstallOverwritingW21_ConfirmLegStagingOpenFailureMarksRearmRefusedPend
 	dir := "/out/W21-CNPLAIN"
 	dest, staged := w19SetupReplace(t, base, dir)
 
-	fs := &w21SecondStagingFailFs{Fs: base}
+	var opens int
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(filepath.Base(name), ".dlrstr.") && flag&os.O_CREATE != 0 {
+				opens++
+				if opens > 1 {
+					return nil, errors.New("w21 re-arm staging open wedged")
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	recorder := &confirmAndReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, err: errors.New("w21 confirm outage")}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -173,7 +153,7 @@ func TestInstallOverwritingW21_ConfirmLegStagingOpenFailureMarksRearmRefusedPend
 		downloadLedger{opID: "w21-cnplain", recorder: recorder})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "install-confirm")
-	require.Equal(t, 2, fs.opens, "rollback restore staged once, re-arm staging wedged second")
+	require.Equal(t, 2, opens, "rollback restore staged once, re-arm staging wedged second")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the entry converts instead of staying armed against an absent name")
@@ -206,7 +186,7 @@ func TestInstallOverwritingW21_PlainFailureMarkFailureOnTopKeepsArmedResidue(t *
 	dir := "/out/W21-PLAIN-TRIPLE"
 	dest, staged := w19SetupReplace(t, base, dir)
 
-	fs := &covW14BRearmFailureFS{Fs: base, dest: dest} // plain ".dlrstr." staging-open wedge
+	fs := newCovW14BRearmFailureFS(base, dest) // plain ".dlrstr." staging-open wedge
 	markErr := errors.New("w21 marker persistence wedged")
 	recorder := &w19MarkFailLedger{
 		covW14BReleaseFailingLedger: &covW14BReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, releaseErr: covW14BReleaseErr},

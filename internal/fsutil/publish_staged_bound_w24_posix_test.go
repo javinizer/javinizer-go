@@ -28,20 +28,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w24SeekErrFile fails Seek so publishStagedBoundRestream's probe leg is
-// replayed without wedging a real descriptor.
-type w24SeekErrFile struct {
-	afero.File
-	err error
-}
-
-func (f w24SeekErrFile) Seek(int64, int) (int64, error) { return 0, f.err }
-
-// The production restream seam's seek leg: a descriptor whose rewind fails
-// propagates the error before any byte moves.
 func TestPublishStagedBoundRestreamW24_SeekFailurePropagates(t *testing.T) {
 	seekErr := errors.New("w24 restream seek failure")
-	err := publishStagedBoundRestream(w24SeekErrFile{err: seekErr}, nil)
+	err := publishStagedBoundRestream(&hookFile{seek: func(int64, int) (int64, error) { return 0, seekErr }}, nil)
 	require.ErrorIs(t, err, seekErr)
 }
 
@@ -71,36 +60,25 @@ func TestPublishStagedBoundW24_VirtualLegTimesErrorPassthrough(t *testing.T) {
 	require.Equal(t, 0, published, "no publish ran after the failed times leg")
 }
 
-// w24CloseErrFs wraps MemMapFs and fails Close on staging handles.
-type w24CloseErrFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w24CloseErrFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	fh, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || !strings.Contains(name, ".rstr.") {
-		return fh, err
-	}
-	return &w24CloseErrFile{File: fh, err: f.err}, nil
-}
-
-type w24CloseErrFile struct {
-	afero.File
-	err error
-}
-
-func (f *w24CloseErrFile) Close() error {
-	_ = f.File.Close()
-	return f.err
-}
-
-// A mem-handle close failure on the virtual leg wraps as
-// ErrPublishStagedClose: nothing was published and the staged name stays put.
 func TestPublishStagedBoundW24_VirtualLegCloseErrorWrapsTyped(t *testing.T) {
 	closeErr := errors.New("w24 staged close failure")
 	inner := afero.NewMemMapFs()
-	fs := &w24CloseErrFs{Fs: inner, err: closeErr}
+	fs := &hookFS{
+		Fs: inner,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			fh, err := inner.OpenFile(name, flag, perm)
+			if err != nil || !strings.Contains(name, ".rstr.") {
+				return fh, err
+			}
+			return &hookFile{
+				File: fh,
+				close: func() error {
+					_ = fh.Close()
+					return closeErr
+				},
+			}, nil
+		},
+	}
 	dest := "/out/w24-virtual-close/poster.jpg"
 	staged, fh := w30Stage(t, fs, dest, ".rstr", 0o644)
 

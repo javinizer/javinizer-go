@@ -51,7 +51,14 @@ func TestCloseStagedW29_VirtualFsTimesLandAfterClose(t *testing.T) {
 func TestCloseStagedW29_ApplyTimesFalseRunsNoTimesLeg(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/out/W29-NOTIMES", 0o755))
-	fs := &w29CountingChtimesFs{Fs: base}
+	calls := 0
+	fs := &hookFS{
+		Fs: base,
+		chtimes: func(name string, atime, mtime time.Time) error {
+			calls++
+			return base.Chtimes(name, atime, mtime)
+		},
+	}
 
 	staged, fh, err := CreateExclusiveStagingFile(fs, "/out/W29-NOTIMES/poster.jpg", ".rstr", 1, 0o644)
 	require.NoError(t, err)
@@ -60,7 +67,7 @@ func TestCloseStagedW29_ApplyTimesFalseRunsNoTimesLeg(t *testing.T) {
 
 	ancient := time.Unix(946684800, 0)
 	require.NoError(t, CloseStaged(fs, staged, fh, ancient, ancient, false))
-	require.Zero(t, fs.calls, "applyTimes=false must not run any times leg")
+	require.Zero(t, calls, "applyTimes=false must not run any times leg")
 
 	info, err := base.Stat(staged)
 	require.NoError(t, err)
@@ -74,7 +81,14 @@ func TestCloseStagedW29_VirtualTimesFailureIsTyped(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/out/W29-TIMESFAIL", 0o755))
 	wedge := errors.New("w29 staged chtimes wedged")
-	fs := &w29CountingChtimesFs{Fs: base, err: wedge}
+	calls := 0
+	fs := &hookFS{
+		Fs: base,
+		chtimes: func(string, time.Time, time.Time) error {
+			calls++
+			return wedge
+		},
+	}
 
 	staged, fh, err := CreateExclusiveStagingFile(fs, "/out/W29-TIMESFAIL/poster.jpg", ".rstr", 1, 0o644)
 	require.NoError(t, err)
@@ -86,23 +100,8 @@ func TestCloseStagedW29_VirtualTimesFailureIsTyped(t *testing.T) {
 	require.ErrorAs(t, err, &timesErr, "the times leg is typed for the caller's error text")
 	require.ErrorIs(t, err, wedge, "the wedge stays unwrap-reachable")
 	require.Equal(t, staged, timesErr.Staged)
-	require.Equal(t, 1, fs.calls, "exactly one times application was attempted")
+	require.Equal(t, 1, calls, "exactly one times application was attempted")
 
 	_, statErr := base.Stat(staged)
 	require.NoError(t, statErr, "the staged inode survives for the caller's cleanup decision")
-}
-
-// w29CountingChtimesFs counts (and optionally wedges) Chtimes calls.
-type w29CountingChtimesFs struct {
-	afero.Fs
-	calls int
-	err   error
-}
-
-func (f *w29CountingChtimesFs) Chtimes(name string, atime, mtime time.Time) error {
-	f.calls++
-	if f.err != nil {
-		return f.err
-	}
-	return f.Fs.Chtimes(name, atime, mtime)
 }

@@ -13,16 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// chmodFailFs fails only Chmod so the strict mode-restoration cleanup path in
-// CreateExclusiveStagingFile is reachable while the exclusive open succeeds.
-type chmodFailFs struct {
-	afero.Fs
-}
-
-func (f chmodFailFs) Chmod(name string, mode os.FileMode) error {
-	return errors.New("injected chmod failure")
-}
-
 func TestCreateExclusiveStagingFileW7B_ExactModeUnderRestrictiveUmask(t *testing.T) {
 	// NOT parallel: syscall.Umask is process-wide for the test window.
 	old := syscall.Umask(0o077)
@@ -53,7 +43,10 @@ func TestCreateExclusiveStagingFileW7B_ModeRestoreFailureCleansUp(t *testing.T) 
 	t.Cleanup(func() { syscall.Umask(old) })
 	base := afero.NewOsFs()
 	dir := t.TempDir()
-	fs := chmodFailFs{Fs: base}
+	fs := &hookFS{
+		Fs:    base,
+		chmod: func(string, os.FileMode) error { return errors.New("injected chmod failure") },
+	}
 
 	dest := filepath.Join(dir, "poster.jpg")
 	staged, file, err := CreateExclusiveStagingFile(fs, dest, ".rstr", 1, 0o666)

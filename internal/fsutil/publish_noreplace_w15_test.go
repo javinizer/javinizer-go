@@ -15,46 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w15RaceAtRenameFs models a foreign writer claiming the destination INSIDE
-// the classify→publish window, plus the refusal the platform's no-replace
-// primitive gives at the rename itself — renameat2(RENAME_NOREPLACE) on
-// Linux, MoveFileExW without MOVEFILE_REPLACE_EXISTING on Windows, link(2)'s
-// EEXIST elsewhere. The racer's bytes land first, then the rename refuses
-// with an exists-class error, exactly once.
-type w15RaceAtRenameFs struct {
-	afero.Fs
-	dst    string
-	racer  []byte
-	landed bool
-}
-
-func (f *w15RaceAtRenameFs) Rename(oldname, newname string) error {
-	if !f.landed && filepath.Clean(newname) == filepath.Clean(f.dst) {
-		f.landed = true
-		if err := afero.WriteFile(f.Fs, f.dst, f.racer, 0o644); err != nil {
-			return err
-		}
-		return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-type w15ClassifyWedgeFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w15ClassifyWedgeFs) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, false, f.err
-}
-
-type w15RenameWedgeFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w15RenameWedgeFs) Rename(_, _ string) error { return f.err }
-
 // An occupied destination on the virtual leg refuses through the typed
 // collision class; both files stay byte-identical.
 func TestPublishNoReplaceW15_VirtualOccupiedDestinationCollides(t *testing.T) {
@@ -94,11 +54,24 @@ func TestPublishNoReplaceW15_VirtualRacerAtRenameCollides(t *testing.T) {
 	dst := "/out/W15-VR/poster.jpg"
 	require.NoError(t, base.MkdirAll("/out/W15-VR", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/out/W15-VR/staged.tmp", []byte("staged"), 0o644))
-	fs := &w15RaceAtRenameFs{Fs: base, dst: dst, racer: []byte("racer-bytes")}
+	var landed bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !landed && filepath.Clean(newname) == filepath.Clean(dst) {
+				landed = true
+				if err := afero.WriteFile(base, dst, []byte("racer-bytes"), 0o644); err != nil {
+					return err
+				}
+				return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 
 	err := PublishNoReplace(fs, "/out/W15-VR/staged.tmp", dst)
 	require.ErrorIs(t, err, ErrPublishCollision, "the exists-class rename refusal maps into the collision class")
-	require.True(t, fs.landed, "the injected race fired")
+	require.True(t, landed, "the injected race fired")
 
 	got, readErr := afero.ReadFile(base, dst)
 	require.NoError(t, readErr)
@@ -115,7 +88,10 @@ func TestPublishNoReplaceW15_VirtualClassifyWedgeFailsClosed(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, "/out/W15-VW/staged.tmp", []byte("staged"), 0o644))
 	require.NoError(t, afero.WriteFile(base, "/out/W15-VW/poster.jpg", []byte("old"), 0o644))
 	wedge := errors.New("w15 classify wedged")
-	fs := &w15ClassifyWedgeFs{Fs: base, err: wedge}
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat:  func(string) (os.FileInfo, bool, error) { return nil, false, wedge },
+	}
 
 	err := PublishNoReplace(fs, "/out/W15-VW/staged.tmp", "/out/W15-VW/poster.jpg")
 	require.ErrorIs(t, err, wedge)
@@ -132,7 +108,10 @@ func TestPublishNoReplaceW15_VirtualRenameWedgeSurfaces(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/out/W15-VX/staged.tmp", []byte("staged"), 0o644))
 	wedge := errors.New("w15 rename wedged")
-	fs := &w15RenameWedgeFs{Fs: base, err: wedge}
+	fs := &hookFS{
+		Fs:     base,
+		rename: func(_, _ string) error { return wedge },
+	}
 
 	err := PublishNoReplace(fs, "/out/W15-VX/staged.tmp", "/out/W15-VX/poster.jpg")
 	require.ErrorIs(t, err, wedge)
