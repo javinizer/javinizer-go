@@ -18,34 +18,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/organizer"
 )
 
-// partialPublishOwnerFs replays the PR #241 P1 owner ambiguity on the shared
-// virtual filesystem: the primed owner's same-volume rename answers EXDEV
-// (forcing the authorized move onto its cross-device leg — stage, bound
-// publish, source cleanup), then the first removal of a non-empty object
-// fails once — the post-publish source-cleanup wedge. The destination by
-// then carries the OWNER's published bytes; both objects stay byte-intact.
-type partialPublishOwnerFs struct {
-	afero.Fs
-	src, dst     string
-	removeFailed atomic.Bool
-}
-
-func (p *partialPublishOwnerFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(p.src) && filepath.Clean(newname) == filepath.Clean(p.dst) {
-		return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
-	}
-	return p.Fs.Rename(oldname, newname)
-}
-
-func (p *partialPublishOwnerFs) Remove(name string) error {
-	if info, err := p.Fs.Stat(name); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-		if p.removeFailed.CompareAndSwap(false, true) {
-			return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
-		}
-	}
-	return p.Fs.Remove(name)
-}
-
 // TestRevertLog_PartialPublishOwner_RevertDragsNoForeignBytes is the PR #241
 // P1 revert-level regression (codex: the partial-published owner's journal
 // must be authored so the revert path never drags another claimant's bytes):
@@ -70,10 +42,25 @@ func TestRevertLog_PartialPublishOwner_RevertDragsNoForeignBytes(t *testing.T) {
 	require.NoError(t, base.MkdirAll("/in", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/in/A.mkv", []byte("a-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(base, "/in/B.mkv", []byte("b-bytes"), 0o644))
-	poison := &partialPublishOwnerFs{
-		Fs:  base,
-		src: "/in/A.mkv",
-		dst: filepath.FromSlash(w241Target),
+	src := "/in/A.mkv"
+	dst := filepath.FromSlash(w241Target)
+	var removeFailed atomic.Bool
+	poison := &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean(src) && filepath.Clean(newname) == filepath.Clean(dst) {
+				return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
+			}
+			return base.Rename(oldname, newname)
+		},
+		onRemove: func(name string) error {
+			if info, err := base.Stat(name); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				if removeFailed.CompareAndSwap(false, true) {
+					return &os.PathError{Op: "remove", Path: name, Err: syscall.EPERM}
+				}
+			}
+			return base.Remove(name)
+		},
 	}
 	org := organizer.NewOrganizer(poison, &organizer.Config{
 		FolderFormat:  "shared",
@@ -101,7 +88,7 @@ func TestRevertLog_PartialPublishOwner_RevertDragsNoForeignBytes(t *testing.T) {
 	// the verified source cleanup — the typed partial-publish ambiguity.
 	resA, errA := org.Organize(ctx, ppCmd("ABC-100", "/in/A.mkv", "A.mkv"))
 	require.Error(t, errA)
-	require.True(t, poison.removeFailed.Load(), "the wedge really fired at the post-publish source removal")
+	require.True(t, removeFailed.Load(), "the wedge really fired at the post-publish source removal")
 	require.NotNil(t, resA)
 	require.Equal(t, w241Target, filepath.ToSlash(resA.NewPath))
 	require.False(t, resA.Moved)

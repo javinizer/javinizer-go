@@ -262,74 +262,66 @@ func TestProxyProfiles_JSON_OutputDownloadProxyReusedStruct(t *testing.T) {
 	}
 }
 
-func TestProxyProfiles_JSON_PerScraperProxyReusedStruct(t *testing.T) {
+func TestProxyProfiles_JSON_PerScraperReusedStruct(t *testing.T) {
 	t.Parallel()
+
+	fields := []struct {
+		name string
+		key  string
+		seed func(map[string]models.ProxyProfile) models.ScraperSettings
+		get  func(*models.ScraperSettings) *models.ProxyConfig
+	}{
+		{
+			name: "proxy",
+			key:  "proxy",
+			seed: func(p map[string]models.ProxyProfile) models.ScraperSettings {
+				return models.ScraperSettings{Proxy: &models.ProxyConfig{Profiles: p}}
+			},
+			get: func(ss *models.ScraperSettings) *models.ProxyConfig { return ss.Proxy },
+		},
+		{
+			name: "download_proxy",
+			key:  "download_proxy",
+			seed: func(p map[string]models.ProxyProfile) models.ScraperSettings {
+				return models.ScraperSettings{DownloadProxy: &models.ProxyConfig{Profiles: p}}
+			},
+			get: func(ss *models.ScraperSettings) *models.ProxyConfig { return ss.DownloadProxy },
+		},
+	}
 
 	cases := []struct {
 		name     string
-		json     string
+		body     string
 		wantKeys []string
 		notKeys  []string
 	}{
-		{"omitted profiles retain pre-seeded", `{"proxy":{"enabled":true}}`, []string{"main", "backup"}, nil},
-		{"mapping replaces pre-seeded", `{"proxy":{"profiles":{"main":{"url":"http://x"},"custom":{"url":"http://c"}}}}`, []string{"main", "custom"}, []string{"backup"}},
-		{"null clears pre-seeded", `{"proxy":{"profiles":null}}`, nil, []string{"main", "backup"}},
-		{"tombstone stripped", `{"proxy":{"profiles":{"main":{"url":"http://x"},"backup":null}}}`, []string{"main"}, []string{"backup"}},
+		{"omitted profiles retain pre-seeded", `{"enabled":true}`, []string{"main", "backup"}, nil},
+		{"mapping replaces pre-seeded", `{"profiles":{"main":{"url":"http://x"},"custom":{"url":"http://c"}}}`, []string{"main", "custom"}, []string{"backup"}},
+		{"null clears pre-seeded", `{"profiles":null}`, nil, []string{"main", "backup"}},
+		{"tombstone stripped", `{"profiles":{"main":{"url":"http://x"},"backup":null}}`, []string{"main"}, []string{"backup"}},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ss := models.ScraperSettings{Proxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{
-				"main":   {URL: "seed-main"},
-				"backup": {URL: "seed-backup"},
-			}}}
-			require.NoError(t, json.Unmarshal([]byte(tc.json), &ss))
-			require.NotNil(t, ss.Proxy)
-			profiles := ss.Proxy.Profiles
-			for _, k := range tc.wantKeys {
-				_, ok := profiles[k]
-				assert.Truef(t, ok, "expected profile %q", k)
-			}
-			for _, k := range tc.notKeys {
-				_, ok := profiles[k]
-				assert.Falsef(t, ok, "profile %q must be absent", k)
-			}
-		})
-	}
-}
 
-func TestProxyProfiles_JSON_PerScraperDownloadProxyReusedStruct(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name     string
-		json     string
-		wantKeys []string
-		notKeys  []string
-	}{
-		{"omitted profiles retain pre-seeded", `{"download_proxy":{"enabled":true}}`, []string{"main", "backup"}, nil},
-		{"mapping replaces pre-seeded", `{"download_proxy":{"profiles":{"main":{"url":"http://x"},"custom":{"url":"http://c"}}}}`, []string{"main", "custom"}, []string{"backup"}},
-		{"null clears pre-seeded", `{"download_proxy":{"profiles":null}}`, nil, []string{"main", "backup"}},
-		{"tombstone stripped", `{"download_proxy":{"profiles":{"main":{"url":"http://x"},"backup":null}}}`, []string{"main"}, []string{"backup"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ss := models.ScraperSettings{DownloadProxy: &models.ProxyConfig{Profiles: map[string]models.ProxyProfile{
-				"main":   {URL: "seed-main"},
-				"backup": {URL: "seed-backup"},
-			}}}
-			require.NoError(t, json.Unmarshal([]byte(tc.json), &ss))
-			require.NotNil(t, ss.DownloadProxy)
-			profiles := ss.DownloadProxy.Profiles
-			for _, k := range tc.wantKeys {
-				_, ok := profiles[k]
-				assert.Truef(t, ok, "expected profile %q", k)
-			}
-			for _, k := range tc.notKeys {
-				_, ok := profiles[k]
-				assert.Falsef(t, ok, "profile %q must be absent", k)
-			}
-		})
+	for _, field := range fields {
+		for _, tc := range cases {
+			t.Run(field.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				ss := field.seed(map[string]models.ProxyProfile{
+					"main":   {URL: "seed-main"},
+					"backup": {URL: "seed-backup"},
+				})
+				raw := `{"` + field.key + `":` + tc.body + `}`
+				require.NoError(t, json.Unmarshal([]byte(raw), &ss))
+				cfg := field.get(&ss)
+				require.NotNil(t, cfg)
+				for _, k := range tc.wantKeys {
+					_, ok := cfg.Profiles[k]
+					assert.Truef(t, ok, "expected profile %q", k)
+				}
+				for _, k := range tc.notKeys {
+					_, ok := cfg.Profiles[k]
+					assert.Falsef(t, ok, "profile %q must be absent", k)
+				}
+			})
+		}
 	}
 }

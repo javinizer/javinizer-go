@@ -12,65 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type failFileFs struct {
-	afero.Fs
-	writeErr error
-	syncErr  error
-	closeErr error
-}
-
-func (f *failFileFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	return &failFile{File: file, writeErr: f.writeErr, syncErr: f.syncErr, closeErr: f.closeErr}, nil
-}
-
-type failFile struct {
-	afero.File
-	writeErr, syncErr, closeErr error
-}
-
-func (f *failFile) Write(p []byte) (int, error) {
-	if f.writeErr != nil {
-		return 0, f.writeErr
-	}
-	return f.File.Write(p)
-}
-
-func (f *failFile) Sync() error {
-	if f.syncErr != nil {
-		return f.syncErr
-	}
-	return f.File.Sync()
-}
-
-func (f *failFile) Close() error {
-	if f.closeErr != nil {
-		return f.closeErr
-	}
-	return f.File.Close()
-}
-
-type statErrFs struct {
-	afero.Fs
-	statErr error
-}
-
-func (f *statErrFs) Stat(name string) (os.FileInfo, error) {
-	return nil, f.statErr
-}
-
-type openFileErrFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *openFileErrFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	return nil, f.err
-}
-
 func TestCovSave_AcquireLockError(t *testing.T) {
 	cs := NewConfigStorage(afero.NewMemMapFs(), errLockFactory)
 	err := cs.Save(DefaultConfig(nil, nil), "/cfg/c.yaml")
@@ -80,7 +21,7 @@ func TestCovSave_AcquireLockError(t *testing.T) {
 
 func TestCovSave_AtomicReplaceError(t *testing.T) {
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, -1, 0), noopLockFactory)
 	cfg := DefaultConfig(nil, nil)
 	cfg.Server.Port = 19090
 	err := cs.Save(cfg, "/cfg/c.yaml")
@@ -91,7 +32,7 @@ func TestCovSave_AtomicReplaceError(t *testing.T) {
 func TestCovSave_ReadErrorNonNotExistFallback(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
-	cs := NewConfigStorage(&errFs{Fs: base, openErr: errors.New("read boom")}, noopLockFactory)
+	cs := NewConfigStorage(&hookFS{Fs: base, onOpen: func(string) (afero.File, error) { return nil, errors.New("read boom") }}, noopLockFactory)
 	cfg := DefaultConfig(nil, nil)
 	cfg.Server.Port = 17777
 	err := cs.Save(cfg, "/cfg/c.yaml")
@@ -104,7 +45,7 @@ func TestCovSave_ReadErrorNonNotExistFallback(t *testing.T) {
 func TestCovAtomicReplace_OpenFileError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
-	cs := NewConfigStorage(&openFileErrFs{Fs: base, err: errors.New("openfile boom")}, noopLockFactory)
+	cs := NewConfigStorage(&hookFS{Fs: base, onOpenFile: func(string, int, os.FileMode) (afero.File, error) { return nil, errors.New("openfile boom") }}, noopLockFactory)
 	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create temp config file")
@@ -113,7 +54,7 @@ func TestCovAtomicReplace_OpenFileError(t *testing.T) {
 func TestCovAtomicReplace_WriteError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
-	cs := NewConfigStorage(&failFileFs{Fs: base, writeErr: errors.New("write boom")}, noopLockFactory)
+	cs := NewConfigStorage(newFailFileFS(base, errors.New("write boom"), nil, nil), noopLockFactory)
 	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write temp config file")
@@ -122,7 +63,7 @@ func TestCovAtomicReplace_WriteError(t *testing.T) {
 func TestCovAtomicReplace_SyncError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
-	cs := NewConfigStorage(&failFileFs{Fs: base, syncErr: errors.New("sync boom")}, noopLockFactory)
+	cs := NewConfigStorage(newFailFileFS(base, nil, errors.New("sync boom"), nil), noopLockFactory)
 	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to sync temp config file")
@@ -131,7 +72,7 @@ func TestCovAtomicReplace_SyncError(t *testing.T) {
 func TestCovAtomicReplace_RenameError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/cfg", DirPerm))
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, -1, 0), noopLockFactory)
 	err := cs.atomicReplace("/cfg/c.yaml", []byte("x"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
@@ -141,13 +82,13 @@ func TestCovReplaceFile_RenameErrorPreservesDestination(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/dest.yaml", []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(base, "/tmp.yaml", []byte("new"), 0o644))
-	fs := &countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}
+	fs, renameCount := newCountingFS(base, -1, 0)
 	cs := NewConfigStorage(fs, noopLockFactory)
 	err := cs.replaceFile("/dest.yaml", "/tmp.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
 	assert.Contains(t, err.Error(), "rename boom")
-	assert.Equal(t, 1, fs.renameCount, "a failed rename must not move the destination to a backup")
+	assert.Equal(t, 1, *renameCount, "a failed rename must not move the destination to a backup")
 	got, readErr := afero.ReadFile(base, "/dest.yaml")
 	require.NoError(t, readErr)
 	assert.Equal(t, "old", string(got))
@@ -159,13 +100,13 @@ func TestCovReplaceFile_RenameErrorPreservesDestination(t *testing.T) {
 func TestCovReplaceFile_MissingTempPreservesDestination(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/dest.yaml", []byte("old"), 0o644))
-	fs := &countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 1}
+	fs, renameCount := newCountingFS(base, -1, 1)
 	cs := NewConfigStorage(fs, noopLockFactory)
 	err := cs.replaceFile("/dest.yaml", "/missing-tmp.yaml")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")
-	assert.Equal(t, 1, fs.renameCount, "failure must not require rollback")
+	assert.Equal(t, 1, *renameCount, "failure must not require rollback")
 	got, readErr := afero.ReadFile(base, "/dest.yaml")
 	require.NoError(t, readErr)
 	assert.Equal(t, "old", string(got))
@@ -175,7 +116,7 @@ func TestCovReplaceFile_DoesNotNeedDestinationStat(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/dest.yaml", []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(base, "/tmp.yaml", []byte("new"), 0o644))
-	cs := NewConfigStorage(&statErrFs{Fs: base, statErr: errors.New("stat boom")}, noopLockFactory)
+	cs := NewConfigStorage(newStatErrFS(base, errors.New("stat boom")), noopLockFactory)
 	require.NoError(t, cs.replaceFile("/dest.yaml", "/tmp.yaml"))
 	got, err := afero.ReadFile(base, "/dest.yaml")
 	require.NoError(t, err)
@@ -278,7 +219,7 @@ func TestCovWriteLocked_NoOpWhenUnchanged(t *testing.T) {
 }
 
 func TestCovLoadOrCreate_StatError(t *testing.T) {
-	cs := NewConfigStorage(&statErrFs{Fs: afero.NewMemMapFs(), statErr: errors.New("stat boom")}, noopLockFactory)
+	cs := NewConfigStorage(newStatErrFS(afero.NewMemMapFs(), errors.New("stat boom")), noopLockFactory)
 	_, err := cs.LoadOrCreate("/cfg/c.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to stat config file")
@@ -287,7 +228,7 @@ func TestCovLoadOrCreate_StatError(t *testing.T) {
 func TestCovLoadOrCreate_MigrationSaveError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("server:\n  port: 8088\n"), 0o644))
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, -1, 0), noopLockFactory)
 	_, err := cs.LoadOrCreate("/cfg/c.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save migrated config")
@@ -296,7 +237,7 @@ func TestCovLoadOrCreate_MigrationSaveError(t *testing.T) {
 func TestCovLoadOrCreate_MigrationReloadError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("server:\n  port: 8088\n"), 0o644))
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 3, renameFailAfter: -1}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, 3, -1), noopLockFactory)
 	_, err := cs.LoadOrCreate("/cfg/c.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to re-load migrated config")

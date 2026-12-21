@@ -979,46 +979,34 @@ func TestCompareOrchestrator_ScrapeError(t *testing.T) {
 	assert.Contains(t, err.Error(), "scrape failed")
 }
 
-func TestCompareOrchestrator_ScrapeNilResult(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	writeTestNFO(t, fs, "/source/TEST-001.nfo", &models.Movie{ID: "TEST-001"})
+func TestCompareOrchestrator_ScrapeEmptyResults(t *testing.T) {
+	cases := []struct {
+		name   string
+		result *scrape.ScrapeResult
+	}{
+		{"nil_result", nil},
+		{"nil_movie", &scrape.ScrapeResult{Movie: nil}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			writeTestNFO(t, fs, "/source/TEST-001.nfo", &models.Movie{ID: "TEST-001"})
 
-	orch := newCompareOrchestrator(
-		fs,
-		&mockScraperInterface{
-			result: nil,
-		},
-		nil,
-	)
+			orch := newCompareOrchestrator(
+				fs,
+				&mockScraperInterface{result: tc.result},
+				nil,
+			)
 
-	_, err := orch.Execute(context.Background(), CompareCmd{
-		MovieID:        "TEST-001",
-		NFOPath:        "/source/TEST-001.nfo",
-		ScalarStrategy: nfo.PreferScraper,
-	})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no result")
-}
-
-func TestCompareOrchestrator_ScrapeNilMovie(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	writeTestNFO(t, fs, "/source/TEST-001.nfo", &models.Movie{ID: "TEST-001"})
-
-	orch := newCompareOrchestrator(
-		fs,
-		&mockScraperInterface{
-			result: &scrape.ScrapeResult{Movie: nil},
-		},
-		nil,
-	)
-
-	_, err := orch.Execute(context.Background(), CompareCmd{
-		MovieID:        "TEST-001",
-		NFOPath:        "/source/TEST-001.nfo",
-		ScalarStrategy: nfo.PreferScraper,
-	})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no result")
+			_, err := orch.Execute(context.Background(), CompareCmd{
+				MovieID:        "TEST-001",
+				NFOPath:        "/source/TEST-001.nfo",
+				ScalarStrategy: nfo.PreferScraper,
+			})
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "no result")
+		})
+	}
 }
 
 func TestCompareOrchestrator_MergeError(t *testing.T) {

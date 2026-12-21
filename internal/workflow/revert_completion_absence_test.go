@@ -10,30 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// No-op operation IDs do not authorize reads, journal writes, or backup cleanup.
-// Embedding the real interface allows every unexpected repository call to fail
-// immediately instead of silently returning a fabricated successful record.
-type completionReadCounter struct {
-	database.BatchFileOperationRepositoryInterface
-	reads int
-}
-
-func (r *completionReadCounter) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	r.reads++
-	return r.BatchFileOperationRepositoryInterface.FindByID(ctx, id)
-}
-
 func TestRevertCompletionWithoutDatabaseIDDoesNotAccessJournal(t *testing.T) {
 	for _, id := range []OperationID{"", "dry-run", "0"} {
 		t.Run(string(id), func(t *testing.T) {
-			repo := &completionReadCounter{}
+			reads := 0
+			repo := &hookJournalRepo{
+				onFindByID: func(context.Context, uint) (*models.BatchFileOperation, error) {
+					reads++
+					panic("unexpected FindByID call")
+				},
+			}
 			fs := afero.NewMemMapFs()
 			const backup = "/synthetic/poster.backup"
 			require.NoError(t, afero.WriteFile(fs, backup, []byte("retained backup"), 0o600))
 			log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), "absence-job", fs, nil, nil)
 			require.NoError(t, log.Complete(t.Context(), id, &ApplyResult{PublicationFinalized: true}))
 			require.NoError(t, log.CompleteFailed(t.Context(), id, &ApplyResult{}))
-			require.Zero(t, repo.reads)
+			require.Zero(t, reads)
 			contents, err := afero.ReadFile(fs, backup)
 			require.NoError(t, err)
 			require.Equal(t, "retained backup", string(contents))

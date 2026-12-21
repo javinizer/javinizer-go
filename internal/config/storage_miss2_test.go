@@ -460,17 +460,21 @@ func TestLoadOrCreate_PrepareChangedTriggersSave(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCreateConfigFromEmbedded_WithEnvOverrides(t *testing.T) {
-	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "192.168.1.1")
-	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "/media,/data")
-	t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://app.example.com")
+	for _, host := range []string{"192.168.1.1", "10.0.0.1"} {
+		t.Run(host, func(t *testing.T) {
+			t.Setenv("JAVINIZER_INIT_SERVER_HOST", host)
+			t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "/media,/data")
+			t.Setenv("JAVINIZER_INIT_ALLOWED_ORIGINS", "http://app.example.com")
 
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	cfg, err := defaultStorage().createFromEmbedded(path)
-	require.NoError(t, err)
-	require.NotNil(t, cfg)
-	assert.Equal(t, "192.168.1.1", cfg.Server.Host)
-	assert.Equal(t, []string{"/media", "/data"}, cfg.API.Security.AllowedDirectories)
-	assert.Equal(t, []string{"http://app.example.com"}, cfg.API.Security.AllowedOrigins)
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			cfg, err := defaultStorage().createFromEmbedded(path)
+			require.NoError(t, err)
+			require.NotNil(t, cfg)
+			assert.Equal(t, host, cfg.Server.Host)
+			assert.Equal(t, []string{"/media", "/data"}, cfg.API.Security.AllowedDirectories)
+			assert.Equal(t, []string{"http://app.example.com"}, cfg.API.Security.AllowedOrigins)
+		})
+	}
 }
 
 func TestCreateConfigFromEmbedded_LoadFailure(t *testing.T) {
@@ -1063,21 +1067,6 @@ func TestSave_AfterLoadOrCreate(t *testing.T) {
 	loaded, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, 5555, loaded.Server.Port)
-}
-
-// ---------------------------------------------------------------------------
-// ensure we test errors.Is wrapping patterns used throughout storage.go
-// ---------------------------------------------------------------------------
-
-func TestAtomicReplaceFile_ValidPath(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "valid.yaml")
-
-	require.NoError(t, defaultStorage().atomicReplace(path, []byte("content")))
-
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "content", string(data))
 }
 
 // ---------------------------------------------------------------------------

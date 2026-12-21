@@ -203,18 +203,12 @@ func TestSaveSparseWith_EncodeError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to encode config")
 }
 
-// renameFailingFs wraps an afero.Fs but always fails Rename so atomicReplace's
-// final rename step errors out.
-type renameFailingFs struct {
-	afero.Fs
-}
-
-func (f *renameFailingFs) Rename(oldname, newname string) error {
-	return errors.New("rename not allowed")
-}
-
 func TestSaveSparseWith_AtomicReplaceError(t *testing.T) {
-	cs := NewConfigStorage(&renameFailingFs{Fs: afero.NewMemMapFs()}, func(string) (func(), error) { return func() {}, nil })
+	fs := &hookFS{
+		Fs:       afero.NewMemMapFs(),
+		onRename: func(string, string) error { return errors.New("rename not allowed") },
+	}
+	cs := NewConfigStorage(fs, func(string) (func(), error) { return func() {}, nil })
 	err := cs.SaveSparse(DefaultConfig(nil, nil), "/cfg/config.yml", BuildSparseSaveContext())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write sparse config")

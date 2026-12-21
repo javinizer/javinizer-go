@@ -34,9 +34,25 @@ func TestSweepArtifactStagingRefusesReplantBeforeRemove(t *testing.T) {
 	}
 	require.NotEmpty(t, victim)
 
-	fs := &swapOnRootStatFS{Fs: base, victim: victim, plant: "foreign"}
+	done := false
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if !done && filepath.Clean(name) == filepath.Clean(victim) {
+				done = true
+				_ = base.RemoveAll(victim)
+				_ = base.MkdirAll(victim, 0o755)
+				_ = afero.WriteFile(base, filepath.Join(victim, "foreign.bin"), []byte("foreign"), 0o644)
+			}
+			if l, ok := base.(afero.Lstater); ok {
+				return l.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	sweepArtifactStaging(fs, parent)
-	require.True(t, fs.done, "the identity probe ran")
+	require.True(t, done, "the identity probe ran")
 
 	entries, err = afero.ReadDir(base, parent)
 	require.NoError(t, err)
@@ -51,29 +67,4 @@ func TestSweepArtifactStagingRefusesReplantBeforeRemove(t *testing.T) {
 		}
 	}
 	assert.True(t, kept, "the replanted foreign tree must be retained byte-intact, never finalized for removal")
-}
-
-// swapOnRootStatFS replants the authenticated dir the FIRST time the sweep's
-// identity capture path probes it — the same LstatIfPossible call
-// lstatArtifactStageDir uses for the post-auth recheck and the final
-// strong-identity gate.
-type swapOnRootStatFS struct {
-	afero.Fs
-	victim string
-	plant  string
-	done   bool
-}
-
-func (f *swapOnRootStatFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if !f.done && filepath.Clean(name) == filepath.Clean(f.victim) {
-		f.done = true
-		_ = f.Fs.RemoveAll(f.victim)
-		_ = f.Fs.MkdirAll(f.victim, 0o755)
-		_ = afero.WriteFile(f.Fs, filepath.Join(f.victim, "foreign.bin"), []byte(f.plant), 0o644)
-	}
-	if l, ok := f.Fs.(afero.Lstater); ok {
-		return l.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }

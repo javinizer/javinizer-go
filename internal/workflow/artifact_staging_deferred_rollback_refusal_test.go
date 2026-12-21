@@ -138,38 +138,31 @@ func TestDeferredMoveSubtitleRollbackArmRefusesMissingIdentity(t *testing.T) {
 	assert.ErrorContains(t, err, "missing bound installed identity")
 }
 
-// vanishAtConfirmWindowFS deletes the copy-installed sidecar destination
-// exactly after the leg's bound observation passed: the confirmation then
-// lands on an indeterminate name and must fail the publication rather than
-// silently graduate what it can no longer inspect. The window is pinned to
-// the confirmation leg's own probe sequence of the destination.
-type vanishAtConfirmWindowFS struct {
-	afero.Fs
-	calls int
-	fired bool
-}
-
 const sidecarConfirmWindowProbe = 9
 
-func (fs *vanishAtConfirmWindowFS) Stat(name string) (os.FileInfo, error) {
-	info, err := fs.Fs.Stat(name)
-	if !fs.fired && filepath.Ext(name) == ".srt" && strings.Contains(name, "library") {
-		fs.calls++
-		if fs.calls == sidecarConfirmWindowProbe {
-			fs.fired = true
-			_ = fs.Fs.Remove(name)
-		}
-	}
-	return info, err
-}
-
 func TestDeferredCopySidecarConfirmFailsClosedWhenDestinationIndeterminate(t *testing.T) {
-	probe := &vanishAtConfirmWindowFS{}
-	env := buildDeferredArmEnv(t, "sidecar-confirm-vanish", func(base afero.Fs) afero.Fs { probe.Fs = base; return probe }, nil)
+	calls := 0
+	fired := false
+	env := buildDeferredArmEnv(t, "sidecar-confirm-vanish", func(base afero.Fs) afero.Fs {
+		return &hookFS{
+			Fs: base,
+			onStat: func(name string) (os.FileInfo, error) {
+				info, err := base.Stat(name)
+				if !fired && filepath.Ext(name) == ".srt" && strings.Contains(name, "library") {
+					calls++
+					if calls == sidecarConfirmWindowProbe {
+						fired = true
+						_ = base.Remove(name)
+					}
+				}
+				return info, err
+			},
+		}
+	}, nil)
 	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
 	_, err := env.orch.Execute(t.Context(), cmd)
 	require.Error(t, err)
-	require.True(t, probe.fired, "the destination vanished inside the confirmation window")
+	require.True(t, fired, "the destination vanished inside the confirmation window")
 	// Native handle probes can reject at binding or at the following confirmation.
 	// Both must refuse the vanished destination rather than report publication success.
 	assert.True(t, strings.Contains(err.Error(), "bind copy-installed sidecar") ||

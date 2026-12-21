@@ -53,9 +53,9 @@ func TestPosterManager_CropWithBounds_FailedInstallKeepsPreviousPreview(t *testi
 
 	// Wedge ONLY the staged→final install rename; the aside/restore renames
 	// (from a .bak sibling) stay live so the restore path can fire.
-	base2 := &renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	base2 := renameFailFS(base, func(o, n string) bool {
 		return strings.Contains(o, ".tmp") && strings.HasSuffix(n, "/ST-1.jpg")
-	}}
+	})
 	pm := NewPosterManager(base2, "/tmp/p2", nil, 0)
 
 	_, err := pm.CropWithBounds(context.Background(), "job1", "ST-1", 0, 0, 100, 150, 0)
@@ -100,42 +100,16 @@ func TestPosterManager_CropWithBounds_InstallWritesFinalPathOnlyViaRename(t *tes
 
 // --- wedge FS wrappers for the machinery arms ---
 
-type removeFailWhereFS struct {
-	afero.Fs
-	fail func(name string) bool
-}
-
-func (f removeFailWhereFS) Remove(name string) error {
-	if f.fail(filepath.ToSlash(name)) {
-		return errWedge
+func removeFailFS(base afero.Fs, fail func(name string) bool) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onRemove: func(name string) error {
+			if fail(filepath.ToSlash(name)) {
+				return errWedge
+			}
+			return base.Remove(name)
+		},
 	}
-	return f.Fs.Remove(name)
-}
-
-// openFileFailWhereFS wedges write-creates (afero.WriteFile routes through
-// OpenFile with O_CREATE, not Create) — the staged-write fault injector.
-type openFileFailWhereFS struct {
-	afero.Fs
-	fail func(name string, flag int) bool
-}
-
-func (f openFileFailWhereFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if f.fail(filepath.ToSlash(name), flag) {
-		return nil, errWedge
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type openFailSuffixFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f openFailSuffixFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(name), f.suffix) {
-		return nil, errWedge
-	}
-	return f.Fs.Open(name)
 }
 
 var errWedge = errWedgeType{}
@@ -153,9 +127,15 @@ func TestPosterManager_CropWithBounds_AsideFailureKeepsEverything(t *testing.T) 
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-3-full.jpg", jpegBytes(200, 300), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-3.jpg", []byte("old-preview"), 0o644))
-	wedged := openFileFailWhereFS{Fs: base, fail: func(n string, flag int) bool {
-		return strings.Contains(n, ".bak") && flag&os.O_CREATE != 0
-	}}
+	wedged := &hookFS{
+		Fs: base,
+		onOpenFile: func(n string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(filepath.ToSlash(n), ".bak") && flag&os.O_CREATE != 0 {
+				return nil, errWedge
+			}
+			return base.OpenFile(n, flag, perm)
+		},
+	}
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	_, err := pm.CropWithBounds(context.Background(), "job1", "ST-3", 0, 0, 100, 150, 0)
@@ -180,9 +160,9 @@ func TestPosterManager_CropWithBounds_InstallFailureKeepsOld(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-4-full.jpg", jpegBytes(200, 300), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-4.jpg", []byte("old-preview"), 0o644))
-	wedged := renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	wedged := renameFailFS(base, func(o, n string) bool {
 		return strings.Contains(o, ".tmp") && strings.HasSuffix(n, "/ST-4.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	_, err := pm.CropWithBounds(context.Background(), "job1", "ST-4", 0, 0, 100, 150, 0)
@@ -210,7 +190,7 @@ func TestPosterManager_CropWithBounds_BackupSweepWarnKeepsSuccess(t *testing.T) 
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-5-full.jpg", jpegBytes(200, 300), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-5.jpg", []byte("old-preview"), 0o644))
-	wedged := removeFailWhereFS{Fs: base, fail: func(n string) bool { return strings.HasSuffix(n, ".bak") }}
+	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") })
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	res, err := pm.CropWithBounds(context.Background(), "job1", "ST-5", 0, 0, 100, 150, 0)
@@ -227,7 +207,7 @@ func TestPosterManager_CropWithBounds_StagedCleanupWarnOnFailure(t *testing.T) {
 	dir := "/tmp/p2/posters/job1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/ST-6-full.jpg", jpegBytes(200, 300), 0o644))
-	wedged := removeFailWhereFS{Fs: base, fail: func(n string) bool { return strings.HasSuffix(n, ".tmp") }}
+	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".tmp") })
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	// Out-of-range bounds: crop fails after the staged name is allocated.
@@ -243,7 +223,7 @@ func TestInstallStagedPreview_StatWedgeFailsClosed(t *testing.T) {
 	dir := "/tmp/p2/posters/job1"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/FC-1.jpg", []byte("old-preview"), 0o644))
-	wedged := statFailExactFS{Fs: base, path: dir + "/FC-1.jpg"}
+	wedged := statFailFS(base, dir+"/FC-1.jpg")
 	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
 
 	staged := dir + "/FC-1.jpg.staged.tmp"
@@ -272,9 +252,9 @@ func TestInstallStagedPreview_NeverRemovesCanonical(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/NG-1.jpg", []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/NG-1.jpg.staged.tmp", []byte("new"), 0o644))
-	wedgeRemoveFinal := removeFailWhereFS{Fs: base, fail: func(n string) bool {
+	wedgeRemoveFinal := removeFailFS(base, func(n string) bool {
 		return strings.HasSuffix(n, "/NG-1.jpg")
-	}}
+	})
 	pm := NewPosterManager(wedgeRemoveFinal, "/tmp/p2", nil, 0)
 
 	err := pm.installStagedPreview(dir+"/NG-1.jpg", dir+"/NG-1.jpg.staged.tmp")
@@ -291,9 +271,9 @@ func TestInstallStagedPreview_FailedInstallBackupSweepWarnOnly(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, dir+"/NG-2.jpg", []byte("old"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dir+"/NG-2.jpg.staged.tmp", []byte("new"), 0o644))
-	combo := removeFailWhereFS{Fs: renameFailWhereFS{Fs: base, fail: func(o, n string) bool {
+	combo := removeFailFS(renameFailFS(base, func(o, n string) bool {
 		return strings.Contains(o, ".tmp") && strings.HasSuffix(n, "/NG-2.jpg")
-	}}, fail: func(n string) bool { return strings.HasSuffix(n, ".bak") }}
+	}), func(n string) bool { return strings.HasSuffix(n, ".bak") })
 	pm := NewPosterManager(combo, "/tmp/p2", nil, 0)
 
 	err := pm.installStagedPreview(dir+"/NG-2.jpg", dir+"/NG-2.jpg.staged.tmp")

@@ -21,36 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w25FailNonJournalRepo fails completion-column resolution inside the journal transaction.
-type w25FailNonJournalRepo struct {
-	repo *database.BatchFileOperationRepository
-	err  error
-}
-
-func (f *w25FailNonJournalRepo) Create(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.Create(ctx, op)
-}
-func (f *w25FailNonJournalRepo) CreateBatch(ctx context.Context, ops []*models.BatchFileOperation) error {
-	return f.repo.CreateBatch(ctx, ops)
-}
-func (f *w25FailNonJournalRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	return f.repo.FindByID(ctx, id)
-}
-func (f *w25FailNonJournalRepo) FindByBatchJobID(ctx context.Context, id string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobID(ctx, id)
-}
-func (f *w25FailNonJournalRepo) FindByBatchJobIDAndRevertStatus(ctx context.Context, id string, s models.RevertStatusEnum) ([]models.BatchFileOperation, error) {
-	return f.repo.FindByBatchJobIDAndRevertStatus(ctx, id, s)
-}
-func (f *w25FailNonJournalRepo) Update(ctx context.Context, op *models.BatchFileOperation) error {
-	return f.repo.Update(ctx, op)
-}
-func (f *w25FailNonJournalRepo) UpdateNonJournalFields(context.Context, *models.BatchFileOperation) error {
-	return f.err
-}
-
-// failAtomicCompletion resolves the real payload before injecting a failure;
-// the real repository must roll back journal and columns as one transaction.
 func failAtomicCompletion(ctx context.Context, injected error) context.Context {
 	return database.WithJournalCompletionColumns(ctx, func() (*database.JournalCompletionColumns, error) {
 		columns, err := database.ResolveJournalCompletionColumns(ctx)
@@ -61,44 +31,28 @@ func failAtomicCompletion(ctx context.Context, injected error) context.Context {
 	})
 }
 
-func (f *w25FailNonJournalRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return f.repo.UpdateJournalInTx(failAtomicCompletion(ctx, f.err), id, fn)
-}
-func (f *w25FailNonJournalRepo) UpdateRevertStatus(ctx context.Context, id uint, s models.RevertStatusEnum) error {
-	return f.repo.UpdateRevertStatus(ctx, id, s)
-}
-func (f *w25FailNonJournalRepo) CountByBatchJobID(context.Context, string) (int64, error) {
-	return 0, nil
-}
-func (f *w25FailNonJournalRepo) CountByBatchJobIDAndRevertStatus(context.Context, string, models.RevertStatusEnum) (int64, error) {
-	return 0, nil
-}
-func (f *w25FailNonJournalRepo) CountByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *w25FailNonJournalRepo) CountRevertedByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *w25FailNonJournalRepo) CountNoOpByBatchJobIDs(context.Context, []string) (map[string]int64, error) {
-	return nil, nil
-}
-func (f *w25FailNonJournalRepo) FindOperationsByDestination(ctx context.Context, d string) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsByDestination(ctx, d)
-}
-func (f *w25FailNonJournalRepo) FindOperationsWithReplacements(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithReplacements(ctx)
-}
-func (f *w25FailNonJournalRepo) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
-	return f.repo.FindOperationsWithLedger(ctx)
+func newW25FailNonJournalRepo(repo database.BatchFileOperationRepositoryInterface, err error) database.BatchFileOperationRepositoryInterface {
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdateNonJournalFields: func(context.Context, *models.BatchFileOperation) error {
+			return err
+		},
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			return repo.UpdateJournalInTx(failAtomicCompletion(ctx, err), id, fn)
+		},
+	}
 }
 
-// w25FailJournalRepo fails ONLY UpdateJournalInTx (journal merge leg).
-type w25FailJournalRepo struct {
-	w25FailNonJournalRepo
-}
-
-func (f *w25FailJournalRepo) UpdateJournalInTx(context.Context, uint, database.JournalUpdateFn) error {
-	return f.err
+func newW25FailJournalRepo(repo database.BatchFileOperationRepositoryInterface, err error) database.BatchFileOperationRepositoryInterface {
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdateNonJournalFields: func(context.Context, *models.BatchFileOperation) error {
+			return err
+		},
+		onUpdateJournalInTx: func(context.Context, uint, database.JournalUpdateFn) error {
+			return err
+		},
+	}
 }
 
 // Finding 2: the stamped facts land IN the same journal write and read back
@@ -134,87 +88,73 @@ func TestRevertLogW25_RecordReplacementStampsBackupFacts(t *testing.T) {
 		"unstamped entries serialize without the backup_mod_unix key")
 }
 
-// A non-reverted persist failure on the completion leg surfaces (Complete,
-// nil result mark-failed path).
-func TestRevertLogW25_CompleteNilResultPersistFailureSurfaces(t *testing.T) {
-	db, repo, _ := newP3RecorderHarness(t, ":memory:")
-	defer func() { _ = db.Close() }()
-	ctx := context.Background()
+func TestRevertLogW25_PersistFailureSurfaces(t *testing.T) {
+	cases := []struct {
+		name     string
+		movieID  string
+		sentinel string
+		wrapRepo func(database.BatchFileOperationRepositoryInterface, error) database.BatchFileOperationRepositoryInterface
+		invoke   func(RevertLog, context.Context, OperationID) error
+		wantMsg  string
+	}{
+		{
+			name:     "complete_nil_result",
+			movieID:  "W25CNF-1",
+			sentinel: "w25 column store wedged",
+			wrapRepo: newW25FailNonJournalRepo,
+			invoke:   func(rl RevertLog, ctx context.Context, id OperationID) error { return rl.Complete(ctx, id, nil) },
+			wantMsg:  "w25 column store wedged",
+		},
+		{
+			name:     "complete_post_apply",
+			movieID:  "W25CPA-1",
+			sentinel: "w25 column store wedged",
+			wrapRepo: newW25FailNonJournalRepo,
+			invoke: func(rl RevertLog, ctx context.Context, id OperationID) error {
+				return rl.Complete(ctx, id, &ApplyResult{Movie: &models.Movie{ID: "W25CPA-1"}})
+			},
+			wantMsg: "w25 column store wedged",
+		},
+		{
+			name:     "complete_failed_nil_result",
+			movieID:  "W25CFN-1",
+			sentinel: "w25 column store wedged",
+			wrapRepo: newW25FailNonJournalRepo,
+			invoke:   func(rl RevertLog, ctx context.Context, id OperationID) error { return rl.CompleteFailed(ctx, id, nil) },
+			wantMsg:  "w25 column store wedged",
+		},
+		{
+			name:     "complete_failed_journal_merge",
+			movieID:  "W25CFJ-1",
+			sentinel: "w25 journal store wedged",
+			wrapRepo: newW25FailJournalRepo,
+			invoke: func(rl RevertLog, ctx context.Context, id OperationID) error {
+				return rl.CompleteFailed(ctx, id, &ApplyResult{Movie: &models.Movie{ID: "W25CFJ-1"}})
+			},
+			wantMsg: "persist journal",
+		},
+	}
 
-	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CNF-1")
-	sentinel := errors.New("w25 column store wedged")
-	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
-	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	err := broken.Complete(ctx, opID, nil)
-	require.ErrorIs(t, err, sentinel)
-	after, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	require.Equal(t, before, after, "failed atomic completion preserves journal, metadata and timestamps")
-	require.Contains(t, err.Error(), sentinel.Error())
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, repo, _ := newP3RecorderHarness(t, ":memory:")
+			defer func() { _ = db.Close() }()
+			ctx := context.Background()
 
-// Complete success path: a failed completion payload rolls the journal back
-// with its narrow columns instead of exposing a split committed state.
-func TestRevertLogW25_CompletePostApplyPersistFailureSurfaces(t *testing.T) {
-	db, repo, _ := newP3RecorderHarness(t, ":memory:")
-	defer func() { _ = db.Close() }()
-	ctx := context.Background()
-
-	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CPA-1")
-	sentinel := errors.New("w25 column store wedged")
-	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
-	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	err := broken.Complete(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "W25CPA-1"}})
-	require.ErrorIs(t, err, sentinel)
-	after, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	require.Equal(t, before, after, "failed atomic completion preserves journal, metadata and timestamps")
-	require.Contains(t, err.Error(), sentinel.Error())
-}
-
-// CompleteFailed nil-result mark-failed path: same surface contract.
-func TestRevertLogW25_CompleteFailedNilResultPersistFailureSurfaces(t *testing.T) {
-	db, repo, _ := newP3RecorderHarness(t, ":memory:")
-	defer func() { _ = db.Close() }()
-	ctx := context.Background()
-
-	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CFN-1")
-	sentinel := errors.New("w25 column store wedged")
-	broken := NewDBRevertLog(&w25FailNonJournalRepo{repo: repo, err: sentinel},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
-	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	err := broken.CompleteFailed(ctx, opID, nil)
-	require.ErrorIs(t, err, sentinel)
-	after, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	require.Equal(t, before, after, "failed atomic completion preserves journal, metadata and timestamps")
-	require.Contains(t, err.Error(), sentinel.Error())
-}
-
-// CompleteFailed with a result: the journal merge inside the transaction is
-// the failing leg.
-func TestRevertLogW25_CompleteFailedJournalMergeFailureSurfaces(t *testing.T) {
-	db, repo, _ := newP3RecorderHarness(t, ":memory:")
-	defer func() { _ = db.Close() }()
-	ctx := context.Background()
-
-	opID := beginP3Op(t, newP3RecorderLog(t, repo), "W25CFJ-1")
-	sentinel := errors.New("w25 journal store wedged")
-	broken := NewDBRevertLog(&w25FailJournalRepo{w25FailNonJournalRepo{repo: repo, err: sentinel}},
-		NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
-	before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	err := broken.CompleteFailed(ctx, opID, &ApplyResult{Movie: &models.Movie{ID: "W25CFJ-1"}})
-	require.ErrorIs(t, err, sentinel)
-	after, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
-	require.NoError(t, readErr)
-	require.Equal(t, before, after, "failed atomic completion preserves journal, metadata and timestamps")
-	require.Contains(t, err.Error(), "persist journal")
+			opID := beginP3Op(t, newP3RecorderLog(t, repo), tc.movieID)
+			sentinel := errors.New(tc.sentinel)
+			broken := NewDBRevertLog(tc.wrapRepo(repo, sentinel),
+				NewRevertLogConfig(true, nil), "job-w25", afero.NewMemMapFs(), nil, nil)
+			before, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
+			require.NoError(t, readErr)
+			err := tc.invoke(broken, ctx, opID)
+			require.ErrorIs(t, err, sentinel)
+			after, readErr := repo.FindByID(ctx, uintFromOpID(t, opID))
+			require.NoError(t, readErr)
+			require.Equal(t, before, after, "failed atomic completion preserves journal, metadata and timestamps")
+			require.Contains(t, err.Error(), tc.wantMsg)
+		})
+	}
 }
 
 // newP3RecorderLog builds a healthy dbRevertLog on the handed repo so a test

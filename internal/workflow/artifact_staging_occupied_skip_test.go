@@ -131,7 +131,7 @@ func TestRefusedSidecarExcludedSiblings(t *testing.T) {
 
 	t.Run("unprovable destination state excludes fail-closed", func(t *testing.T) {
 		base := afero.NewMemMapFs()
-		fs := &pr260StatFailureFs{Fs: base, path: subTarget}
+		fs := newPR260StatFailureFS(base, subTarget)
 		excluded := newStage(fs).refusedSidecarExcludedSiblings(skippedResult())
 		require.True(t, excluded[filepath.Clean(stagedSrt)], "uncertainty must never license an overwrite the organizer refused")
 	})

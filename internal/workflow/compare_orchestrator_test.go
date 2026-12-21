@@ -80,54 +80,40 @@ func TestCompareOrchestrator_PresetConservative(t *testing.T) {
 	assert.True(t, result.NFOExists, "NFO should exist after parse")
 }
 
-func TestCompareOrchestrator_PresetAggressive(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	nfoData := &models.Movie{ID: "TEST-001", Title: "NFO Title"}
-	writeTestNFO(t, fs, "/source/TEST-001.nfo", nfoData)
+func TestCompareOrchestrator_Strategies(t *testing.T) {
+	cases := []struct {
+		name     string
+		strategy nfo.MergeStrategy
+	}{
+		{"prefer_nfo", nfo.PreferNFO},
+		{"prefer_scraper", nfo.PreferScraper},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			nfoData := &models.Movie{ID: "TEST-001", Title: "NFO Title"}
+			writeTestNFO(t, fs, "/source/TEST-001.nfo", nfoData)
 
-	scrapedData := &models.Movie{ID: "TEST-001", Title: "Scraped Title"}
+			scrapedData := &models.Movie{ID: "TEST-001", Title: "Scraped Title"}
 
-	orch := newCompareOrchestrator(
-		fs,
-		&mockScraperInterface{
-			result: &scrape.ScrapeResult{Movie: scrapedData},
-		},
-		nil,
-	)
+			orch := newCompareOrchestrator(
+				fs,
+				&mockScraperInterface{
+					result: &scrape.ScrapeResult{Movie: scrapedData},
+				},
+				nil,
+			)
 
-	result, err := orch.Execute(context.Background(), CompareCmd{
-		MovieID:        "TEST-001",
-		NFOPath:        "/source/TEST-001.nfo",
-		ScalarStrategy: nfo.PreferNFO,
-		ArrayStrategy:  true,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, result)
-}
-
-func TestCompareOrchestrator_NoPreset_UsesProvidedStrategy(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	nfoData := &models.Movie{ID: "TEST-001", Title: "NFO Title"}
-	writeTestNFO(t, fs, "/source/TEST-001.nfo", nfoData)
-
-	scrapedData := &models.Movie{ID: "TEST-001", Title: "Scraped Title"}
-
-	orch := newCompareOrchestrator(
-		fs,
-		&mockScraperInterface{
-			result: &scrape.ScrapeResult{Movie: scrapedData},
-		},
-		nil,
-	)
-
-	result, err := orch.Execute(context.Background(), CompareCmd{
-		MovieID:        "TEST-001",
-		NFOPath:        "/source/TEST-001.nfo",
-		ScalarStrategy: nfo.PreferScraper,
-		ArrayStrategy:  true,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, result)
+			result, err := orch.Execute(context.Background(), CompareCmd{
+				MovieID:        "TEST-001",
+				NFOPath:        "/source/TEST-001.nfo",
+				ScalarStrategy: tc.strategy,
+				ArrayStrategy:  true,
+			})
+			require.NoError(t, err)
+			require.NotNil(t, result)
+		})
+	}
 }
 
 // --- noOpCompareOrchestrator tests ---

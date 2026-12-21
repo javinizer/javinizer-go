@@ -161,19 +161,15 @@ func TestMiss2_CopyFile_DestCreateError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/src.txt", []byte("content"), 0644))
 
 	// Use a fs that fails on Create for specific paths
-	failCreateFS := &failCreateFs{Fs: fs}
+	failCreateFS := &hookFS{
+		Fs: fs,
+		onCreate: func(string) (afero.File, error) {
+			return nil, errors.New("create failed")
+		},
+	}
 	err := copyFile(failCreateFS, "/src.txt", "/dst.txt")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create destination file")
-}
-
-// failCreateFs wraps afero.Fs but fails on Create
-type failCreateFs struct {
-	afero.Fs
-}
-
-func (f *failCreateFs) Create(name string) (afero.File, error) {
-	return nil, errors.New("create failed")
 }
 
 // --- copyFile: io.Copy error (lines 301-303) ---
@@ -198,32 +194,23 @@ func TestMiss2_CopyFile_DestCloseError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(memFS, "/src.txt", []byte("content"), 0644))
 
 	// Use a fs where Create returns a file with a Close error
-	failCloseFS := &failCloseCreateFs{Fs: memFS}
+	failCloseFS := &hookFS{
+		Fs: memFS,
+		onCreate: func(name string) (afero.File, error) {
+			file, err := memFS.Create(name)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File:    file,
+				onClose: func() error { return errors.New("close failed") },
+			}, nil
+		},
+	}
 	err := copyFile(failCloseFS, "/src.txt", "/dst.txt")
 	// The close error should be returned since the copy itself succeeds
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to close destination file")
-}
-
-// failCloseCreateFs wraps afero.Fs and returns files that fail on Close
-type failCloseCreateFs struct {
-	afero.Fs
-}
-
-func (f *failCloseCreateFs) Create(name string) (afero.File, error) {
-	file, err := f.Fs.Create(name)
-	if err != nil {
-		return nil, err
-	}
-	return &closeOnlyErrorFile{File: file}, nil
-}
-
-type closeOnlyErrorFile struct {
-	afero.File
-}
-
-func (f *closeOnlyErrorFile) Close() error {
-	return errors.New("close failed")
 }
 
 // --- DownloadFromURL: MkdirAll failure (line 156-157) ---

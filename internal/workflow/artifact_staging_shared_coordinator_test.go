@@ -11,40 +11,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type artifactDigestFaultFS struct {
-	afero.Fs
-	openErr, readErr, closeErr bool
-}
-
-func (f *artifactDigestFaultFS) Open(name string) (afero.File, error) {
-	if f.openErr {
-		return nil, errors.New("open denied")
+func newArtifactDigestFaultFS(base afero.Fs, openErr, readErr, closeErr bool) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if openErr {
+				return nil, errors.New("open denied")
+			}
+			file, err := base.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: file,
+				onRead: func(p []byte) (int, error) {
+					if readErr {
+						return 0, errors.New("read denied")
+					}
+					return file.Read(p)
+				},
+				onClose: func() error {
+					err := file.Close()
+					if closeErr {
+						return errors.New("close denied")
+					}
+					return err
+				},
+			}, nil
+		},
 	}
-	file, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &artifactDigestFaultFile{File: file, readErr: f.readErr, closeErr: f.closeErr}, nil
-}
-
-type artifactDigestFaultFile struct {
-	afero.File
-	readErr, closeErr bool
-}
-
-func (f *artifactDigestFaultFile) Read(p []byte) (int, error) {
-	if f.readErr {
-		return 0, errors.New("read denied")
-	}
-	return f.File.Read(p)
-}
-
-func (f *artifactDigestFaultFile) Close() error {
-	err := f.File.Close()
-	if f.closeErr {
-		return errors.New("close denied")
-	}
-	return err
 }
 
 func TestArtifactDigestErrorsPropagateFromSharedPreflight(t *testing.T) {
@@ -53,9 +48,9 @@ func TestArtifactDigestErrorsPropagateFromSharedPreflight(t *testing.T) {
 		fs   func(afero.Fs) afero.Fs
 		want string
 	}{
-		{name: "open", fs: func(base afero.Fs) afero.Fs { return &artifactDigestFaultFS{Fs: base, openErr: true} }, want: "open staged artifact for digest"},
-		{name: "read", fs: func(base afero.Fs) afero.Fs { return &artifactDigestFaultFS{Fs: base, readErr: true} }, want: "digest staged artifact"},
-		{name: "close", fs: func(base afero.Fs) afero.Fs { return &artifactDigestFaultFS{Fs: base, closeErr: true} }, want: "close staged artifact digest"},
+		{name: "open", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, true, false, false) }, want: "open staged artifact for digest"},
+		{name: "read", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, false, true, false) }, want: "digest staged artifact"},
+		{name: "close", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, false, false, true) }, want: "close staged artifact digest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := afero.NewMemMapFs()

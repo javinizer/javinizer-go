@@ -12,27 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// codex r51 P2a: a transient destination Stat error must abort the promote
-// rather than rename over an unseen existing file.
-type statErrTargetFS struct {
-	afero.Fs
-	target string
-}
-
-func (f statErrTargetFS) Stat(name string) (os.FileInfo, error) {
-	if filepath.ToSlash(name) == filepath.ToSlash(f.target) {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Stat(name)
-}
-
 func TestPromoteStagedPosterPairAbortsOnTransientStatError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/tmp/posters/J9"
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "M-1-full.jpg"), []byte("oldfull"), 0o644))
 	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "M-1.stage-x-full.jpg"), []byte("newfull"), 0o644))
-	fs := statErrTargetFS{Fs: base, target: filepath.Join(dir, "M-1-full.jpg")}
+	fs := statFailFS(base, filepath.Join(dir, "M-1-full.jpg"))
 
 	_, err := PromoteStagedPair(fs, "/tmp", "J9", "M-1.stage-x", "M-1")
 	require.ErrorContains(t, err, "promote target stat")
@@ -105,7 +91,7 @@ func TestPromoteCroppedLegStatError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/tmp/posters/JY", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/tmp/posters/JY/stage-x.jpg", []byte("x"), 0o644))
-	fs := statErrTargetFS{Fs: base, target: "/tmp/posters/JY/stage-x.jpg"}
+	fs := statFailFS(base, "/tmp/posters/JY/stage-x.jpg")
 	err := PromoteCroppedLeg(fs, "/tmp", "JY", "stage-x", "PI-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "source stat")
@@ -124,21 +110,17 @@ func TestPromoteCroppedLegRenameError(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/tmp/posters/JZ", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/tmp/posters/JZ/stage-x.jpg", []byte("x"), 0o644))
-	fs := noRenameBatchFs{Fs: base}
+	fs := &hookFS{Fs: base, onRename: func(string, string) error { return errors.New("rename blocked") }}
 	err := PromoteCroppedLeg(fs, "/tmp", "JZ", "stage-x", "PI-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop promote")
 }
 
-type noRenameBatchFs struct{ afero.Fs }
-
-func (noRenameBatchFs) Rename(string, string) error { return errors.New("rename blocked") }
-
-// writeCropWitness error: rename fails (noRenameBatchFs blocks Rename)
+// writeCropWitness error: rename fails
 func TestWriteCropWitnessRenameError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JR", 0o755))
-	noRename := noRenameBatchFs{Fs: fs}
+	noRename := &hookFS{Fs: fs, onRename: func(string, string) error { return errors.New("rename blocked") }}
 	_, err := WriteCropWitness(noRename, "/tmp", "JR", CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness rename")
@@ -148,7 +130,7 @@ func TestWriteCropWitnessRenameError(t *testing.T) {
 func TestWritePromoteWitnessRenameError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JPR", 0o755))
-	noRename := noRenameBatchFs{Fs: fs}
+	noRename := &hookFS{Fs: fs, onRename: func(string, string) error { return errors.New("rename blocked") }}
 	_, err := WritePromoteWitness(noRename, "/tmp", "JPR", "PI-1", "https://x", "res-1", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "promote witness rename")
@@ -160,7 +142,7 @@ func TestRemovePromoteWitnessRemoveError(t *testing.T) {
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JRE", 0o755))
 	p := "/tmp/posters/JRE/.promote-PI-1.json"
 	require.NoError(t, afero.WriteFile(fs, p, []byte("{}"), 0o644))
-	failRm := &failRemoveBatchFs{Fs: fs}
+	failRm := &hookFS{Fs: fs, onRemove: func(string) error { return errors.New("remove blocked") }}
 	RemovePromoteWitness(failRm, p)
 	// Should not panic — just logs a warning
 }
@@ -171,7 +153,7 @@ func TestRemoveCropWitnessRemoveError(t *testing.T) {
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JCR", 0o755))
 	p := "/tmp/posters/JCR/.crop-stage-1.json"
 	require.NoError(t, afero.WriteFile(fs, p, []byte("{}"), 0o644))
-	failRm := &failRemoveBatchFs{Fs: fs}
+	failRm := &hookFS{Fs: fs, onRemove: func(string) error { return errors.New("remove blocked") }}
 	RemoveCropWitness(failRm, p)
 }
 
@@ -207,25 +189,21 @@ func TestPromoteWitnessConflict_FoldsCase(t *testing.T) {
 	assert.False(t, hit)
 }
 
-type witnessReadWedgeFS struct {
-	afero.Fs
-	suffix string
-}
-
-func (f witnessReadWedgeFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(name), f.suffix) && strings.Contains(name, ".promote-") {
-		return nil, errors.New("read wedged")
-	}
-	return f.Fs.Open(name)
-}
-
 // A transient read failure during the witness scan fails CLOSED.
 func TestPromoteWitnessConflictReadErrorFailsClosed(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := "/tmp/posters/JRW"
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abc-1.json"), []byte("{}"), 0o644))
-	_, err := HasPendingPromoteWitness(witnessReadWedgeFS{Fs: fs, suffix: ".json"}, dir, "ABC-1")
+	_, err := HasPendingPromoteWitness(&hookFS{
+		Fs: fs,
+		onOpen: func(name string) (afero.File, error) {
+			if strings.HasSuffix(filepath.ToSlash(name), ".json") && strings.Contains(name, ".promote-") {
+				return nil, errors.New("read wedged")
+			}
+			return fs.Open(name)
+		},
+	}, dir, "ABC-1")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrPromoteWitnessPending, "not a pending verdict — a fault verdict")
 }
@@ -266,10 +244,6 @@ func TestCropWitnessConflict_FoldsCase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, name2)
 }
-
-type failRemoveBatchFs struct{ afero.Fs }
-
-func (failRemoveBatchFs) Remove(string) error { return errors.New("remove blocked") }
 
 // promoteCroppedLeg: nil fs fallback (calls NewOsFs)
 func TestPromoteCroppedLegNilFs(t *testing.T) {
@@ -345,24 +319,23 @@ func TestPromoteCroppedLegNilFsRealOS(t *testing.T) {
 	require.Error(t, err, "no staged file → missing-after-commit error")
 }
 
-type failCreateForBatchFS struct {
-	afero.Fs
-	failSuffix string
-}
-
-func (f failCreateForBatchFS) Create(name string) (afero.File, error) {
-	if strings.HasSuffix(name, f.failSuffix) {
-		return nil, errors.New("create blocked")
+func failWriteTmpFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasSuffix(name, ".tmp") && (flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0) {
+				return nil, errors.New("write blocked")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.Create(name)
 }
 
 // writePromoteWitness write error (OpenFile for .tmp blocked)
 func TestWritePromoteWriteFileError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JWE", 0o755))
-	failWrite := &failWriteOpenBatchFS{Fs: fs, failSuffix: ".tmp"}
-	_, err := WritePromoteWitness(failWrite, "/tmp", "JWE", "PI-1", "https://x", "res-1", 0, nil)
+	_, err := WritePromoteWitness(failWriteTmpFS(fs), "/tmp", "JWE", "PI-1", "https://x", "res-1", 0, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "promote witness write")
 }
@@ -371,20 +344,7 @@ func TestWritePromoteWriteFileError(t *testing.T) {
 func TestWriteCropWriteFileError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, fs.MkdirAll("/tmp/posters/JCE", 0o755))
-	failWrite := &failWriteOpenBatchFS{Fs: fs, failSuffix: ".tmp"}
-	_, err := WriteCropWitness(failWrite, "/tmp", "JCE", CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
+	_, err := WriteCropWitness(failWriteTmpFS(fs), "/tmp", "JCE", CropWitness{PosterID: "CP-1", ResultID: "res-c", StageID: "stage-1", CroppedURL: "https://x"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "crop witness write")
-}
-
-type failWriteOpenBatchFS struct {
-	afero.Fs
-	failSuffix string
-}
-
-func (f failWriteOpenBatchFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(name, f.failSuffix) && (flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0) {
-		return nil, errors.New("write blocked")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }

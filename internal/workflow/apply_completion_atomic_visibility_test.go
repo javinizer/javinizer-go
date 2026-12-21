@@ -391,29 +391,6 @@ func TestApplyCompletionAtomicExactTerminalRetryDoesNotUpdateRow(t *testing.T) {
 	}
 }
 
-type atomicCompletionReloadFailureRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	admitted atomic.Bool
-	missing  bool
-}
-
-func (r *atomicCompletionReloadFailureRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	err := r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, fn)
-	if err == nil {
-		r.admitted.Store(true)
-	}
-	return err
-}
-func (r *atomicCompletionReloadFailureRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	if r.admitted.Load() {
-		if r.missing {
-			return nil, nil
-		}
-		return nil, errors.New("injected admitted Undo reload failure")
-	}
-	return r.BatchFileOperationRepositoryInterface.FindByID(ctx, id)
-}
-
 func TestApplyCompletionAtomicUndoReloadFailureKeepsAdmissionWithoutFilesystemWrites(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		name := "read-error"
@@ -423,15 +400,34 @@ func TestApplyCompletionAtomicUndoReloadFailureKeepsAdmissionWithoutFilesystemWr
 		t.Run(name, func(t *testing.T) {
 			f := newAtomicCompletionFixture(t, "Success")
 			require.NoError(t, f.complete(t.Context(), f.publisher))
-			repo := &atomicCompletionReloadFailureRepo{BatchFileOperationRepositoryInterface: f.observer, missing: missing}
+			var admitted atomic.Bool
+			repo := &hookJournalRepo{
+				BatchFileOperationRepositoryInterface: f.observer,
+				onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+					err := f.observer.UpdateJournalInTx(ctx, id, fn)
+					if err == nil {
+						admitted.Store(true)
+					}
+					return err
+				},
+				onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+					if admitted.Load() {
+						if missing {
+							return nil, nil
+						}
+						return nil, errors.New("injected admitted Undo reload failure")
+					}
+					return f.observer.FindByID(ctx, id)
+				},
+			}
 			outcome, err := history.NewReverter(f.fs, repo).RevertBatch(t.Context(), f.row.BatchJobID)
 			require.NoError(t, err)
 			require.Equal(t, 1, outcome.Failed)
 			require.Contains(t, outcome.Outcomes[0].Error, "reload admitted Undo operation")
 			require.Zero(t, f.fs.writes.Load())
-			admitted := f.read(t)
-			require.True(t, applyAdmissionLedger(t, admitted).UndoStarted)
-			require.Equal(t, models.RevertStatusApplied, admitted.RevertStatus)
+			admittedRow := f.read(t)
+			require.True(t, applyAdmissionLedger(t, admittedRow).UndoStarted)
+			require.Equal(t, models.RevertStatusApplied, admittedRow.RevertStatus)
 			require.Equal(t, "published primary", string(mustReadStagedTxn(t, f.fs.Fs, f.target)))
 			f.fs.committing.Store(true)
 			retried, err := history.NewReverter(f.fs, f.observer).RevertBatch(t.Context(), f.row.BatchJobID)

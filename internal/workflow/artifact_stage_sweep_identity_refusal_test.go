@@ -18,23 +18,34 @@ import (
 // closed — a root whose ownership cannot be re-captured, re-authenticated, or
 // re-derived is retained, never removed by name alone.
 
-// lstatDenyFS refuses no-follow probes of one specific staging root: ownership
-// evidence may open-read fine, while the identity capture keeps landing on
-// doubt.
-type lstatDenyFS struct {
-	afero.Fs
-	deny string
-}
-
-func (fs *lstatDenyFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(fs.deny) {
-		return nil, false, errors.New("lstat refused: identity indeterminate")
-	}
-	if l, ok := fs.Fs.(afero.Lstater); ok {
-		return l.LstatIfPossible(name)
-	}
-	info, err := fs.Fs.Stat(name)
-	return info, false, err
+func newDriftedLstatFS(base afero.Fs, target string, fireOn int) (afero.Fs, *int) {
+	calls := 0
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			l, _ := base.(afero.Lstater)
+			probe := func(n string) (os.FileInfo, error) {
+				if l != nil {
+					info, _, err := l.LstatIfPossible(n)
+					return info, err
+				}
+				return base.Stat(n)
+			}
+			if filepath.Clean(name) != filepath.Clean(target) {
+				info, err := probe(name)
+				return info, false, err
+			}
+			calls++
+			info, err := probe(name)
+			if err != nil {
+				return info, false, err
+			}
+			if calls == fireOn && info != nil {
+				info = sizedFileInfo{FileInfo: info, size: info.Size() + 4096}
+			}
+			return info, true, err
+		},
+	}, &calls
 }
 
 func TestSweepArtifactStagingRetainsRootWhoseIdentityCannotBeCaptured(t *testing.T) {
@@ -44,7 +55,20 @@ func TestSweepArtifactStagingRetainsRootWhoseIdentityCannotBeCaptured(t *testing
 	root := seedStagingRoot(t, base, parent, nil)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	sweepArtifactStaging(&lstatDenyFS{Fs: base, deny: root}, parent)
+	denyFS := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean(root) {
+				return nil, false, errors.New("lstat refused: identity indeterminate")
+			}
+			if l, ok := base.(afero.Lstater); ok {
+				return l.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
+	sweepArtifactStaging(denyFS, parent)
 
 	exists, err := afero.DirExists(base, root)
 	require.NoError(t, err)
@@ -60,7 +84,8 @@ func TestSweepArtifactStagingRetainsRootWhenIdentityMovesMidAuthentication(t *te
 	root := seedStagingRoot(t, base, parent, nil)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	sweepArtifactStaging(&driftedLstatFS{Fs: base, target: root, fireOn: 3}, parent)
+	drifted, _ := newDriftedLstatFS(base, root, 3)
+	sweepArtifactStaging(drifted, parent)
 
 	exists, err := afero.DirExists(base, root)
 	require.NoError(t, err)
@@ -107,42 +132,6 @@ func TestArtifactStageDirIdentityMatchesRefusalArms(t *testing.T) {
 		"a strong identity the fs cannot re-derive can never affirm")
 }
 
-// driftedLstatFS answers one probe of a staging root with a shifted weak
-// leg: the ownership proof already authenticated the tree, its identity was
-// captured and re-proven — and the drift shows up exactly at the sweep's
-// quarantined-name recheck. The probe index is pinned by the sweep's own
-// call order (authenticate, capture, re-prove, quarantine recheck).
-type driftedLstatFS struct {
-	afero.Fs
-	target string
-	calls  int
-	fireOn int
-}
-
-func (fs *driftedLstatFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	l, _ := fs.Fs.(afero.Lstater)
-	probe := func(n string) (os.FileInfo, error) {
-		if l != nil {
-			info, _, err := l.LstatIfPossible(n)
-			return info, err
-		}
-		return fs.Fs.Stat(n)
-	}
-	if filepath.Clean(name) != filepath.Clean(fs.target) {
-		info, err := probe(name)
-		return info, false, err
-	}
-	fs.calls++
-	info, err := probe(name)
-	if err != nil {
-		return info, false, err
-	}
-	if fs.calls == fs.fireOn && info != nil {
-		info = sizedFileInfo{FileInfo: info, size: info.Size() + 4096}
-	}
-	return info, true, err
-}
-
 func TestSweepRefusesSecondAuthenticationWithDriftedCapture(t *testing.T) {
 	base := afero.NewMemMapFs()
 	parent := "/lib"
@@ -150,9 +139,9 @@ func TestSweepRefusesSecondAuthenticationWithDriftedCapture(t *testing.T) {
 	quarantined := artifactStageQuarantineName(root)
 	require.NoError(t, base.Rename(root, quarantined))
 	setSweepSeams(t, fsutil.ProcessDead, nil)
-	fs := &driftedLstatFS{Fs: base, target: quarantined, fireOn: 4}
+	fs, calls := newDriftedLstatFS(base, quarantined, 4)
 	sweepArtifactStaging(fs, parent)
-	assert.Equal(t, 6, fs.calls, "the second authentication refused its drifted capture")
+	assert.Equal(t, 6, *calls, "the second authentication refused its drifted capture")
 	exists, err := afero.DirExists(base, quarantined)
 	require.NoError(t, err)
 	assert.True(t, exists)
@@ -170,9 +159,9 @@ func TestSweepArtifactStagingQuarantinedRootRefusesDriftedIdentity(t *testing.T)
 	require.NoError(t, base.Rename(root, quarantined))
 	setSweepSeams(t, fsutil.ProcessDead, nil)
 
-	fs := &driftedLstatFS{Fs: base, target: quarantined, fireOn: 7}
+	fs, calls := newDriftedLstatFS(base, quarantined, 7)
 	sweepArtifactStaging(fs, parent)
-	assert.Equal(t, 7, fs.calls, "the final quarantine recheck refused before stamping")
+	assert.Equal(t, 7, *calls, "the final quarantine recheck refused before stamping")
 
 	exists, err := afero.DirExists(base, quarantined)
 	require.NoError(t, err)

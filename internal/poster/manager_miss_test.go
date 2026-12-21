@@ -120,21 +120,15 @@ func TestDownloadFromURL_CropAndCopyBothFail(t *testing.T) {
 	require.NoError(t, memFS.MkdirAll("/tmp/posters/job1", 0755))
 
 	// Use a custom fs that fails on Open (used by copyFile)
-	failOpenFS := &failOpenFs{Fs: memFS}
+	failOpenFS := &hookFS{
+		Fs:     memFS,
+		onOpen: func(string) (afero.File, error) { return nil, errors.New("open failed") },
+	}
 	pm := NewPosterManager(failOpenFS, "/tmp", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
 
 	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", srv.URL+"/img.jpg", "", "")
 	// Should fail because crop and copy both fail
 	assert.Error(t, err)
-}
-
-// failOpenFs wraps afero.Fs but fails on Open
-type failOpenFs struct {
-	afero.Fs
-}
-
-func (f *failOpenFs) Open(name string) (afero.File, error) {
-	return nil, errors.New("open failed")
 }
 
 // --- DownloadFromURL: cleans up on panic (defer cleanup) ---

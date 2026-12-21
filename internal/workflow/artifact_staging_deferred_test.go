@@ -757,25 +757,31 @@ func TestDeferredCopyRehomeRenameFaultRollsBack(t *testing.T) {
 	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
 }
 
-// Install hook: unreadable staged source surfaces the digest error before the
-// install, nothing publishes.
-type denyOpenStagedFS struct {
-	afero.Fs
-	path string
-}
-
-func (f *denyOpenStagedFS) Open(name string) (afero.File, error) {
-	if name == f.path {
-		return nil, errors.New("staged read denied")
+func newDenyOpenAfterPrepareFS(base afero.Fs, path string) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if name == path {
+				return nil, errors.New("digest read denied")
+			}
+			return base.Open(name)
+		},
 	}
-	return f.Fs.Open(name)
 }
 
 func TestInstallPathsDigestFaultAbortsInstall(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/stage", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/stage/new.txt", []byte("new"), 0o644))
-	fs := &denyOpenStagedFS{Fs: base, path: "/stage/new.txt"}
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if name == "/stage/new.txt" {
+				return nil, errors.New("staged read denied")
+			}
+			return base.Open(name)
+		},
+	}
 	stage := &artifactStage{fs: fs, root: "/stage", finalRoot: "/final", original: ApplyCmd{}}
 	_, err := stage.installPaths([]string{"/stage/new.txt"}, nil, "", "", func([]models.DeleteEntry) error { return nil })
 	require.ErrorContains(t, err, "digest")
@@ -824,22 +830,6 @@ func TestDeferredMoveRetainSkippedSubtitleSource(t *testing.T) {
 	assert.False(t, existsVideoSrc, "video move consumed its original")
 }
 
-type denyLstatAtPublishFS struct {
-	afero.Fs
-	path string
-}
-
-func (f *denyLstatAtPublishFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.path {
-		return nil, false, errors.New("confirmation inspect denied")
-	}
-	if l, ok := f.Fs.(afero.Lstater); ok {
-		return l.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // Move mode with confirmation failing after the real source was renamed: the
 // early-armed rollback origin must restore the video to its original path.
 func TestDeferredMoveConfirmFaultRollsBackViaEarlyArm(t *testing.T) {
@@ -860,7 +850,19 @@ func TestDeferredMoveConfirmFaultRollsBackViaEarlyArm(t *testing.T) {
 	stagedPlan, planErr2 := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, MoveFiles: true, OperationMode: stage.original.OperationMode})
 	require.NoError(t, planErr2)
 
-	fsWithFault := &denyLstatAtPublishFS{Fs: base, path: finalPlan.TargetPath}
+	fsWithFault := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == finalPlan.TargetPath {
+				return nil, false, errors.New("confirmation inspect denied")
+			}
+			if l, ok := base.(afero.Lstater); ok {
+				return l.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	stage.fs = fsWithFault
 	state := &applyPipelineState{operationID: "op", organizeResult: &organizer.OrganizeResult{NewPath: stagedPlan.TargetPath, FolderPath: stagedPlan.TargetDir}}
 	publishErr := stage.publish(context.Background(), orch, state, nil)
@@ -906,26 +908,6 @@ func TestDeferredMoveSubtitleArmFaultCompensates(t *testing.T) {
 	assert.True(t, existsMulti)
 	existsUnrelated, _ := afero.Exists(base, unrelated)
 	assert.True(t, existsUnrelated)
-}
-
-type lstatSecondProbeDeniedFS struct {
-	afero.Fs
-	path string
-	seen bool
-}
-
-func (f *lstatSecondProbeDeniedFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.path && f.seen {
-		return nil, false, errors.New("confirm probe denied")
-	}
-	if name == f.path {
-		f.seen = true
-	}
-	if l, ok := f.Fs.(afero.Lstater); ok {
-		return l.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // Copy-mode: a faulted arm for a copy-installed sidecar fails the publication
@@ -976,7 +958,23 @@ func TestDeferredCopySidecarConfirmFaultAborts(t *testing.T) {
 	require.NoError(t, planErr)
 	subMoves := org.PlanSubtitleMoves(finalPlan)
 	require.NotEmpty(t, subMoves)
-	fsWithFault := &lstatSecondProbeDeniedFS{Fs: base, path: subMoves[0].NewPath}
+	seen := false
+	fsWithFault := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == subMoves[0].NewPath && seen {
+				return nil, false, errors.New("confirm probe denied")
+			}
+			if name == subMoves[0].NewPath {
+				seen = true
+			}
+			if l, ok := base.(afero.Lstater); ok {
+				return l.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	stage.fs = fsWithFault
 	stagedPlan, planErr2 := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, OperationMode: stage.original.OperationMode})
 	require.NoError(t, planErr2)
@@ -1017,27 +1015,6 @@ func TestDeferredCopySidecarArmedAndConfirmed(t *testing.T) {
 	pr260AssertRetained(t, base, source, subtitle, multipart, unrelated)
 }
 
-type swapToDirWhenPresentFS struct {
-	afero.Fs
-	path    string
-	swapped bool
-}
-
-func (f *swapToDirWhenPresentFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.path && !f.swapped {
-		if info, err := f.Fs.Stat(name); err == nil && info.Mode().IsRegular() {
-			f.swapped = true
-			_ = f.Fs.Remove(name)
-			_ = f.Fs.Mkdir(name, 0o755)
-		}
-	}
-	if l, ok := f.Fs.(afero.Lstater); ok {
-		return l.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // Swapping a copy-installed sidecar target for a directory between the
 // organizer's execute and the batch observation refuses that seat (codex P1,
 // PRRT_kwDORn9KaM6qKbdT): a non-regular occupant after a proven regular-file
@@ -1065,7 +1042,24 @@ func TestDeferredCopySidecarConfirmDirSwapFails(t *testing.T) {
 	require.NotEmpty(t, subMoves)
 	stagedPlan, planErr2 := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, OperationMode: stage.original.OperationMode})
 	require.NoError(t, planErr2)
-	fsWithFault := &swapToDirWhenPresentFS{Fs: base, path: subMoves[0].NewPath}
+	swapped := false
+	fsWithFault := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == subMoves[0].NewPath && !swapped {
+				if info, err := base.Stat(name); err == nil && info.Mode().IsRegular() {
+					swapped = true
+					_ = base.Remove(name)
+					_ = base.Mkdir(name, 0o755)
+				}
+			}
+			if l, ok := base.(afero.Lstater); ok {
+				return l.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	stage.fs = fsWithFault
 	state := &applyPipelineState{operationID: "op", organizeResult: &organizer.OrganizeResult{NewPath: stagedPlan.TargetPath, FolderPath: stagedPlan.TargetDir}}
 	publishErr := stage.publish(context.Background(), orch, state, nil)
@@ -1163,19 +1157,6 @@ func TestDeferredCopySidecarIntentJournalHappyPath(t *testing.T) {
 	assert.True(t, existsSub, "copy retains source")
 }
 
-type denyOpenAfterPrepareFS struct {
-	afero.Fs
-	path  string
-	armed bool
-}
-
-func (f *denyOpenAfterPrepareFS) Open(name string) (afero.File, error) {
-	if f.armed && name == f.path {
-		return nil, errors.New("digest read denied")
-	}
-	return f.Fs.Open(name)
-}
-
 // Copy-mode arm: unreadable source content at digest time shows the digest
 // leg's error (journal never gets a bogus hash to pin).
 func TestDeferredCopySidecarDigestFaultAborts(t *testing.T) {
@@ -1194,9 +1175,7 @@ func TestDeferredCopySidecarDigestFaultAborts(t *testing.T) {
 	stagedPlan, planErr := org.PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: models.FileMatchInfo{Path: stage.stagedSource, Name: filepath.Base(source)}, Movie: stage.original.Movie, DestDir: stage.root, OperationMode: stage.original.OperationMode})
 	require.NoError(t, planErr)
 
-	fsWithFault := &denyOpenAfterPrepareFS{Fs: base}
-	fsWithFault.path = subtitle
-	fsWithFault.armed = true
+	fsWithFault := newDenyOpenAfterPrepareFS(base, subtitle)
 	stage.fs = fsWithFault
 	orch.fs = fsWithFault
 	state := &applyPipelineState{operationID: "op", organizeResult: &organizer.OrganizeResult{NewPath: stagedPlan.TargetPath, FolderPath: stagedPlan.TargetDir}}
@@ -1238,10 +1217,19 @@ func TestSameBytesFaultLegs(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, eq)
 
-	deny := &denyOpenAfterPrepareFS{Fs: fs, armed: true, path: "/x/a.txt"}
+	denyPath := "/x/a.txt"
+	deny := &hookFS{
+		Fs: fs,
+		onOpen: func(name string) (afero.File, error) {
+			if name == denyPath {
+				return nil, errors.New("digest read denied")
+			}
+			return fs.Open(name)
+		},
+	}
 	_, err = sameBytes(deny, "/x/a.txt", "/x/b.txt")
 	require.Error(t, err, "first source's digest fail surfaces")
-	deny.path = "/x/b.txt"
+	denyPath = "/x/b.txt"
 	_, err = sameBytes(deny, "/x/a.txt", "/x/b.txt")
 	require.Error(t, err, "second source's digest fail surfaces")
 }

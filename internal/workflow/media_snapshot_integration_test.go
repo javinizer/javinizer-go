@@ -35,17 +35,6 @@ func (d *recordingMediaDownloader) Download(ctx context.Context, cmd downloader.
 	return d.DownloaderInterface.Download(ctx, cmd)
 }
 
-type rejectExistingRenameIntegrationFS struct {
-	afero.Fs
-}
-
-func (f rejectExistingRenameIntegrationFS) Rename(oldPath, newPath string) error {
-	if _, err := f.Stat(newPath); err == nil {
-		return errors.New("replacement blocked")
-	}
-	return f.Fs.Rename(oldPath, newPath)
-}
-
 func TestUpdateMediaRevertPreservesReplacementsAndDeletesCreated(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	anchorPath := "/source/TEST-016.mp4"
@@ -102,7 +91,15 @@ func TestUpdateMediaRevertPreservesReplacementsAndDeletesCreated(t *testing.T) {
 	baseFS := afero.NewMemMapFs()
 	failedPath := "/output/TEST-017-fanart.jpg"
 	require.NoError(t, afero.WriteFile(baseFS, failedPath, []byte("critical old"), 0644))
-	d := downloader.NewDownloader(server.Client(), rejectExistingRenameIntegrationFS{Fs: baseFS}, &downloader.Config{
+	d := downloader.NewDownloader(server.Client(), &hookFS{
+		Fs: baseFS,
+		onRename: func(oldPath, newPath string) error {
+			if _, err := baseFS.Stat(newPath); err == nil {
+				return errors.New("replacement blocked")
+			}
+			return baseFS.Rename(oldPath, newPath)
+		},
+	}, &downloader.Config{
 		DownloadCover: true,
 		MediaFormatConfig: organizer.MediaFormatConfig{
 			FanartFormat: "<ID>-fanart.jpg",

@@ -36,27 +36,28 @@ func (l *stagedSubtitleTestLog) FinalizeDeleteIntentCopyDigest(_ context.Context
 	return l.sealErr
 }
 
-type stagedSubtitleFaultFS struct {
-	afero.Fs
-	lstatPath          string
-	lstatErr, mkdirErr error
-}
-
-func (f *stagedSubtitleFaultFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	if path == f.lstatPath {
-		return nil, true, f.lstatErr
+func newStagedSubtitleFaultFS(base afero.Fs, lstatPath string, lstatErr, mkdirErr error) afero.Fs {
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onMkdirAll: func(path string, mode os.FileMode) error {
+				if mkdirErr != nil {
+					return mkdirErr
+				}
+				return base.MkdirAll(path, mode)
+			},
+		},
+		onLstat: func(path string) (os.FileInfo, bool, error) {
+			if path == lstatPath {
+				return nil, true, lstatErr
+			}
+			if fs, ok := base.(afero.Lstater); ok {
+				return fs.LstatIfPossible(path)
+			}
+			info, err := base.Stat(path)
+			return info, false, err
+		},
 	}
-	if fs, ok := f.Fs.(afero.Lstater); ok {
-		return fs.LstatIfPossible(path)
-	}
-	info, err := f.Fs.Stat(path)
-	return info, false, err
-}
-func (f *stagedSubtitleFaultFS) MkdirAll(path string, mode os.FileMode) error {
-	if f.mkdirErr != nil {
-		return f.mkdirErr
-	}
-	return f.Fs.MkdirAll(path, mode)
 }
 
 func stagedSubtitleFixture(t *testing.T) (*artifactStage, *applyOrchImpl, *organizer.OrganizeResult, *stagedSubtitleTestLog, string, string) {
@@ -106,14 +107,14 @@ func TestStagedSubtitlePublisherBoundaries(t *testing.T) {
 				require.NoError(t, afero.WriteFile(s.fs, target, []byte("foreign"), 0644))
 				wantErr = false
 			case "target stat":
-				s.fs = &stagedSubtitleFaultFS{Fs: s.fs, lstatPath: target, lstatErr: failure}
+				s.fs = newStagedSubtitleFaultFS(s.fs, target, failure, nil)
 			case "source stat":
-				s.fs = &stagedSubtitleFaultFS{Fs: s.fs, lstatPath: source, lstatErr: failure}
+				s.fs = newStagedSubtitleFaultFS(s.fs, source, failure, nil)
 			case "source directory":
 				require.NoError(t, s.fs.Remove(source))
 				require.NoError(t, s.fs.Mkdir(source, 0755))
 			case "mkdir":
-				s.fs = &stagedSubtitleFaultFS{Fs: s.fs, mkdirErr: failure}
+				s.fs = newStagedSubtitleFaultFS(s.fs, "", nil, failure)
 			case "arm failure":
 				stagedSubtitleBeforePublish = func(*downloader.ReplacementBatch, context.Context, string, bool) (bool, error) { return false, failure }
 			case "arm occupied":
@@ -577,18 +578,18 @@ func TestStagedSubtitleSelfPathFinalOwnership(t *testing.T) {
 	}
 }
 
-type stagedSubtitleInputOpenFailureFS struct {
-	afero.Fs
-	fired     bool
-	directory bool
-}
-
-func (f *stagedSubtitleInputOpenFailureFS) Open(path string) (afero.File, error) {
-	if !f.fired && strings.Contains(path, artifactStageDirPrefix) && ((f.directory && strings.HasPrefix(filepath.Base(path), artifactStageDirPrefix)) || (!f.directory && strings.HasSuffix(path, ".en.srt"))) {
-		f.fired = true
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Open(path)
+func newStagedSubtitleInputOpenFailureFS(base afero.Fs, directory bool) (afero.Fs, *bool) {
+	fired := false
+	return &hookFS{
+		Fs: base,
+		onOpen: func(path string) (afero.File, error) {
+			if !fired && strings.Contains(path, artifactStageDirPrefix) && ((directory && strings.HasPrefix(filepath.Base(path), artifactStageDirPrefix)) || (!directory && strings.HasSuffix(path, ".en.srt"))) {
+				fired = true
+				return nil, os.ErrPermission
+			}
+			return base.Open(path)
+		},
+	}, &fired
 }
 
 func TestStagedSubtitleErrorCannotPublishFallback(t *testing.T) {
@@ -599,14 +600,14 @@ func TestStagedSubtitleErrorCannotPublishFallback(t *testing.T) {
 	incoming := filepath.Dir(env.source)
 	fallback := filepath.Join(incoming, env.movie.ID+".en.srt")
 	require.NoError(t, os.WriteFile(fallback, []byte("foreign alternate"), 0644))
-	fs := &stagedSubtitleInputOpenFailureFS{Fs: env.fs}
+	fs, fired := newStagedSubtitleInputOpenFailureFS(env.fs, false)
 	env.orch.fs = fs
 	env.orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeInPlaceNoRenameFolder}, template.NewEngine(), nil)
 	cmd := pr260FencedCommand(&env.movie, env.match, incoming, pr260FencedCounter(t, env.db), operationmode.OperationModeInPlaceNoRenameFolder, false, false, organizer.LinkModeNone, false, false)
 	cmd.Organize.ForceUpdate = false
 	result, err := env.orch.Execute(t.Context(), cmd)
 	require.NoError(t, err)
-	require.True(t, fs.fired)
+	require.True(t, *fired)
 	require.Len(t, result.OrganizeResult.Subtitles, 1)
 	sr := result.OrganizeResult.Subtitles[0]
 	require.ErrorIs(t, sr.Error, os.ErrPermission)
@@ -637,7 +638,7 @@ func TestStagedSubtitleCannotRetryIntoGenericTree(t *testing.T) {
 			require.NoError(t, os.Rename(env.subtitle, subtitle))
 			env.subtitle = subtitle
 			target := filepath.Join(incoming, env.movie.ID+".eng.srt")
-			fs := &stagedSubtitleInputOpenFailureFS{Fs: env.fs, directory: directory}
+			fs, openFired := newStagedSubtitleInputOpenFailureFS(env.fs, directory)
 			env.orch.fs = fs
 			org := organizer.NewOrganizer(fs, &organizer.Config{FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeInPlaceNoRenameFolder}, template.NewEngine(), nil)
 			fired := false
@@ -649,7 +650,7 @@ func TestStagedSubtitleCannotRetryIntoGenericTree(t *testing.T) {
 			cmd.Organize.ForceUpdate = false
 			result, err := env.orch.Execute(t.Context(), cmd)
 			require.NoError(t, err)
-			require.True(t, fs.fired && fired)
+			require.True(t, *openFired && fired)
 			got, err := os.ReadFile(target)
 			require.NoError(t, err)
 			require.Equal(t, "foreign canonical", string(got))

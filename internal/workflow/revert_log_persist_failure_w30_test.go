@@ -21,28 +21,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-// w30FailNonJournalRepo injects snapshot-column or atomic-completion failures
-// while delegating the transaction and rollback semantics to the real repository.
-type w30FailNonJournalRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	failErr error
-}
-
-func (r *w30FailNonJournalRepo) UpdateNonJournalFields(ctx context.Context, op *models.BatchFileOperation) error {
-	if r.failErr != nil {
-		return r.failErr
+func newW30FailNonJournalRepo(repo database.BatchFileOperationRepositoryInterface, failErr error) database.BatchFileOperationRepositoryInterface {
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdateNonJournalFields: func(ctx context.Context, op *models.BatchFileOperation) error {
+			if failErr != nil {
+				return failErr
+			}
+			return repo.UpdateNonJournalFields(ctx, op)
+		},
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if failErr != nil {
+				ctx = failAtomicCompletion(ctx, failErr)
+			}
+			return repo.UpdateJournalInTx(ctx, id, fn)
+		},
 	}
-	return r.BatchFileOperationRepositoryInterface.UpdateNonJournalFields(ctx, op)
 }
-
-func (r *w30FailNonJournalRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if r.failErr != nil {
-		ctx = failAtomicCompletion(ctx, r.failErr)
-	}
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, fn)
-}
-
-var _ database.BatchFileOperationRepositoryInterface = (*w30FailNonJournalRepo)(nil)
 
 // w30RevertLog builds a dbRevertLog over the shared in-memory fixture.
 func w30RevertLog(t *testing.T, repo database.BatchFileOperationRepositoryInterface, fs afero.Fs) RevertLog {
@@ -79,7 +74,7 @@ func TestDBRevertLogW30_CaptureSnapshotPersistFailureWarns(t *testing.T) {
 	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-snapshot", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
-	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}
+	broken := newW30FailNonJournalRepo(repo, errors.New("replay: non-journal persist wedged"))
 	rl := w30RevertLog(t, broken, fs)
 	rl.CaptureSnapshot(context.Background(), opID, ApplyCmd{
 		Movie: &models.Movie{ID: "TEST-001", Title: "Test Movie"},
@@ -103,12 +98,13 @@ func TestDBRevertLogW30_CompleteFailedNilResultPersistFailureSurfaces(t *testing
 	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-nil", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
-	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}
+	failErr := errors.New("replay: non-journal persist wedged")
+	broken := newW30FailNonJournalRepo(repo, failErr)
 	rl := w30RevertLog(t, broken, fs)
 	before, readErr := repo.FindByID(t.Context(), uint(parseOpIDForTest(t, opID)))
 	require.NoError(t, readErr)
 	err := rl.CompleteFailed(context.Background(), opID, nil)
-	require.ErrorIs(t, err, broken.failErr)
+	require.ErrorIs(t, err, failErr)
 	after, readErr := repo.FindByID(t.Context(), before.ID)
 	require.NoError(t, readErr)
 	require.Equal(t, before, after, "failure must not publish only one half of completion")
@@ -124,7 +120,8 @@ func TestDBRevertLogW30_CompleteFailedPostMutationPersistFailureSurfaces(t *test
 	healthy := NewDBRevertLog(repo, nil, "job-w30-healthy-post", fs, template.NewEngine(), nil)
 	opID := w30Begin(t, healthy)
 
-	broken := &w30FailNonJournalRepo{BatchFileOperationRepositoryInterface: repo, failErr: errors.New("replay: non-journal persist wedged")}
+	failErr := errors.New("replay: non-journal persist wedged")
+	broken := newW30FailNonJournalRepo(repo, failErr)
 	rl := w30RevertLog(t, broken, fs)
 	before, readErr := repo.FindByID(t.Context(), uint(parseOpIDForTest(t, opID)))
 	require.NoError(t, readErr)
@@ -132,7 +129,7 @@ func TestDBRevertLogW30_CompleteFailedPostMutationPersistFailureSurfaces(t *test
 		Movie:   &models.Movie{ID: "TEST-001"},
 		NFOPath: "/dest/TEST-001.nfo",
 	})
-	require.ErrorIs(t, err, broken.failErr)
+	require.ErrorIs(t, err, failErr)
 	after, readErr := repo.FindByID(t.Context(), before.ID)
 	require.NoError(t, readErr)
 	require.Equal(t, before, after, "failure must not publish only one half of completion")

@@ -461,21 +461,6 @@ func TestApplyJournalTerminalMatchingSuccessRefusesExternallyFailedStatus(t *tes
 	}
 }
 
-type applyAdmissionJournalFailureRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	fail error
-}
-
-func (r *applyAdmissionJournalFailureRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	return r.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		next, persist, err := fn(current)
-		if err == nil && r.fail != nil {
-			return next, persist, r.fail
-		}
-		return next, persist, err
-	})
-}
-
 func TestApplyJournalTerminalFailedTransactionAllowsOriginalRecoveryRetry(t *testing.T) {
 	f := newApplyAdmissionFixture(t)
 	owned := applyAdmissionLedger(t, applyAdmissionRead(t, f)).PlannedDeletes[0]
@@ -485,14 +470,26 @@ func TestApplyJournalTerminalFailedTransactionAllowsOriginalRecoveryRetry(t *tes
 	require.NoError(t, f.log.Complete(t.Context(), f.id, checkpoint))
 	before := applyAdmissionRead(t, f)
 	injected := errors.New("injected terminal journal transaction failure")
-	repo := &applyAdmissionJournalFailureRepo{BatchFileOperationRepositoryInterface: f.publisherRepo, fail: injected}
+	fail := injected
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: f.publisherRepo,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			return f.publisherRepo.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+				next, persist, err := fn(current)
+				if err == nil && fail != nil {
+					return next, persist, fail
+				}
+				return next, persist, err
+			})
+		},
+	}
 	log := NewDBRevertLog(repo, NewRevertLogConfig(true, nil), f.row.BatchJobID, f.fs, nil, nil)
 	recovery := f.completion(false, false)
 	recovery.DownloadPaths = []string{f.artifact}
 	recovery.PublicationRecovery = &models.PublicationRecovery{Managed: []string{f.artifact}, Deletes: []models.DeleteEntry{owned}, Unresolved: true}
 	require.ErrorIs(t, log.CompleteFailed(t.Context(), f.id, recovery), injected)
 	require.Equal(t, before, applyAdmissionRead(t, f), "failed terminal transaction leaves no marker or metadata")
-	repo.fail = nil
+	fail = nil
 	require.NoError(t, log.CompleteFailed(t.Context(), f.id, recovery))
 	closed := applyAdmissionRead(t, f)
 	ledger := applyAdmissionLedger(t, closed)

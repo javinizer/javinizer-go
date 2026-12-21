@@ -13,33 +13,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type countingLstatFs struct {
-	afero.Fs
-	opens atomic.Int64
-	reads atomic.Int64
-}
-
-type countingReadFile struct {
-	afero.File
-	reads *atomic.Int64
-}
-
-func (f *countingReadFile) Read(p []byte) (int, error) {
-	f.reads.Add(1)
-	return f.File.Read(p)
-}
-
-func (c *countingLstatFs) Open(name string) (afero.File, error) {
-	c.opens.Add(1)
-	f, err := c.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &countingReadFile{File: f, reads: &c.reads}, nil
-}
-
-func (c *countingLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	return c.Fs.(afero.Lstater).LstatIfPossible(name)
+func newCountingLstatFS(base afero.Fs) (afero.Fs, *atomic.Int64, *atomic.Int64) {
+	var opens atomic.Int64
+	var reads atomic.Int64
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onOpen: func(name string) (afero.File, error) {
+				opens.Add(1)
+				f, err := base.Open(name)
+				if err != nil {
+					return nil, err
+				}
+				return &hookFile{
+					File: f,
+					onRead: func(p []byte) (int, error) {
+						reads.Add(1)
+						return f.Read(p)
+					},
+				}, nil
+			},
+		},
+	}, &opens, &reads
 }
 
 func TestCaptureVideoReviewFileCached_HitsAndInvalidates(t *testing.T) {
@@ -59,17 +54,17 @@ func TestCaptureVideoReviewFileCached_HitsAndInvalidates(t *testing.T) {
 	path := filepath.Join(dir, "video.mkv")
 	require.NoError(t, os.WriteFile(path, []byte("initial-video-bytes"), 0o600))
 
-	fs := &countingLstatFs{Fs: afero.NewOsFs()}
+	fs, opens, _ := newCountingLstatFS(afero.NewOsFs())
 
 	first, err := captureVideoReviewFileCached(context.Background(), fs, path)
 	require.NoError(t, err)
 	require.NotEmpty(t, first.Digest)
-	assert.Equal(t, int64(1), fs.opens.Load())
+	assert.Equal(t, int64(1), opens.Load())
 
 	second, err := captureVideoReviewFileCached(context.Background(), fs, path)
 	require.NoError(t, err)
 	assert.Equal(t, first, second)
-	assert.Equal(t, int64(1), fs.opens.Load())
+	assert.Equal(t, int64(1), opens.Load())
 
 	require.NoError(t, os.WriteFile(path, []byte("updated-video-bytes-longer"), 0o600))
 	later := time.Now().Add(2 * time.Second)
@@ -78,7 +73,7 @@ func TestCaptureVideoReviewFileCached_HitsAndInvalidates(t *testing.T) {
 	third, err := captureVideoReviewFileCached(context.Background(), fs, path)
 	require.NoError(t, err)
 	assert.NotEqual(t, first.Digest, third.Digest)
-	assert.Equal(t, int64(2), fs.opens.Load())
+	assert.Equal(t, int64(2), opens.Load())
 
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -109,11 +104,11 @@ func TestInspectVideoCollisionWithoutTokenSkipsHashing(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("source-bytes"), 0o600))
 	require.NoError(t, os.WriteFile(dst, []byte("dest-bytes"), 0o600))
 
-	fs := &countingLstatFs{Fs: afero.NewOsFs()}
+	fs, _, reads := newCountingLstatFS(afero.NewOsFs())
 	collision, err := inspectVideoCollisionWithToken(context.Background(), fs, src, dst, "scope", false)
 	require.NoError(t, err)
 	require.NotNil(t, collision)
 	assert.Equal(t, videoCollisionKindFile, collision.Kind)
 	assert.Empty(t, collision.ReviewToken)
-	assert.Equal(t, int64(0), fs.reads.Load())
+	assert.Equal(t, int64(0), reads.Load())
 }

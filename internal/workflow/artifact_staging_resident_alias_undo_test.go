@@ -133,38 +133,39 @@ func TestResidentPrimaryAliasInPlacePreservesOwnership(t *testing.T) {
 	}
 }
 
-type residentConfirmationFaultFS struct {
-	afero.Fs
-	target string
-	armed  bool
-}
-
-func (f *residentConfirmationFaultFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	if f.armed && path == f.target {
-		f.armed = false
-		return nil, true, os.ErrPermission
-	}
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
+func newResidentConfirmationFaultFS(base afero.Fs) (afero.Fs, *string, *bool) {
+	target := ""
+	armed := false
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(path string) (os.FileInfo, bool, error) {
+			if armed && path == target {
+				armed = false
+				return nil, true, os.ErrPermission
+			}
+			return base.(afero.Lstater).LstatIfPossible(path)
+		},
+	}, &target, &armed
 }
 
 // The adjacent nonresident path must retain its fallible confirmation gate.
 func TestResidentPrimaryNonresidentConfirmFailure(t *testing.T) {
 	env := setupCopyIntentE2E(t, "resident-nonresident-confirm")
-	fs := &residentConfirmationFaultFS{Fs: env.fs}
+	fs, targetPtr, armedPtr := newResidentConfirmationFaultFS(env.fs)
 	env.orch.fs = fs
 	env.orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 	original := observeBoundPrimaryPublish
 	t.Cleanup(func() { observeBoundPrimaryPublish = original })
 	observeBoundPrimaryPublish = func(batch *downloader.ReplacementBatch, target string, id *fsutil.BoundInstallIdentity) error {
 		err := original(batch, target, id)
-		fs.target = target
-		fs.armed = true
+		*targetPtr = target
+		*armedPtr = true
 		return err
 	}
 	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
 	_, err := env.orch.Execute(t.Context(), cmd)
 	require.ErrorContains(t, err, "inspect staged publication result")
-	require.False(t, fs.armed, "confirmation exercised injected refusal")
+	require.False(t, *armedPtr, "confirmation exercised injected refusal")
 }
 
 // Simulate losing every completion after the durable pre-execution checkpoint.

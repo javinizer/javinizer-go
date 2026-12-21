@@ -108,14 +108,14 @@ func TestRevertLog_MarkReplacementRestorePendingW19_ErrorLegs(t *testing.T) {
 	require.Error(t, rl.MarkReplacementRestorePending(ctx, opID, dest, backup))
 
 	// Repository outage on the transaction surfaces.
-	flaky := &failUpdateBFORepo{repo: repo, err: errors.New("w19 outage")}
+	flaky, flakyErr := newFailUpdateBFORepo(repo, errors.New("w19 outage"))
 	broken := NewDBRevertLog(flaky, NewRevertLogConfig(true, nil), "job-x", nil, nil, nil)
 	row.GeneratedFiles = models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{
 		Destination: dest, Backup: backup, DestSeq: 1,
 	}}})
 	require.NoError(t, repo.Update(ctx, row))
 	require.Error(t, broken.MarkReplacementRestorePending(ctx, opID, dest, backup))
-	flaky.err = nil
+	*flakyErr = nil
 	require.NoError(t, broken.MarkReplacementRestorePending(ctx, opID, dest, backup), "healed repo marks cleanly")
 	gf := p3Ledger(t, repo, opID)
 	require.Equal(t, models.RestorePendingKindRearmRefused, gf.Replacements[0].PendingKind())

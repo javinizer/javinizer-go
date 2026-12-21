@@ -17,23 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-type stagedReservationReleaseFaultFS struct {
-	afero.Fs
-	failReads map[string]int
-}
-
-func (f *stagedReservationReleaseFaultFS) Open(path string) (afero.File, error) {
-	path = filepath.Clean(path)
-	if f.failReads[path] > 0 {
-		f.failReads[path]--
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Open(path)
-}
-func (f *stagedReservationReleaseFaultFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-
 func TestFencedPublicationWithBusyMarkerReleaseFailure(t *testing.T) {
 	for _, format := range []struct{ file, folder string }{{"movie", "movie"}, {"movie.dlbusy", "movie"}, {"movie", "movie.dlbusy"}, {"movie", "movie.dlbusy.takeover-123-abcd"}, {"MOVIE.DLBUSY", "movie"}} {
 		for _, lateFailure := range []bool{false, true} {
@@ -41,7 +24,20 @@ func TestFencedPublicationWithBusyMarkerReleaseFailure(t *testing.T) {
 				ctx := context.Background()
 				base, root, source, subtitle, multipart, unrelated, match := pr260FencedFiles(t, "busy-reservations")
 				dest := filepath.Join(root, "library")
-				fs := &stagedReservationReleaseFaultFS{Fs: base, failReads: map[string]int{}}
+				failReads := map[string]int{}
+				fs := &hookLstaterFS{
+					hookFS: hookFS{
+						Fs: base,
+						onOpen: func(path string) (afero.File, error) {
+							path = filepath.Clean(path)
+							if failReads[path] > 0 {
+								failReads[path]--
+								return nil, os.ErrPermission
+							}
+							return base.Open(path)
+						},
+					},
+				}
 				real := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: format.folder, FileFormat: format.file, RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
 				orch := &applyOrchImpl{fs: fs, organizer: real}
 				cmd := pr260ArtifactFailureCommand(&models.Movie{ContentID: "busy-reservations"}, match, dest)
@@ -60,14 +56,14 @@ func TestFencedPublicationWithBusyMarkerReleaseFailure(t *testing.T) {
 				fanart, nfo := filepath.Join(plan.TargetDir, "fanart.jpg"), filepath.Join(plan.TargetDir, format.file+".nfo")
 				require.NoError(t, afero.WriteFile(base, fanart, []byte("artwork"), 0o600))
 				require.NoError(t, afero.WriteFile(base, nfo, []byte("metadata"), 0o600))
-				fs.failReads[fsutil.ReplacementBusyPath(fanart)] = 1
+				failReads[fsutil.ReplacementBusyPath(fanart)] = 1
 				release, err := fsutil.AcquireReplacementBusy(fs, fanart)
 				require.NoError(t, err)
 				release()
 				finalDir := filepath.Join(dest, format.folder)
 				if lateFailure {
 					for _, name := range []string{format.file + ".mp4", format.file + ".nfo", "fanart.jpg"} {
-						fs.failReads[fsutil.ReplacementBusyPath(filepath.Join(finalDir, name))] = 1
+						failReads[fsutil.ReplacementBusyPath(filepath.Join(finalDir, name))] = 1
 					}
 				}
 				state := &applyPipelineState{operationID: "busy-operation", organizeResult: &organizer.OrganizeResult{NewPath: plan.TargetPath, FolderPath: plan.TargetDir}, downloadPaths: []string{fanart}, nfoPath: nfo}

@@ -195,7 +195,7 @@ func TestLoadForMigration_Paths(t *testing.T) {
 	})
 
 	t.Run("read error surfaces", func(t *testing.T) {
-		cs := NewConfigStorage(&errFs{Fs: afero.NewMemMapFs(), openErr: errors.New("read boom")}, noopLockFactory)
+		cs := NewConfigStorage(&hookFS{Fs: afero.NewMemMapFs(), onOpen: func(string) (afero.File, error) { return nil, errors.New("read boom") }}, noopLockFactory)
 		_, err := cs.LoadForMigration("/cfg/config.yaml")
 		require.ErrorContains(t, err, "failed to read config file")
 	})
@@ -279,7 +279,7 @@ func TestMigrateExistingConfig_EdgePathsAndConcurrency(t *testing.T) {
 	t.Run("re-read under lock error", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("config_version: 2\n"), 0o644))
-		cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 1, renameFailAfter: -1}, noopLockFactory)
+		cs := NewConfigStorage(newCountingOpenRenameFS(base, 1, -1), noopLockFactory)
 		_, err := cs.LoadOrCreate("/cfg/c.yaml")
 		require.ErrorContains(t, err, "failed to read config file")
 	})
@@ -345,7 +345,7 @@ func TestMigrateExistingConfig_EdgePathsAndConcurrency(t *testing.T) {
 	t.Run("backup write failure in LegacyMigration", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/cfg/c.yaml", []byte("config_version: 2\n"), 0o644))
-		fs := &failFileFs{Fs: base, writeErr: errors.New("disk full")}
+		fs := newFailFileFS(base, errors.New("disk full"), nil, nil)
 		ctx := MigrationContext{ConfigPath: "/cfg/c.yaml", fs: fs}
 		cfg := DefaultConfig(nil, nil)
 		cfg.ConfigVersion = 2

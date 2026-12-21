@@ -402,49 +402,46 @@ func TestValidateProxyProfileConfig_ValidProxy(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestValidateProxyProfileConfig_ScraperProxyUnknownProfile(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-
-	cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
-		Enabled: true,
-		Proxy: &models.ProxyConfig{
-			Enabled: true,
-			Profile: "nonexistent",
+func TestValidateProxyProfileConfig_UnknownProfile(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*Config)
+	}{
+		{
+			name: "scraper_proxy",
+			setup: func(cfg *Config) {
+				cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
+					Enabled: true,
+					Proxy:   &models.ProxyConfig{Enabled: true, Profile: "nonexistent"},
+				}
+			},
+		},
+		{
+			name: "scraper_download_proxy",
+			setup: func(cfg *Config) {
+				cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
+					Enabled:       true,
+					DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "nonexistent"},
+				}
+			},
+		},
+		{
+			name: "download_proxy",
+			setup: func(cfg *Config) {
+				cfg.Output.Download.DownloadProxy = models.ProxyConfig{Enabled: true, Profile: "nonexistent"}
+			},
 		},
 	}
 
-	err := validateProxyProfileConfig(cfg)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "references unknown profile")
-}
-
-func TestValidateProxyProfileConfig_ScraperDownloadProxyUnknownProfile(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-
-	cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
-		Enabled: true,
-		DownloadProxy: &models.ProxyConfig{
-			Enabled: true,
-			Profile: "nonexistent",
-		},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig(nil, nil)
+			tc.setup(cfg)
+			err := validateProxyProfileConfig(cfg)
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "references unknown profile")
+		})
 	}
-
-	err := validateProxyProfileConfig(cfg)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "references unknown profile")
-}
-
-func TestValidateProxyProfileConfig_DownloadProxyUnknownProfile(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-
-	cfg.Output.Download.DownloadProxy = models.ProxyConfig{
-		Enabled: true,
-		Profile: "nonexistent",
-	}
-
-	err := validateProxyProfileConfig(cfg)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "references unknown profile")
 }
 
 func TestValidateProxyProfileConfig_NilOverridesNormalized(t *testing.T) {
@@ -459,34 +456,38 @@ func TestValidateProxyProfileConfig_NilOverridesNormalized(t *testing.T) {
 // validateScraperProxyProfiles (70.0% → target: 90%+)
 // ---------------------------------------------------------------------------
 
-func TestValidateScraperProxyProfiles_ValidProxy(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-
-	cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
-		Enabled: true,
-		Proxy: &models.ProxyConfig{
-			Enabled: true,
-			Profile: "main",
+func TestValidateScraperProxyProfiles_Valid(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*Config)
+	}{
+		{
+			name: "proxy",
+			setup: func(cfg *Config) {
+				cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
+					Enabled: true,
+					Proxy:   &models.ProxyConfig{Enabled: true, Profile: "main"},
+				}
+			},
+		},
+		{
+			name: "download_proxy",
+			setup: func(cfg *Config) {
+				cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
+					Enabled:       true,
+					DownloadProxy: &models.ProxyConfig{Enabled: true, Profile: "main"},
+				}
+			},
 		},
 	}
 
-	err := cfg.validateScraperProxyProfiles()
-	assert.NoError(t, err)
-}
-
-func TestValidateScraperProxyProfiles_ValidDownloadProxy(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-
-	cfg.Scrapers.Overrides["dmm"] = &models.ScraperSettings{
-		Enabled: true,
-		DownloadProxy: &models.ProxyConfig{
-			Enabled: true,
-			Profile: "main",
-		},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig(nil, nil)
+			tc.setup(cfg)
+			assert.NoError(t, cfg.validateScraperProxyProfiles())
+		})
 	}
-
-	err := cfg.validateScraperProxyProfiles()
-	assert.NoError(t, err)
 }
 
 // ---------------------------------------------------------------------------

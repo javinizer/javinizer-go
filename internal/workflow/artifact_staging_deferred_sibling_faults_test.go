@@ -21,21 +21,6 @@ import (
 // inverse journal, or a refused move must stop the publication instead of
 // quietly skipping the sibling or clobbering what occupies the name.
 
-type deferredSiblingDenyFS struct {
-	afero.Fs
-	armed bool
-}
-
-func (fs *deferredSiblingDenyFS) Stat(name string) (os.FileInfo, error) {
-	if fs.armed && strings.HasSuffix(name, "-cd2.mp4") {
-		dir := filepath.Dir(filepath.Dir(name))
-		if filepath.Base(dir) == "library" || strings.Contains(name, string(filepath.Separator)+"library"+string(filepath.Separator)) {
-			return nil, errors.New("destination probe indeterminate")
-		}
-	}
-	return fs.Fs.Stat(name)
-}
-
 type armAfterExecOrganizer struct {
 	deferredOrganizerBase
 	onExec func()
@@ -50,11 +35,24 @@ func (w armAfterExecOrganizer) ExecuteOrganizePlan(plan *organizer.OrganizePlan,
 }
 
 func TestDeferredSiblingInstallRefusesIndeterminateTarget(t *testing.T) {
-	var probe *deferredSiblingDenyFS
+	armed := false
 	env := buildDeferredArmEnv(t, "def-sib-statdeny",
-		func(base afero.Fs) afero.Fs { probe = &deferredSiblingDenyFS{Fs: base}; return probe },
+		func(base afero.Fs) afero.Fs {
+			return &hookFS{
+				Fs: base,
+				onStat: func(name string) (os.FileInfo, error) {
+					if armed && strings.HasSuffix(name, "-cd2.mp4") {
+						dir := filepath.Dir(filepath.Dir(name))
+						if filepath.Base(dir) == "library" || strings.Contains(name, string(filepath.Separator)+"library"+string(filepath.Separator)) {
+							return nil, errors.New("destination probe indeterminate")
+						}
+					}
+					return base.Stat(name)
+				},
+			}
+		},
 		func(_ afero.Fs, o organizer.OrganizerInterface) organizer.OrganizerInterface {
-			return armAfterExecOrganizer{deferredOrganizerBase{o}, func() { probe.armed = true }}
+			return armAfterExecOrganizer{deferredOrganizerBase{o}, func() { armed = true }}
 		})
 	_, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false))
 	require.Error(t, err)
@@ -80,24 +78,22 @@ func TestDeferredSiblingInstallRefusesWhenIntentJournalingFails(t *testing.T) {
 	assert.ErrorContains(t, err, "journal deferred sibling move intent")
 }
 
-type denySourceRenameFS struct {
-	afero.Fs
-	armed bool
-}
-
-func (fs *denySourceRenameFS) Rename(oldname, newname string) error {
-	if fs.armed && strings.HasSuffix(oldname, "-cd2.mp4") {
-		return errors.New("move refused: kernel rename unavailable")
-	}
-	return fs.Fs.Rename(oldname, newname)
-}
-
 func TestDeferredSiblingInstallRefusesWhenMoveFails(t *testing.T) {
-	var probe *denySourceRenameFS
+	armed := false
 	env := buildDeferredArmEnv(t, "def-sib-movedeny",
-		func(base afero.Fs) afero.Fs { probe = &denySourceRenameFS{Fs: base}; return probe },
+		func(base afero.Fs) afero.Fs {
+			return &hookFS{
+				Fs: base,
+				onRename: func(oldname, newname string) error {
+					if armed && strings.HasSuffix(oldname, "-cd2.mp4") {
+						return errors.New("move refused: kernel rename unavailable")
+					}
+					return base.Rename(oldname, newname)
+				},
+			}
+		},
 		func(_ afero.Fs, o organizer.OrganizerInterface) organizer.OrganizerInterface {
-			return armAfterExecOrganizer{deferredOrganizerBase{o}, func() { probe.armed = true }}
+			return armAfterExecOrganizer{deferredOrganizerBase{o}, func() { armed = true }}
 		})
 	_, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false))
 	require.Error(t, err)

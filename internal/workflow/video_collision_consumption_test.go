@@ -35,33 +35,6 @@ func TestIssue277UnprovenNoFollowCapabilityRefusesReplacement(t *testing.T) {
 	require.Equal(t, "foreign", string(body))
 }
 
-type issue277CancelReadFs struct {
-	afero.Fs
-	cancel context.CancelFunc
-}
-
-func (fs *issue277CancelReadFs) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return fs.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-func (fs *issue277CancelReadFs) Open(path string) (afero.File, error) {
-	file, err := fs.Fs.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	return &issue277CancelReadFile{File: file, cancel: fs.cancel}, nil
-}
-
-type issue277CancelReadFile struct {
-	afero.File
-	cancel context.CancelFunc
-}
-
-func (file *issue277CancelReadFile) Read(data []byte) (int, error) {
-	n, err := file.File.Read(data)
-	file.cancel()
-	return n, err
-}
-
 func TestIssue277CancellationDuringSnapshotRemainsCancellation(t *testing.T) {
 	env := setupCopyIntentE2E(t, "issue277-cancel-read")
 	cmd, plan := issue277Command(t, env, true)
@@ -70,7 +43,25 @@ func TestIssue277CancellationDuringSnapshotRemainsCancellation(t *testing.T) {
 	cmd.Organize.VideoCollisionDecisions = map[string]videocollision.Decision{env.source: issue277Decision(t, env, cmd, plan)}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	env.orch.fs = &issue277CancelReadFs{Fs: env.fs, cancel: cancel}
+	env.orch.fs = &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: env.fs,
+			onOpen: func(path string) (afero.File, error) {
+				file, err := env.fs.Open(path)
+				if err != nil {
+					return nil, err
+				}
+				return &hookFile{
+					File: file,
+					onRead: func(data []byte) (int, error) {
+						n, err := file.Read(data)
+						cancel()
+						return n, err
+					},
+				}, nil
+			},
+		},
+	}
 	_, err := env.orch.Execute(ctx, cmd)
 	require.ErrorIs(t, err, context.Canceled)
 	require.FileExists(t, env.source)

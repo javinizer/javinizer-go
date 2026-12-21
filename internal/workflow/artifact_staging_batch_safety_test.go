@@ -454,7 +454,10 @@ func TestRemoveArtifactTreeWithRetryMissingAndRemovedNames(t *testing.T) {
 	info, err := base.Stat("/stage")
 	require.NoError(t, err)
 	identity := captureArtifactStageDirIdentity(base, "/stage", info)
-	fs := &notExistRemoveAllFS{Fs: base}
+	fs := &hookFS{
+		Fs:          base,
+		onRemoveAll: func(string) error { return os.ErrNotExist },
+	}
 	require.NoError(t, removeArtifactTreeWithRetry(fs, "/stage", identity))
 	require.NoError(t, base.RemoveAll("/stage"))
 	require.NoError(t, removeArtifactTreeWithRetry(base, "/stage", identity))

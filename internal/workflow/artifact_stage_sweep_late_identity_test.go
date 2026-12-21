@@ -49,28 +49,24 @@ func (f *lateSweepIdentityFailureFS) RemoveAll(path string) error {
 	return f.Fs.RemoveAll(path)
 }
 
-type quarantineRootRenameFailureFS struct {
-	afero.Fs
-	root     string
-	attempts int
-}
-
-func (f *quarantineRootRenameFailureFS) Rename(old, next string) error {
-	if old == f.root {
-		f.attempts++
-		return errors.New("quarantine rename denied")
-	}
-	return f.Fs.Rename(old, next)
-}
-
 func TestCleanupRetainsRootWhenQuarantineRenameDenied(t *testing.T) {
 	base := afero.NewMemMapFs()
 	root := seedStagingRoot(t, base, "/library", nil)
 	setSweepSeams(t, fsutil.ProcessDead, nil)
-	fs := &quarantineRootRenameFailureFS{Fs: base, root: root}
+	attempts := 0
+	fs := &hookFS{
+		Fs: base,
+		onRename: func(old, next string) error {
+			if old == root {
+				attempts++
+				return errors.New("quarantine rename denied")
+			}
+			return base.Rename(old, next)
+		},
+	}
 	stage := &artifactStage{fs: fs, root: root}
 	stage.cleanup()
-	assert.Equal(t, 1, fs.attempts)
+	assert.Equal(t, 1, attempts)
 	assert.Equal(t, root, stage.root)
 	body, err := afero.ReadFile(base, filepath.Join(root, ".source", "MIRD-281.mp4"))
 	require.NoError(t, err)

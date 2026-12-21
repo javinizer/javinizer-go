@@ -110,7 +110,7 @@ func TestArtifactSourceIdentityOsFsRenameSwapChangesInode(t *testing.T) {
 }
 
 func TestRevalidateAdmittedSourceSkipsUnknownIdentity(t *testing.T) {
-	stage := &artifactStage{fs: &pr260StatFailureFs{Fs: afero.NewMemMapFs(), path: "never"}}
+	stage := &artifactStage{fs: newPR260StatFailureFS(afero.NewMemMapFs(), "never")}
 	assert.NoError(t, stage.revalidateAdmittedSource("/anything", artifactSourceIdentity{}),
 		"a path admission never pinned keeps existing plan semantics")
 }
@@ -121,7 +121,7 @@ func TestRevalidateAdmittedSourceStatFaultRefuses(t *testing.T) {
 	info, err := base.Stat("/m.mp4")
 	require.NoError(t, err)
 	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	stage := &artifactStage{fs: &pr260StatFailureFs{Fs: base, path: "/m.mp4"}}
+	stage := &artifactStage{fs: newPR260StatFailureFS(base, "/m.mp4")}
 	err = stage.revalidateAdmittedSource("/m.mp4", id)
 	require.ErrorIs(t, err, errArtifactSourceChanged)
 	require.ErrorContains(t, err, "stat denied")
@@ -491,29 +491,6 @@ type symlinkModeInfo struct{ os.FileInfo }
 
 func (symlinkModeInfo) Mode() os.FileMode { return os.ModeSymlink | 0o777 }
 
-// symlinkEntryLstatFs reports linkPath as a symlink directory entry through
-// the no-follow lookup while the following Stat still resolves the underlying
-// regular file — the rename-aside-then-symlink plant, on any platform.
-type symlinkEntryLstatFs struct {
-	afero.Fs
-	linkPath string
-}
-
-func (f *symlinkEntryLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.linkPath) {
-		info, err := f.Fs.Stat(name)
-		if err != nil {
-			return nil, false, err
-		}
-		return symlinkModeInfo{info}, true, nil
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // statOnlyArtifactFs hides the Lstater capability so the revalidation lookup
 // exercises its Stat fallback leg (a filesystem without a symlink view).
 type statOnlyArtifactFs struct{ afero.Fs }
@@ -548,7 +525,23 @@ func TestRevalidateAdmittedSourceRejectsSymlinkDirectoryEntry(t *testing.T) {
 	info, err := base.Stat("/m.mp4")
 	require.NoError(t, err)
 	id := captureArtifactSourceIdentity(base, "/m.mp4", info)
-	stage := &artifactStage{fs: &symlinkEntryLstatFs{Fs: base, linkPath: "/m.mp4"}}
+	stage := &artifactStage{fs: &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean("/m.mp4") {
+				info, err := base.Stat(name)
+				if err != nil {
+					return nil, false, err
+				}
+				return symlinkModeInfo{info}, true, nil
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}}
 	err = stage.revalidateAdmittedSource("/m.mp4", id)
 	require.ErrorIs(t, err, errArtifactSourceChanged,
 		"a symlink directory entry at the admitted pathname never matches — its link object, not the target, would be moved")
@@ -573,7 +566,7 @@ func TestRevalidateAdmittedSourceStatFallbackWithoutLstater(t *testing.T) {
 	stage := &artifactStage{fs: statOnlyArtifactFs{base}}
 	require.NoError(t, stage.revalidateAdmittedSource("/m.mp4", id),
 		"no Lstater: Stat answers the lookup; memfs has no symlinks to hide")
-	blocked := &artifactStage{fs: &pr260StatFailureFs{Fs: statOnlyArtifactFs{base}, path: "/m.mp4"}}
+	blocked := &artifactStage{fs: newPR260StatFailureFS(statOnlyArtifactFs{base}, "/m.mp4")}
 	err = blocked.revalidateAdmittedSource("/m.mp4", id)
 	require.ErrorIs(t, err, errArtifactSourceChanged, "a lookup failure still fails closed on the fallback leg")
 }

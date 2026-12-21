@@ -54,19 +54,6 @@ func (r *applyColumnBarrierRepo) UpdateJournalInTx(ctx context.Context, id uint,
 	return err
 }
 
-type applyColumnSnapshotFS struct {
-	afero.Fs
-	path  string
-	reads atomic.Int32
-}
-
-func (f *applyColumnSnapshotFS) Open(path string) (afero.File, error) {
-	if filepath.Clean(path) == filepath.Clean(f.path) {
-		f.reads.Add(1)
-	}
-	return f.Fs.Open(path)
-}
-
 type applyColumnSnapshotResolver struct {
 	path  string
 	calls atomic.Int32
@@ -80,7 +67,8 @@ func (r *applyColumnSnapshotResolver) resolve(string, *models.Movie, nfo.NFOName
 type applyColumnFixture struct {
 	repo, other *database.BatchFileOperationRepository
 	barrier     *applyColumnBarrierRepo
-	fs          *applyColumnSnapshotFS
+	fs          afero.Fs
+	reads       *atomic.Int32
 	resolver    *applyColumnSnapshotResolver
 	log         RevertLog
 	row         *models.BatchFileOperation
@@ -96,11 +84,22 @@ func newApplyColumnFixture(t *testing.T) *applyColumnFixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = otherDB.Close() })
 	root := t.TempDir()
-	fs := &applyColumnSnapshotFS{Fs: afero.NewOsFs(), path: filepath.Join(root, "source.nfo")}
-	require.NoError(t, afero.WriteFile(fs, fs.path, []byte("newly read NFO snapshot"), 0644))
+	baseFS := afero.NewOsFs()
+	snapshotPath := filepath.Join(root, "source.nfo")
+	var reads atomic.Int32
+	fs := &hookFS{
+		Fs: baseFS,
+		onOpen: func(path string) (afero.File, error) {
+			if filepath.Clean(path) == filepath.Clean(snapshotPath) {
+				reads.Add(1)
+			}
+			return baseFS.Open(path)
+		},
+	}
+	require.NoError(t, afero.WriteFile(fs, snapshotPath, []byte("newly read NFO snapshot"), 0644))
 	source := filepath.Join(root, "source.mp4")
 	require.NoError(t, afero.WriteFile(fs, source, []byte("source primary bytes"), 0644))
-	f := &applyColumnFixture{repo: database.NewBatchFileOperationRepository(db), other: database.NewBatchFileOperationRepository(otherDB), fs: fs, resolver: &applyColumnSnapshotResolver{path: fs.path}}
+	f := &applyColumnFixture{repo: database.NewBatchFileOperationRepository(db), other: database.NewBatchFileOperationRepository(otherDB), fs: fs, reads: &reads, resolver: &applyColumnSnapshotResolver{path: snapshotPath}}
 	f.row = &models.BatchFileOperation{BatchJobID: "column-admission", MovieID: "COLUMN-001", OriginalPath: source, NewPath: filepath.Join(root, "prior-primary.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, NFOSnapshot: "original snapshot", GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}})}
 	require.NoError(t, f.repo.Create(t.Context(), f.row))
 	f.id = strconv.FormatUint(uint64(f.row.ID), 10)
@@ -206,9 +205,9 @@ func TestApplyColumnAdmissionRejectsChangedSnapshot(t *testing.T) {
 					t.Fatalf("%s returned before the authoritative transaction barrier: %v", writer, err)
 				}
 				if writer == "CaptureSnapshot" {
-					require.Equal(t, int32(1), f.fs.reads.Load(), "snapshot file was read before admission changed")
+					require.Equal(t, int32(1), f.reads.Load(), "snapshot file was read before admission changed")
 					require.Equal(t, "newly read NFO snapshot", prepared.NFOSnapshot)
-					require.Equal(t, f.fs.path, prepared.NFOPath)
+					require.Equal(t, f.resolver.path, prepared.NFOPath)
 				} else {
 					before, err := f.other.FindByID(t.Context(), f.row.ID)
 					require.NoError(t, err)
@@ -243,7 +242,7 @@ func TestCaptureSnapshotClosedRowDoesNotReadOrWrite(t *testing.T) {
 			before := f.changeWinner(t, change)
 			f.log.CaptureSnapshot(t.Context(), f.id, f.cmd)
 			require.Zero(t, f.resolver.calls.Load(), "closed rows must be rejected before resolving NFO paths")
-			require.Zero(t, f.fs.reads.Load(), "closed rows must be rejected before reading NFO bytes")
+			require.Zero(t, f.reads.Load(), "closed rows must be rejected before reading NFO bytes")
 			require.Zero(t, f.barrier.calls.Load(), "closed rows must not reach a column write")
 			after, err := f.other.FindByID(t.Context(), f.row.ID)
 			require.NoError(t, err)

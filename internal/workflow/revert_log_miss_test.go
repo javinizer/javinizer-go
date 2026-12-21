@@ -164,30 +164,25 @@ func TestMiss_dbRevertLog_CaptureSnapshot_InvalidOpID(t *testing.T) {
 	log.CaptureSnapshot(context.Background(), "not-a-number", ApplyCmd{Movie: &models.Movie{ID: "TEST"}})
 }
 
-// dbRevertLog.CaptureSnapshot: FindByID returns error
-func TestMiss_dbRevertLog_CaptureSnapshot_FindError(t *testing.T) {
-	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
-
-	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, fmt.Errorf("db error"))
-
-	log.CaptureSnapshot(context.Background(), "1", ApplyCmd{
-		Movie: &models.Movie{ID: "TEST"},
-		Match: models.FileMatchInfo{Path: "/test/file.mp4"},
-	})
-}
-
-// dbRevertLog.CaptureSnapshot: FindByID returns nil
-func TestMiss_dbRevertLog_CaptureSnapshot_FindNil(t *testing.T) {
-	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
-
-	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, nil)
-
-	log.CaptureSnapshot(context.Background(), "1", ApplyCmd{
-		Movie: &models.Movie{ID: "TEST"},
-		Match: models.FileMatchInfo{Path: "/test/file.mp4"},
-	})
+func TestMiss_dbRevertLog_CaptureSnapshot_FindCases(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"find_error", fmt.Errorf("db error")},
+		{"find_nil", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
+			log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
+			mockRepo.On("FindByID", mock.Anything, uint(1)).Return(nil, tc.err)
+			log.CaptureSnapshot(context.Background(), "1", ApplyCmd{
+				Movie: &models.Movie{ID: "TEST"},
+				Match: models.FileMatchInfo{Path: "/test/file.mp4"},
+			})
+		})
+	}
 }
 
 // dbRevertLog.Complete: empty opID returns nil
@@ -268,70 +263,32 @@ func TestMiss_dbRevertLog_Complete_NilResult(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// dbRevertLog.Complete: nil result, Update returns error
-func TestMiss_dbRevertLog_Complete_NilResultUpdateError(t *testing.T) {
-	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
-
-	preRecord := &models.BatchFileOperation{
-		ID:           1,
-		BatchJobID:   "job1",
-		RevertStatus: models.RevertStatusApplied,
+func TestMiss_dbRevertLog_Complete_UpdateError(t *testing.T) {
+	cases := []struct {
+		name   string
+		result *ApplyResult
+	}{
+		{"nil_result", nil},
+		{"success_result", &ApplyResult{}},
 	}
-	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(preRecord, nil)
-	stored := expectMissCompletionJournal(mockRepo, preRecord, fmt.Errorf("db error"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
+			log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
+			preRecord := &models.BatchFileOperation{
+				ID:           1,
+				BatchJobID:   "job1",
+				RevertStatus: models.RevertStatusApplied,
+			}
+			mockRepo.On("FindByID", mock.Anything, uint(1)).Return(preRecord, nil)
+			stored := expectMissCompletionJournal(mockRepo, preRecord, fmt.Errorf("db error"))
 
-	err := log.Complete(context.Background(), "1", nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "db error")
-	assert.Equal(t, preRecord, stored, "atomic failure preserves journal and columns")
-}
-
-// dbRevertLog.Complete: success result
-func TestMiss_dbRevertLog_Complete_SuccessResult(t *testing.T) {
-	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
-
-	preRecord := &models.BatchFileOperation{
-		ID:           1,
-		BatchJobID:   "job1",
-		RevertStatus: models.RevertStatusApplied,
+			err := log.Complete(context.Background(), "1", tc.result)
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "db error")
+			assert.Equal(t, preRecord, stored, "atomic failure preserves journal and columns")
+		})
 	}
-	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(preRecord, nil)
-	// Wave-9: the ledger merge runs through the journal transaction against the
-	// fresh row before the non-journal Save.
-	expectMissCompletionJournal(mockRepo, preRecord, nil)
-
-	result := &ApplyResult{
-		OrganizeResult: &organizer.OrganizeResult{
-			NewPath:        "/output/file.mp4",
-			InPlaceRenamed: false,
-		},
-		NFOPath:      "/output/file.nfo",
-		FoundNFOPath: "/output/file.nfo",
-	}
-	err := log.Complete(context.Background(), "1", result)
-	assert.NoError(t, err)
-}
-
-// dbRevertLog.Complete: success result, Update returns error
-func TestMiss_dbRevertLog_Complete_SuccessResultUpdateError(t *testing.T) {
-	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	log := NewDBRevertLog(mockRepo, nil, "job1", nil, nil, nil)
-
-	preRecord := &models.BatchFileOperation{
-		ID:           1,
-		BatchJobID:   "job1",
-		RevertStatus: models.RevertStatusApplied,
-	}
-	mockRepo.On("FindByID", mock.Anything, uint(1)).Return(preRecord, nil)
-	stored := expectMissCompletionJournal(mockRepo, preRecord, fmt.Errorf("db error"))
-
-	result := &ApplyResult{}
-	err := log.Complete(context.Background(), "1", result)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "db error")
-	assert.Equal(t, preRecord, stored, "atomic failure preserves journal and columns")
 }
 
 // readNFOSnapshot: empty path

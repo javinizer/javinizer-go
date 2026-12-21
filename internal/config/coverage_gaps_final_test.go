@@ -11,30 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type countingFs struct {
-	afero.Fs
-	openFailAfter   int
-	renameFailAfter int
-	openCount       int
-	renameCount     int
-}
-
-func (f *countingFs) Open(name string) (afero.File, error) {
-	f.openCount++
-	if f.openFailAfter >= 0 && f.openCount > f.openFailAfter {
-		return nil, errors.New("open boom")
-	}
-	return f.Fs.Open(name)
-}
-
-func (f *countingFs) Rename(old, new string) error {
-	f.renameCount++
-	if f.renameFailAfter >= 0 && f.renameCount > f.renameFailAfter {
-		return errors.New("rename boom")
-	}
-	return f.Fs.Rename(old, new)
-}
-
 func errLockFactory(string) (func(), error) {
 	return nil, errors.New("lock boom")
 }
@@ -97,7 +73,7 @@ func TestSaveSparse_Method_AcquireLockErrorReturnsError(t *testing.T) {
 
 func TestSaveSparse_Method_AtomicReplaceErrorReturnsError(t *testing.T) {
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 0}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, -1, 0), noopLockFactory)
 	cfg := DefaultConfig(nil, nil)
 	cfg.Logging.Level = "info"
 	err := cs.SaveSparse(cfg, "/cfg/config.yaml", BuildSparseSaveContext())
@@ -107,7 +83,7 @@ func TestSaveSparse_Method_AtomicReplaceErrorReturnsError(t *testing.T) {
 
 func TestCreateFromEmbedded_LoadFailsReturnsError(t *testing.T) {
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 0, renameFailAfter: -1}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, 0, -1), noopLockFactory)
 	_, err := cs.createFromEmbedded("/cfg/config.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load newly created config")
@@ -116,7 +92,7 @@ func TestCreateFromEmbedded_LoadFailsReturnsError(t *testing.T) {
 func TestCreateFromEmbedded_SaveSparseFailsReturnsError(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: -1, renameFailAfter: 1}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, -1, 1), noopLockFactory)
 	_, err := cs.createFromEmbedded("/cfg/config.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save config with environment overrides")
@@ -125,7 +101,7 @@ func TestCreateFromEmbedded_SaveSparseFailsReturnsError(t *testing.T) {
 func TestCreateFromEmbedded_ReloadFailsReturnsError(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 	base := afero.NewMemMapFs()
-	cs := NewConfigStorage(&countingFs{Fs: base, openFailAfter: 2, renameFailAfter: -1}, noopLockFactory)
+	cs := NewConfigStorage(newCountingOpenRenameFS(base, 2, -1), noopLockFactory)
 	_, err := cs.createFromEmbedded("/cfg/config.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to re-load config")
@@ -166,22 +142,6 @@ func TestValidateConfigExcludingTranslationCredentials_TranslationProviderError(
 	assert.Contains(t, err.Error(), "translation.provider")
 }
 
-type reloadInvalidFs struct {
-	afero.Fs
-	invalidFs   afero.Fs
-	invalidPath string
-	openCount   int
-	failOpenAt  int
-}
-
-func (f *reloadInvalidFs) Open(name string) (afero.File, error) {
-	f.openCount++
-	if f.openCount == f.failOpenAt {
-		return f.invalidFs.Open(f.invalidPath)
-	}
-	return f.Fs.Open(name)
-}
-
 func TestCreateFromEmbedded_PrepareFailsReturnsError(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "0.0.0.0")
 	path := "/cfg/config.yaml"
@@ -189,7 +149,17 @@ func TestCreateFromEmbedded_PrepareFailsReturnsError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(invalid, path,
 		[]byte("config_version: "+strconv.Itoa(CurrentConfigVersion)+"\ndatabase:\n    type: postgres\n"), 0o644))
 	base := afero.NewMemMapFs()
-	wrapper := &reloadInvalidFs{Fs: base, invalidFs: invalid, invalidPath: path, failOpenAt: 3}
+	openCount := 0
+	wrapper := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			openCount++
+			if openCount == 3 {
+				return invalid.Open(path)
+			}
+			return base.Open(name)
+		},
+	}
 	cs := NewConfigStorage(wrapper, noopLockFactory)
 	_, err := cs.createFromEmbedded(path)
 	require.Error(t, err)

@@ -191,7 +191,7 @@ func TestDeferredPrimaryDeleteEntry_Shapes(t *testing.T) {
 		assert.Empty(t, entry.SHA256, "the interim shape never streams the payload (PRRT_kwDORn9KaM6nBUrF)")
 
 		t.Run("unreadable source aborts the pin", func(t *testing.T) {
-			faultStage := &artifactStage{fs: &denyOpenAfterPrepareFS{Fs: base, path: source, armed: true}, sourcePath: source}
+			faultStage := &artifactStage{fs: newDenyOpenAfterPrepareFS(base, source), sourcePath: source}
 			faultStage.original.Organize.LinkMode = organizer.LinkModeNone
 			_, err := faultStage.deferredPrimaryDeleteEntry(planFor(target))
 			require.ErrorContains(t, err, "pin deferred primary copy digest")

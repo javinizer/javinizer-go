@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
@@ -820,72 +821,39 @@ func TestApplyOrchImpl_Execute_MultipartDownload(t *testing.T) {
 // applyOrchImpl.Execute — NFO generation with tag repo
 // ---------------------------------------------------------------------------
 
-func TestApplyOrchImpl_Execute_NFOGenerationWithTagRepo(t *testing.T) {
-	impl := &applyOrchImpl{
-		fs: afero.NewMemMapFs(),
-		nfoGen: &stubNFOGen{
-			resolvedPath: "/dest/TEST-001.nfo",
-		},
-		tagRepo: &stubTagRepo{tags: []string{"tag1", "tag2"}},
+func TestApplyOrchImpl_Execute_NFOGenerationTagRepoCases(t *testing.T) {
+	cases := []struct {
+		name    string
+		tagRepo database.MovieTagRepositoryInterface
+		msg     string
+	}{
+		{"with_tags", &stubTagRepo{tags: []string{"tag1", "tag2"}}, ""},
+		{"tag_repo_error", &stubTagRepo{err: errors.New("tag repo error")}, "NFO generation should succeed even if tag repo fails"},
+		{"nil_tag_repo", nil, ""},
 	}
-	result, err := impl.Execute(context.Background(), ApplyCmd{
-		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
-		Match:       defaultMatch(),
-		DestPath:    "/dest",
-		Organize:    OrganizeOptions{Skip: true},
-		GenerateNFO: true,
-	})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.Steps.NFOGenerated)
-}
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation with tag repo error
-// ---------------------------------------------------------------------------
-
-func TestApplyOrchImpl_Execute_NFOGenerationWithTagRepoError(t *testing.T) {
-	impl := &applyOrchImpl{
-		fs: afero.NewMemMapFs(),
-		nfoGen: &stubNFOGen{
-			resolvedPath: "/dest/TEST-001.nfo",
-		},
-		tagRepo: &stubTagRepo{err: errors.New("tag repo error")},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			impl := &applyOrchImpl{
+				fs:      afero.NewMemMapFs(),
+				nfoGen:  &stubNFOGen{resolvedPath: "/dest/TEST-001.nfo"},
+				tagRepo: tc.tagRepo,
+			}
+			result, err := impl.Execute(context.Background(), ApplyCmd{
+				Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
+				Match:       defaultMatch(),
+				DestPath:    "/dest",
+				Organize:    OrganizeOptions{Skip: true},
+				GenerateNFO: true,
+			})
+			assert.NoError(t, err)
+			require.NotNil(t, result)
+			if tc.msg != "" {
+				assert.True(t, result.Steps.NFOGenerated, tc.msg)
+			} else {
+				assert.True(t, result.Steps.NFOGenerated)
+			}
+		})
 	}
-	result, err := impl.Execute(context.Background(), ApplyCmd{
-		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
-		Match:       defaultMatch(),
-		DestPath:    "/dest",
-		Organize:    OrganizeOptions{Skip: true},
-		GenerateNFO: true,
-	})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.Steps.NFOGenerated, "NFO generation should succeed even if tag repo fails")
-}
-
-// ---------------------------------------------------------------------------
-// applyOrchImpl.Execute — NFO generation with nil tag repo
-// ---------------------------------------------------------------------------
-
-func TestApplyOrchImpl_Execute_NFOGenerationNilTagRepo(t *testing.T) {
-	impl := &applyOrchImpl{
-		fs: afero.NewMemMapFs(),
-		nfoGen: &stubNFOGen{
-			resolvedPath: "/dest/TEST-001.nfo",
-		},
-		tagRepo: nil,
-	}
-	result, err := impl.Execute(context.Background(), ApplyCmd{
-		Movie:       &models.Movie{ID: "TEST-001", Title: "Test"},
-		Match:       defaultMatch(),
-		DestPath:    "/dest",
-		Organize:    OrganizeOptions{Skip: true},
-		GenerateNFO: true,
-	})
-	assert.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.Steps.NFOGenerated)
 }
 
 // ---------------------------------------------------------------------------
