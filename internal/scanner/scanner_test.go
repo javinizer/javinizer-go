@@ -16,7 +16,6 @@ func TestScanner_Scan(t *testing.T) {
 	// Create temp directory structure with test files
 	tmpDir := t.TempDir()
 
-	// Create test files
 	testFiles := map[string]int64{
 		"movie1.mp4":                  100 * 1024 * 1024, // 100MB
 		"movie2.mkv":                  200 * 1024 * 1024, // 200MB
@@ -36,7 +35,6 @@ func TestScanner_Scan(t *testing.T) {
 			t.Fatalf("Failed to create directory: %v", err)
 		}
 
-		// Create file with specified size
 		file, err := os.Create(fullPath)
 		if err != nil {
 			t.Fatalf("Failed to create file: %v", err)
@@ -101,7 +99,6 @@ func TestScanner_Scan(t *testing.T) {
 			t.Errorf("Expected %d files >= 50MB, got %d", expectedCount, len(result.Files))
 		}
 
-		// Verify all files are >= 50MB
 		minBytes := int64(50 * 1024 * 1024)
 		for _, f := range result.Files {
 			if f.Size < minBytes {
@@ -129,7 +126,6 @@ func TestScanner_Scan(t *testing.T) {
 			t.Errorf("Expected %d .mp4 files, got %d", expectedCount, len(result.Files))
 		}
 
-		// Verify all files are .mp4
 		for _, f := range result.Files {
 			if f.Extension != ".mp4" {
 				t.Errorf("Found non-MP4 file: %s", f.Name)
@@ -141,7 +137,6 @@ func TestScanner_Scan(t *testing.T) {
 func TestScanner_ScanSingle(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create test files
 	testFiles := []string{
 		"movie1.mp4",
 		"movie2.mkv",
@@ -212,7 +207,6 @@ func TestScanner_ScanSingle(t *testing.T) {
 func TestScanner_ScanSingleFromHandle(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create test files
 	testFiles := []string{
 		"movie1.mp4",
 		"movie2.mkv",
@@ -235,7 +229,6 @@ func TestScanner_ScanSingleFromHandle(t *testing.T) {
 	scanner := NewScanner(afero.NewOsFs(), cfg)
 
 	t.Run("Scan from open directory handle", func(t *testing.T) {
-		// Open the directory handle
 		dirFile, err := os.Open(tmpDir)
 		if err != nil {
 			t.Fatalf("Failed to open directory: %v", err)
@@ -253,14 +246,12 @@ func TestScanner_ScanSingleFromHandle(t *testing.T) {
 			t.Errorf("Expected %d files, got %d", expectedCount, len(result.Files))
 		}
 
-		// Verify skipped files include movie3-trailer.mp4 and document.txt
 		if result.SkippedCount < 2 {
 			t.Errorf("Expected at least 2 skipped files, got %d", result.SkippedCount)
 		}
 	})
 
 	t.Run("Scan with nested directories", func(t *testing.T) {
-		// Create nested structure
 		subdir := filepath.Join(tmpDir, "subdir")
 		if err := os.Mkdir(subdir, 0755); err != nil {
 			t.Fatalf("Failed to create subdirectory: %v", err)
@@ -270,7 +261,6 @@ func TestScanner_ScanSingleFromHandle(t *testing.T) {
 			t.Fatalf("Failed to create nested file: %v", err)
 		}
 
-		// Open the root directory
 		dirFile, err := os.Open(tmpDir)
 		if err != nil {
 			t.Fatalf("Failed to open directory: %v", err)
@@ -302,7 +292,6 @@ func TestScanner_ScanSingleFromHandle(t *testing.T) {
 			t.Fatalf("ScanSingleFromHandle failed: %v", err)
 		}
 
-		// Verify FileMatchInfo fields use canonicalPath
 		for _, f := range result.Files {
 			if !filepath.IsAbs(f.Path) {
 				t.Errorf("Expected absolute path, got %s", f.Path)
@@ -317,7 +306,6 @@ func TestScanner_ScanSingleFromHandle(t *testing.T) {
 func TestScanner_Filter(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create test files
 	testFiles := map[string]string{
 		"movie1.mp4":         "valid mp4",
 		"movie2.mkv":         "valid mkv",
@@ -349,7 +337,6 @@ func TestScanner_Filter(t *testing.T) {
 		t.Errorf("Expected %d filtered files, got %d", expectedCount, len(result))
 	}
 
-	// Verify filtered files
 	for _, f := range result {
 		if f.Extension != ".mp4" && f.Extension != ".mkv" {
 			t.Errorf("Unexpected file extension: %s", f.Extension)
@@ -379,7 +366,6 @@ func TestScanner_ExcludePatterns(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.filename, func(t *testing.T) {
-			// Create file
 			path := filepath.Join(tmpDir, tc.filename)
 			if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
 				t.Fatalf("Failed to create file: %v", err)
@@ -420,7 +406,6 @@ func TestScanner_ExcludePatterns(t *testing.T) {
 func TestScanner_fileInfo(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a test file
 	filename := "test-movie.mp4"
 	filepath := filepath.Join(tmpDir, filename)
 	content := []byte("test content for file info")
@@ -446,7 +431,6 @@ func TestScanner_fileInfo(t *testing.T) {
 
 	info := result.Files[0]
 
-	// Verify fileInfo fields
 	if info.Name != filename {
 		t.Errorf("Expected name %s, got %s", filename, info.Name)
 	}
@@ -507,7 +491,6 @@ func TestScanner_NonExistentPath(t *testing.T) {
 func TestScanner_ScanWithLimits_MaxFiles(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create 10 video files
 	for i := 1; i <= 10; i++ {
 		filename := filepath.Join(tmpDir, filepath.FromSlash(fmt.Sprintf("movie%02d.mp4", i)))
 		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
@@ -556,7 +539,6 @@ func TestScanner_ScanWithLimits_MaxFiles(t *testing.T) {
 func TestScanner_ScanWithLimits_Timeout(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create many files to make scan take time
 	for i := 0; i < 200; i++ {
 		filename := filepath.Join(tmpDir, filepath.FromSlash(fmt.Sprintf("movie%03d.mp4", i)))
 		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
@@ -636,7 +618,6 @@ func TestScanner_ScanWithLimits_ContextTimeout(t *testing.T) {
 func TestScanner_ScanWithLimits_Errors(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a valid file
 	validFile := filepath.Join(tmpDir, "movie.mp4")
 	if err := os.WriteFile(validFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -648,7 +629,6 @@ func TestScanner_ScanWithLimits_Errors(t *testing.T) {
 		t.Fatalf("Failed to create directory: %v", err)
 	}
 
-	// Create a file inside
 	unreadableFile := filepath.Join(unreadableDir, "hidden.mp4")
 	if err := os.WriteFile(unreadableFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -705,13 +685,11 @@ func TestScanner_ScanSingle_NonExistentPath(t *testing.T) {
 func TestScanner_ScanSingle_FileIsDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create subdirectory with a file
 	subdir := filepath.Join(tmpDir, "subdir")
 	if err := os.Mkdir(subdir, 0755); err != nil {
 		t.Fatalf("Failed to create subdirectory: %v", err)
 	}
 
-	// Create a file in the subdirectory
 	nestedFile := filepath.Join(subdir, "nested.mp4")
 	if err := os.WriteFile(nestedFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -743,13 +721,11 @@ func TestScanner_ScanSingle_FileIsDirectory(t *testing.T) {
 func TestScanner_ScanSingle_ErrorGettingfileInfo(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a valid file
 	validFile := filepath.Join(tmpDir, "valid.mp4")
 	if err := os.WriteFile(validFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
 	}
 
-	// Create a file that we'll make unreadable
 	unreadableFile := filepath.Join(tmpDir, "unreadable.mp4")
 	if err := os.WriteFile(unreadableFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -831,7 +807,6 @@ func TestScanner_Filter_DirectoriesIgnored(t *testing.T) {
 		t.Fatalf("Failed to create directory: %v", err)
 	}
 
-	// Create a real video file
 	videoFile := filepath.Join(tmpDir, "real.mp4")
 	if err := os.WriteFile(videoFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -1031,7 +1006,6 @@ func TestScanner_shouldIncludeFile_MinSizeWithEntry(t *testing.T) {
 		t.Errorf("Expected large.mp4, got %s", result.Files[0].Name)
 	}
 
-	// Verify skipped count includes small file
 	if result.SkippedCount != 1 {
 		t.Errorf("Expected 1 skipped file, got %d", result.SkippedCount)
 	}
@@ -1069,7 +1043,6 @@ func TestScanner_shouldIncludeFile_MinSizeWithoutEntry(t *testing.T) {
 func TestScanner_TotalScanned(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create files of various types
 	for i := 1; i <= 5; i++ {
 		videoFile := filepath.Join(tmpDir, filepath.FromSlash("movie"+string(rune('0'+i))+".mp4"))
 		if err := os.WriteFile(videoFile, []byte("video"), 0644); err != nil {
@@ -1162,7 +1135,6 @@ func TestScanner_MaxSkippedFiles(t *testing.T) {
 func TestScanner_RelativePath(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a test file
 	filename := "movie.mp4"
 	fullPath := filepath.Join(tmpDir, filename)
 	if err := os.WriteFile(fullPath, []byte("test"), 0644); err != nil {
@@ -1176,7 +1148,6 @@ func TestScanner_RelativePath(t *testing.T) {
 	}
 	scanner := NewScanner(afero.NewOsFs(), cfg)
 
-	// Save current directory
 	originalDir, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("Failed to get working directory: %v", err)
@@ -1209,7 +1180,6 @@ func TestScanner_RelativePath(t *testing.T) {
 func TestScanner_Symlinks(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a real video file
 	realFile := filepath.Join(tmpDir, "real.mp4")
 	if err := os.WriteFile(realFile, []byte("real video"), 0644); err != nil {
 		t.Fatalf("Failed to create file: %v", err)
@@ -1303,7 +1273,6 @@ func TestScanner_Symlinks(t *testing.T) {
 func TestScanner_ScanSingle_WithNestedDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create nested structure
 	subdir := filepath.Join(tmpDir, "subdir")
 	if err := os.Mkdir(subdir, 0755); err != nil {
 		t.Fatalf("Failed to create subdirectory: %v", err)
@@ -1314,7 +1283,6 @@ func TestScanner_ScanSingle_WithNestedDirectory(t *testing.T) {
 		t.Fatalf("Failed to create nested subdirectory: %v", err)
 	}
 
-	// Create files at different levels
 	topLevelFile := filepath.Join(tmpDir, "top.mp4")
 	subdirFile := filepath.Join(subdir, "sub.mp4")
 	nestedFile := filepath.Join(nestedSubdir, "nested.mp4")
@@ -1350,7 +1318,6 @@ func TestScanner_ScanSingle_WithNestedDirectory(t *testing.T) {
 func TestScanner_ScanSingle_ErrorReadingDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a directory we'll make unreadable
 	unreadableDir := filepath.Join(tmpDir, "unreadable")
 	if err := os.Mkdir(unreadableDir, 0755); err != nil {
 		t.Fatalf("Failed to create directory: %v", err)
@@ -1390,7 +1357,6 @@ func TestScanner_DeepNestedStructure(t *testing.T) {
 			t.Fatalf("Failed to create directory: %v", err)
 		}
 
-		// Create a file at each level
 		filename := filepath.Join(currentDir, "movie.mp4")
 		if err := os.WriteFile(filename, []byte("test"), 0644); err != nil {
 			t.Fatalf("Failed to create file: %v", err)
@@ -1418,7 +1384,6 @@ func TestScanner_DeepNestedStructure(t *testing.T) {
 func TestScanner_MixedContentDirectory(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	// Create a realistic directory structure with mixed content
 	files := map[string]string{
 		"movie1.mp4":            "video",
 		"movie2.mkv":            "video",
@@ -1466,7 +1431,6 @@ func TestScanner_MixedContentDirectory(t *testing.T) {
 		}
 	}
 
-	// Verify file names
 	foundNames := make(map[string]bool)
 	for _, f := range result.Files {
 		foundNames[f.Name] = true

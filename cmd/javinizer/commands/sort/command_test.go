@@ -21,7 +21,6 @@ func TestNewCommand(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotEmpty(t, cmd.Long)
 
-	// Verify flags are registered
 	assert.NotNil(t, cmd.Flags().Lookup("dry-run"))
 	assert.NotNil(t, cmd.Flags().Lookup("recursive"))
 	assert.NotNil(t, cmd.Flags().Lookup("dest"))
@@ -72,7 +71,6 @@ func TestFlags_DefaultValues(t *testing.T) {
 func TestFlags_ShortForms(t *testing.T) {
 	cmd := sort.NewCommand()
 
-	// Verify short forms are registered
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("n"), "should have -n for dry-run")
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("r"), "should have -r for recursive")
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("d"), "should have -d for dest")
@@ -90,7 +88,6 @@ func TestRun_Integration_NoVideoFiles(t *testing.T) {
 
 	configPath, _ := createOfflineSortConfig(t, nil)
 
-	// Create a non-video file
 	textFile := filepath.Join(tmpDir, "readme.txt")
 	require.NoError(t, os.WriteFile(textFile, []byte("not a video"), 0644))
 

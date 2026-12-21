@@ -221,7 +221,6 @@ func TestContentIDMappingJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(data, &unmarshaled)
 			require.NoError(t, err)
 
-			// Verify fields match
 			assert.Equal(t, tt.cid.ID, unmarshaled.ID)
 			assert.Equal(t, tt.cid.SearchID, unmarshaled.SearchID)
 			assert.Equal(t, tt.cid.ContentID, unmarshaled.ContentID)

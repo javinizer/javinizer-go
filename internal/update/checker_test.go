@@ -22,7 +22,6 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // TestCheckLatestVersion tests the GitHub checker with a mock server.
 func TestCheckLatestVersion(t *testing.T) {
-	// Create a mock GitHub API server
 	mockReleases := map[string]interface{}{
 		"tag_name":     "v1.6.0",
 		"name":         "Version 1.6.0",
@@ -42,7 +41,6 @@ func TestCheckLatestVersion(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Create checker with mock server URL using the test helper
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
 
 	ctx := context.Background()
@@ -108,7 +106,6 @@ func TestCompareVersions(t *testing.T) {
 
 // TestGetLatestStableVersion tests with mock server.
 func TestGetLatestStableVersion(t *testing.T) {
-	// Create a mock GitHub API server
 	mockReleases := map[string]interface{}{
 		"tag_name":     "v1.6.0",
 		"name":         "Version 1.6.0",
@@ -128,7 +125,6 @@ func TestGetLatestStableVersion(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Create a checker with the mock server
 	checker := newGitHubCheckerWithBaseURL("javinizer/Javinizer", server.URL)
 
 	// Test with context
@@ -162,7 +158,6 @@ func TestVersionInfo_JSON(t *testing.T) {
 func TestGitHubChecker_ClientConfig(t *testing.T) {
 	checker := newGitHubChecker("test/repo")
 
-	// Verify the checker was created with proper settings
 	assert.NotNil(t, checker)
 	assert.Equal(t, "test/repo", checker.repo)
 	assert.NotNil(t, checker.httpClient)

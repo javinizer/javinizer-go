@@ -66,7 +66,6 @@ func TestEventRepository_FindByType(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create events with different types
 	eventTypes := []struct {
 		eventType models.EventCategory
 		message   string
@@ -87,7 +86,6 @@ func TestEventRepository_FindByType(t *testing.T) {
 		require.NoError(t, repo.Create(context.TODO(), event))
 	}
 
-	// Find only scraper events
 	scraperEvents, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, scraperEvents, 2)
@@ -95,13 +93,11 @@ func TestEventRepository_FindByType(t *testing.T) {
 		assert.Equal(t, models.EventCategoryScraper, e.EventType)
 	}
 
-	// Find only organize events
 	organizeEvents, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryOrganize}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, organizeEvents, 1)
 	assert.Equal(t, models.EventCategoryOrganize, organizeEvents[0].EventType)
 
-	// Find only system events
 	systemEvents, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategorySystem}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, systemEvents, 1)
@@ -113,7 +109,6 @@ func TestEventRepository_FindBySeverity(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create events with different severities
 	severities := []struct {
 		severity models.EventSeverity
 		message  string
@@ -134,7 +129,6 @@ func TestEventRepository_FindBySeverity(t *testing.T) {
 		require.NoError(t, repo.Create(context.TODO(), event))
 	}
 
-	// Find only info events
 	infoEvents, err := repo.FindFiltered(context.TODO(), EventFilter{Severity: models.SeverityInfo}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, infoEvents, 2)
@@ -142,7 +136,6 @@ func TestEventRepository_FindBySeverity(t *testing.T) {
 		assert.Equal(t, models.SeverityInfo, e.Severity)
 	}
 
-	// Find only error events
 	errorEvents, err := repo.FindFiltered(context.TODO(), EventFilter{Severity: models.SeverityError}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, errorEvents, 1)
@@ -154,7 +147,6 @@ func TestEventRepository_FindByTypeAndSeverity(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create events with various type+severity combinations
 	events := []*models.Event{
 		{EventType: models.EventCategoryScraper, Severity: models.SeverityInfo, Message: "scraper info", Source: "test", CreatedAt: time.Now().UTC()},
 		{EventType: models.EventCategoryScraper, Severity: models.SeverityError, Message: "scraper error", Source: "test", CreatedAt: time.Now().UTC()},
@@ -164,13 +156,11 @@ func TestEventRepository_FindByTypeAndSeverity(t *testing.T) {
 		require.NoError(t, repo.Create(context.TODO(), e))
 	}
 
-	// Find scraper errors
 	scraperErrors, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper, Severity: models.SeverityError}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, scraperErrors, 1)
 	assert.Equal(t, "scraper error", scraperErrors[0].Message)
 
-	// Find scraper info
 	scraperInfo, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper, Severity: models.SeverityInfo}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, scraperInfo, 1)
@@ -189,7 +179,6 @@ func TestEventRepository_FindByDateRange(t *testing.T) {
 
 	now := time.Now().UTC()
 
-	// Create events at different times
 	events := []*models.Event{
 		{EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "past event", Source: "test", CreatedAt: now.Add(-48 * time.Hour)},
 		{EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "recent event", Source: "test", CreatedAt: now.Add(-1 * time.Hour)},
@@ -207,7 +196,6 @@ func TestEventRepository_FindByDateRange(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, found, 2) // "recent event" and "now event"
 
-	// Verify past event is excluded
 	for _, e := range found {
 		assert.True(t, e.CreatedAt.After(start) || e.CreatedAt.Equal(start))
 	}
@@ -223,7 +211,6 @@ func TestEventRepository_Count(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), count)
 
-	// Create 5 events
 	for i := 0; i < 5; i++ {
 		event := &models.Event{
 			EventType: models.EventCategorySystem,
@@ -245,7 +232,6 @@ func TestEventRepository_CountByType(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create 3 scraper events and 2 system events
 	for i := 0; i < 3; i++ {
 		require.NoError(t, repo.Create(context.TODO(), &models.Event{
 			EventType: models.EventCategoryScraper, Severity: models.SeverityInfo, Message: "s", Source: "test", CreatedAt: time.Now().UTC(),
@@ -275,7 +261,6 @@ func TestEventRepository_CountBySeverity(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create events with different severities
 	require.NoError(t, repo.Create(context.TODO(), &models.Event{
 		EventType: models.EventCategorySystem, Severity: models.SeverityDebug, Message: "d", Source: "test", CreatedAt: time.Now().UTC(),
 	}))
@@ -302,7 +287,6 @@ func TestEventRepository_DeleteOlderThan(t *testing.T) {
 
 	now := time.Now().UTC()
 
-	// Create old and new events
 	require.NoError(t, repo.Create(context.TODO(), &models.Event{
 		EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "old event 1", Source: "test", CreatedAt: now.Add(-72 * time.Hour),
 	}))
@@ -313,7 +297,6 @@ func TestEventRepository_DeleteOlderThan(t *testing.T) {
 		EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "recent event", Source: "test", CreatedAt: now.Add(-1 * time.Hour),
 	}))
 
-	// Delete events older than 24 hours ago
 	cutoff := now.Add(-24 * time.Hour)
 	deleted, err := repo.DeleteOlderThan(context.TODO(), cutoff)
 	require.NoError(t, err)
@@ -337,7 +320,6 @@ func TestEventRepository_EventsTableIsIndependent(t *testing.T) {
 	historyRepo := NewHistoryRepository(db)
 	bfoRepo := NewBatchFileOperationRepository(db)
 
-	// Create an event
 	require.NoError(t, eventRepo.Create(context.TODO(), &models.Event{
 		EventType: models.EventCategoryScraper,
 		Severity:  models.SeverityInfo,
@@ -346,14 +328,12 @@ func TestEventRepository_EventsTableIsIndependent(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	}))
 
-	// Create a history record
 	require.NoError(t, historyRepo.Create(context.TODO(), &models.History{
 		MovieID:   "INDEP-001",
 		Operation: models.HistoryOpScrape,
 		Status:    models.HistoryStatusSuccess,
 	}))
 
-	// Create a batch file operation
 	require.NoError(t, bfoRepo.Create(context.TODO(), &models.BatchFileOperation{
 		BatchJobID:    "indep-batch-001",
 		OriginalPath:  "/original/file.mp4",
@@ -362,7 +342,6 @@ func TestEventRepository_EventsTableIsIndependent(t *testing.T) {
 		RevertStatus:  models.RevertStatusApplied,
 	}))
 
-	// Verify all records exist
 	eventCount, err := eventRepo.Count(context.TODO())
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), eventCount)
@@ -375,22 +354,18 @@ func TestEventRepository_EventsTableIsIndependent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), bfoCount)
 
-	// Delete all events
 	cutoff := time.Now().UTC().Add(1 * time.Hour) // future cutoff deletes everything
 	_, err = eventRepo.DeleteOlderThan(context.TODO(), cutoff)
 	require.NoError(t, err)
 
-	// Verify events are gone
 	eventCount, err = eventRepo.Count(context.TODO())
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), eventCount)
 
-	// Verify history records still exist
 	historyCount, err = historyRepo.Count(context.TODO())
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), historyCount)
 
-	// Verify batch file operations still exist
 	bfoCount, err = bfoRepo.CountByBatchJobID(context.TODO(), "indep-batch-001")
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), bfoCount)
@@ -401,7 +376,6 @@ func TestEventRepository_FindByType_WithPagination(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
 
-	// Create 5 scraper events
 	for i := 0; i < 5; i++ {
 		require.NoError(t, repo.Create(context.TODO(), &models.Event{
 			EventType: models.EventCategoryScraper,
@@ -412,17 +386,14 @@ func TestEventRepository_FindByType_WithPagination(t *testing.T) {
 		}))
 	}
 
-	// Get first 2
 	page1, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper}, 2, 0)
 	require.NoError(t, err)
 	assert.Len(t, page1, 2)
 
-	// Get next 2
 	page2, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper}, 2, 2)
 	require.NoError(t, err)
 	assert.Len(t, page2, 2)
 
-	// Get last 1
 	page3, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper}, 2, 4)
 	require.NoError(t, err)
 	assert.Len(t, page3, 1)
@@ -706,7 +677,6 @@ func TestEventRepository_OrderByCreatedAtDesc(t *testing.T) {
 
 	now := time.Now().UTC()
 
-	// Create events in chronological order
 	require.NoError(t, repo.Create(context.TODO(), &models.Event{
 		EventType: models.EventCategorySystem, Severity: models.SeverityInfo, Message: "first", Source: "test", CreatedAt: now.Add(-2 * time.Hour),
 	}))

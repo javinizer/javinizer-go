@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // aggregator.go – New() with nil TemplateEngine (line 104-106)
 // ---------------------------------------------------------------------------
 
@@ -27,10 +25,6 @@ func TestNew_NilTemplateEngineUsesDefault(t *testing.T) {
 	assert.NotNil(t, agg.templateEngine, "New should create default engine when TemplateEngine is nil")
 }
 
-// ---------------------------------------------------------------------------
-// aggregate.go – isUnknownActress: LastName match path (line 281-283)
-// ---------------------------------------------------------------------------
-
 func TestIsUnknownActress_LastNameMatch(t *testing.T) {
 	// When nameKey doesn't match but LastName alone does.
 	// Example: FirstName is set, so nameKey = "yui unknown" (not just "unknown"),
@@ -41,10 +35,6 @@ func TestIsUnknownActress_LastNameMatch(t *testing.T) {
 	// but normalizeNameKey(LastName) = "unknown" matches
 	assert.True(t, isUnknownActress(info, nameKey, "unknown"), "LastName should match unknown text even when nameKey differs")
 }
-
-// ---------------------------------------------------------------------------
-// aggregate.go – resolveNameKey: lastName+firstName fallback (line 287-289, 300)
-// ---------------------------------------------------------------------------
 
 func TestResolveNameKey_LastNameFirstFallback(t *testing.T) {
 	// When japaneseName is empty and firstName+lastName is also empty but lastName is set,
@@ -68,10 +58,6 @@ func TestResolveNameKey_FirstNameLastNameWhenNoJapanese(t *testing.T) {
 	key := resolveNameKey("", "Yui", "Hatano")
 	assert.Equal(t, "yui hatano", key, "should use firstName + lastName when no japaneseName")
 }
-
-// ---------------------------------------------------------------------------
-// actress_merger.go – DMMID collision with different IDs (line 114-116, 123-125)
-// ---------------------------------------------------------------------------
 
 func TestActressMerger_DifferentDMMIDsBothNonZero(t *testing.T) {
 	// When an existing actress has a non-zero DMMID and the new info has a
@@ -160,10 +146,6 @@ func TestActressMerger_SameDMMIDMergeFillFields(t *testing.T) {
 	assert.Equal(t, "波多野結衣", actresses[0].JapaneseName, "should fill JapaneseName from dmm")
 	assert.Equal(t, "https://r18dev.example.com/thumb.jpg", actresses[0].ThumbURL, "should keep ThumbURL from r18dev")
 }
-
-// ---------------------------------------------------------------------------
-// aggregate_translation.go – legacy translation merge with existing (lines 117-137)
-// ---------------------------------------------------------------------------
 
 func TestBuildTranslations_LegacyMergeIntoExisting(t *testing.T) {
 	// Scenario: A scraper provides both explicit Translations and a Language field.
@@ -322,10 +304,6 @@ func TestBuildTranslations_LegacyMergeFillsOriginalTitleAndDescription(t *testin
 	assert.Equal(t, "Desc", translations[0].Description, "legacy merge should fill Description")
 }
 
-// ---------------------------------------------------------------------------
-// aggregator_validation.go – uncovered field aliases (line 33-52, 82-84)
-// ---------------------------------------------------------------------------
-
 func TestValidateRequiredFieldsScraped_PlotAlias(t *testing.T) {
 	movie := &models.Movie{Description: ""}
 	err := validateRequiredFieldsScraped(movie, []string{"plot"})
@@ -381,10 +359,6 @@ func TestValidateRequiredFieldsScraped_TrailerURLAlias(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "TrailerURL")
 }
-
-// ---------------------------------------------------------------------------
-// alias_resolver.go – NewAliasResolver with repo+enabled (line 37-39)
-// ---------------------------------------------------------------------------
 
 func TestNewAliasResolver_WithRepoAndEnabled(t *testing.T) {
 	mockRepo := &mockAliasLookupRepo{
@@ -487,27 +461,15 @@ func TestAliasResolver_Resolve_CanonicalMultiPart(t *testing.T) {
 	assert.Equal(t, "Some Long Canonical Name", actress.JapaneseName, "3+ part canonical should go to JapaneseName")
 }
 
-// ---------------------------------------------------------------------------
-// alias_resolver.go – Reload with nil receiver (line 116-118)
-// ---------------------------------------------------------------------------
-
 func TestAliasResolver_Reload_NilReceiver(t *testing.T) {
 	var ar *aliasResolver
 	ar.Reload(context.Background()) // should not panic
 }
 
-// ---------------------------------------------------------------------------
-// config.go – MetadataConfigFromApp with nil input (line 54-56)
-// ---------------------------------------------------------------------------
-
 func TestMetadataConfigFromApp_NilInput(t *testing.T) {
 	result := MetadataConfigFromApp(nil)
 	assert.Nil(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// genre_processor.go – NewGenreProcessor with repo+enabled (line 47-49)
-// ---------------------------------------------------------------------------
 
 func TestNewGenreProcessor_WithRepoAndEnabled(t *testing.T) {
 	mockRepo := &mockGenreLookupRepo{
@@ -548,27 +510,15 @@ func TestGenreProcessor_ApplyReplacement_AutoAddWithRepo(t *testing.T) {
 	assert.Equal(t, "NewGenre", result2)
 }
 
-// ---------------------------------------------------------------------------
-// genre_processor.go – isIgnored nil receiver (line 114-116)
-// ---------------------------------------------------------------------------
-
 func TestGenreProcessor_IsIgnored_NilReceiver(t *testing.T) {
 	var gp *genreProcessor
 	assert.False(t, gp.isIgnored("anything"), "nil genreProcessor should not ignore anything")
 }
 
-// ---------------------------------------------------------------------------
-// genre_processor.go – Reload nil receiver (line 142-144)
-// ---------------------------------------------------------------------------
-
 func TestGenreProcessor_Reload_NilReceiver(t *testing.T) {
 	var gp *genreProcessor
 	gp.Reload(context.Background()) // should not panic
 }
-
-// ---------------------------------------------------------------------------
-// genre_processor.go – construction and Reload without a repository
-// ---------------------------------------------------------------------------
 
 func TestGenreProcessor_LoadCacheLocked_NilRepo(t *testing.T) {
 	cfg := &MetadataConfig{
@@ -582,18 +532,10 @@ func TestGenreProcessor_LoadCacheLocked_NilRepo(t *testing.T) {
 	assert.Equal(t, "Test", gp.applyReplacement("Test"), "no replacement when no repo")
 }
 
-// ---------------------------------------------------------------------------
-// priority.go – getFieldPriorityFromConfig nil cfg (line 113-115)
-// ---------------------------------------------------------------------------
-
 func TestGetFieldPriorityFromConfig_NilCfg(t *testing.T) {
 	result := getFieldPriorityFromConfig(nil, "Title")
 	assert.Nil(t, result)
 }
-
-// ---------------------------------------------------------------------------
-// priority.go – toSnakeCase edge cases (line 155-157: single char or ending uppercase)
-// ---------------------------------------------------------------------------
 
 func TestToSnakeCase_SingleChar(t *testing.T) {
 	assert.Equal(t, "id", toSnakeCase("ID"))
@@ -615,10 +557,6 @@ func TestToSnakeCase_ConsecutiveUppercase(t *testing.T) {
 	assert.Equal(t, "html_parser", toSnakeCase("HTMLParser"))
 }
 
-// ---------------------------------------------------------------------------
-// word_processor.go – NewWordProcessor with repo+enabled (line 61-63)
-// ---------------------------------------------------------------------------
-
 func TestNewWordProcessor_WithRepoAndEnabled(t *testing.T) {
 	mockRepo := &mockWordLookupRepo{
 		replacements: map[string]string{"old": "new", "bad": "good"},
@@ -632,18 +570,10 @@ func TestNewWordProcessor_WithRepoAndEnabled(t *testing.T) {
 	assert.Equal(t, "good", wp.Apply("bad"))
 }
 
-// ---------------------------------------------------------------------------
-// word_processor.go – Reload nil receiver (line 131-133)
-// ---------------------------------------------------------------------------
-
 func TestWordProcessor_Reload_NilReceiver(t *testing.T) {
 	var wp *wordProcessor
 	wp.Reload(context.Background()) // should not panic
 }
-
-// ---------------------------------------------------------------------------
-// Integration: full Aggregate with translation legacy merge covering all fields
-// ---------------------------------------------------------------------------
 
 func TestAggregate_TranslationLegacyMergeAllFields(t *testing.T) {
 	// This test exercises the legacy translation merge paths where a scraper
@@ -703,10 +633,6 @@ func TestAggregate_TranslationLegacyMergeAllFields(t *testing.T) {
 	assert.Equal(t, "English Label", tr.Label)
 	assert.Equal(t, "English Series", tr.Series)
 }
-
-// ---------------------------------------------------------------------------
-// Mock repositories for testing
-// ---------------------------------------------------------------------------
 
 type mockGenreLookupRepo struct {
 	replacements map[string]string

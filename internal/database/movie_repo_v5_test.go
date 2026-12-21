@@ -137,7 +137,6 @@ func TestMovieRepo_V5_ListPagination(t *testing.T) {
 	repo := setupMovieRepoV5(t)
 	ctx := context.Background()
 
-	// Create multiple movies
 	for i := 0; i < 5; i++ {
 		movie := &models.Movie{
 			ID:        fmt.Sprintf("MOV-%03d", i),
@@ -148,12 +147,10 @@ func TestMovieRepo_V5_ListPagination(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Get first page
 	movies, err := repo.List(ctx, 2, 0)
 	require.NoError(t, err)
 	assert.Len(t, movies, 2)
 
-	// Get second page
 	movies, err = repo.List(ctx, 2, 2)
 	require.NoError(t, err)
 	assert.Len(t, movies, 2)

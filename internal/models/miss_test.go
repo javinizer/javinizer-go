@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- HistoryOperation Scan: nil value ---
-
 func TestHistoryOperation_Scan_NilValue(t *testing.T) {
 	var op HistoryOperation
 	err := op.Scan(nil)
@@ -17,16 +15,12 @@ func TestHistoryOperation_Scan_NilValue(t *testing.T) {
 	assert.Equal(t, HistoryOperation(""), op)
 }
 
-// --- HistoryStatus Scan: nil value ---
-
 func TestHistoryStatus_Scan_NilValue_Miss(t *testing.T) {
 	var s HistoryStatus
 	err := s.Scan(nil)
 	require.NoError(t, err)
 	assert.Equal(t, HistoryStatus(""), s)
 }
-
-// --- HistoryOperation MarshalJSON/UnmarshalJSON ---
 
 func TestHistoryOperation_MarshalUnmarshalJSON(t *testing.T) {
 	op := HistoryOpScrape
@@ -46,8 +40,6 @@ func TestHistoryOperation_UnmarshalJSON_Invalid(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- HistoryStatus MarshalJSON/UnmarshalJSON ---
-
 func TestHistoryStatus_MarshalUnmarshalJSON(t *testing.T) {
 	s := HistoryStatusSuccess
 	data, err := json.Marshal(s)
@@ -65,8 +57,6 @@ func TestHistoryStatus_UnmarshalJSON_Invalid(t *testing.T) {
 	err := json.Unmarshal([]byte(`123`), &s)
 	assert.Error(t, err)
 }
-
-// --- ScraperSettings MarshalJSON at 75% ---
 
 func TestScraperSettings_MarshalJSON_Full(t *testing.T) {
 	s := &ScraperSettings{

@@ -161,7 +161,6 @@ func TestLetterPart_OutOfRange(t *testing.T) {
 }
 
 func TestDetectPartSuffix_PatternConstants(t *testing.T) {
-	// Verify pattern constants are correct
 	assert.Equal(t, "explicit", PatternExplicit)
 	assert.Equal(t, "letter", PatternLetter)
 	assert.Equal(t, "", PatternNone)

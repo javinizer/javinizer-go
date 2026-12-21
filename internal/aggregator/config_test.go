@@ -16,7 +16,6 @@ func TestConfigFromAppConfig_ScrapersPriorityDefensiveCopy(t *testing.T) {
 
 	result := ConfigFromAppConfig(cfg)
 
-	// Verify initial values are copied correctly
 	assert.Equal(t, []string{"r18dev", "dmm", "javlibrary"}, result.ScrapersPriority)
 
 	// Mutate the original slice — the returned config must NOT be affected

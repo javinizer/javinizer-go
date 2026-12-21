@@ -17,7 +17,6 @@ func TestMiss5_Upsert_FindByIDWhenContentIDNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// First create a movie with ContentID set
 	movie1 := &models.Movie{
 		ContentID:    "miss5-find-cid",
 		ID:           "MISS5-FIND",
@@ -48,7 +47,6 @@ func TestMiss5_Upsert_DuplicateKeyLoadNotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie directly
 	movie := &models.Movie{
 		ContentID:    "miss5-dup-notfound-cid",
 		ID:           "MISS5-DUPNF",
@@ -77,7 +75,6 @@ func TestMiss5_Upsert_DuplicateKeyLoadNotFound(t *testing.T) {
 func TestMiss5_EnsureGenresExistTx_RaceRetryCreate(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create a genre in advance
 	require.NoError(t, db.DB.Create(&models.Genre{Name: "ExistingGenre"}).Error)
 
 	genres := []models.Genre{
@@ -102,7 +99,6 @@ func TestMiss5_EnsureGenresExistTx_RaceRetryCreate(t *testing.T) {
 func TestMiss5_EnsureActressesExistTx_JapaneseNameGroup(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create actress with JapaneseName in advance
 	require.NoError(t, db.DB.Create(&models.Actress{JapaneseName: "テスト女優", ThumbURL: "https://existing.jpg"}).Error)
 
 	actresses := []models.Actress{
@@ -125,7 +121,6 @@ func TestMiss5_EnsureActressesExistTx_JapaneseNameGroup(t *testing.T) {
 func TestMiss5_EnsureActressesExistTx_NameGroupWithBothNames(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create actress with FirstName+LastName in advance
 	require.NoError(t, db.DB.Create(&models.Actress{FirstName: "Test", LastName: "Actress"}).Error)
 
 	actresses := []models.Actress{
@@ -184,7 +179,6 @@ func TestMiss5_EnsureActressesExistTx_NameGroupLastNameOnly(t *testing.T) {
 func TestMiss5_EnsureActressesExistTx_MergeActressDataDMMID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create actress with DMMID but no ThumbURL
 	require.NoError(t, db.DB.Create(&models.Actress{DMMID: 77777, ThumbURL: ""}).Error)
 
 	actresses := []models.Actress{
@@ -226,12 +220,9 @@ func TestMiss5_Delete_WithGenresAndActresses(t *testing.T) {
 	err = repo.Delete(context.TODO(), "MISS5-DELGA")
 	require.NoError(t, err)
 
-	// Verify movie is gone
 	_, err = repo.FindByContentID(context.TODO(), "miss5-del-ga-cid")
 	require.Error(t, err)
 }
-
-// --- List: returns movies ---
 
 func TestMiss5_List_ReturnsMovies(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -281,8 +272,6 @@ func TestMiss5_SaveMovieWithAssociations_Normal(t *testing.T) {
 	// Translations should be repopulated after upsertMovieCore
 	assert.NotNil(t, movie.Translations)
 }
-
-// --- Update: update existing movie ---
 
 func TestMiss5_Update_ExistingMovie(t *testing.T) {
 	db := newDatabaseTestDB(t)

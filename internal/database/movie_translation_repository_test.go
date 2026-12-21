@@ -53,10 +53,8 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Verify ID remains the same
 		assert.Equal(t, originalID, translation.ID)
 
-		// Verify update
 		found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-001", "zh")
 		require.NoError(t, err)
 		assert.Equal(t, "Updated Chinese Title", found.Title)
@@ -87,7 +85,6 @@ func TestMovieTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("FindAllByMovie", func(t *testing.T) {
-		// Create a new movie with multiple translations
 		movie2 := createTestMovie("IPX-TRANS-002")
 		err := movieRepo.Create(context.TODO(), movie2)
 		require.NoError(t, err)
@@ -108,7 +105,6 @@ func TestMovieTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, results, 3)
 
-		// Verify languages
 		languages := make(map[string]bool)
 		for _, r := range results {
 			languages[r.Language] = true
@@ -142,11 +138,9 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), "IPX-TRANS-004", "de")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-004", "de")
 		assert.Error(t, err)
 	})
@@ -157,7 +151,6 @@ func TestMovieTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("Multiple movies with same language", func(t *testing.T) {
-		// Create two movies with English translations
 		movie5 := createTestMovie("IPX-TRANS-005")
 		movie6 := createTestMovie("IPX-TRANS-006")
 		err := movieRepo.Create(context.TODO(), movie5)
@@ -181,7 +174,6 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), trans2)
 		require.NoError(t, err)
 
-		// Verify each movie has its own translation
 		found1, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-005", "en")
 		require.NoError(t, err)
 		assert.Equal(t, "Movie 5 English", found1.Title)
@@ -212,7 +204,6 @@ func TestMovieTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Verify all fields
 		found, err := repo.base.findByOwnerAndLanguage(context.TODO(), "IPX-TRANS-007", "es")
 		require.NoError(t, err)
 		assert.Equal(t, "Spanish Title", found.Title)

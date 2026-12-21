@@ -65,7 +65,6 @@ func TestNewDependenciesWithOptions_InjectedRegistry(t *testing.T) {
 		},
 	}
 
-	// Create a mock registry
 	mockRegistry := scraperutil.NewScraperRegistry()
 
 	opts := &DependenciesOptions{
@@ -89,7 +88,6 @@ func TestNewDependenciesWithOptions_BothInjected(t *testing.T) {
 		},
 	}
 
-	// Create mocks
 	mockDB, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
 	defer func() { _ = mockDB.Close() }()

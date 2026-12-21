@@ -10,10 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ============================================================================
-// 1. ActressAliasRepository — full CRUD lifecycle
-// ============================================================================
-
 func TestRepoCRUD_ActressAlias_CreateAndFind(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressAliasRepository(db)
@@ -154,10 +150,6 @@ func TestRepoCRUD_ActressAlias_GetAliasMap(t *testing.T) {
 	assert.Equal(t, "CanonicalB", m["mapb"])
 }
 
-// ============================================================================
-// 2. GenreRepository — List, FindOrCreate
-// ============================================================================
-
 func TestRepoCRUD_Genre_FindOrCreate_New(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreRepository(db)
@@ -201,10 +193,6 @@ func TestRepoCRUD_Genre_List(t *testing.T) {
 	assert.True(t, names["GL-B"])
 	assert.True(t, names["GL-C"])
 }
-
-// ============================================================================
-// 3. EventRepository — Create, List, FindByID, DeleteOlderThan, Count, CountFiltered, FindFiltered
-// ============================================================================
 
 func TestRepoCRUD_Event_CreateAndFindByID(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -379,10 +367,6 @@ func TestRepoCRUD_Event_CountGroupBySource(t *testing.T) {
 	assert.GreaterOrEqual(t, bySource["group-src"], int64(2))
 	assert.GreaterOrEqual(t, bySource["other-src"], int64(1))
 }
-
-// ============================================================================
-// 4. HistoryRepository — Create, FindByID, List, Delete, extra queries
-// ============================================================================
 
 func TestRepoCRUD_History_CreateAndFindByID(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -581,10 +565,6 @@ func TestRepoCRUD_History_FindByBatchJobID(t *testing.T) {
 	assert.Len(t, results, 2)
 }
 
-// ============================================================================
-// 5. JobRepository — Create, FindByID, List, Update, Delete, Upsert
-// ============================================================================
-
 func TestRepoCRUD_Job_CreateAndFindByID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
@@ -721,10 +701,6 @@ func TestRepoCRUD_Job_DeleteOrganizedOlderThan(t *testing.T) {
 	require.NoError(t, err, "recent organized job should remain")
 }
 
-// ============================================================================
-// 6. BaseRepository — nil entity, string ID paths, ListAll, FindByID, Delete
-// ============================================================================
-
 func TestRepoCRUD_BaseRepository_NilEntity(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	br := NewBaseRepository[models.Genre, uint](
@@ -849,10 +825,6 @@ func TestRepoCRUD_BaseRepository_StringID_Delete(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================================
-// 7. DB.Close — double-close
-// ============================================================================
-
 func TestRepoCRUD_DB_Close_DoubleClose(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 	db, err := New(cfg)
@@ -862,10 +834,6 @@ func TestRepoCRUD_DB_Close_DoubleClose(t *testing.T) {
 	// Second close should not panic
 	_ = db.Close()
 }
-
-// ============================================================================
-// 8. MovieRepository — saveMovieWithAssociations, ensureGenresExistTx
-// ============================================================================
 
 func TestRepoCRUD_Movie_SaveMovieWithAssociations(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -929,10 +897,6 @@ func TestRepoCRUD_Movie_EnsureGenresExistTx_MixedExistingAndNew(t *testing.T) {
 		assert.Equal(t, 1, count, "genre %q should appear exactly once", name)
 	}
 }
-
-// ============================================================================
-// 9. BatchFileOperationRepository — Create, FindByID, FindByBatchJobID, Update
-// ============================================================================
 
 func TestRepoCRUD_BFO_CreateAndFindByID(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1124,10 +1088,6 @@ func TestRepoCRUD_BFO_CountRevertedByBatchJobIDs(t *testing.T) {
 	assert.Len(t, m, 0)
 }
 
-// ============================================================================
-// 10. WordReplacementRepository — Upsert, List, FindByOriginal, Delete, SeedDefaultWordReplacements
-// ============================================================================
-
 func TestRepoCRUD_WordReplacement_Upsert_CreatePath(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewWordReplacementRepository(db)
@@ -1260,10 +1220,6 @@ func TestRepoCRUD_WordReplacement_SeedDefaultWordReplacements(t *testing.T) {
 	assert.Equal(t, len(replacements), len(replacements2), "seeding twice should not create duplicates")
 }
 
-// ============================================================================
-// 11. ActressTranslationRepository — UpsertTx existing record update path
-// ============================================================================
-
 func TestRepoCRUD_ActressTranslation_UpsertTx_NewRecord(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newActressTranslationRepository(db)
@@ -1291,7 +1247,6 @@ func TestRepoCRUD_ActressTranslation_UpsertTx_ExistingRecordUpdate(t *testing.T)
 	actress := &models.Actress{DMMID: 88002, JapaneseName: "AT更新"}
 	require.NoError(t, db.Create(actress).Error)
 
-	// Create initial
 	tx := db.Begin()
 	initial := &models.ActressTranslation{
 		ActressID:    actress.ID,
@@ -1394,10 +1349,6 @@ func TestRepoCRUD_ActressTranslation_Delete(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ============================================================================
-// 12. GenreTranslationRepository — UpsertTx existing record update path
-// ============================================================================
-
 func TestRepoCRUD_GenreTranslation_UpsertTx_NewRecord(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreTranslationRepository(db)
@@ -1424,7 +1375,6 @@ func TestRepoCRUD_GenreTranslation_UpsertTx_ExistingRecordUpdate(t *testing.T) {
 	genre := &models.Genre{Name: "GT-Update"}
 	require.NoError(t, db.Create(genre).Error)
 
-	// Create initial
 	tx := db.Begin()
 	initial := &models.GenreTranslation{
 		GenreID:    genre.ID,

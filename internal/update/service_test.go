@@ -151,7 +151,6 @@ func TestService_StartBackgroundCheck_Disabled(t *testing.T) {
 	// Start background check on disabled service - should not run
 	done := service.StartBackgroundCheck(ctx, 1*time.Second)
 
-	// Wait and verify state was not modified
 	time.Sleep(1500 * time.Millisecond)
 
 	state, _ := store.LoadState()

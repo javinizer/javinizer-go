@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Partial line coverage for resolveTag ---
-
 // TestResolveTag_IDWithCaseModifier covers the modifier branch on line ~311
 // (if modifier != "" { return e.applyCaseModifier(...) })
 func TestResolveTag_IDWithCaseModifier_Partial(t *testing.T) {
@@ -560,8 +558,6 @@ func TestResolveTag_Unknown_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "unknown tag")
 }
 
-// --- Partial line coverage for processConditionalsWithContext ---
-
 // TestProcessConditionals_ElseBranch covers the else content branch
 func TestProcessConditionals_ElseBranch_Partial(t *testing.T) {
 	e := NewEngine()
@@ -596,8 +592,6 @@ func TestProcessConditionals_CancelledContext_Partial(t *testing.T) {
 	_, err := e.ExecuteWithContext(context.Background(), template, ctx)
 	assert.Error(t, err)
 }
-
-// --- Partial line coverage for TruncateTitle ---
 
 // TestTruncateTitle_CJK_LongRunes covers CJK truncation with maxLen > 3
 func TestTruncateTitle_CJK_LongRunes_Partial(t *testing.T) {
@@ -676,8 +670,6 @@ func TestTruncateTitle_MaxLenLE3_Fits_Partial(t *testing.T) {
 	got := e.TruncateTitle("AB", 3)
 	assert.Equal(t, "AB", got)
 }
-
-// --- Partial line coverage for TruncateTitleBytes ---
 
 // TestTruncateTitleBytes_ZeroMaxBytes covers maxBytes <= 0
 func TestTruncateTitleBytes_ZeroMaxBytes_Partial(t *testing.T) {
@@ -766,8 +758,6 @@ func TestTruncateTitleBytes_TrailingSpacesTrimmed_Partial(t *testing.T) {
 	assert.True(t, !strings.Contains(got, " ..."))
 }
 
-// --- Partial line coverage for ExecuteWithContext ---
-
 // TestExecuteWithContext_CancelledContextDuringTagLoop covers i%25==0 cancellation check
 func TestExecuteWithContext_CancelledContextDuringTagLoop_Partial(t *testing.T) {
 	e := NewEngine()
@@ -832,8 +822,6 @@ func TestExecuteWithContext_CancelledAfterProcessing_Partial(t *testing.T) {
 	assert.Equal(t, "test", got)
 }
 
-// --- Partial line coverage for Validate ---
-
 // TestValidate_TemplateTooLarge covers template size limit
 func TestValidate_TemplateTooLarge_Partial(t *testing.T) {
 	e := newEngineWithOptions(engineOptions{MaxTemplateBytes: 10})
@@ -870,8 +858,6 @@ func TestValidate_UnclosedBlock_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "unclosed")
 }
 
-// --- Partial line coverage for ValidatePathLength ---
-
 // TestValidatePathLength_ZeroMaxLen covers maxLen <= 0
 func TestValidatePathLength_ZeroMaxLen_Partial(t *testing.T) {
 	e := NewEngine()
@@ -896,8 +882,6 @@ func TestValidatePathLength_WithinLimit_Partial(t *testing.T) {
 	err := e.ValidatePathLength("/short", 100)
 	assert.NoError(t, err)
 }
-
-// --- Partial line coverage for parseModifier ---
 
 // TestParseModifier_FallbackChainInvalid covers fallback chain with invalid part
 func TestParseModifier_FallbackChainInvalid_Partial(t *testing.T) {
@@ -943,8 +927,6 @@ func TestParseModifier_TranslatableTagRejectedLanguage_Partial(t *testing.T) {
 	assert.True(t, result.rejectedLanguage)
 }
 
-// --- Partial line coverage for looksLikeLanguageSpec ---
-
 // TestLooksLikeLanguageSpec_PipeModifier covers strings.Contains(modifier, "|")
 func TestLooksLikeLanguageSpec_PipeModifier_Partial(t *testing.T) {
 	e := NewEngine()
@@ -973,8 +955,6 @@ func TestLooksLikeLanguageSpec_ShortAlphaCode_Partial(t *testing.T) {
 	assert.False(t, e.translationResolver.looksLikeLanguageSpec("a"))    // too short
 	assert.False(t, e.translationResolver.looksLikeLanguageSpec("abcd")) // too long
 }
-
-// --- Partial line coverage for languageCandidates ---
 
 // TestLanguageCandidates_ContextDefault covers ctx.DefaultLanguage priority
 func TestLanguageCandidates_ContextDefault_Partial(t *testing.T) {
@@ -1033,8 +1013,6 @@ func TestLanguageCandidates_InvalidInChain_Partial(t *testing.T) {
 	assert.True(t, found, "expected 'en' in candidates")
 }
 
-// --- Partial line coverage for resolveTranslatedTag ---
-
 // TestResolveTranslatedTag_FallbackToBase covers base field fallback
 func TestResolveTranslatedTag_FallbackToBase_Partial(t *testing.T) {
 	e := newEngineWithOptions(engineOptions{DefaultLanguage: "fr"})
@@ -1048,8 +1026,6 @@ func TestResolveTranslatedTag_FallbackToBase_Partial(t *testing.T) {
 	got := e.translationResolver.resolveTranslatedTag("TITLE", "", ctx)
 	assert.Equal(t, "English Title", got) // Falls back to base
 }
-
-// --- Partial line coverage for resolveBaseTag ---
 
 // TestResolveBaseTag_AllFieldMappings covers all tagName cases
 func TestResolveBaseTag_AllFieldMappings_Partial(t *testing.T) {
@@ -1075,8 +1051,6 @@ func TestResolveBaseTag_AllFieldMappings_Partial(t *testing.T) {
 	assert.Equal(t, "Desc", e.translationResolver.resolveBaseTag("DESCRIPTION", ctx))
 	assert.Equal(t, "", e.translationResolver.resolveBaseTag("UNKNOWN", ctx))
 }
-
-// --- Partial line coverage for translationFieldValue ---
 
 // TestTranslationFieldValue_AllFieldMappings covers all tagName cases
 func TestTranslationFieldValue_AllFieldMappings_Partial(t *testing.T) {
@@ -1126,8 +1100,6 @@ func TestTranslationFieldValue_MissingLang_Partial(t *testing.T) {
 	assert.Equal(t, "", got)
 }
 
-// --- Partial line coverage for formatDate ---
-
 // TestFormatDate_AllPatterns covers all pattern replacements
 func TestFormatDate_AllPatterns_Partial(t *testing.T) {
 	e := NewEngine()
@@ -1139,8 +1111,6 @@ func TestFormatDate_AllPatterns_Partial(t *testing.T) {
 	got = e.formatDate(&date, "YY/MM/DD")
 	assert.Equal(t, "23/06/15", got)
 }
-
-// --- Partial line coverage for normalizeLanguageList ---
 
 // TestNormalizeLanguageList_Deduplication covers dedup
 func TestNormalizeLanguageList_Deduplication_Partial(t *testing.T) {
@@ -1163,8 +1133,6 @@ func TestNormalizeLanguageList_InvalidCodesSkipped_Partial(t *testing.T) {
 	assert.Equal(t, []string{"en", "ja"}, result)
 }
 
-// --- Partial line coverage for ExecuteWithMaxBytes ---
-
 // TestExecuteWithMaxBytes_OriginalTitleDifferentFromTitle covers else branch
 func TestExecuteWithMaxBytes_OriginalTitleDifferentFromTitle_Partial(t *testing.T) {
 	e := NewEngine()
@@ -1180,8 +1148,6 @@ func TestExecuteWithMaxBytes_OriginalTitleDifferentFromTitle_Partial(t *testing.
 	assert.NotEqual(t, "Japanese Title Very Long For Truncation", got, "should be truncated")
 }
 
-// --- Partial line coverage for isNumericModifier ---
-
 // TestIsNumericModifier_Cases covers various inputs
 func TestIsNumericModifier_Cases_Partial(t *testing.T) {
 	e := NewEngine()
@@ -1192,8 +1158,6 @@ func TestIsNumericModifier_Cases_Partial(t *testing.T) {
 	assert.False(t, e.translationResolver.isNumericModifier("-1")) // n > 0 check
 	assert.False(t, e.translationResolver.isNumericModifier("abc"))
 }
-
-// --- Partial line coverage for applyCaseModifier ---
 
 // TestApplyCaseModifier_AllBranches covers all switch cases
 func TestApplyCaseModifier_AllBranches_Partial(t *testing.T) {

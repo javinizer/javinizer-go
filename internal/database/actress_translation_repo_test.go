@@ -62,7 +62,6 @@ func TestActressTranslationRepository(t *testing.T) {
 		// Verify ID remains the same (dedup by actress_id+language)
 		assert.Equal(t, originalID, translation.ID)
 
-		// Verify update
 		found, err := repo.FindByActressAndLanguage(context.TODO(), actress.ID, "zh")
 		require.NoError(t, err)
 		assert.Equal(t, "更新女优", found.DisplayName)
@@ -93,7 +92,6 @@ func TestActressTranslationRepository(t *testing.T) {
 	})
 
 	t.Run("FindAllByActress", func(t *testing.T) {
-		// Create a new actress with multiple translations
 		actress2 := &models.Actress{
 			DMMID:        10002,
 			JapaneseName: "第二女優",
@@ -117,7 +115,6 @@ func TestActressTranslationRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, results, 3)
 
-		// Verify languages
 		languages := make(map[string]bool)
 		for _, r := range results {
 			languages[r.Language] = true
@@ -157,11 +154,9 @@ func TestActressTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), actress4.ID, "de")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindByActressAndLanguage(context.TODO(), actress4.ID, "de")
 		assert.Error(t, err)
 	})
@@ -242,7 +237,6 @@ func TestActressTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), trans2)
 		require.NoError(t, err)
 
-		// Verify each actress has its own translation
 		found1, err := repo.FindByActressAndLanguage(context.TODO(), actressA.ID, "en")
 		require.NoError(t, err)
 		assert.Equal(t, "Actress A", found1.DisplayName)
@@ -273,7 +267,6 @@ func TestActressTranslationRepository(t *testing.T) {
 		err = repo.Upsert(context.TODO(), translation)
 		require.NoError(t, err)
 
-		// Verify all fields
 		found, err := repo.FindByActressAndLanguage(context.TODO(), actress6.ID, "es")
 		require.NoError(t, err)
 		assert.Equal(t, "Nombre", found.FirstName)

@@ -18,12 +18,10 @@ func TestStateStore_LoadSave(t *testing.T) {
 
 	store := newStateStore(statePath, defaultCheckInterval)
 
-	// Test loading empty state
 	state, err := store.LoadState()
 	assert.NoError(t, err)
 	assert.Nil(t, state)
 
-	// Test saving state
 	state = &updateState{
 		Version:    "v1.6.0",
 		CheckedAt:  nowISO8601(),
@@ -35,7 +33,6 @@ func TestStateStore_LoadSave(t *testing.T) {
 	err = store.SaveState(state)
 	require.NoError(t, err)
 
-	// Test loading saved state
 	loaded, err := store.LoadState()
 	assert.NoError(t, err)
 	assert.NotNil(t, loaded)
@@ -49,7 +46,6 @@ func TestStateStore_ShouldCheck(t *testing.T) {
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "update_cache.json")
 
-	// Test with no state
 	store := newStateStore(statePath, 24*time.Hour)
 	assert.True(t, store.ShouldCheck(), "should check when no state exists")
 
@@ -80,12 +76,10 @@ func TestLoadStateFromFile(t *testing.T) {
 	statePath := filepath.Join(tmpDir, "update_cache.json")
 	fs := afero.NewOsFs()
 
-	// Test with non-existent file
 	state, err := loadStateFromFile(fs, statePath)
 	assert.NoError(t, err)
 	assert.Nil(t, state)
 
-	// Test with valid file
 	state = &updateState{
 		Version:   "v1.6.0",
 		CheckedAt: nowISO8601(),

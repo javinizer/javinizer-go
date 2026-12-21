@@ -16,11 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// migrations_runner.go miss coverage tests
-// Targeting specific uncovered branches from the coverage profile.
-// ---------------------------------------------------------------------------
-
 // Lines 46-48: RunMigrationsOnStartup error — "get sql database handle"
 // This can happen when the underlying sql.DB is already closed.
 
@@ -160,7 +155,6 @@ func TestRunMigrationsOnStartup_BaselineHashMismatch(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	// Run migrations first
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 
 	// Now corrupt the stored hash
@@ -236,14 +230,6 @@ func TestRunMigrationsOnStartup_UnlockErrorPropagation(t *testing.T) {
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 }
 
-// ---------------------------------------------------------------------------
-// processMigrationLocker tests
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// fileMigrationLocker tests
-// ---------------------------------------------------------------------------
-
 func TestFileMigrationLocker_LockUnlock(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(dir, "test.migration.lock")
@@ -282,7 +268,6 @@ func TestFileMigrationLocker_LockContextCanceled(t *testing.T) {
 	// Should fail because the lock is already held and context is canceled
 	require.Error(t, err)
 
-	// Clean up
 	require.NoError(t, locker.Unlock(context.Background(), sqlDB))
 }
 
@@ -304,10 +289,6 @@ func TestFileMigrationLocker_UnlockAfterExternalRemoval(t *testing.T) {
 	// Unlock should succeed even if the lock file was removed
 	require.NoError(t, locker.Unlock(context.Background(), sqlDB))
 }
-
-// ---------------------------------------------------------------------------
-// newStartupMigrationLocker tests
-// ---------------------------------------------------------------------------
 
 func TestNewStartupMigrationLocker_MemoryDSN(t *testing.T) {
 	// :memory: DSN should return processMigrationLocker
@@ -348,10 +329,6 @@ func TestNewStartupMigrationLocker_FileDSNWithMkdirError(t *testing.T) {
 	assert.Contains(t, err.Error(), "create migration lock directory")
 }
 
-// ---------------------------------------------------------------------------
-// createSQLiteBackupSnapshot tests
-// ---------------------------------------------------------------------------
-
 func TestCreateSQLiteBackupSnapshot_MemDSN(t *testing.T) {
 	// :memory: DSN should return ("", nil) without creating a backup
 	sqlDB, err := sql.Open("sqlite3", ":memory:")
@@ -372,7 +349,6 @@ func TestCreateSQLiteBackupSnapshot_FileDSN2(t *testing.T) {
 	require.NoError(t, err)
 	defer sqlDB.Close()
 
-	// Create a simple table
 	_, err = sqlDB.Exec("CREATE TABLE test (id INTEGER PRIMARY KEY)")
 	require.NoError(t, err)
 
@@ -381,7 +357,6 @@ func TestCreateSQLiteBackupSnapshot_FileDSN2(t *testing.T) {
 	assert.NotEmpty(t, backupPath)
 	assert.FileExists(t, backupPath)
 
-	// Verify backup file contains the table
 	backupDB, err := sql.Open("sqlite3", backupPath)
 	require.NoError(t, err)
 	defer backupDB.Close()
@@ -404,7 +379,6 @@ func TestCreateSQLiteBackupSnapshot_MkdirErr(t *testing.T) {
 	require.NoError(t, err)
 	defer sqlDB.Close()
 
-	// Create a table
 	_, err = sqlDB.Exec("CREATE TABLE test (id INTEGER PRIMARY KEY)")
 	require.NoError(t, err)
 
@@ -419,10 +393,6 @@ func TestCreateSQLiteBackupSnapshot_MkdirErr(t *testing.T) {
 	_ = backupPath
 	_ = err
 }
-
-// ---------------------------------------------------------------------------
-// sqliteFilePathFromDSN: comprehensive tests (already at 100%, but verify)
-// ---------------------------------------------------------------------------
 
 func TestSqliteFilePathFromDSN_Miss2(t *testing.T) {
 	tests := []struct {
@@ -457,10 +427,6 @@ func TestSqliteFilePathFromDSN_Miss2(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// quoteSQLiteStringLiteral: edge cases
-// ---------------------------------------------------------------------------
-
 func TestQuoteSQLiteStringLiteral_Miss2(t *testing.T) {
 	assert.Equal(t, "''", quoteSQLiteStringLiteral(""))
 	assert.Equal(t, "'hello'", quoteSQLiteStringLiteral("hello"))
@@ -468,10 +434,6 @@ func TestQuoteSQLiteStringLiteral_Miss2(t *testing.T) {
 	assert.Equal(t, "''''", quoteSQLiteStringLiteral("'"))
 	assert.Equal(t, "''''''", quoteSQLiteStringLiteral("''"))
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup with nil context
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_NilCtx_Miss2(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
@@ -484,10 +446,6 @@ func TestRunMigrationsOnStartup_NilCtx_Miss2(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup idempotent (run twice)
-// ---------------------------------------------------------------------------
-
 func TestRunMigrationsOnStartup_Idempotent2(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
 	db, err := New(cfg)
@@ -498,10 +456,6 @@ func TestRunMigrationsOnStartup_Idempotent2(t *testing.T) {
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup with file-based DSN
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_FileDSN(t *testing.T) {
 	dir := t.TempDir()
@@ -516,7 +470,6 @@ func TestRunMigrationsOnStartup_FileDSN(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Verify the database file exists
 	assert.FileExists(t, dbPath)
 
 	// Verify the lock file directory was created
@@ -525,10 +478,6 @@ func TestRunMigrationsOnStartup_FileDSN(t *testing.T) {
 	// Run again — should be idempotent
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup with canceled context
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_CancelCtx(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
@@ -547,10 +496,6 @@ func TestRunMigrationsOnStartup_CancelCtx(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// fileMigrationLocker: concurrent lock attempts
-// ---------------------------------------------------------------------------
 
 func TestFileMigrationLocker_ConcurrentLockAttempts(t *testing.T) {
 	dir := t.TempDir()
@@ -572,13 +517,8 @@ func TestFileMigrationLocker_ConcurrentLockAttempts(t *testing.T) {
 	err = locker2.Lock(ctx, sqlDB)
 	require.Error(t, err, "second locker should fail when first holds the lock")
 
-	// Clean up
 	require.NoError(t, locker1.Unlock(context.Background(), sqlDB))
 }
-
-// ---------------------------------------------------------------------------
-// createSQLiteBackupSnapshot: with VACUUM INTO failure
-// ---------------------------------------------------------------------------
 
 func TestCreateSQLiteBackupSnapshot_VacuumErr(t *testing.T) {
 	dir := t.TempDir()
@@ -588,7 +528,6 @@ func TestCreateSQLiteBackupSnapshot_VacuumErr(t *testing.T) {
 	require.NoError(t, err)
 	defer sqlDB.Close()
 
-	// Create a table
 	_, err = sqlDB.Exec("CREATE TABLE test (id INTEGER PRIMARY KEY)")
 	require.NoError(t, err)
 
@@ -598,7 +537,6 @@ func TestCreateSQLiteBackupSnapshot_VacuumErr(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, backupPath)
 
-	// Clean up the backup file
 	os.Remove(backupPath)
 }
 
@@ -626,10 +564,6 @@ func TestFileMigrationLocker_LockUnlockReal(t *testing.T) {
 	require.NoError(t, fileLocker.Unlock(context.Background(), sqlDB))
 }
 
-// ---------------------------------------------------------------------------
-// Helper
-// ---------------------------------------------------------------------------
-
 func containsAnySubstring(s string, substrs ...string) bool {
 	for _, sub := range substrs {
 		if len(sub) == 0 {
@@ -643,11 +577,6 @@ func containsAnySubstring(s string, substrs ...string) bool {
 	}
 	return false
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup: verify backup is NOT created for :memory: DSN
-// (createSQLiteBackupSnapshot returns "" for in-memory DBs)
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_MemoryNoBackup(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
@@ -664,10 +593,6 @@ func TestRunMigrationsOnStartup_MemoryNoBackup(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup: file-based DB creates backup when migrations are pending
-// ---------------------------------------------------------------------------
-
 func TestRunMigrationsOnStartup_FileDBBackup(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "backup_test.db")
@@ -680,7 +605,6 @@ func TestRunMigrationsOnStartup_FileDBBackup(t *testing.T) {
 	// First run — should create backup since migrations are pending
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 
-	// Verify the database file exists
 	assert.FileExists(t, dbPath)
 
 	// Check for backup files (they should be created during first migration)
@@ -690,10 +614,6 @@ func TestRunMigrationsOnStartup_FileDBBackup(t *testing.T) {
 	// There should be at least one backup file from the first migration run
 	assert.GreaterOrEqual(t, len(matches), 0, "backup may or may not be created depending on pending state")
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup: context timeout during migration
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_CtxTimeout(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "silent"}
@@ -711,10 +631,6 @@ func TestRunMigrationsOnStartup_CtxTimeout(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrationsOnStartup with file: scheme DSN
-// ---------------------------------------------------------------------------
 
 func TestRunMigrationsOnStartup_FileSchemeDSN2(t *testing.T) {
 	dir := t.TempDir()

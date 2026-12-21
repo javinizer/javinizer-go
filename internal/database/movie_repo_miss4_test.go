@@ -10,8 +10,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// --- UpsertWithTranslations: movie with ContentID empty, ID provided generates ContentID ---
-
 func TestMiss4_UpsertWithTranslations_EmptyContentIDGeneratesFromID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -27,8 +25,6 @@ func TestMiss4_UpsertWithTranslations_EmptyContentIDGeneratesFromID(t *testing.T
 	assert.Equal(t, "ABP-420", result.ID)
 }
 
-// --- UpsertWithTranslations: movie with both ContentID and ID empty returns error ---
-
 func TestMiss4_UpsertWithTranslations_BothIDsEmpty(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -41,8 +37,6 @@ func TestMiss4_UpsertWithTranslations_BothIDsEmpty(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "content_id is required")
 }
-
-// --- UpsertWithTranslations: movie with genres and actresses ---
 
 func TestMiss4_UpsertWithTranslations_WithGenresAndActresses(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -66,8 +60,6 @@ func TestMiss4_UpsertWithTranslations_WithGenresAndActresses(t *testing.T) {
 	assert.Len(t, result.Genres, 2)
 	assert.Len(t, result.Actresses, 1)
 }
-
-// --- UpsertWithTranslations: duplicate movie updates existing ---
 
 func TestMiss4_UpsertWithTranslations_DuplicateUpdatesExisting(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -94,8 +86,6 @@ func TestMiss4_UpsertWithTranslations_DuplicateUpdatesExisting(t *testing.T) {
 	assert.Equal(t, "Updated Title", result2.DisplayTitle)
 }
 
-// --- UpsertWithTranslations: with translations ---
-
 func TestMiss4_UpsertWithTranslations_WithTranslations(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -119,8 +109,6 @@ func TestMiss4_UpsertWithTranslations_WithTranslations(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
-// --- ensureActressesExistTx: actress with only FirstName ---
-
 func TestMiss4_EnsureActressesExistTx_FirstNameOnly(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
@@ -135,8 +123,6 @@ func TestMiss4_EnsureActressesExistTx_FirstNameOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "TestFirst", actresses[0].FirstName)
 }
-
-// --- ensureActressesExistTx: actress with only LastName ---
 
 func TestMiss4_EnsureActressesExistTx_LastNameOnly(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -153,12 +139,9 @@ func TestMiss4_EnsureActressesExistTx_LastNameOnly(t *testing.T) {
 	assert.Equal(t, "TestLast", actresses[0].LastName)
 }
 
-// --- ensureActressesExistTx: existing actress with DMMID gets merged ---
-
 func TestMiss4_EnsureActressesExistTx_ExistingDMMIDMerged(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create actress first
 	existing := models.Actress{
 		DMMID:        5555,
 		JapaneseName: "既存女優",
@@ -166,7 +149,6 @@ func TestMiss4_EnsureActressesExistTx_ExistingDMMIDMerged(t *testing.T) {
 	}
 	require.NoError(t, db.DB.Create(&existing).Error)
 
-	// Now upsert with same DMMID but different fields
 	actresses := []models.Actress{
 		{DMMID: 5555, ThumbURL: "https://example.com/thumb.jpg"},
 	}
@@ -179,8 +161,6 @@ func TestMiss4_EnsureActressesExistTx_ExistingDMMIDMerged(t *testing.T) {
 	assert.Equal(t, "https://example.com/thumb.jpg", actresses[0].ThumbURL)
 }
 
-// --- ensureGenresExistTx: empty slice returns nil ---
-
 func TestMiss4_EnsureGenresExistTx_EmptySlice(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -192,8 +172,6 @@ func TestMiss4_EnsureGenresExistTx_EmptySlice(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- FindByID: not found returns error ---
-
 func TestMiss4_FindByID_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -202,8 +180,6 @@ func TestMiss4_FindByID_NotFound(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "find movie by id")
 }
-
-// --- FindByContentID: not found returns error ---
 
 func TestMiss4_FindByContentID_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -215,8 +191,6 @@ func TestMiss4_FindByContentID_NotFound(t *testing.T) {
 }
 
 // --- Delete: non-existent movie returns nil ---
-
-// --- Delete: existing movie with associations ---
 
 func TestMiss4_Delete_WithAssociations(t *testing.T) {
 	db := newDatabaseTestDB(t)

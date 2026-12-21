@@ -153,7 +153,6 @@ func TestBuildFileTree_MultipleFilesInSameDir(t *testing.T) {
 
 	assert.NotEmpty(t, result)
 
-	// Count files
 	fileCount := 0
 	for _, item := range result {
 		if !item.IsDir {
@@ -218,7 +217,6 @@ func TestBuildFileTree_ParentTracking(t *testing.T) {
 
 	assert.NotEmpty(t, result)
 
-	// Find the file and check its parent
 	for _, item := range result {
 		if !item.IsDir && item.Name == "movie.mp4" {
 			p := filepath.ToSlash(item.Parent)
@@ -309,7 +307,6 @@ func TestBuildFileTree_ComplexStructure(t *testing.T) {
 
 	assert.NotEmpty(t, result)
 
-	// Count dirs and files
 	dirCount := 0
 	fileCount := 0
 	matchedCount := 0

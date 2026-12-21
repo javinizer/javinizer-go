@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- checker.go uncovered ---
-
 func TestCompareVersions_MoreCases_Uncovered(t *testing.T) {
 	t.Run("equal versions", func(t *testing.T) {
 		assert.Equal(t, 0, CompareVersions("v1.0.0", "v1.0.0"))
@@ -82,8 +80,6 @@ func TestVersionInfo_JSON_Uncovered(t *testing.T) {
 	assert.Equal(t, vi.Version, parsed.Version)
 }
 
-// --- state.go uncovered ---
-
 func TestLoadStateFromFile_NotFound_Uncovered(t *testing.T) {
 	state, err := loadStateFromFile(afero.NewOsFs(), "/nonexistent/path.json")
 	require.NoError(t, err)
@@ -101,8 +97,6 @@ func TestSaveStateToFile_Uncovered(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "v3.0.0", loaded.Version)
 }
-
-// --- paths.go uncovered ---
 
 func TestDataDir_EnvOverride_Uncovered(t *testing.T) {
 	original := os.Getenv("JAVINIZER_DATA_DIR")
@@ -123,8 +117,6 @@ func TestUpdateStatePath_UsesDataDir_Uncovered(t *testing.T) {
 	path := updateStatePath()
 	assert.Equal(t, filepath.Join("/test/dir", "update_cache.json"), path)
 }
-
-// --- service.go uncovered ---
 
 func TestNewService_Uncovered(t *testing.T) {
 	t.Run("default interval when zero", func(t *testing.T) {

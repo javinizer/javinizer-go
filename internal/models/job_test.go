@@ -94,10 +94,6 @@ func TestJobStatus_ScanRoundTrip(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Job struct methods
-// ---------------------------------------------------------------------------
-
 func TestJob_TableName(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "jobs", Job{}.TableName())

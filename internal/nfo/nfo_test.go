@@ -223,7 +223,6 @@ func TestNFOXMLGeneration(t *testing.T) {
 			gen := NewGenerator(afero.NewOsFs(), tt.config)
 			nfo, _ := gen.movieToNFO(context.Background(), tt.movie, "", "", 0, false, nil)
 
-			// Run all checks
 			for _, check := range tt.checks {
 				check(t, nfo)
 			}
@@ -326,11 +325,9 @@ func TestNFOFileWriteAndRead(t *testing.T) {
 			err := gen.WriteNFO(nfo, outputPath)
 			require.NoError(t, err)
 
-			// Verify file exists
 			_, err = os.Stat(outputPath)
 			require.NoError(t, err)
 
-			// Read file content
 			content, err := os.ReadFile(outputPath)
 			require.NoError(t, err)
 			require.NotEmpty(t, content)
@@ -343,7 +340,6 @@ func TestNFOFileWriteAndRead(t *testing.T) {
 			err = xml.Unmarshal(content, &parsed)
 			require.NoError(t, err)
 
-			// Verify content matches
 			assert.Equal(t, tt.movie.ID, parsed.ID)
 			assert.Equal(t, tt.movie.Title, parsed.Title)
 			assert.Equal(t, tt.movie.Description, parsed.Plot)
@@ -376,7 +372,6 @@ func TestNFOWithEmptyOptionalFields(t *testing.T) {
 	gen := NewGenerator(afero.NewOsFs(), defaultConfig())
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify empty fields are not populated
 	assert.Equal(t, "EMP-001", nfo.ID)
 	assert.Equal(t, "Empty Fields Test", nfo.Title)
 	assert.Empty(t, nfo.Plot)
@@ -560,7 +555,6 @@ func TestGenerateWithComplexTemplate(t *testing.T) {
 	err := gen.Generate(context.Background(), movie, tmpDir, "", "", nil)
 	require.NoError(t, err)
 
-	// Verify file was created with correct template-based name
 	expectedPath := filepath.Join(tmpDir, "TPL-001 [Test Studio].nfo")
 	_, err = os.Stat(expectedPath)
 	assert.NoError(t, err)
@@ -768,7 +762,6 @@ func BenchmarkNFOGenerate(b *testing.B) {
 	partSuffix := ""
 	videoFilePath := "/tmp/benchmark/IPX-123.mp4"
 
-	// Reset timer to exclude setup time
 	b.ResetTimer()
 
 	// Benchmark loop

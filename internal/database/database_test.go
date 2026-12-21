@@ -33,7 +33,6 @@ func TestParseLogLevel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Test the actual parseLogLevel function used in production
 			result := parseLogLevel(tt.input)
 
 			if result != tt.expectedLevel {
@@ -65,7 +64,6 @@ func TestDBAutoMigrate(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	// Test AutoMigrate creates all tables
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 

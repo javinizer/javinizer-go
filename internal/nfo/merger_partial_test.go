@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Partial line coverage for mergeStringField ---
-
 // TestMergeStringField_BothEmpty covers both-empty branch
 func TestMergeStringField_BothEmpty_Partial(t *testing.T) {
 	scraped := &models.Movie{ID: "T1", Director: ""}
@@ -114,8 +112,6 @@ func TestMergeStringField_CriticalField_ScraperEmpty_NonPreferNFO_Partial(t *tes
 	assert.Equal(t, "NFO Title", result.Merged.Title)
 }
 
-// --- Partial line coverage for mergeScalarField ---
-
 // TestMergeScalarField_BothEmpty covers both empty branch
 func TestMergeScalarField_BothEmpty_Partial(t *testing.T) {
 	scraped := &models.Movie{ID: "T1", Runtime: 0}
@@ -198,8 +194,6 @@ func TestMergeScalarField_BothHaveData_FillMissingOnly_Partial(t *testing.T) {
 	assert.Equal(t, 120, result.Merged.Runtime)
 }
 
-// --- Partial line coverage for mergeActresses ---
-
 // TestMergeActresses_BothEmpty covers both empty
 func TestMergeActresses_BothEmpty_Partial(t *testing.T) {
 	scraped := &models.Movie{ID: "T1", Actresses: nil}
@@ -280,8 +274,6 @@ func TestMergeActresses_BothHaveData_PreferNFO_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(result.Merged.Actresses), 1)
 }
-
-// --- Partial line coverage for mergeActressSlices ---
 
 // TestMergeActressSlices_PreferNFO_JapaneseNameMerge covers preferNFO JapaneseName merge
 func TestMergeActressSlices_PreferNFO_JapaneseNameMerge_Partial(t *testing.T) {
@@ -417,8 +409,6 @@ func TestMergeActressSlices_UnmatchedActresses_BothSides_Partial(t *testing.T) {
 	assert.Len(t, result, 2)
 }
 
-// --- Partial line coverage for mergeSlice ---
-
 // TestMergeSlice_BothEmpty covers both empty
 func TestMergeSlice_BothEmpty_Partial(t *testing.T) {
 	scraped := &models.Movie{ID: "T1", Screenshots: nil}
@@ -480,8 +470,6 @@ func TestMergeSlice_BothHaveData_PreferScraper_Partial(t *testing.T) {
 	assert.Equal(t, []string{"scr1.jpg"}, result.Merged.Screenshots)
 }
 
-// --- Partial line coverage for mergeGenres ---
-
 // TestMergeGenres_BothHaveData_MergeArrays covers MergeArrays for genres
 func TestMergeGenres_BothHaveData_MergeArrays_Partial(t *testing.T) {
 	scraped := &models.Movie{ID: "T1", Genres: []models.Genre{{Name: "Action"}, {Name: "Drama"}}}
@@ -497,8 +485,6 @@ func TestMergeGenres_BothHaveData_MergeArrays_Partial(t *testing.T) {
 	assert.True(t, names["Action"] || names["action"])
 	assert.True(t, names["Comedy"] || names["comedy"])
 }
-
-// --- Partial line coverage for MergeMovieMetadataWithOptions ---
 
 // TestMergeMovieMetadataWithOptions_OnlyScraped covers scraped-only merge
 func TestMergeMovieMetadataWithOptions_OnlyScraped_Partial(t *testing.T) {
@@ -625,8 +611,6 @@ func TestMergeMovieMetadataWithOptions_ShouldCropPosterMerge_Partial(t *testing.
 	assert.True(t, result.Merged.Poster.ShouldCropPoster)
 }
 
-// --- Partial line coverage for isFieldEmpty and countNonEmptyFields ---
-
 // TestIsFieldEmpty_AllFields covers all field name cases
 func TestIsFieldEmpty_AllFields_Partial(t *testing.T) {
 	m := &models.Movie{
@@ -681,8 +665,6 @@ func TestCountNonEmptyFields_PartiallyFilled_Partial(t *testing.T) {
 	assert.GreaterOrEqual(t, count, 3)
 }
 
-// --- Partial line coverage for makeProvenanceMap ---
-
 // TestMakeProvenanceMap_NilMovie covers nil input
 // TestMakeProvenanceMap_WithTimestamps covers timestamp attachment
 func TestMakeProvenanceMap_WithTimestamps_Partial(t *testing.T) {
@@ -711,16 +693,12 @@ func TestMakeProvenanceMap_NoTimestampsUsesCreatedAt_Partial(t *testing.T) {
 	}
 }
 
-// --- Partial line coverage for ParseScalarStrategy ---
-
 // TestParseScalarStrategy_UnknownStrategy covers unknown input
 func TestParseScalarStrategy_UnknownStrategy_Partial(t *testing.T) {
 	result, err := ParseScalarStrategy("unknown-strategy")
 	assert.Equal(t, MergeStrategy(""), result) // zero-value on error
 	assert.Error(t, err)
 }
-
-// --- Partial line coverage for ParseArrayStrategy ---
 
 // TestParseArrayStrategy_UnknownStrategy covers unknown input
 func TestParseArrayStrategy_UnknownStrategy_Partial(t *testing.T) {
@@ -742,8 +720,6 @@ func TestParseArrayStrategy_Empty_Partial(t *testing.T) {
 	assert.True(t, result) // default is merge
 	assert.NoError(t, err)
 }
-
-// --- Partial line coverage for ApplyPreset ---
 
 // TestApplyPreset_Invalid covers invalid preset
 func TestApplyPreset_Invalid_Partial(t *testing.T) {
@@ -786,8 +762,6 @@ func TestApplyPreset_Aggressive_Partial(t *testing.T) {
 	assert.Equal(t, "prefer-scraper", s)
 	assert.Equal(t, "replace", a)
 }
-
-// --- Partial line coverage for ApplyPresetTyped ---
 
 // TestApplyPresetTyped_Invalid covers invalid preset
 func TestApplyPresetTyped_Invalid_Partial(t *testing.T) {

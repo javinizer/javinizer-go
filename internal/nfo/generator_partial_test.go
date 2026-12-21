@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- Partial line coverage for Generate ---
-
 // TestGenerate_TemplateErrorReturnsError covers template execution error
 func TestGenerate_TemplateErrorReturnsError_Partial(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -84,8 +82,6 @@ func TestGenerate_SanitizedFilenameEmptyFallback_Partial(t *testing.T) {
 	assert.True(t, exists)
 }
 
-// --- Partial line coverage for GenerateAtPath ---
-
 // TestGenerateAtPath_WritesNFO covers basic path generation
 func TestGenerateAtPath_WritesNFO_Partial(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -100,8 +96,6 @@ func TestGenerateAtPath_WritesNFO_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
-
-// --- Partial line coverage for ResolveAndGenerate ---
 
 // TestResolveAndGenerate_BrokenTemplateSkipsNFO covers broken template -> ("", nil)
 func TestResolveAndGenerate_BrokenTemplateSkipsNFO_Partial(t *testing.T) {
@@ -142,8 +136,6 @@ func TestResolveAndGenerate_Success_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, exists)
 }
-
-// --- Partial line coverage for movieToNFO ---
 
 // TestMovieToNFO_DisplayTitleFallback covers DisplayTitle="" -> Title fallback
 func TestMovieToNFO_DisplayTitleFallback_Partial(t *testing.T) {
@@ -245,8 +237,6 @@ func TestMovieToNFO_RatingZero_Partial(t *testing.T) {
 	nfo, _ := g.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 	assert.Empty(t, nfo.Ratings.Rating)
 }
-
-// --- Partial line coverage for buildActors (extracted from buildNFO) ---
 
 // TestBuildActors_DMMIDDedup covers DMMID dedup
 func TestBuildActors_DMMIDDedup_Partial(t *testing.T) {
@@ -368,8 +358,6 @@ func TestBuildActors_NoThumbURL_Partial(t *testing.T) {
 	require.Len(t, actors, 1)
 	assert.Equal(t, "", actors[0].Thumb)
 }
-
-// --- Partial line coverage for buildNFO (thin mapper) ---
 
 // TestBuildNFO_WithGenres covers genres mapping
 func TestBuildNFO_WithGenres_Partial(t *testing.T) {
@@ -507,8 +495,6 @@ func TestBuildNFO_NoOriginalPath_Partial(t *testing.T) {
 	})
 	assert.Equal(t, "", nfo.OriginalPath)
 }
-
-// --- Partial line coverage for mergeTags (extracted from buildNFO) ---
 
 // TestMergeTags_ActressAsTag covers ActressAsTag config
 func TestMergeTags_ActressAsTag_Partial(t *testing.T) {
@@ -657,8 +643,6 @@ func TestMergeTags_ConfigTags_Dedup_Partial(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-// --- Partial line coverage for transformMovieForNFO tagline/credits ---
-
 // TestMovieToNFO_Tagline covers tagline config
 func TestMovieToNFO_Tagline_Partial(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -699,8 +683,6 @@ func TestMovieToNFO_NoCredits_Partial(t *testing.T) {
 	assert.Equal(t, "", nfo.Credits)
 }
 
-// --- Partial line coverage for extractStreamDetails ---
-
 // TestExtractStreamDetails_CancelledContext covers ctx.Done()
 func TestExtractStreamDetails_CancelledContext_Partial(t *testing.T) {
 	fs := afero.NewMemMapFs()
@@ -713,8 +695,6 @@ func TestExtractStreamDetails_CancelledContext_Partial(t *testing.T) {
 	_, result := g.analyzeVideo(ctx, "/some/video.mp4")
 	assert.Nil(t, result)
 }
-
-// --- Partial line coverage for ResolveNFOFilename ---
 
 // TestResolveNFOFilename_PartSuffixWithPerFile covers part suffix rendering
 func TestResolveNFOFilename_PartSuffixWithPerFile_Partial(t *testing.T) {
@@ -787,8 +767,6 @@ func TestResolveNFOFilename_SanitizedEmptyFallback_Partial(t *testing.T) {
 	assert.Equal(t, "-.nfo", result)
 }
 
-// --- Partial line coverage for normalizeActressNameForDedup ---
-
 // TestNormalizeActressNameForDedup_Cases covers various inputs
 func TestNormalizeActressNameForDedup_Cases_Partial(t *testing.T) {
 	assert.Equal(t, "", normalizeActressNameForDedup(""))
@@ -796,8 +774,6 @@ func TestNormalizeActressNameForDedup_Cases_Partial(t *testing.T) {
 	assert.Equal(t, "alice", normalizeActressNameForDedup("Alice"))
 	assert.Equal(t, "alice smith", normalizeActressNameForDedup("  Alice   Smith  "))
 }
-
-// --- Partial line coverage for NewGenerator ---
 
 // TestNewGenerator_NilConfigDefaults covers nil config defaulting
 func TestNewGenerator_NilConfigDefaults_Partial(t *testing.T) {
@@ -819,8 +795,6 @@ func TestNewGenerator_CustomTemplateEngine_Partial(t *testing.T) {
 	require.NotNil(t, g)
 }
 
-// --- Partial line coverage for WriteNFO ---
-
 // TestWriteNFO_MkdirFails covers directory creation failure
 func TestWriteNFO_MkdirFails_Partial(t *testing.T) {
 	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
@@ -838,7 +812,6 @@ func TestWriteNFO_CreateFileFails_Partial(t *testing.T) {
 	cfg := &Config{FirstNameOrder: true}
 	g := NewGenerator(fs, cfg)
 
-	// Create a read-only FS to trigger Create failure
 	rofs := afero.NewReadOnlyFs(fs)
 	g.fs = rofs
 

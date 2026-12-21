@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- NewCommand: default output (full version info) ---
-
 func TestMiss_NewCommand_DefaultOutput(t *testing.T) {
 	origVersion := appversion.Version
 	origCommit := appversion.Commit
@@ -107,8 +105,6 @@ func TestMiss_NewCommand_CheckBadConfig(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load config")
 }
 
-// --- loadConfigForCheck: env override ---
-
 func TestMiss_LoadConfigForCheck_EnvOverride(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "env-override.yaml")
@@ -125,15 +121,11 @@ system:
 	assert.False(t, cfg.System.VersionCheckEnabled)
 }
 
-// --- loadConfigForCheck: invalid config ---
-
 func TestMiss_LoadConfigForCheck_InvalidConfig(t *testing.T) {
 	configPath := testutil.UnreachableConfigPath(t)
 	_, err := loadConfigForCheck(configPath)
 	require.Error(t, err)
 }
-
-// --- loadConfigForCheck: JAVINIZER_CONFIG overrides configFile parameter ---
 
 func TestMiss_LoadConfigForCheck_EnvOverridesDefault(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -212,8 +204,6 @@ system:
 	require.Error(t, err)
 }
 
-// --- NewCommand: default output write error ---
-
 func TestMiss_NewCommand_DefaultWriteError(t *testing.T) {
 	origVersion := appversion.Version
 	defer func() { appversion.Version = origVersion }()
@@ -226,8 +216,6 @@ func TestMiss_NewCommand_DefaultWriteError(t *testing.T) {
 	err := cmd.Execute()
 	require.Error(t, err)
 }
-
-// --- NewCommand: short output write error ---
 
 func TestMiss_NewCommand_ShortWriteError(t *testing.T) {
 	origVersion := appversion.Version

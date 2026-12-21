@@ -170,7 +170,6 @@ func TestGetRatingByPriority(t *testing.T) {
 	assert.Equal(t, 5.0, score)
 	assert.Equal(t, 200, votes)
 
-	// Test with zero values ignored
 	results["r18dev"].Rating = &models.Rating{
 		Score: 0,
 		Votes: 0,
@@ -440,7 +439,6 @@ func TestApplyGenreReplacementWithDatabase(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Add genre replacement
 	repo := database.NewGenreReplacementRepository(db)
 	err = repo.Create(context.TODO(), &models.GenreReplacement{
 		Original:    "ドラマ",
@@ -454,11 +452,9 @@ func TestApplyGenreReplacementWithDatabase(t *testing.T) {
 		database.NewActressAliasRepository(db),
 	)
 
-	// Test replacement
 	result := agg.genreProcessor.applyReplacement("ドラマ")
 	assert.Equal(t, "Drama", result)
 
-	// Test non-existent
 	result = agg.genreProcessor.applyReplacement("Unknown")
 	assert.Equal(t, "Unknown", result)
 }
@@ -501,7 +497,6 @@ func TestApplyGenreReplacementAutoAdd(t *testing.T) {
 	result := agg.genreProcessor.applyReplacement("NewGenre")
 	assert.Equal(t, "NewGenre", result)
 
-	// Verify it was added to database
 	repo := database.NewGenreReplacementRepository(db)
 	replacement, err := repo.FindByOriginal(context.TODO(), "NewGenre")
 	require.NoError(t, err)
@@ -546,7 +541,6 @@ func TestReloadGenreReplacements(t *testing.T) {
 	result := agg.genreProcessor.applyReplacement("TestGenre")
 	assert.Equal(t, "TestGenre", result)
 
-	// Add replacement directly to database
 	repo := database.NewGenreReplacementRepository(db)
 	err = repo.Create(context.TODO(), &models.GenreReplacement{
 		Original:    "TestGenre",
@@ -722,7 +716,6 @@ func TestAggregateWithAllFields(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, movie)
 
-	// Verify all fields
 	assert.Equal(t, "IPX-001", movie.ID)
 	assert.Equal(t, "ipx00001", movie.ContentID)
 	assert.Equal(t, "Test Movie", movie.Title)
@@ -831,7 +824,6 @@ func TestAggregateGenresWithReplacement(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Add genre replacements
 	repo := database.NewGenreReplacementRepository(db)
 	err = repo.Create(context.TODO(), &models.GenreReplacement{
 		Original:    "ドラマ",
@@ -990,7 +982,6 @@ func TestAggregateActressAliasConversion(t *testing.T) {
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
-	// Add actress alias
 	aliasRepo := database.NewActressAliasRepository(db)
 	err = aliasRepo.Create(context.TODO(), &models.ActressAlias{
 		AliasName:     "Yui Hatano",

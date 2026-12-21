@@ -94,7 +94,6 @@ func TestClient_CloseSendChan_IdempotentUncovered(t *testing.T) {
 
 func TestHub_Broadcast_FullBufferUncovered(t *testing.T) {
 	hub := NewHub()
-	// Fill the broadcast channel
 	for i := 0; i < 300; i++ {
 		err := hub.Broadcast(map[string]string{"msg": "fill"})
 		if err != nil {

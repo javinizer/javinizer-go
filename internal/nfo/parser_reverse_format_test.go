@@ -12,7 +12,6 @@ import (
 )
 
 func TestReverseFormatNFO_Integration(t *testing.T) {
-	// Create test NFO file
 	nfoContent := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <title>Test Movie</title>
@@ -28,7 +27,6 @@ func TestReverseFormatNFO_Integration(t *testing.T) {
 	err := os.WriteFile(testFile, []byte(nfoContent), 0644)
 	require.NoError(t, err, "Should create test file")
 
-	// Parse the reverse format NFO
 	result, err := ParseNFO(afero.NewOsFs(), testFile)
 	require.NoError(t, err, "Should parse NFO successfully")
 	require.NotNil(t, result)

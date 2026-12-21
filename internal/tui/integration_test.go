@@ -21,7 +21,6 @@ func TestTUI_FileBrowserNavigation(t *testing.T) {
 	tmpDir := t.TempDir()
 	createTestVideos(t, tmpDir, 5)
 
-	// Initialize model with test config
 	model := New(TUIModelConfig{})
 
 	// Manually set files for navigation testing
@@ -34,7 +33,6 @@ func TestTUI_FileBrowserNavigation(t *testing.T) {
 	}
 	require.Len(t, model.browserState.files, 5, "Should have 5 test files")
 
-	// Verify initial state
 	assert.Equal(t, 0, model.state.Cursor, "Cursor should start at 0")
 
 	// Simulate 'j' key press (down arrow)
@@ -47,7 +45,6 @@ func TestTUI_FileBrowserNavigation(t *testing.T) {
 	model = updated.(*Model)
 	assert.Equal(t, 0, model.state.Cursor, "Cursor should move up to 0")
 
-	// Verify state preservation
 	assert.Len(t, model.browserState.files, 5, "File list should be unchanged")
 }
 
@@ -73,7 +70,6 @@ func TestTUI_ViewSwitching(t *testing.T) {
 	model = updated.(*Model)
 	assert.Equal(t, viewDashboard, model.viewMgr.currentView(), "Should switch to dashboard view")
 
-	// Verify file list preserved
 	assert.Len(t, model.browserState.files, 3, "File list should be preserved across view switch")
 
 	// Cycle through remaining views: dashboard -> Logs -> Settings -> browser
@@ -101,7 +97,6 @@ func TestTUI_ProgressTracking(t *testing.T) {
 	// Setup: initialize model
 	model := New(TUIModelConfig{})
 
-	// Add initial task to model
 	taskID := "IPX-123"
 	model.taskTracker.tasks = map[string]*taskState{
 		taskID: {
@@ -126,7 +121,6 @@ func TestTUI_ProgressTracking(t *testing.T) {
 	updated, _ := model.Update(sortEventMsg)
 	model = updated.(*Model)
 
-	// Verify task state updated
 	task, exists := model.taskTracker.tasks[taskID]
 	require.True(t, exists, "Task should exist")
 	assert.Equal(t, 0.5, task.Progress, "Progress should be 0.5")
@@ -153,7 +147,6 @@ func TestTUI_TaskCompletionFlow(t *testing.T) {
 	}
 	model.taskTracker.taskOrder = []string{taskID}
 
-	// Send completion message via sortEventMsg with step "complete"
 	completeMsg := sortEventMsg{
 		Event: SortEvent{
 			MovieID:  taskID,
@@ -165,7 +158,6 @@ func TestTUI_TaskCompletionFlow(t *testing.T) {
 	updated, _ := model.Update(completeMsg)
 	model = updated.(*Model)
 
-	// Verify task marked as complete
 	task, exists := model.taskTracker.tasks[taskID]
 	require.True(t, exists, "Task should exist")
 	assert.Equal(t, SortEventStep(sortStepComplete), task.Step, "Task step should be 'complete'")
@@ -177,7 +169,6 @@ func TestTUI_TaskCompletionFlow(t *testing.T) {
 // createTestVideos creates n test video files in the specified directory.
 func createTestVideos(t *testing.T, dir string, count int) {
 	for i := 0; i < count; i++ {
-		// Use realistic JAV ID patterns
 		filename := filepath.Join(dir, "IPX-"+fmt.Sprintf("%03d", i+100)+".mp4")
 		err := os.WriteFile(filename, []byte("fake video content"), 0644)
 		require.NoError(t, err, "Failed to create test video file")

@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- runWordList: deps init error ---
-
 func TestRunWordList_Miss2_DepsInitError(t *testing.T) {
 	// Create a valid config but with a bad DSN to trigger deps init error
 	tmpDir := t.TempDir()
@@ -31,8 +29,6 @@ func TestRunWordList_Miss2_DepsInitError(t *testing.T) {
 	_ = err
 }
 
-// --- runWordList: repo.List error (bad DB state) ---
-
 func TestRunWordList_Miss2_RepoListError(t *testing.T) {
 	// Use an empty/in-memory config that can't properly list
 	cmd := &cobra.Command{}
@@ -42,8 +38,6 @@ func TestRunWordList_Miss2_RepoListError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load config")
 }
 
-// --- runWordAdd: deps init error ---
-
 func TestRunWordAdd_Miss2_DepsInitError(t *testing.T) {
 	cmd := &cobra.Command{}
 	configPath := testutil.UnreachableConfigPath(t)
@@ -51,12 +45,6 @@ func TestRunWordAdd_Miss2_DepsInitError(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load config")
 }
-
-// --- runWordRemove: deps init error ---
-
-// --- runWordExport: deps init error ---
-
-// --- runWordExport: to file with valid DB ---
 
 func TestRunWordExport_Miss2_ToFile(t *testing.T) {
 	configPath := setupMissTestDB(t)
@@ -78,8 +66,6 @@ func TestRunWordExport_Miss2_ToFile(t *testing.T) {
 	assert.True(t, len(fileData) > 0)
 }
 
-// --- runWordImport: deps init error (after file read) ---
-
 // --- runWordImport: with defaults skipped (default word without --include-defaults) ---
 
 func TestRunWordImport_Miss2_SkipsDefaults(t *testing.T) {
@@ -99,8 +85,6 @@ func TestRunWordImport_Miss2_SkipsDefaults(t *testing.T) {
 	err := rootCmd.Execute()
 	require.NoError(t, err)
 }
-
-// --- runWordAdd: Upsert error (via corrupted DB) ---
 
 func TestRunWordAdd_Miss2_UpsertError(t *testing.T) {
 	// Try adding with a bad config path to get deps error

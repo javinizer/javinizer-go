@@ -21,7 +21,6 @@ func TestRun_SourceIsFile_DestIsFileDir(t *testing.T) {
 	require.NoError(t, err)
 	defer os.RemoveAll(tmpDir)
 
-	// Create a subdirectory and a video file in it
 	subDir := filepath.Join(tmpDir, "videos")
 	require.NoError(t, os.MkdirAll(subDir, 0755))
 	videoFile := filepath.Join(subDir, "unmatched.mp4")

@@ -16,7 +16,6 @@ func TestNewGenreRepository(t *testing.T) {
 	repo := newGenreRepository(db)
 	assert.NotNil(t, repo)
 
-	// Verify the repository works
 	genre, err := repo.FindOrCreate(context.TODO(), "TestGenre")
 	require.NoError(t, err)
 	assert.Equal(t, "TestGenre", genre.Name)
@@ -28,7 +27,6 @@ func TestNewBatchFileOperationRepository(t *testing.T) {
 	repo := NewBatchFileOperationRepository(db)
 	assert.NotNil(t, repo)
 
-	// Verify the repository works
 	op := &models.BatchFileOperation{
 		BatchJobID:    "test-batch",
 		MovieID:       "TEST-001",
@@ -46,7 +44,6 @@ func TestNewActressAliasRepository_Integration(t *testing.T) {
 	repo := NewActressAliasRepository(db)
 	assert.NotNil(t, repo)
 
-	// Test full workflow
 	alias := &models.ActressAlias{AliasName: "TestAlias", CanonicalName: "TestCanonical"}
 	require.NoError(t, repo.Create(context.TODO(), alias))
 
@@ -103,12 +100,10 @@ func TestActressAliasRepository_GetAliasMap(t *testing.T) {
 func TestActressTranslationRepository_Integration(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create actress first
 	actressRepo := NewActressRepository(db)
 	actress := &models.Actress{JapaneseName: "TestActress"}
 	require.NoError(t, actressRepo.Create(context.TODO(), actress))
 
-	// Test via movie repo UpsertWithTranslations
 	movieRepo := NewMovieRepository(db)
 	movie := &models.Movie{ID: "AT-TEST-001", Title: "Actress Translation Test"}
 	actressTranslations := []models.ActressTranslationData{
@@ -122,7 +117,6 @@ func TestActressTranslationRepository_Integration(t *testing.T) {
 func TestGenreTranslationRepository_Integration(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Test genre translation via movie repo
 	movieRepo := NewMovieRepository(db)
 
 	movie := &models.Movie{
@@ -144,7 +138,6 @@ func TestEventRepository_CreateAndFind(t *testing.T) {
 	repo := NewEventRepository(db)
 	assert.NotNil(t, repo)
 
-	// Create event
 	e := &models.Event{
 		EventType: models.EventCategoryScraper,
 		Severity:  models.SeverityInfo,
@@ -158,7 +151,6 @@ func TestEventRepository_CreateAndFind(t *testing.T) {
 func TestBaseRepository_NewWithEntity(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Test that NewBaseRepository with WithNewEntity option works
 	repo := NewBaseRepository[models.Genre, uint](
 		db, "genre",
 		func(g models.Genre) string { return g.Name },
@@ -173,7 +165,6 @@ func TestJobRepository_CreateAndFind(t *testing.T) {
 	repo := NewJobRepository(db)
 	assert.NotNil(t, repo)
 
-	// Create job with explicit ID
 	jobID := "test-job-constructors-1"
 	job := &models.Job{
 		ID:          jobID,
@@ -182,7 +173,6 @@ func TestJobRepository_CreateAndFind(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.TODO(), job))
 
-	// Find by ID
 	found, err := repo.FindByID(context.TODO(), job.ID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusPending, found.Status)

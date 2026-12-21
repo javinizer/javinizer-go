@@ -560,7 +560,6 @@ func TestNewProcessingCoordinator(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// Verify initialization
 	assert.NotNil(t, pc)
 	assert.Equal(t, "/dest/path", pc.loadOptions().DestPath)
 	assert.True(t, pc.loadOptions().MoveFiles)
@@ -584,7 +583,6 @@ func TestNewProcessingCoordinator_NilRepos(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	// Construct coordinator with repos from real DB
 	registry := scraperutil.NewScraperRegistry()
 	factory := testJobBuilder(t, cfg, registry, db.Repositories())
 
@@ -600,10 +598,6 @@ func TestNewProcessingCoordinator_NilRepos(t *testing.T) {
 		)
 	}, "NewProcessingCoordinator should not panic with valid repos")
 }
-
-// ============================================================================
-// Mock Implementations for Dependency Injection Testing
-// ============================================================================
 
 // mockRunner is an inline mock for backgroundRunner
 type mockRunner struct {
@@ -634,10 +628,6 @@ func (m *mockRunner) Stop() {
 func (m *mockRunner) Context() context.Context {
 	return context.Background()
 }
-
-// ============================================================================
-// Tests for Previously Untestable Functions
-// ============================================================================
 
 // TestSetDownloadExtrafanart_NilDownloader verifies no panic when downloader is nil
 func TestSetDownloadExtrafanart_NilDownloader(t *testing.T) {
@@ -745,10 +735,6 @@ func TestStop(t *testing.T) {
 
 	assert.Equal(t, 1, mockR.stopCalled)
 }
-
-// ============================================================================
-// ProcessFiles Tests (using real concrete instances + mockRunner pattern)
-// ============================================================================
 
 // createMinimalCoordinator creates a processingCoordinator with all required dependencies
 // for ProcessFiles nil validation, using a mock runner for control
@@ -999,7 +985,6 @@ func TestProcessFiles_CustomScrapers_DefensiveCopy(t *testing.T) {
 	// This test verifies that ProcessFiles creates a defensive copy of customScraperPriority
 	// to prevent data races when the UI modifies it while tasks are running
 
-	// Create minimal dependencies using NewWorkflowFactory
 	cfg := &config.Config{}
 	cfg.Database.DSN = ":memory:"
 	db, err := database.New(database.ConfigFromAppConfig(cfg))

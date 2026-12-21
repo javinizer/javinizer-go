@@ -45,8 +45,6 @@ func buildGenreRoot(configPath string) *cobra.Command {
 	return rootCmd
 }
 
-// --- runAdd: success path ---
-
 func TestBoost_RunAdd_Success(t *testing.T) {
 	configPath := setupBoostDB(t)
 
@@ -63,24 +61,19 @@ func TestBoost_RunAdd_Success(t *testing.T) {
 	assert.Contains(t, output, "ActionDrama")
 }
 
-// --- runAdd: upsert (duplicate with different replacement) ---
-
 func TestBoost_RunAdd_Upsert(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add first time
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Drama", "Dramatic"})
 	err := rootCmd.Execute()
 	require.NoError(t, err)
 
-	// Add again with different replacement
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "add", "Drama", "Story"})
 	err = rootCmd2.Execute()
 	require.NoError(t, err)
 
-	// Verify only one entry exists with updated value
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -93,8 +86,6 @@ func TestBoost_RunAdd_Upsert(t *testing.T) {
 	assert.Len(t, replacements, 1)
 	assert.Equal(t, "Story", replacements[0].Replacement)
 }
-
-// --- runList: empty list ---
 
 func TestBoost_RunList_Empty(t *testing.T) {
 	configPath := setupBoostDB(t)
@@ -110,12 +101,9 @@ func TestBoost_RunList_Empty(t *testing.T) {
 	assert.Contains(t, output, "No genre replacements configured")
 }
 
-// --- runList: with data ---
-
 func TestBoost_RunList_WithData(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add some data first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Comedy", "Funny"})
 	err := rootCmd.Execute()
@@ -135,18 +123,14 @@ func TestBoost_RunList_WithData(t *testing.T) {
 	assert.Contains(t, output, "Total: 1 replacements")
 }
 
-// --- runRemove: success ---
-
 func TestBoost_RunRemove_Success(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add a replacement first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Horror", "Scary"})
 	err := rootCmd.Execute()
 	require.NoError(t, err)
 
-	// Remove it
 	rootCmd2 := buildGenreRoot(configPath)
 	rootCmd2.SetArgs([]string{"genre", "remove", "Horror"})
 
@@ -159,12 +143,9 @@ func TestBoost_RunRemove_Success(t *testing.T) {
 	assert.Contains(t, output, "Horror")
 }
 
-// --- runExport: to stdout ---
-
 func TestBoost_RunExport_Stdout(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add data first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "SciFi", "Science Fiction"})
 	err := rootCmd.Execute()
@@ -184,12 +165,9 @@ func TestBoost_RunExport_Stdout(t *testing.T) {
 	assert.NotContains(t, output, "Exported 1 genre replacement(s) to stdout")
 }
 
-// --- runExport: to file ---
-
 func TestBoost_RunExport_ToFile(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add data first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Thriller", "Suspense"})
 	err := rootCmd.Execute()
@@ -213,8 +191,6 @@ func TestBoost_RunExport_ToFile(t *testing.T) {
 	assert.Contains(t, string(data), "Suspense")
 }
 
-// --- runExport: empty ---
-
 func TestBoost_RunExport_Empty(t *testing.T) {
 	configPath := setupBoostDB(t)
 
@@ -230,12 +206,9 @@ func TestBoost_RunExport_Empty(t *testing.T) {
 	assert.NotContains(t, output, "Exported 0 genre replacement(s)")
 }
 
-// --- runGenreImport: valid import ---
-
 func TestBoost_RunImport_Valid(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Create import file
 	importData := []byte(`[
 		{"original": "Mystery", "replacement": "Whodunit"},
 		{"original": "Romance", "replacement": "Love Story"}
@@ -256,8 +229,6 @@ func TestBoost_RunImport_Valid(t *testing.T) {
 	assert.Contains(t, output, "Errors: 0")
 }
 
-// --- runGenreImport: empty array ---
-
 func TestBoost_RunImport_EmptyArray(t *testing.T) {
 	configPath := setupBoostDB(t)
 
@@ -271,8 +242,6 @@ func TestBoost_RunImport_EmptyArray(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no genre replacements found")
 }
-
-// --- runGenreImport: invalid JSON ---
 
 func TestBoost_RunImport_InvalidJSON(t *testing.T) {
 	configPath := setupBoostDB(t)
@@ -288,8 +257,6 @@ func TestBoost_RunImport_InvalidJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to parse JSON")
 }
 
-// --- runGenreImport: nonexistent file ---
-
 func TestBoost_RunImport_NonexistentFile(t *testing.T) {
 	configPath := setupBoostDB(t)
 
@@ -301,12 +268,9 @@ func TestBoost_RunImport_NonexistentFile(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to read file")
 }
 
-// --- runGenreImport: skips identical existing entries ---
-
 func TestBoost_RunImport_SkipsIdentical(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add a replacement first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Existing", "ExistingValue"})
 	err := rootCmd.Execute()
@@ -329,12 +293,9 @@ func TestBoost_RunImport_SkipsIdentical(t *testing.T) {
 	assert.Contains(t, output, "Imported: 0")
 }
 
-// --- runGenreImport: upserts different replacement ---
-
 func TestBoost_RunImport_UpsertsDifferent(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add a replacement first
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Existing", "OldValue"})
 	err := rootCmd.Execute()
@@ -355,7 +316,6 @@ func TestBoost_RunImport_UpsertsDifferent(t *testing.T) {
 
 	assert.Contains(t, output, "Imported: 1")
 
-	// Verify replacement was updated
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -367,8 +327,6 @@ func TestBoost_RunImport_UpsertsDifferent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "NewValue", entry.Replacement)
 }
-
-// --- error paths: invalid config ---
 
 func TestBoost_RunAdd_InvalidConfig(t *testing.T) {
 	rootCmd := &cobra.Command{Use: "root"}
@@ -414,12 +372,9 @@ func TestBoost_RunExport_InvalidConfig(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- runExport: sorted output verification ---
-
 func TestBoost_RunExport_SortedOutput(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add in reverse alphabetical order
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Zebra", "Z"})
 	err := rootCmd.Execute()
@@ -449,7 +404,6 @@ func TestBoost_RunExport_SortedOutput(t *testing.T) {
 func TestBoost_ExportImportRoundtrip(t *testing.T) {
 	configPath := setupBoostDB(t)
 
-	// Add some data
 	rootCmd := buildGenreRoot(configPath)
 	rootCmd.SetArgs([]string{"genre", "add", "Alpha", "AlphaR"})
 	err := rootCmd.Execute()

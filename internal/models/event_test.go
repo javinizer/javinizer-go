@@ -86,10 +86,6 @@ func TestEventCategory_ScanRoundTrip(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// EventSeverity
-// ---------------------------------------------------------------------------
-
 func TestEventSeverity_String(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "debug", SeverityDebug.String())
@@ -168,10 +164,6 @@ func TestEventSeverity_ScanRoundTrip(t *testing.T) {
 		assert.Equal(t, s, got)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Event struct
-// ---------------------------------------------------------------------------
 
 func TestEvent_TableName(t *testing.T) {
 	t.Parallel()

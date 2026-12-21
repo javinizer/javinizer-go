@@ -9,7 +9,6 @@ import (
 )
 
 func TestInfo(t *testing.T) {
-	// Save original values
 	origVersion := Version
 	origCommit := Commit
 	origBuildDate := BuildDate

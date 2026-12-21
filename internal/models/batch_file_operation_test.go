@@ -9,10 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---------------------------------------------------------------------------
-// OperationTypeEnum
-// ---------------------------------------------------------------------------
-
 func TestOperationTypeEnum_String(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -79,10 +75,6 @@ func TestOperationTypeEnum_Value(t *testing.T) {
 	assert.Equal(t, "hardlink", v)
 }
 
-// ---------------------------------------------------------------------------
-// RevertStatusEnum
-// ---------------------------------------------------------------------------
-
 func TestRevertStatusEnum_String(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "applied", RevertStatusApplied.String())
@@ -139,10 +131,6 @@ func TestRevertStatusEnum_Value(t *testing.T) {
 	assert.Equal(t, "reverted", v)
 }
 
-// ---------------------------------------------------------------------------
-// RevertOutcomeEnum
-// ---------------------------------------------------------------------------
-
 func TestRevertOutcomeEnum_String(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "reverted", RevertOutcomeReverted.String())
@@ -198,10 +186,6 @@ func TestRevertOutcomeEnum_Value(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "failed", v)
 }
-
-// ---------------------------------------------------------------------------
-// RevertReasonEnum
-// ---------------------------------------------------------------------------
 
 func TestRevertReasonEnum_String(t *testing.T) {
 	t.Parallel()
@@ -262,10 +246,6 @@ func TestRevertReasonEnum_Value(t *testing.T) {
 	assert.Equal(t, "unexpected_path_state", v)
 }
 
-// ---------------------------------------------------------------------------
-// BatchFileOperation struct
-// ---------------------------------------------------------------------------
-
 func TestBatchFileOperation_TableName(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "batch_file_operations", BatchFileOperation{}.TableName())
@@ -306,10 +286,6 @@ func TestBatchFileOperation_WithRevert(t *testing.T) {
 	assert.True(t, op.InPlaceRenamed)
 	assert.Equal(t, "/a", op.OriginalDirPath)
 }
-
-// ---------------------------------------------------------------------------
-// JSON round-trip for all enum types
-// ---------------------------------------------------------------------------
 
 func TestOperationTypeEnum_JSONRoundTrip(t *testing.T) {
 	t.Parallel()
@@ -365,10 +341,6 @@ func TestRevertReasonEnum_JSONRoundTrip(t *testing.T) {
 		assert.Equal(t, r, got)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Scan round-trip for all enum types
-// ---------------------------------------------------------------------------
 
 func TestOperationTypeEnum_ScanRoundTrip(t *testing.T) {
 	t.Parallel()

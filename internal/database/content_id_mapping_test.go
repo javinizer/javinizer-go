@@ -10,14 +10,12 @@ import (
 )
 
 func TestContentIDMappingRepository(t *testing.T) {
-	// Create in-memory database
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 
 	db, err := New(cfg)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	// Run migrations
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
@@ -65,7 +63,6 @@ func TestContentIDMappingRepository(t *testing.T) {
 			Source:    "dmm",
 		}
 
-		// First create
 		err := repo.Create(context.TODO(), mapping)
 		require.NoError(t, err)
 		originalID := mapping.ID
@@ -79,7 +76,6 @@ func TestContentIDMappingRepository(t *testing.T) {
 		err = repo.Create(context.TODO(), mapping2)
 		require.NoError(t, err)
 
-		// Verify update
 		found, err := repo.FindBySearchID(context.TODO(), "MDB-087")
 		require.NoError(t, err)
 		assert.Equal(t, "updated_mdb087", found.ContentID)
@@ -102,11 +98,9 @@ func TestContentIDMappingRepository(t *testing.T) {
 		err := repo.Create(context.TODO(), mapping)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), "delete-test")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindBySearchID(context.TODO(), "DELETE-TEST")
 		assert.Error(t, err, "Should not find deleted mapping")
 	})
@@ -118,7 +112,6 @@ func TestContentIDMappingRepository(t *testing.T) {
 	})
 
 	t.Run("GetAll", func(t *testing.T) {
-		// Create multiple mappings
 		mappings := []*models.ContentIDMapping{
 			{SearchID: "TEST-001", ContentID: "test001", Source: "dmm"},
 			{SearchID: "TEST-002", ContentID: "test002", Source: "r18dev"},
@@ -130,7 +123,6 @@ func TestContentIDMappingRepository(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// Get all mappings
 		all, err := repo.GetAll(context.TODO())
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(all), 3, "Should have at least 3 mappings")
@@ -156,7 +148,6 @@ func TestContentIDMappingRepository(t *testing.T) {
 	})
 
 	t.Run("GetAll with empty database", func(t *testing.T) {
-		// Create fresh database
 		db2 := newDatabaseTestDB(t)
 
 		repo2 := NewContentIDMappingRepository(db2)

@@ -180,7 +180,6 @@ func TestHandleSortEvent(t *testing.T) {
 				originalTask = &copy
 			}
 
-			// Run the handler
 			got := handleSortEvent(tt.tasks, tt.event)
 
 			if tt.wantTask == nil && tt.event.MovieID == "" {
@@ -190,11 +189,9 @@ func TestHandleSortEvent(t *testing.T) {
 			}
 
 			if tt.wantTask == nil {
-				// Verify task was not added
 				_, exists := got[tt.event.MovieID]
 				assert.False(t, exists, "nonexistent task should not be added")
 			} else {
-				// Verify the updated task
 				task, exists := got[tt.event.MovieID]
 				assert.True(t, exists, "task should exist")
 				assert.Equal(t, tt.wantTask.ID, task.ID)

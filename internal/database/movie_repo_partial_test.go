@@ -16,7 +16,6 @@ func TestMovieRepository_UpsertWithTranslations_FindByIDFallback_Partial(t *test
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with a specific ID and ContentID
 	movie := createTestMovie("FALLBACK-001")
 	require.NoError(t, repo.Create(context.TODO(), movie))
 
@@ -51,8 +50,6 @@ func TestMovieRepository_UpsertWithTranslations_DuplicateKeyLoadErr_Partial(t *t
 	assert.Equal(t, "Updated", result.DisplayTitle)
 }
 
-// --- UpsertWithTranslations: ensureGenresExistTx error (line 125) ---
-
 func TestMovieRepository_UpsertWithTranslations_WithGenres_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -68,8 +65,6 @@ func TestMovieRepository_UpsertWithTranslations_WithGenres_Partial(t *testing.T)
 	assert.Len(t, result.Genres, 2)
 }
 
-// --- UpsertWithTranslations: ensureActressesExistTx (line 128) ---
-
 func TestMovieRepository_UpsertWithTranslations_WithActressesDMMID_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -84,8 +79,6 @@ func TestMovieRepository_UpsertWithTranslations_WithActressesDMMID_Partial(t *te
 	assert.Len(t, result.Actresses, 1)
 }
 
-// --- UpsertWithTranslations: actress with JapaneseName only (jpGroup) ---
-
 func TestMovieRepository_UpsertWithTranslations_WithActressesJPName_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -98,8 +91,6 @@ func TestMovieRepository_UpsertWithTranslations_WithActressesJPName_Partial(t *t
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- UpsertWithTranslations: actress with FirstName/LastName only (nameGroup) ---
 
 func TestMovieRepository_UpsertWithTranslations_WithActressesNameOnly_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -114,8 +105,6 @@ func TestMovieRepository_UpsertWithTranslations_WithActressesNameOnly_Partial(t 
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup with FirstName only ---
-
 func TestMovieRepository_UpsertWithTranslations_WithActressFirstNameOnly_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -128,8 +117,6 @@ func TestMovieRepository_UpsertWithTranslations_WithActressFirstNameOnly_Partial
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- UpsertWithTranslations: nameGroup with LastName only ---
 
 func TestMovieRepository_UpsertWithTranslations_WithActressLastNameOnly_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -144,13 +131,10 @@ func TestMovieRepository_UpsertWithTranslations_WithActressLastNameOnly_Partial(
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: existing actress with merge data (DMM group) ---
-
 func TestMovieRepository_UpsertWithTranslations_MergeActressDataDMM_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with an actress that has DMMID but no ThumbURL
 	movie1 := createTestMovie("MERGE-DMM-001")
 	movie1.Actresses = []models.Actress{
 		{DMMID: 99999, JapaneseName: "MergeTest"},
@@ -174,13 +158,10 @@ func TestMovieRepository_UpsertWithTranslations_MergeActressDataDMM_Partial(t *t
 	}
 }
 
-// --- UpsertWithTranslations: existing actress with merge data (JP group) ---
-
 func TestMovieRepository_UpsertWithTranslations_MergeActressDataJP_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with an actress with JapaneseName only
 	movie1 := createTestMovie("MERGE-JP-001")
 	movie1.Actresses = []models.Actress{
 		{JapaneseName: "マージテスト"},
@@ -204,7 +185,6 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupRaceRetry_Partial(t *te
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with an actress by name
 	movie1 := createTestMovie("RACE-001")
 	movie1.Actresses = []models.Actress{
 		{FirstName: "RaceFirst", LastName: "RaceLast"},
@@ -221,8 +201,6 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupRaceRetry_Partial(t *te
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- UpsertWithTranslations: nameGroup raceRetryCreate with DMMID in callback ---
 
 func TestMovieRepository_UpsertWithTranslations_NameGroupRaceRetryWithDMMID_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -248,8 +226,6 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupRaceRetryWithDMMID_Part
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- ensureGenresExistTx: raceRetryCreate path (line 191) ---
 
 func TestMovieRepository_EnsureGenresRaceRetryCreate_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -288,8 +264,6 @@ func TestMovieRepository_UpsertWithTranslations_AutoContentID_Partial(t *testing
 	assert.Equal(t, "abc123", result.ContentID)
 }
 
-// --- UpsertWithTranslations: content_id required error ---
-
 func TestMovieRepository_UpsertWithTranslations_NoContentIDNoID_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -304,8 +278,6 @@ func TestMovieRepository_UpsertWithTranslations_NoContentIDNoID_Partial(t *testi
 	assert.Contains(t, err.Error(), "content_id is required")
 }
 
-// --- Delete: full delete path with associations (lines 434, 446) ---
-
 func TestMovieRepository_Delete_WithAssociations_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -318,11 +290,9 @@ func TestMovieRepository_Delete_WithAssociations_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	// Delete the movie
 	err = repo.Delete(context.TODO(), "DEL-ASSOC-001")
 	require.NoError(t, err)
 
-	// Verify movie is gone
 	_, err = repo.FindByID(context.TODO(), "DEL-ASSOC-001")
 	require.Error(t, err)
 }
@@ -337,8 +307,6 @@ func TestMovieRepository_Delete_NonExistent_Partial(t *testing.T) {
 	err := repo.Delete(context.TODO(), "NONEXISTENT-999")
 	require.NoError(t, err)
 }
-
-// --- saveMovieWithAssociations (lines 150, 153) ---
 
 func TestMovieRepository_SaveMovieWithAssociations_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -368,8 +336,6 @@ func TestMovieRepository_SaveMovieWithAssociations_Partial(t *testing.T) {
 	assert.Equal(t, "Updated Save Assoc", result2.DisplayTitle)
 }
 
-// --- UpsertWithTranslations: with genre and actress translations ---
-
 func TestMovieRepository_UpsertWithTranslations_WithTranslations_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -387,8 +353,6 @@ func TestMovieRepository_UpsertWithTranslations_WithTranslations_Partial(t *test
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- mergeActressData: all fields need update ---
 
 func TestMovieRepository_MergeActressData_AllFields_Partial(t *testing.T) {
 	r := &MovieRepository{}
@@ -410,8 +374,6 @@ func TestMovieRepository_MergeActressData_AllFields_Partial(t *testing.T) {
 	assert.Equal(t, "NewFirst", existing.FirstName)
 	assert.Equal(t, "NewLast", existing.LastName)
 }
-
-// --- mergeActressData: no fields need update ---
 
 func TestMovieRepository_MergeActressData_NoUpdateNeeded_Partial(t *testing.T) {
 	r := &MovieRepository{}
@@ -435,8 +397,6 @@ func TestMovieRepository_MergeActressData_NoUpdateNeeded_Partial(t *testing.T) {
 	assert.Equal(t, "ExistingLast", existing.LastName)
 }
 
-// --- UpsertWithTranslations: DMM group actress not found, raceRetryCreate ---
-
 func TestMovieRepository_UpsertWithTranslations_DMMNewActress_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -452,8 +412,6 @@ func TestMovieRepository_UpsertWithTranslations_DMMNewActress_Partial(t *testing
 	assert.Equal(t, 55555, result.Actresses[0].DMMID)
 }
 
-// --- UpsertWithTranslations: JP group actress not found, raceRetryCreate ---
-
 func TestMovieRepository_UpsertWithTranslations_JPNewActress_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -467,13 +425,10 @@ func TestMovieRepository_UpsertWithTranslations_JPNewActress_Partial(t *testing.
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup raceRetryCreate with JapaneseName in callback ---
-
 func TestMovieRepository_UpsertWithTranslations_NameGroupJPNameInCallback_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with JapaneseName
 	actressRepo := NewActressRepository(db)
 	require.NoError(t, actressRepo.Create(context.TODO(), &models.Actress{JapaneseName: "コールバック女優"}))
 
@@ -487,13 +442,10 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupJPNameInCallback_Partia
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup raceRetryCreate with FirstName+LastName in callback ---
-
 func TestMovieRepository_UpsertWithTranslations_NameGroupFullNameInCallback_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with full name
 	actressRepo := NewActressRepository(db)
 	require.NoError(t, actressRepo.Create(context.TODO(), &models.Actress{FirstName: "Callback", LastName: "Test"}))
 
@@ -507,13 +459,10 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupFullNameInCallback_Part
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup raceRetryCreate with FirstName only in callback ---
-
 func TestMovieRepository_UpsertWithTranslations_NameGroupFirstNameInCallback_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with only a first name
 	actressRepo := NewActressRepository(db)
 	require.NoError(t, actressRepo.Create(context.TODO(), &models.Actress{FirstName: "OnlyCallbackFirst"}))
 
@@ -527,13 +476,10 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupFirstNameInCallback_Par
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup raceRetryCreate with LastName only in callback ---
-
 func TestMovieRepository_UpsertWithTranslations_NameGroupLastNameInCallback_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with only a last name
 	actressRepo := NewActressRepository(db)
 	require.NoError(t, actressRepo.Create(context.TODO(), &models.Actress{LastName: "OnlyCallbackLast"}))
 
@@ -584,13 +530,10 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupFindErrNotNotFound_Part
 	require.NotNil(t, result)
 }
 
-// --- UpsertWithTranslations: nameGroup saveErr in raceRetryCreate ---
-
 func TestMovieRepository_UpsertWithTranslations_NameGroupMergeSave_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress first
 	actressRepo := NewActressRepository(db)
 	require.NoError(t, actressRepo.Create(context.TODO(), &models.Actress{
 		FirstName: "MergeSaveFirst",
@@ -606,8 +549,6 @@ func TestMovieRepository_UpsertWithTranslations_NameGroupMergeSave_Partial(t *te
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- UpsertWithTranslations: reload after save (line 139) ---
 
 func TestMovieRepository_UpsertWithTranslations_ReloadAfterSave_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)

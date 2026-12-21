@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- defaultBatchCommandPresenter tests ---
-
 func TestDefaultBatchCommandPresenter_OnHeader(t *testing.T) {
 	p := &defaultBatchCommandPresenter{}
 	var buf bytes.Buffer
@@ -141,8 +139,6 @@ func TestDefaultBatchCommandPresenter_OnSummary(t *testing.T) {
 	assert.Contains(t, output, "Sort complete!")
 }
 
-// --- SilentBatchCommandPresenter tests ---
-
 func TestSilentBatchCommandPresenter_OnHeader(t *testing.T) {
 	p := &SilentBatchCommandPresenter{}
 	var buf bytes.Buffer
@@ -177,8 +173,6 @@ func TestSilentBatchCommandPresenter_OnSummary(t *testing.T) {
 	p.OnSummary(&buf, BatchCommandOptions{}, BatchCommandResult{})
 	assert.Empty(t, buf.String())
 }
-
-// --- defaultEventHandler tests ---
 
 func TestDefaultEventHandler_StepFailed(t *testing.T) {
 	var buf bytes.Buffer
@@ -231,8 +225,6 @@ func TestDefaultEventHandler_EmptyMessage(t *testing.T) {
 	// RunBatchCommand filters empty messages before calling the handler
 }
 
-// --- UpdateEventHandler tests ---
-
 func TestUpdateEventHandler_StepFailed(t *testing.T) {
 	var buf bytes.Buffer
 	event := worker.JobEvent{
@@ -273,8 +265,6 @@ func TestUpdateEventHandler_NonScrapePhaseComplete(t *testing.T) {
 	// Non-scrape phase completion should produce no output
 	assert.Empty(t, buf.String())
 }
-
-// --- defaultSummaryPrinter tests ---
 
 func TestDefaultSummaryPrinter_SortStyle_DryRun(t *testing.T) {
 	var buf bytes.Buffer
@@ -452,8 +442,6 @@ func TestDefaultSummaryPrinter_NFOLive(t *testing.T) {
 	assert.NotContains(t, output, "NFOs generated: 1 (dry-run)")
 }
 
-// --- GetLogger tests ---
-
 func TestCoreDeps_GetLogger_Injected(t *testing.T) {
 	deps := &CoreDeps{
 		Logger: logging.GlobalLogger(),
@@ -470,8 +458,6 @@ func TestCoreDeps_GetLogger_NilFallsBackToGlobal(t *testing.T) {
 	assert.Equal(t, logging.GlobalLogger(), logger)
 }
 
-// --- HasConfig tests ---
-
 func TestCoreDeps_HasConfig_True(t *testing.T) {
 	deps := &CoreDeps{}
 	deps.config.Store(&config.Config{})
@@ -482,8 +468,6 @@ func TestCoreDeps_HasConfig_False(t *testing.T) {
 	deps := &CoreDeps{}
 	assert.False(t, deps.HasConfig())
 }
-
-// --- NewDependenciesWithOptions with injected logger ---
 
 func TestNewDependenciesWithOptions_InjectedLogger(t *testing.T) {
 	cfg := &config.Config{
@@ -511,8 +495,6 @@ func TestNewDependenciesWithOptions_InjectedLogger(t *testing.T) {
 	assert.Equal(t, injectedLogger, gotLogger, "GetLogger should return the injected logger")
 }
 
-// --- SummaryPrinter backward compatibility test ---
-
 func TestSummaryPrinter_BackwardCompat(t *testing.T) {
 	var buf bytes.Buffer
 	customPrinterCalled := false
@@ -533,13 +515,10 @@ func TestSummaryPrinter_BackwardCompat(t *testing.T) {
 		FailedCount:  0,
 	}
 
-	// Call the custom summary printer directly
 	opts.SummaryPrinter(&buf, opts, result)
 	assert.True(t, customPrinterCalled)
 	assert.Contains(t, buf.String(), "custom summary")
 }
-
-// --- ModeLine in summary ---
 
 func TestDefaultSummaryPrinter_ModeLine(t *testing.T) {
 	var buf bytes.Buffer

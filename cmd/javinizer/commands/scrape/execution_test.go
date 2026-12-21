@@ -1,71 +1,5 @@
 package scrape_test
 
-/*
- * ARCHITECTURAL LIMITATION NOTICE (Epic 5 Story 5.4)
- * ===================================================
- *
- * CURRENT STATUS: 23.6% coverage (0.2% → 23.6%, +2,280% improvement)
- * TARGET: 60% coverage (AC#1)
- * GAP: Cannot achieve 60% without Epic 6 dependency injection refactoring
- *
- * This test file focuses on testing the scrape command's testable components while
- * documenting architectural limitations that prevent full E2E testing without refactoring.
- *
- * TESTABLE COMPONENTS (✅ FULLY COVERED):
- * - ✅ Command structure and flag definitions (NewCommand: 100%)
- * - ✅ CLI flag override logic (ApplyFlagOverrides: 100%)
- * - ✅ Flag parsing and validation (15 test functions, 27 subtests)
- * - ✅ Flag precedence and conflict resolution (deprecated backward compat)
- * - ✅ Command instantiation and setup
- * - ✅ Argument validation
- *
- * BLOCKED BY ARCHITECTURAL LIMITATIONS (requires Epic 6 refactoring):
- * - ❌ Full runScrape() execution testing (5.6% coverage, ~120 lines untestable):
- *   * Hardcoded dependency initialization via commandutil.NewDependencies()
- *   * Cannot inject mock scraper registry without refactoring
- *   * Cannot inject mock aggregator without refactoring
- *   * Cannot inject mock database repository without refactoring
- *
- * - ❌ Integration testing scenarios (blocked by hard-coded deps):
- *   * Cache hit/miss behavior (depends on real database)
- *   * Force refresh functionality (depends on real repository)
- *   * Scraper selection logic (depends on real registry)
- *   * Content-ID resolution (depends on real DMM scraper)
- *   * Aggregation and persistence (depends on real dependencies)
- *
- * - ❌ printMovie() testing (0% coverage, ~240 lines):
- *   * Unexported function, display-only logic
- *   * Low priority, minimal business logic
- *
- * COVERAGE BREAKDOWN (command.go, 507 total lines):
- * - NewCommand: 100% (47 lines) ✅
- * - ApplyFlagOverrides: 100% (70 lines) ✅
- * - runScrape: 5.6% (~7/120 lines) ❌ (blocked by commandutil.NewDependencies)
- * - printMovie: 0% (0/240 lines) ❌ (unexported, low priority)
- * Total: 117/507 lines covered = 23.1% (matches measured 23.6%)
- *
- * TO REACH 60% TARGET:
- * Need: 60% * 507 = 304 lines covered
- * Current: 117 lines covered
- * Gap: +187 lines more needed
- * Requires: ALL of runScrape (120 lines) + significant printMovie (67+ lines)
- * CONCLUSION: Not achievable without Epic 6 dependency injection refactoring
- *
- * SIMILAR PRECEDENT:
- * Story 5.3 (test-scraper-error-handling) achieved 72% (DMM) and 92.9% (R18dev)
- * coverage despite architectural limitations preventing HTTP error testing.
- * Partial completion with thorough documentation was accepted as production-ready.
- *
- * RECOMMENDATION:
- * Accept 23.6% coverage as maximum achievable without Epic 6 refactoring.
- * Defer runScrape() and printMovie() testing to Epic 6 dependency injection epic.
- * Current coverage represents 100% of testable surface area within architectural constraints.
- *
- * Created: 2025-11-21
- * Updated: 2025-11-21 (added coverage breakdown and Epic 6 deferral recommendation)
- * Author: BMad Dev Agent (Story 5.4)
- */
-
 import (
 	"bytes"
 	"strings"
@@ -378,7 +312,6 @@ func TestScrapeCommand_FlagCombinations(t *testing.T) {
 			err := cmd.ParseFlags(tt.args)
 			assert.NoError(t, err, "Flag combination should parse: %s", tt.desc)
 
-			// Verify command is properly configured
 			assert.NotNil(t, cmd.RunE, "RunE should be set")
 			assert.Equal(t, "scrape [id|file]...", cmd.Use)
 		})
@@ -418,7 +351,6 @@ func TestScrapeCommand_HelpOutput(t *testing.T) {
 			"Help output should document '%s'", required)
 	}
 
-	// Verify help explains shorthand flags
 	assert.Contains(t, output, "-f", "Help should show -f shorthand")
 	assert.Contains(t, output, "-s", "Help should show -s shorthand")
 
@@ -430,7 +362,6 @@ func TestScrapeCommand_HelpOutput(t *testing.T) {
 func TestScrapeCommand_CommandMetadata(t *testing.T) {
 	cmd := scrape.NewCommand()
 
-	// Verify command metadata
 	assert.Equal(t, "scrape [id|file]...", cmd.Use, "Command Use mismatch")
 	assert.NotEmpty(t, cmd.Short, "Command should have short description")
 	assert.Contains(t, strings.ToLower(cmd.Short), "metadata",
@@ -439,13 +370,11 @@ func TestScrapeCommand_CommandMetadata(t *testing.T) {
 	// Verify RunE is set (command is executable)
 	assert.NotNil(t, cmd.RunE, "Command should be executable (RunE set)")
 
-	// Verify Args validator is set
 	assert.NotNil(t, cmd.Args, "Command should validate arguments")
 
 	// Verify command has no subcommands (leaf command)
 	assert.False(t, cmd.HasSubCommands(), "Scrape should not have subcommands")
 
-	// Verify command is runnable
 	assert.True(t, cmd.Runnable(), "Command should be runnable")
 }
 
@@ -482,7 +411,6 @@ func TestScrapeCommand_FlagTypes(t *testing.T) {
 
 // TestScrapeCommand_EmptyFlagValues tests empty/default flag handling
 func TestScrapeCommand_EmptyFlagValues(t *testing.T) {
-	// Test that stringSlice flags handle empty values
 	tests := []struct {
 		name string
 		args []string

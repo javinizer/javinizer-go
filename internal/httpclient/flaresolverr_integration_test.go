@@ -81,7 +81,6 @@ func TestFlareSolverr_RealConnection(t *testing.T) {
 			assert.NotEmpty(t, sessionID)
 			t.Logf("Successfully created session: %s", sessionID)
 
-			// Clean up the session
 			err = fs.destroySession(context.Background(), sessionID)
 			t.Logf("Destroy session error: %v", err)
 		}
@@ -136,7 +135,6 @@ func TestFlareSolverr_JavLibraryConnection(t *testing.T) {
 
 	t.Log("FlareSolverr client created successfully")
 
-	// Test JavLibrary URL
 	targetURL := "http://www.javlibrary.com/vl_searchbyid.php?keyword=IPX-123"
 
 	t.Log("Target URL:", targetURL)

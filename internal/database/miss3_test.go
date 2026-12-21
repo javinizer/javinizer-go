@@ -18,11 +18,6 @@ func missDB(t *testing.T) *DB {
 	return db
 }
 
-// =====================================================================
-// ActressAliasRepository.Upsert — 90% (create path via IsNotFound)
-// Line 39: the Create path when FindByAliasName returns not-found
-// =====================================================================
-
 func TestMiss3_ActressAliasUpsert_CreatePath(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressAliasRepository(db)
@@ -33,7 +28,6 @@ func TestMiss3_ActressAliasUpsert_CreatePath(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotZero(t, alias.ID)
 
-	// Verify it was created
 	found, err := repo.FindByAliasName(context.TODO(), "NewAlias")
 	require.NoError(t, err)
 	assert.Equal(t, "CanonName", found.CanonicalName)
@@ -43,7 +37,6 @@ func TestMiss3_ActressAliasUpsert_UpdatePath(t *testing.T) {
 	db := missDB(t)
 	repo := NewActressAliasRepository(db)
 
-	// Create first
 	alias := &models.ActressAlias{AliasName: "UpdateAlias", CanonicalName: "Original"}
 	err := repo.Upsert(context.TODO(), alias)
 	require.NoError(t, err)
@@ -93,13 +86,6 @@ func TestMiss3_ActressAliasGetAliasMap(t *testing.T) {
 	assert.Equal(t, "CanonX", m["aliasx"])
 	assert.Equal(t, "CanonY", m["aliasy"])
 }
-
-// =====================================================================
-// ActressRepository — uncovered error branches
-// Line 88: FindByJapaneseNameAndDMMID with name only (no DMMID)
-// Lines 133,149,171,184: wrapDBErr error returns
-// Lines 195,207: Search error branches
-// =====================================================================
 
 func TestMiss3_ActressFindByJapaneseNameAndDMMID_NameOnly(t *testing.T) {
 	db := missDB(t)
@@ -208,19 +194,6 @@ func TestMiss3_ActressFindByDMMID_Zero(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieUpserter — 28 uncovered lines
-// resolveContentID empty content_id (line 64-66)
-// findExistingMovieTx: lookup by movie.ID when contentID is empty (lines 73,78)
-// insertOrHandleDuplicateTx: duplicate key paths (lines 132,150,157-160,164,168)
-// upsertGenresTx/upsertActressesTx error branches (lines 179,188)
-// saveMovieWithAssociations error branches (lines 205,208)
-// ensureGenresExistTx: race retry path (lines 246-255)
-// lookupActressByJapaneseName: error path (lines 304,312-318,322)
-// lookupActressByName: first_name only, last_name only paths (lines 349,361-365,377)
-// ensureActressesExistTx: jpGroup, nameGroup paths (lines 409,415)
-// =====================================================================
-
 func TestMiss3_MovieUpsert_ContentIDFromID(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
@@ -240,7 +213,6 @@ func TestMiss3_MovieUpsert_FindByIDFallback(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with a specific ID
 	movie := &models.Movie{
 		ContentID:    "findbyidtest001",
 		ID:           "FIND-ID-001",
@@ -336,7 +308,6 @@ func TestMiss3_MovieUpsert_ActressByJapaneseName(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress first
 	actress := &models.Actress{JapaneseName: "既存女優"}
 	require.NoError(t, NewActressRepository(db).Create(context.TODO(), actress))
 
@@ -357,7 +328,6 @@ func TestMiss3_MovieUpsert_ActressByFirstNameLastName(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress first
 	actress := &models.Actress{FirstName: "TestFirst", LastName: "TestLast"}
 	require.NoError(t, NewActressRepository(db).Create(context.TODO(), actress))
 
@@ -377,7 +347,6 @@ func TestMiss3_MovieUpsert_ActressByFirstNameOnly(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with first name only
 	actress := &models.Actress{FirstName: "OnlyFirst"}
 	require.NoError(t, NewActressRepository(db).Create(context.TODO(), actress))
 
@@ -397,7 +366,6 @@ func TestMiss3_MovieUpsert_ActressByLastNameOnly(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create an actress with last name only
 	actress := &models.Actress{LastName: "OnlyLast"}
 	require.NoError(t, NewActressRepository(db).Create(context.TODO(), actress))
 
@@ -417,7 +385,6 @@ func TestMiss3_MovieUpsert_UpdateExistingWithActresses(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := &models.Movie{
 		ContentID:    "update-act-test",
 		ID:           "UPDATE-ACT-001",
@@ -428,7 +395,6 @@ func TestMiss3_MovieUpsert_UpdateExistingWithActresses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, result.Actresses, 1)
 
-	// Now update with different actresses
 	movie2 := &models.Movie{
 		ContentID:    "update-act-test",
 		ID:           "UPDATE-ACT-001",
@@ -446,7 +412,6 @@ func TestMiss3_MovieUpsert_MergeActressData(t *testing.T) {
 	repo := NewMovieRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create an actress without ThumbURL or FirstName
 	actress := &models.Actress{DMMID: 40401, JapaneseName: "マージ女優"}
 	require.NoError(t, actressRepo.Create(context.TODO(), actress))
 
@@ -461,17 +426,11 @@ func TestMiss3_MovieUpsert_MergeActressData(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, result.Actresses, 1)
 
-	// Verify the actress was updated with the new fields
 	updated, err := actressRepo.FindByDMMID(context.TODO(), 40401)
 	require.NoError(t, err)
 	assert.Equal(t, "http://example.com/thumb.jpg", updated.ThumbURL)
 	assert.Equal(t, "MergeFirst", updated.FirstName)
 }
-
-// =====================================================================
-// MovieRepository.FindByID / FindByContentID — error branches
-// Lines 62,74,89,100,112 in movie_repo.go
-// =====================================================================
 
 func TestMiss3_MovieFindByID_NonNotFoundError(t *testing.T) {
 	db := missDB(t)
@@ -492,21 +451,14 @@ func TestMiss3_MovieDelete_NonNotFoundError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// ActressTranslationRepository.UpsertTx — 50%
-// The duplicate-key race path (lines 35-56)
-// =====================================================================
-
 func TestMiss3_ActressTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	db := missDB(t)
 	repo := newActressTranslationRepository(db)
 	actressRepo := NewActressRepository(db)
 
-	// Create actress
 	actress := &models.Actress{DMMID: 50101, JapaneseName: "DupKeyActress"}
 	require.NoError(t, actressRepo.Create(context.TODO(), actress))
 
-	// Create translation directly
 	translation1 := &models.ActressTranslation{
 		ActressID:   actress.ID,
 		Language:    "en",
@@ -524,7 +476,6 @@ func TestMiss3_ActressTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	}
 	require.NoError(t, repo.Upsert(context.TODO(), translation2))
 
-	// Verify update
 	found, err := repo.FindByActressAndLanguage(context.TODO(), actress.ID, "en")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated", found.DisplayName)
@@ -556,11 +507,6 @@ func TestMiss3_ActressTranslationFindByActressIDsAndLanguage(t *testing.T) {
 	assert.Empty(t, emptyResult)
 }
 
-// =====================================================================
-// GenreTranslationRepository.UpsertTx — 50%
-// Same duplicate-key race pattern
-// =====================================================================
-
 func TestMiss3_GenreTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	db := missDB(t)
 	repo := newGenreTranslationRepository(db)
@@ -569,7 +515,6 @@ func TestMiss3_GenreTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	genre, err := genreRepo.FindOrCreate(context.TODO(), "DupKeyGenre")
 	require.NoError(t, err)
 
-	// Create translation
 	translation1 := &models.GenreTranslation{
 		GenreID:    genre.ID,
 		Language:   "en",
@@ -616,21 +561,14 @@ func TestMiss3_GenreTranslationFindByGenreIDsAndLanguage(t *testing.T) {
 	assert.Empty(t, emptyResult)
 }
 
-// =====================================================================
-// MovieTranslationRepository.UpsertTx — uncovered duplicate-key and error paths
-// Lines 40-55
-// =====================================================================
-
 func TestMiss3_MovieTranslationUpsertTx_DuplicateKeyPath(t *testing.T) {
 	db := missDB(t)
 	repo := newMovieTranslationRepository(db)
 	movieRepo := NewMovieRepository(db)
 
-	// Create a movie first
 	movie := &models.Movie{ContentID: "mtrans-dup-test", ID: "MTRANS-DUP-001", DisplayTitle: "Test"}
 	require.NoError(t, movieRepo.Create(context.TODO(), movie))
 
-	// Create translation
 	translation1 := &models.MovieTranslation{
 		MovieID:  "mtrans-dup-test",
 		Language: "en",
@@ -666,20 +604,11 @@ func TestMiss3_MovieTranslationFindAllByMovie(t *testing.T) {
 	assert.Len(t, result, 2)
 }
 
-// =====================================================================
-// ActressMerge — moveMovieAssociations edge cases
-// Line 83: movie has both source and target actresses
-// Line 91: movie has target but not source (source first, then target in list)
-// Line 114: !hasSource continue
-// Line 119: !hasTarget append
-// =====================================================================
-
 func TestMiss3_MoveMovieAssociations_BothActresses(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
 	movieRepo := NewMovieRepository(db)
 
-	// Create source and target actresses
 	target := &models.Actress{DMMID: 60101, JapaneseName: "マージ先"}
 	source := &models.Actress{DMMID: 60102, JapaneseName: "マージ元"}
 	require.NoError(t, actressRepo.Create(context.TODO(), target))
@@ -695,12 +624,10 @@ func TestMiss3_MoveMovieAssociations_BothActresses(t *testing.T) {
 	_, err := movieRepo.Upsert(context.TODO(), movie)
 	require.NoError(t, err)
 
-	// Perform merge
 	result, err := actressRepo.Merge(context.TODO(), target.ID, source.ID, nil)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, result.UpdatedMovies, 1)
 
-	// Verify the merged actress exists
 	merged, err := actressRepo.FindByID(context.TODO(), target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, merged.ID)
@@ -716,7 +643,6 @@ func TestMiss3_MoveMovieAssociations_SourceOnly(t *testing.T) {
 	require.NoError(t, actressRepo.Create(context.TODO(), target))
 	require.NoError(t, actressRepo.Create(context.TODO(), source))
 
-	// Create movie with only the source actress
 	movie := &models.Movie{
 		ContentID:    "source-only-test",
 		ID:           "SOURCE-ONLY-001",
@@ -730,7 +656,6 @@ func TestMiss3_MoveMovieAssociations_SourceOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, result.UpdatedMovies, 1)
 
-	// Verify the merged actress exists
 	merged, err := actressRepo.FindByID(context.TODO(), target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, merged.ID)
@@ -750,14 +675,6 @@ func TestMiss3_MoveMovieAssociations_NoMovies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.UpdatedMovies)
 }
-
-// =====================================================================
-// ActressMerge — upsertActressAliases edge cases
-// Line 161: empty canonicalName returns nil
-// Line 179: alias matches canonicalName (skip)
-// Line 192: duplicate alias (skip via seen)
-// Line 199: empty alias (skip)
-// =====================================================================
 
 func TestMiss3_UpsertActressAliases_EmptyCanonical(t *testing.T) {
 	db := missDB(t)
@@ -779,7 +696,6 @@ func TestMiss3_UpsertActressAliases_DuplicateAliases(t *testing.T) {
 	err := upsertActressAliases(db.WithContext(context.TODO()), []string{"Alias1", "Alias1", "Alias2"}, "CanonicalName")
 	assert.NoError(t, err)
 
-	// Verify only 2 unique aliases were created
 	aliasRepo := NewActressAliasRepository(db)
 	aliases, err := aliasRepo.FindByCanonicalName(context.TODO(), "CanonicalName")
 	require.NoError(t, err)
@@ -797,11 +713,6 @@ func TestMiss3_UpsertActressAliases_EmptyAlias(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, aliases, 1)
 }
-
-// =====================================================================
-// ActressMerge — canonicalActressName fallback paths
-// Lines 117-119: fallback to LastName when JapaneseName, FullName, and FirstName are empty
-// =====================================================================
 
 func TestMiss3_CanonicalActressName_LastNameOnly(t *testing.T) {
 	// Actress with only LastName — should return LastName
@@ -823,11 +734,6 @@ func TestMiss3_CanonicalActressName_FullName(t *testing.T) {
 	name := canonicalActressName(actress)
 	assert.Equal(t, "Last First", name) // FullName returns "Last First"
 }
-
-// =====================================================================
-// ActressMerge — mergeActressValues with "source" resolution for each field
-// Lines 251,264,277,290: source resolution paths
-// =====================================================================
 
 func TestMiss3_MergeActressValues_AllSourceResolution(t *testing.T) {
 	target := &models.Actress{
@@ -881,16 +787,10 @@ func TestMiss3_MergeActressValues_SourceFillsEmptyFields(t *testing.T) {
 	assert.Equal(t, "http://source.jpg", merged.ThumbURL)
 }
 
-// =====================================================================
-// ActressMerge — ExecuteMerge unique constraint paths
-// Lines 281-343
-// =====================================================================
-
 func TestMiss3_ExecuteMerge_DMMIDSwap(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
 
-	// Create target with DMMID=0 and source with DMMID>0
 	target := &models.Actress{DMMID: 0, JapaneseName: "SwapTarget"}
 	source := &models.Actress{DMMID: 70301, JapaneseName: "SwapSource"}
 	require.NoError(t, actressRepo.Create(context.TODO(), target))
@@ -907,7 +807,6 @@ func TestMiss3_ExecuteMerge_UniqueConstraintViolation(t *testing.T) {
 	db := missDB(t)
 	actressRepo := NewActressRepository(db)
 
-	// Create target with DMMID, source with DMMID, and a third actress
 	target := &models.Actress{DMMID: 70401, JapaneseName: "UniqueTarget"}
 	source := &models.Actress{DMMID: 70402, JapaneseName: "UniqueSource"}
 	third := &models.Actress{DMMID: 70403, JapaneseName: "UniqueThird"}
@@ -931,10 +830,6 @@ func TestMiss3_ExecuteMerge_UniqueConstraintViolation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 70402, result.MergedActress.DMMID)
 }
-
-// =====================================================================
-// BatchFileOperationRepository — success paths for uncovered functions
-// =====================================================================
 
 func TestMiss3_BFOFindByBatchJobID(t *testing.T) {
 	db := missDB(t)
@@ -1053,22 +948,15 @@ func TestMiss3_BFOCreateBatch(t *testing.T) {
 	assert.Equal(t, int64(2), count)
 }
 
-// =====================================================================
-// GenreRepository — success paths
-// Lines 18-19: FindOrCreate and List
-// =====================================================================
-
 func TestMiss3_GenreFindOrCreate(t *testing.T) {
 	db := missDB(t)
 	repo := newGenreRepository(db)
 
-	// First create
 	genre, err := repo.FindOrCreate(context.TODO(), "TestGenre")
 	require.NoError(t, err)
 	assert.Equal(t, "TestGenre", genre.Name)
 	firstID := genre.ID
 
-	// Second call should return the same genre
 	genre2, err := repo.FindOrCreate(context.TODO(), "TestGenre")
 	require.NoError(t, err)
 	assert.Equal(t, firstID, genre2.ID)
@@ -1088,18 +976,12 @@ func TestMiss3_GenreList(t *testing.T) {
 	assert.GreaterOrEqual(t, len(genres), 2)
 }
 
-// =====================================================================
-// WordReplacementRepository — SeedDefaultWordReplacements and Upsert success
-// Lines 19,40-42,177-179
-// =====================================================================
-
 func TestMiss3_WordReplacementSeed(t *testing.T) {
 	db := missDB(t)
 	repo := NewWordReplacementRepository(db)
 
 	SeedDefaultWordReplacements(context.TODO(), repo)
 
-	// Verify some replacements were seeded
 	m, err := repo.GetReplacementMap(context.TODO())
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(m), 1)
@@ -1125,11 +1007,6 @@ func TestMiss3_WordReplacementUpsert_Create(t *testing.T) {
 	assert.Equal(t, "UpdatedWord", found.Replacement)
 }
 
-// =====================================================================
-// GenreReplacementRepository — Upsert success path
-// Line 39-41
-// =====================================================================
-
 func TestMiss3_GenreReplacementUpsert_Create(t *testing.T) {
 	db := missDB(t)
 	repo := NewGenreReplacementRepository(db)
@@ -1149,22 +1026,12 @@ func TestMiss3_GenreReplacementUpsert_Create(t *testing.T) {
 	assert.Equal(t, "UpdatedGenre", found.Replacement)
 }
 
-// =====================================================================
-// Database.New — unsupported type error
-// Line 55-56
-// =====================================================================
-
 func TestMiss3_NewDB_UnsupportedType(t *testing.T) {
 	cfg := &Config{Type: "postgres", DSN: "host=localhost", LogLevel: "error"}
 	_, err := New(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported database type")
 }
-
-// =====================================================================
-// DB.Close — error getting sql.DB
-// Line 101-103
-// =====================================================================
 
 func TestMiss3_DBClose_AfterDoubleClose(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
@@ -1177,12 +1044,6 @@ func TestMiss3_DBClose_AfterDoubleClose(t *testing.T) {
 	_ = db.Close()
 }
 
-// =====================================================================
-// BaseRepository — NewBaseRepository with withDefaultOrder option
-// Lines 39 (option application)
-// Line 70 (FindByID string type switch)
-// =====================================================================
-
 func TestMiss3_BaseRepository_WithDefaultOrder(t *testing.T) {
 	db := missDB(t)
 	repo := NewBaseRepository[models.Genre, uint](
@@ -1193,7 +1054,6 @@ func TestMiss3_BaseRepository_WithDefaultOrder(t *testing.T) {
 	)
 	require.NotNil(t, repo)
 
-	// Create some genres in reverse order
 	require.NoError(t, repo.Create(context.TODO(), &models.Genre{Name: "Zebra"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Genre{Name: "Alpha"}))
 
@@ -1247,7 +1107,6 @@ func TestMiss3_BaseRepository_List_WithPagination(t *testing.T) {
 		WithNewEntity[models.Genre, uint](func() models.Genre { return models.Genre{} }),
 	)
 
-	// Create 3 genres
 	require.NoError(t, repo.Create(context.TODO(), &models.Genre{Name: "Page1"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Genre{Name: "Page2"}))
 	require.NoError(t, repo.Create(context.TODO(), &models.Genre{Name: "Page3"}))
@@ -1258,26 +1117,15 @@ func TestMiss3_BaseRepository_List_WithPagination(t *testing.T) {
 	assert.LessOrEqual(t, len(genres), 2)
 }
 
-// =====================================================================
-// MovieRepository — movieEntityID fallback
-// Line 22: ContentID is empty, falls back to ID
-// =====================================================================
-
 func TestMiss3_MovieEntityID_Fallback(t *testing.T) {
 	movie := &models.Movie{ContentID: "", ID: "FALLBACK-001"}
 	id := movieEntityID(movie)
 	assert.Equal(t, "FALLBACK-001", id)
 }
 
-// =====================================================================
-// raceRetryCreate — ErrDuplicatedKey path
-// Line 47-49: when Create returns ErrDuplicatedKey, call findExisting
-// =====================================================================
-
 func TestMiss3_RaceRetryCreate_DuplicateKeyPath(t *testing.T) {
 	db := missDB(t)
 
-	// Create a genre first
 	genre := &models.Genre{Name: "RaceTest"}
 	require.NoError(t, db.Create(genre).Error)
 
@@ -1342,16 +1190,10 @@ func TestMiss3_RaceRetryCreate_DuplicateKeyFindFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "create duplicate key")
 }
 
-// =====================================================================
-// prepareMovieForUpsert — genre/actress ID resolution
-// Lines 72-112
-// =====================================================================
-
 func TestMiss3_PrepareMovieForUpsert_GenreIDResolution(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with genres and genre translations
 	genreTranslations := []models.GenreTranslationData{
 		{GenreIndex: 0, Language: "en", Name: "Action EN", SourceName: "test"},
 	}
@@ -1364,7 +1206,6 @@ func TestMiss3_PrepareMovieForUpsert_GenreIDResolution(t *testing.T) {
 	_, err := repo.UpsertWithTranslations(context.TODO(), movie, genreTranslations, nil)
 	require.NoError(t, err)
 
-	// Verify the genre was created
 	genreRepo := newGenreRepository(db)
 	genres, err := genreRepo.List(context.TODO())
 	require.NoError(t, err)
@@ -1394,11 +1235,6 @@ func TestMiss3_PrepareMovieForUpsert_ActressIDResolution(t *testing.T) {
 	_, err := repo.UpsertWithTranslations(context.TODO(), movie, nil, actressTranslations)
 	require.NoError(t, err)
 }
-
-// =====================================================================
-// persistTranslations — stale translation deletion
-// Lines 147,152,169,193
-// =====================================================================
 
 func TestMiss3_PersistTranslations_StaleDeletion(t *testing.T) {
 	db := missDB(t)
@@ -1442,15 +1278,10 @@ func TestMiss3_PersistTranslations_StaleDeletion(t *testing.T) {
 	assert.Equal(t, "中文", byLang["zh"], "zh should be preserved (accumulate)")
 }
 
-// =====================================================================
-// Movie Upsert — empty translations preserves existing
-// =====================================================================
-
 func TestMiss3_MovieUpsert_EmptyTranslationsPreservesExisting(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with translations
 	movie := &models.Movie{
 		ContentID:    "preserve-trans-test",
 		ID:           "PRESERVE-TRANS-001",
@@ -1477,15 +1308,10 @@ func TestMiss3_MovieUpsert_EmptyTranslationsPreservesExisting(t *testing.T) {
 	assert.Len(t, found.Translations, 2) // Should still have both translations
 }
 
-// =====================================================================
-// Movie Delete — full path with associations
-// =====================================================================
-
 func TestMiss3_MovieDelete_WithAssociations(t *testing.T) {
 	db := missDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with genres and actresses
 	movie := &models.Movie{
 		ContentID:    "del-assoc-test",
 		ID:           "DEL-ASSOC-001",
@@ -1496,11 +1322,9 @@ func TestMiss3_MovieDelete_WithAssociations(t *testing.T) {
 	_, err := repo.Upsert(context.TODO(), movie)
 	require.NoError(t, err)
 
-	// Delete the movie
 	err = repo.Delete(context.TODO(), "DEL-ASSOC-001")
 	require.NoError(t, err)
 
-	// Verify it's gone
 	_, err = repo.FindByContentID(context.TODO(), "del-assoc-test")
 	assert.Error(t, err)
 }
@@ -1514,11 +1338,6 @@ func TestMiss3_MovieDelete_NonExistentID(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// =====================================================================
-// EventRepository — success paths
-// Line 19 (constructor)
-// =====================================================================
-
 func TestMiss3_EventRepoCreateAndFind(t *testing.T) {
 	db := missDB(t)
 	repo := NewEventRepository(db)
@@ -1528,11 +1347,6 @@ func TestMiss3_EventRepoCreateAndFind(t *testing.T) {
 	assert.NotZero(t, e.ID)
 }
 
-// =====================================================================
-// HistoryRepository — success paths
-// Line 19 (constructor)
-// =====================================================================
-
 func TestMiss3_HistoryRepoCreateAndFind(t *testing.T) {
 	db := missDB(t)
 	repo := NewHistoryRepository(db)
@@ -1541,11 +1355,6 @@ func TestMiss3_HistoryRepoCreateAndFind(t *testing.T) {
 	require.NoError(t, repo.Create(context.TODO(), h))
 	assert.NotZero(t, h.ID)
 }
-
-// =====================================================================
-// JobRepository — success paths
-// Line 19 (constructor)
-// =====================================================================
 
 func TestMiss3_JobRepoCreateAndFind(t *testing.T) {
 	db := missDB(t)
@@ -1557,11 +1366,6 @@ func TestMiss3_JobRepoCreateAndFind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusPending, found.Status)
 }
-
-// =====================================================================
-// ApiTokenRepository — Regenerate revoked token path
-// Line 96-98
-// =====================================================================
 
 func TestMiss3_ApiTokenRegenerate_RevokedTokenError(t *testing.T) {
 	db := missDB(t)

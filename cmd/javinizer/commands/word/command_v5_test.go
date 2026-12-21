@@ -12,7 +12,6 @@ func TestNewCommand_V5_Structure(t *testing.T) {
 	assert.Equal(t, "word", cmd.Use)
 	assert.NotEmpty(t, cmd.Short)
 
-	// Check subcommands
 	subcmds := cmd.Commands()
 	assert.NotEmpty(t, subcmds)
 

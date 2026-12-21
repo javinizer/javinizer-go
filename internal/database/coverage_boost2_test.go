@@ -14,18 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// =====================================================================
-// Constructor functions — these are at 33.3% or 66.7% because only
-// the struct literal is covered but the BaseRepository constructor
-// call isn't independently tested (it's inlined in other tests).
-// We test them by calling the constructor and verifying the repo works.
-// =====================================================================
-
 func TestCovBoost2_NewActressAliasRepository(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressAliasRepository(db)
 	require.NotNil(t, repo)
-	// Verify the repo works end-to-end
 	alias := &models.ActressAlias{AliasName: "CovBoost2Alias", CanonicalName: "CovBoost2Canon"}
 	require.NoError(t, repo.Create(context.TODO(), alias))
 	found, err := repo.FindByAliasName(context.TODO(), "CovBoost2Alias")
@@ -102,14 +94,6 @@ func TestCovBoost2_NewWordReplacementRepository(t *testing.T) {
 	assert.Equal(t, "Replaced", found.Replacement)
 }
 
-// =====================================================================
-// Error branches for 66.7% functions — these functions have their
-// success path tested but the error branch (wrapDBErr) is not.
-// We trigger the error path by dropping tables or using closed DBs.
-// =====================================================================
-
-// --- ActressRepository.Update error branch ---
-
 func TestCovBoost2_ActressUpdate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -118,8 +102,6 @@ func TestCovBoost2_ActressUpdate_ErrorBranch(t *testing.T) {
 	err := repo.Update(context.TODO(), actress)
 	assert.Error(t, err)
 }
-
-// --- MovieRepository.Update error branch ---
 
 func TestCovBoost2_MovieUpdate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -130,8 +112,6 @@ func TestCovBoost2_MovieUpdate_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- JobRepository.Update error branch ---
-
 func TestCovBoost2_JobUpdate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
@@ -140,8 +120,6 @@ func TestCovBoost2_JobUpdate_ErrorBranch(t *testing.T) {
 	err := repo.Update(context.TODO(), job)
 	assert.Error(t, err)
 }
-
-// --- JobRepository.Upsert error branch ---
 
 func TestCovBoost2_JobUpsert_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -152,8 +130,6 @@ func TestCovBoost2_JobUpsert_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- JobRepository.DeleteOrganizedOlderThan error branch ---
-
 func TestCovBoost2_JobDeleteOrganizedOlderThan_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
@@ -161,8 +137,6 @@ func TestCovBoost2_JobDeleteOrganizedOlderThan_ErrorBranch(t *testing.T) {
 	err := repo.DeleteOrganizedOlderThan(context.TODO(), time.Now().UTC())
 	assert.Error(t, err)
 }
-
-// --- BatchFileOperationRepository.Update error branch ---
 
 func TestCovBoost2_BFOUpdate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -173,8 +147,6 @@ func TestCovBoost2_BFOUpdate_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- ActressAliasRepository.Delete error branch ---
-
 func TestCovBoost2_ActressAliasDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressAliasRepository(db)
@@ -182,8 +154,6 @@ func TestCovBoost2_ActressAliasDelete_ErrorBranch(t *testing.T) {
 	err := repo.Delete(context.TODO(), "SomeAlias")
 	assert.Error(t, err)
 }
-
-// --- ActressTranslationRepository.Delete error branch ---
 
 func TestCovBoost2_ActressTranslationDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -193,8 +163,6 @@ func TestCovBoost2_ActressTranslationDelete_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- GenreTranslationRepository.Delete error branch ---
-
 func TestCovBoost2_GenreTranslationDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreTranslationRepository(db)
@@ -202,8 +170,6 @@ func TestCovBoost2_GenreTranslationDelete_ErrorBranch(t *testing.T) {
 	err := repo.Delete(context.TODO(), 1, "en")
 	assert.Error(t, err)
 }
-
-// --- GenreReplacementRepository.Delete error branch ---
 
 func TestCovBoost2_GenreReplacementDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -213,8 +179,6 @@ func TestCovBoost2_GenreReplacementDelete_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- HistoryRepository.DeleteByMovieID error branch ---
-
 func TestCovBoost2_HistoryDeleteByMovieID_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
@@ -222,8 +186,6 @@ func TestCovBoost2_HistoryDeleteByMovieID_ErrorBranch(t *testing.T) {
 	err := repo.DeleteByMovieID(context.TODO(), "MOV-001")
 	assert.Error(t, err)
 }
-
-// --- HistoryRepository.DeleteOlderThan error branch ---
 
 func TestCovBoost2_HistoryDeleteOlderThan_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -233,8 +195,6 @@ func TestCovBoost2_HistoryDeleteOlderThan_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- MovieTagRepository.RemoveTag error branch ---
-
 func TestCovBoost2_MovieTagRemoveTag_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieTagRepository(db)
@@ -242,8 +202,6 @@ func TestCovBoost2_MovieTagRemoveTag_ErrorBranch(t *testing.T) {
 	err := repo.RemoveTag(context.TODO(), "mov-1", "tag1")
 	assert.Error(t, err)
 }
-
-// --- MovieTagRepository.RemoveAllTags error branch ---
 
 func TestCovBoost2_MovieTagRemoveAllTags_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -253,8 +211,6 @@ func TestCovBoost2_MovieTagRemoveAllTags_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- MovieTranslationRepository.Delete error branch ---
-
 func TestCovBoost2_MovieTranslationDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newMovieTranslationRepository(db)
@@ -263,8 +219,6 @@ func TestCovBoost2_MovieTranslationDelete_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// --- WordReplacementRepository.Delete error branch ---
-
 func TestCovBoost2_WordReplacementDelete_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewWordReplacementRepository(db)
@@ -272,10 +226,6 @@ func TestCovBoost2_WordReplacementDelete_ErrorBranch(t *testing.T) {
 	err := repo.Delete(context.TODO(), "SomeWord")
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// WrapDuplicateKey — 66.7% because gorm.ErrDuplicatedKey path not tested
-// =====================================================================
 
 func TestCovBoost2_WrapDuplicateKey_WithDuplicatedKey(t *testing.T) {
 	err := WrapDuplicateKey(gorm.ErrDuplicatedKey)
@@ -287,12 +237,6 @@ func TestCovBoost2_WrapDuplicateKey_WithOtherError(t *testing.T) {
 	result := WrapDuplicateKey(otherErr)
 	assert.Equal(t, otherErr, result)
 }
-
-// =====================================================================
-// ActressTranslationRepository.UpsertTx — 45.5%
-// The duplicate-key race path and non-ErrRecordNotFound error paths
-// need to be exercised.
-// =====================================================================
 
 func TestCovBoost2_ActressTranslationUpsertTx_NonRecordNotFoundFindErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -320,11 +264,9 @@ func TestCovBoost2_ActressTranslationUpsertTx_SaveErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newActressTranslationRepository(db)
 
-	// Create an actress first
 	actress := &models.Actress{DMMID: 99501, JapaneseName: "UpsertTxSaveErr"}
 	require.NoError(t, db.DB.Create(actress).Error)
 
-	// Create initial translation
 	translation := &models.ActressTranslation{ActressID: actress.ID, Language: "en", DisplayName: "Initial", SourceName: "test"}
 	require.NoError(t, repo.Upsert(context.TODO(), translation))
 
@@ -336,10 +278,6 @@ func TestCovBoost2_ActressTranslationUpsertTx_SaveErr(t *testing.T) {
 	err := repo.UpsertTx(tx, translation2)
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// GenreTranslationRepository.UpsertTx — 45.5%
-// =====================================================================
 
 func TestCovBoost2_GenreTranslationUpsertTx_CreateErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -367,11 +305,6 @@ func TestCovBoost2_GenreTranslationUpsertTx_SaveErr(t *testing.T) {
 	err := repo.UpsertTx(tx, translation2)
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// MovieRepository.saveMovieWithAssociations — 66.7%
-// This is called internally when a duplicate key race occurs during Upsert.
-// =====================================================================
 
 func TestCovBoost2_SaveMovieWithAssociations_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -423,11 +356,6 @@ func TestCovBoost2_SaveMovieWithAssociations_UpsertCoreErrBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieRepository.ensureGenresExistTx — 73.9%
-// The race retry (ErrDuplicatedKey) path and error from raceRetryCreate.
-// =====================================================================
-
 func TestCovBoost2_EnsureGenresExistTx_BatchFindErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -440,10 +368,6 @@ func TestCovBoost2_EnsureGenresExistTx_BatchFindErr(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// ContentIDMapping — Create/Delete error branches at 75%
-// =====================================================================
 
 func TestCovBoost2_CIDMappingCreate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -462,10 +386,6 @@ func TestCovBoost2_CIDMappingDelete_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// EventRepository.DeleteOlderThan — 75% (error branch)
-// =====================================================================
-
 func TestCovBoost2_EventDeleteOlderThan_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
@@ -474,21 +394,12 @@ func TestCovBoost2_EventDeleteOlderThan_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// DB.Close — 75% (error branch when getting sql.DB fails)
-// =====================================================================
-
 func TestCovBoost2_DBClose_Success(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 	db, err := New(cfg)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 }
-
-// =====================================================================
-// ApiTokenRepository — ListActive, Revoke, UpdateLastUsed, Regenerate
-// error branches
-// =====================================================================
 
 func TestCovBoost2_ApiTokenListActive_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -618,10 +529,6 @@ func TestCovBoost2_ApiTokenListActive(t *testing.T) {
 	assert.Equal(t, "active-001", active[0].ID)
 }
 
-// =====================================================================
-// ActressRepository.Merge — 75.0% — more paths
-// =====================================================================
-
 func TestCovBoost2_ActressMerge_UniqueConstraintViolation(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -689,10 +596,6 @@ func TestCovBoost2_ActressMerge_InvalidField(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// Migration hash — 75% functions
-// =====================================================================
-
 func TestCovBoost2_EnsureMigrationHashTable_ErrorBranch(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 	db, err := New(cfg)
@@ -736,10 +639,6 @@ func TestCovBoost2_GetStoredHash_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// ContentIDMapping — FindBySearchID (case normalization) and others
-// =====================================================================
-
 func TestCovBoost2_CIDMappingFindBySearchID_CaseInsensitive(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewContentIDMappingRepository(db)
@@ -765,13 +664,7 @@ func TestCovBoost2_CIDMappingGetAll_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// BaseRepository — additional coverage for NewBaseRepository at 66.7%
-// and other methods
-// =====================================================================
-
 func TestCovBoost2_BaseRepository_NewWithNilDB(t *testing.T) {
-	// Test that NewBaseRepository works with a real DB
 	db := newDatabaseTestDB(t)
 	repo := NewBaseRepository[models.Genre, uint](
 		db, "genre",
@@ -868,10 +761,6 @@ func TestCovBoost2_BaseRepository_FindByID_StringKey(t *testing.T) {
 	assert.Equal(t, models.JobStatusPending, found.Status)
 }
 
-// =====================================================================
-// MovieRepository — additional paths
-// =====================================================================
-
 func TestCovBoost2_MovieFindByID_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
@@ -903,10 +792,6 @@ func TestCovBoost2_MovieUpsert_EmptyIDAndContentID(t *testing.T) {
 	_, err := repo.Upsert(context.TODO(), movie)
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// ActressRepository — additional paths
-// =====================================================================
 
 func TestCovBoost2_ActressSearch_EmptyQuery(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -968,10 +853,6 @@ func TestCovBoost2_ActressList(t *testing.T) {
 	assert.GreaterOrEqual(t, len(result), 1)
 }
 
-// =====================================================================
-// HistoryRepository — error branches
-// =====================================================================
-
 func TestCovBoost2_HistoryListFiltered_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
@@ -1004,10 +885,6 @@ func TestCovBoost2_HistoryFindByBatchJobID_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// EventRepository — error branches
-// =====================================================================
-
 func TestCovBoost2_EventFindFiltered_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewEventRepository(db)
@@ -1031,10 +908,6 @@ func TestCovBoost2_EventCountGroupBySource_ErrorBranch(t *testing.T) {
 	_, err := repo.CountGroupBySource(context.TODO())
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// BatchFileOperationRepository — error branches
-// =====================================================================
 
 func TestCovBoost2_BFOCreateBatch_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1101,10 +974,6 @@ func TestCovBoost2_BFOCountRevertedByBatchJobIDs_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieTagRepository — error branches
-// =====================================================================
-
 func TestCovBoost2_MovieTagAddTag_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieTagRepository(db)
@@ -1161,10 +1030,6 @@ func TestCovBoost2_MovieTagGetUniqueTagsList_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// WordReplacementRepository — error branches and SeedDefault
-// =====================================================================
-
 func TestCovBoost2_WordReplacementUpsert_NonRecordNotFoundErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewWordReplacementRepository(db)
@@ -1188,10 +1053,6 @@ func TestCovBoost2_WordReplacementGetReplacementMap_ErrorBranch(t *testing.T) {
 	_, err := repo.GetReplacementMap(context.TODO())
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// GenreReplacementRepository — error branches
-// =====================================================================
 
 func TestCovBoost2_GenreReplacementUpsert_NonRecordNotFoundErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1217,10 +1078,6 @@ func TestCovBoost2_GenreReplacementGetReplacementMap_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// GenreRepository — error branches
-// =====================================================================
-
 func TestCovBoost2_GenreFindOrCreate_ErrorBranch(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreRepository(db)
@@ -1236,10 +1093,6 @@ func TestCovBoost2_GenreList_ErrorBranch(t *testing.T) {
 	_, err := repo.List(context.TODO())
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// ActressAliasRepository — error branches
-// =====================================================================
 
 func TestCovBoost2_ActressAliasUpsert_NonRecordNotFoundErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1273,10 +1126,6 @@ func TestCovBoost2_ActressAliasGetAliasMap_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// MovieTranslationRepository — error branches and UpsertTx
-// =====================================================================
-
 func TestCovBoost2_MovieTranslationUpsertTx_NonRecordNotFoundErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newMovieTranslationRepository(db)
@@ -1302,10 +1151,6 @@ func TestCovBoost2_MovieTranslationFindAllByMovie_ErrorBranch(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// GenreTranslationRepository — error branches for FindByGenreAndLanguage etc.
-// =====================================================================
-
 func TestCovBoost2_GenreTranslationFindByGenreAndLanguage_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := newGenreTranslationRepository(db)
@@ -1328,10 +1173,6 @@ func TestCovBoost2_GenreTranslationFindByGenreIDsAndLanguage_ErrorBranch(t *test
 	_, err := repo.FindByGenreIDsAndLanguage(context.TODO(), []uint{1, 2}, "en")
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// ActressTranslationRepository — error branches
-// =====================================================================
 
 func TestCovBoost2_ActressTranslationFindByActressAndLanguage_NotFound(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1356,20 +1197,11 @@ func TestCovBoost2_ActressTranslationFindByActressIDsAndLanguage_ErrorBranch(t *
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// runMigrationsOnStartup — Lock/Unlock at 66.7%
-// Testing processMigrationLocker Lock/Unlock directly
-// =====================================================================
-
 func TestCovBoost2_ProcessMigrationLocker_LockUnlock(t *testing.T) {
 	locker := processMigrationLocker{}
 	require.NoError(t, locker.Lock(context.TODO(), nil))
 	require.NoError(t, locker.Unlock(context.TODO(), nil))
 }
-
-// =====================================================================
-// createSQLiteBackupSnapshot — 80% (missing the in-memory early return)
-// =====================================================================
 
 func TestCovBoost2_CreateSQLiteBackupSnapshot_InMemory(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
@@ -1386,10 +1218,6 @@ func TestCovBoost2_CreateSQLiteBackupSnapshot_InMemory(t *testing.T) {
 	assert.Equal(t, "", backupPath)
 }
 
-// =====================================================================
-// helpers.go — raceRetryCreate error branch
-// =====================================================================
-
 func TestCovBoost2_RaceRetryCreate_NonDuplicateKeyError(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	genre := &models.Genre{Name: "RaceRetryErr"}
@@ -1404,7 +1232,6 @@ func TestCovBoost2_RaceRetryCreate_NonDuplicateKeyError(t *testing.T) {
 
 func TestCovBoost2_RaceRetryCreate_DuplicateKeyRace(t *testing.T) {
 	db := newDatabaseTestDB(t)
-	// Create the genre first
 	existing := &models.Genre{Name: "RaceRetryDup"}
 	require.NoError(t, db.DB.Create(existing).Error)
 
@@ -1432,7 +1259,6 @@ func TestCovBoost2_RaceRetryCreate_DuplicateKeyRace(t *testing.T) {
 
 func TestCovBoost2_RaceRetryCreate_DuplicateKeyRace_FindFails(t *testing.T) {
 	db := newDatabaseTestDB(t)
-	// Create the genre first
 	existing := &models.Genre{Name: "RaceRetryDupFail"}
 	require.NoError(t, db.DB.Create(existing).Error)
 
@@ -1443,10 +1269,6 @@ func TestCovBoost2_RaceRetryCreate_DuplicateKeyRace_FindFails(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
-
-// =====================================================================
-// upsertMovieCore — 74.7% — more paths via genre/actress translation upserts
-// =====================================================================
 
 func TestCovBoost2_MovieUpsertWithTranslations_GenreTranslationUpsertErr(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -1485,7 +1307,6 @@ func TestCovBoost2_MovieUpsertWithTranslations_StaleTranslationDeleteErr(t *test
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create a movie with translations
 	m1 := &models.Movie{
 		ContentID: "stale-err-001", ID: "STALE-ERR-001", DisplayTitle: "Stale Error",
 		Translations: []models.MovieTranslation{
@@ -1508,10 +1329,6 @@ func TestCovBoost2_MovieUpsertWithTranslations_StaleTranslationDeleteErr(t *test
 	assert.Error(t, err)
 }
 
-// =====================================================================
-// Repositories() — ensure all repository getters are covered
-// =====================================================================
-
 func TestCovBoost2_Repositories_AllNotNil(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repos := db.Repositories()
@@ -1533,10 +1350,6 @@ func TestCovBoost2_Repositories_AllNotNil(t *testing.T) {
 	require.NotNil(t, repos.WordReplacementRepo)
 }
 
-// =====================================================================
-// Additional coverage for wrapDBErr and isLocked helpers
-// =====================================================================
-
 func TestCovBoost2_IsNotFound_WithVariousErrors(t *testing.T) {
 	assert.True(t, IsNotFound(ErrNotFound))
 	assert.True(t, IsNotFound(fmt.Errorf("wrapped: %w", ErrNotFound)))
@@ -1551,10 +1364,6 @@ func TestCovBoost2_IsDefaultWordReplacement_False(t *testing.T) {
 func TestCovBoost2_IsDefaultWordReplacement_True(t *testing.T) {
 	assert.True(t, IsDefaultWordReplacement("R**e"))
 }
-
-// =====================================================================
-// ConfigFromAppConfig nil
-// =====================================================================
 
 func TestCovBoost2_ConfigFromAppConfigNil2(t *testing.T) {
 	result := ConfigFromAppConfig(nil)

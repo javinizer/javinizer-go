@@ -60,7 +60,6 @@ func TestMovieToNFO(t *testing.T) {
 
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify basic fields
 	if nfo.ID != "IPX-535" {
 		t.Errorf("Expected ID 'IPX-535', got '%s'", nfo.ID)
 	}
@@ -74,7 +73,6 @@ func TestMovieToNFO(t *testing.T) {
 		t.Errorf("Expected Plot 'This is a test movie description.', got '%s'", nfo.Plot)
 	}
 
-	// Verify date fields
 	if nfo.Year != 2020 {
 		t.Errorf("Expected Year 2020, got %d", nfo.Year)
 	}
@@ -85,12 +83,10 @@ func TestMovieToNFO(t *testing.T) {
 		t.Errorf("Expected Premiered '2020-09-13', got '%s'", nfo.Premiered)
 	}
 
-	// Verify runtime
 	if nfo.Runtime != 120 {
 		t.Errorf("Expected Runtime 120, got %d", nfo.Runtime)
 	}
 
-	// Verify production info
 	if nfo.Director != "Test Director" {
 		t.Errorf("Expected Director 'Test Director', got '%s'", nfo.Director)
 	}
@@ -107,7 +103,6 @@ func TestMovieToNFO(t *testing.T) {
 		t.Errorf("Expected Set 'Test Series', got '%s'", nfo.Set)
 	}
 
-	// Verify unique IDs
 	if len(nfo.UniqueID) != 1 {
 		t.Errorf("Expected 1 UniqueID, got %d", len(nfo.UniqueID))
 	} else {
@@ -122,7 +117,6 @@ func TestMovieToNFO(t *testing.T) {
 		}
 	}
 
-	// Verify rating
 	if len(nfo.Ratings.Rating) != 1 {
 		t.Errorf("Expected 1 Rating, got %d", len(nfo.Ratings.Rating))
 	} else {
@@ -134,7 +128,6 @@ func TestMovieToNFO(t *testing.T) {
 		}
 	}
 
-	// Verify actresses
 	if len(nfo.Actors) != 2 {
 		t.Errorf("Expected 2 Actors, got %d", len(nfo.Actors))
 	} else {
@@ -149,12 +142,10 @@ func TestMovieToNFO(t *testing.T) {
 		}
 	}
 
-	// Verify genres
 	if len(nfo.Genres) != 3 {
 		t.Errorf("Expected 3 Genres, got %d", len(nfo.Genres))
 	}
 
-	// Verify thumb
 	if len(nfo.Thumb) != 1 {
 		t.Errorf("Expected 1 Thumb, got %d", len(nfo.Thumb))
 	} else {
@@ -166,14 +157,12 @@ func TestMovieToNFO(t *testing.T) {
 		}
 	}
 
-	// Verify fanart
 	if nfo.Fanart == nil {
 		t.Error("Expected Fanart to be present")
 	} else if len(nfo.Fanart.Thumbs) != 2 {
 		t.Errorf("Expected 2 Fanart thumbs, got %d", len(nfo.Fanart.Thumbs))
 	}
 
-	// Verify trailer
 	if nfo.Trailer != "https://example.com/trailer.mp4" {
 		t.Errorf("Expected Trailer 'https://example.com/trailer.mp4', got '%s'", nfo.Trailer)
 	}
@@ -272,7 +261,6 @@ func TestActressNameFormatting(t *testing.T) {
 func TestWriteNFO(t *testing.T) {
 	gen := NewGenerator(afero.NewOsFs(), defaultConfig())
 
-	// Create a test NFO structure
 	nfo := &Movie{
 		Title:   "Test Movie",
 		ID:      "TEST-001",
@@ -284,18 +272,15 @@ func TestWriteNFO(t *testing.T) {
 	tmpDir := t.TempDir()
 	outputPath := filepath.Join(tmpDir, "test.nfo")
 
-	// Write NFO
 	err := gen.WriteNFO(nfo, outputPath)
 	if err != nil {
 		t.Fatalf("WriteNFO failed: %v", err)
 	}
 
-	// Verify file exists
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
 		t.Fatal("NFO file was not created")
 	}
 
-	// Read and verify content
 	content, err := os.ReadFile(outputPath)
 	if err != nil {
 		t.Fatalf("Failed to read NFO file: %v", err)
@@ -363,7 +348,6 @@ func TestNFOWithoutOptionalFields(t *testing.T) {
 		t.Errorf("Expected Title 'Minimal Movie', got '%s'", nfo.Title)
 	}
 
-	// Verify optional fields are empty/zero
 	if nfo.Year != 0 {
 		t.Errorf("Expected Year 0, got %d", nfo.Year)
 	}
@@ -399,7 +383,6 @@ func TestGenerateWithTemplate(t *testing.T) {
 		t.Fatalf("Generate failed: %v", err)
 	}
 
-	// Verify file was created with correct name
 	expectedPath := filepath.Join(tmpDir, "IPX-535 - Test Movie.nfo")
 	if _, err := os.Stat(expectedPath); os.IsNotExist(err) {
 		t.Errorf("Expected file '%s' was not created", expectedPath)
@@ -449,7 +432,6 @@ func TestGenerator_GenerateMultiPart(t *testing.T) {
 		t.Fatalf("Generate part 2 failed: %v", err)
 	}
 
-	// Verify both files were created
 	part1Path := filepath.Join(tmpDir, "IPX-535-pt1.nfo")
 	if _, err := os.Stat(part1Path); os.IsNotExist(err) {
 		// List files in directory for debugging
@@ -682,7 +664,6 @@ func TestActressAsTag(t *testing.T) {
 				t.Errorf("Expected %d tags, got %d tags: %v", len(tt.expectedTags), len(nfo.Tags), nfo.Tags)
 			}
 
-			// Check each expected tag is present
 			for _, expectedTag := range tt.expectedTags {
 				found := false
 				for _, tag := range nfo.Tags {
@@ -780,15 +761,12 @@ func TestStaticNFOFields(t *testing.T) {
 
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify static tags were added
 	assert.Contains(t, nfo.Tags, "JAV")
 	assert.Contains(t, nfo.Tags, "Japanese")
 	assert.Len(t, nfo.Tags, 2)
 
-	// Verify static tagline
 	assert.Equal(t, "Brought to you by Javinizer", nfo.Tagline)
 
-	// Verify static credits
 	assert.Equal(t, "Scraped by Javinizer, Organized automatically", nfo.Credits)
 }
 
@@ -812,7 +790,6 @@ func TestStaticTagsWithActressAsTag(t *testing.T) {
 
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify both actress name and static tags are present
 	assert.Contains(t, nfo.Tags, "Yui Hatano")
 	assert.Contains(t, nfo.Tags, "JAV")
 	assert.Contains(t, nfo.Tags, "Collection")
@@ -834,7 +811,6 @@ func TestStaticFieldsEmpty(t *testing.T) {
 
 	nfo, _ := gen.movieToNFO(context.Background(), movie, "", "", 0, false, nil)
 
-	// Verify no static fields were added
 	assert.Empty(t, nfo.Tags)
 	assert.Empty(t, nfo.Tagline)
 	assert.Empty(t, nfo.Credits)

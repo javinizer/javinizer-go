@@ -87,7 +87,6 @@ func TestRunScrape_CallsRunAndFormatsOutput(t *testing.T) {
 		t.Skip("integration test")
 	}
 
-	// Write a minimal config file
 	tmpFile := t.TempDir() + "/config.yaml"
 	configContent := `
 config_version: 3

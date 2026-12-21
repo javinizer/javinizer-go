@@ -20,9 +20,6 @@ import (
 	_ "github.com/javinizer/javinizer-go/internal/scraper/dmm"
 )
 
-// Integration Tests for Run() Function (Epic 7 Story 7.2)
-// Following Epic 7 pattern from Story 7.1 (API command testing)
-
 // MockScraper is a mock scraper for testing
 type MockScraper struct {
 	name string
@@ -100,11 +97,9 @@ matching:
 	tmpFile := t.TempDir() + "/config.yaml"
 	require.NoError(t, os.WriteFile(tmpFile, []byte(configContent), 0644))
 
-	// Load config
 	cfg, err := config.Load(tmpFile)
 	require.NoError(t, err)
 
-	// Create and migrate database
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
 	require.NoError(t, err)
 	err = db.RunMigrationsOnStartup(context.Background())
@@ -156,10 +151,8 @@ func TestRun_CacheHit(t *testing.T) {
 	_, err := movieRepo.Upsert(context.TODO(), cachedMovie)
 	require.NoError(t, err)
 
-	// Create command
 	cmd := scrape.NewCommand()
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
@@ -202,15 +195,12 @@ func TestRun_ForceRefresh(t *testing.T) {
 	original, err := movieRepo.Upsert(context.TODO(), cachedMovie)
 	require.NoError(t, err)
 
-	// Create command with force flag
 	cmd := scrape.NewCommand()
 	require.NoError(t, cmd.Flags().Set("force", "true"))
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
-	// Create mock dependencies with mock scraper using Epic 6/8 pattern
 	registry := scraperutil.NewScraperRegistry()
 	mockScraper := NewMockScraper("mock1")
 	registry.RegisterInstance(mockScraper)
@@ -252,11 +242,9 @@ func TestRun_CustomScrapers(t *testing.T) {
 	configPath, db := setupTestDB(t)
 	defer func() { _ = db.Close() }()
 
-	// Create command with custom scrapers flag
 	cmd := scrape.NewCommand()
 	require.NoError(t, cmd.Flags().Set("scrapers", "mock2"))
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
@@ -364,10 +352,8 @@ func TestRun_EmptyResults(t *testing.T) {
 	configPath, db := setupTestDB(t)
 	defer func() { _ = db.Close() }()
 
-	// Create command
 	cmd := scrape.NewCommand()
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
@@ -401,10 +387,8 @@ func TestRun_Aggregation(t *testing.T) {
 	configPath, db := setupTestDB(t)
 	defer func() { _ = db.Close() }()
 
-	// Create command
 	cmd := scrape.NewCommand()
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
@@ -443,14 +427,11 @@ func TestRun_DatabaseSave(t *testing.T) {
 	configPath, db := setupTestDB(t)
 	defer func() { _ = db.Close() }()
 
-	// Create command
 	cmd := scrape.NewCommand()
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
-	// Create mock dependencies using Epic 6/8 pattern
 	registry := scraperutil.NewScraperRegistry()
 	mockScraper := NewMockScraper("mock1")
 	registry.RegisterInstance(mockScraper)
@@ -469,7 +450,6 @@ func TestRun_DatabaseSave(t *testing.T) {
 	assert.NotNil(t, movie)
 	assert.NotNil(t, results)
 
-	// Verify movie was saved to database
 	movieRepo := database.NewMovieRepository(db)
 	savedMovie, err := movieRepo.FindByID(context.TODO(), "TEST-SAVE")
 	assert.NoError(t, err)
@@ -487,19 +467,15 @@ func TestRun_FlagOverrides(t *testing.T) {
 	configPath, db := setupTestDB(t)
 	defer func() { _ = db.Close() }()
 
-	// Create command with flag overrides
 	cmd := scrape.NewCommand()
 	_ = cmd.Flags().Set("scrape-actress", "true")
 
-	// Create test config
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 
-	// Verify initial state
 	cfg.Scrapers.Normalize()
 	// Note: scrape_actress was previously accessed via GetBoolExtra, now in ScraperSettings
 
-	// Create mock dependencies using Epic 6/8 pattern
 	registry := scraperutil.NewScraperRegistry()
 	mockScraper := NewMockScraper("mock1")
 	registry.RegisterInstance(mockScraper)

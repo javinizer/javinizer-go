@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test helper
-
 func setupTagTestDB(t *testing.T) (configPath string, dbPath string) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -26,7 +24,6 @@ func setupTagTestDB(t *testing.T) (configPath string, dbPath string) {
 	err := os.MkdirAll(filepath.Dir(dbPath), 0755)
 	require.NoError(t, err)
 
-	// Create test config
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	configPath = filepath.Join(tmpDir, "config.yaml")
@@ -49,14 +46,12 @@ func setupTagTestDB(t *testing.T) (configPath string, dbPath string) {
 func TestRunTagAdd_Success(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Set up root command with persistent flag
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 
 	cmd := tag.NewCommand()
 	rootCmd.AddCommand(cmd)
 
-	// Execute the tag add subcommand
 	rootCmd.SetArgs([]string{"tag", "add", "IPX-535", "Favorite"})
 
 	stdout, _ := testutil.CaptureOutput(t, func() {
@@ -64,7 +59,6 @@ func TestRunTagAdd_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify success message
 	assert.Contains(t, stdout, "Added tag")
 	assert.Contains(t, stdout, "Favorite")
 	assert.Contains(t, stdout, "IPX-535")
@@ -74,7 +68,6 @@ func TestRunTagAdd_Success(t *testing.T) {
 func TestRunTagList_ForMovie(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add some tags first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -98,7 +91,6 @@ func TestRunTagList_ForMovie(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify output
 	assert.Contains(t, stdout, "=== Tags for IPX-535 ===")
 	assert.Contains(t, stdout, "Favorite")
 	assert.Contains(t, stdout, "Collection")
@@ -109,7 +101,6 @@ func TestRunTagList_ForMovie(t *testing.T) {
 func TestRunTagList_AllMappings(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add tags to multiple movies
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -144,7 +135,6 @@ func TestRunTagList_AllMappings(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify output
 	assert.Contains(t, stdout, "=== Movie Tag Mappings ===")
 	assert.Contains(t, stdout, "IPX-535")
 	assert.Contains(t, stdout, "ABC-123")
@@ -155,7 +145,6 @@ func TestRunTagList_AllMappings(t *testing.T) {
 func TestRunTagRemove_SpecificTag(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add tags first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -167,7 +156,6 @@ func TestRunTagRemove_SpecificTag(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Remove one tag
 	rootCmd2 := &cobra.Command{Use: "root"}
 	rootCmd2.PersistentFlags().String("config", configPath, "config file")
 	cmd2 := tag.NewCommand()
@@ -187,7 +175,6 @@ func TestRunTagRemove_SpecificTag(t *testing.T) {
 func TestRunTagSearch_Success(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add tags to multiple movies
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -222,7 +209,6 @@ func TestRunTagSearch_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify output
 	assert.Contains(t, stdout, "=== Movies with tag 'Favorite' ===")
 	assert.Contains(t, stdout, "IPX-535")
 	assert.Contains(t, stdout, "ABC-123")
@@ -233,7 +219,6 @@ func TestRunTagSearch_Success(t *testing.T) {
 func TestRunTagAllTags_Success(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add different tags
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -257,7 +242,6 @@ func TestRunTagAllTags_Success(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// Verify output
 	assert.Contains(t, stdout, "=== All Tags ===")
 	assert.Contains(t, stdout, "Favorite")
 	assert.Contains(t, stdout, "Collection")
@@ -318,7 +302,6 @@ func TestRunTagAdd_DependencyInitError(t *testing.T) {
 func TestRunTagAdd_DuplicateTags(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add tags first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -474,7 +457,6 @@ func TestRunTagRemove_DependencyInitError(t *testing.T) {
 func TestRunTagRemove_AllTags(t *testing.T) {
 	configPath, _ := setupTagTestDB(t)
 
-	// Add tags first
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := tag.NewCommand()
@@ -500,7 +482,6 @@ func TestRunTagRemove_AllTags(t *testing.T) {
 
 	assert.Contains(t, stdout, "Removed all tags from IPX-535")
 
-	// Verify tags were removed
 	rootCmd3 := &cobra.Command{Use: "root"}
 	rootCmd3.PersistentFlags().String("config", configPath, "config file")
 	cmd3 := tag.NewCommand()

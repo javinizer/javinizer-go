@@ -285,7 +285,6 @@ func TestMovieTranslationJSONMarshal(t *testing.T) {
 			err = json.Unmarshal(data, &unmarshaled)
 			require.NoError(t, err)
 
-			// Verify fields match
 			assert.Equal(t, tt.mt.ID, unmarshaled.ID)
 			assert.Equal(t, tt.mt.MovieID, unmarshaled.MovieID)
 			assert.Equal(t, tt.mt.Language, unmarshaled.Language)

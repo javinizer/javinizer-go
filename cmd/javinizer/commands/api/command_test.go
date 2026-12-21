@@ -94,7 +94,6 @@ system:
 func createTestAPIServer(t *testing.T) *core.APIRuntime {
 	t.Helper()
 
-	// Create test config
 	cfg := &config.Config{
 		Server: config.ServerConfig{
 			Host: "localhost",
@@ -112,22 +111,17 @@ func createTestAPIServer(t *testing.T) *core.APIRuntime {
 		},
 	}
 
-	// Create test database
 	configPath, db := setupTagTestDB(t)
 
-	// Initialize repositories
 	movieRepo := database.NewMovieRepository(db)
 	actressRepo := database.NewActressRepository(db)
 
-	// Initialize registry with mock scrapers
 	registry := scraperutil.NewScraperRegistry()
 	mockScraper := NewMockScraper("testscraper")
 	registry.RegisterInstance(mockScraper)
 
-	// Initialize job queue
 	jobStore := worker.NewJobStore(nil, nil, nil, "", nil, nil)
 
-	// Create server dependencies
 	deps := &core.APIDeps{
 		CoreDeps: &commandutil.CoreDeps{
 			ScraperRegistry: registry,
@@ -175,7 +169,6 @@ func TestAPIServer_ListMovies(t *testing.T) {
 	deps := rt.Deps()
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Insert test movie
 	movie := createTestMovie("IPX-123", "Test Movie")
 	_, err := deps.Repos.MovieRepo.Upsert(context.TODO(), movie)
 	require.NoError(t, err)
@@ -203,7 +196,6 @@ func TestAPIServer_GetMovie(t *testing.T) {
 	deps := rt.Deps()
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Insert test movie
 	movie := createTestMovie("IPX-123", "Test Movie")
 	_, err := deps.Repos.MovieRepo.Upsert(context.TODO(), movie)
 	require.NoError(t, err)
@@ -242,11 +234,6 @@ func TestAPIServer_GetMovie_NotFound(t *testing.T) {
 // Note: Additional API endpoint tests can be added here as needed
 // Currently focusing on core endpoints that demonstrate router setup testing
 
-// ==================================================
-// CLI Command Tests (Epic 7 Story 7.1)
-// Tests for NewCommand() and Run() functions
-// ==================================================
-
 // TestNewCommand_Structure verifies command structure and flags
 func TestNewCommand_Structure(t *testing.T) {
 	cmd := api.NewCommand()
@@ -257,7 +244,6 @@ func TestNewCommand_Structure(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotEmpty(t, cmd.Long)
 
-	// Verify flags are registered
 	assert.NotNil(t, cmd.Flags().Lookup("host"), "host flag should be registered")
 	assert.NotNil(t, cmd.Flags().Lookup("port"), "port flag should be registered")
 }
@@ -366,7 +352,6 @@ func TestRun_ConfigLoading(t *testing.T) {
 	require.NotNil(t, deps)
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Verify config is loaded
 	assert.Equal(t, configPath, deps.ConfigFile)
 	assert.NotNil(t, deps.CoreDeps.GetConfig())
 }
@@ -384,7 +369,6 @@ func TestRun_DatabaseInit(t *testing.T) {
 	require.NotNil(t, deps)
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Verify database is initialized
 	assert.NotNil(t, deps.CoreDeps.DB)
 
 	// Verify tables exist (migrations ran)
@@ -406,7 +390,6 @@ func TestRun_ScraperRegistry(t *testing.T) {
 	require.NotNil(t, deps)
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Verify scraper registry
 	assert.NotNil(t, deps.CoreDeps.ScraperRegistry)
 	scrapers := deps.CoreDeps.ScraperRegistry.GetAll()
 	assert.Greater(t, len(scrapers), 0, "should have registered scrapers")
@@ -425,11 +408,9 @@ func TestRun_Repositories(t *testing.T) {
 	require.NotNil(t, deps)
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Verify repositories
 	assert.NotNil(t, deps.Repos.MovieRepo, "MovieRepository should be initialized")
 	assert.NotNil(t, deps.Repos.ActressRepo, "ActressRepository should be initialized")
 
-	// Verify functional
 	movies, err := deps.Repos.MovieRepo.List(context.TODO(), 10, 0)
 	assert.NoError(t, err)
 	assert.NotNil(t, movies)
@@ -448,7 +429,6 @@ func TestRun_ReloadConfig(t *testing.T) {
 	require.NotNil(t, deps)
 	defer func() { _ = deps.CoreDeps.DB.Close() }()
 
-	// Verify ReloadConfig can be called with a valid config
 	cfg := deps.CoreDeps.GetConfig()
 	require.NotNil(t, cfg)
 	err = core.NewAPIRuntime(deps).ReloadConfig(cfg)

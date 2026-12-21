@@ -229,7 +229,6 @@ func TestMovieBuilderMethodChaining(t *testing.T) {
 		WithStudio("Test Studio").
 		Build()
 
-	// Verify all fields were set correctly
 	assert.Equal(t, "Chained Title", movie.Title)
 	assert.Equal(t, 2, len(movie.Actresses))
 	assert.Equal(t, "Actress A", movie.Actresses[0].FirstName)

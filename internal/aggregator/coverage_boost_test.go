@@ -160,8 +160,6 @@ func TestGenreProcessor_ApplyReplacement_AutoAddDuplicateKeyError(t *testing.T) 
 	assert.Equal(t, "NewGenre", result, "identity mapping should be returned, duplicate key error ignored")
 }
 
-// --- genre_processor: construction without an optional repository ---
-
 func TestGenreProcessor_LoadCacheLocked_NilRepoInNew(t *testing.T) {
 	cfg := &MetadataConfig{
 		GenreReplacement: genreReplacementConfigView{Enabled: true},
@@ -180,14 +178,10 @@ func TestNewWordProcessor_NilConfigReturnsNil(t *testing.T) {
 	assert.Nil(t, result, "NewWordProcessor with nil config should return nil")
 }
 
-// --- ReloadReplacementCaches on nil Aggregator ---
-
 func TestAggregator_ReloadReplacementCaches_NilReceiver(t *testing.T) {
 	var a *Aggregator
 	a.ReloadReplacementCaches(context.Background()) // should not panic
 }
-
-// --- Aggregate with ContentID and various string fields ---
 
 func TestAggregate_AllStringFieldsFromMultipleSources(t *testing.T) {
 	cfg := &Config{
@@ -253,8 +247,6 @@ func TestAggregate_AllStringFieldsFromMultipleSources(t *testing.T) {
 	assert.Equal(t, 2023, movie.ReleaseYear)
 }
 
-// --- Aggregate: Rating with votes ---
-
 func TestAggregate_RatingFromPriority(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev", "dmm"},
@@ -283,8 +275,6 @@ func TestAggregate_RatingFromPriority(t *testing.T) {
 	assert.Equal(t, 100, movie.RatingVotes)
 }
 
-// --- Aggregate: Screenshots from priority ---
-
 func TestAggregate_ScreenshotsFromPriority(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev", "dmm"},
@@ -305,8 +295,6 @@ func TestAggregate_ScreenshotsFromPriority(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, movie.Screenshots, 2)
 }
-
-// --- Aggregate: Genres with replacement and filtering ---
 
 func TestAggregate_GenresWithReplacementAndFiltering(t *testing.T) {
 	cfg := &Config{
@@ -340,8 +328,6 @@ func TestAggregate_GenresWithReplacementAndFiltering(t *testing.T) {
 	assert.NotContains(t, genreNames, "feat.Special")
 }
 
-// --- Aggregate: Required field validation ---
-
 func TestAggregate_RequiredFieldValidation(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev"},
@@ -363,8 +349,6 @@ func TestAggregate_RequiredFieldValidation(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "required field")
 }
-
-// --- Aggregate: Actresses from multiple sources ---
 
 func TestAggregate_ActressesFromMultipleSources(t *testing.T) {
 	cfg := &Config{
@@ -406,8 +390,6 @@ func TestAggregate_ActressesFromMultipleSources(t *testing.T) {
 	assert.Equal(t, "https://example.com/thumb.jpg", movie.Actresses[0].ThumbURL)
 }
 
-// --- Aggregate: Unknown actress fallback ---
-
 func TestAggregate_UnknownActressFallback(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev"},
@@ -434,8 +416,6 @@ func TestAggregate_UnknownActressFallback(t *testing.T) {
 	require.Len(t, movie.Actresses, 1)
 	assert.Equal(t, "Unknown Actress", movie.Actresses[0].FirstName)
 }
-
-// --- Aggregate: Word replacement applied ---
 
 func TestAggregate_WordReplacementApplied(t *testing.T) {
 	cfg := &Config{
@@ -465,8 +445,6 @@ func TestAggregate_WordReplacementApplied(t *testing.T) {
 	assert.Contains(t, movie.Description, "GoodWord")
 }
 
-// --- Aggregate: SourceName and SourceURL from results ---
-
 func TestAggregate_SourceNameAndURL(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev"},
@@ -489,8 +467,6 @@ func TestAggregate_SourceNameAndURL(t *testing.T) {
 	assert.Equal(t, "https://r18.dev/videos/TEST-001", movie.SourceURL)
 }
 
-// --- Aggregate: CreatedAt and UpdatedAt are set ---
-
 func TestAggregate_CreatedAtUpdatedAtSet(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev"},
@@ -511,8 +487,6 @@ func TestAggregate_CreatedAtUpdatedAtSet(t *testing.T) {
 	assert.True(t, !movie.CreatedAt.Before(before), "CreatedAt should be >= test start time")
 }
 
-// --- AggregateWithPriority: custom priority overrides default ---
-
 func TestAggregateWithPriority_CustomPrioritySelectsSecond(t *testing.T) {
 	cfg := &Config{
 		ScrapersPriority: []string{"r18dev"},
@@ -529,8 +503,6 @@ func TestAggregateWithPriority_CustomPrioritySelectsSecond(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "From DMM", movie.Title, "custom priority should select DMM first")
 }
-
-// --- Aggregate: ShouldCropPoster from priority ---
 
 func TestAggregate_ShouldCropPoster(t *testing.T) {
 	cfg := &Config{
@@ -554,8 +526,6 @@ func TestAggregate_ShouldCropPoster(t *testing.T) {
 	assert.True(t, movie.Poster.ShouldCropPoster)
 	assert.Equal(t, "r18dev", aggResult.FieldSources["should_crop_poster"])
 }
-
-// --- Aggregate: ShouldCropPoster false (no field source entry) ---
 
 func TestAggregate_ShouldCropPosterFalse(t *testing.T) {
 	cfg := &Config{

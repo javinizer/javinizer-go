@@ -13,7 +13,6 @@ func TestMovieTagRepository_AddTag(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Test adding tag
 	err := repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	assert.NoError(t, err)
 
@@ -21,11 +20,9 @@ func TestMovieTagRepository_AddTag(t *testing.T) {
 	err = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	assert.Error(t, err, "Adding duplicate tag should fail")
 
-	// Test different tag same movie
 	err = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 	assert.NoError(t, err)
 
-	// Test same tag different movie
 	err = repo.AddTag(context.TODO(), "ABC-123", "Favorite")
 	assert.NoError(t, err)
 }
@@ -35,12 +32,10 @@ func TestMovieTagRepository_GetTagsForMovie(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add tags
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Uncensored")
 
-	// Get tags
 	tags, err := repo.GetTagsForMovie(context.TODO(), "IPX-535")
 	require.NoError(t, err)
 	assert.Len(t, tags, 3)
@@ -48,7 +43,6 @@ func TestMovieTagRepository_GetTagsForMovie(t *testing.T) {
 	assert.Contains(t, tags, "Watched")
 	assert.Contains(t, tags, "Uncensored")
 
-	// Test movie with no tags
 	tags, err = repo.GetTagsForMovie(context.TODO(), "NONEXISTENT")
 	require.NoError(t, err)
 	assert.Len(t, tags, 0)
@@ -59,7 +53,6 @@ func TestMovieTagRepository_RemoveTag(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add and remove tag
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 
@@ -81,12 +74,10 @@ func TestMovieTagRepository_RemoveAllTags(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add multiple tags
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Uncensored")
 
-	// Remove all tags
 	err := repo.RemoveAllTags(context.TODO(), "IPX-535")
 	assert.NoError(t, err)
 
@@ -103,7 +94,6 @@ func TestMovieTagRepository_GetMoviesWithTag(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add same tag to multiple movies
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	_ = repo.AddTag(context.TODO(), "ABC-123", "Favorite")
 	_ = repo.AddTag(context.TODO(), "XYZ-789", "Favorite")
@@ -145,12 +135,10 @@ func TestMovieTagRepository_ListAll(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, allTags, 2) // Two movies
 
-	// Check IPX-535 tags
 	assert.Len(t, allTags["IPX-535"], 2)
 	assert.Contains(t, allTags["IPX-535"], "Favorite")
 	assert.Contains(t, allTags["IPX-535"], "Watched")
 
-	// Check ABC-123 tags
 	assert.Len(t, allTags["ABC-123"], 2)
 	assert.Contains(t, allTags["ABC-123"], "Favorite")
 	assert.Contains(t, allTags["ABC-123"], "Uncensored")
@@ -167,7 +155,6 @@ func TestMovieTagRepository_GetUniqueTagsList(t *testing.T) {
 	_ = repo.AddTag(context.TODO(), "IPX-535", "Watched")
 	_ = repo.AddTag(context.TODO(), "XYZ-789", "Uncensored")
 
-	// Get unique tags
 	tags, err := repo.GetUniqueTagsList(context.TODO())
 	require.NoError(t, err)
 	assert.Len(t, tags, 3) // Favorite, Watched, Uncensored
@@ -175,7 +162,6 @@ func TestMovieTagRepository_GetUniqueTagsList(t *testing.T) {
 	assert.Contains(t, tags, "Watched")
 	assert.Contains(t, tags, "Uncensored")
 
-	// Test empty database
 	_ = repo.RemoveAllTags(context.TODO(), "IPX-535")
 	_ = repo.RemoveAllTags(context.TODO(), "ABC-123")
 	_ = repo.RemoveAllTags(context.TODO(), "XYZ-789")
@@ -190,7 +176,6 @@ func TestMovieTagRepository_CaseSensitivity(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add tags with different case
 	err := repo.AddTag(context.TODO(), "IPX-535", "Favorite")
 	assert.NoError(t, err)
 
@@ -213,7 +198,6 @@ func TestMovieTagRepository_TagsWithSpaces(t *testing.T) {
 
 	repo := NewMovieTagRepository(db)
 
-	// Add tags with spaces
 	err := repo.AddTag(context.TODO(), "IPX-535", "Best of 2023")
 	assert.NoError(t, err)
 

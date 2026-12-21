@@ -45,12 +45,10 @@ func TestRunHistoryListBatch_WithJob(t *testing.T) {
 	}
 	require.NoError(t, jobRepo.Create(ctx, job))
 
-	// Update organized_at
 	organized := now.Add(5 * time.Minute)
 	job.OrganizedAt = &organized
 	require.NoError(t, jobRepo.Update(ctx, job))
 
-	// Create operations
 	batchRepo := database.NewBatchFileOperationRepository(db)
 	require.NoError(t, batchRepo.Create(ctx, &models.BatchFileOperation{
 		BatchJobID:    "test-batch-1",
@@ -106,7 +104,6 @@ func TestRunHistoryListBatch_NoOperations(t *testing.T) {
 func TestRunHistoryRevert_InvalidConfig(t *testing.T) {
 	cmd := NewRevertCommand()
 	cmd.SetArgs([]string{"some-batch-id"})
-	// Use nonexistent config to trigger error
 	rootCmd := &cobra.Command{Use: "root"}
 	configPath := testutil.UnreachableConfigPath(t)
 	rootCmd.PersistentFlags().String("config", configPath, "config file")

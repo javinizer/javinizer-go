@@ -10,14 +10,12 @@ import (
 )
 
 func TestActressAliasRepository(t *testing.T) {
-	// Create in-memory database
 	cfg := &Config{Type: "sqlite", DSN: "file::memory:?cache=shared"}
 
 	db, err := New(cfg)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	// Run migrations
 	err = db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 
@@ -33,7 +31,6 @@ func TestActressAliasRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotZero(t, alias.ID)
 
-		// Find by alias name
 		found, err := repo.FindByAliasName(context.TODO(), "Yui Hatano")
 		require.NoError(t, err)
 		assert.Equal(t, "Hatano Yui", found.CanonicalName)
@@ -99,11 +96,9 @@ func TestActressAliasRepository(t *testing.T) {
 		err := repo.Create(context.TODO(), alias)
 		require.NoError(t, err)
 
-		// Delete
 		err = repo.Delete(context.TODO(), "Test Actress")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindByAliasName(context.TODO(), "Test Actress")
 		assert.Error(t, err, "Should not find deleted alias")
 	})

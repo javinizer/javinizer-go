@@ -100,7 +100,6 @@ func TestMergeActresses_NormalizedDeduplication(t *testing.T) {
 	// Should have 3 actresses (case/whitespace variants deduplicated)
 	assert.Len(t, result.Merged.Actresses, 3)
 
-	// Verify the unique actresses
 	actressNames := make(map[string]bool)
 	for _, actress := range result.Merged.Actresses {
 		key := strings.ToLower(actress.FirstName + " " + actress.LastName)
@@ -167,7 +166,6 @@ func TestMergeScreenshots_NormalizedDeduplication(t *testing.T) {
 	// Should have 3 screenshots (trailing slash/whitespace variants deduplicated)
 	assert.Len(t, result.Merged.Screenshots, 3)
 
-	// Verify unique screenshots
 	screenshotSet := make(map[string]bool)
 	for _, url := range result.Merged.Screenshots {
 		normalized := strings.TrimSpace(strings.TrimSuffix(url, "/"))

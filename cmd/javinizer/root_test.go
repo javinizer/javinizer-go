@@ -20,7 +20,6 @@ import (
 // Item 1: Root command initialization and structure tests
 
 func TestRootCommand_Properties(t *testing.T) {
-	// Test root command properties directly
 	assert.Equal(t, "javinizer", rootCmd.Use, "Root command Use should be 'javinizer'")
 	assert.Equal(t, "Javinizer - JAV metadata scraper and organizer", rootCmd.Short, "Root command Short description should match")
 	assert.Equal(t, "A metadata scraper and file organizer for Japanese Adult Videos (JAV)", rootCmd.Long, "Root command Long description should match")
@@ -28,7 +27,6 @@ func TestRootCommand_Properties(t *testing.T) {
 }
 
 func TestRootCommand_SubcommandCount(t *testing.T) {
-	// Test that all expected subcommands are registered
 	subcommands := rootCmd.Commands()
 
 	// Filter out built-in commands (help, completion)
@@ -43,7 +41,6 @@ func TestRootCommand_SubcommandCount(t *testing.T) {
 }
 
 func TestRootCommand_SubcommandNames(t *testing.T) {
-	// Test that all expected subcommands are present
 	expectedCommands := []string{"actress", "web", "app", "genre", "history", "info", "init", "logs", "profile", "scrape", "sort", "tag", "tui", "update", "upgrade", "version"}
 
 	subcommands := rootCmd.Commands()
@@ -119,7 +116,6 @@ func TestRootCommand_FlagPersistence(t *testing.T) {
 	// Pick a subcommand and verify persistent flags are inherited
 	for _, cmd := range subcommands {
 		if cmd.Name() == "info" {
-			// Check that persistent flags from root are available
 			configFlag := cmd.InheritedFlags().Lookup("config")
 			verboseFlag := cmd.InheritedFlags().Lookup("verbose")
 
@@ -137,14 +133,12 @@ func TestInitConfig_EnvironmentOverride(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "env-config.yaml")
 
-	// Create a valid config file
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = filepath.Join(tmpDir, "test.db")
 	testCfg.Logging.Output = filepath.Join(tmpDir, "logs")
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Set environment variable and cfgFile
 	t.Setenv("JAVINIZER_CONFIG", configPath)
 	originalCfgFile := cfgFile
 	cfgFile = "" // Reset to trigger env var logic
@@ -155,7 +149,6 @@ func TestInitConfig_EnvironmentOverride(t *testing.T) {
 	initConfig()
 	defer logging.InitLogger(&logging.Config{Level: "info", Format: "text", Output: "stdout"})
 
-	// Verify cfgFile was set from environment variable
 	assert.Equal(t, configPath, cfgFile, "cfgFile should be set from JAVINIZER_CONFIG env var")
 }
 
@@ -171,7 +164,6 @@ func TestInitConfig_VerboseFlagSetsDebug(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	originalVerbose := verboseFlag
 	defer func() {
@@ -179,11 +171,9 @@ func TestInitConfig_VerboseFlagSetsDebug(t *testing.T) {
 		verboseFlag = originalVerbose
 	}()
 
-	// Set verbose flag
 	cfgFile = configPath
 	verboseFlag = true
 
-	// Call initConfig
 	initConfig()
 	defer logging.InitLogger(&logging.Config{Level: "info", Format: "text", Output: "stdout"})
 
@@ -211,7 +201,6 @@ func TestInitConfig_ProxyValidation_EmptyURL(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 
@@ -244,7 +233,6 @@ func TestInitConfig_ProxyValidation_ValidURL(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 
@@ -266,7 +254,6 @@ func TestInitConfig_DownloadProxyValidation(t *testing.T) {
 	testCfg.Database.DSN = filepath.Join(tmpDir, "test.db")
 	testCfg.Logging.Output = filepath.Join(tmpDir, "logs")
 
-	// Test valid profile case
 	testCfg.Scrapers.Proxy.Enabled = true
 	testCfg.Scrapers.Proxy.DefaultProfile = "main"
 	testCfg.Scrapers.Proxy.Profiles = map[string]models.ProxyProfile{
@@ -279,13 +266,11 @@ func TestInitConfig_DownloadProxyValidation(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 
 	cfgFile = configPath
 
-	// Call initConfig
 	initConfig()
 	defer logging.InitLogger(&logging.Config{Level: "info", Format: "text", Output: "stdout"})
 
@@ -305,7 +290,6 @@ func TestInitConfig_UmaskValid(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 
@@ -331,7 +315,6 @@ func TestInitConfig_UmaskInvalid(t *testing.T) {
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 
@@ -351,21 +334,18 @@ func TestInitConfig_MultipleEnvironmentVariables(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "custom.db")
 	logDir := filepath.Join(tmpDir, "logs")
 
-	// Create a valid config file
 	testCfg := config.DefaultConfig(nil, nil)
 	testCfg.Database.DSN = dbPath
 	testCfg.Logging.Output = logDir
 	err := config.Save(testCfg, configPath)
 	require.NoError(t, err, "Failed to save test config")
 
-	// Set multiple environment variables
 	t.Setenv("JAVINIZER_CONFIG", configPath)
 	t.Setenv("LOG_LEVEL", "debug")
 	t.Setenv("JAVINIZER_DB", dbPath)
 	t.Setenv("JAVINIZER_LOG_DIR", logDir)
 	t.Setenv("JAVINIZER_HOME", tmpDir)
 
-	// Save original values
 	originalCfgFile := cfgFile
 	defer func() { cfgFile = originalCfgFile }()
 

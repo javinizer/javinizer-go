@@ -243,7 +243,6 @@ func TestHandleSettingsKeys_ToggleMoveFiles(t *testing.T) {
 
 	require.False(t, m.settingsMgr.snapshot.MoveFiles)
 
-	// Simulate pressing space at the Move Files row
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}})
 	m2 := updated.(*Model)
 

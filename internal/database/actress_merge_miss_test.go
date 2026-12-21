@@ -43,13 +43,11 @@ func TestActressMergeMiss_MoveMovieAssociations_NoMovies(t *testing.T) {
 func TestActressMergeMiss_MoveMovieAssociations_WithMovies(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Create source and target actresses
 	source := models.Actress{JapaneseName: "移動元女優", DMMID: 11111}
 	target := models.Actress{JapaneseName: "移動先女優", DMMID: 22222}
 	require.NoError(t, db.DB.Create(&source).Error)
 	require.NoError(t, db.DB.Create(&target).Error)
 
-	// Create movie associated with source actress
 	movie := &models.Movie{
 		ContentID:    "merge-move-cid",
 		ID:           "MERGE-MOVE",
@@ -94,7 +92,6 @@ func TestActressMergeMiss_MoveMovieAssociations_BothPresent(t *testing.T) {
 	require.NoError(t, db.DB.Create(&source).Error)
 	require.NoError(t, db.DB.Create(&target).Error)
 
-	// Create movie associated with BOTH actresses
 	movie := &models.Movie{
 		ContentID:    "merge-both-cid",
 		ID:           "MERGE-BOTH",
@@ -148,7 +145,6 @@ func TestActressMergeMiss_UpsertActressAliases_Normal(t *testing.T) {
 func TestActressMergeMiss_UpsertActressAliases_DuplicateAlias(t *testing.T) {
 	db := newDatabaseTestDB(t)
 
-	// Insert first alias
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		return upsertActressAliases(tx, []string{"dup-alias"}, "Canonical1")
 	})
@@ -172,13 +168,11 @@ func TestActressMergeMiss_Merge_DMMIDUniqueConstraint(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create two actresses with different DMMIDs
 	target := &models.Actress{JapaneseName: "マージ先", DMMID: 55555}
 	source := &models.Actress{JapaneseName: "マージ元", DMMID: 66666}
 	require.NoError(t, repo.Create(context.TODO(), target))
 	require.NoError(t, repo.Create(context.TODO(), source))
 
-	// Create a third actress with a conflicting DMMID
 	conflict := &models.Actress{JapaneseName: "コンフリクト", DMMID: 77777}
 	require.NoError(t, repo.Create(context.TODO(), conflict))
 
@@ -198,7 +192,6 @@ func TestActressMergeMiss_Merge_DMMIDSwap(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create target with no DMMID, source with DMMID
 	target := &models.Actress{JapaneseName: "スワップ先"}
 	source := &models.Actress{JapaneseName: "スワップ元", DMMID: 88888}
 	require.NoError(t, repo.Create(context.TODO(), target))

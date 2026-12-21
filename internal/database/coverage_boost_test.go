@@ -91,8 +91,6 @@ func TestNewWordReplacementRepository_Constructor(t *testing.T) {
 	require.NotNil(t, repo.BaseRepository)
 }
 
-// --- Close (75%) ---
-
 func TestDB_Close_DoubleClose(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 	db, err := New(cfg)
@@ -118,7 +116,6 @@ func TestActressTranslationRepository_UpsertTx_ExistingRecord(t *testing.T) {
 	actress := &models.Actress{DMMID: 77702, JapaneseName: "更新女優"}
 	require.NoError(t, db.Create(actress).Error)
 
-	// Create initial translation
 	tx := db.Begin()
 	translation := &models.ActressTranslation{
 		ActressID:    actress.ID,
@@ -142,7 +139,6 @@ func TestActressTranslationRepository_UpsertTx_ExistingRecord(t *testing.T) {
 	require.NoError(t, repo.UpsertTx(tx, updated))
 	require.NoError(t, tx.Commit().Error)
 
-	// Verify update
 	found, err := repo.FindByActressAndLanguage(context.Background(), actress.ID, "en")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated", found.FirstName)
@@ -156,7 +152,6 @@ func TestGenreTranslationRepository_UpsertTx_ExistingRecord(t *testing.T) {
 	genre := &models.Genre{Name: "Update Genre"}
 	require.NoError(t, db.Create(genre).Error)
 
-	// Create initial
 	tx := db.Begin()
 	translation := &models.GenreTranslation{
 		GenreID:    genre.ID,
@@ -183,8 +178,6 @@ func TestGenreTranslationRepository_UpsertTx_ExistingRecord(t *testing.T) {
 	assert.Equal(t, "Updated Name", found.Name)
 	assert.NotZero(t, found.ID, "ID should be preserved from existing record")
 }
-
-// --- Merge (78.8%) ---
 
 func TestActressRepository_Merge_SimpleNoConflicts(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -255,7 +248,6 @@ func TestActressRepository_Merge_WithAliasConsolidation(t *testing.T) {
 	assert.Contains(t, merged.Aliases, "SrcAlias1")
 	assert.Contains(t, merged.Aliases, "SrcAlias2")
 
-	// Verify alias records created
 	aliasRepo := NewActressAliasRepository(db)
 	aliases, err := aliasRepo.FindByCanonicalName(context.TODO(), "目標")
 	require.NoError(t, err)
@@ -266,8 +258,6 @@ func TestActressRepository_Merge_WithAliasConsolidation(t *testing.T) {
 	assert.True(t, aliasNames["SrcAlias1"], "SrcAlias1 should be in alias records")
 	assert.True(t, aliasNames["SrcAlias2"], "SrcAlias2 should be in alias records")
 }
-
-// --- ensureGenresExistTx (73.9%) ---
 
 func TestMovieRepository_EnsureGenresExistTx_NewGenres(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -287,7 +277,6 @@ func TestMovieRepository_EnsureGenresExistTx_NewGenres(t *testing.T) {
 		assert.NotZero(t, g.ID, "genre %q should have an ID after ensureGenresExistTx", genres[i].Name)
 	}
 
-	// Verify genres exist in DB
 	genreRepo := newGenreRepository(db)
 	for _, g := range genres {
 		found, err := genreRepo.FindOrCreate(context.Background(), g.Name)
@@ -334,8 +323,6 @@ func TestMovieRepository_EnsureGenresExistTx_ExistingGenresNotDuplicated(t *test
 	}
 }
 
-// --- SeedDefaultWordReplacements (75%) ---
-
 func TestSeedDefaultWordReplacements_Boost(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewWordReplacementRepository(db)
@@ -343,7 +330,6 @@ func TestSeedDefaultWordReplacements_Boost(t *testing.T) {
 	// Seed defaults
 	SeedDefaultWordReplacements(context.Background(), repo)
 
-	// Verify at least some defaults were seeded
 	replacements, err := repo.List(context.Background())
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(replacements), 10, "should seed default word replacements")
@@ -378,8 +364,6 @@ func TestIsDefaultWordReplacement_Boost(t *testing.T) {
 	assert.True(t, IsDefaultWordReplacement("F***"), "F*** is a default")
 	assert.False(t, IsDefaultWordReplacement("NotADefault"), "non-default should return false")
 }
-
-// --- Lock/Unlock (66.7%) ---
 
 func TestProcessMigrationLocker_LockUnlock(t *testing.T) {
 	locker := processMigrationLocker{}
@@ -426,8 +410,6 @@ func TestProcessMigrationLocker_LockIsBlocking(t *testing.T) {
 	require.NoError(t, locker.Unlock(context.Background(), nil))
 }
 
-// --- RunMigrationsOnStartup (70.2%) ---
-
 func TestRunMigrationsOnStartup_NilContext(t *testing.T) {
 	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
 	db, err := New(cfg)
@@ -444,7 +426,6 @@ func TestRunMigrationsOnStartup_Idempotent(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	// First run
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 
 	// Second run should be safe (no pending migrations)

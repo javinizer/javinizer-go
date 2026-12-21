@@ -18,7 +18,6 @@ func TestNewCommandStructureDeep(t *testing.T) {
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
 	assert.NotNil(t, cmd.Args, "Args validation should be set")
 
-	// Verify additional flags beyond what's tested in TestNewCommand
 	assert.NotNil(t, cmd.Flags().Lookup("force-overwrite"), "force-overwrite flag should be registered")
 	assert.NotNil(t, cmd.Flags().Lookup("preserve-nfo"), "preserve-nfo flag should be registered")
 	assert.NotNil(t, cmd.Flags().Lookup("show-merge-stats"), "show-merge-stats flag should be registered")

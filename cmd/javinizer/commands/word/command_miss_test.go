@@ -63,7 +63,6 @@ func TestRunWordList_EmptyAfterRemovingDefaults(t *testing.T) {
 		require.NoError(t, repo.Delete(context.Background(), r.Original))
 	}
 
-	// Now list should show "No word replacements configured"
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := NewCommand()
@@ -98,12 +97,10 @@ func TestRunWordRemove_InvalidConfig(t *testing.T) {
 func TestRunWordRemove_Success(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word first
 	addCmd := &cobra.Command{}
 	err := runWordAdd(addCmd, []string{"RemoveTest", "Replaced"}, configPath)
 	require.NoError(t, err)
 
-	// Remove it via cobra command to capture output
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
 	cmd := NewCommand()
@@ -149,7 +146,6 @@ func TestRunWordExport_ToFile(t *testing.T) {
 	err := rootCmd.Execute()
 	require.NoError(t, err)
 
-	// Verify file was created
 	fileData, err := os.ReadFile(exportPath)
 	require.NoError(t, err)
 	assert.True(t, len(fileData) > 0)
@@ -209,7 +205,6 @@ func TestRunWordImport_FileReadError(t *testing.T) {
 func TestRunWordImport_SkipsIdenticalExisting(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word
 	addCmd := &cobra.Command{}
 	err := runWordAdd(addCmd, []string{"SkipIdentical", "ReplacedVal"}, configPath)
 	require.NoError(t, err)
@@ -234,7 +229,6 @@ func TestRunWordImport_SkipsIdenticalExisting(t *testing.T) {
 func TestRunWordImport_UpsertsChangedReplacement(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word
 	addCmd := &cobra.Command{}
 	err := runWordAdd(addCmd, []string{"UpsertWord", "OldReplacement"}, configPath)
 	require.NoError(t, err)
@@ -302,12 +296,9 @@ func TestRunWordImport_WithIncludeDefaults(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- Verify list with populated data (tabwriter path) ---
-
 func TestRunWordList_WithData(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word first
 	addCmd := &cobra.Command{}
 	err := runWordAdd(addCmd, []string{"ListTestWord", "ListRepl"}, configPath)
 	require.NoError(t, err)
@@ -324,8 +315,6 @@ func TestRunWordList_WithData(t *testing.T) {
 	// Output via fmt.Println
 }
 
-// --- runWordExport stdout output (line 188) ---
-
 func TestRunWordExport_StdoutWithWriter(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
@@ -339,12 +328,9 @@ func TestRunWordExport_StdoutWithWriter(t *testing.T) {
 	assert.True(t, buf.Len() > 0)
 }
 
-// --- runWordList with empty list after removing defaults (full coverage) ---
-
 func TestRunWordList_EmptyViaCobra(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Remove all word replacements
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -368,12 +354,9 @@ func TestRunWordList_EmptyViaCobra(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- runWordAdd with upsert (duplicate original) ---
-
 func TestRunWordAdd_UpsertDuplicate(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word
 	cmd1 := &cobra.Command{}
 	err := runWordAdd(cmd1, []string{"UpsertTest", "FirstValue"}, configPath)
 	require.NoError(t, err)
@@ -383,7 +366,6 @@ func TestRunWordAdd_UpsertDuplicate(t *testing.T) {
 	err = runWordAdd(cmd2, []string{"UpsertTest", "SecondValue"}, configPath)
 	require.NoError(t, err)
 
-	// Verify the replacement was updated
 	cfg, err := config.Load(configPath)
 	require.NoError(t, err)
 	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
@@ -396,12 +378,9 @@ func TestRunWordAdd_UpsertDuplicate(t *testing.T) {
 	assert.Equal(t, "SecondValue", found.Replacement)
 }
 
-// --- runWordRemove via cobra command ---
-
 func TestRunWordRemove_ViaCobra(t *testing.T) {
 	configPath := setupMissTestDB(t)
 
-	// Add a word first
 	addCmd := &cobra.Command{}
 	err := runWordAdd(addCmd, []string{"CobraRemove", "Replaced"}, configPath)
 	require.NoError(t, err)

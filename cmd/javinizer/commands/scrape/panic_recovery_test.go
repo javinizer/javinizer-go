@@ -22,7 +22,6 @@ func TestRun_PanicRecovery(t *testing.T) {
 		t.Skip("integration test")
 	}
 
-	// Set up test config with in-memory DB
 	configContent := `
 config_version: 3
 database:

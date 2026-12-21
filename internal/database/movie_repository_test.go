@@ -47,7 +47,6 @@ func TestMovieRepository_Create(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify creation
 		found, err := repo.FindByID(context.TODO(), "IPX-001")
 		require.NoError(t, err)
 		assert.Equal(t, "IPX-001", found.ID)
@@ -64,7 +63,6 @@ func TestMovieRepository_Create(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify genres
 		found, err := repo.FindByID(context.TODO(), "IPX-002")
 		require.NoError(t, err)
 		assert.Len(t, found.Genres, 2)
@@ -79,7 +77,6 @@ func TestMovieRepository_Create(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify actresses
 		found, err := repo.FindByID(context.TODO(), "IPX-003")
 		require.NoError(t, err)
 		assert.Len(t, found.Actresses, 1)
@@ -96,13 +93,11 @@ func TestMovieRepository_Update(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Update movie
 		movie.Title = "Updated Title"
 		movie.Runtime = 150
 		err = repo.Update(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify update
 		found, err := repo.FindByID(context.TODO(), "IPX-010")
 		require.NoError(t, err)
 		assert.Equal(t, "Updated Title", found.Title)
@@ -185,7 +180,6 @@ func TestMovieRepository_Delete(t *testing.T) {
 		err = repo.Delete(context.TODO(), "IPX-040")
 		require.NoError(t, err)
 
-		// Verify deletion
 		_, err = repo.FindByID(context.TODO(), "IPX-040")
 		assert.Error(t, err)
 	})
@@ -199,11 +193,9 @@ func TestMovieRepository_Delete(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Delete should cascade to translations
 		err = repo.Delete(context.TODO(), "IPX-041")
 		require.NoError(t, err)
 
-		// Verify movie is deleted
 		_, err = repo.FindByID(context.TODO(), "IPX-041")
 		assert.Error(t, err)
 	})
@@ -219,19 +211,16 @@ func TestMovieRepository_List(t *testing.T) {
 	repo := NewMovieRepository(db)
 
 	t.Run("List with pagination", func(t *testing.T) {
-		// Create multiple movies
 		for i := 1; i <= 10; i++ {
 			movie := createTestMovie("IPX-050" + string(rune('0'+i)))
 			err := repo.Create(context.TODO(), movie)
 			require.NoError(t, err)
 		}
 
-		// Get first 5
 		movies, err := repo.List(context.TODO(), 5, 0)
 		require.NoError(t, err)
 		assert.Len(t, movies, 5)
 
-		// Get next 5
 		movies, err = repo.List(context.TODO(), 5, 5)
 		require.NoError(t, err)
 		assert.Len(t, movies, 5)
@@ -271,13 +260,11 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		// Wait a moment to ensure UpdatedAt would be different
 		time.Sleep(10 * time.Millisecond)
 
-		// Update via upsert
 		movie.Title = "Updated via Upsert"
 		movie.Runtime = 180
 		_, err = repo.Upsert(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify update
 		found, err := repo.FindByID(context.TODO(), "IPX-061")
 		require.NoError(t, err)
 		assert.Equal(t, "Updated via Upsert", found.Title)
@@ -293,7 +280,6 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Update with different genres
 		movie.Genres = []models.Genre{
 			{Name: "Drama"},
 			{Name: "Comedy"},
@@ -301,7 +287,6 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		_, err = repo.Upsert(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify genres replaced
 		found, err := repo.FindByID(context.TODO(), "IPX-062")
 		require.NoError(t, err)
 		assert.Len(t, found.Genres, 2)
@@ -315,14 +300,12 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		err := repo.Create(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Update with different actresses
 		movie.Actresses = []models.Actress{
 			{DMMID: 90002, JapaneseName: "Actress2", FirstName: "First2", LastName: "Last2"},
 		}
 		_, err = repo.Upsert(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify actresses replaced
 		found, err := repo.FindByID(context.TODO(), "IPX-063")
 		require.NoError(t, err)
 		assert.Len(t, found.Actresses, 1)
@@ -337,13 +320,11 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		_, err := repo.Upsert(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify translation
 		found, err := repo.FindByID(context.TODO(), "IPX-064")
 		require.NoError(t, err)
 		assert.Len(t, found.Translations, 1)
 		assert.Equal(t, "en", found.Translations[0].Language)
 
-		// Update translation
 		movie.Translations = []models.MovieTranslation{
 			{Language: "en", Title: "Updated English Title"},
 			{Language: "zh", Title: "Chinese Title"},
@@ -351,7 +332,6 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		_, err = repo.Upsert(context.TODO(), movie)
 		require.NoError(t, err)
 
-		// Verify translations updated
 		found, err = repo.FindByID(context.TODO(), "IPX-064")
 		require.NoError(t, err)
 		assert.Len(t, found.Translations, 2)
@@ -392,7 +372,6 @@ func TestMovieRepository_Upsert(t *testing.T) {
 		_, err = repo.Upsert(context.TODO(), movie2)
 		require.NoError(t, err)
 
-		// Verify actress data was updated
 		found, err := repo.FindByID(context.TODO(), "IPX-UPD-002")
 		require.NoError(t, err)
 		assert.Len(t, found.Actresses, 1)
@@ -440,13 +419,11 @@ func TestMovieRepository_EnsureGenresExist(t *testing.T) {
 		_, err = repo.Upsert(context.TODO(), movie2)
 		require.NoError(t, err)
 
-		// Verify both movies reference the same genre
 		found1, err := repo.FindByID(context.TODO(), "IPX-070")
 		require.NoError(t, err)
 		found2, err := repo.FindByID(context.TODO(), "IPX-071")
 		require.NoError(t, err)
 
-		// Check genres exist and have the same ID
 		if len(found1.Genres) > 0 && len(found2.Genres) > 0 {
 			assert.Equal(t, found1.Genres[0].ID, found2.Genres[0].ID)
 		} else {
@@ -476,7 +453,6 @@ func TestMovieRepository_EnsureGenresExist(t *testing.T) {
 		_, err := repo.Upsert(context.TODO(), movie1)
 		require.NoError(t, err)
 
-		// Verify the actress was created and is accessible
 		found, err := repo.FindByID(context.TODO(), "IPX-RACE-002")
 		require.NoError(t, err)
 		assert.Len(t, found.Actresses, 1)
@@ -525,11 +501,9 @@ func TestMovieRepository_EnsureActressesExist(t *testing.T) {
 		found2, err := repo.FindByID(context.TODO(), "IPX-081")
 		require.NoError(t, err)
 
-		// Check that actress exists
 		if len(found1.Actresses) > 0 && len(found2.Actresses) > 0 {
 			assert.Equal(t, found1.Actresses[0].ID, found2.Actresses[0].ID)
 		} else {
-			// Verify actress exists in database
 			actressRepo := NewActressRepository(db)
 			actress, err := actressRepo.FindByJapaneseName(context.TODO(), "Test Actress")
 			require.NoError(t, err)
@@ -552,7 +526,6 @@ func TestMovieRepository_EnsureActressesExist(t *testing.T) {
 		_, err = repo.Upsert(context.TODO(), movie2)
 		require.NoError(t, err)
 
-		// Verify actress exists in database
 		actressRepo := NewActressRepository(db)
 		actress, err := actressRepo.FindByJapaneseName(context.TODO(), "山田太郎")
 		require.NoError(t, err)
@@ -584,7 +557,6 @@ func TestMovieRepository_EnsureActressesExist(t *testing.T) {
 	})
 
 	t.Run("Actress data is merged when new data fills gaps", func(t *testing.T) {
-		// First movie creates actress with minimal data
 		movie1 := createTestMovie("IPX-089")
 		movie1.Actresses = []models.Actress{
 			{DMMID: 55555, JapaneseName: "テスト女優"},

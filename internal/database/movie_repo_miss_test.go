@@ -80,7 +80,6 @@ func TestMovieRepository_UpsertWithTranslations_ExistingByContentID(t *testing.T
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie := createTestMovie("IPX-200")
 	result1, err := repo.UpsertWithTranslations(context.TODO(), movie, nil, nil)
 	require.NoError(t, err)
@@ -103,7 +102,6 @@ func TestMovieRepository_UpsertWithTranslations_ExistingByID(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create movie with ContentID
 	movie := &models.Movie{
 		ContentID:    "customcid",
 		ID:           "CUSTOM-001",
@@ -185,7 +183,6 @@ func TestMovieRepository_SaveMovieWithAssociations(t *testing.T) {
 	movie.Genres = []models.Genre{{Name: "SaveGenre"}}
 	movie.Actresses = []models.Actress{{DMMID: 9100, JapaneseName: "SaveActress"}}
 
-	// Create first
 	_, err := repo.UpsertWithTranslations(context.TODO(), movie, nil, nil)
 	require.NoError(t, err)
 
@@ -518,7 +515,6 @@ func TestMovieRepository_Delete_EmptyContentID(t *testing.T) {
 	}
 	require.NoError(t, db.DB.Omit("Actresses", "Genres", "Translations").Create(&movie).Error)
 
-	// Now clear ContentID to test the empty check
 	require.NoError(t, db.DB.Model(&models.Movie{}).Where("content_id = ?", "del-empty-cid").Update("content_id", "").Error)
 
 	repo := NewMovieRepository(db)
@@ -540,7 +536,6 @@ func TestMovieRepositoryMiss_List(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create several movies
 	for _, id := range []string{"IPX-LIST-001", "IPX-LIST-002", "IPX-LIST-003"} {
 		movie := createTestMovie(id)
 		err := repo.Create(context.TODO(), movie)
@@ -561,7 +556,6 @@ func TestMovieRepository_UpsertWithTranslations_DuplicateKeyPath(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewMovieRepository(db)
 
-	// Create initial movie
 	movie1 := createTestMovie("IPX-DUPKEY")
 	movie1.Genres = []models.Genre{{Name: "DupGenre"}}
 	movie1.Actresses = []models.Actress{{DMMID: 9300, JapaneseName: "DupActress"}}

@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- FindByDMMID: negative DMMID (line 122) ---
-
 func TestActressRepository_FindByDMMID_Negative_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -20,8 +18,6 @@ func TestActressRepository_FindByDMMID_Negative_Partial(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid lookup")
 }
 
-// --- FindByDMMID: zero DMMID (line 122) ---
-
 func TestActressRepository_FindByDMMID_Zero_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -30,8 +26,6 @@ func TestActressRepository_FindByDMMID_Zero_Partial(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
-
-// --- Update: error path (line 167) ---
 
 func TestActressRepository_Update_Error_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -43,8 +37,6 @@ func TestActressRepository_Update_Error_Partial(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// --- FindByJapaneseName: not found (line 183) ---
-
 func TestActressRepository_FindByJapaneseName_NotFound_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -52,8 +44,6 @@ func TestActressRepository_FindByJapaneseName_NotFound_Partial(t *testing.T) {
 	_, err := repo.FindByJapaneseName(context.TODO(), "存在しない名前")
 	require.Error(t, err)
 }
-
-// --- FindByFirstNameLastName: not found (line 205) ---
 
 func TestActressRepository_FindByFirstNameLastName_NotFound_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -63,13 +53,10 @@ func TestActressRepository_FindByFirstNameLastName_NotFound_Partial(t *testing.T
 	require.Error(t, err)
 }
 
-// --- FindByJapaneseNameAndDMMID: both name and dmmID (line 218) ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_Both_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create an actress with both JapaneseName and DMMID
 	actress := &models.Actress{DMMID: 44444, JapaneseName: "両方テスト"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
 
@@ -77,8 +64,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_Both_Partial(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, 44444, found.DMMID)
 }
-
-// --- FindByJapaneseNameAndDMMID: name only (line 229) ---
 
 func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnly_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -92,8 +77,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_NameOnly_Partial(t *testin
 	assert.Equal(t, "名前のみテスト", found.JapaneseName)
 }
 
-// --- FindByJapaneseNameAndDMMID: dmmID only (line 241) ---
-
 func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnly_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -105,8 +88,6 @@ func TestActressRepository_FindByJapaneseNameAndDMMID_DMMIDOnly_Partial(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, 55555, found.DMMID)
 }
-
-// --- FindByJapaneseNameAndDMMID: neither (line 256) ---
 
 func TestActressRepository_FindByJapaneseNameAndDMMID_Neither_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -169,13 +150,10 @@ func TestActressRepository_ListCatalog_SortedSearchInvalidSort_Partial(t *testin
 	require.Error(t, err)
 }
 
-// --- Merge: DMMID unique constraint check (line 337) ---
-
 func TestActressRepository_Merge_DMMIDCheckNotErrRecordNotFound_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create target and source with DMMIDs
 	target := &models.Actress{DMMID: 60001, JapaneseName: "マージターゲット"}
 	require.NoError(t, repo.Create(context.TODO(), target))
 
@@ -212,8 +190,6 @@ func TestActressRepository_Merge_TempDMMIDZero_Partial(t *testing.T) {
 	assert.Equal(t, 60003, result.MergedActress.DMMID)
 }
 
-// --- Merge: DMMID temp update (line 347) ---
-
 func TestActressRepository_Merge_DMMIDTempUpdate_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -230,8 +206,6 @@ func TestActressRepository_Merge_DMMIDTempUpdate_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- Merge: duplicated key error (line 360) ---
 
 func TestActressRepository_Merge_DuplicatedKey_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -256,8 +230,6 @@ func TestActressRepository_Merge_DuplicatedKey_Partial(t *testing.T) {
 	require.NotNil(t, result)
 }
 
-// --- Merge: moveMovieAssociations error (line 369) ---
-
 func TestActressRepository_Merge_MoveAssociations_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -268,13 +240,10 @@ func TestActressRepository_Merge_MoveAssociations_Partial(t *testing.T) {
 	source := &models.Actress{JapaneseName: "移動ソース", FirstName: "MoveSource"}
 	require.NoError(t, repo.Create(context.TODO(), source))
 
-	// Merge should succeed even without associated movies
 	result, err := repo.Merge(context.TODO(), target.ID, source.ID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 0, result.UpdatedMovies)
 }
-
-// --- Merge: upsertActressAliases (line 373) ---
 
 func TestActressRepository_Merge_WithAliases_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -290,8 +259,6 @@ func TestActressRepository_Merge_WithAliases_Partial(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }
-
-// --- Merge: delete source actress (line 377) ---
 
 func TestActressRepository_Merge_DeleteSource_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -313,8 +280,6 @@ func TestActressRepository_Merge_DeleteSource_Partial(t *testing.T) {
 	require.Error(t, err)
 }
 
-// --- Merge: FindByID error after merge (line 388) ---
-
 func TestActressRepository_Merge_SuccessAndReload_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -330,8 +295,6 @@ func TestActressRepository_Merge_SuccessAndReload_Partial(t *testing.T) {
 	assert.Equal(t, target.ID, result.MergedActress.ID)
 	assert.Equal(t, source.ID, result.MergedFromID)
 }
-
-// --- Search: empty query (line 275+) ---
 
 func TestActressRepository_Search_EmptyQuery_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -359,13 +322,10 @@ func TestActressRepository_Search_NonEmptyQuery_Partial(t *testing.T) {
 	assert.True(t, len(results) > 0)
 }
 
-// --- FindOrCreate: existing actress found ---
-
 func TestActressRepository_FindOrCreate_Existing_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
-	// Create an actress
 	actress := &models.Actress{JapaneseName: "既存テスト", FirstName: "Existing"}
 	require.NoError(t, repo.Create(context.TODO(), actress))
 
@@ -377,8 +337,6 @@ func TestActressRepository_FindOrCreate_Existing_Partial(t *testing.T) {
 	assert.Equal(t, "既存テスト", newActress.JapaneseName)
 }
 
-// --- FindOrCreate: new actress ---
-
 func TestActressRepository_FindOrCreate_New_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
@@ -388,8 +346,6 @@ func TestActressRepository_FindOrCreate_New_Partial(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, uint(0), actress.ID)
 }
-
-// --- FindOrCreate: no JapaneseName ---
 
 func TestActressRepository_FindOrCreate_NoJapaneseName_Partial(t *testing.T) {
 	db := newDatabaseTestDB(t)

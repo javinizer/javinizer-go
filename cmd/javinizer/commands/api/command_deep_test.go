@@ -16,7 +16,6 @@ func TestNewCommandStructureDeep(t *testing.T) {
 	assert.NotEmpty(t, cmd.Short)
 	assert.NotNil(t, cmd.RunE, "RunE should be set")
 
-	// Verify flags beyond what's tested in TestNewCommand_Structure
 	hostFlag := cmd.Flags().Lookup("host")
 	require.NotNil(t, hostFlag, "host flag should be registered")
 

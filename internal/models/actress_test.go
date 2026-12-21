@@ -178,7 +178,6 @@ func TestActressCreation(t *testing.T) {
 			t.Parallel()
 			actress := tt.builder()
 
-			// Validate actress
 			err := validateActress(actress)
 
 			if tt.wantErr {
@@ -190,7 +189,6 @@ func TestActressCreation(t *testing.T) {
 			}
 
 			assert.NoError(t, err)
-			// Verify basic struct properties
 			if actress.DMMID != 0 {
 				assert.Greater(t, actress.DMMID, 0, "DMMID should be positive when set")
 			}

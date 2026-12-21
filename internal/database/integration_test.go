@@ -104,7 +104,6 @@ func TestIntegration_CrossTableIndependence(t *testing.T) {
 	bfoRepo := NewBatchFileOperationRepository(db)
 	eventRepo := NewEventRepository(db)
 
-	// Create history record
 	historyRecord := &models.History{
 		MovieID:   "TEST-001",
 		Operation: models.HistoryOpScrape,
@@ -112,7 +111,6 @@ func TestIntegration_CrossTableIndependence(t *testing.T) {
 	}
 	require.NoError(t, historyRepo.Create(context.TODO(), historyRecord))
 
-	// Create batch_file_operations record
 	bfoRecord := &models.BatchFileOperation{
 		BatchJobID:    "job-001",
 		OriginalPath:  "/source/file.mp4",
@@ -124,7 +122,6 @@ func TestIntegration_CrossTableIndependence(t *testing.T) {
 	}
 	require.NoError(t, bfoRepo.Create(context.TODO(), bfoRecord))
 
-	// Create event record
 	eventRecord := &models.Event{
 		EventType: models.EventCategoryScraper,
 		Severity:  models.SeverityInfo,
@@ -134,22 +131,18 @@ func TestIntegration_CrossTableIndependence(t *testing.T) {
 	}
 	require.NoError(t, eventRepo.Create(context.TODO(), eventRecord))
 
-	// Delete all events
 	cutoff := time.Now().UTC().Add(time.Hour) // future cutoff deletes everything
 	_, err := eventRepo.DeleteOlderThan(context.TODO(), cutoff)
 	require.NoError(t, err)
 
-	// Verify events are gone
 	eventCount, err := eventRepo.Count(context.TODO())
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), eventCount, "All events should be deleted")
 
-	// Verify history is still accessible
 	historyRecords, err := historyRepo.ListFiltered(context.TODO(), HistoryFilter{MovieID: "TEST-001"}, 0, 0)
 	require.NoError(t, err)
 	assert.Len(t, historyRecords, 1, "History record should still exist after events deletion")
 
-	// Verify batch_file_operations is still accessible
 	bfoRecords, err := bfoRepo.FindByBatchJobID(context.TODO(), "job-001")
 	require.NoError(t, err)
 	assert.Len(t, bfoRecords, 1, "BatchFileOperation record should still exist after events deletion")
@@ -163,7 +156,6 @@ func TestIntegration_BatchCentricQuery(t *testing.T) {
 
 	batchJobID := "batch-abc-123"
 
-	// Create history records with the same batch_job_id
 	for i := 0; i < 3; i++ {
 		record := &models.History{
 			MovieID:    "TEST-" + string(rune('A'+i)),
@@ -174,7 +166,6 @@ func TestIntegration_BatchCentricQuery(t *testing.T) {
 		require.NoError(t, repo.Create(context.TODO(), record))
 	}
 
-	// Create a history record with a different batch_job_id
 	isolatedRecord := &models.History{
 		MovieID:    "TEST-ISOLATED",
 		Operation:  models.HistoryOpScrape,
@@ -196,13 +187,11 @@ func TestIntegration_BatchCentricQuery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, results, 3, "Should return exactly 3 records for the batch")
 
-	// Verify all returned records have the correct batch_job_id
 	for _, h := range results {
 		require.NotNil(t, h.BatchJobID)
 		assert.Equal(t, batchJobID, *h.BatchJobID)
 	}
 
-	// Verify query with non-existent batch returns empty
 	emptyResults, err := repo.FindByBatchJobID(context.TODO(), "nonexistent")
 	require.NoError(t, err)
 	assert.Empty(t, emptyResults, "Non-existent batch should return empty")
@@ -236,7 +225,6 @@ func TestIntegration_EventEmission(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.TODO(), scraperEvent))
 
-	// Verify the event was stored with correct fields
 	events, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper}, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, events, 1, "Should have exactly one scraper event")
@@ -254,7 +242,6 @@ func TestIntegration_EventEmission(t *testing.T) {
 	assert.Equal(t, "ABC-123", contextData["movie_id"])
 	assert.Equal(t, "https://example.com/abc-123", contextData["url"])
 
-	// Simulate organize and system events
 	organizeEvent := &models.Event{
 		EventType: models.EventCategoryOrganize,
 		Severity:  models.SeverityInfo,
@@ -274,7 +261,6 @@ func TestIntegration_EventEmission(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.TODO(), systemEvent))
 
-	// Verify all three event types are stored
 	totalCount, err := repo.Count(context.TODO())
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), totalCount, "Should have 3 events total")
@@ -291,7 +277,6 @@ func TestIntegration_EventEmission(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), systemCount, "Should have 1 system event")
 
-	// Verify combined type+severity query works
 	infoScraperEvents, err := repo.FindFiltered(context.TODO(), EventFilter{EventType: models.EventCategoryScraper, Severity: models.SeverityInfo}, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, infoScraperEvents, 1, "Should have 1 info-level scraper event")
@@ -303,11 +288,9 @@ func TestIntegration_EventEmission(t *testing.T) {
 func TestIntegration_ServerDependenciesSmokeTest(t *testing.T) {
 	db := newIntegrationTestDB(t)
 
-	// Verify the new repositories can be created from the same DB
 	bfoRepo := NewBatchFileOperationRepository(db)
 	eventRepo := NewEventRepository(db)
 
-	// Verify they work correctly
 	require.NoError(t, bfoRepo.Create(context.TODO(), &models.BatchFileOperation{
 		BatchJobID:    "smoke-test",
 		OriginalPath:  "/a",
@@ -326,7 +309,6 @@ func TestIntegration_ServerDependenciesSmokeTest(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	}))
 
-	// Verify both repos return data from the same DB
 	bfoResults, err := bfoRepo.FindByBatchJobID(context.TODO(), "smoke-test")
 	require.NoError(t, err)
 	assert.Len(t, bfoResults, 1)

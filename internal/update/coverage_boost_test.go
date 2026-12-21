@@ -63,7 +63,6 @@ func TestService_ForceCheck_ErrorWithCache(t *testing.T) {
 	store := newStateStore(statePath, defaultCheckInterval)
 	setTestState(store, &updateState{Version: "v1.0.0", CheckedAt: time.Now().UTC().Format(time.RFC3339), Source: UpdateSourceCached})
 
-	// Use a server that returns error
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 	}))
@@ -203,7 +202,6 @@ func TestService_BackgroundCheck_MockServer(t *testing.T) {
 	}
 
 	svc.BackgroundCheck(context.Background())
-	// Verify state was saved
 	state := getTestState(store)
 	require.NotNil(t, state)
 	assert.Equal(t, "v5.0.0", state.Version)

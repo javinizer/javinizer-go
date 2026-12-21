@@ -235,16 +235,12 @@ func TestRunBatchCommand_FilesFoundButNoMatchedIDs(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// --- NewDependencies: nil config error ---
-
 func TestNewDependencies_NilConfig_Error(t *testing.T) {
 	deps, err := NewDependencies(nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "config cannot be nil")
 	assert.Nil(t, deps)
 }
-
-// --- CoreDeps: Close with actual DB ---
 
 func TestCoreDeps_Close_WithDB(t *testing.T) {
 	cfg := &config.Config{
@@ -259,8 +255,6 @@ func TestCoreDeps_Close_WithDB(t *testing.T) {
 	err = deps.Close()
 	assert.NoError(t, err)
 }
-
-// --- RunBatchCommand: ScanAndMatch error path ---
 
 func TestRunBatchCommand_ScanError(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -287,8 +281,6 @@ func TestRunBatchCommand_ScanError(t *testing.T) {
 	_ = err
 }
 
-// --- RunBatchCommand: SummaryPrinter backward compat with files ---
-
 func TestRunBatchCommand_SummaryPrinterBackwardCompat_WithFiles(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping full-pipeline integration test in short mode")
@@ -297,7 +289,6 @@ func TestRunBatchCommand_SummaryPrinterBackwardCompat_WithFiles(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 
-	// Create a video file with a JAV ID pattern
 	videoFile := filepath.Join(tmpDir, "ABC-123.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)
@@ -347,8 +338,6 @@ func TestCoreDeps_SetConfig_GetConfig_RoundTrip(t *testing.T) {
 	assert.Equal(t, cfg2, deps.GetConfig())
 }
 
-// --- CoreDeps: ReplaceReloadable with real registry ---
-
 func TestCoreDeps_ReplaceReloadable_WithRealRegistry(t *testing.T) {
 	cfg := &config.Config{
 		Database: config.DatabaseConfig{
@@ -373,8 +362,6 @@ func TestCoreDeps_ReplaceReloadable_WithRealRegistry(t *testing.T) {
 	assert.NotEqual(t, oldReg, deps.GetRegistry())
 }
 
-// --- CoreDeps: ReplaceReloadable nil config panics ---
-
 func TestCoreDeps_ReplaceReloadable_NilConfigPanics(t *testing.T) {
 	deps := &CoreDeps{}
 	deps.config.Store(&config.Config{})
@@ -383,8 +370,6 @@ func TestCoreDeps_ReplaceReloadable_NilConfigPanics(t *testing.T) {
 		deps.ReplaceReloadable(nil, nil)
 	})
 }
-
-// --- CoreDeps: GetRegistry with valid registry ---
 
 // --- RunBatchCommand: runErr path (line 279-281) ---
 // This is hard to trigger directly since it requires a batch job to fail.
@@ -395,7 +380,6 @@ func TestRunBatchCommand_RunError_CancelledContext(t *testing.T) {
 	configPath := filepath.Join(tmpDir, "config.yaml")
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 
-	// Create a video file with a JAV ID pattern
 	videoFile := filepath.Join(tmpDir, "SSIS-001.mp4")
 	err := os.WriteFile(videoFile, []byte("fake video content"), 0644)
 	require.NoError(t, err)

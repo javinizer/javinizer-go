@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --- runHistoryList: filter by operation type ---
-
 func TestRunHistoryList_Miss3_FilterByOperation(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -49,8 +47,6 @@ func TestRunHistoryList_Miss3_FilterByOperation(t *testing.T) {
 	assert.Contains(t, output, "OP-001")
 }
 
-// --- runHistoryList: filter by status ---
-
 func TestRunHistoryList_Miss3_FilterByStatus(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -77,10 +73,6 @@ func TestRunHistoryList_Miss3_FilterByStatus(t *testing.T) {
 
 	assert.Contains(t, output, "ST-001")
 }
-
-// --- runHistoryList: empty result ---
-
-// --- runHistoryStats: with data ---
 
 func TestRunHistoryStats_Miss3_WithData(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -109,8 +101,6 @@ func TestRunHistoryStats_Miss3_WithData(t *testing.T) {
 	assert.Contains(t, output, "Total Operations:")
 }
 
-// --- runHistoryMovie: movie not found ---
-
 func TestRunHistoryMovie_Miss3_NotFound(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -128,8 +118,6 @@ func TestRunHistoryMovie_Miss3_NotFound(t *testing.T) {
 
 	assert.Contains(t, output, "No history found")
 }
-
-// --- runHistoryMovie: with dry run record ---
 
 func TestRunHistoryMovie_Miss3_DryRunRecord(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
@@ -161,8 +149,6 @@ func TestRunHistoryMovie_Miss3_DryRunRecord(t *testing.T) {
 	assert.Contains(t, output, "Dry Run")
 }
 
-// --- runHistoryClean: no records older than threshold ---
-
 func TestRunHistoryClean_Miss3_NoOldRecords(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -190,8 +176,6 @@ func TestRunHistoryClean_Miss3_NoOldRecords(t *testing.T) {
 	assert.Contains(t, output, "No records older")
 }
 
-// --- runHistoryListBatch: batch not found ---
-
 func TestRunHistoryListBatch_Miss3_NotFound(t *testing.T) {
 	configPath, db := setupMissTestDB(t)
 	defer db.Close()
@@ -205,8 +189,6 @@ func TestRunHistoryListBatch_Miss3_NotFound(t *testing.T) {
 	err := rootCmd.Execute()
 	assert.Error(t, err)
 }
-
-// --- runHistoryListBatch: batch with no operations ---
 
 func TestRunHistoryListBatch_Miss3_NoOperations(t *testing.T) {
 	configPath, db := setupMissTestDB(t)

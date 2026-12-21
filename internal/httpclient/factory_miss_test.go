@@ -60,7 +60,6 @@ func TestMiss_FlareSolverr_ResolveURL_SessionCreateFailFallback(t *testing.T) {
 		case "sessions.create":
 			createCount++
 			if createCount <= 1 {
-				// First session creation fails
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"status":"error","message":"create failed"}`))
 			} else {
@@ -203,7 +202,6 @@ func TestMiss_FlareSolverr_ResolveURLWithSession_CachedCookies(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok","session":"test-session"}`))
 		case "request.get":
-			// Return response WITHOUT cookies on first call
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>content</html>","cookies":[]},"session":"test-session"}`))
 		case "sessions.destroy":
@@ -222,7 +220,6 @@ func TestMiss_FlareSolverr_ResolveURLWithSession_CachedCookies(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Create a session and store cookies in it
 	fs.persistentSessionID = "test-session"
 	fs.sessions.Store("test-session", &flareSolverrSession{
 		Token:   "test-session",

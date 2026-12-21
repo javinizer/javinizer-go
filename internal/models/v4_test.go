@@ -90,7 +90,6 @@ func TestProxyRedactV4(t *testing.T) {
 		Profiles: map[string]ProxyProfile{"test": {URL: "http://user:pass@proxy.example.com:8080"}},
 	}
 	redacted := proxy.Redact()
-	// Verify redaction works on profiles
 	if p, ok := redacted.Profiles["test"]; ok {
 		// Credentials should be redacted (not contain plaintext user:pass)
 		assert.NotContains(t, p.URL, "user:pass")

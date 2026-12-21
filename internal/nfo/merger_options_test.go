@@ -11,7 +11,6 @@ import (
 
 // TestMergeMovieMetadataWithOptions_AllCombinations tests all 4 strategy combinations
 func TestMergeMovieMetadataWithOptions_AllCombinations(t *testing.T) {
-	// Setup test data
 	now := time.Now()
 
 	scraped := &models.Movie{
@@ -120,16 +119,13 @@ func TestMergeMovieMetadataWithOptions_AllCombinations(t *testing.T) {
 			require.NotNil(t, result)
 			require.NotNil(t, result.Merged)
 
-			// Check scalar fields
 			assert.Equal(t, tt.expectedTitle, result.Merged.Title, "Title should match expected for %s", tt.description)
 			assert.Equal(t, tt.expectedMaker, result.Merged.Maker, "Maker should match expected for %s", tt.description)
 
-			// Check array fields
 			assert.Len(t, result.Merged.Actresses, tt.actressCount, "Actress count should match for %s", tt.description)
 			assert.Len(t, result.Merged.Genres, tt.genreCount, "Genre count should match for %s", tt.description)
 			assert.Len(t, result.Merged.Screenshots, tt.screenshotCount, "Screenshot count should match for %s", tt.description)
 
-			// Verify stats make sense
 			assert.Greater(t, result.Stats.TotalFields, 0, "Should have counted fields")
 			if tt.scalarStrategy == PreferNFO {
 				assert.Greater(t, result.Stats.FromNFO, 0, "Should have fields from NFO")
@@ -262,11 +258,9 @@ func TestMergeMovieMetadataWithOptions_ArrayDeduplication(t *testing.T) {
 	result, err := MergeMovieMetadataWithOptions(scraped, nfoData, PreferNFO, true)
 	require.NoError(t, err)
 
-	// Check that arrays are merged without duplicates
 	assert.Len(t, result.Merged.Actresses, 3, "Should have 3 unique actresses (Yui Hatano appears once)")
 	assert.Len(t, result.Merged.Genres, 3, "Should have 3 unique genres (Drama appears once)")
 
-	// Verify the specific actresses
 	actressNames := make(map[string]bool)
 	for _, actress := range result.Merged.Actresses {
 		key := actress.FirstName + " " + actress.LastName
@@ -276,7 +270,6 @@ func TestMergeMovieMetadataWithOptions_ArrayDeduplication(t *testing.T) {
 	assert.True(t, actressNames["Akari Asagiri"], "Should have Akari Asagiri")
 	assert.True(t, actressNames["Mika Sumire"], "Should have Mika Sumire")
 
-	// Verify the specific genres
 	genreNames := make(map[string]bool)
 	for _, genre := range result.Merged.Genres {
 		genreNames[genre.Name] = true
