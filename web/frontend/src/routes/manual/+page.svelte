@@ -40,9 +40,7 @@
 	import ScraperSelector from '$lib/components/ScraperSelector.svelte';
 	import OfflineEvidenceOption from '$lib/components/OfflineEvidenceOption.svelte';
 	import { createProfilesQuery, createScrapersQuery } from '$lib/query/queries';
-	import { portalToBody } from '$lib/actions/portal';
-	import { fade, scale } from 'svelte/transition';
-	import { quintOut } from 'svelte/easing';
+	import Modal from '$lib/components/ui/Modal.svelte';
 
 	let snapshot: PendingScrape | null = $state(null);
 	let rows: ManualRow[] = $state([]);
@@ -414,20 +412,17 @@
 	</div>
 
 	<!-- Scraper selection + order modal -->
-	{#if showScraperModal}
-		<div
-			class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-			role="presentation"
-			use:portalToBody
-			in:fade|local={{ duration: 140 }}
-			out:fade|local={{ duration: 120 }}
-			onclick={(e) => { if (e.target === e.currentTarget) showScraperModal = false; }}
-			onkeydown={(e) => { if (e.key === 'Escape') showScraperModal = false; }}
-		>
-			<div class="w-full max-w-lg" in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }} out:scale|local={{ start: 1, opacity: 0.7, duration: 130, easing: quintOut }}>
-				<Card class="w-full flex flex-col max-h-[90vh]">
-					<div class="p-6 border-b flex items-center justify-between">
-						<h2 class="text-xl font-bold">{m.manual_scrapers_modal_title()}</h2>
+	<Modal
+		show={showScraperModal}
+		onClose={() => (showScraperModal = false)}
+		maxWidthClass="max-w-lg"
+		ariaLabelledBy="manual-scrapers-modal-title"
+		closeOnBackdrop={true}
+		closeOnEscape={true}
+	>
+		<Card class="w-full flex flex-col max-h-[90vh]">
+			<div class="p-6 border-b flex items-center justify-between">
+				<h2 id="manual-scrapers-modal-title" class="text-xl font-bold">{m.manual_scrapers_modal_title()}</h2>
 						<Button variant="ghost" size="icon" onclick={() => (showScraperModal = false)}>
 							{#snippet children()}
 								<X class="h-4 w-4" />
@@ -458,9 +453,7 @@
 						</div>
 					</div>
 				</Card>
-			</div>
-		</div>
-	{/if}
+	</Modal>
 {/if}
 
 <style>

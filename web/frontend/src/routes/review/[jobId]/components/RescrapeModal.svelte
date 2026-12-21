@@ -1,11 +1,9 @@
 <script lang="ts">
-	import { quintOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
 	import { LoaderCircle, RotateCcw, X } from 'lucide-svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import type { Scraper } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import ScraperSelector from '$lib/components/ScraperSelector.svelte';
 	import OfflineEvidenceOption from '$lib/components/OfflineEvidenceOption.svelte';
 	import * as m from '$lib/paraglide/messages';
@@ -51,23 +49,31 @@
 		if (rescraping) return;
 		show = false;
 	}
+
+	const presetCards = [
+		{ id: 'conservative' as const, label: m.browse_preset_conservative, desc: m.browse_preset_conservative_desc },
+		{ id: 'gap-fill' as const, label: m.browse_preset_gap_fill, desc: m.browse_preset_gap_fill_desc },
+		{ id: 'aggressive' as const, label: m.browse_preset_aggressive, desc: m.browse_preset_aggressive_desc }
+	];
+
+	const strategyCards: { value: ScalarStrategy; label: () => string; desc: () => string; fullWidth?: boolean }[] = [
+		{ value: 'prefer-nfo', label: m.browse_prefer_nfo, desc: m.review_prefer_nfo_desc },
+		{ value: 'prefer-scraper', label: m.browse_prefer_scraped, desc: m.browse_prefer_scraped_desc },
+		{ value: 'preserve-existing', label: m.browse_preserve_existing, desc: m.browse_preserve_existing_desc },
+		{ value: 'fill-missing-only', label: m.browse_fill_missing_only, desc: m.browse_fill_missing_only_desc },
+		{ value: '', label: m.review_replace_all, desc: m.review_replace_all_desc, fullWidth: true }
+	];
 </script>
 
-{#if show}
-	<div
-		class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-		use:portalToBody
-		in:fade|local={{ duration: 140 }}
-		out:fade|local={{ duration: 120 }}
-	>
-		<div
-			class="w-full max-w-lg"
-			in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }}
-			out:scale|local={{ start: 1, opacity: 0.7, duration: 130, easing: quintOut }}
-		>
-			<Card class="w-full flex flex-col max-h-[90vh]">
-				<div class="p-6 border-b flex items-center justify-between">
-					<h2 class="text-xl font-bold">
+<Modal
+	{show}
+	onClose={close}
+	maxWidthClass="max-w-lg"
+	ariaLabelledBy="rescrape-modal-title"
+>
+	<Card class="w-full flex flex-col max-h-[90vh]">
+		<div class="p-6 border-b flex items-center justify-between">
+			<h2 id="rescrape-modal-title" class="text-xl font-bold">
 					{#if bulkMovieCount}
 						{m.review_rescrape_movies_title({ count: bulkMovieCount })}
 					{:else}
@@ -160,83 +166,33 @@
 								{/if}
 							</div>
 							<div class="grid grid-cols-3 gap-2">
-								<button
-									onclick={() => onApplyPreset('conservative')}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapePreset === 'conservative' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_preset_conservative()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_preset_conservative_desc()}</div>
-								</button>
-								<button
-									onclick={() => onApplyPreset('gap-fill')}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapePreset === 'gap-fill' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_preset_gap_fill()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_preset_gap_fill_desc()}</div>
-								</button>
-								<button
-									onclick={() => onApplyPreset('aggressive')}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapePreset === 'aggressive' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_preset_aggressive()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_preset_aggressive_desc()}</div>
-								</button>
+								{#each presetCards as preset (preset.id)}
+									<button
+										onclick={() => onApplyPreset(preset.id)}
+										class="p-3 rounded-lg border-2 text-sm transition-all {rescrapePreset === preset.id ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
+									>
+										<div class="font-medium">{preset.label()}</div>
+										<div class="text-xs text-muted-foreground mt-1">{preset.desc()}</div>
+									</button>
+								{/each}
 							</div>
 						</div>
 
 						<div class="space-y-2">
 							<h4 class="text-sm font-medium">{m.review_or_choose_individual()}</h4>
 							<div class="grid grid-cols-2 gap-2">
-								<button
-									onclick={() => {
-										rescrapeScalarStrategy = 'prefer-nfo';
-										rescrapePreset = undefined;
-									}}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapeScalarStrategy === 'prefer-nfo' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_prefer_nfo()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.review_prefer_nfo_desc()}</div>
-								</button>
-								<button
-									onclick={() => {
-										rescrapeScalarStrategy = 'prefer-scraper';
-										rescrapePreset = undefined;
-									}}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapeScalarStrategy === 'prefer-scraper' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_prefer_scraped()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_prefer_scraped_desc()}</div>
-								</button>
-								<button
-									onclick={() => {
-										rescrapeScalarStrategy = 'preserve-existing';
-										rescrapePreset = undefined;
-									}}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapeScalarStrategy === 'preserve-existing' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_preserve_existing()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_preserve_existing_desc()}</div>
-								</button>
-								<button
-									onclick={() => {
-										rescrapeScalarStrategy = 'fill-missing-only';
-										rescrapePreset = undefined;
-									}}
-									class="p-3 rounded-lg border-2 text-sm transition-all {rescrapeScalarStrategy === 'fill-missing-only' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.browse_fill_missing_only()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.browse_fill_missing_only_desc()}</div>
-								</button>
-								<button
-									onclick={() => {
-										rescrapeScalarStrategy = '';
-										rescrapePreset = undefined;
-									}}
-									class="p-3 rounded-lg border-2 text-sm transition-all col-span-2 {rescrapeScalarStrategy === '' ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
-								>
-									<div class="font-medium">{m.review_replace_all()}</div>
-									<div class="text-xs text-muted-foreground mt-1">{m.review_replace_all_desc()}</div>
-								</button>
+								{#each strategyCards as strategy (strategy.value)}
+									<button
+										onclick={() => {
+											rescrapeScalarStrategy = strategy.value;
+											rescrapePreset = undefined;
+										}}
+										class="p-3 rounded-lg border-2 text-sm transition-all {strategy.fullWidth ? 'col-span-2' : ''} {rescrapeScalarStrategy === strategy.value ? 'border-primary bg-primary/5 font-medium' : 'border-border hover:border-primary/50'}"
+									>
+										<div class="font-medium">{strategy.label()}</div>
+										<div class="text-xs text-muted-foreground mt-1">{strategy.desc()}</div>
+									</button>
+								{/each}
 							</div>
 						</div>
 					</div>
@@ -264,6 +220,4 @@
 					</Button>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>

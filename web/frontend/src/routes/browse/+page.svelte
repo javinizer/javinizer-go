@@ -4,9 +4,9 @@
 	import { page } from '$app/stores';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { quintOut } from 'svelte/easing';
-	import { fade, scale, slide } from 'svelte/transition';
-	import { portalToBody } from '$lib/actions/portal';
+	import { slide, fade } from 'svelte/transition';
 	import FileBrowser from '$lib/components/FileBrowser.svelte';
+	import FolderBrowserModal from '$lib/components/FolderBrowserModal.svelte';
 	import ScraperSelector from '$lib/components/ScraperSelector.svelte';
 	import OfflineEvidenceOption from '$lib/components/OfflineEvidenceOption.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
@@ -343,60 +343,19 @@
 	</div>
 </div>
 
-{#if store.showDestinationBrowser}
-	<div class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" use:portalToBody in:fade|local={{ duration: 140 }} out:fade|local={{ duration: 120 }}>
-		<div class="bg-background rounded-lg shadow-xl max-w-4xl w-full max-h-[80vh] flex flex-col" in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }} out:scale|local={{ start: 1, opacity: 0.7, duration: 140, easing: quintOut }}>
-			<div class="p-6 border-b flex items-center justify-between">
-				<div>
-					<h2 class="text-xl font-bold">{m.browse_select_destination()}</h2>
-					<p class="text-sm text-muted-foreground mt-1">
-						{m.common_select_folder_desc()}
-					</p>
-				</div>
-				<button
-					onclick={store.cancelDestination}
-					class="text-muted-foreground hover:text-foreground transition-colors"
-				>
-					✕
-				</button>
-			</div>
-
-			<div class="flex-1 overflow-auto p-6">
-				<FileBrowser
-					initialPath={store.tempDestinationPath || store.destinationPath || store.initialPath}
-					onFileSelect={store.handleDestinationSelect}
-					onPathChange={store.handleDestinationPathChange}
-					multiSelect={false}
-					folderOnly={true}
-					whitelistPaths={store.config?.api?.security?.allowed_directories ?? []}
-				/>
-			</div>
-
-			<div class="p-6 border-t space-y-3">
-				<div class="flex items-center gap-2">
-					<span class="text-sm font-medium text-muted-foreground">{m.browse_selected_path()}</span>
-					<code
-						class="flex-1 px-3 py-1.5 bg-accent rounded text-sm font-mono text-foreground overflow-x-auto"
-					>
-						{store.tempDestinationPath || store.initialPath}
-					</code>
-				</div>
-				<div class="flex items-center justify-end gap-2">
-					<Button variant="outline" onclick={store.cancelDestination}>
-						{#snippet children()}
-							{m.common_cancel()}
-						{/snippet}
-					</Button>
-					<Button onclick={store.confirmDestination}>
-						{#snippet children()}
-							{m.browse_use_this_folder()}
-						{/snippet}
-					</Button>
-				</div>
-			</div>
-		</div>
-	</div>
-{/if}
+<FolderBrowserModal
+	show={store.showDestinationBrowser}
+	title={m.browse_select_destination()}
+	description={m.common_select_folder_desc()}
+	initialPath={store.tempDestinationPath || store.destinationPath || store.initialPath}
+	selectedPath={store.tempDestinationPath || store.initialPath}
+	confirmLabel={m.browse_use_this_folder()}
+	whitelistPaths={store.config?.api?.security?.allowed_directories ?? []}
+	onFileSelect={store.handleDestinationSelect}
+	onPathChange={store.handleDestinationPathChange}
+	onCancel={store.cancelDestination}
+	onConfirm={store.confirmDestination}
+/>
 
 <style>
 	.browse-enter > :global(*) {

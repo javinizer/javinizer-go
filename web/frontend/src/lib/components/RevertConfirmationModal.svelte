@@ -1,8 +1,6 @@
 <script lang="ts">
-	import { cubicOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
-	import { portalToBody } from '$lib/actions/portal';
 	import { AlertTriangle, LoaderCircle } from 'lucide-svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import * as m from '$lib/paraglide/messages';
@@ -39,29 +37,16 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') handleCancel(); }} />
-
-{#if open}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<div
-		class="fixed inset-0 bg-black/50 z-50"
-		use:portalToBody
-		in:fade|local={{ duration: 150 }}
-		out:fade|local={{ duration: 120 }}
-		onclick={handleCancel}
-		role="presentation"
-	>
-		<div
-			class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md p-4"
-			in:scale|local={{ start: 0.97, duration: 190, easing: cubicOut }}
-			out:scale|local={{ start: 1, opacity: 0.75, duration: 140, easing: cubicOut }}
-			onclick={(e) => e.stopPropagation()}
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="revert-modal-title"
-			tabindex="-1"
-		>
-			<Card class="w-full">
+<Modal
+	show={open}
+	onClose={handleCancel}
+	ariaLabelledBy="revert-modal-title"
+	maxWidthClass="max-w-md"
+	closeOnBackdrop={true}
+	closeOnEscape={true}
+	canCloseEscape={() => !reverting}
+>
+	<Card class="w-full">
 				<!-- Header -->
 				<div class="flex items-center gap-3 p-6 border-b">
 					<div class="flex items-center justify-center w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/30">
@@ -123,6 +108,4 @@
 					</Button>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>

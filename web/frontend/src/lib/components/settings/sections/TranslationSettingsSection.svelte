@@ -2,7 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { formatDate } from '$lib/i18n/format';
 	import type { Snippet } from 'svelte';
-	import { RefreshCw, ChevronDown, Check } from 'lucide-svelte';
+	import { RefreshCw, Check } from 'lucide-svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import TranslationModelPicker from '$lib/components/settings/TranslationModelPicker.svelte';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
@@ -12,7 +12,11 @@
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
 	import { apiClient } from '$lib/api/client';
 	import { getErrorMessage } from '$lib/utils';
-	import type { DeepLUsageResponse, SettingsConfig, TranslationConfig as TranslationConfigType, OpenAICompatibleTranslationConfig as OpenAICompatibleTranslationConfigType, AnthropicTranslationConfig as AnthropicTranslationConfigType, DeepLTranslationConfig as DeepLTranslationConfigType, GoogleTranslationConfig as GoogleTranslationConfigType, TranslationFieldsConfig as TranslationFieldsConfigType } from '$lib/api/types';
+	import type {
+		DeepLUsageResponse,
+		SettingsConfig,
+		TranslationConfig as TranslationConfigType
+	} from '$lib/api/types';
 
 	interface Props {
 		config: SettingsConfig;
@@ -48,6 +52,87 @@
 		deeplUsage && deeplUsage.character_limit > 0
 			? (deeplUsage.character_count / deeplUsage.character_limit) * 100
 			: 0
+	);
+
+	function ensureTranslation(): TranslationConfigType {
+		if (!config.metadata.translation) {
+			config.metadata.translation = {} as TranslationConfigType;
+		}
+		return config.metadata.translation;
+	}
+
+	type LLMProviderKey = 'openai' | 'openai_compatible' | 'anthropic';
+
+	function ensureProvider<K extends LLMProviderKey | 'deepl' | 'google'>(
+		key: K
+	): NonNullable<TranslationConfigType[K]> {
+		const t = ensureTranslation();
+		if (!t[key]) {
+			t[key] = {} as NonNullable<TranslationConfigType[K]>;
+		}
+		return t[key] as NonNullable<TranslationConfigType[K]>;
+	}
+
+	function ensureFields() {
+		const t = ensureTranslation();
+		if (!t.fields) t.fields = {};
+		return t.fields;
+	}
+
+	const llmProviders: {
+		provider: 'openai' | 'openai-compatible' | 'anthropic';
+		key: LLMProviderKey;
+		subsectionTitle: () => string;
+		baseUrlDesc: () => string;
+		defaultBaseUrl: string;
+		defaultModel: string;
+		modelPlaceholder: string;
+		apiKeyLabel: () => string;
+		apiKeyDesc: () => string;
+		requiresKeyForModels: boolean;
+		showThinking?: boolean;
+	}[] = [
+		{
+			provider: 'openai',
+			key: 'openai',
+			subsectionTitle: m.settings_translation_openai_subsection,
+			baseUrlDesc: m.settings_translation_openai_base_url_desc,
+			defaultBaseUrl: 'https://api.openai.com/v1',
+			defaultModel: 'gpt-4o-mini',
+			modelPlaceholder: 'gpt-4o-mini',
+			apiKeyLabel: m.settings_translation_api_key_label,
+			apiKeyDesc: () => 'OpenAI API key',
+			requiresKeyForModels: true
+		},
+		{
+			provider: 'openai-compatible',
+			key: 'openai_compatible',
+			subsectionTitle: m.settings_translation_openai_compatible_subsection,
+			baseUrlDesc: m.settings_translation_openai_compatible_base_url_desc,
+			defaultBaseUrl: 'http://localhost:11434/v1',
+			defaultModel: '',
+			modelPlaceholder: 'llama3',
+			apiKeyLabel: m.settings_translation_openai_compatible_api_key_label,
+			apiKeyDesc: m.settings_translation_openai_compatible_api_key_desc,
+			requiresKeyForModels: false,
+			showThinking: true
+		},
+		{
+			provider: 'anthropic',
+			key: 'anthropic',
+			subsectionTitle: m.settings_translation_anthropic_subsection,
+			baseUrlDesc: m.settings_translation_anthropic_base_url_desc,
+			defaultBaseUrl: 'https://api.anthropic.com',
+			defaultModel: '',
+			modelPlaceholder: 'claude-sonnet-4-20250514',
+			apiKeyLabel: m.settings_translation_api_key_label,
+			apiKeyDesc: m.settings_translation_anthropic_api_key_desc,
+			requiresKeyForModels: true
+		}
+	];
+
+	const activeLLMProvider = $derived(
+		llmProviders.find((p) => p.provider === config.metadata.translation?.provider)
 	);
 
 	function formatNumber(n: number): string {
@@ -96,8 +181,7 @@
 			description={m.settings_translation_enable_desc()}
 			checked={config.metadata.translation?.enabled ?? false}
 			onchange={(val) => {
-				if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-				config.metadata.translation!.enabled = val;
+				ensureTranslation().enabled = val;
 			}}
 		/>
 
@@ -116,313 +200,191 @@
 	</SettingsSubsection>
 
 	{#if !profileMode}
-		{#if config.metadata.translation?.provider === 'openai'}
-		<SettingsSubsection title={m.settings_translation_openai_subsection()}>
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-				<FormTextInput
-					label={m.settings_translation_base_url_label()}
-					description={m.settings_translation_openai_base_url_desc()}
-					value={config.metadata.translation?.openai?.base_url ?? 'https://api.openai.com/v1'}
-					placeholder="https://api.openai.com/v1"
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.openai) config.metadata.translation!.openai = {};
-						config.metadata.translation!.openai.base_url = val.trim();
-					}}
-				/>
+		{#if activeLLMProvider}
+			{@const p = activeLLMProvider}
+			{@const cfg = config.metadata.translation?.[p.key]}
+			<SettingsSubsection title={p.subsectionTitle()}>
+				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+					<FormTextInput
+						label={m.settings_translation_base_url_label()}
+						description={p.baseUrlDesc()}
+						value={cfg?.base_url ?? p.defaultBaseUrl}
+						placeholder={p.defaultBaseUrl}
+						onchange={(val) => {
+							ensureProvider(p.key).base_url = val.trim();
+						}}
+					/>
 
-				<TranslationModelPicker
-					selectId="translation-openai-model-select"
-					inputId="translation-openai-model-input"
-					{inputClass}
-					{selectClass}
-					model={config.metadata.translation?.openai?.model}
-					defaultModel="gpt-4o-mini"
-					placeholder="gpt-4o-mini"
-					baseUrl={config.metadata.translation?.openai?.base_url ?? ''}
-					models={translationModelOptions}
-					fetching={fetchingTranslationModels}
-					fetchDisabled={
-						fetchingTranslationModels ||
-						!(config.metadata.translation?.openai?.base_url ?? '').trim() ||
-						!(config.metadata.translation?.openai?.api_key ?? '').trim()
-					}
-					onfetch={fetchTranslationModels}
-					onselect={(value) => {
-						config.metadata.translation!.openai!.model = value;
-					}}
-					oninput={(value) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.openai) config.metadata.translation!.openai = {};
-						config.metadata.translation!.openai.model = value.trim();
-					}}
-				/>
+					<TranslationModelPicker
+						selectId="translation-{p.key}-model-select"
+						inputId="translation-{p.key}-model-input"
+						{inputClass}
+						{selectClass}
+						model={cfg?.model}
+						defaultModel={p.defaultModel}
+						placeholder={p.modelPlaceholder}
+						baseUrl={cfg?.base_url ?? ''}
+						models={translationModelOptions}
+						fetching={fetchingTranslationModels}
+						fetchDisabled={
+							fetchingTranslationModels ||
+							!(cfg?.base_url ?? '').trim() ||
+							(p.requiresKeyForModels && !(cfg?.api_key ?? '').trim())
+						}
+						onfetch={fetchTranslationModels}
+						onselect={(value) => {
+							ensureProvider(p.key).model = value;
+						}}
+						oninput={(value) => {
+							ensureProvider(p.key).model = value.trim();
+						}}
+					/>
 
-				<FormTextInput
-					type="password"
-					label={m.settings_translation_api_key_label()}
-					description="OpenAI API key"
-					value={config.metadata.translation?.openai?.api_key ?? ''}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.openai) config.metadata.translation!.openai = {};
-						config.metadata.translation!.openai.api_key = val;
-					}}
-				/>
-			</fieldset>
-		</SettingsSubsection>
-	{:else if config.metadata.translation?.provider === 'openai-compatible'}
-		<SettingsSubsection title={m.settings_translation_openai_compatible_subsection()}>
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-				<FormTextInput
-					label={m.settings_translation_base_url_label()}
-					description={m.settings_translation_openai_compatible_base_url_desc()}
-					value={config.metadata.translation?.['openai_compatible']?.base_url ?? 'http://localhost:11434/v1'}
-					placeholder="http://localhost:11434/v1"
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!['openai_compatible']) config.metadata.translation!['openai_compatible'] = {} as OpenAICompatibleTranslationConfigType;
-						config.metadata.translation!['openai_compatible'].base_url = val.trim();
-					}}
-				/>
+					<FormTextInput
+						type="password"
+						label={p.apiKeyLabel()}
+						description={p.apiKeyDesc()}
+						value={cfg?.api_key ?? ''}
+						onchange={(val) => {
+							ensureProvider(p.key).api_key = val;
+						}}
+					/>
 
-				<TranslationModelPicker
-					selectId="translation-openai_compatible-model-select"
-					inputId="translation-openai_compatible-model-input"
-					{inputClass}
-					{selectClass}
-					model={config.metadata.translation?.['openai_compatible']?.model}
-					defaultModel=""
-					placeholder="llama3"
-					baseUrl={config.metadata.translation?.['openai_compatible']?.base_url ?? ''}
-					models={translationModelOptions}
-					fetching={fetchingTranslationModels}
-					fetchDisabled={
-						fetchingTranslationModels ||
-						!(config.metadata.translation?.['openai_compatible']?.base_url ?? '').trim()
-					}
-					onfetch={fetchTranslationModels}
-					onselect={(value) => {
-						config.metadata.translation!['openai_compatible']!.model = value;
-					}}
-					oninput={(value) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!['openai_compatible']) config.metadata.translation!['openai_compatible'] = {} as OpenAICompatibleTranslationConfigType;
-						config.metadata.translation!['openai_compatible'].model = value.trim();
-					}}
-				/>
-
-				<FormTextInput
-					type="password"
-					label={m.settings_translation_openai_compatible_api_key_label()}
-					description={m.settings_translation_openai_compatible_api_key_desc()}
-					value={config.metadata.translation?.['openai_compatible']?.api_key ?? ''}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!['openai_compatible']) config.metadata.translation!['openai_compatible'] = {} as OpenAICompatibleTranslationConfigType;
-						config.metadata.translation!['openai_compatible'].api_key = val;
-					}}
-				/>
-
-				<FormToggle
-					label={m.settings_translation_enable_thinking_label()}
-					description={m.settings_translation_enable_thinking_desc()}
-					checked={config.metadata.translation?.['openai_compatible']?.enable_thinking ?? false}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!['openai_compatible']) config.metadata.translation!['openai_compatible'] = {} as OpenAICompatibleTranslationConfigType;
-						config.metadata.translation!['openai_compatible'].enable_thinking = val;
-					}}
-				/>
-				
-			</fieldset>
-		</SettingsSubsection>
-	{:else if config.metadata.translation?.provider === 'anthropic'}
-		<SettingsSubsection title={m.settings_translation_anthropic_subsection()}>
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-				<FormTextInput
-					label={m.settings_translation_base_url_label()}
-					description={m.settings_translation_anthropic_base_url_desc()}
-					value={config.metadata.translation?.anthropic?.base_url ?? 'https://api.anthropic.com'}
-					placeholder="https://api.anthropic.com"
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.anthropic) config.metadata.translation!.anthropic = {} as AnthropicTranslationConfigType;
-						config.metadata.translation!.anthropic.base_url = val.trim();
-					}}
-				/>
-
-				<TranslationModelPicker
-					selectId="translation-anthropic-model-select"
-					inputId="translation-anthropic-model-input"
-					{inputClass}
-					{selectClass}
-					model={config.metadata.translation?.anthropic?.model}
-					defaultModel=""
-					placeholder="claude-sonnet-4-20250514"
-					baseUrl={config.metadata.translation?.anthropic?.base_url ?? ''}
-					models={translationModelOptions}
-					fetching={fetchingTranslationModels}
-					fetchDisabled={
-						fetchingTranslationModels ||
-						!(config.metadata.translation?.anthropic?.base_url ?? '').trim() ||
-						!(config.metadata.translation?.anthropic?.api_key ?? '').trim()
-					}
-					onfetch={fetchTranslationModels}
-					onselect={(value) => {
-						config.metadata.translation!.anthropic!.model = value;
-					}}
-					oninput={(value) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.anthropic) config.metadata.translation!.anthropic = {} as AnthropicTranslationConfigType;
-						config.metadata.translation!.anthropic.model = value.trim();
-					}}
-				/>
-
-				<FormTextInput
-					type="password"
-					label={m.settings_translation_api_key_label()}
-					description={m.settings_translation_anthropic_api_key_desc()}
-					value={config.metadata.translation?.anthropic?.api_key ?? ''}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.anthropic) config.metadata.translation!.anthropic = {} as AnthropicTranslationConfigType;
-						config.metadata.translation!.anthropic.api_key = val;
-					}}
-				/>
-			</fieldset>
-		</SettingsSubsection>
-	{:else if config.metadata.translation?.provider === 'deepl'}
-		<SettingsSubsection title={m.settings_translation_deepl_subsection()}>
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-				<div class="py-4 border-b border-border">
-					<label class="block text-sm font-medium mb-2" for="deepl-mode">{m.settings_translation_deepl_mode_label()}</label>
-					<select id="deepl-mode" bind:value={config.metadata.translation!.deepl!.mode} class={selectClass}>
-						<option value="free">{m.settings_translation_deepl_mode_free()}</option>
-						<option value="pro">{m.settings_translation_deepl_mode_pro()}</option>
-					</select>
-					<p class="text-xs text-muted-foreground mt-1">
-						{m.settings_translation_deepl_mode_desc()}
-					</p>
-				</div>
-
-				<FormTextInput
-					label={m.settings_translation_deepl_base_url_label()}
-					description={m.settings_translation_deepl_base_url_desc()}
-					value={config.metadata.translation?.deepl?.base_url ?? ''}
-					placeholder="https://api-free.deepl.com"
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.deepl) config.metadata.translation!.deepl = {} as DeepLTranslationConfigType;
-						config.metadata.translation!.deepl.base_url = val.trim();
-					}}
-				/>
-
-				<FormTextInput
-					type="password"
-					label={m.settings_translation_api_key_label()}
-					description={m.settings_translation_deepl_api_key_desc()}
-					value={config.metadata.translation?.deepl?.api_key ?? ''}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.deepl) config.metadata.translation!.deepl = {} as DeepLTranslationConfigType;
-						config.metadata.translation!.deepl.api_key = val;
-					}}
-				/>
-
-				<div class="py-4 border-b border-border">
-					<div class="flex items-center justify-between mb-3">
-						<div>
-							<h4 class="text-sm font-medium">{m.settings_translation_deepl_usage_heading()}</h4>
-							<p class="text-xs text-muted-foreground">{m.settings_translation_deepl_usage_desc()}</p>
-						</div>
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={fetchDeepLUsage}
-							disabled={
-								fetchingDeepLUsage ||
-								!(config.metadata.translation?.deepl?.api_key ?? '').trim()
-							}
-						>
-							{#snippet children()}
-								<RefreshCw class={`h-4 w-4 mr-2 ${fetchingDeepLUsage ? 'animate-spin' : ''}`} />
-								{fetchingDeepLUsage ? m.settings_translation_fetching() : m.common_refresh()}
-							{/snippet}
-						</Button>
+					{#if p.showThinking}
+						<FormToggle
+							label={m.settings_translation_enable_thinking_label()}
+							description={m.settings_translation_enable_thinking_desc()}
+							checked={config.metadata.translation?.openai_compatible?.enable_thinking ?? false}
+							onchange={(val) => {
+								ensureProvider('openai_compatible').enable_thinking = val;
+							}}
+						/>
+					{/if}
+				</fieldset>
+			</SettingsSubsection>
+		{:else if config.metadata.translation?.provider === 'deepl'}
+			<SettingsSubsection title={m.settings_translation_deepl_subsection()}>
+				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+					<div class="py-4 border-b border-border">
+						<label class="block text-sm font-medium mb-2" for="deepl-mode">{m.settings_translation_deepl_mode_label()}</label>
+						<select id="deepl-mode" bind:value={config.metadata.translation!.deepl!.mode} class={selectClass}>
+							<option value="free">{m.settings_translation_deepl_mode_free()}</option>
+							<option value="pro">{m.settings_translation_deepl_mode_pro()}</option>
+						</select>
+						<p class="text-xs text-muted-foreground mt-1">
+							{m.settings_translation_deepl_mode_desc()}
+						</p>
 					</div>
 
-					{#if deeplUsageError}
-						<p class="text-xs text-destructive mb-2">{deeplUsageError}</p>
-					{/if}
+					<FormTextInput
+						label={m.settings_translation_deepl_base_url_label()}
+						description={m.settings_translation_deepl_base_url_desc()}
+						value={config.metadata.translation?.deepl?.base_url ?? ''}
+						placeholder="https://api-free.deepl.com"
+						onchange={(val) => {
+							ensureProvider('deepl').base_url = val.trim();
+						}}
+					/>
 
-					{#if deeplUsage}
-						<div class="space-y-2">
-							<div class="flex items-center justify-between text-sm">
-								<span class="font-medium">{m.settings_translation_deepl_characters_used()}</span>
-								<span class="text-muted-foreground">
-									{formatNumber(deeplUsage.character_count)} / {formatNumber(deeplUsage.character_limit)}
-								</span>
+					<FormTextInput
+						type="password"
+						label={m.settings_translation_api_key_label()}
+						description={m.settings_translation_deepl_api_key_desc()}
+						value={config.metadata.translation?.deepl?.api_key ?? ''}
+						onchange={(val) => {
+							ensureProvider('deepl').api_key = val;
+						}}
+					/>
+
+					<div class="py-4 border-b border-border">
+						<div class="flex items-center justify-between mb-3">
+							<div>
+								<h4 class="text-sm font-medium">{m.settings_translation_deepl_usage_heading()}</h4>
+								<p class="text-xs text-muted-foreground">{m.settings_translation_deepl_usage_desc()}</p>
 							</div>
-							<div class="h-3 bg-secondary rounded-full overflow-hidden">
-								<div
-									class="h-full rounded-full transition-all duration-300 {usagePercentage > 90 ? 'bg-destructive' : usagePercentage > 70 ? 'bg-yellow-500' : 'bg-primary'}"
-									style="width: {Math.min(100, usagePercentage)}%"
-								></div>
-							</div>
-							<div class="flex items-center justify-between text-xs text-muted-foreground">
-								<span>{m.settings_translation_deepl_percent_used({ percent: usagePercentage.toFixed(1) })}</span>
-								<span>{m.settings_translation_deepl_remaining({ count: formatNumber(deeplUsage.character_limit - deeplUsage.character_count) })}</span>
-							</div>
-							{#if deeplUsage.start_time && deeplUsage.end_time}
-								<p class="text-xs text-muted-foreground">
-									{m.settings_translation_deepl_billing_period({ start: formatDate(deeplUsage.start_time), end: formatDate(deeplUsage.end_time) })}
-								</p>
-							{/if}
+							<Button
+								variant="outline"
+								size="sm"
+								onclick={fetchDeepLUsage}
+								disabled={
+									fetchingDeepLUsage ||
+									!(config.metadata.translation?.deepl?.api_key ?? '').trim()
+								}
+							>
+								{#snippet children()}
+									<RefreshCw class={`h-4 w-4 mr-2 ${fetchingDeepLUsage ? 'animate-spin' : ''}`} />
+									{fetchingDeepLUsage ? m.settings_translation_fetching() : m.common_refresh()}
+								{/snippet}
+							</Button>
 						</div>
-					{:else if !fetchingDeepLUsage && !deeplUsageError}
-						<p class="text-xs text-muted-foreground">{m.settings_translation_deepl_click_refresh()}</p>
-					{/if}
-				</div>
-			</fieldset>
-		</SettingsSubsection>
-	{:else if config.metadata.translation?.provider === 'google'}
-		<SettingsSubsection title={m.settings_translation_google_subsection()}>
-			<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
-				<div class="py-4 border-b border-border">
-					<label class="block text-sm font-medium mb-2" for="google-mode">{m.settings_translation_google_mode_label()}</label>
-					<select id="google-mode" bind:value={config.metadata.translation!.google!.mode} class={selectClass}>
-						<option value="free">{m.settings_translation_google_mode_free()}</option>
-						<option value="paid">{m.settings_translation_google_mode_paid()}</option>
-					</select>
-				</div>
 
-				<FormTextInput
-					label={m.settings_translation_deepl_base_url_label()}
-					description={m.settings_translation_google_base_url_desc()}
-					value={config.metadata.translation?.google?.base_url ?? ''}
-					placeholder="https://translation.googleapis.com"
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.google) config.metadata.translation!.google = {} as GoogleTranslationConfigType;
-						config.metadata.translation!.google.base_url = val.trim();
-					}}
-				/>
+						{#if deeplUsageError}
+							<p class="text-xs text-destructive mb-2">{deeplUsageError}</p>
+						{/if}
 
-				<FormTextInput
-					type="password"
-					label={m.settings_translation_api_key_label()}
-					description={m.settings_translation_google_api_key_desc()}
-					value={config.metadata.translation?.google?.api_key ?? ''}
-					disabled={config.metadata.translation?.google?.mode !== 'paid'}
-					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						if (!config.metadata.translation!.google) config.metadata.translation!.google = {} as GoogleTranslationConfigType;
-						config.metadata.translation!.google.api_key = val;
-					}}
-				/>
-			</fieldset>
-		</SettingsSubsection>
+						{#if deeplUsage}
+							<div class="space-y-2">
+								<div class="flex items-center justify-between text-sm">
+									<span class="font-medium">{m.settings_translation_deepl_characters_used()}</span>
+									<span class="text-muted-foreground">
+										{formatNumber(deeplUsage.character_count)} / {formatNumber(deeplUsage.character_limit)}
+									</span>
+								</div>
+								<div class="h-3 bg-secondary rounded-full overflow-hidden">
+									<div
+										class="h-full rounded-full transition-all duration-300 {usagePercentage > 90 ? 'bg-destructive' : usagePercentage > 70 ? 'bg-yellow-500' : 'bg-primary'}"
+										style="width: {Math.min(100, usagePercentage)}%"
+									></div>
+								</div>
+								<div class="flex items-center justify-between text-xs text-muted-foreground">
+									<span>{m.settings_translation_deepl_percent_used({ percent: usagePercentage.toFixed(1) })}</span>
+									<span>{m.settings_translation_deepl_remaining({ count: formatNumber(deeplUsage.character_limit - deeplUsage.character_count) })}</span>
+								</div>
+								{#if deeplUsage.start_time && deeplUsage.end_time}
+									<p class="text-xs text-muted-foreground">
+										{m.settings_translation_deepl_billing_period({ start: formatDate(deeplUsage.start_time), end: formatDate(deeplUsage.end_time) })}
+									</p>
+								{/if}
+							</div>
+						{:else if !fetchingDeepLUsage && !deeplUsageError}
+							<p class="text-xs text-muted-foreground">{m.settings_translation_deepl_click_refresh()}</p>
+						{/if}
+					</div>
+				</fieldset>
+			</SettingsSubsection>
+		{:else if config.metadata.translation?.provider === 'google'}
+			<SettingsSubsection title={m.settings_translation_google_subsection()}>
+				<fieldset disabled={!translationEnabled} class={`space-y-0 ${!translationEnabled ? 'opacity-60' : ''}`}>
+					<div class="py-4 border-b border-border">
+						<label class="block text-sm font-medium mb-2" for="google-mode">{m.settings_translation_google_mode_label()}</label>
+						<select id="google-mode" bind:value={config.metadata.translation!.google!.mode} class={selectClass}>
+							<option value="free">{m.settings_translation_google_mode_free()}</option>
+							<option value="paid">{m.settings_translation_google_mode_paid()}</option>
+						</select>
+					</div>
+
+					<FormTextInput
+						label={m.settings_translation_deepl_base_url_label()}
+						description={m.settings_translation_google_base_url_desc()}
+						value={config.metadata.translation?.google?.base_url ?? ''}
+						placeholder="https://translation.googleapis.com"
+						onchange={(val) => {
+							ensureProvider('google').base_url = val.trim();
+						}}
+					/>
+
+					<FormTextInput
+						type="password"
+						label={m.settings_translation_api_key_label()}
+						description={m.settings_translation_google_api_key_desc()}
+						value={config.metadata.translation?.google?.api_key ?? ''}
+						disabled={config.metadata.translation?.google?.mode !== 'paid'}
+						onchange={(val) => {
+							ensureProvider('google').api_key = val;
+						}}
+					/>
+				</fieldset>
+			</SettingsSubsection>
 		{/if}
 	{/if}
 
@@ -435,8 +397,7 @@
 					value={config.metadata.translation?.source_language ?? 'en'}
 					placeholder="en"
 					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						config.metadata.translation!.source_language = val.trim();
+						ensureTranslation().source_language = val.trim();
 					}}
 				/>
 
@@ -446,8 +407,7 @@
 					value={config.metadata.translation?.target_language ?? 'ja'}
 					placeholder="ja"
 					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						config.metadata.translation!.target_language = val.trim();
+						ensureTranslation().target_language = val.trim();
 					}}
 				/>
 
@@ -460,8 +420,7 @@
 						max={300}
 						unit={m.common_unit_seconds()}
 						onchange={(val) => {
-							if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-							config.metadata.translation!.timeout_seconds = val;
+							ensureTranslation().timeout_seconds = val;
 						}}
 					/>
 				{/if}
@@ -471,8 +430,7 @@
 					description={m.settings_translation_apply_primary_desc()}
 					checked={config.metadata.translation?.apply_to_primary ?? true}
 					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						config.metadata.translation!.apply_to_primary = val;
+						ensureTranslation().apply_to_primary = val;
 					}}
 				/>
 
@@ -481,8 +439,7 @@
 					description={m.settings_translation_overwrite_target_desc()}
 					checked={config.metadata.translation?.overwrite_existing_target ?? true}
 					onchange={(val) => {
-						if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-						config.metadata.translation!.overwrite_existing_target = val;
+						ensureTranslation().overwrite_existing_target = val;
 					}}
 				/>
 
@@ -506,9 +463,7 @@
 										type="checkbox"
 										checked={config.metadata.translation?.fields?.[field.key] !== false}
 										onchange={(e) => {
-											if (!config.metadata.translation) config.metadata.translation = {} as TranslationConfigType;
-											if (!config.metadata.translation!.fields) config.metadata.translation!.fields = {};
-											config.metadata.translation!.fields[field.key] = e.currentTarget.checked;
+											ensureFields()[field.key] = e.currentTarget.checked;
 										}}
 										class="peer h-4 w-4 rounded border-gray-300 text-primary focus:ring-2 focus:ring-primary disabled:opacity-50 cursor-pointer"
 									/>

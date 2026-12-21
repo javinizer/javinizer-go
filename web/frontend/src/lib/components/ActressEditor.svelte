@@ -4,15 +4,14 @@
 	import type { BeginCreditMutation } from '$lib/utils/credit-mutation';
 	import { flip } from 'svelte/animate';
 	import { quintOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
 	import { alertDialog, confirmDialog } from '$lib/stores/dialog.svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import { apiClient } from '$lib/api/client';
 	import type { Movie, Actress, ActressAliasGroup, MovieCredit } from '$lib/api/types';
 	import { formatActressName } from '$lib/utils/actress';
 	import { createConfigQuery } from '$lib/query/queries';
 	import Button from './ui/Button.svelte';
 	import Card from './ui/Card.svelte';
+	import Modal from './ui/Modal.svelte';
 	import { Plus, SquarePen, Trash2, X, Save, Search, GripVertical, ArrowUp, ArrowDown } from 'lucide-svelte';
 
 	interface Props {
@@ -822,10 +821,12 @@
 </div>
 
 <!-- Edit/Add Actress Modal -->
-{#if showEditModal}
-	<div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" use:portalToBody in:fade|local={{ duration: 140 }} out:fade|local={{ duration: 120 }}>
-		<div role="dialog" aria-modal="true" aria-labelledby="actress-editor-modal-title" in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }} out:scale|local={{ start: 1, opacity: 0.75, duration: 130, easing: quintOut }} class="w-full max-w-2xl">
-			<Card class="w-full flex flex-col max-h-[90vh]">
+<Modal
+	show={showEditModal}
+	maxWidthClass="max-w-2xl"
+	ariaLabelledBy="actress-editor-modal-title"
+>
+	<Card class="w-full flex flex-col max-h-[90vh]">
 			<!-- Header -->
 			<div class="p-6 border-b flex items-center justify-between">
 				<h2 id="actress-editor-modal-title" class="text-xl font-bold">
@@ -1035,6 +1036,4 @@
 				</Button>
 			</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>

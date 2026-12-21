@@ -3,10 +3,10 @@
 	import { cubicOut } from 'svelte/easing';
 	import { fade, fly, slide } from 'svelte/transition';
 	import { X, Info } from 'lucide-svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import { confirmDialog } from '$lib/stores/dialog.svelte';
 	import Card from '../ui/Card.svelte';
 	import Button from '../ui/Button.svelte';
+	import Modal from '../ui/Modal.svelte';
 	import DraggableList from './DraggableList.svelte';
 	import FieldRow from './FieldRow.svelte';
 	import type { SettingsConfig, ScraperSettings } from '$lib/api/types';
@@ -474,14 +474,19 @@
 </div>
 
 <!-- Field Editor Modal -->
-{#if editingField}
-	<div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 animate-fade-in" use:portalToBody>
-		<Card class="w-full max-w-md animate-scale-in">
+<Modal
+	show={!!editingField}
+	onClose={() => (editingField = null)}
+	maxWidthClass="max-w-md"
+	ariaLabelledBy="priority-field-editor-title"
+>
+	{#if editingField}
+		<Card class="w-full">
 			<div class="p-6 space-y-4">
 				<!-- Header -->
 				<div class="flex items-start justify-between">
 					<div>
-						<h3 class="text-lg font-semibold">
+						<h3 id="priority-field-editor-title" class="text-lg font-semibold">
 							{m.priority_edit_modal_title({ label: metadataFields.find((f) => f.key === editingField)?.label ?? '' })}
 						</h3>
 						<p class="text-sm text-muted-foreground mt-1">
@@ -583,35 +588,5 @@
 				</div>
 			</div>
 		</Card>
-	</div>
-{/if}
-
-<style>
-	@keyframes fade-in {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
-
-	@keyframes scale-in {
-		from {
-			transform: scale(0.95);
-			opacity: 0;
-		}
-		to {
-			transform: scale(1);
-			opacity: 1;
-		}
-	}
-
-	.animate-fade-in {
-		animation: fade-in 0.2s ease-out;
-	}
-
-	:global(.animate-scale-in) {
-		animation: scale-in 0.3s ease-out;
-	}
-</style>
+	{/if}
+</Modal>

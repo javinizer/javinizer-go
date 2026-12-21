@@ -18,6 +18,11 @@
 	let { config, badgeText, headerActions }: Props = $props();
 	const nfoEnabled = $derived(config?.metadata?.nfo?.enabled ?? true);
 
+	function ensureNfo() {
+		if (!config.metadata.nfo) config.metadata.nfo = {};
+		return config.metadata.nfo;
+	}
+
 	let lastConfigRef: SettingsConfig | null = null;
 	let tagDraft = $state('');
 	let creditsDraft = $state('');
@@ -69,8 +74,7 @@
 			description={m.settings_nfo_enable_desc()}
 			checked={config.metadata.nfo?.enabled ?? true}
 			onchange={(val) => {
-				if (!config.metadata.nfo) config.metadata.nfo = {};
-				config.metadata.nfo.enabled = val;
+				ensureNfo().enabled = val;
 			}}
 		/>
 
@@ -80,8 +84,7 @@
 				description={m.settings_nfo_per_file_desc()}
 				checked={config.metadata.nfo?.per_file ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.per_file = val;
+					ensureNfo().per_file = val;
 				}}
 			/>
 
@@ -93,8 +96,7 @@
 				showTagList={true}
 				tags={NFO_TITLE_TEMPLATE_TAGS}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.display_title = val;
+					ensureNfo().display_title = val;
 				}}
 			/>
 
@@ -104,8 +106,7 @@
 				value={config.metadata.nfo?.filename_template ?? '<ID>'}
 				placeholder="<ID>"
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.filename_template = val;
+					ensureNfo().filename_template = val;
 				}}
 			/>
 		</fieldset>
@@ -118,8 +119,7 @@
 				description={m.settings_nfo_first_name_order_desc()}
 				checked={config.metadata.nfo?.first_name_order ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.first_name_order = val;
+					ensureNfo().first_name_order = val;
 				}}
 			/>
 
@@ -128,8 +128,7 @@
 				description={m.settings_nfo_japanese_actress_desc()}
 				checked={config.metadata.nfo?.actress_language_ja ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.actress_language_ja = val;
+					ensureNfo().actress_language_ja = val;
 				}}
 			/>
 
@@ -138,8 +137,7 @@
 				description={m.settings_nfo_unknown_fallback_desc()}
 				checked={config.metadata.nfo?.unknown_actress_mode === 'fallback'}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.unknown_actress_mode = val ? 'fallback' : 'skip';
+					ensureNfo().unknown_actress_mode = val ? 'fallback' : 'skip';
 				}}
 			/>
 
@@ -150,8 +148,7 @@
 				value={config.metadata.nfo?.unknown_actress_text ?? 'Unknown'}
 				placeholder={m.settings_nfo_unknown_text_placeholder()}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.unknown_actress_text = val;
+					ensureNfo().unknown_actress_text = val;
 				}}
 			/>
 			{/if}
@@ -161,8 +158,7 @@
 				description={m.settings_nfo_actress_as_tag_desc()}
 				checked={config.metadata.nfo?.actress_as_tag ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.actress_as_tag = val;
+					ensureNfo().actress_as_tag = val;
 				}}
 			/>
 
@@ -171,8 +167,7 @@
 				description={m.settings_nfo_generic_role_desc()}
 				checked={config.metadata.nfo?.add_generic_role ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.add_generic_role = val;
+					ensureNfo().add_generic_role = val;
 				}}
 			/>
 
@@ -181,8 +176,7 @@
 				description={m.settings_nfo_alt_name_role_desc()}
 				checked={config.metadata.nfo?.alt_name_role ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.alt_name_role = val;
+					ensureNfo().alt_name_role = val;
 				}}
 			/>
 
@@ -191,8 +185,7 @@
 				description={m.settings_nfo_credited_name_desc()}
 				checked={config.metadata.nfo?.use_credited_name ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.use_credited_name = val;
+					ensureNfo().use_credited_name = val;
 				}}
 			/>
 		</fieldset>
@@ -205,8 +198,7 @@
 				description={m.settings_nfo_stream_details_desc()}
 				checked={config.metadata.nfo?.include_stream_details ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.include_stream_details = val;
+					ensureNfo().include_stream_details = val;
 				}}
 			/>
 
@@ -215,8 +207,7 @@
 				description={m.settings_nfo_fanart_desc()}
 				checked={config.metadata.nfo?.include_fanart ?? true}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.include_fanart = val;
+					ensureNfo().include_fanart = val;
 				}}
 			/>
 
@@ -225,8 +216,7 @@
 				description={m.settings_nfo_actress_images_desc()}
 				checked={config.metadata.nfo?.include_actress_images ?? true}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.include_actress_images = val;
+					ensureNfo().include_actress_images = val;
 				}}
 			/>
 
@@ -235,8 +225,7 @@
 				description={m.settings_nfo_trailer_desc()}
 				checked={config.metadata.nfo?.include_trailer ?? true}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.include_trailer = val;
+					ensureNfo().include_trailer = val;
 				}}
 			/>
 
@@ -246,8 +235,7 @@
 				value={config.metadata.nfo?.rating_source ?? 'r18dev'}
 				placeholder="r18dev"
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.rating_source = val;
+					ensureNfo().rating_source = val;
 				}}
 			/>
 		</fieldset>
@@ -260,8 +248,7 @@
 				description={m.settings_nfo_original_path_desc()}
 				checked={config.metadata.nfo?.include_originalpath ?? false}
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.include_originalpath = val;
+					ensureNfo().include_originalpath = val;
 				}}
 			/>
 
@@ -274,13 +261,11 @@
 				clickableTags={false}
 				onchange={(val) => {
 					tagDraft = val;
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.tag = parseCommaList(val);
+					ensureNfo().tag = parseCommaList(val);
 				}}
 				onblur={(val) => {
 					const parsed = parseCommaList(val);
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.tag = parsed;
+					ensureNfo().tag = parsed;
 					tagDraft = formatCommaList(parsed);
 				}}
 			/>
@@ -291,8 +276,7 @@
 				value={config.metadata.nfo?.tagline ?? ''}
 				placeholder=""
 				onchange={(val) => {
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.tagline = val;
+					ensureNfo().tagline = val;
 				}}
 			/>
 
@@ -303,13 +287,11 @@
 				placeholder={m.settings_nfo_credits_placeholder()}
 				onchange={(val) => {
 					creditsDraft = val;
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.credits = parseCommaList(val);
+					ensureNfo().credits = parseCommaList(val);
 				}}
 				onblur={(val) => {
 					const parsed = parseCommaList(val);
-					if (!config.metadata.nfo) config.metadata.nfo = {};
-					config.metadata.nfo.credits = parsed;
+					ensureNfo().credits = parsed;
 					creditsDraft = formatCommaList(parsed);
 				}}
 			/>
