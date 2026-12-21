@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
@@ -73,8 +72,7 @@ func TestVersionStatus(t *testing.T) {
 
 		deps := newTestVersionDeps(cfg)
 
-		router := gin.New()
-		router.GET("/version", versionStatus(deps.CoreDeps))
+		router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
 		req := httptest.NewRequest(http.MethodGet, "/version", nil)
 		rec := httptest.NewRecorder()
@@ -100,8 +98,7 @@ func TestVersionStatus(t *testing.T) {
 
 		deps := newTestVersionDeps(cfg)
 
-		router := gin.New()
-		router.GET("/version", versionStatus(deps.CoreDeps))
+		router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
 		req := httptest.NewRequest(http.MethodGet, "/version", nil)
 		rec := httptest.NewRecorder()
@@ -131,12 +128,9 @@ func TestVersionStatus(t *testing.T) {
 
 		deps := newTestVersionDeps(cfg)
 
-		router := gin.New()
-		router.GET("/version", versionStatus(deps.CoreDeps))
+		router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-		req := httptest.NewRequest(http.MethodGet, "/version", nil)
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performRequest(router, http.MethodGet, "/version", nil)
 
 		require.Equal(t, http.StatusOK, rec.Code)
 
@@ -162,12 +156,9 @@ func TestVersionCheck_EnabledNoCache(t *testing.T) {
 
 	deps := newTestVersionDeps(cfg)
 
-	router := gin.New()
-	router.POST("/version/check", versionCheck(deps.CoreDeps))
+	router := newTestRouter(http.MethodPost, "/version/check", versionCheck(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodPost, "/version/check", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodPost, "/version/check", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -197,8 +188,7 @@ func TestVersionCheck_CachedState(t *testing.T) {
 
 	deps := newTestVersionDeps(cfg)
 
-	router := gin.New()
-	router.POST("/version/check", versionCheck(deps.CoreDeps))
+	router := newTestRouter(http.MethodPost, "/version/check", versionCheck(deps.CoreDeps))
 
 	req := httptest.NewRequest(http.MethodPost, "/version/check", nil)
 	rec := httptest.NewRecorder()
@@ -237,12 +227,9 @@ func TestVersionStatus_ErrorState(t *testing.T) {
 
 	deps := newTestVersionDeps(cfg)
 
-	router := gin.New()
-	router.GET("/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/version", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodGet, "/version", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -262,12 +249,9 @@ func TestVersionCheck_Disabled(t *testing.T) {
 
 	deps := newTestVersionDeps(cfg)
 
-	router := gin.New()
-	router.POST("/version/check", versionCheck(deps.CoreDeps))
+	router := newTestRouter(http.MethodPost, "/version/check", versionCheck(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodPost, "/version/check", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodPost, "/version/check", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 

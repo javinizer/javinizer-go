@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -136,8 +135,7 @@ func TestUpdateBatchMoviePosterCrop_UsesJobTempDirAfterReload(t *testing.T) {
 	reloaded.System.TempDir = dirB
 	rt.SetConfig(reloaded)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(rt))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(rt))
 
 	w := postCrop(t, router, job, "TEMPDIR-001", contracts.PosterCropRequest{
 		X:      0,

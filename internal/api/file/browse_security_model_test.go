@@ -38,20 +38,14 @@ func newBrowseTestRouter(t *testing.T, allowedDirs []string) (*gin.Engine, strin
 func doBrowse(t *testing.T, router *gin.Engine, path, scope string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, _ := json.Marshal(contracts.BrowseRequest{Path: path, Scope: scope})
-	req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
 	return w
 }
 
 func doAutocomplete(t *testing.T, router *gin.Engine, path, scope string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, _ := json.Marshal(contracts.PathAutocompleteRequest{Path: path, Scope: scope})
-	req := httptest.NewRequest("POST", "/browse/autocomplete", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse/autocomplete", bytes.NewBuffer(body))
 	return w
 }
 

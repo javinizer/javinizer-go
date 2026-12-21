@@ -3,7 +3,6 @@ package actress
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -23,9 +22,7 @@ func TestActressAPIIncludeTranslationsNormalizesLanguage(t *testing.T) {
 	router.GET("/actresses/:id", getActress(deps))
 
 	for _, path := range []string{"/actresses?include_translations=%20EN%20", "/actresses/1?include_translations=%20eN%20"} {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
+		response := performRequest(router, http.MethodGet, path, nil)
 		require.Equal(t, http.StatusOK, response.Code)
 		if path == "/actresses?include_translations=%20EN%20" {
 			var body actressesResponse

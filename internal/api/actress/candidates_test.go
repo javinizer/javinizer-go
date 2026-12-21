@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -46,9 +45,7 @@ func TestListCandidatesExcludesVerified(t *testing.T) {
 	r2 := gin.New()
 	group2 := r2.Group("/")
 	RegisterRoutes(group2, group2, depsWithDB)
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/actresses/candidates", nil)
-	r2.ServeHTTP(w, req)
+	w := performRequest(r2, http.MethodGet, "/actresses/candidates", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
@@ -79,10 +76,7 @@ func TestPromoteCandidateEndpoint(t *testing.T) {
 	RegisterRoutes(group, group, deps)
 
 	body, _ := json.Marshal(map[string]string{"first_name": "Promoted", "last_name": "Candidate"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/actresses/candidates/"+itoa(uint(candidates[0].ID))+"/promote", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	r.ServeHTTP(w, req)
+	w := performJSONRequest(r, http.MethodPost, "/actresses/candidates/"+itoa(uint(candidates[0].ID))+"/promote", bytes.NewReader(body))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	promoted, err := repos.ActressRepo.FindByID(t.Context(), candidates[0].ID)
@@ -118,10 +112,7 @@ func TestResolveCollisionKeepIdentity(t *testing.T) {
 	RegisterRoutes(group, group, deps)
 
 	body, _ := json.Marshal(map[string]string{"resolution": "keep_identity"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/actresses/collisions/"+itoa(uint(open[0].ID))+"/resolve", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	r.ServeHTTP(w, req)
+	w := performJSONRequest(r, http.MethodPost, "/actresses/collisions/"+itoa(uint(open[0].ID))+"/resolve", bytes.NewReader(body))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
@@ -167,8 +158,7 @@ func TestCollisionEndpointsExposeAndEnforceAllowedResolutions(t *testing.T) {
 	root := router.Group("/")
 	RegisterRoutes(root, root, deps)
 
-	list := httptest.NewRecorder()
-	router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=allowed-actions", nil))
+	list := performRequest(router, http.MethodGet, "/actresses/collisions?movie_id=allowed-actions", nil)
 	require.Equal(t, http.StatusOK, list.Code)
 	var response struct {
 		Collisions []struct {
@@ -184,10 +174,7 @@ func TestCollisionEndpointsExposeAndEnforceAllowedResolutions(t *testing.T) {
 
 	body, err := json.Marshal(map[string]string{"resolution": models.CollisionResolutionKeepIdentity})
 	require.NoError(t, err)
-	rejected := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/actresses/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rejected, req)
+	rejected := performJSONRequest(router, http.MethodPost, "/actresses/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewReader(body))
 	require.Equal(t, http.StatusBadRequest, rejected.Code)
 	require.NoError(t, db.First(&collision, collision.ID).Error)
 	require.Equal(t, models.CollisionStatusOpen, collision.Status)
@@ -205,8 +192,7 @@ func TestListCollisionsResolutionPolicyFailures(t *testing.T) {
 		router := gin.New()
 		root := router.Group("/")
 		RegisterRoutes(root, root, deps)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=missing-db", nil))
+		response := performRequest(router, http.MethodGet, "/actresses/collisions?movie_id=missing-db", nil)
 		require.Equal(t, http.StatusInternalServerError, response.Code)
 		require.Contains(t, response.Body.String(), databaseNotConfiguredError)
 	})
@@ -223,8 +209,7 @@ func TestListCollisionsResolutionPolicyFailures(t *testing.T) {
 		router := gin.New()
 		root := router.Group("/")
 		RegisterRoutes(root, root, deps)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/actresses/collisions?movie_id=orphan-policy", nil))
+		response := performRequest(router, http.MethodGet, "/actresses/collisions?movie_id=orphan-policy", nil)
 		require.Equal(t, http.StatusInternalServerError, response.Code)
 		require.Contains(t, response.Body.String(), "load collision credit 999")
 	})
@@ -253,10 +238,7 @@ func TestResolveCollisionAdoptAliasOwnershipConflictReturns409(t *testing.T) {
 	RegisterRoutes(root, root, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	body, err := json.Marshal(map[string]string{"resolution": models.CollisionResolutionAdoptAlias})
 	require.NoError(t, err)
-	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/actresses/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(response, request)
+	response := performJSONRequest(router, http.MethodPost, "/actresses/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewReader(body))
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 
 	found, err := repos.ActressAliasRepo.FindByAliasName(t.Context(), "stage name")

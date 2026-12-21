@@ -3,10 +3,8 @@ package version
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
 	"github.com/stretchr/testify/assert"
@@ -47,12 +45,9 @@ func TestVersionCheck_DisabledConfig_Uncovered(t *testing.T) {
 
 	deps := newTestVersionDeps(cfg)
 
-	router := gin.New()
-	router.GET("/api/v1/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/api/v1/version", versionStatus(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/version", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/version", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

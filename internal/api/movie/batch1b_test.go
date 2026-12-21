@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -24,12 +22,9 @@ func (r *findByIDErrorRepo) FindByID(_ context.Context, _ string) (*models.Movie
 
 func TestGetMovie_DBErrorReturns500(t *testing.T) {
 	movieDeps := NewMovieDeps(&findByIDErrorRepo{err: errors.New("sqlite disk I/O error")})
-	router := gin.New()
-	router.GET("/movies/:id", getMovie(movieDeps))
+	router := newTestRouter(http.MethodGet, "/movies/:id", getMovie(movieDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/movies/IPX-535", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/movies/IPX-535", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }

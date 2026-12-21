@@ -3,11 +3,10 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -72,18 +71,14 @@ func TestRebase_PreviewUsesResultID(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/IPX-535.mp4", result)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{
 		Destination: "/output",
 	})
 
 	// Use the stable resultID, not the movieID
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/stable-result-uuid-001/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/stable-result-uuid-001/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code, "preview should succeed when using result_id routing")
 
@@ -124,15 +119,11 @@ func TestRebase_PreviewResultIDNotFound(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/IPX-535.mp4", result)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{Destination: "/output"})
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/nonexistent-result-id/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/nonexistent-result-id/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 404, w.Code, "nonexistent result_id should return 404")
 }

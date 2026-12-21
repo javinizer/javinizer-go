@@ -53,14 +53,10 @@ func TestDisplayTitlePreviewUsesAuthoritativeCreditsFromCreditlessDTO(t *testing
 	job := deps.JobStore.CreateJobBatch([]string{"preview.mp4"})
 	setJobResult(job, "preview.mp4", &resultstore.MovieResult{ResultID: "preview-result", FileMatchInfo: models.FileMatchInfo{MovieID: "MATCHER-ALIAS"}, Movie: &models.Movie{ContentID: movie.ContentID, ID: movie.ID, Title: "Snapshot"}})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(testkit.GetTestRuntime(deps)))
 	body, err := json.Marshal(contracts.DisplayTitlePreviewRequest{Movie: &contracts.MovieView{Code: movie.ContentID, ID: movie.ID, Title: "Edited"}})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/display-title-preview", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/display-title-preview", bytes.NewReader(body))
 	require.Equal(t, http.StatusOK, w.Code)
 	var response contracts.DisplayTitlePreviewResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
@@ -299,13 +295,9 @@ func TestAuthoritativePreviewFallbackAndDisplayError(t *testing.T) {
 	_, resolveErr = authoritativePreviewMovie(context.Background(), deps, job.GetID(), "missing-result", nil)
 	require.Equal(t, http.StatusNotFound, resolveErr.Status)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(testkit.GetTestRuntime(deps)))
 	body, err := json.Marshal(contracts.DisplayTitlePreviewRequest{Movie: &contracts.MovieView{Title: "Edited"}})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/batch/missing-job/results/result/display-title-preview", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/missing-job/results/result/display-title-preview", bytes.NewReader(body))
 	require.Equal(t, http.StatusNotFound, w.Code)
 }

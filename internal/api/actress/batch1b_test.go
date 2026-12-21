@@ -3,7 +3,6 @@ package actress
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -48,12 +47,9 @@ func TestListCandidates_PaginationValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &captureCandidatePaginationRepo{}
 			deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-			router := gin.New()
-			router.GET("/actresses/candidates", ListCandidates(deps))
+			router := newTestRouter(http.MethodGet, "/actresses/candidates", ListCandidates(deps))
 
-			req := httptest.NewRequest(http.MethodGet, "/actresses/candidates"+tc.query, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/actresses/candidates"+tc.query, nil)
 
 			require.Equal(t, http.StatusOK, w.Code)
 			assert.Equal(t, tc.wantLimit, repo.lastLimit)
@@ -79,10 +75,7 @@ func TestCandidates_ZeroIDRejected(t *testing.T) {
 
 	for _, tc := range paths {
 		t.Run(tc.path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, tc.path, strings.NewReader(tc.body))
 
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 		})

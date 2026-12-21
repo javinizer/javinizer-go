@@ -200,13 +200,9 @@ func TestFieldOverrideGeneric500(t *testing.T) {
 	mockJob.EXPECT().ApplyFieldOverrideWithRevisions(mock.Anything, "FO-9", "maker", "dmm").Return(nil, nil, nil, errors.New("plain boom"))
 	deps := createTestDeps(t, &config.Config{}, "")
 	deps.JobStore = &excludeEdgeStore{job: mockJob}
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 	payload, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
-	req := httptest.NewRequest(http.MethodPost, "/batch/job-any/results/FO-9/field-override", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/job-any/results/FO-9/field-override", bytes.NewReader(payload))
 	assert.Equal(t, 500, w.Code)
 }
 
@@ -215,11 +211,8 @@ func TestDeleteBatchJob_Untyped500(t *testing.T) {
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: errors.New("permission denied on job dir")}
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
-	req := httptest.NewRequest(http.MethodDelete, "/batch/job-x", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	w := performRequest(router, http.MethodDelete, "/batch/job-x", nil)
 	assert.Equal(t, 500, w.Code)
 	assert.Contains(t, w.Body.String(), "Failed to delete job")
 }
@@ -326,8 +319,7 @@ func fromURLFixtureRealJob(t *testing.T, movieID string) (*coreDepsOut, *worker.
 			WithSSRFCheck(func(string) error { return nil })
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(rt))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(rt))
 	return deps, job, router, imgSrv
 }
 

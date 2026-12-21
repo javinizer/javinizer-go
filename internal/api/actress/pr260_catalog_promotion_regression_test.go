@@ -76,10 +76,7 @@ func catalogUpdateBody() []byte {
 }
 
 func putCatalogActress(f catalogUpdateFixture) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPut, "/api/v1/actresses/"+itoa(f.actress.ID), bytes.NewReader(catalogUpdateBody()))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	f.router.ServeHTTP(response, request)
+	response := performJSONRequest(f.router, http.MethodPut, "/api/v1/actresses/"+itoa(f.actress.ID), bytes.NewReader(catalogUpdateBody()))
 	return response
 }
 
@@ -253,10 +250,7 @@ func TestPromoteCandidateOptionalBodyRejectsInvalidJSON(t *testing.T) {
 			router := gin.New()
 			v1 := router.Group("/api/v1")
 			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", strings.NewReader(body))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			response := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", strings.NewReader(body))
 			require.Equal(t, http.StatusBadRequest, response.Code)
 			stored, err := repos.ActressRepo.FindByID(t.Context(), candidate.ID)
 			require.NoError(t, err)
@@ -286,9 +280,7 @@ func TestPromoteCandidateEmptyBodyStatusContracts(t *testing.T) {
 		{"already verified", verified.ID, http.StatusConflict},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(test.id)+"/promote", nil)
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			response := performRequest(router, http.MethodPost, "/api/v1/actresses/candidates/"+itoa(test.id)+"/promote", nil)
 			require.Equal(t, test.want, response.Code, response.Body.String())
 		})
 	}

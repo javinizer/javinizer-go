@@ -62,10 +62,7 @@ func serveMovieRoute(t *testing.T, deps MovieDeps, method, route, target, body s
 	default:
 		router.POST(route, scrapeMovie(deps))
 	}
-	req := httptest.NewRequest(method, target, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, method, target, strings.NewReader(body))
 	return w
 }
 

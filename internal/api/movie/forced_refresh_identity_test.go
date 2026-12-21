@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type forcedAPISource struct{ mockScraperWithResults }
+type forcedAPISource struct {
+	*testkit.MockScraperWithResults
+	result *models.ScraperResult
+}
 
 func (s *forcedAPISource) Search(context.Context, string) (*models.ScraperResult, error) {
 	copy := *s.result
@@ -38,23 +40,20 @@ func TestForcedRefreshAPIConflictLeavesStoredMovieReadable(t *testing.T) {
 			require.NoError(t, err)
 			other, err := deps.Repos.MovieRepo.Upsert(ctx, &models.Movie{ID: "OTHER-101", ContentID: "different00101", Title: "Saved other"})
 			require.NoError(t, err)
-			source := &forcedAPISource{mockScraperWithResults{name: "r18dev", enabled: true, result: &models.ScraperResult{Source: "r18dev", ID: tc.id, ContentID: tc.content, Title: "Different content"}}}
+			res := &models.ScraperResult{Source: "r18dev", ID: tc.id, ContentID: tc.content, Title: "Different content"}
+			source := &forcedAPISource{MockScraperWithResults: testkit.NewMockScraperWithResults("r18dev", true, res, nil), result: res}
 			deps.CoreDeps.GetRegistry().RegisterInstance(source)
 			movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
 			router := gin.New()
 			router.POST("/movies/:id/rescrape", rescrapeMovie(movieDeps))
 			router.GET("/movies/:id", getMovie(movieDeps))
-			req := httptest.NewRequest(http.MethodPost, "/movies/REFRESH-101/rescrape", bytes.NewBufferString(`{"selected_scrapers":["r18dev"],"force":true}`))
-			req.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, req)
+			response := performJSONRequest(router, http.MethodPost, "/movies/REFRESH-101/rescrape", bytes.NewBufferString(`{"selected_scrapers":["r18dev"],"force":true}`))
 			assert.Equal(t, http.StatusInternalServerError, response.Code)
 			var rejected map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &rejected))
 			assert.Contains(t, string(rejected["error"]), database.ErrMovieContentIDConflict.Error())
 			assert.NotContains(t, rejected, "movie", "failed refresh must not expose a saveable conflicting candidate")
-			get := httptest.NewRecorder()
-			router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/movies/REFRESH-101", nil))
+			get := performRequest(router, http.MethodGet, "/movies/REFRESH-101", nil)
 			require.Equal(t, http.StatusOK, get.Code)
 			var read contracts.MovieResponse
 			require.NoError(t, json.Unmarshal(get.Body.Bytes(), &read))

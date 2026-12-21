@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -66,13 +65,9 @@ func TestRescrapeRejectsPendingJobCancelledAfterAdmission(t *testing.T) {
 	rt := core.NewAPIRuntime(&ownedDeps)
 	rt.SetConfig(cfg)
 	t.Cleanup(rt.Shutdown)
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(rt))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(rt))
 	rescrape := func() *httptest.ResponseRecorder {
-		request := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/stable/rescrape", strings.NewReader(`{"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
+		response := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/stable/rescrape", strings.NewReader(`{"selected_scrapers":["stub-no-poster"],"show_offline_evidence":true}`))
 		return response
 	}
 	response := rescrape()

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
@@ -28,8 +27,7 @@ func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {
 
 	organizeBatch := createJobWithWF(deps, cfg, []string{"/source/organize.mp4"}, applyplan.Default(applyplan.VideoOperationLeaveInPlace, ""))
 	setJobStatus(organizeBatch, models.JobStatusCompleted)
-	organizeRouter := gin.New()
-	organizeRouter.POST("/batch/:id/organize", organizeJob(rt))
+	organizeRouter := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(rt))
 	body, err := json.Marshal(contracts.OrganizeRequest{Destination: "/output"})
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/batch/"+organizeBatch.GetID()+"/organize", bytes.NewReader(body))
@@ -40,8 +38,7 @@ func TestOrganizeAndUpdateEndpointPlanConflicts(t *testing.T) {
 
 	updateJob := createJobWithWF(deps, cfg, []string{"/source/update.mp4"}, applyplan.Default(applyplan.VideoOperationRenameFile, ""))
 	setJobStatus(updateJob, models.JobStatusCompleted)
-	updateRouter := gin.New()
-	updateRouter.POST("/batch/:id/update", updateBatchJob(rt))
+	updateRouter := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(rt))
 	req = httptest.NewRequest(http.MethodPost, "/batch/"+updateJob.GetID()+"/update", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
@@ -56,8 +53,7 @@ func TestPreviewOrganizeErrorPaths(t *testing.T) {
 		deps := createTestDeps(t, cfg, "")
 		job := deps.JobStore.CreateJobBatch([]string{"/source/preview.mp4"})
 		setJobStatus(job, models.JobStatusCompleted)
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview/preview", bytes.NewBufferString(`{}`))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -78,8 +74,7 @@ func TestPreviewOrganizeErrorPaths(t *testing.T) {
 			Movie:         &models.Movie{ID: "FAIL-001", Title: "Failure"},
 			StartedAt:     time.Now(),
 		})
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 		body := []byte(`{"operation_mode":"in-place"}`)
 		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/failure/preview", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -101,8 +96,7 @@ func TestPreviewOrganizeErrorPaths(t *testing.T) {
 			Movie:         &models.Movie{ID: "CANCEL-001", Title: "Cancelled"},
 			StartedAt:     time.Now(),
 		})
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/cancelled/preview", bytes.NewBufferString(`{"operation_mode":"in-place"}`)).WithContext(ctx)

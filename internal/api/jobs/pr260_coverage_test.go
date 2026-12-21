@@ -3,7 +3,6 @@ package jobs
 import (
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -33,9 +32,7 @@ func TestJobHandlersRepositoryErrorsPR260(t *testing.T) {
 			deps := JobDeps{JobRepo: repo, AllowRevert: true}
 			router := gin.New()
 			router.Handle(test.method, test.route, test.build(deps))
-			request := httptest.NewRequest(test.method, test.path, nil)
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			response := performRequest(router, test.method, test.path, nil)
 			assert.Equal(t, http.StatusInternalServerError, response.Code)
 		})
 	}

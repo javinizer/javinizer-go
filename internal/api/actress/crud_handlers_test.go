@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -41,12 +39,9 @@ func TestListActresses_WithSearch(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 2, FirstName: "Ai", LastName: "Uehara", JapaneseName: "上原亜衣"}))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?q=Yui&limit=10&offset=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?q=Yui&limit=10&offset=0", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -64,12 +59,9 @@ func TestListActresses_NoSearch(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 2, FirstName: "Ai", LastName: "Uehara"}))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?limit=10&offset=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?limit=10&offset=0", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -86,12 +78,9 @@ func TestListActresses_WithSortBy(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 10, FirstName: "B", LastName: "Two"}))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?sort_by=dmm_id&sort_order=desc&limit=10", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?sort_by=dmm_id&sort_order=desc&limit=10", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -106,12 +95,9 @@ func TestListActresses_InvalidSort(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?sort_by=invalid_col&sort_order=asc", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?sort_by=invalid_col&sort_order=asc", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -134,12 +120,9 @@ func TestListActresses_WithTranslations(t *testing.T) {
 		ContentRepos:     database.ContentRepos{ActressRepo: repo},
 		TranslationRepos: database.TranslationRepos{ActressTranslationRepo: transRepo},
 	}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?include_translations=en&limit=10", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?include_translations=en&limit=10", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -157,12 +140,9 @@ func TestListActresses_TranslationRepoNil(t *testing.T) {
 
 	// No translation repo configured
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?include_translations=en&limit=10", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?include_translations=en&limit=10", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -179,12 +159,9 @@ func TestGetActress_Found(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), actress))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/"+toString(actress.ID), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/"+toString(actress.ID), nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -199,12 +176,9 @@ func TestGetActress_NotFound(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/99999", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/99999", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -213,12 +187,9 @@ func TestGetActress_InvalidID(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/abc", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/abc", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -240,12 +211,9 @@ func TestGetActress_WithTranslation(t *testing.T) {
 		ContentRepos:     database.ContentRepos{ActressRepo: repo},
 		TranslationRepos: database.TranslationRepos{ActressTranslationRepo: transRepo},
 	}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/"+toString(actress.ID)+"?include_translations=en", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/"+toString(actress.ID)+"?include_translations=en", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -264,12 +232,9 @@ func TestGetActress_TranslationBestEffort(t *testing.T) {
 
 	// No translation repo configured — should still succeed
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses/:id", getActress(deps))
+	router := newTestRouter(http.MethodGet, "/actresses/:id", getActress(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses/"+toString(actress.ID)+"?include_translations=en", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses/"+toString(actress.ID)+"?include_translations=en", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -282,8 +247,7 @@ func TestCreateActress_Handler(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.POST("/actresses", createActress(deps))
+	router := newTestRouter(http.MethodPost, "/actresses", createActress(deps))
 
 	payload := map[string]interface{}{
 		"dmm_id":        100,
@@ -296,10 +260,7 @@ func TestCreateActress_Handler(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/actresses", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/actresses", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 
@@ -316,8 +277,7 @@ func TestCreateActress_InvalidPayload(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.POST("/actresses", createActress(deps))
+	router := newTestRouter(http.MethodPost, "/actresses", createActress(deps))
 
 	// Missing required fields
 	payload := map[string]interface{}{
@@ -326,10 +286,7 @@ func TestCreateActress_InvalidPayload(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/actresses", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/actresses", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -341,8 +298,7 @@ func TestUpdateActress_Handler(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), existing))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.PUT("/actresses/:id", updateActress(deps))
+	router := newTestRouter(http.MethodPut, "/actresses/:id", updateActress(deps))
 
 	payload := map[string]interface{}{
 		"dmm_id":        200,
@@ -353,10 +309,7 @@ func TestUpdateActress_Handler(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/actresses/"+toString(existing.ID), bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/actresses/"+toString(existing.ID), bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -373,12 +326,9 @@ func TestDeleteActress_Handler(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), existing))
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.DELETE("/actresses/:id", deleteActress(deps))
+	router := newTestRouter(http.MethodDelete, "/actresses/:id", deleteActress(deps))
 
-	req := httptest.NewRequest(http.MethodDelete, "/actresses/"+toString(existing.ID), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/actresses/"+toString(existing.ID), nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -391,12 +341,9 @@ func TestListActresses_Empty(t *testing.T) {
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -418,12 +365,9 @@ func TestListActresses_PaginationWithSearch(t *testing.T) {
 	}
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
-	router := gin.New()
-	router.GET("/actresses", listActresses(deps))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(deps))
 
-	req := httptest.NewRequest(http.MethodGet, "/actresses?q=SearchTest&limit=2&offset=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/actresses?q=SearchTest&limit=2&offset=0", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

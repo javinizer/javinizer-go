@@ -29,10 +29,7 @@ func TestMergePolicyHTTPPreviewAndApply(t *testing.T) {
 			router.POST("/merge", mergeActresses(deps))
 			body := fmt.Sprintf(`{"target_id":%d,"source_id":%d,"policy":%q,"resolutions":{"first_name":"source"}}`, target.ID, source.ID, policy)
 			call := func(path string) *httptest.ResponseRecorder {
-				req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				router.ServeHTTP(w, req)
+				w := performJSONRequest(router, http.MethodPost, path, bytes.NewBufferString(body))
 				return w
 			}
 			w := call("/preview")
@@ -66,10 +63,7 @@ func TestMergePolicyHTTPRejectsInvalidOptions(t *testing.T) {
 	router.POST("/merge", mergeActresses(deps))
 	for _, path := range []string{"/preview", "/merge"} {
 		for _, option := range []string{`"policy":"invalid"`, `"resolutions":{"aliases":"source"}`, `"resolutions":{"last_name":"invalid"}`} {
-			req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{"target_id":1,"source_id":2,`+option+`}`))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, path, bytes.NewBufferString(`{"target_id":1,"source_id":2,`+option+`}`))
 			require.Equal(t, 400, w.Code, w.Body.String())
 		}
 	}

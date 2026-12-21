@@ -607,7 +607,7 @@ func TestNewServer_AllEndpointsAccessible(t *testing.T) {
 	}
 
 	registry := scraperutil.NewScraperRegistry()
-	registry.RegisterInstance(&mockScraper{name: "r18dev", enabled: true})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, nil))
 
 	// Use in-memory database for testing
 	dbCfg := &config.Config{

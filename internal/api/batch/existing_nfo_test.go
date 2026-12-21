@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -76,12 +75,9 @@ func setupExistingNFOJobWithResult(t *testing.T, cfg *config.Config, dir string,
 
 func callExistingNFOEndpoint(t *testing.T, rt *core.APIRuntime, jobID, resultID string) *httptest.ResponseRecorder {
 	t.Helper()
-	router := gin.New()
-	router.GET("/batch/:id/results/:resultId/existing-nfo", getExistingNFO(rt))
+	router := newTestRouter(http.MethodGet, "/batch/:id/results/:resultId/existing-nfo", getExistingNFO(rt))
 
-	req := httptest.NewRequest(http.MethodGet, "/batch/"+jobID+"/results/"+resultID+"/existing-nfo", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/batch/"+jobID+"/results/"+resultID+"/existing-nfo", nil)
 	return w
 }
 

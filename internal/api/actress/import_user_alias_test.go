@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -23,10 +22,7 @@ func TestImportUserAliasReplacementParity(t *testing.T) {
 					router.POST("/import", importActresses(deps))
 					router.PUT("/actresses/:id", updateActress(deps))
 					call := func(method, path, body string) string {
-						q := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-						q.Header.Set("Content-Type", "application/json")
-						w := httptest.NewRecorder()
-						router.ServeHTTP(w, q)
+						w := performJSONRequest(router, method, path, bytes.NewBufferString(body))
 						require.Equal(t, 200, w.Code, w.Body.String())
 						return w.Body.String()
 					}

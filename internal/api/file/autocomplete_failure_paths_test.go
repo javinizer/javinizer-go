@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/apperrors"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
@@ -31,12 +29,8 @@ func TestAutocompleteUnreadableDirectoryReturnsError(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{root}
 	payload, err := json.Marshal(contracts.PathAutocompleteRequest{Path: root + string(os.PathSeparator)})
 	require.NoError(t, err)
-	router := gin.New()
-	router.POST("/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
-	rec := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/autocomplete", strings.NewReader(string(payload)))
-	request.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, request)
+	router := newTestRouter(http.MethodPost, "/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
+	rec := performJSONRequest(router, http.MethodPost, "/autocomplete", strings.NewReader(string(payload)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.NotContains(t, rec.Body.String(), `"suggestions":`, "permission failure must not masquerade as an empty directory")
 }
@@ -50,12 +44,8 @@ func TestAutocompleteAppliesLimitAfterSorting(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{root}
 	payload, err := json.Marshal(contracts.PathAutocompleteRequest{Path: root + string(os.PathSeparator), Limit: 2})
 	require.NoError(t, err)
-	router := gin.New()
-	router.POST("/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
-	rec := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/autocomplete", strings.NewReader(string(payload)))
-	request.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, request)
+	router := newTestRouter(http.MethodPost, "/autocomplete", autocompletePath(testkit.GetTestRuntime(newTestDepsFromConfig(cfg))))
+	rec := performJSONRequest(router, http.MethodPost, "/autocomplete", strings.NewReader(string(payload)))
 	require.Equal(t, http.StatusOK, rec.Code)
 	var result contracts.PathAutocompleteResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))

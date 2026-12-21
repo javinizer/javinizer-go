@@ -2,10 +2,14 @@ package jobs
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -250,4 +254,110 @@ func seedRevertableJob(t *testing.T, deps *core.APIDeps, fs afero.Fs, movieIDs [
 	}
 
 	return jobID
+}
+
+type revertOpSpec struct {
+	movieID      string
+	originalPath string
+	newPath      string
+	seedFile     bool
+	content      string
+	revertStatus models.RevertStatusEnum
+}
+
+type revertJobOpts struct {
+	status      models.JobStatus
+	totalFiles  int
+	completed   int
+	destination string
+	startedAt   time.Time
+	organizedAt *time.Time
+	revertedAt  *time.Time
+	ops         []revertOpSpec
+}
+
+func seedRevertJob(t *testing.T, deps *core.APIDeps, fs afero.Fs, opts revertJobOpts) string {
+	t.Helper()
+
+	now := time.Now()
+	if opts.status == "" {
+		opts.status = models.JobStatusOrganized
+	}
+	if opts.destination == "" {
+		opts.destination = "/dest"
+	}
+	if opts.startedAt.IsZero() {
+		opts.startedAt = now.Add(-1 * time.Hour)
+	}
+	if opts.totalFiles == 0 && len(opts.ops) > 0 {
+		opts.totalFiles = len(opts.ops)
+		opts.completed = len(opts.ops)
+	}
+	organizedAt := opts.organizedAt
+	if organizedAt == nil && opts.status == models.JobStatusOrganized {
+		organizedAt = &now
+	}
+
+	jobID := uuid.New().String()
+	job := &models.Job{
+		ID:          jobID,
+		Status:      opts.status,
+		TotalFiles:  opts.totalFiles,
+		Completed:   opts.completed,
+		Failed:      0,
+		Progress:    1.0,
+		Destination: opts.destination,
+		StartedAt:   opts.startedAt,
+		OrganizedAt: organizedAt,
+		RevertedAt:  opts.revertedAt,
+	}
+	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job))
+
+	for _, spec := range opts.ops {
+		origPath := spec.originalPath
+		if origPath == "" {
+			origPath = "/src/" + spec.movieID + ".mp4"
+		}
+		newPath := spec.newPath
+		if newPath == "" {
+			newPath = "/dest/" + spec.movieID + "/" + spec.movieID + ".mp4"
+		}
+		status := spec.revertStatus
+		if status == "" {
+			status = models.RevertStatusApplied
+		}
+		if spec.seedFile && fs != nil {
+			content := spec.content
+			if content == "" {
+				content = "test-content-" + spec.movieID
+			}
+			require.NoError(t, fs.MkdirAll(filepath.Dir(origPath), 0777))
+			require.NoError(t, fs.MkdirAll(filepath.Dir(newPath), 0777))
+			require.NoError(t, afero.WriteFile(fs, newPath, []byte(content), 0666))
+		}
+		op := &models.BatchFileOperation{
+			BatchJobID:    jobID,
+			MovieID:       spec.movieID,
+			OriginalPath:  origPath,
+			NewPath:       newPath,
+			OperationType: models.OperationTypeMove,
+			RevertStatus:  status,
+		}
+		require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), op))
+	}
+
+	return jobID
+}
+
+func newTestRouter(method, path string, handler gin.HandlerFunc) *gin.Engine {
+	router := gin.New()
+	router.Handle(method, path, handler)
+	return router
+}
+
+func performRequest(router http.Handler, method, target string, body io.Reader) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, body)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }

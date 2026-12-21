@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -232,14 +231,10 @@ func TestTransCov_GetTranslationModels_OpenAICompatible(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/translation/models", getTranslationModels(deps))
+	router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 	body := `{"provider":"openai-compatible","base_url":"` + upstream.URL + `","api_key":"key"}`
-	req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBufferString(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -261,14 +256,10 @@ func TestTransCov_GetTranslationModels_AnthropicSuccess(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/translation/models", getTranslationModels(deps))
+	router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 	body := `{"provider":"anthropic","base_url":"` + upstream.URL + `","api_key":"sk-ant-key"}`
-	req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBufferString(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -283,14 +274,10 @@ func TestTransCov_GetTranslationModels_AnthropicMissingKey(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/translation/models", getTranslationModels(deps))
+	router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 	body := `{"provider":"anthropic","base_url":"https://api.anthropic.com","api_key":""}`
-	req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBufferString(body))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "api_key is required for model discovery")
@@ -302,14 +289,10 @@ func TestTransCov_GetTranslationModels_AnthropicInvalidURL(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/translation/models", getTranslationModels(deps))
+	router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 	body := `{"provider":"anthropic","base_url":"not-a-url","api_key":"key"}`
-	req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBufferString(body))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "base_url must be a valid http(s) URL")
@@ -338,14 +321,10 @@ func testDeepLDefaultURL(t *testing.T, mode, expectedURL string) {
 			Body: io.NopCloser(strings.NewReader(`{"character_count":100,"character_limit":500000}`)), Request: r}, nil
 	})
 	cfg := config.DefaultConfig(nil, nil)
-	router := gin.New()
-	router.POST("/deepl/usage", getDeepLUsage(newTestDeps(cfg)))
+	router := newTestRouter(http.MethodPost, "/deepl/usage", getDeepLUsage(newTestDeps(cfg)))
 	body, err := json.Marshal(DeepLUsageRequest{Mode: mode, APIKey: "test-key"})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/deepl/usage", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/deepl/usage", bytes.NewReader(body))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var response DeepLUsageResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))

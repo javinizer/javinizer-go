@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -58,12 +56,8 @@ func TestScrapeMovieFailureAuditRedaction(t *testing.T) {
 				}
 			}}
 			deps := MovieDeps{HistoryRepo: d.Repos.HistoryRepo, WorkflowFn: func() workflow.WorkflowInterface { return wf }}
-			router := gin.New()
-			router.POST("/scrape", scrapeMovie(deps))
-			req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(`{"id":"`+input+`"}`))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
+			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(deps))
+			rec := performJSONRequest(router, http.MethodPost, "/scrape", strings.NewReader(`{"id":"`+input+`"}`))
 			wantStatus := http.StatusInternalServerError
 			if mode == "timeout" {
 				wantStatus = http.StatusGatewayTimeout
@@ -101,12 +95,8 @@ func TestScrapeMoviePosterFailureIsNonFatal(t *testing.T) {
 		return &scrape.ScrapeResult{Status: scrape.StatusCompleted, Movie: movie}, &workflow.OrchestrationMeta{}, nil
 	}}
 	poster := &auditPoster{}
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: poster}))
-	req := httptest.NewRequest(http.MethodPost, "/scrape", strings.NewReader(`{"id":"POSTER-001"}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(MovieDeps{WorkflowFn: func() workflow.WorkflowInterface { return wf }, PosterGen: poster}))
+	rec := performJSONRequest(router, http.MethodPost, "/scrape", strings.NewReader(`{"id":"POSTER-001"}`))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, 1, poster.calls)
 	require.Equal(t, models.SentinelJobID().String(), poster.job)

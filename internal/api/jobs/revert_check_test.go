@@ -1,15 +1,11 @@
 package jobs
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -26,13 +22,8 @@ func TestRevertCheck_RevertDisabled(t *testing.T) {
 	cfg.Output.Operation.AllowRevert = false
 	testkit.GetTestRuntime(deps).InitAPIConfig() // Refresh APIConfig snapshot after mutating config
 
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/some-id/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/some-id/revert-check", nil)
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 
@@ -46,13 +37,8 @@ func TestRevertCheck_JobNotFound(t *testing.T) {
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/nonexistent-id/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/nonexistent-id/revert-check", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
@@ -66,25 +52,12 @@ func TestRevertCheck_NoAppliedOperations(t *testing.T) {
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
-	jobID := uuid.New().String()
-	job := &models.Job{
-		ID:         jobID,
-		Status:     models.JobStatusOrganized,
-		TotalFiles: 0,
-		Completed:  0,
-		Failed:     0,
-		Progress:   1.0,
-		StartedAt:  time.Now().Add(-2 * time.Hour),
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job))
+	jobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		startedAt: time.Now().Add(-2 * time.Hour),
+	})
 
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID+"/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+jobID+"/revert-check", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -99,39 +72,14 @@ func TestRevertCheck_WithAppliedOps_NoOverlaps(t *testing.T) {
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
-	now := time.Now()
-	twoHoursAgo := now.Add(-2 * time.Hour)
+	jobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		destination: "/dest/organized",
+		startedAt:   time.Now().Add(-2 * time.Hour),
+		ops:         []revertOpSpec{{movieID: "ABC-001", newPath: "/dest/ABC-001.mp4"}},
+	})
 
-	jobID := uuid.New().String()
-	job := &models.Job{
-		ID:          jobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/organized",
-		StartedAt:   twoHoursAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job))
-
-	op := &models.BatchFileOperation{
-		BatchJobID:    jobID,
-		MovieID:       "ABC-001",
-		OriginalPath:  "/src/ABC-001.mp4",
-		NewPath:       "/dest/ABC-001.mp4",
-		OperationType: models.OperationTypeMove,
-		RevertStatus:  models.RevertStatusApplied,
-	}
-	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), op))
-
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID+"/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+jobID+"/revert-check", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -147,62 +95,19 @@ func TestRevertCheck_WithOverlappingBatches(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	now := time.Now()
-	twoHoursAgo := now.Add(-2 * time.Hour)
-	oneHourAgo := now.Add(-1 * time.Hour)
+	targetJobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		destination: "/dest/target",
+		startedAt:   now.Add(-2 * time.Hour),
+		ops:         []revertOpSpec{{movieID: "ABC-001", newPath: "/dest/ABC-001.mp4"}},
+	})
+	laterJobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		destination: "/dest/later",
+		startedAt:   now.Add(-1 * time.Hour),
+		ops:         []revertOpSpec{{movieID: "ABC-001", originalPath: "/dest/ABC-001.mp4", newPath: "/dest2/ABC-001.mp4"}},
+	})
 
-	targetJobID := uuid.New().String()
-	targetJob := &models.Job{
-		ID:          targetJobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/target",
-		StartedAt:   twoHoursAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), targetJob))
-
-	targetOp := &models.BatchFileOperation{
-		BatchJobID:    targetJobID,
-		MovieID:       "ABC-001",
-		OriginalPath:  "/src/ABC-001.mp4",
-		NewPath:       "/dest/ABC-001.mp4",
-		OperationType: models.OperationTypeMove,
-		RevertStatus:  models.RevertStatusApplied,
-	}
-	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), targetOp))
-
-	laterJobID := uuid.New().String()
-	laterJob := &models.Job{
-		ID:          laterJobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/later",
-		StartedAt:   oneHourAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), laterJob))
-
-	laterOp := &models.BatchFileOperation{
-		BatchJobID:    laterJobID,
-		MovieID:       "ABC-001",
-		OriginalPath:  "/dest/ABC-001.mp4",
-		NewPath:       "/dest2/ABC-001.mp4",
-		OperationType: models.OperationTypeMove,
-		RevertStatus:  models.RevertStatusApplied,
-	}
-	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), laterOp))
-
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -220,53 +125,22 @@ func TestRevertCheck_SkipsRevertedJobs(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	now := time.Now()
-	twoHoursAgo := now.Add(-2 * time.Hour)
-	oneHourAgo := now.Add(-1 * time.Hour)
+	targetJobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		destination: "/dest/target",
+		startedAt:   now.Add(-2 * time.Hour),
+		ops:         []revertOpSpec{{movieID: "ABC-001", newPath: "/dest/ABC-001.mp4"}},
+	})
+	seedRevertJob(t, deps, nil, revertJobOpts{
+		status:      models.JobStatusReverted,
+		totalFiles:  1,
+		completed:   1,
+		destination: "/dest/reverted",
+		startedAt:   now.Add(-1 * time.Hour),
+		revertedAt:  &now,
+	})
 
-	targetJobID := uuid.New().String()
-	targetJob := &models.Job{
-		ID:          targetJobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/target",
-		StartedAt:   twoHoursAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), targetJob))
-
-	targetOp := &models.BatchFileOperation{
-		BatchJobID:    targetJobID,
-		MovieID:       "ABC-001",
-		OriginalPath:  "/src/ABC-001.mp4",
-		NewPath:       "/dest/ABC-001.mp4",
-		OperationType: models.OperationTypeMove,
-		RevertStatus:  models.RevertStatusApplied,
-	}
-	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), targetOp))
-
-	revertedJobID := uuid.New().String()
-	revertedJob := &models.Job{
-		ID:          revertedJobID,
-		Status:      models.JobStatusReverted,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/reverted",
-		StartedAt:   oneHourAgo,
-		RevertedAt:  &now,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), revertedJob))
-
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -281,52 +155,20 @@ func TestRevertCheck_SkipsEarlierJobs(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	now := time.Now()
-	twoHoursAgo := now.Add(-2 * time.Hour)
-	threeHoursAgo := now.Add(-3 * time.Hour)
+	targetJobID := seedRevertJob(t, deps, nil, revertJobOpts{
+		destination: "/dest/target",
+		startedAt:   now.Add(-2 * time.Hour),
+		ops:         []revertOpSpec{{movieID: "ABC-001", newPath: "/dest/ABC-001.mp4"}},
+	})
+	seedRevertJob(t, deps, nil, revertJobOpts{
+		totalFiles:  1,
+		completed:   1,
+		destination: "/dest/earlier",
+		startedAt:   now.Add(-3 * time.Hour),
+	})
 
-	targetJobID := uuid.New().String()
-	targetJob := &models.Job{
-		ID:          targetJobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/target",
-		StartedAt:   twoHoursAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), targetJob))
-
-	targetOp := &models.BatchFileOperation{
-		BatchJobID:    targetJobID,
-		MovieID:       "ABC-001",
-		OriginalPath:  "/src/ABC-001.mp4",
-		NewPath:       "/dest/ABC-001.mp4",
-		OperationType: models.OperationTypeMove,
-		RevertStatus:  models.RevertStatusApplied,
-	}
-	require.NoError(t, deps.Repos.BatchFileOpRepo.Create(context.Background(), targetOp))
-
-	earlierJobID := uuid.New().String()
-	earlierJob := &models.Job{
-		ID:          earlierJobID,
-		Status:      models.JobStatusOrganized,
-		TotalFiles:  1,
-		Completed:   1,
-		Failed:      0,
-		Progress:    1.0,
-		Destination: "/dest/earlier",
-		StartedAt:   threeHoursAgo,
-	}
-	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), earlierJob))
-
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id/revert-check", revertCheck(newTestJobDeps(deps)))
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+targetJobID+"/revert-check", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

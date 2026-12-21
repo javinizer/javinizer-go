@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -52,10 +51,7 @@ func TestPromoteCandidateRejectsVerificationAfterHandlerPrecheck(t *testing.T) {
 	v1 := router.Group("/api/v1")
 	RegisterRoutes(v1, v1, NewActressDeps(content, repos.TranslationRepos))
 	body := bytes.NewBufferString(`{"first_name":"Stale","last_name":"Request","thumb_url":"https://example.test/stale.jpg"}`)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", body)
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	response := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/candidates/"+itoa(candidate.ID)+"/promote", body)
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 	require.JSONEq(t, `{"error":"identity is already verified"}`, response.Body.String())
 
@@ -126,15 +122,10 @@ func mergeAndGetActressWithTranslations(t *testing.T, repos database.Repositorie
 	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	mergeBody, err := json.Marshal(map[string]any{"target_id": targetID, "source_id": sourceID, "resolutions": resolutions})
 	require.NoError(t, err)
-	mergeRequest := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
-	mergeRequest.Header.Set("Content-Type", "application/json")
-	mergeResponse := httptest.NewRecorder()
-	router.ServeHTTP(mergeResponse, mergeRequest)
+	mergeResponse := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
 	require.Equal(t, http.StatusOK, mergeResponse.Code, mergeResponse.Body.String())
 
-	getRequest := httptest.NewRequest(http.MethodGet, "/api/v1/actresses/"+itoa(targetID)+"?include_translations=en", nil)
-	getResponse := httptest.NewRecorder()
-	router.ServeHTTP(getResponse, getRequest)
+	getResponse := performRequest(router, http.MethodGet, "/api/v1/actresses/"+itoa(targetID)+"?include_translations=en", nil)
 	require.Equal(t, http.StatusOK, getResponse.Code, getResponse.Body.String())
 	var returned models.Actress
 	require.NoError(t, json.Unmarshal(getResponse.Body.Bytes(), &returned))
@@ -158,15 +149,10 @@ func TestMergeTargetCanonicalDoesNotExposeSourceTranslation(t *testing.T) {
 	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	mergeBody, err := json.Marshal(map[string]any{"target_id": target.ID, "source_id": source.ID})
 	require.NoError(t, err)
-	mergeRequest := httptest.NewRequest(http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
-	mergeRequest.Header.Set("Content-Type", "application/json")
-	mergeResponse := httptest.NewRecorder()
-	router.ServeHTTP(mergeResponse, mergeRequest)
+	mergeResponse := performJSONRequest(router, http.MethodPost, "/api/v1/actresses/merge", bytes.NewReader(mergeBody))
 	require.Equal(t, http.StatusOK, mergeResponse.Code, mergeResponse.Body.String())
 
-	getRequest := httptest.NewRequest(http.MethodGet, "/api/v1/actresses/"+itoa(target.ID)+"?include_translations=en", nil)
-	getResponse := httptest.NewRecorder()
-	router.ServeHTTP(getResponse, getRequest)
+	getResponse := performRequest(router, http.MethodGet, "/api/v1/actresses/"+itoa(target.ID)+"?include_translations=en", nil)
 	require.Equal(t, http.StatusOK, getResponse.Code, getResponse.Body.String())
 	var returned models.Actress
 	require.NoError(t, json.Unmarshal(getResponse.Body.Bytes(), &returned))
@@ -190,15 +176,10 @@ func TestCanonicalEditAPIInvalidatesProviderTranslationBeforePublicRead(t *testi
 	v1 := router.Group("/api/v1")
 	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
 	body := bytes.NewBufferString(`{"first_name":"After","last_name":"Person","japanese_name":"","dmm_id":0,"thumb_url":"","aliases":""}`)
-	update := httptest.NewRequest(http.MethodPut, "/api/v1/actresses/"+itoa(actress.ID), body)
-	update.Header.Set("Content-Type", "application/json")
-	updated := httptest.NewRecorder()
-	router.ServeHTTP(updated, update)
+	updated := performJSONRequest(router, http.MethodPut, "/api/v1/actresses/"+itoa(actress.ID), body)
 	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
 
-	get := httptest.NewRequest(http.MethodGet, "/api/v1/actresses/"+itoa(actress.ID)+"?include_translations=en", nil)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, get)
+	response := performRequest(router, http.MethodGet, "/api/v1/actresses/"+itoa(actress.ID)+"?include_translations=en", nil)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var returned models.Actress
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &returned))

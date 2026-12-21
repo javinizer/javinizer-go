@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -40,14 +38,10 @@ func TestOrganizeJob_FactoryUnavailable_503(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizeRequest{Destination: "/output"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code, "body=%s", w.Body.String())
 }
@@ -59,12 +53,9 @@ func TestUpdateBatchJob_FactoryUnavailable_503(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code, "body=%s", w.Body.String())
 }
@@ -76,14 +67,10 @@ func TestBatchRescrapeMovies_FactoryUnavailable_503(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.BulkRescrapeRequest{MovieIDs: []string{"IPX-535"}, SelectedScrapers: []string{"mock"}})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code, "body=%s", w.Body.String())
 }
@@ -101,14 +88,10 @@ func TestRescrapeBatchMovie_FactoryUnavailable_503(t *testing.T) {
 	}
 	setJobResult(job, "/path/to/IPX-535.mp4", result)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.BatchRescrapeRequest{SelectedScrapers: []string{"mock"}})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/rescrape", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code, "body=%s", w.Body.String())
 }
@@ -143,14 +126,10 @@ func TestBatchRescrapeMovies_RunningJob_409(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.BulkRescrapeRequest{MovieIDs: []string{"IPX-535"}, SelectedScrapers: []string{"mock"}})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusConflict, w.Code, "body=%s", w.Body.String())
 }
@@ -169,14 +148,10 @@ func TestBatchRescrapeMovies_DeletedJob_410(t *testing.T) {
 	setJobStatus(job, models.JobStatusCompleted)
 	setJobDeleted(job, true)
 
-	router := gin.New()
-	router.POST("/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-rescrape", batchRescrapeMovies(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.BulkRescrapeRequest{MovieIDs: []string{"IPX-535"}, SelectedScrapers: []string{"mock"}})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/movies/batch-rescrape", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusGone, w.Code, "body=%s", w.Body.String())
 }

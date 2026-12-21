@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -70,8 +69,7 @@ func TestRevertHandlersMarkLiveJobReverted(t *testing.T) {
 			} else {
 				router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(deps))
 			}
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path(jobID), nil))
+			w := performRequest(router, http.MethodPost, tc.path(jobID), nil)
 			require.Equal(t, http.StatusOK, w.Code)
 			_, ok := store.GetJobForControl(jobID)
 			require.True(t, ok)
@@ -99,8 +97,7 @@ func TestRevertHandlersStatusPersistFailure(t *testing.T) {
 			} else {
 				router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(deps))
 			}
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.route, nil))
+			w := performRequest(router, http.MethodPost, tc.route, nil)
 			require.Equal(t, http.StatusInternalServerError, w.Code)
 		})
 	}

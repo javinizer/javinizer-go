@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -211,13 +209,9 @@ func TestListEvents(t *testing.T) {
 				seedEventsData(t, deps)
 			}
 
-			router := gin.New()
-			router.GET("/api/v1/events", listEvents(deps.Repos.EventRepo))
+			router := newTestRouter(http.MethodGet, "/api/v1/events", listEvents(deps.Repos.EventRepo))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/events"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/events"+tt.queryParams, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -280,13 +274,9 @@ func TestEventStats(t *testing.T) {
 				seedEventsData(t, deps)
 			}
 
-			router := gin.New()
-			router.GET("/api/v1/events/stats", eventStats(deps.Repos.EventRepo))
+			router := newTestRouter(http.MethodGet, "/api/v1/events/stats", eventStats(deps.Repos.EventRepo))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stats", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/events/stats", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -317,12 +307,9 @@ func TestEventStats_ByType(t *testing.T) {
 		EventType: models.EventCategorySystem, Severity: models.SeverityDebug, Message: "system 1", Source: "server", CreatedAt: time.Now(),
 	}))
 
-	router := gin.New()
-	router.GET("/api/v1/events/stats", eventStats(deps.Repos.EventRepo))
+	router := newTestRouter(http.MethodGet, "/api/v1/events/stats", eventStats(deps.Repos.EventRepo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/events/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -338,12 +325,9 @@ func TestListEvents_InvalidDateFilter(t *testing.T) {
 	deps, db := setupEventsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
-	router := gin.New()
-	router.GET("/api/v1/events", listEvents(deps.Repos.EventRepo))
+	router := newTestRouter(http.MethodGet, "/api/v1/events", listEvents(deps.Repos.EventRepo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/events?start=invalid-date", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/events?start=invalid-date", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -417,13 +401,9 @@ func TestDeleteEvents(t *testing.T) {
 				require.NoError(t, deps.Repos.EventRepo.Create(context.Background(), oldEvent))
 			}
 
-			router := gin.New()
-			router.DELETE("/api/v1/events", deleteEvents(deps.Repos.EventRepo))
+			router := newTestRouter(http.MethodDelete, "/api/v1/events", deleteEvents(deps.Repos.EventRepo))
 
-			req := httptest.NewRequest(http.MethodDelete, "/api/v1/events"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodDelete, "/api/v1/events"+tt.queryParams, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 

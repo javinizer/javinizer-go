@@ -224,10 +224,7 @@ func TestTranslationEndpoints_ResolveRedactedAPIKeys(t *testing.T) {
 			BaseURL: upstream.URL,
 			APIKey:  models.RedactedValue,
 		})
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/translation/deepl/usage", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/translation/deepl/usage", bytes.NewReader(body))
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Equal(t, "DeepL-Auth-Key real-deepl-key", gotAuthHeader)
 	})
@@ -345,8 +342,7 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 		d.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
 	})
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	redactedProxy := cfg.Scrapers.Proxy.Redact()
 	reqBody, err := json.Marshal(contracts.ProxyTestRequest{
@@ -356,10 +352,7 @@ func TestProxyTestEndpoint_RestoresRedactedEmbeddedURLCredentials(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewReader(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewReader(reqBody))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.ProxyTestResponse

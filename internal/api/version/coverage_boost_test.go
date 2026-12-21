@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
@@ -32,8 +31,7 @@ func TestVersionCheck_EnabledReleaseFixture(t *testing.T) {
 	rt.SetConfig(cfg)
 	testkit.SetTestRuntime(deps, rt)
 
-	router := gin.New()
-	router.POST("/version/check", versionCheck(deps.CoreDeps))
+	router := newTestRouter(http.MethodPost, "/version/check", versionCheck(deps.CoreDeps))
 
 	req := httptest.NewRequest(http.MethodPost, "/version/check", nil)
 	w := httptest.NewRecorder()

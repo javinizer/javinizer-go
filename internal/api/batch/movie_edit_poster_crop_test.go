@@ -92,19 +92,13 @@ func postCrop(t *testing.T, router *gin.Engine, job *worker.BatchJob, resultID s
 	t.Helper()
 	payload, err := json.Marshal(body)
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/poster-crop", bytes.NewBuffer(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/poster-crop", bytes.NewBuffer(payload))
 	return w
 }
 
 func patchMovie(t *testing.T, router *gin.Engine, job *worker.BatchJob, resultID, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("PATCH", "/batch/"+job.GetID()+"/results/"+resultID, bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PATCH", "/batch/"+job.GetID()+"/results/"+resultID, bytes.NewBufferString(body))
 	return w
 }
 
@@ -179,10 +173,7 @@ func TestPosterFromURL_SuccessClearsGeometry(t *testing.T) {
 
 	body, err := json.Marshal(contracts.PosterFromURLRequest{URL: ts.URL + "/poster.jpg"})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/CROPGEO-009/poster-from-url", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/CROPGEO-009/poster-from-url", bytes.NewBuffer(body))
 	require.Equal(t, 200, w.Code, "body: %s", w.Body.String())
 
 	stored := storedMovie(t, deps, job, "/path/to/CROPGEO-009.mp4")

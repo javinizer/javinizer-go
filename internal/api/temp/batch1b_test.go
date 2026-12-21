@@ -3,7 +3,6 @@ package temp
 import (
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -58,9 +57,7 @@ func TestServeTempImage_PersistFailedFallback_HEADOmitsBody(t *testing.T) {
 	router.GET("/temp/image", serveTempImage(rt))
 
 	target := "http://localhost/persist-failed-head.jpg"
-	headReq := httptest.NewRequest(http.MethodHead, "/temp/image?url="+url.QueryEscape(target), nil)
-	headW := httptest.NewRecorder()
-	router.ServeHTTP(headW, headReq)
+	headW := performRequest(router, http.MethodHead, "/temp/image?url="+url.QueryEscape(target), nil)
 
 	require.Equal(t, http.StatusOK, headW.Code)
 	assert.Empty(t, headW.Body.Bytes(), "HEAD response must not write body on persistFailed fallback")
@@ -68,9 +65,7 @@ func TestServeTempImage_PersistFailedFallback_HEADOmitsBody(t *testing.T) {
 	assert.Equal(t, imageProxyCSP, headW.Header().Get("Content-Security-Policy"))
 	assert.NotEmpty(t, headW.Header().Get(assetidentity.FingerprintHeader))
 
-	getReq := httptest.NewRequest(http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
-	getW := httptest.NewRecorder()
-	router.ServeHTTP(getW, getReq)
+	getW := performRequest(router, http.MethodGet, "/temp/image?url="+url.QueryEscape(target), nil)
 
 	require.Equal(t, http.StatusOK, getW.Code)
 	assert.Equal(t, imgData, getW.Body.Bytes())

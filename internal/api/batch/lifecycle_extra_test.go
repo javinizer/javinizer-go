@@ -3,7 +3,7 @@ package batch
 import (
 	"bytes"
 	"encoding/json"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 	"time"
 
@@ -34,12 +34,9 @@ func TestGetBatchJob_IncludesCompletedAndEndedAt(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.GET("/batch/:id", getBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch/:id", getBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID(), nil)
 
 	require.Equal(t, 200, w.Code)
 
@@ -69,15 +66,10 @@ func TestBatchScrape_InvalidPresetPassedToSeam(t *testing.T) {
 	}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(deps)))
 
 	body := `{"files":["/path/to/IPX-535.mp4"],"preset":"not-a-preset"}`
-	req := httptest.NewRequest("POST", "/batch/scrape", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/scrape", bytes.NewBufferString(body))
 	// API layer now validates presets at the boundary — invalid presets
 	// are rejected with HTTP 400 before reaching the pipeline.
 	assert.Equal(t, 400, w.Code)
@@ -90,12 +82,9 @@ func TestDeleteBatchJob_Success(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/IPX-700.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("DELETE", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/batch/"+job.GetID(), nil)
 
 	assert.Equal(t, 200, w.Code)
 }
@@ -104,12 +93,9 @@ func TestDeleteBatchJob_NotFound(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("DELETE", "/batch/nonexistent-id", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/batch/nonexistent-id", nil)
 
 	assert.Equal(t, 404, w.Code)
 }
@@ -122,12 +108,9 @@ func TestDeleteBatchJob_RunningJobRejected(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("DELETE", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/batch/"+job.GetID(), nil)
 
 	assert.Equal(t, 400, w.Code)
 }
@@ -139,12 +122,9 @@ func TestListBatchJobs_Success(t *testing.T) {
 	deps.JobStore.CreateJobBatch([]string{"/path/to/IPX-700.mp4"})
 	deps.JobStore.CreateJobBatch([]string{"/path/to/IPX-701.mp4"})
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -171,12 +151,9 @@ func TestListBatchJobs_WithCompletedJob(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -190,12 +167,9 @@ func TestListBatchJobs_EmptyList(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -210,12 +184,9 @@ func TestListBatchJobs_WithExcludedFiles(t *testing.T) {
 
 	deps.JobStore.CreateJobBatch([]string{"/path/to/IPX-700.mp4", "/path/to/IPX-701.mp4"})
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -245,9 +216,7 @@ func TestGetBatchJobFull_Success(t *testing.T) {
 		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID(), nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -268,9 +237,7 @@ func TestGetBatchJobFull_NotFound(t *testing.T) {
 		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
-	req := httptest.NewRequest("GET", "/batch/nonexistent-id", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/nonexistent-id", nil)
 
 	assert.Equal(t, 404, w.Code)
 }
@@ -293,9 +260,7 @@ func TestGetBatchJobFull_MultiPart(t *testing.T) {
 		getBatchJobFull(nil, lifecycleDepsFromCore(deps), c, c.Param("id"))
 	})
 
-	req := httptest.NewRequest("GET", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch/"+job.GetID(), nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -324,12 +289,9 @@ func TestListBatchJobs_WithResults(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -375,12 +337,9 @@ func TestListBatchJobs_IncludesPosterURLForThumbnails(t *testing.T) {
 	setJobStatus(job, models.JobStatusCompleted)
 	deps.JobStore.PersistJob(job)
 
-	router := gin.New()
-	router.GET("/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/batch", listBatchJobs(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/batch", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/batch", nil)
 
 	require.Equal(t, 200, w.Code)
 

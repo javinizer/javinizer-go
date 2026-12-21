@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -56,11 +54,8 @@ func TestExcludeBatchMovie_GoneTypedErrorIs410(t *testing.T) {
 
 	deps := createTestDeps(t, &config.Config{}, "")
 	deps.JobStore = &excludeEdgeStore{job: mockJob}
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/exclude", excludeBatchMovie(testkit.GetTestRuntime(deps)))
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+uuidless(t)+"/results/EX-1/exclude", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/exclude", excludeBatchMovie(testkit.GetTestRuntime(deps)))
+	w := performRequest(router, http.MethodPost, "/batch/"+uuidless(t)+"/results/EX-1/exclude", nil)
 	assert.Equal(t, 410, w.Code)
 }
 
@@ -84,13 +79,9 @@ func TestBatchExcludeMovies_PartialFailureListsFailed(t *testing.T) {
 
 	deps := createTestDeps(t, &config.Config{}, "")
 	deps.JobStore = &excludeEdgeStore{job: mockJob}
-	router := gin.New()
-	router.POST("/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(deps)))
 	payload, _ := json.Marshal(contracts.BatchExcludeRequest{ResultIDs: []string{"A-1", "B-1"}})
-	req := httptest.NewRequest(http.MethodPost, "/batch/job-any/movies/batch-exclude", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/job-any/movies/batch-exclude", bytes.NewReader(payload))
 	require.Equal(t, 200, w.Code, w.Body.String())
 	var resp contracts.BatchExcludeResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
@@ -104,11 +95,8 @@ func TestDeleteBatchJob_GoneTypedIs410(t *testing.T) {
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: worker.ErrJobGone}
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
-	req := httptest.NewRequest(http.MethodDelete, "/batch/job-gone", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	w := performRequest(router, http.MethodDelete, "/batch/job-gone", nil)
 	assert.Equal(t, 410, w.Code, w.Body.String())
 }
 
@@ -116,11 +104,8 @@ func TestDeleteBatchJob_NotFoundTypedIs404(t *testing.T) {
 	deps := createTestDeps(t, &config.Config{}, "")
 	mockJob := workermocks.NewMockBatchJobInterface(t)
 	deps.JobStore = &excludeEdgeStore{job: mockJob, deleteErr: worker.ErrJobNotFound}
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
-	req := httptest.NewRequest(http.MethodDelete, "/batch/job-nope", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	w := performRequest(router, http.MethodDelete, "/batch/job-nope", nil)
 	assert.Equal(t, 404, w.Code, w.Body.String())
 }
 
@@ -154,13 +139,9 @@ func TestApplyBatchFieldOverrideValidationErrIs400(t *testing.T) {
 
 	deps := createTestDeps(t, &config.Config{}, "")
 	deps.JobStore = &excludeEdgeStore{job: mockJob}
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(deps)))
 	payload, _ := json.Marshal(contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
-	req := httptest.NewRequest(http.MethodPost, "/batch/job-any/results/FO-1/field-override", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/job-any/results/FO-1/field-override", bytes.NewReader(payload))
 	assert.Equal(t, 400, w.Code, w.Body.String())
 }
 

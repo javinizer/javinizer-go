@@ -51,10 +51,7 @@ func nameOverrideFixture(t *testing.T, cfg *config.Config) (*javLibraryNameOverr
 
 func nameOverrideRequest(t *testing.T, router http.Handler, method, id, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, nameOverrideURL+id, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, method, nameOverrideURL+id, strings.NewReader(body))
 	return w
 }
 
@@ -241,9 +238,7 @@ func TestJavLibraryNameOverrides_StaleAndConcurrentWrites(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			req := httptest.NewRequest(http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(body))
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(body))
 			statuses <- w.Code
 		}()
 	}
@@ -273,9 +268,7 @@ func TestJavLibraryNameOverrides_ConcurrentDifferentRulesPreserved(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodPut, nameOverrideURL+id, strings.NewReader(body))
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodPut, nameOverrideURL+id, strings.NewReader(body))
 			statuses <- w.Code
 		}()
 	}
@@ -364,9 +357,7 @@ func TestJavLibraryNameOverrides_ReadFailureAndBodyReadFailure(t *testing.T) {
 		require.Contains(t, w.Body.String(), "NAME_OVERRIDE_CONFIG_UNAVAILABLE")
 		require.NotContains(t, w.Body.String(), h.updates.configFile)
 	}
-	req := httptest.NewRequest(http.MethodPut, nameOverrideURL+"aa6sc", &failedNameOverrideBody{})
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPut, nameOverrideURL+"aa6sc", &failedNameOverrideBody{})
 	require.Equal(t, http.StatusBadRequest, w.Code)
 }
 

@@ -103,13 +103,9 @@ func TestSearchActresses(t *testing.T) {
 			mockRepo := newMockActressRepo(t)
 			tt.setupRepo(mockRepo)
 
-			router := gin.New()
-			router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+			router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-			req := httptest.NewRequest("GET", "/actresses/search?q="+tt.query, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/actresses/search?q="+tt.query, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -130,8 +126,7 @@ func TestSearchActresses_SQLInjectionPrevention(t *testing.T) {
 		{DMMID: 1, FirstName: "Yui", LastName: "Hatano"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	// URL-encoded malicious queries
 	maliciousQueries := []string{
@@ -141,10 +136,7 @@ func TestSearchActresses_SQLInjectionPrevention(t *testing.T) {
 
 	for _, maliciousQuery := range maliciousQueries {
 		t.Run("SQLInjection:"+maliciousQuery, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/actresses/search?q="+maliciousQuery, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/actresses/search?q="+maliciousQuery, nil)
 
 			// Tighten status code assertion: expect 200 (with empty results) or 400 (error)
 			// Don't accept 3xx, 5xx, or other unexpected codes
@@ -182,8 +174,7 @@ func TestSearchActresses_SpecialCharacters(t *testing.T) {
 		{DMMID: 1, FirstName: "Yui", LastName: "Hatano"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	specialCharQueries := []string{
 		"%",            // SQL wildcard
@@ -196,10 +187,7 @@ func TestSearchActresses_SpecialCharacters(t *testing.T) {
 
 	for _, query := range specialCharQueries {
 		t.Run("SpecialChar:"+query, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/actresses/search?q="+query, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/actresses/search?q="+query, nil)
 
 			// Should handle gracefully
 			assert.True(t, w.Code == 200 || w.Code == 400, "Should handle special characters safely")
@@ -213,17 +201,13 @@ func TestSearchActresses_CaseInsensitivity(t *testing.T) {
 		{DMMID: 1, FirstName: "Yui", LastName: "Hatano"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	queries := []string{"yui", "YUI", "Yui", "yUi"}
 
 	for _, query := range queries {
 		t.Run("CaseTest:"+query, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/actresses/search?q="+query, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/actresses/search?q="+query, nil)
 
 			assert.Equal(t, 200, w.Code)
 			// All case variations should return consistent results
@@ -237,14 +221,10 @@ func TestSearchActresses_URLEncoding(t *testing.T) {
 		{DMMID: 1, FirstName: "Test Name", LastName: "With Spaces"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	// Test URL-encoded query
-	req := httptest.NewRequest("GET", "/actresses/search?q=Test%20Name", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses/search?q=Test%20Name", nil)
 
 	assert.Equal(t, 200, w.Code)
 }
@@ -253,13 +233,9 @@ func TestSearchActresses_EmptyDatabase(t *testing.T) {
 	mockRepo := newMockActressRepo(t)
 	// Empty database
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-	req := httptest.NewRequest("GET", "/actresses/search?q=test", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses/search?q=test", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -289,13 +265,9 @@ func TestSearchActresses_LargeResultSet(t *testing.T) {
 	}
 	setupActresses(t, mockRepo, actresses)
 
-	router := gin.New()
-	router.GET("/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/search", searchActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-	req := httptest.NewRequest("GET", "/actresses/search?q=", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses/search?q=", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -328,10 +300,7 @@ func TestActressCRUDHandlers(t *testing.T) {
 	createJSON, err := json.Marshal(createPayload)
 	require.NoError(t, err)
 
-	createReq := httptest.NewRequest("POST", "/actresses", bytes.NewReader(createJSON))
-	createReq.Header.Set("Content-Type", "application/json")
-	createW := httptest.NewRecorder()
-	router.ServeHTTP(createW, createReq)
+	createW := performJSONRequest(router, "POST", "/actresses", bytes.NewReader(createJSON))
 	assert.Equal(t, 201, createW.Code)
 
 	var created models.Actress
@@ -341,9 +310,7 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Equal(t, "Yui", created.FirstName)
 
 	// Get
-	getReq := httptest.NewRequest("GET", "/actresses/"+toString(created.ID), nil)
-	getW := httptest.NewRecorder()
-	router.ServeHTTP(getW, getReq)
+	getW := performRequest(router, "GET", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 200, getW.Code)
 
 	var fetched models.Actress
@@ -364,10 +331,7 @@ func TestActressCRUDHandlers(t *testing.T) {
 	updateJSON, err := json.Marshal(updatePayload)
 	require.NoError(t, err)
 
-	updateReq := httptest.NewRequest("PUT", "/actresses/"+toString(created.ID), bytes.NewReader(updateJSON))
-	updateReq.Header.Set("Content-Type", "application/json")
-	updateW := httptest.NewRecorder()
-	router.ServeHTTP(updateW, updateReq)
+	updateW := performJSONRequest(router, "PUT", "/actresses/"+toString(created.ID), bytes.NewReader(updateJSON))
 	assert.Equal(t, 200, updateW.Code)
 
 	var updated models.Actress
@@ -377,9 +341,7 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Equal(t, "https://example.com/updated.jpg", updated.ThumbURL)
 
 	// List
-	listReq := httptest.NewRequest("GET", "/actresses?limit=10&offset=0", nil)
-	listW := httptest.NewRecorder()
-	router.ServeHTTP(listW, listReq)
+	listW := performRequest(router, "GET", "/actresses?limit=10&offset=0", nil)
 	assert.Equal(t, 200, listW.Code)
 
 	var listResp actressesResponse
@@ -389,9 +351,7 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Len(t, listResp.Actresses, 1)
 
 	// Search with q
-	searchReq := httptest.NewRequest("GET", "/actresses?q=Updated", nil)
-	searchW := httptest.NewRecorder()
-	router.ServeHTTP(searchW, searchReq)
+	searchW := performRequest(router, "GET", "/actresses?q=Updated", nil)
 	assert.Equal(t, 200, searchW.Code)
 
 	var searchResp actressesResponse
@@ -402,15 +362,11 @@ func TestActressCRUDHandlers(t *testing.T) {
 	assert.Equal(t, "Updated", searchResp.Actresses[0].FirstName)
 
 	// Delete
-	deleteReq := httptest.NewRequest("DELETE", "/actresses/"+toString(created.ID), nil)
-	deleteW := httptest.NewRecorder()
-	router.ServeHTTP(deleteW, deleteReq)
+	deleteW := performRequest(router, "DELETE", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 200, deleteW.Code)
 
 	// Verify gone
-	getAfterDeleteReq := httptest.NewRequest("GET", "/actresses/"+toString(created.ID), nil)
-	getAfterDeleteW := httptest.NewRecorder()
-	router.ServeHTTP(getAfterDeleteW, getAfterDeleteReq)
+	getAfterDeleteW := performRequest(router, "GET", "/actresses/"+toString(created.ID), nil)
 	assert.Equal(t, 404, getAfterDeleteW.Code)
 }
 
@@ -472,13 +428,9 @@ func TestDeleteActress(t *testing.T) {
 				})
 			}
 
-			router := gin.New()
-			router.DELETE("/actresses/:id", deleteActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+			router := newTestRouter(http.MethodDelete, "/actresses/:id", deleteActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-			req := httptest.NewRequest(http.MethodDelete, "/actresses/"+tt.actressID, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodDelete, "/actresses/"+tt.actressID, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -492,8 +444,7 @@ func TestDeleteActress(t *testing.T) {
 func TestCreateActress_Validation(t *testing.T) {
 	mockRepo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.POST("/actresses", createActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodPost, "/actresses", createActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	payload := map[string]interface{}{
 		"first_name":    "",
@@ -502,10 +453,7 @@ func TestCreateActress_Validation(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/actresses", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses", bytes.NewReader(body))
 
 	assert.Equal(t, 400, w.Code)
 }
@@ -518,12 +466,9 @@ func TestListActresses_Sorting(t *testing.T) {
 		{DMMID: 20, FirstName: "C", LastName: "Three", JapaneseName: "う"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
-	req := httptest.NewRequest("GET", "/actresses?sort_by=dmm_id&sort_order=desc", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses?sort_by=dmm_id&sort_order=desc", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -543,12 +488,9 @@ func TestExportActresses(t *testing.T) {
 		{DMMID: 101, FirstName: "Ai", LastName: "Uehara", JapaneseName: "上原亜衣"},
 	})
 
-	router := gin.New()
-	router.GET("/actresses/export", exportActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/export", exportActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
-	req := httptest.NewRequest("GET", "/actresses/export", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses/export", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -560,12 +502,9 @@ func TestExportActresses(t *testing.T) {
 func TestExportActresses_Empty(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.GET("/actresses/export", exportActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodGet, "/actresses/export", exportActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
-	req := httptest.NewRequest("GET", "/actresses/export", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses/export", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -577,8 +516,7 @@ func TestExportActresses_Empty(t *testing.T) {
 func TestImportActresses(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	importPayload := map[string]interface{}{
 		"actresses": []map[string]interface{}{
@@ -588,10 +526,7 @@ func TestImportActresses(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/actresses/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -612,13 +547,9 @@ func TestImportActresses_PromotesDMMlessCandidate(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.Background(), candidate))
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 	body := bytes.NewBufferString(`{"actresses":[{"first_name":"Candidate","last_name":"Only"}]}`)
-	req := httptest.NewRequest("POST", "/actresses/import", body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", body)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	stored, err := repo.FindByID(context.Background(), candidate.ID)
@@ -630,13 +561,9 @@ func TestImportActresses_PromotesDMMlessCandidate(t *testing.T) {
 func TestImportActresses_InvalidJSON(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
-	req := httptest.NewRequest("POST", "/actresses/import", bytes.NewReader([]byte("invalid json")))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", bytes.NewReader([]byte("invalid json")))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -644,8 +571,7 @@ func TestImportActresses_InvalidJSON(t *testing.T) {
 func TestImportActresses_SkipsInvalid(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	importPayload := map[string]interface{}{
 		"actresses": []map[string]interface{}{
@@ -656,10 +582,7 @@ func TestImportActresses_SkipsInvalid(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/actresses/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -673,8 +596,7 @@ func TestImportActresses_ExistingUnchanged(t *testing.T) {
 	repo := newMockActressRepo(t)
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 400, FirstName: "Existing", JapaneseName: "既存"}))
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	importPayload := map[string]interface{}{
 		"actresses": []map[string]interface{}{
@@ -683,10 +605,7 @@ func TestImportActresses_ExistingUnchanged(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/actresses/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -700,8 +619,7 @@ func TestImportActresses_ExistingUpdated(t *testing.T) {
 	repo := newMockActressRepo(t)
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 500, FirstName: "OldName", JapaneseName: "旧名"}))
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	importPayload := map[string]interface{}{
 		"actresses": []map[string]interface{}{
@@ -710,10 +628,7 @@ func TestImportActresses_ExistingUpdated(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/actresses/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/actresses/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -727,12 +642,9 @@ func TestImportActresses_ExistingUpdated(t *testing.T) {
 func TestListActresses_EmptyDatabase(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.GET("/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
-	req := httptest.NewRequest("GET", "/actresses", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -751,12 +663,9 @@ func TestListActresses_Pagination(t *testing.T) {
 		}))
 	}
 
-	router := gin.New()
-	router.GET("/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodGet, "/actresses", listActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
-	req := httptest.NewRequest("GET", "/actresses?limit=2&offset=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/actresses?limit=2&offset=0", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -771,8 +680,7 @@ func TestListActresses_Pagination(t *testing.T) {
 func TestUpdateActress_NotFound(t *testing.T) {
 	repo := newMockActressRepo(t)
 
-	router := gin.New()
-	router.PUT("/actresses/:id", updateActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPut, "/actresses/:id", updateActress(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	payload := map[string]interface{}{
 		"dmm_id":        999,
@@ -781,10 +689,7 @@ func TestUpdateActress_NotFound(t *testing.T) {
 	}
 	body, _ := json.Marshal(payload)
 
-	req := httptest.NewRequest("PUT", "/actresses/9999", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/actresses/9999", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -860,10 +765,7 @@ func TestActressMergePreviewAndApply(t *testing.T) {
 	previewJSON, err := json.Marshal(previewBody)
 	require.NoError(t, err)
 
-	previewReq := httptest.NewRequest(http.MethodPost, "/actresses/merge/preview", bytes.NewReader(previewJSON))
-	previewReq.Header.Set("Content-Type", "application/json")
-	previewW := httptest.NewRecorder()
-	router.ServeHTTP(previewW, previewReq)
+	previewW := performJSONRequest(router, http.MethodPost, "/actresses/merge/preview", bytes.NewReader(previewJSON))
 	require.Equal(t, http.StatusOK, previewW.Code)
 
 	var previewResp contracts.ActressMergePreviewResponse
@@ -884,10 +786,7 @@ func TestActressMergePreviewAndApply(t *testing.T) {
 	mergeJSON, err := json.Marshal(mergeBody)
 	require.NoError(t, err)
 
-	mergeReq := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(mergeJSON))
-	mergeReq.Header.Set("Content-Type", "application/json")
-	mergeW := httptest.NewRecorder()
-	router.ServeHTTP(mergeW, mergeReq)
+	mergeW := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(mergeJSON))
 	require.Equal(t, http.StatusOK, mergeW.Code)
 
 	var mergeResp contracts.ActressMergeResponse
@@ -897,9 +796,7 @@ func TestActressMergePreviewAndApply(t *testing.T) {
 	assert.Equal(t, "https://example.com/source.jpg", mergeResp.MergedActress.ThumbURL)
 	assert.GreaterOrEqual(t, mergeResp.ConflictsResolved, 1)
 
-	getSourceReq := httptest.NewRequest(http.MethodGet, "/actresses/"+toString(source.ID), nil)
-	getSourceW := httptest.NewRecorder()
-	router.ServeHTTP(getSourceW, getSourceReq)
+	getSourceW := performRequest(router, http.MethodGet, "/actresses/"+toString(source.ID), nil)
 	assert.Equal(t, http.StatusNotFound, getSourceW.Code)
 }
 
@@ -927,15 +824,10 @@ func TestActressMergeAcceptsOmittedAndEmptyResolutions(t *testing.T) {
 			source := &models.Actress{FirstName: "Source"}
 			require.NoError(t, repo.Create(t.Context(), target))
 			require.NoError(t, repo.Create(t.Context(), source))
-			router := gin.New()
-			router.POST("/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			router := newTestRouter(http.MethodPost, "/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 			body, err := json.Marshal(tc.body(target.ID, source.ID))
 			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-
-			router.ServeHTTP(response, req)
+			response := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(body))
 
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			var merged contracts.ActressMergeResponse
@@ -954,8 +846,7 @@ func TestActressMergeValidationAndNotFound(t *testing.T) {
 	}
 	require.NoError(t, mockRepo.Create(context.Background(), target))
 
-	router := gin.New()
-	router.POST("/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	// Same target/source should return 400.
 	sameBody := map[string]interface{}{
@@ -965,10 +856,7 @@ func TestActressMergeValidationAndNotFound(t *testing.T) {
 	sameJSON, err := json.Marshal(sameBody)
 	require.NoError(t, err)
 
-	sameReq := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(sameJSON))
-	sameReq.Header.Set("Content-Type", "application/json")
-	sameW := httptest.NewRecorder()
-	router.ServeHTTP(sameW, sameReq)
+	sameW := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(sameJSON))
 	assert.Equal(t, http.StatusBadRequest, sameW.Code)
 
 	// Missing source actress should return 404.
@@ -979,10 +867,7 @@ func TestActressMergeValidationAndNotFound(t *testing.T) {
 	missingJSON, err := json.Marshal(missingBody)
 	require.NoError(t, err)
 
-	missingReq := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(missingJSON))
-	missingReq.Header.Set("Content-Type", "application/json")
-	missingW := httptest.NewRecorder()
-	router.ServeHTTP(missingW, missingReq)
+	missingW := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(missingJSON))
 	assert.Equal(t, http.StatusNotFound, missingW.Code)
 }
 
@@ -993,8 +878,7 @@ func TestActressMergeInvalidResolutionPayload(t *testing.T) {
 	require.NoError(t, mockRepo.Create(context.Background(), target))
 	require.NoError(t, mockRepo.Create(context.Background(), source))
 
-	router := gin.New()
-	router.POST("/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: mockRepo}}))
 
 	tests := []struct {
 		name       string
@@ -1020,10 +904,7 @@ func TestActressMergeInvalidResolutionPayload(t *testing.T) {
 			payload, err := json.Marshal(body)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(payload))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(payload))
 			assert.Equal(t, http.StatusBadRequest, w.Code)
 		})
 	}
@@ -1059,8 +940,7 @@ func TestActressMergeConflictStatus409(t *testing.T) {
 		JapaneseName: "競合",
 	}))
 
-	router := gin.New()
-	router.POST("/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	router := newTestRouter(http.MethodPost, "/actresses/merge", mergeActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
 
 	body := map[string]interface{}{
 		"target_id": target.ID,
@@ -1072,9 +952,6 @@ func TestActressMergeConflictStatus409(t *testing.T) {
 	payload, err := json.Marshal(body)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/actresses/merge", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/actresses/merge", bytes.NewReader(payload))
 	assert.Equal(t, http.StatusConflict, w.Code)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,18 +64,13 @@ func TestScanDirectory_Miss_WorkflowError(t *testing.T) {
 
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.ScanRequest{Path: tempDir, Recursive: false}
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer(body))
 
 	// Should either succeed or return 500 (workflow not configured)
 	assert.True(t, w.Code == 200 || w.Code == 500, "expected 200 or 500, got %d", w.Code)
@@ -93,18 +87,13 @@ func TestBrowseDirectory_Miss_EntryInfoError(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{tempDir}
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.BrowseRequest{Path: tempDir}
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 
@@ -122,18 +111,13 @@ func TestAutocompletePath_Miss_EmptyPath(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{"/"}
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.POST("/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
 
 	reqBody := contracts.PathAutocompleteRequest{Path: ""}
 	body, err := json.Marshal(reqBody)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/browse/autocomplete", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse/autocomplete", bytes.NewBuffer(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -144,14 +128,9 @@ func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/scan", scanDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/scan", scanDirectory(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/scan", bytes.NewBuffer([]byte("invalid json")))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/scan", bytes.NewBuffer([]byte("invalid json")))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -162,14 +141,9 @@ func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/browse", browseDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse", browseDirectory(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/browse", bytes.NewBuffer([]byte("invalid json")))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse", bytes.NewBuffer([]byte("invalid json")))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -180,14 +154,9 @@ func TestAutocompletePath_Miss_InvalidJSON(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
-	router := gin.New()
-	router.POST("/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/browse/autocomplete", autocompletePath(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/browse/autocomplete", bytes.NewBuffer([]byte("invalid json")))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/browse/autocomplete", bytes.NewBuffer([]byte("invalid json")))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -199,13 +168,9 @@ func TestGetCurrentWorkingDirectory_Miss_WithAllowedDirs(t *testing.T) {
 	cfg.API.Security.AllowedDirectories = []string{"/media/videos", "/data/movies"}
 
 	deps := newTestDepsFromConfig(cfg)
-	router := gin.New()
-	router.GET("/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/cwd", getCurrentWorkingDirectory(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/cwd", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/cwd", nil)
 
 	assert.Equal(t, 200, w.Code)
 

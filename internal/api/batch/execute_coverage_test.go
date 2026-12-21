@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -63,14 +62,10 @@ func TestUpdateBatchMoviePosterFromURL_SuccessWithRealServer(t *testing.T) {
 	// D16: edits require an admitted lifecycle — Pending is rejected with 409.
 	job.Controller().SetJobStatus(models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.PosterFromURLRequest{URL: ts.URL + "/poster.jpg"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/poster-from-url", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/poster-from-url", bytes.NewBuffer(body))
 
 	// Either 200 (success with SSRF bypass) or 400 (SSRF blocks localhost)
 	// Both are valid test outcomes — the important thing is the poster-from-url handler runs
@@ -98,14 +93,10 @@ func TestOrganizeJob_RunningJobRejected(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizeRequest{Destination: "/output"})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 	assert.Equal(t, 409, w.Code)
 }
@@ -130,17 +121,13 @@ func TestOrganizeJob_PreviewModeRejected(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizeRequest{
 		Destination:   "/output",
 		OperationMode: "preview",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/organize", bytes.NewBuffer(body))
 
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "Preview mode")
@@ -176,17 +163,13 @@ func TestPreviewOrganize_PreviewDirAllowed(t *testing.T) {
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{
 		Destination:   "/output",
 		OperationMode: "preview",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 }
@@ -222,17 +205,13 @@ func TestPreviewOrganize_DeniedDirectory(t *testing.T) {
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{
 		Destination:   "/denied",
 		OperationMode: "organize",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 403, w.Code)
 }
@@ -257,17 +236,13 @@ func TestPreviewOrganize_BadOpModeRejected(t *testing.T) {
 
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{
 		Destination:   "/output",
 		OperationMode: "not-a-mode",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/ABC-123/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/ABC-123/preview", bytes.NewBuffer(body))
 
 	assert.Equal(t, 400, w.Code)
 }
@@ -299,16 +274,12 @@ func TestPreviewOrganize_NilMovieData(t *testing.T) {
 		StartedAt:     time.Now(),
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/preview", previewOrganize(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.OrganizePreviewRequest{
 		Destination: "/output",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/IPX-535/preview", bytes.NewBuffer(body))
 
 	// nil movie data should return 404
 	assert.Equal(t, 404, w.Code)

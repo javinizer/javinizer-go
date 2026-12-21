@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -19,14 +17,7 @@ import (
 
 func newTestWordDeps(t *testing.T) (GenreDeps, *database.WordReplacementRepository) {
 	t.Helper()
-	cfg := &config.Config{
-		Database: config.DatabaseConfig{Type: "sqlite", DSN: ":memory:"},
-		Logging:  config.LoggingConfig{Level: "error"},
-	}
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	t.Cleanup(func() { _ = db.Close() })
+	db := newGenreTestDB(t)
 	genreRepo := database.NewGenreReplacementRepository(db)
 	wordRepo := database.NewWordReplacementRepository(db)
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: genreRepo, WordReplacementRepo: wordRepo}, database.TranslationRepos{})
@@ -43,9 +34,7 @@ func TestWordReplacementList(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("GET", "/words/replacements", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/words/replacements", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -69,9 +58,7 @@ func TestWordReplacementListPagination(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("GET", "/words/replacements?limit=2&offset=0", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/words/replacements?limit=2&offset=0", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -92,10 +79,7 @@ func TestWordReplacementCreate(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/words/replacements", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusCreated, w.Code)
 
@@ -116,10 +100,7 @@ func TestWordReplacementCreateEmptyOriginal(t *testing.T) {
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest("POST", "/words/replacements", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -134,17 +115,11 @@ func TestWordReplacementCreateIdempotent(t *testing.T) {
 	payload := map[string]string{"original": "R**e", "replacement": "Rape"}
 	body, _ := json.Marshal(payload)
 
-	req1 := httptest.NewRequest("POST", "/words/replacements", bytes.NewReader(body))
-	req1.Header.Set("Content-Type", "application/json")
-	w1 := httptest.NewRecorder()
-	router.ServeHTTP(w1, req1)
+	w1 := performJSONRequest(router, "POST", "/words/replacements", bytes.NewReader(body))
 	assert.Equal(t, http.StatusCreated, w1.Code)
 
 	body2, _ := json.Marshal(payload)
-	req2 := httptest.NewRequest("POST", "/words/replacements", bytes.NewReader(body2))
-	req2.Header.Set("Content-Type", "application/json")
-	w2 := httptest.NewRecorder()
-	router.ServeHTTP(w2, req2)
+	w2 := performJSONRequest(router, "POST", "/words/replacements", bytes.NewReader(body2))
 	assert.Equal(t, http.StatusOK, w2.Code)
 }
 
@@ -159,10 +134,7 @@ func TestWordReplacementUpdate(t *testing.T) {
 	payload := map[string]string{"original": "F***", "replacement": "Forcing"}
 	body, _ := json.Marshal(payload)
 
-	req := httptest.NewRequest("PUT", "/words/replacements", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/words/replacements", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -181,10 +153,7 @@ func TestWordReplacementUpdateNotFound(t *testing.T) {
 	payload := map[string]string{"original": "nonexistent", "replacement": "test"}
 	body, _ := json.Marshal(payload)
 
-	req := httptest.NewRequest("PUT", "/words/replacements", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "PUT", "/words/replacements", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -198,9 +167,7 @@ func TestWordReplacementDeleteByID(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("DELETE", fmt.Sprintf("/words/replacements?id=%d", wr.ID), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", fmt.Sprintf("/words/replacements?id=%d", wr.ID), nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -213,9 +180,7 @@ func TestWordReplacementDeleteByOriginal(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("DELETE", "/words/replacements?original=B***d", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/words/replacements?original=B***d", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -227,9 +192,7 @@ func TestWordReplacementDeleteMissingParam(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("DELETE", "/words/replacements", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/words/replacements", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -241,9 +204,7 @@ func TestWordReplacementDeleteNotFound(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("DELETE", "/words/replacements?id=9999", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/words/replacements?id=9999", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -255,9 +216,7 @@ func TestWordReplacementDeleteByOriginalNotFound(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("DELETE", "/words/replacements?original=nonexistent", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/words/replacements?original=nonexistent", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -270,9 +229,7 @@ func TestWordReplacementExport(t *testing.T) {
 	protected := router.Group("")
 	RegisterRoutes(protected, deps, func() {})
 
-	req := httptest.NewRequest("GET", "/words/replacements/export", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/words/replacements/export", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -298,10 +255,7 @@ func TestWordReplacementImport(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/words/replacements/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -328,10 +282,7 @@ func TestWordReplacementImport_SkipsDefaults(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/words/replacements/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -357,10 +308,7 @@ func TestWordReplacementImport_ExistingUnchanged(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/words/replacements/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -386,10 +334,7 @@ func TestWordReplacementImport_ExistingUpdated(t *testing.T) {
 	}
 	body, _ := json.Marshal(importPayload)
 
-	req := httptest.NewRequest("POST", "/words/replacements/import", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/words/replacements/import", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

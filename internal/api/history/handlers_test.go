@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -189,13 +187,9 @@ func TestGetHistory(t *testing.T) {
 				seedHistoryData(t, repo)
 			}
 
-			router := gin.New()
-			router.GET("/api/v1/history", getHistory(repo))
+			router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/history"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/history"+tt.queryParams, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -266,13 +260,9 @@ func TestGetHistoryStats(t *testing.T) {
 				seedHistoryData(t, repo)
 			}
 
-			router := gin.New()
-			router.GET("/api/v1/history/stats", getHistoryStats(repo))
+			router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -293,13 +283,9 @@ func TestGetHistoryStats_EmptyDatabase(t *testing.T) {
 	}()
 
 	// Empty database - no records
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -331,13 +317,9 @@ func TestGetHistoryStats_WithAllOperationTypes(t *testing.T) {
 		}))
 	}
 
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -365,13 +347,9 @@ func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 	// Create some history data
 	seedHistoryData(t, repo)
 
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -429,13 +407,9 @@ func TestDeleteHistory(t *testing.T) {
 				seedHistoryData(t, repo)
 			}
 
-			router := gin.New()
-			router.DELETE("/api/v1/history/:id", deleteHistory(repo))
+			router := newTestRouter(http.MethodDelete, "/api/v1/history/:id", deleteHistory(repo))
 
-			req := httptest.NewRequest(http.MethodDelete, "/api/v1/history/"+tt.historyID, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodDelete, "/api/v1/history/"+tt.historyID, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -506,13 +480,9 @@ func TestDeleteHistoryBulk(t *testing.T) {
 				seedHistoryData(t, repo)
 			}
 
-			router := gin.New()
-			router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+			router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-			req := httptest.NewRequest(http.MethodDelete, "/api/v1/history"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodDelete, "/api/v1/history"+tt.queryParams, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -541,12 +511,9 @@ func TestGetHistory_WithDateFilter(t *testing.T) {
 		MovieID: "NEW-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess, CreatedAt: oneHourAgo,
 	}))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?operation=scrape", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?operation=scrape", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -565,12 +532,9 @@ func TestGetHistoryStats_ByOperationType(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-004", Operation: models.HistoryOpDownload, Status: models.HistoryStatusSuccess}))
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-005", Operation: models.HistoryOpNFO, Status: models.HistoryStatusReverted}))
 
-	router := gin.New()
-	router.GET("/api/v1/history/stats", getHistoryStats(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history/stats", getHistoryStats(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history/stats", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history/stats", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -592,12 +556,9 @@ func TestDeleteHistoryBulk_ByOperationType(t *testing.T) {
 
 	seedHistoryData(t, repo)
 
-	router := gin.New()
-	router.DELETE("/api/v1/history", deleteHistoryBulk(repo))
+	router := newTestRouter(http.MethodDelete, "/api/v1/history", deleteHistoryBulk(repo))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/history?movie_id=IPX-001", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/history?movie_id=IPX-001", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -625,13 +586,9 @@ func TestHistoryRecordFields(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(context.Background(), record))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -667,8 +624,7 @@ func TestHistoryPaginationEdgeCases(t *testing.T) {
 		}))
 	}
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
 	tests := []struct {
 		name          string
@@ -684,10 +640,7 @@ func TestHistoryPaginationEdgeCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/history"+tt.queryParams, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/history"+tt.queryParams, nil)
 
 			assert.Equal(t, http.StatusOK, w.Code)
 
@@ -707,12 +660,9 @@ func TestGetHistory_StatusFailed(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-002", Operation: models.HistoryOpScrape, Status: models.HistoryStatusFailed}))
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-003", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusFailed}))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history?status=failed", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history?status=failed", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -731,12 +681,9 @@ func TestGetHistory_DefaultList(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-001", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}))
 	require.NoError(t, repo.Create(context.Background(), &models.History{MovieID: "A-002", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess}))
 
-	router := gin.New()
-	router.GET("/api/v1/history", getHistory(repo))
+	router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/history", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/history", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -816,13 +763,10 @@ func TestGetHistory_FilteredPagination(t *testing.T) {
 				MovieID: "OTHER", Operation: models.HistoryOpOrganize, Status: models.HistoryStatusSuccess,
 			}))
 
-			router := gin.New()
-			router.GET("/api/v1/history", getHistory(repo))
+			router := newTestRouter(http.MethodGet, "/api/v1/history", getHistory(repo))
 
 			// First page: limit=10, offset=0 -> exactly 10 records and the true total.
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/history?limit=10&offset=0&"+tc.query, nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/api/v1/history?limit=10&offset=0&"+tc.query, nil)
 			require.Equal(t, http.StatusOK, w.Code)
 
 			var resp1 HistoryListResponse
@@ -833,9 +777,7 @@ func TestGetHistory_FilteredPagination(t *testing.T) {
 			assert.Equal(t, 0, resp1.Offset)
 
 			// Second page: offset=10 -> the remaining 5 records, no overlap with page 1.
-			req2 := httptest.NewRequest(http.MethodGet, "/api/v1/history?limit=10&offset=10&"+tc.query, nil)
-			w2 := httptest.NewRecorder()
-			router.ServeHTTP(w2, req2)
+			w2 := performRequest(router, http.MethodGet, "/api/v1/history?limit=10&offset=10&"+tc.query, nil)
 			require.Equal(t, http.StatusOK, w2.Code)
 
 			var resp2 HistoryListResponse

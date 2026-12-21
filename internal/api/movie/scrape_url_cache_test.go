@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -17,7 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type urlPageSource struct{ mockScraperWithResults }
+type urlPageSource struct {
+	*testkit.MockScraperWithResults
+	result *models.ScraperResult
+}
 
 func (s *urlPageSource) CanHandleURL(string) bool                { return true }
 func (s *urlPageSource) ExtractIDFromURL(string) (string, error) { return s.result.ID, nil }
@@ -33,17 +34,15 @@ func TestScrapeByURLWithoutForceReplacesStaleSavedMovie(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	_, err := deps.Repos.MovieRepo.Upsert(ctx, &models.Movie{ID: "URLFIX-101", ContentID: "urlfix00101", Title: "STALE CACHED TITLE"})
 	require.NoError(t, err)
-	deps.CoreDeps.GetRegistry().RegisterInstance(&urlPageSource{mockScraperWithResults{name: "r18dev", enabled: true, result: &models.ScraperResult{
-		Source: "r18dev", ID: "URLFIX-101", ContentID: "urlfix00101", Title: "FRESH FROM URL",
-	}}})
+	res := &models.ScraperResult{Source: "r18dev", ID: "URLFIX-101", ContentID: "urlfix00101", Title: "FRESH FROM URL"}
+	deps.CoreDeps.GetRegistry().RegisterInstance(&urlPageSource{
+		MockScraperWithResults: testkit.NewMockScraperWithResults("r18dev", true, res, nil),
+		result:                 res,
+	})
 	movieDeps := NewMovieDeps(deps.Repos.MovieRepo, WithWorkflow(testkit.GetTestRuntime(deps).GetWorkflow))
-	router := gin.New()
-	router.POST("/scrape", scrapeMovie(movieDeps))
+	router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
 
-	req := httptest.NewRequest(http.MethodPost, "/scrape", bytes.NewBufferString(`{"id":"https://example.test/v/URLFIX-101"}`))
-	req.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, req)
+	response := performJSONRequest(router, http.MethodPost, "/scrape", bytes.NewBufferString(`{"id":"https://example.test/v/URLFIX-101"}`))
 
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var body contracts.ScrapeResponse

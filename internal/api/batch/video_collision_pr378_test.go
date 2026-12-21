@@ -3,7 +3,6 @@ package batch
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -103,8 +101,7 @@ func TestPR378CollisionReviewEndpointErrors(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			job := deps.JobStore.CreateJobBatch(nil)
 			setJobStatus(job, models.JobStatusCompleted)
-			router := gin.New()
-			router.POST("/batch/:id/video-collisions", videoCollisionReview(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPost, "/batch/:id/video-collisions", videoCollisionReview(testkit.GetTestRuntime(deps)))
 			id := job.GetID()
 			if tc.suffix != "" {
 				id = tc.suffix
@@ -113,10 +110,7 @@ func TestPR378CollisionReviewEndpointErrors(t *testing.T) {
 			if tc.name == "bad config" {
 				body = strings.TrimSuffix(body, "}") + `,"operation_mode":"in-place"}`
 			}
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+id+"/video-collisions", strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, req)
+			response := performJSONRequest(router, http.MethodPost, "/batch/"+id+"/video-collisions", strings.NewReader(body))
 			require.Equal(t, tc.wantStatus, response.Code, response.Body.String())
 			var out contracts.ErrorResponse
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &out))
@@ -348,8 +342,7 @@ func TestPR378MultipartCollisionReports(t *testing.T) {
 				setJobResult(job, path, &resultstore.MovieResult{ResultID: path, Status: models.JobStatusCompleted, Movie: movie, PersistedMovie: true, FileMatchInfo: models.FileMatchInfo{Path: path, Name: filepath.Base(path), Extension: ".mp4", MovieID: movie.ID}})
 			}
 			setJobStatus(job, models.JobStatusCompleted)
-			router := gin.New()
-			router.POST("/batch/:id/video-collisions", videoCollisionReview(rt))
+			router := newTestRouter(http.MethodPost, "/batch/:id/video-collisions", videoCollisionReview(rt))
 			req := contracts.OrganizeRequest{Destination: output, SkipNFO: true, SkipDownload: true}
 			url := "/batch/" + job.GetID() + "/video-collisions"
 			response := doJSON(t, router, http.MethodPost, url, req)

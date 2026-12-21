@@ -3,7 +3,6 @@ package version
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/system"
 	"github.com/javinizer/javinizer-go/internal/update"
@@ -67,12 +65,9 @@ func TestVersionStatus_InstallEnvironment(t *testing.T) {
 			deps := newTestVersionDeps(cfg)
 			deps.CoreDeps.SetInstallEnvironment(tc.env)
 
-			router := gin.New()
-			router.GET("/version", versionStatus(deps.CoreDeps))
+			router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-			req := httptest.NewRequest(http.MethodGet, "/version", nil)
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
+			rec := performRequest(router, http.MethodGet, "/version", nil)
 
 			require.Equal(t, http.StatusOK, rec.Code)
 
@@ -129,12 +124,9 @@ func TestVersionStatus_PrereleaseCommands(t *testing.T) {
 	deps := newTestVersionDeps(cfg)
 	deps.CoreDeps.SetInstallEnvironment(system.EnvironmentCLI)
 
-	router := gin.New()
-	router.GET("/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/version", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodGet, "/version", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -161,12 +153,9 @@ func TestVersionStatus_PrereleaseCommandsDocker(t *testing.T) {
 	deps := newTestVersionDeps(cfg)
 	deps.CoreDeps.SetInstallEnvironment(system.EnvironmentDocker)
 
-	router := gin.New()
-	router.GET("/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/version", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodGet, "/version", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 
@@ -229,12 +218,9 @@ func TestVersionStatus_InstallEnvironmentDefaultCLI(t *testing.T) {
 	deps := newTestVersionDeps(cfg)
 	// Deliberately NOT calling SetInstallEnvironment — defaults must be CLI.
 
-	router := gin.New()
-	router.GET("/version", versionStatus(deps.CoreDeps))
+	router := newTestRouter(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
 
-	req := httptest.NewRequest(http.MethodGet, "/version", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	rec := performRequest(router, http.MethodGet, "/version", nil)
 
 	require.Equal(t, http.StatusOK, rec.Code)
 

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -42,14 +41,10 @@ func TestMiss5_UpdateBatchJob_InvalidPreset(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"preset":"nonexistent-preset"}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -73,14 +68,10 @@ func TestMiss5_UpdateBatchJob_InvalidSeamStrings(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"scalar_strategy":"invalid-strategy","array_strategy":"invalid"}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -104,12 +95,9 @@ func TestMiss5_UpdateBatchJob_SuccessfulEmptyBody(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -133,14 +121,10 @@ func TestMiss5_UpdateBatchJob_ValidBody(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"force_overwrite":true,"scalar_strategy":"prefer-scraper","array_strategy":"merge"}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -168,14 +152,10 @@ func TestMiss6_UpdateBatchJob_MutuallyExclusiveOptions(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"force_overwrite":true,"preserve_nfo":true}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	var resp map[string]string
@@ -202,14 +182,10 @@ func TestMiss6_UpdateBatchJob_WithBody(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"preserve_nfo":true,"skip_nfo":false}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 }
@@ -233,13 +209,9 @@ func TestMiss7_UpdateBatchJob_EmptyBody(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
@@ -262,13 +234,9 @@ func TestMiss7_UpdateBatchJob_NotFound(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	batchDeps := testkit.GetTestRuntime(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/nonexistent/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/nonexistent/update", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -293,13 +261,9 @@ func TestMiss7_UpdateBatchJob_RunningJob(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
@@ -323,14 +287,10 @@ func TestMiss7_UpdateBatchJob_WithPreset(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"preset":"conservative","skip_nfo":false}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.True(t, w.Code == http.StatusOK || w.Code == http.StatusInternalServerError, "Expected 200 or 500, got %d", w.Code)
 }
@@ -354,8 +314,7 @@ func TestMiss7_UpdateBatchJob_ZeroContentLength(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte{}))
 	req.Header.Set("Content-Type", "application/json")
@@ -374,14 +333,10 @@ func TestUpdateBatchJob_InvalidJSONBody(t *testing.T) {
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body := bytes.NewBufferString(`{invalid json`)
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", body)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", body)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "Invalid request body")
@@ -393,16 +348,12 @@ func TestUpdateBatchJob_InvalidPreset(t *testing.T) {
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	bodyBytes, _ := json.Marshal(contracts.UpdateRequest{
 		Preset: "not-a-valid-preset",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", bytes.NewBuffer(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", bytes.NewBuffer(bodyBytes))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -410,12 +361,9 @@ func TestUpdateBatchJob_InvalidPreset(t *testing.T) {
 func TestUpdateBatchJob_JobNotFound(t *testing.T) {
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/nonexistent-id/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/batch/nonexistent-id/update", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.Contains(t, w.Body.String(), "Job not found")
@@ -436,8 +384,7 @@ func TestUpdateBatchJob_Miss2_ContentLengthZero(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// Send a request with Body non-nil but ContentLength=0
 	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(nil))
@@ -470,8 +417,7 @@ func TestUpdateBatchJob_Miss2_InvalidJSONBody(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// Send invalid JSON with ContentLength > 0
 	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBufferString("{bad json"))
@@ -503,8 +449,7 @@ func TestUpdateBatchJob_Miss2_ReadAllError(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// Use an errorReader to simulate ReadAll failure
 	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", &errorReader{})
@@ -536,17 +481,13 @@ func TestUpdateBatchJob_Miss2_ValidBodyWithSkipOptions(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		SkipNFO:      true,
 		SkipDownload: true,
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	require.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "Update started")
@@ -575,16 +516,12 @@ func TestUpdateBatchJob_Miss3_InvalidSeamStrings(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		ScalarStrategy: "invalid-strategy",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	assert.Equal(t, 400, w.Code)
 }
@@ -609,13 +546,9 @@ func TestUpdateBatchJob_Miss3_JobAlreadyRunning(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(nil))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(nil))
 
 	assert.Equal(t, 409, w.Code)
 }
@@ -639,13 +572,9 @@ func TestUpdateBatchJob_Miss3_JobNotCompleted(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusPending)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(nil))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(nil))
 
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "must be completed")
@@ -661,13 +590,9 @@ func TestUpdateBatchJob_Miss3_JobNotFound(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/nonexistent/update", bytes.NewBuffer(nil))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/nonexistent/update", bytes.NewBuffer(nil))
 
 	assert.Equal(t, 404, w.Code)
 }
@@ -691,18 +616,14 @@ func TestUpdateBatchJob_Miss3_PostApplySuccessPath(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		PreserveNFO:  true,
 		SkipNFO:      false,
 		SkipDownload: false,
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "Update started")
@@ -726,12 +647,9 @@ func TestUpdateBatchJob_Miss4_JobNotFound(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	batchDeps := testkit.GetTestRuntime(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/nonexistent-id/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/api/v1/batch/nonexistent-id/update", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -756,14 +674,10 @@ func TestUpdateBatchJob_Miss4_MutuallyExclusive(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
 	body := `{"force_overwrite":true,"preserve_nfo":true}`
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", bytes.NewReader([]byte(body)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
@@ -791,12 +705,9 @@ func TestUpdateBatchJob_Miss4_NotCompleted(t *testing.T) {
 	job := batchDeps.Deps().GetJobStore().CreateJobBatch([]string{})
 	// Default status is pending
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -819,12 +730,9 @@ func TestUpdateBatchJob_Miss4_RunningJob(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
@@ -846,8 +754,7 @@ func TestUpdateBatchJob_Miss_BodyReadFailure(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// Send request with Content-Length > 0 but body that will cause read issues
 	// This is hard to simulate directly; instead, verify the invalid JSON body path
@@ -879,13 +786,9 @@ func TestUpdateBatchJob_Miss_EmptyBody(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", nil)
 
 	// Empty body should be accepted (backward compatible)
 	assert.Equal(t, 200, w.Code)
@@ -907,17 +810,13 @@ func TestUpdateBatchJob_Miss_ForceOverwriteAndPreserveNFOMutuallyExclusive(t *te
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		ForceOverwrite: true,
 		PreserveNFO:    true,
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "mutually exclusive")
@@ -938,17 +837,13 @@ func TestUpdateBatchJob_Miss_InvalidPreset(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// "invalid-preset" is not one of the valid preset values
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		Preset: "invalid-preset",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	// Binding validation should reject invalid preset
 	assert.Equal(t, 400, w.Code)
@@ -969,8 +864,7 @@ func TestUpdateBatchJob_Miss_InvalidScalarStrategy(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	// "invalid-strategy" is not a valid scalar_strategy
 	body, _ := json.Marshal(contracts.UpdateRequest{
@@ -1001,13 +895,9 @@ func TestUpdateBatchJob_Miss_JobNotCompleted(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/file.mp4"})
 	// Job is in pending status
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "Job must be completed before updating")
@@ -1019,13 +909,9 @@ func TestUpdateBatchJob_Miss_JobNotFound(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/nonexistent/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/nonexistent/update", nil)
 
 	assert.Equal(t, 404, w.Code)
 	assert.Contains(t, w.Body.String(), "Job not found")
@@ -1041,13 +927,9 @@ func TestUpdateBatchJob_Miss_RunningJobRejected(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, 409, w.Code)
 }
@@ -1067,16 +949,12 @@ func TestUpdateBatchJob_Miss_WithConservativePreset(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		Preset: "conservative",
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 }
@@ -1096,18 +974,14 @@ func TestUpdateBatchJob_Miss_WithValidBody(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	body, _ := json.Marshal(contracts.UpdateRequest{
 		ForceOverwrite: false,
 		SkipNFO:        true,
 		SkipDownload:   true,
 	})
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/update", bytes.NewBuffer(body))
 
 	assert.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "Update started")
@@ -1119,17 +993,13 @@ func TestUpdateBatchJob_MutuallyExclusiveFlags(t *testing.T) {
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
 	bodyBytes, _ := json.Marshal(contracts.UpdateRequest{
 		ForceOverwrite: true,
 		PreserveNFO:    true,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", bytes.NewBuffer(bodyBytes))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", bytes.NewBuffer(bodyBytes))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "mutually exclusive")
@@ -1141,12 +1011,9 @@ func TestUpdateBatchJob_NotCompletedRejected(t *testing.T) {
 	job := createJobWithWF(deps, config.DefaultConfig(nil, nil), []string{"/tmp/IPX-001.mp4"})
 	// Default status is pending, which is not completed
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "completed before updating")
@@ -1159,12 +1026,9 @@ func TestUpdateBatchJob_RunningJobRejected(t *testing.T) {
 	setJobStatus(job, models.JobStatusRunning)
 	defer setJobStatus(job, models.JobStatusCompleted) // restore terminal status for teardown hygiene (setup-only Running state)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Contains(t, w.Body.String(), "already running")
@@ -1182,12 +1046,9 @@ func TestUpdateBatchJob_ValidNoBody(t *testing.T) {
 	})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/update", updateBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/update", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "Update started")
@@ -1214,13 +1075,9 @@ func TestUpdateAsyncLaunch_TrackedAndJoined(t *testing.T) {
 	job := rt.Deps().GetJobStore().CreateJobBatch([]string{})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/update", updateBatchJob(rt))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/update", updateBatchJob(rt))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+job.GetID()+"/update", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	// The handler launched the apply in a tracked background goroutine.

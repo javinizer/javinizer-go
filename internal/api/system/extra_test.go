@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -156,7 +155,7 @@ func TestGetAvailableScrapers_AdditionalOptionSets(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := newTestRegistry()
-			registry.RegisterInstance(&mockScraper{name: tt.scraperName, enabled: true})
+			registry.RegisterInstance(testkit.NewMockScraperWithResults(tt.scraperName, true, nil, nil))
 
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Proxy.Profiles = map[string]models.ProxyProfile{
@@ -166,12 +165,9 @@ func TestGetAvailableScrapers_AdditionalOptionSets(t *testing.T) {
 
 			deps := newTestDeps(cfg, withRegistry(registry))
 
-			router := gin.New()
-			router.GET("/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest(http.MethodGet, "/scrapers", nil)
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performRequest(router, http.MethodGet, "/scrapers", nil)
 
 			require.Equal(t, http.StatusOK, w.Code)
 
@@ -266,8 +262,7 @@ func TestGetTranslationModels_AdditionalErrors(t *testing.T) {
 	testCfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(testCfg)
 
-	router := gin.New()
-	router.POST("/translation/models", getTranslationModels(deps))
+	router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 	tests := []struct {
 		name         string
@@ -309,11 +304,7 @@ func TestGetTranslationModels_AdditionalErrors(t *testing.T) {
 		defer upstream.Close()
 
 		body := `{"provider":"openai","base_url":"` + upstream.URL + `","api_key":"k"}`
-		req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBufferString(body))
 
 		require.Equal(t, http.StatusBadGateway, w.Code)
 		assert.Contains(t, w.Body.String(), "Failed to fetch models")
@@ -330,8 +321,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(`{"mode":`))
 		req.Header.Set("Content-Type", "application/json")
@@ -346,8 +336,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(`{"mode":"direct","target_url":"ftp://example.com"}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -362,8 +351,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(`{"mode":"direct","target_url":"https://example.com","proxy":{"enabled":false}}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -393,8 +381,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := cfg
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -423,8 +410,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(`{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":false}}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -439,8 +425,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := `{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"","timeout":30}}`
 		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
@@ -463,8 +448,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := cfg
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -503,8 +487,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := cfg
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -551,8 +534,7 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := cfg
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -588,14 +570,10 @@ func TestTestProxy_AdditionalBranches(t *testing.T) {
 		testCfg := config.DefaultConfig(nil, nil)
 		deps := newTestDeps(testCfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := `{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"` + fs.URL + `","timeout":5}}`
-		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 		require.Equal(t, http.StatusOK, w.Code)
 
@@ -621,8 +599,7 @@ func TestUpdateConfig_SaveAndTranslationFailures(t *testing.T) {
 		coreDeps := createTestDeps(t, config.DefaultConfig(nil, nil), tempConfigFile)
 		deps := systemDepsFromCore(coreDeps)
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.Metadata.Translation.Enabled = true
@@ -650,8 +627,7 @@ func TestUpdateConfig_SaveAndTranslationFailures(t *testing.T) {
 		coreDeps := createTestDeps(t, config.DefaultConfig(nil, nil), tempDir)
 		deps := systemDepsFromCore(coreDeps)
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.Server.Host = "0.0.0.0"
@@ -659,10 +635,7 @@ func TestUpdateConfig_SaveAndTranslationFailures(t *testing.T) {
 		body, err := json.Marshal(cfg)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPut, "/config", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPut, "/config", bytes.NewBuffer(body))
 
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, w.Body.String(), "Failed to load disk config for secret preservation")
@@ -674,8 +647,7 @@ func TestUpdateConfig_PersistsSuccessfulReload(t *testing.T) {
 	coreDeps := createTestDeps(t, config.DefaultConfig(nil, nil), tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Server.Host = "127.0.0.1"
@@ -687,10 +659,7 @@ func TestUpdateConfig_PersistsSuccessfulReload(t *testing.T) {
 	body, err := json.Marshal(cfg)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	updated := deps.CoreDeps.GetConfig()
@@ -712,8 +681,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		deps.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		// Change proxy settings without providing a token
 		cfg := *config.DefaultConfig(nil, nil)
@@ -743,8 +711,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		deps.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		// Create new proxy config
 		newProxy := models.ProxyConfig{
@@ -790,8 +757,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		deps.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		// Change proxy settings with an invalid token
 		cfg := *config.DefaultConfig(nil, nil)
@@ -837,8 +803,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		deps.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		// Change only server settings, keep proxy the same
 		cfg := *initialCfg
@@ -864,8 +829,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		deps.TokenStore = core.NewTokenStore()
 		t.Cleanup(func() { core.CloseTokenStore(deps.TokenStore) })
 
-		router := gin.New()
-		router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 		// Create new proxy config
 		newProxy := models.ProxyConfig{
@@ -893,10 +857,7 @@ func TestUpdateConfig_ProxyVerification(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPut, "/config", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPut, "/config", bytes.NewBuffer(body))
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
 		assert.Contains(t, w.Body.String(), "proxy verification token is invalid or expired")
@@ -1022,8 +983,7 @@ func TestUpdateConfig_EmptyLogOutputDefaultsAndReloadsNonFatally(t *testing.T) {
 	tempConfigFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), tempConfigFile)
 
-	router := gin.New()
-	router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Logging.Output = "" // empty — previously could reach InitLogger with no valid targets
@@ -1031,10 +991,7 @@ func TestUpdateConfig_EmptyLogOutputDefaultsAndReloadsNonFatally(t *testing.T) {
 	body, err := json.Marshal(cfg)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPut, "/config", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/config", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code,
 		"reload returns 200 regardless: InitLogger failure is non-fatal in reloadComponents")

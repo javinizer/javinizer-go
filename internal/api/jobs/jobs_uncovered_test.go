@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -39,12 +37,9 @@ func TestGetJob_Uncovered(t *testing.T) {
 	}
 	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job))
 
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id", getJob(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id", getJob(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/"+jobID, nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/"+jobID, nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -61,12 +56,9 @@ func TestGetJob_NotFound_Uncovered(t *testing.T) {
 
 	svc := newTestJobDeps(deps)
 
-	router := gin.New()
-	router.GET("/api/v1/jobs/:id", getJob(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs/:id", getJob(svc))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs/nonexistent", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs/nonexistent", nil)
 
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -91,13 +83,10 @@ func TestListJobs_StatusFilter_Uncovered(t *testing.T) {
 	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job1))
 	require.NoError(t, deps.Repos.JobRepo.Create(context.Background(), job2))
 
-	router := gin.New()
-	router.GET("/api/v1/jobs", listJobs(svc))
+	router := newTestRouter(http.MethodGet, "/api/v1/jobs", listJobs(svc))
 
 	// Filter by completed
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?status=completed", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodGet, "/api/v1/jobs?status=completed", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 

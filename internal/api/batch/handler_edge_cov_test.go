@@ -161,8 +161,7 @@ func fromURLFixture(t *testing.T, movieID string) (*coreDepsOut, *worker.BatchJo
 			WithSSRFCheck(func(string) error { return nil })
 	})
 
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(rt))
+	router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(rt))
 	return deps, job, mockJ, router, imgSrv
 }
 
@@ -172,10 +171,7 @@ func postFromURLRequest(t *testing.T, router *gin.Engine, job *worker.BatchJob, 
 	t.Helper()
 	body, err := json.Marshal(contracts.PosterFromURLRequest{URL: url})
 	require.NoError(t, err)
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/results/"+resultID+"/poster-from-url", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/batch/"+job.GetID()+"/results/"+resultID+"/poster-from-url", bytes.NewBuffer(body))
 	return w
 }
 

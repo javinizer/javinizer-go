@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,10 +96,7 @@ func TestPreviewOrganizeRejectsUNCBeforePathOrWorkflowAccess(t *testing.T) {
 				Destination: tt.destination, OperationMode: "organize",
 			})
 			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, req)
+			response := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/preview-result/preview", bytes.NewReader(body))
 
 			require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 			var denied contracts.ErrorResponse

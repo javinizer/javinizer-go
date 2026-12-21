@@ -2,7 +2,6 @@ package system
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -50,34 +49,6 @@ func newTestRegistry(instances ...models.Scraper) *scraperutil.ScraperRegistry {
 	return reg
 }
 
-// mockScraper implements the Scraper interface for testing
-type mockScraper struct {
-	name    string
-	enabled bool
-}
-
-func (m *mockScraper) Name() string {
-	return m.name
-}
-
-func (m *mockScraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
-	return m.Search(context.Background(), id)
-}
-
-func (m *mockScraper) GetURL(_ context.Context, id string) (string, error) {
-	return "", nil
-}
-
-func (m *mockScraper) IsEnabled() bool {
-	return m.enabled
-}
-
-func (m *mockScraper) Close() error { return nil }
-
-func (m *mockScraper) Config() *models.ScraperSettings {
-	return &models.ScraperSettings{Enabled: m.enabled}
-}
-
 func TestHealthCheck(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -88,8 +59,8 @@ func TestHealthCheck(t *testing.T) {
 		{
 			name: "health check with enabled scrapers",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "r18dev", enabled: true},
-				&mockScraper{name: "dmm", enabled: true},
+				testkit.NewMockScraperWithResults("r18dev", true, nil, nil),
+				testkit.NewMockScraperWithResults("dmm", true, nil, nil),
 			},
 			expectedStatus:   200,
 			expectedScrapers: []string{"r18dev", "dmm"},
@@ -97,7 +68,7 @@ func TestHealthCheck(t *testing.T) {
 		{
 			name: "health check with one scraper",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "r18dev", enabled: true},
+				testkit.NewMockScraperWithResults("r18dev", true, nil, nil),
 			},
 			expectedStatus:   200,
 			expectedScrapers: []string{"r18dev"},
@@ -105,7 +76,7 @@ func TestHealthCheck(t *testing.T) {
 		{
 			name: "health check with no enabled scrapers",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "r18dev", enabled: false},
+				testkit.NewMockScraperWithResults("r18dev", false, nil, nil),
 			},
 			expectedStatus:   200,
 			expectedScrapers: []string{},
@@ -122,13 +93,9 @@ func TestHealthCheck(t *testing.T) {
 			// Create minimal core.APIDeps for test
 			deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-			router := gin.New()
-			router.GET("/health", healthCheck(deps))
+			router := newTestRouter(http.MethodGet, "/health", healthCheck(deps))
 
-			req := httptest.NewRequest("GET", "/health", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/health", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -178,13 +145,9 @@ func TestGetConfig(t *testing.T) {
 			// Create minimal core.APIDeps for test
 			deps := newTestDeps(tt.config)
 
-			router := gin.New()
-			router.GET("/config", getConfig(deps))
+			router := newTestRouter(http.MethodGet, "/config", getConfig(deps))
 
-			req := httptest.NewRequest("GET", "/config", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/config", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -208,7 +171,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "r18dev scraper",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "r18dev", enabled: true},
+				testkit.NewMockScraperWithResults("r18dev", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -234,7 +197,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "dmm scraper with options",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "dmm", enabled: true},
+				testkit.NewMockScraperWithResults("dmm", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -263,8 +226,8 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "multiple scrapers",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "r18dev", enabled: true},
-				&mockScraper{name: "dmm", enabled: false},
+				testkit.NewMockScraperWithResults("r18dev", true, nil, nil),
+				testkit.NewMockScraperWithResults("dmm", false, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -274,7 +237,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "javdb scraper with options",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "javdb", enabled: true},
+				testkit.NewMockScraperWithResults("javdb", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -301,7 +264,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "libredmm scraper with options",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "libredmm", enabled: true},
+				testkit.NewMockScraperWithResults("libredmm", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -329,7 +292,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "caribbeancom scraper with options",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "caribbeancom", enabled: true},
+				testkit.NewMockScraperWithResults("caribbeancom", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -356,7 +319,7 @@ func TestGetAvailableScrapers(t *testing.T) {
 		{
 			name: "fc2 scraper with options",
 			scrapers: []models.Scraper{
-				&mockScraper{name: "fc2", enabled: true},
+				testkit.NewMockScraperWithResults("fc2", true, nil, nil),
 			},
 			expectedStatus: 200,
 			validateFn: func(t *testing.T, resp contracts.AvailableScrapersResponse) {
@@ -391,13 +354,9 @@ func TestGetAvailableScrapers(t *testing.T) {
 			// Create minimal core.APIDeps for test
 			deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-			router := gin.New()
-			router.GET("/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
 
-			req := httptest.NewRequest("GET", "/scrapers", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/scrapers", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -414,20 +373,17 @@ func TestGetAvailableScrapers(t *testing.T) {
 
 func TestGetAvailableScrapers_RespectsConfigPriorityOrder(t *testing.T) {
 	registry := newTestRegistry()
-	registry.RegisterInstance(&mockScraper{name: "mgstage", enabled: true})
-	registry.RegisterInstance(&mockScraper{name: "javdb", enabled: true})
-	registry.RegisterInstance(&mockScraper{name: "dmm", enabled: true})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("mgstage", true, nil, nil))
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("javdb", true, nil, nil))
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, nil, nil))
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Scrapers.Priority = []string{"javdb", "dmm"}
 
 	deps := newTestDeps(cfg, withRegistry(registry))
-	router := gin.New()
-	router.GET("/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/scrapers", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/scrapers", nil)
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -509,8 +465,7 @@ func TestTestProxy(t *testing.T) {
 
 		deps := newTestDeps(cfg)
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := contracts.ProxyTestRequest{
 			Mode:      "direct",
@@ -547,8 +502,7 @@ func TestTestProxy(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		reqBody := contracts.ProxyTestRequest{
 			Mode:      "flaresolverr",
@@ -580,15 +534,10 @@ func TestTestProxy(t *testing.T) {
 	t.Run("invalid mode", func(t *testing.T) {
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 		body := []byte(`{"mode":"invalid","proxy":{"enabled":true,"url":"http://proxy.example.com:8080"}}`)
-		req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
@@ -607,8 +556,7 @@ func TestGetTranslationModels(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		reqBody := contracts.TranslationModelsRequest{
 			Provider: "openai",
@@ -640,8 +588,7 @@ func TestGetTranslationModels(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		reqBody := contracts.TranslationModelsRequest{
 			Provider: "openai-compatible",
@@ -673,8 +620,7 @@ func TestGetTranslationModels(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		reqBody := contracts.TranslationModelsRequest{
 			Provider: "openai-compatible",
@@ -708,8 +654,7 @@ func TestGetTranslationModels(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		reqBody := contracts.TranslationModelsRequest{
 			Provider: "anthropic",
@@ -734,8 +679,7 @@ func TestGetTranslationModels(t *testing.T) {
 	t.Run("invalid provider", func(t *testing.T) {
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		body := []byte(`{"provider":"deepl","base_url":"https://example.com","api_key":"k"}`)
 		req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBuffer(body))
@@ -749,15 +693,10 @@ func TestGetTranslationModels(t *testing.T) {
 	t.Run("missing api key for openai", func(t *testing.T) {
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/models", getTranslationModels(deps))
+		router := newTestRouter(http.MethodPost, "/translation/models", getTranslationModels(deps))
 
 		body := []byte(`{"provider":"openai","base_url":"https://api.openai.com/v1"}`)
-		req := httptest.NewRequest(http.MethodPost, "/translation/models", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/translation/models", bytes.NewBuffer(body))
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 }
@@ -775,8 +714,7 @@ func TestGetDeepLUsage(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/deepl/usage", getDeepLUsage(deps))
+		router := newTestRouter(http.MethodPost, "/translation/deepl/usage", getDeepLUsage(deps))
 
 		reqBody := DeepLUsageRequest{
 			Mode:    "free",
@@ -816,8 +754,7 @@ func TestGetDeepLUsage(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/deepl/usage", getDeepLUsage(deps))
+		router := newTestRouter(http.MethodPost, "/translation/deepl/usage", getDeepLUsage(deps))
 
 		reqBody := DeepLUsageRequest{
 			Mode:    "pro",
@@ -845,8 +782,7 @@ func TestGetDeepLUsage(t *testing.T) {
 	t.Run("missing api key", func(t *testing.T) {
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/deepl/usage", getDeepLUsage(deps))
+		router := newTestRouter(http.MethodPost, "/translation/deepl/usage", getDeepLUsage(deps))
 
 		body := []byte(`{"mode":"free","api_key":""}`)
 		req := httptest.NewRequest(http.MethodPost, "/translation/deepl/usage", bytes.NewBuffer(body))
@@ -860,8 +796,7 @@ func TestGetDeepLUsage(t *testing.T) {
 	t.Run("invalid mode", func(t *testing.T) {
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/deepl/usage", getDeepLUsage(deps))
+		router := newTestRouter(http.MethodPost, "/translation/deepl/usage", getDeepLUsage(deps))
 
 		body := []byte(`{"mode":"invalid","api_key":"key"}`)
 		req := httptest.NewRequest(http.MethodPost, "/translation/deepl/usage", bytes.NewBuffer(body))
@@ -881,8 +816,7 @@ func TestGetDeepLUsage(t *testing.T) {
 
 		deps := newTestDeps(config.DefaultConfig(nil, nil))
 
-		router := gin.New()
-		router.POST("/translation/deepl/usage", getDeepLUsage(deps))
+		router := newTestRouter(http.MethodPost, "/translation/deepl/usage", getDeepLUsage(deps))
 
 		reqBody := DeepLUsageRequest{
 			Mode:    "free",
@@ -892,11 +826,7 @@ func TestGetDeepLUsage(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/translation/deepl/usage", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/translation/deepl/usage", bytes.NewBuffer(body))
 		assert.Equal(t, http.StatusBadGateway, w.Code)
 	})
 }
@@ -949,8 +879,7 @@ func TestUpdateConfig(t *testing.T) {
 			coreDeps := createTestDeps(t, tt.initialConfig, tempConfigFile)
 			deps := systemDepsFromCore(coreDeps)
 
-			router := gin.New()
-			router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+			router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 			var body []byte
 			var err error
@@ -961,11 +890,7 @@ func TestUpdateConfig(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("PUT", "/config", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "PUT", "/config", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -989,8 +914,7 @@ func TestUpdateConfig_ConcurrentAccess(t *testing.T) {
 	coreDeps := createTestDeps(t, cfg, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 	// Launch multiple concurrent requests
 	done := make(chan bool, 5)
@@ -1005,11 +929,7 @@ func TestUpdateConfig_ConcurrentAccess(t *testing.T) {
 			body, err := json.Marshal(newConfig)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("PUT", "/config", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "PUT", "/config", bytes.NewBuffer(body))
 
 			// All requests should succeed or return valid errors
 			assert.True(t, w.Code == 200 || w.Code == 400 || w.Code == 500)
@@ -1025,18 +945,14 @@ func TestUpdateConfig_ConcurrentAccess(t *testing.T) {
 func TestGetAvailableScrapers_OptionsValidation(t *testing.T) {
 	// Specifically test DMM options structure
 	registry := newTestRegistry()
-	registry.RegisterInstance(&mockScraper{name: "dmm", enabled: true})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", true, nil, nil))
 
 	// Create minimal core.APIDeps for test
 	deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-	router := gin.New()
-	router.GET("/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/scrapers", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/scrapers", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -1076,18 +992,14 @@ func TestGetAvailableScrapers_OptionsValidation(t *testing.T) {
 // TestHealthCheck_WithDisabledScrapers tests health check with disabled scrapers
 func TestHealthCheck_WithDisabledScrapers(t *testing.T) {
 	registry := newTestRegistry()
-	registry.RegisterInstance(&mockScraper{name: "r18dev", enabled: false})
-	registry.RegisterInstance(&mockScraper{name: "dmm", enabled: false})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", false, nil, nil))
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("dmm", false, nil, nil))
 
 	deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-	router := gin.New()
-	router.GET("/health", healthCheck(deps))
+	router := newTestRouter(http.MethodGet, "/health", healthCheck(deps))
 
-	req := httptest.NewRequest("GET", "/health", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/health", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -1106,13 +1018,9 @@ func TestHealthCheck_WithDisabledScrapers(t *testing.T) {
 func TestGetConfig_EmptyConfig(t *testing.T) {
 	deps := newTestDeps(&config.Config{})
 
-	router := gin.New()
-	router.GET("/config", getConfig(deps))
+	router := newTestRouter(http.MethodGet, "/config", getConfig(deps))
 
-	req := httptest.NewRequest("GET", "/config", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/config", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -1129,8 +1037,7 @@ func TestUpdateConfig_InvalidConfig(t *testing.T) {
 	coreDeps := createTestDeps(t, initialConfig, tempConfigFile)
 	deps := systemDepsFromCore(coreDeps)
 
-	router := gin.New()
-	router.PUT("/config", updateConfig(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPut, "/config", updateConfig(testkit.GetTestRuntime(deps)))
 
 	tests := []struct {
 		name          string
@@ -1168,11 +1075,7 @@ func TestUpdateConfig_InvalidConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("PUT", "/config", bytes.NewBufferString(tt.requestBody))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "PUT", "/config", bytes.NewBufferString(tt.requestBody))
 
 			assert.Equal(t, tt.expectedCode, w.Code)
 			if tt.errorContains != "" {
@@ -1188,13 +1091,9 @@ func TestGetAvailableScrapers_NoScrapers(t *testing.T) {
 
 	deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-	router := gin.New()
-	router.GET("/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("GET", "/scrapers", nil)
-	w := httptest.NewRecorder()
-
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/scrapers", nil)
 
 	assert.Equal(t, 200, w.Code)
 
@@ -1245,11 +1144,7 @@ func TestConfigReloadRaceConditions(t *testing.T) {
 			body, err := json.Marshal(newConfig)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("PUT", "/config", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "PUT", "/config", bytes.NewBuffer(body))
 
 			// Should succeed or fail gracefully (not panic)
 			assert.True(t, w.Code == 200 || w.Code == 400 || w.Code == 500)
@@ -1265,19 +1160,15 @@ func TestConfigReloadRaceConditions(t *testing.T) {
 // TestHealthCheck_MultipleCalls tests that health check is idempotent
 func TestHealthCheck_MultipleCalls(t *testing.T) {
 	registry := newTestRegistry()
-	registry.RegisterInstance(&mockScraper{name: "r18dev", enabled: true})
+	registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, nil))
 
 	deps := newTestDeps(config.DefaultConfig(nil, nil), withRegistry(registry))
 
-	router := gin.New()
-	router.GET("/health", healthCheck(deps))
+	router := newTestRouter(http.MethodGet, "/health", healthCheck(deps))
 
 	// Call health check multiple times
 	for i := 0; i < 10; i++ {
-		req := httptest.NewRequest("GET", "/health", nil)
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		w := performRequest(router, "GET", "/health", nil)
 
 		assert.Equal(t, 200, w.Code)
 

@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/require"
@@ -53,10 +51,8 @@ func TestListEventsRepositoryFailuresAndEmptyResult(t *testing.T) {
 	} {
 		t.Run(tc.fail, func(t *testing.T) {
 			repo := &failingEventRepository{fail: tc.fail}
-			router := gin.New()
-			router.GET("/events", listEvents(repo))
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/events", nil))
+			router := newTestRouter(http.MethodGet, "/events", listEvents(repo))
+			rec := performRequest(router, http.MethodGet, "/events", nil)
 			require.Equal(t, tc.status, rec.Code)
 			require.Equal(t, tc.countCalls, repo.countCalls)
 			require.NotContains(t, rec.Body.String(), "private database failure")
@@ -73,11 +69,9 @@ func TestListEventsRepositoryFailuresAndEmptyResult(t *testing.T) {
 }
 func TestDeleteEventsRepositoryFailure(t *testing.T) {
 	repo := &failingEventRepository{}
-	router := gin.New()
-	router.DELETE("/events", deleteEvents(repo))
+	router := newTestRouter(http.MethodDelete, "/events", deleteEvents(repo))
 	before := time.Now().AddDate(0, 0, -7)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/events?older_than_days=7", nil))
+	rec := performRequest(router, http.MethodDelete, "/events?older_than_days=7", nil)
 	after := time.Now().AddDate(0, 0, -7)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Contains(t, rec.Body.String(), "Failed to delete events")

@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -21,11 +19,8 @@ func TestListCandidatesCountErrorPR260(t *testing.T) {
 	repo := mocks.NewMockActressRepositoryInterface(t)
 	repo.EXPECT().ListCandidates(mock.Anything, 7, 3).Return([]models.Actress{}, nil)
 	repo.EXPECT().CountCandidates(mock.Anything).Return(int64(0), errors.New("count failed"))
-	router := gin.New()
-	router.GET("/candidates", ListCandidates(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-	request := httptest.NewRequest(http.MethodGet, "/candidates?limit=7&offset=3", nil)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodGet, "/candidates", ListCandidates(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	response := performRequest(router, http.MethodGet, "/candidates?limit=7&offset=3", nil)
 	assert.Equal(t, http.StatusInternalServerError, response.Code)
 }
 
@@ -37,12 +32,8 @@ func TestPromoteCandidateRetainsScrapedFieldsPR260(t *testing.T) {
 	repos := db.Repositories()
 	candidate := &models.Actress{FirstName: "First", LastName: "Last", JapaneseName: "日本名", ThumbURL: "thumb.jpg", Origin: "scrape"}
 	require.NoError(t, repos.ActressRepo.Create(context.Background(), candidate))
-	router := gin.New()
-	router.POST("/candidates/:id/promote", PromoteCandidate(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
-	request := httptest.NewRequest(http.MethodPost, "/candidates/"+itoa(candidate.ID)+"/promote", bytes.NewBufferString(`{"first_name":"Corrected"}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/candidates/:id/promote", PromoteCandidate(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
+	response := performJSONRequest(router, http.MethodPost, "/candidates/"+itoa(candidate.ID)+"/promote", bytes.NewBufferString(`{"first_name":"Corrected"}`))
 	require.Equal(t, http.StatusOK, response.Code)
 	updated, err := repos.ActressRepo.FindByID(context.Background(), candidate.ID)
 	require.NoError(t, err)
@@ -58,12 +49,8 @@ func TestResolveCollisionRejectsUnknownResolutionPR260(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	repos := db.Repositories()
-	router := gin.New()
-	router.POST("/collisions/:id/resolve", ResolveCollision(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
-	request := httptest.NewRequest(http.MethodPost, "/collisions/1/resolve", bytes.NewBufferString(`{"resolution":"unknown"}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/collisions/:id/resolve", ResolveCollision(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
+	response := performJSONRequest(router, http.MethodPost, "/collisions/1/resolve", bytes.NewBufferString(`{"resolution":"unknown"}`))
 	assert.Equal(t, http.StatusBadRequest, response.Code)
 }
 
@@ -92,12 +79,8 @@ func TestPromoteCandidateRepositoryFailuresPR260(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			repo := mocks.NewMockActressRepositoryInterface(t)
 			test.setup(repo)
-			router := gin.New()
-			router.POST("/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-			request := httptest.NewRequest(http.MethodPost, "/candidates/1/promote", bytes.NewBufferString(`{}`))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
+			router := newTestRouter(http.MethodPost, "/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+			response := performJSONRequest(router, http.MethodPost, "/candidates/1/promote", bytes.NewBufferString(`{}`))
 			assert.Equal(t, http.StatusInternalServerError, response.Code)
 		})
 	}
@@ -107,12 +90,8 @@ func TestImportActresses_ImportUpsertError(t *testing.T) {
 	repo := mocks.NewMockActressRepositoryInterface(t)
 	repo.EXPECT().ImportUpsertWithOptions(mock.Anything, mock.AnythingOfType("*models.Actress"), database.ActressImportOptions{}).Return(nil, errors.New("import failed"))
 
-	router := gin.New()
-	router.POST("/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
-	request := httptest.NewRequest(http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"actresses":[{"dmm_id":1,"first_name":"Name"}]}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/actresses/import", importActresses(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))
+	response := performJSONRequest(router, http.MethodPost, "/actresses/import", bytes.NewBufferString(`{"actresses":[{"dmm_id":1,"first_name":"Name"}]}`))
 
 	assert.Equal(t, http.StatusOK, response.Code)
 	assert.Contains(t, response.Body.String(), `"errors":1`)
@@ -126,11 +105,7 @@ func TestResolveCollisionMissingCollisionPR260(t *testing.T) {
 	repos := db.Repositories()
 	collision := &models.CreditCollision{CreditID: 999, MovieContentID: "missing-credit", Status: models.CollisionStatusOpen}
 	require.NoError(t, db.Create(collision).Error)
-	router := gin.New()
-	router.POST("/collisions/:id/resolve", ResolveCollision(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
-	request := httptest.NewRequest(http.MethodPost, "/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewBufferString(`{"resolution":"keep_identity"}`))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	router := newTestRouter(http.MethodPost, "/collisions/:id/resolve", ResolveCollision(NewActressDeps(repos.ContentRepos, repos.TranslationRepos)))
+	response := performJSONRequest(router, http.MethodPost, "/collisions/"+itoa(collision.ID)+"/resolve", bytes.NewBufferString(`{"resolution":"keep_identity"}`))
 	assert.Equal(t, http.StatusNotFound, response.Code)
 }

@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
@@ -21,8 +20,7 @@ func TestJobDeps_AllowRevertFnHotReload(t *testing.T) {
 	deps := NewJobDeps(jobRepo, nil, nil, nil, nil, false)
 	deps.AllowRevertFn = func() bool { return allowed }
 
-	router := gin.New()
-	router.GET("/jobs/:id/revert-check", revertCheck(deps))
+	router := newTestRouter(http.MethodGet, "/jobs/:id/revert-check", revertCheck(deps))
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/jobs/job-1/revert-check", nil)

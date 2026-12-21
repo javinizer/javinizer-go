@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -33,12 +31,8 @@ func TestCompareNFORejectsInvalidBodyBeforeWorkflow(t *testing.T) {
 				workflowCalls++
 				return nil
 			}}
-			router := gin.New()
-			router.POST("/movies/:id/compare-nfo", compareNFO(deps))
-			req := httptest.NewRequest(http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewBufferString(tc.body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			router := newTestRouter(http.MethodPost, "/movies/:id/compare-nfo", compareNFO(deps))
+			w := performJSONRequest(router, http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewBufferString(tc.body))
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
 			var response contracts.ErrorResponse
@@ -69,14 +63,10 @@ func TestCompareNFORejectsInvalidPathBeforeWorkflow(t *testing.T) {
 			return nil
 		},
 	}
-	router := gin.New()
-	router.POST("/movies/:id/compare-nfo", compareNFO(deps))
+	router := newTestRouter(http.MethodPost, "/movies/:id/compare-nfo", compareNFO(deps))
 	body, err := json.Marshal(contracts.NFOComparisonRequest{NFOPath: invalidPath})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	var response contracts.ErrorResponse
@@ -104,14 +94,10 @@ func TestCompareNFOReportsUnsupportedWorkflow(t *testing.T) {
 			return wf
 		},
 	}
-	router := gin.New()
-	router.POST("/movies/:id/compare-nfo", compareNFO(movieDeps))
+	router := newTestRouter(http.MethodPost, "/movies/:id/compare-nfo", compareNFO(movieDeps))
 	body, err := json.Marshal(contracts.NFOComparisonRequest{NFOPath: nfoPath})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/movies/IPX-535/compare-nfo", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	var response contracts.ErrorResponse

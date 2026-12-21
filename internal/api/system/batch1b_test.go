@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
@@ -83,14 +82,10 @@ func TestUpdateSecurityConfig_RejectsOversizedBody(t *testing.T) {
 	t.Cleanup(rt.Shutdown)
 	rt.SetConfig(cfg)
 
-	router := gin.New()
-	router.PUT("/api/v1/config/security", updateSecurityConfig(rt))
+	router := newTestRouter(http.MethodPut, "/api/v1/config/security", updateSecurityConfig(rt))
 
 	oversized := `{"allowed_directories":["` + strings.Repeat("a", maxSecurityConfigBodySize+1024) + `"],"denied_directories":[],"allow_unc":false,"allowed_unc_servers":[]}`
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/config/security", strings.NewReader(oversized))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/api/v1/config/security", strings.NewReader(oversized))
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	var resp contracts.ErrorResponse
@@ -107,14 +102,10 @@ func TestUpdateConfig_RejectsOversizedBody(t *testing.T) {
 	t.Cleanup(rt.Shutdown)
 	rt.SetConfig(cfg)
 
-	router := gin.New()
-	router.PUT("/api/v1/config", updateConfig(rt))
+	router := newTestRouter(http.MethodPut, "/api/v1/config", updateConfig(rt))
 
 	oversized := append(append([]byte(`{"system":{"temp_dir":"`), bytes.Repeat([]byte("a"), maxConfigBodySize+1024)...), []byte(`"}}`)...)
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(oversized))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPut, "/api/v1/config", bytes.NewReader(oversized))
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 	var resp contracts.ErrorResponse
@@ -132,8 +123,7 @@ func TestUpdateConfig_ReadsBodyBeforeAcquiringConfigLock(t *testing.T) {
 	rt.SetConfig(cfg)
 	rt.EnsureRuntime()
 
-	router := gin.New()
-	router.PUT("/api/v1/config", updateConfig(rt))
+	router := newTestRouter(http.MethodPut, "/api/v1/config", updateConfig(rt))
 
 	body := &blockingBodyReader{
 		data:    []byte("{invalid json"),
@@ -143,10 +133,7 @@ func TestUpdateConfig_ReadsBodyBeforeAcquiringConfigLock(t *testing.T) {
 
 	reqDone := make(chan int, 1)
 	go func() {
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/config", body)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPut, "/api/v1/config", body)
 		reqDone <- w.Code
 	}()
 
@@ -186,8 +173,7 @@ func TestSystemHandlers_NilRuntimeInitializedSafely(t *testing.T) {
 		rt.SetConfig(cfg)
 		require.Nil(t, rt.GetRuntime())
 
-		router := gin.New()
-		router.PUT("/api/v1/config/security", updateSecurityConfig(rt))
+		router := newTestRouter(http.MethodPut, "/api/v1/config/security", updateSecurityConfig(rt))
 
 		payload := `{"allowed_directories":[],"denied_directories":[],"allow_unc":false,"allowed_unc_servers":[]}`
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/config/security", strings.NewReader(payload))
@@ -206,12 +192,9 @@ func TestSystemHandlers_NilRuntimeInitializedSafely(t *testing.T) {
 		require.Nil(t, rt.GetRuntime())
 
 		h := newJavLibraryNameOverrides(rt)
-		router := gin.New()
-		router.GET("/api/v1/scrapers/javlibrary/name-overrides/:sourceID", h.get)
+		router := newTestRouter(http.MethodGet, "/api/v1/scrapers/javlibrary/name-overrides/:sourceID", h.get)
 
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/scrapers/javlibrary/name-overrides/abc123", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performRequest(router, http.MethodGet, "/api/v1/scrapers/javlibrary/name-overrides/abc123", nil)
 
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.NotNil(t, rt.GetRuntime())

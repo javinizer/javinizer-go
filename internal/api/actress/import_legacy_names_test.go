@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -23,10 +22,7 @@ func TestHTTPImportLegacyOverrideRequestOnly(t *testing.T) {
 	legacy := models.Actress{DMMID: 9732, FirstName: "Legacy", LastName: "Keep", ThumbURL: "keep.jpg", Origin: database.ActressOriginImport, Verified: true}
 	require.NoError(t, repo.GetDB().Create(&legacy).Error)
 	call := func(method, path, body string, status int) importSummaryResponse {
-		request := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
+		response := performJSONRequest(router, method, path, bytes.NewBufferString(body))
 		require.Equal(t, status, response.Code, response.Body.String())
 		var result importSummaryResponse
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))

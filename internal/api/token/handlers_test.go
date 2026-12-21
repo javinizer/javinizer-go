@@ -107,10 +107,7 @@ func Test_createToken(t *testing.T) {
 
 	t.Run("create with empty name", func(t *testing.T) {
 		body, _ := json.Marshal(createTokenRequest{Name: ""})
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performJSONRequest(router, http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
 		assert.Equal(t, http.StatusCreated, w.Code)
 	})
 }
@@ -139,9 +136,7 @@ func Test_listTokens(t *testing.T) {
 		repo, _ := setupHandlerTestDB(t)
 		router := setupHandlerRouter(repo)
 
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/tokens", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performRequest(router, http.MethodGet, "/api/v1/tokens", nil)
 
 		assert.Equal(t, http.StatusOK, w.Code)
 
@@ -177,9 +172,7 @@ func Test_revokeToken(t *testing.T) {
 	})
 
 	t.Run("not found for nonexistent id", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodDelete, "/api/v1/tokens/nonexistent", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performRequest(router, http.MethodDelete, "/api/v1/tokens/nonexistent", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
 }
@@ -210,9 +203,7 @@ func Test_regenerateToken(t *testing.T) {
 	})
 
 	t.Run("not found for nonexistent id", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens/nonexistent/regenerate", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		w := performRequest(router, http.MethodPost, "/api/v1/tokens/nonexistent/regenerate", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code)
 	})
 }
@@ -229,10 +220,7 @@ func Test_createToken_InternalError(t *testing.T) {
 	api.POST("/tokens", createToken(svc))
 
 	body, _ := json.Marshal(createTokenRequest{Name: "fail-test"})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/api/v1/tokens", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -248,9 +236,7 @@ func Test_revokeToken_InternalError(t *testing.T) {
 	api := router.Group("/api/v1")
 	api.DELETE("/tokens/:id", revokeToken(svc))
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/tokens/some-id", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodDelete, "/api/v1/tokens/some-id", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -266,9 +252,7 @@ func Test_regenerateToken_InternalError(t *testing.T) {
 	api := router.Group("/api/v1")
 	api.POST("/tokens/:id/regenerate", regenerateToken(svc))
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/tokens/some-id/regenerate", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, http.MethodPost, "/api/v1/tokens/some-id/regenerate", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }

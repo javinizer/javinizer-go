@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -17,15 +15,7 @@ import (
 
 func newFullGenreDeps(t *testing.T) (GenreDeps, *database.DB) {
 	t.Helper()
-	cfg := &config.Config{
-		Database: config.DatabaseConfig{Type: "sqlite", DSN: ":memory:"},
-		Logging:  config.LoggingConfig{Level: "error"},
-	}
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	t.Cleanup(func() { _ = db.Close() })
-
+	db := newGenreTestDB(t)
 	repos := db.Repositories()
 	deps := NewGenreDeps(repos.ReplacementRepos, repos.TranslationRepos)
 	return deps, db
@@ -44,9 +34,7 @@ func TestListGenres_Uncovered(t *testing.T) {
 	v1 := router.Group("/api/v1")
 	v1.GET("/genres", listGenres(deps))
 
-	req := httptest.NewRequest("GET", "/api/v1/genres", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/api/v1/genres", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -66,9 +54,7 @@ func TestListGenres_WithTranslations_Uncovered(t *testing.T) {
 	v1 := router.Group("/api/v1")
 	v1.GET("/genres", listGenres(deps))
 
-	req := httptest.NewRequest("GET", "/api/v1/genres?include_translations=en", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/api/v1/genres?include_translations=en", nil)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 
@@ -87,9 +73,7 @@ func TestListGenres_RepoError_Uncovered(t *testing.T) {
 	v1 := router.Group("/api/v1")
 	v1.GET("/genres", listGenres(deps))
 
-	req := httptest.NewRequest("GET", "/api/v1/genres", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "GET", "/api/v1/genres", nil)
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
@@ -126,10 +110,8 @@ func TestListGenresStillReturnsGenresWhenTranslationTableUnavailable(t *testing.
 	_, err = deps.GenreTranslationRepo.FindByGenreIDsAndLanguage(t.Context(), []uint{genre.ID}, "en")
 	require.Error(t, err, "the real translation query must fail in this fixture")
 
-	router := gin.New()
-	router.GET("/genres", listGenres(deps))
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/genres?include_translations=en", nil))
+	router := newTestRouter(http.MethodGet, "/genres", listGenres(deps))
+	response := performRequest(router, http.MethodGet, "/genres?include_translations=en", nil)
 
 	require.Equal(t, http.StatusOK, response.Code)
 	var body genreListResponse

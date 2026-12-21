@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/mocks"
@@ -25,10 +23,8 @@ func TestReviewRegressionListRepositoryErrorIsPrivate(t *testing.T) {
 	repo := mocks.NewMockJobRepositoryInterface(t)
 	repo.On("List", mock.Anything).Return([]models.Job(nil), errors.New(detail)).Once()
 	rt := core.NewAPIRuntime(newTestAPIDeps(t, repo, nil))
-	router := gin.New()
-	router.GET("/jobs", listBatchJobs(rt))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/jobs", nil))
+	router := newTestRouter(http.MethodGet, "/jobs", listBatchJobs(rt))
+	rec := performRequest(router, http.MethodGet, "/jobs", nil)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.NotContains(t, rec.Body.String(), detail)
 	require.JSONEq(t, `{"error":"failed to list jobs"}`, rec.Body.String())

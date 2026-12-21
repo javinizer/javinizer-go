@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -46,16 +44,12 @@ func TestPreviewDisplayTitle_RendersTemplate(t *testing.T) {
 	batchDeps := testkit.GetTestRuntime(deps)
 	jobID := addDisplayPreviewResult(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
 
 	body, _ := json.Marshal(contracts.DisplayTitlePreviewRequest{
 		Movie: &contracts.MovieView{ID: "MKMP-094", Title: "Ayaka Tomoda"},
 	})
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.DisplayTitlePreviewResponse
@@ -70,16 +64,12 @@ func TestPreviewDisplayTitle_EmptyTemplateFallsBackToTitle(t *testing.T) {
 	batchDeps := testkit.GetTestRuntime(deps)
 	jobID := addDisplayPreviewResult(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
 
 	body, _ := json.Marshal(contracts.DisplayTitlePreviewRequest{
 		Movie: &contracts.MovieView{ID: "MKMP-094", Title: "Ayaka Tomoda"},
 	})
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var resp contracts.DisplayTitlePreviewResponse
@@ -93,13 +83,9 @@ func TestPreviewDisplayTitle_MissingMovie(t *testing.T) {
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("[<ID>] <TITLE>"), "")
 	batchDeps := testkit.GetTestRuntime(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/test-id/results/ABC-001/display-title-preview", bytes.NewReader([]byte(`{}`)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/test-id/results/ABC-001/display-title-preview", bytes.NewReader([]byte(`{}`)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -110,13 +96,9 @@ func TestPreviewDisplayTitle_InvalidJSON(t *testing.T) {
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("[<ID>] <TITLE>"), "")
 	batchDeps := testkit.GetTestRuntime(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
 
-	req := httptest.NewRequest("POST", "/api/v1/batch/test-id/results/ABC-001/display-title-preview", bytes.NewReader([]byte(`{not json`)))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/test-id/results/ABC-001/display-title-preview", bytes.NewReader([]byte(`{not json`)))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
@@ -131,16 +113,12 @@ func TestPreviewDisplayTitle_FactoryUnavailable(t *testing.T) {
 	batchDeps := testkit.GetTestRuntime(deps)
 	jobID := addDisplayPreviewResult(deps)
 
-	router := gin.New()
-	router.POST("/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
+	router := newTestRouter(http.MethodPost, "/api/v1/batch/:id/results/:resultId/display-title-preview", previewDisplayTitle(batchDeps))
 
 	body, _ := json.Marshal(contracts.DisplayTitlePreviewRequest{
 		Movie: &contracts.MovieView{ID: "MKMP-094", Title: "Ayaka Tomoda"},
 	})
-	req := httptest.NewRequest("POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, "POST", "/api/v1/batch/"+jobID+"/results/ABC-001/display-title-preview", bytes.NewReader(body))
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }

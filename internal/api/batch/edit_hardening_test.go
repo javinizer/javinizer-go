@@ -66,10 +66,7 @@ func doJSON(t *testing.T, router *gin.Engine, method, path string, payload any) 
 	} else {
 		buf = bytes.NewBuffer(nil)
 	}
-	req := httptest.NewRequest(method, path, buf)
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, method, path, buf)
 	return w
 }
 
@@ -172,8 +169,7 @@ func TestStore_EditAfterDelete410(t *testing.T) {
 	require.NoError(t, deps.JobStore.DeleteJob(jobID))
 
 	rt := testkit.GetTestRuntime(deps)
-	router := gin.New()
-	router.PATCH("/batch/:id/results/:resultId", updateBatchMovie(rt))
+	router := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(rt))
 
 	w := doJSON(t, router, http.MethodPatch, fmt.Sprintf("/batch/%s/results/AAA-100", jobID), contracts.UpdateMovieRequest{Movie: &contracts.MovieView{ID: "AAA-100", Title: "x"}})
 	assert.Equal(t, http.StatusGone, w.Code, "body=%s", w.Body.String())
@@ -197,8 +193,7 @@ func TestUpdateBatchMovie_TransactionCommitFailure_Returns5xxAndRollsEverythingB
 	require.NoError(t, deps.JobStore.PersistJobByID(job.GetID()))
 
 	rt := testkit.GetTestRuntime(deps)
-	router := gin.New()
-	router.PATCH("/batch/:id/results/:resultId", updateBatchMovie(rt))
+	router := newTestRouter(http.MethodPatch, "/batch/:id/results/:resultId", updateBatchMovie(rt))
 
 	// Envelope before.
 	before, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())

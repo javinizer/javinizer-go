@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
@@ -96,8 +94,7 @@ func TestProxy_RedactedRequestCredentials(t *testing.T) {
 			t.Cleanup(func() { core.CloseTokenStore(tokens) })
 			deps := newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens })
 			rt := testkit.GetTestRuntime(deps)
-			router := gin.New()
-			router.POST("/proxy/test", testProxy(rt))
+			router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(rt))
 			requested := tc.requested
 			requested.URL = proxy.URL
 			requestProxy := models.ProxyConfig{Enabled: true, Profile: "main", Profiles: map[string]models.ProxyProfile{
@@ -111,10 +108,7 @@ func TestProxy_RedactedRequestCredentials(t *testing.T) {
 			}
 			body, err := json.Marshal(contracts.ProxyTestRequest{Mode: "direct", TargetURL: targetURL, Proxy: requestProxy})
 			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewReader(body))
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var response contracts.ProxyTestResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
@@ -184,8 +178,7 @@ func TestProxy_RequestProfiles(t *testing.T) {
 			t.Cleanup(func() { core.CloseTokenStore(tokens) })
 			deps := newTestDeps(cfg, func(d *core.APIDeps) { d.TokenStore = tokens })
 			rt := testkit.GetTestRuntime(deps)
-			router := gin.New()
-			router.POST("/proxy/test", testProxy(rt))
+			router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(rt))
 			requestProxy := models.ProxyConfig{Enabled: true, Profile: "main", Profiles: map[string]models.ProxyProfile{"main": {URL: proxy.URL}}}
 			if tc.useDefault {
 				requestProxy.Profile = ""
@@ -193,10 +186,7 @@ func TestProxy_RequestProfiles(t *testing.T) {
 			}
 			body, err := json.Marshal(contracts.ProxyTestRequest{Mode: "direct", TargetURL: targetURL, Proxy: requestProxy})
 			require.NoError(t, err)
-			req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewReader(body))
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var response contracts.ProxyTestResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http/httptest"
+	"net/http"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -40,15 +40,11 @@ func TestScrapeMovie(t *testing.T) {
 				// Empty - not cached
 			},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				scraper := &mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					result: &models.ScraperResult{
-						Source: "r18dev",
-						ID:     "IPX-535",
-						Title:  "Test Movie",
-					},
-				}
+				scraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+					Source: "r18dev",
+					ID:     "IPX-535",
+					Title:  "Test Movie",
+				}, nil)
 				registry.RegisterInstance(scraper)
 			},
 			expectedStatus: 200,
@@ -94,11 +90,7 @@ func TestScrapeMovie(t *testing.T) {
 			},
 			setupData: func(_ *testing.T, repo database.MovieRepositoryInterface) {},
 			setupScraper: func(registry *scraperutil.ScraperRegistry) {
-				registry.RegisterInstance(&mockScraperWithResults{
-					name:    "r18dev",
-					enabled: true,
-					err:     errors.New("not found"),
-				})
+				registry.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, errors.New("not found")))
 			},
 			expectedStatus: 404,
 		},
@@ -117,8 +109,7 @@ func TestScrapeMovie(t *testing.T) {
 			tt.setupData(t, deps.Repos.MovieRepo)
 			tt.setupScraper(deps.CoreDeps.GetRegistry())
 
-			router := gin.New()
-			router.POST("/scrape", scrapeMovie(movieDeps))
+			router := newTestRouter(http.MethodPost, "/scrape", scrapeMovie(movieDeps))
 
 			var body []byte
 			var err error
@@ -129,11 +120,7 @@ func TestScrapeMovie(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			req := httptest.NewRequest("POST", "/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -186,13 +173,9 @@ func TestGetMovie(t *testing.T) {
 			movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
 			tt.setupData(t, deps.Repos.MovieRepo)
 
-			router := gin.New()
-			router.GET("/movie/:id", getMovie(movieDeps))
+			router := newTestRouter(http.MethodGet, "/movie/:id", getMovie(movieDeps))
 
-			req := httptest.NewRequest("GET", "/movie/"+tt.movieID, nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/movie/"+tt.movieID, nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -244,13 +227,9 @@ func TestListMovies(t *testing.T) {
 			movieDeps := NewMovieDeps(deps.Repos.MovieRepo)
 			tt.setupData(t, deps.Repos.MovieRepo)
 
-			router := gin.New()
-			router.GET("/movies", listMovies(movieDeps))
+			router := newTestRouter(http.MethodGet, "/movies", listMovies(movieDeps))
 
-			req := httptest.NewRequest("GET", "/movies", nil)
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performRequest(router, "GET", "/movies", nil)
 
 			assert.Equal(t, tt.expectedStatus, w.Code)
 
@@ -279,15 +258,10 @@ func TestScrapeMovie_SQLInjectionPrevention(t *testing.T) {
 			// Create fresh registry and repo for each test to avoid UNIQUE conflicts
 			cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}
 			deps := createTestDeps(t, cfg, "")
-			stubScraper := &mockScraperWithResults{
-				name:    "r18dev",
-				enabled: true,
-				result: &models.ScraperResult{
-					ID:    fmt.Sprintf("SAFE-ID-%d", i), // Unique safe ID per test
-					Title: "Test Movie",
-				},
-				err: nil,
-			}
+			stubScraper := testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{
+				ID:    fmt.Sprintf("SAFE-ID-%d", i), // Unique safe ID per test
+				Title: "Test Movie",
+			}, nil)
 			deps.CoreDeps.GetRegistry().RegisterInstance(stubScraper)
 
 			router := gin.New()
@@ -304,11 +278,7 @@ func TestScrapeMovie_SQLInjectionPrevention(t *testing.T) {
 			body, err := json.Marshal(reqBody)
 			require.NoError(t, err)
 
-			req := httptest.NewRequest("POST", "/scrape", bytes.NewBuffer(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-
-			router.ServeHTTP(w, req)
+			w := performJSONRequest(router, "POST", "/scrape", bytes.NewBuffer(body))
 
 			// Tighten status code assertion: expect 200 (success), 400 (bad request),
 			// 404 (not found), or 500 (Scrape seam propagates Upsert failure on malformed IDs).

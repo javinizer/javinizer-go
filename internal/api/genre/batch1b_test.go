@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -57,13 +55,9 @@ func TestCreateGenreReplacement_ConcurrentDuplicateKeyReturns200(t *testing.T) {
 	repo := &racingGenreReplacementRepo{existing: existing}
 	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{GenreReplacementRepo: repo}}
 
-	router := gin.New()
-	router.POST("/genres/replacements", createGenreReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/genres/replacements", createGenreReplacement(deps, func() {}))
 
-	req := httptest.NewRequest(http.MethodPost, "/genres/replacements", strings.NewReader(`{"original":"Drama","replacement":"NewValue"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/genres/replacements", strings.NewReader(`{"original":"Drama","replacement":"NewValue"}`))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var got models.GenreReplacement
@@ -76,13 +70,9 @@ func TestCreateWordReplacement_ConcurrentDuplicateKeyReturns200(t *testing.T) {
 	repo := &racingWordReplacementRepo{existing: existing}
 	deps := GenreDeps{ReplacementRepos: database.ReplacementRepos{WordReplacementRepo: repo}}
 
-	router := gin.New()
-	router.POST("/words/replacements", createWordReplacement(deps, func() {}))
+	router := newTestRouter(http.MethodPost, "/words/replacements", createWordReplacement(deps, func() {}))
 
-	req := httptest.NewRequest(http.MethodPost, "/words/replacements", strings.NewReader(`{"original":"foo","replacement":"baz"}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/words/replacements", strings.NewReader(`{"original":"foo","replacement":"baz"}`))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	var got models.WordReplacement

@@ -6,10 +6,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -52,8 +50,7 @@ func TestProxyCov_DirectSuccessWithToken(t *testing.T) {
 		t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
 	})
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(contracts.ProxyTestRequest{
 		Mode:      "direct",
@@ -64,10 +61,7 @@ func TestProxyCov_DirectSuccessWithToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -105,8 +99,7 @@ func TestProxyCov_DirectSuccessNoTokenStore(t *testing.T) {
 	deps := newTestDeps(cfg)
 	// TokenStore is nil — should not panic, just skip token generation
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(contracts.ProxyTestRequest{
 		Mode:      "direct",
@@ -117,10 +110,7 @@ func TestProxyCov_DirectSuccessNoTokenStore(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -141,15 +131,11 @@ func TestProxyCov_DefaultTargetURL(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	// Empty target_url should default to httpbin.org/ip
 	reqBody := `{"mode":"direct","target_url":"","proxy":{"enabled":true}}`
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 	// Will fail because proxy isn't configured, but target URL should be set
 	require.Equal(t, http.StatusBadRequest, w.Code)
@@ -161,14 +147,10 @@ func TestProxyCov_SSRFBlock(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	reqBody := `{"mode":"direct","target_url":"http://127.0.0.1:8080","proxy":{"enabled":true}}`
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 	require.Equal(t, http.StatusForbidden, w.Code)
 }
@@ -179,14 +161,10 @@ func TestProxyCov_InvalidMode(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	reqBody := `{"mode":"unknown","target_url":"https://example.com"}`
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "Invalid proxy test request")
@@ -221,14 +199,10 @@ func TestProxyCov_FlareSolverrWithProxy(t *testing.T) {
 		t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
 	})
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	reqBody := `{"mode":"flaresolverr","target_url":"https://example.com","proxy":{"enabled":true},"flaresolverr":{"enabled":true,"url":"` + fs.URL + `","timeout":5}}`
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -258,14 +232,10 @@ func TestProxyCov_FlareSolverrSuccessWithToken(t *testing.T) {
 		t.Cleanup(func() { core.CloseTokenStore(d.TokenStore) })
 	})
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	reqBody := `{"mode":"flaresolverr","target_url":"https://example.com","flaresolverr":{"enabled":true,"url":"` + fs.URL + `","timeout":5}}`
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBufferString(reqBody))
 
 	require.Equal(t, http.StatusOK, w.Code)
 
@@ -303,8 +273,7 @@ func TestProxyCov_DirectWithCustomUserAgent(t *testing.T) {
 
 	deps := newTestDeps(cfg)
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(contracts.ProxyTestRequest{
 		Mode:      "direct",
@@ -315,10 +284,7 @@ func TestProxyCov_DirectWithCustomUserAgent(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "TestAgent/1.0", receivedUA)
@@ -385,8 +351,7 @@ func TestProxyCov_DirectTokenScopeIsGlobal(t *testing.T) {
 		d.TokenStore = tokenStore
 	})
 
-	router := gin.New()
-	router.POST("/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/proxy/test", testProxy(testkit.GetTestRuntime(deps)))
 
 	body, err := json.Marshal(contracts.ProxyTestRequest{
 		Mode:      "direct",
@@ -401,10 +366,7 @@ func TestProxyCov_DirectTokenScopeIsGlobal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performJSONRequest(router, http.MethodPost, "/proxy/test", bytes.NewBuffer(body))
 
 	require.Equal(t, http.StatusOK, w.Code)
 

@@ -1,10 +1,9 @@
 package batch
 
 import (
-	"net/http/httptest"
+	"net/http"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -16,12 +15,9 @@ func TestCancelBatchJob_NotFound(t *testing.T) {
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
-	router := gin.New()
-	router.POST("/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/nonexistent/cancel", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/batch/nonexistent/cancel", nil)
 
 	assert.Equal(t, 404, w.Code)
 }
@@ -36,12 +32,9 @@ func TestCancelBatchJob_Success(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/CNL-001.mp4"})
 	setJobStatus(job, models.JobStatusRunning)
 
-	router := gin.New()
-	router.POST("/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("POST", "/batch/"+job.GetID()+"/cancel", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "POST", "/batch/"+job.GetID()+"/cancel", nil)
 
 	assert.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "cancelled")
@@ -59,12 +52,9 @@ func TestDeleteBatchJob_InternalError(t *testing.T) {
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/DEL-001.mp4"})
 	setJobStatus(job, models.JobStatusCompleted)
 
-	router := gin.New()
-	router.DELETE("/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
+	router := newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(deps)))
 
-	req := httptest.NewRequest("DELETE", "/batch/"+job.GetID(), nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	w := performRequest(router, "DELETE", "/batch/"+job.GetID(), nil)
 
 	// Should succeed since the job is completed
 	assert.Equal(t, 200, w.Code)

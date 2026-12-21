@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,8 +38,7 @@ func TestRescrapeBatchMovie_TranslationWarningFields(t *testing.T) {
 			Movie:         &models.Movie{ID: "IPX-951", Title: "Old Title"},
 		})
 
-		router := gin.New()
-		router.POST("/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
+		router := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/rescrape", rescrapeBatchMovie(testkit.GetTestRuntime(deps)))
 
 		body, err := json.Marshal(contracts.BatchRescrapeRequest{
 			SelectedScrapers:  []string{"stub-no-poster"},
@@ -48,10 +46,7 @@ func TestRescrapeBatchMovie_TranslationWarningFields(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-951/rescrape", bytes.NewBuffer(body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		rec := performJSONRequest(router, http.MethodPost, "/batch/"+job.GetID()+"/results/IPX-951/rescrape", bytes.NewBuffer(body))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		return rec
 	}

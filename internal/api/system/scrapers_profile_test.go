@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -45,11 +43,9 @@ func TestGetAvailableScrapers_ProfileOverrideAndNotFound(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), m))
 
-	router := gin.New()
-	router.GET("/scrapers", getAvailableScrapers(rt))
+	router := newTestRouter(http.MethodGet, "/scrapers", getAvailableScrapers(rt))
 
-	wProfile := httptest.NewRecorder()
-	router.ServeHTTP(wProfile, httptest.NewRequest(http.MethodGet, "/scrapers?profile_id=scrapers-custom", nil))
+	wProfile := performRequest(router, http.MethodGet, "/scrapers?profile_id=scrapers-custom", nil)
 	require.Equal(t, http.StatusOK, wProfile.Code, wProfile.Body.String())
 
 	var profResp contracts.AvailableScrapersResponse
@@ -60,16 +56,14 @@ func TestGetAvailableScrapers_ProfileOverrideAndNotFound(t *testing.T) {
 	assert.Equal(t, "r18dev", profResp.Scrapers[1].Name)
 	assert.False(t, profResp.Scrapers[1].Enabled)
 
-	wDefault := httptest.NewRecorder()
-	router.ServeHTTP(wDefault, httptest.NewRequest(http.MethodGet, "/scrapers", nil))
+	wDefault := performRequest(router, http.MethodGet, "/scrapers", nil)
 	require.Equal(t, http.StatusOK, wDefault.Code)
 	var defResp contracts.AvailableScrapersResponse
 	require.NoError(t, json.Unmarshal(wDefault.Body.Bytes(), &defResp))
 	require.GreaterOrEqual(t, len(defResp.Scrapers), 2)
 	assert.Equal(t, "r18dev", defResp.Scrapers[0].Name)
 
-	wMissing := httptest.NewRecorder()
-	router.ServeHTTP(wMissing, httptest.NewRequest(http.MethodGet, "/scrapers?profile_id=does-not-exist", nil))
+	wMissing := performRequest(router, http.MethodGet, "/scrapers?profile_id=does-not-exist", nil)
 	assert.Equal(t, http.StatusNotFound, wMissing.Code)
 
 	require.NoError(t, deps.Repos.ProfileRepo.Create(context.Background(), &models.Profile{
@@ -78,7 +72,6 @@ func TestGetAvailableScrapers_ProfileOverrideAndNotFound(t *testing.T) {
 		Name:      "Scrapers Corrupt",
 		Overrides: "{bad",
 	}))
-	wCorrupt := httptest.NewRecorder()
-	router.ServeHTTP(wCorrupt, httptest.NewRequest(http.MethodGet, "/scrapers?profile_id=scrapers-corrupt", nil))
+	wCorrupt := performRequest(router, http.MethodGet, "/scrapers?profile_id=scrapers-corrupt", nil)
 	assert.Equal(t, http.StatusBadRequest, wCorrupt.Code)
 }
