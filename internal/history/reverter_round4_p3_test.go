@@ -188,8 +188,16 @@ func TestSweep_OrphanRestoreByteExact_AndIndeterminateKeeps(t *testing.T) {
 	exists, _ := afero.Exists(fs, backup)
 	require.True(t, exists, "unjournaled marker backup remains after a successful streamed restore")
 
-	// Indeterminate destination: wrap the fs so Stat(dest) fails.
-	fs2 := &statFailingFs{Fs: afero.NewMemMapFs(), failPath: dest}
+	base2 := afero.NewMemMapFs()
+	fs2 := &hookFS{
+		Fs: base2,
+		onStat: func(name string) (os.FileInfo, error) {
+			if strings.Contains(name, "poster.jpg") && !strings.Contains(name, ".dlbak.") {
+				return nil, pathErrPermission(name)
+			}
+			return base2.Stat(name)
+		},
+	}
 	require.NoError(t, fs2.MkdirAll("/out/IND", config.DirPerm))
 	require.NoError(t, afero.WriteFile(fs2, backup, payload, config.FilePerm))
 	backdate(t, fs2, backup)
@@ -198,18 +206,6 @@ func TestSweep_OrphanRestoreByteExact_AndIndeterminateKeeps(t *testing.T) {
 	require.Equal(t, 0, healed, "indeterminate destination — backup kept")
 	exists, _ = afero.Exists(fs2, backup)
 	require.True(t, exists)
-}
-
-type statFailingFs struct {
-	afero.Fs
-	failPath string
-}
-
-func (f *statFailingFs) Stat(name string) (os.FileInfo, error) {
-	if strings.Contains(name, "poster.jpg") && !strings.Contains(name, ".dlbak.") {
-		return nil, pathErrPermission(name)
-	}
-	return f.Fs.Stat(name)
 }
 
 type pathErrPermission string
@@ -433,18 +429,14 @@ func TestSweep_ConsumeFromLiveRow_PreservesConcurrentEntry(t *testing.T) {
 func TestSweep_IndexErrorPropagates(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	repo := newP3OpRepo()
-	broken := &errIdxRepo{p3OpRepo: repo, err: errors.New("scan down")}
+	broken := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onFindOperationsWithReplacements: func(context.Context) ([]models.BatchFileOperation, error) {
+			return nil, errors.New("scan down")
+		},
+	}
 	_, err := NewReplacementSweeper(fs, broken).Sweep(context.Background())
 	require.Error(t, err)
-}
-
-type errIdxRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (m *errIdxRepo) FindOperationsWithReplacements(context.Context) ([]models.BatchFileOperation, error) {
-	return nil, m.err
 }
 
 // Live-row disappearance between owner classification and consumption:
@@ -571,25 +563,30 @@ func TestSweepOne_LiveBusy_Skips(t *testing.T) {
 // Ledger-scan failure during the index build surfaces (SweepDestinations
 // shares the same index call and also propagates).
 func TestSweep_LedgerScanError_Surfaces(t *testing.T) {
-	repo := &errLedgerScanRepo{p3OpRepo: newP3OpRepo(), err: errors.New("ledger wedged")}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: newP3OpRepo(),
+		onFindOperationsWithLedger: func(context.Context) ([]models.BatchFileOperation, error) {
+			return nil, errors.New("ledger wedged")
+		},
+	}
 	_, err := NewReplacementSweeper(afero.NewMemMapFs(), repo).Sweep(context.Background())
 	require.Error(t, err)
 	_, err = NewReplacementSweeper(afero.NewMemMapFs(), repo).SweepDestinations(context.Background(), []string{"/x/y.jpg"})
 	require.Error(t, err)
 }
 
-type errLedgerScanRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (m *errLedgerScanRepo) FindOperationsWithLedger(context.Context) ([]models.BatchFileOperation, error) {
-	return nil, m.err
-}
-
-// Per-dir ReadDir failure skips that directory silently (other dirs still sweep).
 func TestSweep_ReadDirErrorSkipsDir(t *testing.T) {
-	fs := &readDirFailFs{Fs: afero.NewMemMapFs(), failDir: "/out/RDE"}
+	base := afero.NewMemMapFs()
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			normName := strings.ReplaceAll(name, "\\", "/")
+			if strings.Contains(normName, "/out/RDE") && !strings.HasSuffix(normName, ".jpg") && !strings.Contains(normName, ".dlbak.") {
+				return nil, errors.New("io wedged")
+			}
+			return base.Open(name)
+		},
+	}
 	repo := newP3OpRepo()
 	ctx := context.Background()
 
@@ -612,22 +609,6 @@ func TestSweep_ReadDirErrorSkipsDir(t *testing.T) {
 	require.Equal(t, 0, healed, "unreadable dir → keep, retry next sweep")
 	exists, _ := afero.Exists(fs, backup)
 	require.True(t, exists)
-}
-
-type readDirFailFs struct {
-	afero.Fs
-	failDir string
-}
-
-func (f *readDirFailFs) Open(name string) (afero.File, error) {
-	// afero.ReadDir routes through Open — failing a directory's read means
-	// failing its Open. Normalize separators: on Windows the enumerator hands
-	// backslash-joined paths.
-	normName := strings.ReplaceAll(name, "\\", "/")
-	if strings.Contains(normName, f.failDir) && !strings.HasSuffix(normName, ".jpg") && !strings.Contains(normName, ".dlbak.") {
-		return nil, errors.New("io wedged")
-	}
-	return f.Fs.Open(name)
 }
 
 // codex P3 R18h: restore keeps the backup's permission bits.

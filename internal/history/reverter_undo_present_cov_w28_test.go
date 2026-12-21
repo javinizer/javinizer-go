@@ -29,7 +29,7 @@ func TestReverterUndoPresentCovW28_MarkerFailureRetainsDestinationAndRetries(t *
 
 	removeErr := errors.New("backup remove wedged")
 	markerErr := errors.New("marker update transient")
-	fs := &w27RemoveFailFs{Fs: base, backup: backup, backupErr: removeErr, failBackup: true}
+	fs, failBackup := newW27RemoveFailFS(base, backup, removeErr, "", nil)
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: markerErr}
 	ctx := context.Background()
 
@@ -47,7 +47,7 @@ func TestReverterUndoPresentCovW28_MarkerFailureRetainsDestinationAndRetries(t *
 	require.True(t, gf.Replacements[0].Installed)
 	require.False(t, gf.Replacements[0].RestorePending, "the failed marker update cannot set RestorePending")
 
-	fs.failBackup = false
+	*failBackup = false
 	failingRepo.updateErr = nil
 	retryOp, err := repo.FindByID(ctx, op.ID)
 	require.NoError(t, err)

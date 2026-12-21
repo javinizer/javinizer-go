@@ -102,34 +102,24 @@ func TestRearmPendingKindW20_ClassifierLegs(t *testing.T) {
 	}
 }
 
-// w20RearmWriteFailFs wedges the re-arm's STAGING WRITE leg: the exclusive
-// staging open itself succeeds, but the first Write into the staged
-// `<backup>.dlrarm.<hex>` name fails — the publish is never attempted, so
-// the backup name stays absent (unproven).
-type w20RearmWriteFailFs struct {
-	afero.Fs
-	fired bool
-}
-
-type w20FailWriteFile struct {
-	afero.File
-	owner *w20RearmWriteFailFs
-}
-
-func (f *w20FailWriteFile) Write([]byte) (int, error) {
-	f.owner.fired = true
-	return 0, errors.New("re-arm staging write wedged")
-}
-
-func (f *w20RearmWriteFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	base, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if strings.Contains(name, rearmStagingSuffix+".") {
-		return &w20FailWriteFile{File: base, owner: f}, nil
-	}
-	return base, nil
+func newW20RearmWriteFailFS(base afero.Fs) (*hookFS, *bool) {
+	fired := false
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if strings.Contains(name, rearmStagingSuffix+".") {
+				return &hookFile{File: file, onWrite: func([]byte) (int, error) {
+					fired = true
+					return 0, errors.New("re-arm staging write wedged")
+				}}, nil
+			}
+			return file, nil
+		},
+	}, &fired
 }
 
 // Explicit revert: consumption failure + staging-WRITE re-arm failure
@@ -144,7 +134,7 @@ func TestReverterRearmPendingW20_StagingWriteFailureMarksRearmRefusedAndHeals(t 
 
 	consumeErr := errors.New("w20 consumption transaction wedged")
 	repo := &w18TxFailRepo{p3OpRepo: fixture.repo, fail: map[int]error{1: consumeErr}}
-	fs := &w20RearmWriteFailFs{Fs: fixture.fs}
+	fs, fired := newW20RearmWriteFailFS(fixture.fs)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -154,7 +144,7 @@ func TestReverterRearmPendingW20_StagingWriteFailureMarksRearmRefusedAndHeals(t 
 	restored, err := NewReverter(fs, repo).restoreReplacementJournal(ctx, op)
 	require.ErrorIs(t, err, consumeErr, "the consumption failure surfaces exactly like the neighboring legs")
 	require.True(t, restored[dest])
-	require.True(t, fs.fired, "the write wedge hit the re-arm's staging leg")
+	require.True(t, *fired, "the write wedge hit the re-arm's staging leg")
 	require.Equal(t, "old", p3ReadFile(t, fixture.fs, dest), "the restored destination is retained")
 	_, serr := fixture.fs.Stat(backup)
 	require.ErrorIs(t, serr, os.ErrNotExist, "no publish was attempted — the backup name is absent")
@@ -257,7 +247,7 @@ func TestReverterRearmPendingW20_PrePublishChtimesFailureMarksRearmRefused(t *te
 
 	consumeErr := errors.New("w20 consumption transaction wedged")
 	repo := &w18TxFailRepo{p3OpRepo: fixture.repo, fail: map[int]error{1: consumeErr}}
-	fs := &w17aChtimesFailFs{Fs: fixture.fs}
+	fs, _ := newW17AChtimesFailFS(fixture.fs)
 
 	ctx := context.Background()
 	_, err := NewReverter(fs, repo).restoreReplacementJournal(ctx, op)
@@ -287,7 +277,7 @@ func TestReverterRearmPendingW20_PlainFailureMarkerFailureOnTopKeepsArmedResidue
 	consumeErr := errors.New("w20 consumption transaction wedged")
 	markerErr := errors.New("w20 marker transaction wedged")
 	repo := &w18TxFailRepo{p3OpRepo: fixture.repo, fail: map[int]error{1: consumeErr, 2: markerErr}}
-	fs := &w8RearmFailFs{Fs: fixture.fs}
+	fs := newW8RearmFailFS(fixture.fs)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -334,7 +324,7 @@ func TestReplacementSweepPendingW20_RetryPendingPlainRearmFailurePersistsRearmRe
 
 	consumeErr := errors.New("w20 pending cleanup consumption wedged")
 	repo := &w18TxFailRepo{p3OpRepo: baseRepo, fail: map[int]error{2: consumeErr}}
-	fs := &w8RearmFailFs{Fs: base}
+	fs := newW8RearmFailFS(base)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)

@@ -15,72 +15,35 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// vacClaimHookFs detects the bound-unlink terminal claim — the O_EXCL create
-// of target+".vac.<token>" inside fsutil.UnlinkVerified — and fires hook
-// exactly once. That claim is the first filesystem mutation after the pinned
-// file's hash window closed, so the hook replays the hash→unlink TOCTOU
-// window: a race that lands anywhere between the digest and the vacate lands
-// no later than this claim.
-type vacClaimHookFs struct {
-	afero.Fs
-	target string
-	hook   func()
-	done   bool
+func newVacClaimHookFS(base afero.Fs, target string, hook func()) (*hookFS, *bool) {
+	done := false
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if !done && flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 && strings.HasPrefix(name, target+".vac.") {
+				done = true
+				hook()
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}, &done
 }
 
-func (f *vacClaimHookFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if !f.done && flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 && strings.HasPrefix(name, f.target+".vac.") {
-		f.done = true
-		f.hook()
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// vacateVanishFs drops the pinned name the moment the verified unlink's
-// vacate rename reaches it (fsutil.PublishNoReplace's virtual leg renames
-// through the fs surface): the vacate then answers ENOENT exactly like a
-// racer that consumed the entry first.
-type vacateVanishFs struct {
-	afero.Fs
-	target string
-	done   bool
-}
-
-func (f *vacateVanishFs) Rename(oldname, newname string) error {
-	if !f.done && filepath.Clean(oldname) == filepath.Clean(f.target) {
-		f.done = true
-		if rmErr := f.Fs.Remove(oldname); rmErr != nil && !os.IsNotExist(rmErr) {
-			return rmErr
-		}
-		return &os.PathError{Op: "rename", Path: oldname, Err: os.ErrNotExist}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-// errPinnedStatFile turns the pinned identity capture off the open handle
-// into a fault: with nothing provable to bind, the removal must refuse.
-type errPinnedStatFile struct {
-	afero.File
-	err error
-}
-
-func (f *errPinnedStatFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-type pinnedStatDenyFs struct {
-	afero.Fs
-	path string
-	err  error
-}
-
-func (f *pinnedStatDenyFs) Open(name string) (afero.File, error) {
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return &errPinnedStatFile{File: fh, err: f.err}, nil
-	}
-	return fh, nil
+func newVacateVanishFS(base afero.Fs, target string) (*hookFS, *bool) {
+	done := false
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if !done && filepath.Clean(oldname) == filepath.Clean(target) {
+				done = true
+				if rmErr := base.Remove(oldname); rmErr != nil && !os.IsNotExist(rmErr) {
+					return rmErr
+				}
+				return &os.PathError{Op: "rename", Path: oldname, Err: os.ErrNotExist}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &done
 }
 
 func plannedDeleteOp(t *testing.T, path, content string) *models.BatchFileOperation {
@@ -114,12 +77,12 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll(filepath.Dir(target), 0o777))
 		require.NoError(t, afero.WriteFile(base, target, []byte("ours"), 0o666))
-		fs := &vacClaimHookFs{Fs: base, target: target, hook: func() {
+		fs, done := newVacClaimHookFS(base, target, func() {
 			require.NoError(t, base.Rename(target, aside))
 			require.NoError(t, afero.WriteFile(base, target, plant, 0o666))
-		}}
+		})
 		cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, target, "ours"), "/dst-w161f")
-		require.True(t, fs.done, "the swap actually fired inside the hash→unlink window")
+		require.True(t, *done, "the swap actually fired inside the hash→unlink window")
 
 		got, err := afero.ReadFile(base, target)
 		require.NoError(t, err, "the foreign occupant is retained, never unlinked")
@@ -140,11 +103,11 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 		targetOS := filepath.Join(root, "lib", "w161h-ours.nfo")
 		require.NoError(t, base.MkdirAll(filepath.Dir(targetOS), 0o777))
 		require.NoError(t, afero.WriteFile(base, targetOS, plant, 0o666))
-		fs := &vacClaimHookFs{Fs: base, target: targetOS, hook: func() {
+		fs, done := newVacClaimHookFS(base, targetOS, func() {
 			t.Error("the digest must refuse before the verified unlink claims a terminal")
-		}}
+		})
 		cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, targetOS, "ours"), root)
-		assert.False(t, fs.done, "the pinned digest never matched the foreign occupant — no claim ran")
+		assert.False(t, *done, "the pinned digest never matched the foreign occupant — no claim ran")
 
 		got, err := afero.ReadFile(base, targetOS)
 		require.NoError(t, err, "the foreign occupant is retained, never unlinked")
@@ -175,7 +138,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 				admitted, statErr := base.Stat(targetOS)
 				require.NoError(t, statErr)
 
-				fs := &vacClaimHookFs{Fs: base, target: targetOS, hook: func() {
+				fs, done := newVacClaimHookFS(base, targetOS, func() {
 					require.NoError(t, base.Rename(targetOS, asideOS))
 					require.NoError(t, afero.WriteFile(base, targetOS, arm.plantBytes, 0o666))
 					if arm.shiftMtime {
@@ -190,9 +153,9 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 					} else {
 						require.NotEqual(t, admitted.Size(), plantInfo.Size(), "the fixture changes the size — the size leg observes the swap even where no dev/inode exists")
 					}
-				}}
+				})
 				cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, targetOS, "ours"), root)
-				require.True(t, fs.done, "the swap actually fired inside the hash→unlink window")
+				require.True(t, *done, "the swap actually fired inside the hash→unlink window")
 
 				got, err := afero.ReadFile(base, targetOS)
 				require.NoError(t, err, "the foreign occupant is retained, never unlinked")
@@ -223,7 +186,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 		}
 
 		var plantInfo os.FileInfo
-		fs := &vacClaimHookFs{Fs: base, target: targetOS, hook: func() {
+		fs, done := newVacClaimHookFS(base, targetOS, func() {
 			require.NoError(t, base.Rename(targetOS, asideOS))
 			require.NoError(t, afero.WriteFile(base, targetOS, []byte("ours"), 0o666))
 			require.NoError(t, base.Chtimes(targetOS, admitted.ModTime(), admitted.ModTime()))
@@ -231,9 +194,9 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteVerifyUnlinkSwapRetainsForeign(t *
 			plantInfo, err = base.Stat(targetOS)
 			require.NoError(t, err)
 			require.False(t, os.SameFile(admitted, plantInfo), "the swap fixture must name a different inode")
-		}}
+		})
 		cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, targetOS, "ours"), root)
-		require.True(t, fs.done, "the swap actually fired inside the hash→unlink window")
+		require.True(t, *done, "the swap actually fired inside the hash→unlink window")
 
 		cur, err := base.Stat(targetOS)
 		require.NoError(t, err, "the foreign occupant is retained, never unlinked")
@@ -252,9 +215,9 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteUnlinkVanishConsumes(t *testing.T)
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll(filepath.Dir(target), 0o777))
 	require.NoError(t, afero.WriteFile(base, target, []byte("ours"), 0o666))
-	fs := &vacateVanishFs{Fs: base, target: target}
+	fs, done := newVacateVanishFS(base, target)
 	cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, target, "ours"), "/dst-w161v")
-	require.True(t, fs.done, "the vanish actually fired at the vacate")
+	require.True(t, *done, "the vanish actually fired at the vacate")
 
 	if _, err := base.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("the vanished entry stays gone: %v", err)
@@ -276,7 +239,16 @@ func TestCleanupGeneratedFilesFS_PlannedDeletePinnedStatFaultRetains(t *testing.
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll(filepath.Dir(target), 0o777))
 	require.NoError(t, afero.WriteFile(base, target, []byte("ours"), 0o666))
-	fs := &pinnedStatDenyFs{Fs: base, path: target, err: sentinel}
+	fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
+		fh, err := base.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Clean(name) == filepath.Clean(target) {
+			return &hookFile{File: fh, onStat: func() (os.FileInfo, error) { return nil, sentinel }}, nil
+		}
+		return fh, nil
+	}}
 	cleanupGeneratedFilesFS(fs, plannedDeleteOp(t, target, "ours"), "/dst-w161s")
 	got, err := afero.ReadFile(base, target)
 	require.NoError(t, err, "an unprovable identity retains the entry — never a blind pathname remove")

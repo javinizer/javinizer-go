@@ -41,7 +41,18 @@ func TestReverterCoverageW2D_PhaseTwoBlocking(t *testing.T) {
 		GeneratedFiles: covW2DJournal(t, dest,
 			dest+".dlbak.fedcba9876543210", 2),
 	}
-	repo := &covW2DPhaseTwoRepo{p3OpRepo: newP3OpRepo(), blocker: blocker}
+	baseRepo := newP3OpRepo()
+	calls := 0
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: baseRepo,
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			calls++
+			if calls == 1 {
+				return nil, nil
+			}
+			return []models.BatchFileOperation{blocker}, nil
+		},
+	}
 	r := &Reverter{fs: afero.NewMemMapFs(), batchFileOpRepo: repo}
 
 	restored, err := r.restoreReplacementJournal(ctx, op)
@@ -49,7 +60,7 @@ func TestReverterCoverageW2D_PhaseTwoBlocking(t *testing.T) {
 	var newer *NewerAppliedDestError
 	require.ErrorAs(t, err, &newer)
 	require.Empty(t, restored)
-	require.Equal(t, 2, repo.calls, "preflight and lock-gated checks must both run")
+	require.Equal(t, 2, calls, "preflight and lock-gated checks must both run")
 }
 
 func TestReverterCoverageW2D_CopyRestoreOpenError(t *testing.T) {
@@ -66,7 +77,7 @@ func TestReverterCoverageW2D_CopyRestoreOpenError(t *testing.T) {
 	repo := newP3OpRepo()
 	require.NoError(t, repo.Create(context.Background(), op))
 	r := &Reverter{
-		fs:              &stagedWedgeHistoryFs{Fs: inner},
+		fs:              newStagedWedgeHistoryFS(inner),
 		batchFileOpRepo: repo,
 	}
 
@@ -84,7 +95,13 @@ func TestReverterCoverageW2D_CopyRestoreReadError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(inner, dest, []byte("current"), config.FilePerm))
 	require.NoError(t, afero.WriteFile(inner, backup, []byte("old"), config.FilePerm))
 
-	fs := &covW2DReadErrorFs{Fs: inner, failPath: backup}
+	fs := &hookFS{Fs: inner, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		file, err := inner.OpenFile(name, flag, perm)
+		if err != nil || name != backup {
+			return file, err
+		}
+		return &hookFile{File: file, onRead: func([]byte) (int, error) { return 0, errors.New("synthetic source read failure") }}, nil
+	}}
 	err := copyRestoreBytes(fs, backup, dest)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "stage restore copy")
@@ -99,7 +116,13 @@ func TestReverterCoverageW2D_CopyRestoreCloseError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(inner, dest, []byte("current"), config.FilePerm))
 	require.NoError(t, afero.WriteFile(inner, backup, []byte("old"), config.FilePerm))
 
-	fs := &covW2DCloseErrorFs{Fs: inner}
+	fs := &hookFS{Fs: inner, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		file, err := inner.OpenFile(name, flag, perm)
+		if err != nil || !strings.Contains(name, ".rstr.") {
+			return file, err
+		}
+		return &hookFile{File: file, onClose: func() error { _ = file.Close(); return errors.New("synthetic staged close failure") }}, nil
+	}}
 	err := copyRestoreBytes(fs, backup, dest)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "stage restore close")
@@ -121,7 +144,7 @@ func TestReverterCoverageW2D_SweepJournaledDestinations(t *testing.T) {
 	})
 
 	t.Run("sweeper error is best effort", func(t *testing.T) {
-		broken := &covW2DErrorIndexRepo{p3OpRepo: newP3OpRepo(), err: errors.New("index unavailable")}
+		broken := newCovW2DErrorIndexRepo(newP3OpRepo(), errors.New("index unavailable"))
 		r := &Reverter{
 			sweeper: NewReplacementSweeper(afero.NewMemMapFs(), broken),
 		}
@@ -136,14 +159,17 @@ func TestReverterCoverageW2D_SweepJournaledDestinations(t *testing.T) {
 func TestReverterCoverageW2D_CheckDestBlockingMalformedRow(t *testing.T) {
 	ctx := context.Background()
 	dest := "/out/W2D-MALFORMED/poster.jpg"
-	repo := &covW2DMalformedDestinationRepo{
-		p3OpRepo: newP3OpRepo(),
-		rows: []models.BatchFileOperation{{
-			ID:             402,
-			MovieID:        "W2D-MALFORMED",
-			RevertStatus:   models.RevertStatusApplied,
-			GeneratedFiles: `{"replacements":broken`,
-		}},
+	rows := []models.BatchFileOperation{{
+		ID:             402,
+		MovieID:        "W2D-MALFORMED",
+		RevertStatus:   models.RevertStatusApplied,
+		GeneratedFiles: `{"replacements":broken`,
+	}}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: newP3OpRepo(),
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			return rows, nil
+		},
 	}
 	r := &Reverter{batchFileOpRepo: repo}
 	self := &models.BatchFileOperation{ID: 401, RevertStatus: models.RevertStatusApplied}
@@ -177,7 +203,7 @@ func TestReverterCoverageW2D_OperationsRetrySystemError(t *testing.T) {
 }
 
 func TestReverterCoverageW2D_StartupSweepError(t *testing.T) {
-	broken := &covW2DErrorIndexRepo{p3OpRepo: newP3OpRepo(), err: errors.New("startup index unavailable")}
+	broken := newCovW2DErrorIndexRepo(newP3OpRepo(), errors.New("startup index unavailable"))
 	SweepOnStartup(afero.NewMemMapFs(), broken)
 }
 
@@ -192,70 +218,11 @@ func covW2DJournal(t *testing.T, dest, backup string, seq int64) string {
 	return string(raw)
 }
 
-type covW2DPhaseTwoRepo struct {
-	*p3OpRepo
-	blocker models.BatchFileOperation
-	calls   int
-}
-
-func (r *covW2DPhaseTwoRepo) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	r.calls++
-	if r.calls == 1 {
-		return nil, nil
+func newCovW2DErrorIndexRepo(base *p3OpRepo, err error) *hookJournalRepo {
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindOperationsWithReplacements: func(context.Context) ([]models.BatchFileOperation, error) {
+			return nil, err
+		},
 	}
-	return []models.BatchFileOperation{r.blocker}, nil
-}
-
-type covW2DErrorIndexRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (r *covW2DErrorIndexRepo) FindOperationsWithReplacements(context.Context) ([]models.BatchFileOperation, error) {
-	return nil, r.err
-}
-
-type covW2DMalformedDestinationRepo struct {
-	*p3OpRepo
-	rows []models.BatchFileOperation
-}
-
-func (r *covW2DMalformedDestinationRepo) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	return r.rows, nil
-}
-
-type covW2DReadErrorFs struct {
-	afero.Fs
-	failPath string
-}
-
-func (f *covW2DReadErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || name != f.failPath {
-		return file, err
-	}
-	return &covW2DReadErrorFile{File: file}, nil
-}
-
-type covW2DReadErrorFile struct{ afero.File }
-
-func (f *covW2DReadErrorFile) Read([]byte) (int, error) {
-	return 0, errors.New("synthetic source read failure")
-}
-
-type covW2DCloseErrorFs struct{ afero.Fs }
-
-func (f *covW2DCloseErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil || !strings.Contains(name, ".rstr.") {
-		return file, err
-	}
-	return &covW2DCloseErrorFile{File: file}, nil
-}
-
-type covW2DCloseErrorFile struct{ afero.File }
-
-func (f *covW2DCloseErrorFile) Close() error {
-	_ = f.File.Close()
-	return errors.New("synthetic staged close failure")
 }

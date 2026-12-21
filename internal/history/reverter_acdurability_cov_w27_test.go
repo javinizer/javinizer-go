@@ -21,7 +21,7 @@ func TestReverterACDurabilityCovW27_MissingDestinationMarkerPersistFailureUndoes
 	// This helper deliberately leaves dest absent: W27 covers the R9-2
 	// crash-window compensation branch, not an installed destination.
 	removeErr := errors.New("backup remove wedged")
-	fs := &w27RemoveFailFs{Fs: base, backup: backup, backupErr: removeErr, failBackup: true}
+	fs, _ := newW27RemoveFailFS(base, backup, removeErr, "", nil)
 	repo := newP3OpRepo()
 	op := w27CreateArmedReplacementRow(t, repo, dest, backup)
 	markerErr := errors.New("marker update transient")
@@ -50,15 +50,7 @@ func TestReverterACDurabilityCovW27_MissingDestinationUndoFailureUsesCompoundWar
 	// exercises the legitimate R9-2 remove path.
 	removeErr := errors.New("backup remove wedged")
 	undoErr := errors.New("restore undo wedged")
-	fs := &w27RemoveFailFs{
-		Fs:         base,
-		backup:     backup,
-		backupErr:  removeErr,
-		dest:       dest,
-		destErr:    undoErr,
-		failBackup: true,
-		failDest:   true,
-	}
+	fs, _ := newW27RemoveFailFS(base, backup, removeErr, dest, undoErr)
 	repo := newP3OpRepo()
 	op := w27CreateArmedReplacementRow(t, repo, dest, backup)
 	markerErr := errors.New("marker update transient")
@@ -89,12 +81,7 @@ func TestReverterACDurabilityCovW27_MissingDestinationUndoFailureUsesCompoundWar
 func TestReverterACDurabilityCovW27_MissingDestinationFreshSweeperRetriesAfterExplicitUndo(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest, backup := newW27ArmedReplacement(t, base, "W27-RESTART")
-	fs := &w27RemoveFailFs{
-		Fs:         base,
-		backup:     backup,
-		backupErr:  errors.New("backup remove wedged"),
-		failBackup: true,
-	}
+	fs, failBackup := newW27RemoveFailFS(base, backup, errors.New("backup remove wedged"), "", nil)
 	repo := newP3OpRepo()
 	op := w27CreateArmedReplacementRow(t, repo, dest, backup)
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: errors.New("marker update transient")}
@@ -108,7 +95,7 @@ func TestReverterACDurabilityCovW27_MissingDestinationFreshSweeperRetriesAfterEx
 	// A new sweeper has no process-local pending-removal fallback. It must be
 	// able to recover from the durable armed-row + backup + absent-destination
 	// state left by the explicit reverter.
-	fs.failBackup = false
+	*failBackup = false
 	failingRepo.updateErr = nil
 	healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
 	require.NoError(t, err)
@@ -154,35 +141,22 @@ func w27CreateArmedReplacementRow(t *testing.T, repo *p3OpRepo, dest, backup str
 	return op
 }
 
-type w27RemoveFailFs struct {
-	afero.Fs
-	backup     string
-	backupErr  error
-	failBackup bool
-	dest       string
-	destErr    error
-	failDest   bool
-}
-
-func (f *w27RemoveFailFs) Remove(name string) error {
-	clean := filepath.Clean(filepath.FromSlash(name))
-	backupClean := filepath.Clean(filepath.FromSlash(f.backup))
-	// Wave-26: the removal gate unlinks the QUARANTINE name
-	// (backup + ".dlq." + token) instead of the journaled pathname, so the
-	// wedge matches both spellings — the quarantined verified object moves
-	// back to the journaled name by compensation, which keeps every
-	// assertion below (backup bytes preserved at the journaled name, armed
-	// entry, clean retry) true for the quarantine flow.
-	if f.failBackup && (clean == backupClean || strings.HasPrefix(clean, backupClean+".dlq.")) {
-		return f.backupErr
-	}
-	// Wave-35: the destination undo unlink quarantines first, so the unlinked
-	// spelling is the quarantine sibling (dest + ".dlq." + token); wedge both
-	// spellings. The failed-unlink compensation moves the verified object
-	// back onto dest no-replace, so the test's byte-retention assertions hold.
-	if f.failDest && (clean == filepath.Clean(filepath.FromSlash(f.dest)) ||
-		strings.HasPrefix(clean, filepath.Clean(filepath.FromSlash(f.dest))+backupQuarantineSuffix)) {
-		return f.destErr
-	}
-	return f.Fs.Remove(name)
+func newW27RemoveFailFS(base afero.Fs, backup string, backupErr error, dest string, destErr error) (*hookFS, *bool) {
+	failBackup := true
+	failDest := dest != ""
+	backupClean := filepath.Clean(filepath.FromSlash(backup))
+	destClean := filepath.Clean(filepath.FromSlash(dest))
+	return &hookFS{
+		Fs: base,
+		onRemove: func(name string) error {
+			clean := filepath.Clean(filepath.FromSlash(name))
+			if failBackup && (clean == backupClean || strings.HasPrefix(clean, backupClean+".dlq.")) {
+				return backupErr
+			}
+			if failDest && (clean == destClean || strings.HasPrefix(clean, destClean+backupQuarantineSuffix)) {
+				return destErr
+			}
+			return base.Remove(name)
+		},
+	}, &failBackup
 }

@@ -309,7 +309,7 @@ func TestCleanupGeneratedFilesFS_LogsRemoveAndMoveBackErrors(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, "/dst/move.err", []byte("move"), 0666))
 
 	fs := &removeFailFs{
-		Fs:     &renameErrorFs{Fs: base},
+		Fs:     newRenameErrorFS(base),
 		victim: "/dst/delete.err",
 	}
 	gf := models.GeneratedFilesJSON{
@@ -439,7 +439,7 @@ func TestRestoreNFOFS_SoftFailure_WriteError(t *testing.T) {
 		NFOSnapshot:  "<nfo>data</nfo>",
 	}
 	// Use an fs that blocks .nfo writes
-	errorFs := &nfoWriteErrorFs{Fs: fs}
+	errorFs := newNFOWriteErrorFS(fs)
 	warning, result := restoreNFOFS(context.Background(), errorFs, mockRepo, op, false)
 	assert.Contains(t, warning, "NFO restore failed")
 	assert.Nil(t, result, "soft failure should not return a result")
@@ -459,7 +459,7 @@ func TestRestoreNFOFS_HardFailure_WriteError(t *testing.T) {
 		NFOPath:      "/src/ABC-123.nfo",
 		NFOSnapshot:  "<nfo>data</nfo>",
 	}
-	errorFs := &nfoWriteErrorFs{Fs: fs}
+	errorFs := newNFOWriteErrorFS(fs)
 	warning, result := restoreNFOFS(context.Background(), errorFs, mockRepo, op, true)
 	assert.Empty(t, warning)
 	assert.NotNil(t, result, "hard failure should return a result")
@@ -618,7 +618,7 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_DirRenameError(t *testing.T) {
 	mockRepo.On("UpdateRevertStatus", mock.Anything, uint(205), models.RevertStatusFailed).Return(nil)
 
 	// Use an fs that fails on Rename
-	errorFs := &renameErrorFs{Fs: fs}
+	errorFs := newRenameErrorFS(fs)
 	require.NoError(t, fs.MkdirAll("/src/ABC-123-renamed", 0777))
 	require.NoError(t, afero.WriteFile(fs, "/src/ABC-123-renamed/ABC-123.mp4", []byte("video"), 0666))
 
@@ -648,7 +648,7 @@ func TestRevertPrimaryFileFS_RenameError(t *testing.T) {
 	require.NoError(t, afero.WriteFile(fs, "/dst/ABC-123.mp4", []byte("video"), 0666))
 
 	// Use an fs that fails on Rename
-	errorFs := &renameErrorFs{Fs: fs}
+	errorFs := newRenameErrorFS(fs)
 
 	op := &models.BatchFileOperation{
 		ID:             206,
@@ -666,13 +666,13 @@ func TestRevertPrimaryFileFS_RenameError(t *testing.T) {
 	mockRepo.AssertExpectations(t)
 }
 
-// renameErrorFs wraps afero.Fs and returns errors on Rename
-type renameErrorFs struct {
-	afero.Fs
-}
-
-func (fs *renameErrorFs) Rename(oldname, newname string) error {
-	return fmt.Errorf("rename not allowed")
+func newRenameErrorFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			return fmt.Errorf("rename not allowed")
+		},
+	}
 }
 
 // ============================================================================
@@ -1323,7 +1323,7 @@ func TestRevertFile_WithNFOWarning(t *testing.T) {
 	expectMockUndoAdmission(t, mockRepo, op)
 	mockRepo.On("UpdateRevertStatus", mock.Anything, uint(805), models.RevertStatusReverted).Return(nil)
 
-	errorFs := &nfoWriteErrorFs{Fs: fs}
+	errorFs := newNFOWriteErrorFS(fs)
 	r := NewReverter(errorFs, mockRepo)
 	result, err := r.revertFile(context.Background(), op)
 	require.NoError(t, err)
@@ -1407,8 +1407,16 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_FileRenameMkdirAllError(t *testing.T
 		OriginalDirPath: "/src/ABC-123",
 	}
 
-	// Use fs that succeeds on dir Rename but fails on MkdirAll
-	errorFs := &mkdirAllErrorFs{Fs: fs, failPath: filepath.Dir("/src/ABC-123/ABC-123.mp4")}
+	failDir := filepath.Dir("/src/ABC-123/ABC-123.mp4")
+	errorFs := &hookFS{
+		Fs: fs,
+		onMkdirAll: func(path string, perm os.FileMode) error {
+			if path == failDir {
+				return fmt.Errorf("mkdirall blocked")
+			}
+			return fs.MkdirAll(path, perm)
+		},
+	}
 
 	result, err := revertPrimaryFileFS(context.Background(), errorFs, mockRepo, op, func(dirPath, stopAt string) {})
 	require.NoError(t, err)
@@ -1416,19 +1424,6 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_FileRenameMkdirAllError(t *testing.T
 	assert.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 	assert.Contains(t, result.Error, "failed to create directory for file rename")
 	mockRepo.AssertExpectations(t)
-}
-
-// mkdirAllErrorFs wraps afero.Fs and returns errors on MkdirAll for a specific path
-type mkdirAllErrorFs struct {
-	afero.Fs
-	failPath string
-}
-
-func (fs *mkdirAllErrorFs) MkdirAll(path string, perm os.FileMode) error {
-	if path == fs.failPath {
-		return fmt.Errorf("mkdirall blocked")
-	}
-	return fs.Fs.MkdirAll(path, perm)
 }
 
 // ============================================================================
@@ -1453,8 +1448,17 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_InnerRenameError(t *testing.T) {
 		OriginalDirPath: "/src/ABC-123",
 	}
 
-	// Use fs that fails on second Rename (inner file rename after dir rename succeeds)
-	errorFs := &renameAfterDirFs{Fs: fs}
+	renameCount := 0
+	errorFs := &hookFS{
+		Fs: fs,
+		onRename: func(oldname, newname string) error {
+			renameCount++
+			if renameCount > 1 {
+				return fmt.Errorf("rename blocked after first")
+			}
+			return fs.Rename(oldname, newname)
+		},
+	}
 
 	result, err := revertPrimaryFileFS(context.Background(), errorFs, mockRepo, op, func(dirPath, stopAt string) {})
 	require.NoError(t, err)
@@ -1462,20 +1466,6 @@ func TestRevertPrimaryFileFS_InPlaceRenamed_InnerRenameError(t *testing.T) {
 	assert.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 	assert.Contains(t, result.Error, "failed to rename file within directory")
 	mockRepo.AssertExpectations(t)
-}
-
-// renameAfterDirFs: first Rename succeeds, second fails
-type renameAfterDirFs struct {
-	afero.Fs
-	renameCount int
-}
-
-func (fs *renameAfterDirFs) Rename(oldname, newname string) error {
-	fs.renameCount++
-	if fs.renameCount > 1 {
-		return fmt.Errorf("rename blocked after first")
-	}
-	return fs.Fs.Rename(oldname, newname)
 }
 
 // ============================================================================
@@ -1623,20 +1613,6 @@ func TestCleanupGeneratedFilesFS_PlannedDeletesHashProofed(t *testing.T) {
 	}
 }
 
-// Pending deletes keep foreign/error bytes untouched; every failure leg
-// retains, never clobbers.
-type denyOpenFS struct {
-	afero.Fs
-	path string
-}
-
-func (f *denyOpenFS) Open(name string) (afero.File, error) {
-	if name == f.path {
-		return nil, errors.New("open denied")
-	}
-	return f.Fs.Open(name)
-}
-
 func TestCleanupGeneratedFilesFS_PlannedDeletesRetainDenyAndRemoveFaults(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/dst", 0777))
@@ -1650,7 +1626,25 @@ func TestCleanupGeneratedFilesFS_PlannedDeletesRetainDenyAndRemoveFaults(t *test
 	gfJSON, _ := json.Marshal(gf)
 	op := &models.BatchFileOperation{GeneratedFiles: string(gfJSON)}
 
-	fs := &denyOpenFS{Fs: &denyTerminalRemoveFS{Fs: base, target: "/dst/remove-denied.nfo"}, path: "/dst/probe-denied.nfo"}
+	vacSeen := 0
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if name == "/dst/probe-denied.nfo" {
+				return nil, errors.New("open denied")
+			}
+			return base.Open(name)
+		},
+		onRemove: func(name string) error {
+			if strings.HasPrefix(name, "/dst/remove-denied.nfo.vac.") {
+				vacSeen++
+				if vacSeen > 1 {
+					return errors.New("terminal remove denied")
+				}
+			}
+			return base.Remove(name)
+		},
+	}
 	cleanupGeneratedFilesFS(fs, op, "/dst")
 
 	if _, err := base.Stat("/dst/probe-denied.nfo"); err != nil {
@@ -1663,27 +1657,6 @@ func TestCleanupGeneratedFilesFS_PlannedDeletesRetainDenyAndRemoveFaults(t *test
 	if string(got) != "y" {
 		t.Fatalf("the wedged verified unlink rewound the object byte-intact, got %q", got)
 	}
-}
-
-// denyTerminalRemoveFS wedges the identity-verified unlink's LAST remove —
-// the terminal holding the re-bound object — by denying the second ".vac."
-// remove of the target (the first is the claim's own release). The object
-// must ride back onto its freed name byte-intact (rerideBoundUnlink), never
-// lost to a half-finished unlink.
-type denyTerminalRemoveFS struct {
-	afero.Fs
-	target  string
-	vacSeen int
-}
-
-func (f *denyTerminalRemoveFS) Remove(name string) error {
-	if strings.HasPrefix(name, f.target+".vac.") {
-		f.vacSeen++
-		if f.vacSeen > 1 {
-			return errors.New("terminal remove denied")
-		}
-	}
-	return f.Fs.Remove(name)
 }
 
 // A read failure mid-digest and a zero-valued operation id both fail closed.
@@ -1700,31 +1673,7 @@ func TestPendingDeletesDigestReadFaultRetains(t *testing.T) {
 	}
 }
 
-// errReaderFile fails every Read, so the pending-delete digest proof errors
-// out and the pending target is retained.
-type errReaderFile struct {
-	afero.File
-}
-
-func (f *errReaderFile) Read([]byte) (int, error) { return 0, errDigestRead }
-
 var errDigestRead = errors.New("read denied")
-
-type faultReadFS struct {
-	afero.Fs
-	path string
-}
-
-func (f *faultReadFS) Open(name string) (afero.File, error) {
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if name == f.path {
-		return &errReaderFile{File: fh}, nil
-	}
-	return fh, nil
-}
 
 func TestCleanupGeneratedFilesFS_PlannedDeletesDigestReadFaultRetains(t *testing.T) {
 	base := afero.NewMemMapFs()
@@ -1733,7 +1682,23 @@ func TestCleanupGeneratedFilesFS_PlannedDeletesDigestReadFaultRetains(t *testing
 	gf := models.GeneratedFilesJSON{PlannedDeletes: []models.DeleteEntry{{Path: "/dst/x.nfo", SHA256: "deadbeef"}}}
 	gfJSON, _ := json.Marshal(gf)
 	op := &models.BatchFileOperation{GeneratedFiles: string(gfJSON)}
-	cleanupGeneratedFilesFS(&faultReadFS{Fs: base, path: "/dst/x.nfo"}, op, "/dst")
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			fh, err := base.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			if name == "/dst/x.nfo" {
+				return &hookFile{
+					File:   fh,
+					onRead: func([]byte) (int, error) { return 0, errDigestRead },
+				}, nil
+			}
+			return fh, nil
+		},
+	}
+	cleanupGeneratedFilesFS(fs, op, "/dst")
 	if _, err := base.Stat("/dst/x.nfo"); err != nil {
 		t.Fatalf("digest read fault retains the target: %v", err)
 	}

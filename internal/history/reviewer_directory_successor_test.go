@@ -7,37 +7,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
-	"os"
 	"path/filepath"
 	"testing"
 )
 
-type independentDirectorySuccessorFS struct {
-	afero.Fs
-	target  string
-	saved   string
-	swapped bool
-}
-
-func (f *independentDirectorySuccessorFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f *independentDirectorySuccessorFS) Rename(a, b string) error {
-	if e := f.Fs.Rename(a, b); e != nil {
-		return e
-	}
-	if b == f.target && !f.swapped {
-		f.swapped = true
-		if e := f.Fs.Rename(b, f.saved); e != nil {
-			return e
-		}
-		if e := f.Fs.MkdirAll(b, 0755); e != nil {
-			return e
-		}
-		return afero.WriteFile(f.Fs, filepath.Join(b, "poster.jpg"), []byte("foreign poster"), 0644)
-	}
-	return nil
-}
 func TestIndependentDirectoryUndoPublishSuccessor(t *testing.T) {
 	root := t.TempDir()
 	old := filepath.Join(root, "incoming")
@@ -49,7 +22,27 @@ func TestIndependentDirectoryUndoPublishSuccessor(t *testing.T) {
 	require.NoError(t, e)
 	dev, ino, ok := fsutil.BoundObjectIdentity(base, cur, info)
 	require.True(t, ok)
-	fs := &independentDirectorySuccessorFS{Fs: base, target: old, saved: old + ".saved"}
+	saved := old + ".saved"
+	swapped := false
+	fs := &hookLstaterFS{hookFS: hookFS{
+		Fs: base,
+		onRename: func(a, b string) error {
+			if err := base.Rename(a, b); err != nil {
+				return err
+			}
+			if b == old && !swapped {
+				swapped = true
+				if err := base.Rename(b, saved); err != nil {
+					return err
+				}
+				if err := base.MkdirAll(b, 0755); err != nil {
+					return err
+				}
+				return afero.WriteFile(base, filepath.Join(b, "poster.jpg"), []byte("foreign poster"), 0644)
+			}
+			return nil
+		},
+	}}
 	db, e := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(root, "db.sqlite"), LogLevel: "error"})
 	require.NoError(t, e)
 	defer db.Close()
@@ -60,7 +53,7 @@ func TestIndependentDirectoryUndoPublishSuccessor(t *testing.T) {
 	require.NoError(t, repo.Create(context.Background(), op))
 	result, e := NewReverter(fs, repo).RevertBatch(context.Background(), op.BatchJobID)
 	require.NoError(t, e)
-	require.True(t, fs.swapped, "injected post-publish successor must run")
+	require.True(t, swapped, "injected post-publish successor must run")
 	t.Logf("Undo %+v", result)
 	body, e := afero.ReadFile(base, filepath.Join(old, "poster.jpg"))
 	require.NoError(t, e, "Undo must not delete foreign successor poster")

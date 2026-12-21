@@ -12,29 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type successfulCleanupReadRepo struct {
-	*p3OpRepo
-	find func(context.Context, uint) (*models.BatchFileOperation, error)
-}
-
-func (r *successfulCleanupReadRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	return r.find(ctx, id)
-}
-
-type successfulCleanupAdmissionRepo struct {
-	*p3OpRepo
-	beforeTx func()
-}
-
-func (r *successfulCleanupAdmissionRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if r.beforeTx != nil {
-		before := r.beforeTx
-		r.beforeTx = nil
-		before()
-	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
-}
-
 func requireSuccessfulCleanupFiles(t *testing.T, fs afero.Fs, entry models.ReplacementEntry) {
 	t.Helper()
 	require.Equal(t, "old synthetic metadata 0", string(mustRead2(t, fs, entry.Backup)))
@@ -68,20 +45,22 @@ func TestSuccessfulCleanupSafetyReadFailureRetainsPendingIntent(t *testing.T) {
 				require.NoError(t, base.Update(t.Context(), row))
 				readErr := errors.New("cleanup journal read failed")
 				reads := 0
-				repo := &successfulCleanupReadRepo{p3OpRepo: base}
-				repo.find = func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-					reads++
-					if reads == readAt {
-						switch fault {
-						case "error":
-							return nil, readErr
-						case "missing":
-							return nil, nil
-						case "malformed":
-							return &models.BatchFileOperation{ID: id, GeneratedFiles: `{"replacements":broken`}, nil
+				repo := &hookJournalRepo{
+					BatchFileOperationRepositoryInterface: base,
+					onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+						reads++
+						if reads == readAt {
+							switch fault {
+							case "error":
+								return nil, readErr
+							case "missing":
+								return nil, nil
+							case "malformed":
+								return &models.BatchFileOperation{ID: id, GeneratedFiles: `{"replacements":broken`}, nil
+							}
 						}
-					}
-					return base.FindByID(ctx, id)
+						return base.FindByID(ctx, id)
+					},
 				}
 				err := NewReplacementSweeper(fs, repo).CleanupSuccessfulOperation(t.Context(), row.ID)
 				require.Error(t, err)
@@ -110,10 +89,21 @@ func TestSuccessfulCleanupSafetyAdmissionRechecksCurrentJournal(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			fs, base, row, ledger := successCleanupFixture(t, 1)
 			original := ledger.Replacements[0]
-			repo := &successfulCleanupAdmissionRepo{p3OpRepo: base}
+			var beforeTx func()
+			repo := &hookJournalRepo{
+				BatchFileOperationRepositoryInterface: base,
+				onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+					if beforeTx != nil {
+						before := beforeTx
+						beforeTx = nil
+						before()
+					}
+					return base.UpdateJournalInTx(ctx, id, fn)
+				},
+			}
 			admitted := false
 			wantError := "not eligible for successful backup cleanup"
-			repo.beforeTx = func() {
+			beforeTx = func() {
 				admitted = true
 				// This serialized competing write happens after Cleanup's initial
 				// snapshot but before its transactional ownership/eligibility gate.
@@ -189,12 +179,14 @@ func TestSuccessfulCleanupSafetyScanCancellationKeepsEarlierFailure(t *testing.T
 	defer cancel()
 	readErr := errors.New("first cleanup journal unavailable")
 	reads := 0
-	repo := &successfulCleanupReadRepo{p3OpRepo: base}
-	repo.find = func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
-		reads++
-		require.Equal(t, first.ID, id, "cancellation must stop before starting the next operation")
-		cancel()
-		return nil, readErr
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+			reads++
+			require.Equal(t, first.ID, id, "cancellation must stop before starting the next operation")
+			cancel()
+			return nil, readErr
+		},
 	}
 	err := NewReplacementSweeper(fs, repo).cleanupSuccessfulOperations(ctx)
 	require.ErrorIs(t, err, readErr)

@@ -56,86 +56,60 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w34FailJournalTxRepo fails the chosen 1-based UpdateJournalInTx call and,
-// at that same instant, plants FOREIGN bytes at the given destination (the
-// finding F1/F2 publish→undo and quarantine→undo window swap). The physical
-// plant + the scripted identity verdict prove the identity-bound undo refuses
-// where the pre-wave-34 pathname unlink would have destroyed foreign bytes.
-type w34FailJournalTxRepo struct {
-	*p3OpRepo
-	calls   int
-	failAt  int
-	err     error
-	fs      afero.Fs
-	dest    string
-	foreign []byte
-}
-
-func (m *w34FailJournalTxRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	m.calls++
-	if m.calls == m.failAt {
-		if m.fs != nil && m.dest != "" {
-			if err := afero.WriteFile(m.fs, m.dest, m.foreign, 0o600); err != nil {
+func newW34FailJournalTxRepo(base *p3OpRepo, failAt int, err error, fs afero.Fs, dest string, foreign []byte) *hookJournalRepo {
+	calls := 0
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if calls == failAt {
+				if fs != nil && dest != "" {
+					if werr := afero.WriteFile(fs, dest, foreign, 0o600); werr != nil {
+						return werr
+					}
+				}
 				return err
 			}
-		}
-		return m.err
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
 	}
-	return m.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }
 
-// w34QuarantineUnlinkWedge fails the quarantine-name unlink with a plain
-// error and plants FOREIGN bytes at dest at that instant — the finding
-// F1-markErr/F2 swap in the quarantine→undo window.
-type w34QuarantineUnlinkWedge struct {
-	afero.Fs
-	backup  string
-	dest    string
-	foreign []byte
-	err     error
-}
-
-func (f *w34QuarantineUnlinkWedge) Remove(name string) error {
-	norm := strings.ReplaceAll(name, "\\", "/")
-	if norm == f.backup || strings.HasPrefix(norm, f.backup+backupQuarantineSuffix) {
-		if norm != f.backup {
-			// Wave-42: the conditional handoff also unlinks its 0-byte
-			// take-aside placeholder under the same suffix — a warn-only
-			// release the wedge must never hit. Only the NON-EMPTY
-			// quarantined verified object is the wedged instant.
-			if info, serr := f.Fs.Stat(name); serr != nil || info.Size() == 0 {
-				return f.Fs.Remove(name)
+func newW34QuarantineUnlinkWedge(base afero.Fs, backup, dest string, foreign []byte, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onRemove: func(name string) error {
+			norm := strings.ReplaceAll(name, "\\", "/")
+			if norm == backup || strings.HasPrefix(norm, backup+backupQuarantineSuffix) {
+				if norm != backup {
+					if info, serr := base.Stat(name); serr != nil || info.Size() == 0 {
+						return base.Remove(name)
+					}
+				}
+				if dest != "" {
+					_ = afero.WriteFile(base, dest, foreign, 0o600)
+				}
+				return err
 			}
-		}
-		if f.dest != "" {
-			_ = afero.WriteFile(f.Fs, f.dest, f.foreign, 0o600)
-		}
-		return f.err
+			return base.Remove(name)
+		},
 	}
-	return f.Fs.Remove(name)
 }
 
-// w34QuarantineMoveWedge fails the quarantining RENAME (backup → its ".dlq."
-// sibling) and plants FOREIGN bytes at dest at that instant — the pending-leg
-// variant of the window (finding F2): the move never happened, so the journaled
-// backup name keeps its own bytes untouched.
-type w34QuarantineMoveWedge struct {
-	afero.Fs
-	backup  string
-	dest    string
-	foreign []byte
-	err     error
-}
-
-func (f *w34QuarantineMoveWedge) Rename(oldname, newname string) error {
-	norm := strings.ReplaceAll(newname, "\\", "/")
-	if strings.HasPrefix(norm, f.backup+backupQuarantineSuffix) {
-		if f.dest != "" {
-			_ = afero.WriteFile(f.Fs, f.dest, f.foreign, 0o600)
-		}
-		return f.err
+func newW34QuarantineMoveWedge(base afero.Fs, backup, dest string, foreign []byte, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			norm := strings.ReplaceAll(newname, "\\", "/")
+			if strings.HasPrefix(norm, backup+backupQuarantineSuffix) {
+				if dest != "" {
+					_ = afero.WriteFile(base, dest, foreign, 0o600)
+				}
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // w34StagedNames lists the staged-restore/re-arm leftovers in dir (the
@@ -172,7 +146,7 @@ func TestSweepW34_UndoRestoreRefusedAfterForeignDestSwap(t *testing.T) {
 	op := journalRow(t, baseRepo, "job-w34", "W34-UNDO", dest, backup, 1, models.RevertStatusApplied)
 
 	readErr := errors.New("w34 journal read wedged")
-	repo := &w34FailJournalTxRepo{p3OpRepo: baseRepo, failAt: 2, err: readErr, fs: base, dest: dest, foreign: []byte("w34 foreign swap-victim")}
+	repo := newW34FailJournalTxRepo(baseRepo, 2, readErr, base, dest, []byte("w34 foreign swap-victim"))
 	w32ScriptRestoredDestSeam(t, true, false)
 
 	var logs bytes.Buffer
@@ -214,7 +188,7 @@ func TestSweepW34_MarkerFailureUndoRefusedAfterDestDivergence(t *testing.T) {
 	markErr := errors.New("w34 marker persist wedged")
 	repo := &w18TxFailRepo{p3OpRepo: baseRepo, fail: map[int]error{3: markErr}}
 	removeErr := errors.New("w34 quarantine unlink wedged")
-	fs := &w34QuarantineUnlinkWedge{Fs: base, backup: backup, dest: dest, foreign: []byte("w34 dest plant"), err: removeErr}
+	fs := newW34QuarantineUnlinkWedge(base, backup, dest, []byte("w34 dest plant"), removeErr)
 	w32ScriptRestoredDestSeam(t, true, true, false)
 
 	var logs bytes.Buffer
@@ -288,7 +262,7 @@ func TestRestoreReplacementJournalW34_UndoRetainsForeignDestAfterSwap(t *testing
 	base := afero.NewMemMapFs()
 	dest, backup := newW27ArmedReplacement(t, base, "W34-RV-SWAP")
 	removeErr := errors.New("w34 backup remove wedged")
-	fs := &w34QuarantineUnlinkWedge{Fs: base, backup: backup, dest: dest, foreign: []byte("w34 foreign dest"), err: removeErr}
+	fs := newW34QuarantineUnlinkWedge(base, backup, dest, []byte("w34 foreign dest"), removeErr)
 	repo := newP3OpRepo()
 	op := w27CreateArmedReplacementRow(t, repo, dest, backup)
 	markerErr := errors.New("w34 marker update transient")
@@ -327,7 +301,7 @@ func TestRestoreReplacementJournalW34_UndoRunsWhenDestStillOurs(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest, backup := newW27ArmedReplacement(t, base, "W34-RV-UNDO")
 	removeErr := errors.New("w34 backup remove wedged")
-	fs := &w34QuarantineUnlinkWedge{Fs: base, backup: backup, err: removeErr}
+	fs := newW34QuarantineUnlinkWedge(base, backup, "", nil, removeErr)
 	repo := newP3OpRepo()
 	op := w27CreateArmedReplacementRow(t, repo, dest, backup)
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: errors.New("w34 marker update transient")}
@@ -372,7 +346,7 @@ func TestRestoreReplacementJournalW34_PendingLegNeverDeletesForeignOccupant(t *t
 	require.NoError(t, repo.Create(context.Background(), op))
 
 	moveErr := errors.New("w34 quarantine move wedged")
-	fs := &w34QuarantineMoveWedge{Fs: base, backup: backup, dest: dest, foreign: []byte("w34 foreign create"), err: moveErr}
+	fs := newW34QuarantineMoveWedge(base, backup, dest, []byte("w34 foreign create"), moveErr)
 	markerErr := errors.New("w34 marker update transient")
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: markerErr}
 

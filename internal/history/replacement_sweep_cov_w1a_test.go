@@ -51,7 +51,12 @@ func TestReplacementSweepCoverage_TargetedPrefixSplit(t *testing.T) {
 func TestReplacementSweepCoverage_OrphanOwnershipAnswerError(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	base := newP3OpRepo()
-	repo := &covDestinationErrorRepo{p3OpRepo: base, err: errors.New("ownership query failed")}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			return nil, errors.New("ownership query failed")
+		},
+	}
 	ctx := context.Background()
 	dir := "/out/COV-OWN"
 	dest := dir + "/poster.jpg"
@@ -72,11 +77,14 @@ func TestReplacementSweepCoverage_OrphanOwnershipAnswerError(t *testing.T) {
 func TestReplacementSweepCoverage_OrphanFreshLedgerParseAndSuccess(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	base := newP3OpRepo()
-	repo := &covFreshRowsRepo{
-		p3OpRepo: base,
-		fresh: []models.BatchFileOperation{
-			{GeneratedFiles: `{"replacements":broken`},
-			{GeneratedFiles: `{"roots":["/out/not-this-dir"]}`},
+	fresh := []models.BatchFileOperation{
+		{GeneratedFiles: `{"replacements":broken`},
+		{GeneratedFiles: `{"roots":["/out/not-this-dir"]}`},
+	}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			return fresh, nil
 		},
 	}
 	ctx := context.Background()
@@ -99,7 +107,7 @@ func TestReplacementSweepCoverage_OrphanFreshLedgerParseAndSuccess(t *testing.T)
 
 func TestReplacementSweepCoverage_OrphanRestoreCopyError(t *testing.T) {
 	inner := afero.NewMemMapFs()
-	fs := &stagedWedgeHistoryFs{Fs: inner}
+	fs := newStagedWedgeHistoryFS(inner)
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	dir := "/out/COV-ORPHAN-ERR"
@@ -137,7 +145,7 @@ func TestReplacementSweepCoverage_RevertedOwnerIsRetained(t *testing.T) {
 
 func TestReplacementSweepCoverage_JournalRestoreCopyError(t *testing.T) {
 	inner := afero.NewMemMapFs()
-	fs := &stagedWedgeHistoryFs{Fs: inner}
+	fs := newStagedWedgeHistoryFS(inner)
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	dest := "/out/COV-JOURNAL-ERR/poster.jpg"
@@ -166,12 +174,7 @@ func TestReplacementSweepCoverage_LiveLedgerParseErrorUndoesRestore(t *testing.T
 	op := journalRow(t, base, "job-1", "COV-LIVE-PARSE", dest, backup, 1, models.RevertStatusApplied)
 	malformed := *op
 	malformed.GeneratedFiles = `{"replacements":broken`
-	repo := &covFindByIDRepo{
-		p3OpRepo: base,
-		// The live read, Undo admission, and admitted metadata reload succeed
-		// before the post-restore fault.
-		results: []covFindByIDResult{{row: op}, {row: op}, {row: op}, {row: &malformed}},
-	}
+	repo := newCovFindByIDRepo(base, []covFindByIDResult{{row: op}, {row: op}, {row: op}, {row: &malformed}})
 	idx := &replacementLedgerIndex{journaled: map[string]*models.BatchFileOperation{sweepSlash(backup): op}}
 	info, err := fs.Stat(backup)
 	require.NoError(t, err)
@@ -197,12 +200,7 @@ func TestReplacementSweepCoverage_LiveRowGoneUndoRemoveError(t *testing.T) {
 	writeSweepFile(t, fs, backup, "old", time.Hour)
 	base := newP3OpRepo()
 	op := journalRow(t, base, "job-1", "COV-LIVE-GONE", dest, backup, 1, models.RevertStatusApplied)
-	repo := &covFindByIDRepo{
-		p3OpRepo: base,
-		// The live read, Undo admission, and admitted metadata reload succeed
-		// before the post-restore fault.
-		results: []covFindByIDResult{{row: op}, {row: op}, {row: op}, {err: errors.New("live row disappeared")}},
-	}
+	repo := newCovFindByIDRepo(base, []covFindByIDResult{{row: op}, {row: op}, {row: op}, {err: errors.New("live row disappeared")}})
 	idx := &replacementLedgerIndex{journaled: map[string]*models.BatchFileOperation{sweepSlash(backup): op}}
 	info, err := fs.Stat(backup)
 	require.NoError(t, err)
@@ -281,74 +279,51 @@ func covCreateRootRow(t *testing.T, repo *p3OpRepo, dir string) {
 	require.NoError(t, repo.Create(context.Background(), op))
 }
 
-type covDestinationErrorRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (r *covDestinationErrorRepo) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	return nil, r.err
-}
-
-type covFreshRowsRepo struct {
-	*p3OpRepo
-	fresh []models.BatchFileOperation
-}
-
-func (r *covFreshRowsRepo) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	return r.fresh, nil
-}
-
 type covFindByIDResult struct {
 	row *models.BatchFileOperation
 	err error
 }
 
-type covFindByIDRepo struct {
-	*p3OpRepo
-	results []covFindByIDResult
-	calls   int
-}
-
-func (r *covFindByIDRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	if r.calls < len(r.results) {
-		result := r.results[r.calls]
-		r.calls++
-		if result.row == nil {
-			return nil, result.err
-		}
-		copy := *result.row
-		return &copy, result.err
-	}
-	r.calls++
-	return r.p3OpRepo.FindByID(ctx, id)
-}
-
-// UpdateJournalInTx continues the SAME sequenced injection at the journal
-// transaction seam (review 4960250562): the sweeper's live-row re-read under
-// the journal lock now rides UpdateJournalInTx, so the next scripted result
-// plays the role the second FindByID call used to play.
-func (r *covFindByIDRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if r.calls < len(r.results) {
-		result := r.results[r.calls]
-		r.calls++
-		if result.row == nil {
-			if result.err != nil {
-				return result.err
+func newCovFindByIDRepo(base *p3OpRepo, results []covFindByIDResult) *hookJournalRepo {
+	calls := 0
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+			if calls < len(results) {
+				result := results[calls]
+				calls++
+				if result.row == nil {
+					return nil, result.err
+				}
+				cp := *result.row
+				return &cp, result.err
 			}
-			return fmt.Errorf("update journal tx row %d: %w", id, database.ErrNotFound)
-		}
-		copy := *result.row
-		next, persist, err := fn(&copy)
-		if err != nil {
-			return err
-		}
-		if persist {
-			copy.GeneratedFiles = models.MarshalLedgerJSON(next)
-			return r.p3OpRepo.Update(ctx, &copy)
-		}
-		return nil
+			calls++
+			return base.FindByID(ctx, id)
+		},
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if calls < len(results) {
+				result := results[calls]
+				calls++
+				if result.row == nil {
+					if result.err != nil {
+						return result.err
+					}
+					return fmt.Errorf("update journal tx row %d: %w", id, database.ErrNotFound)
+				}
+				cp := *result.row
+				next, persist, err := fn(&cp)
+				if err != nil {
+					return err
+				}
+				if persist {
+					cp.GeneratedFiles = models.MarshalLedgerJSON(next)
+					return base.Update(ctx, &cp)
+				}
+				return nil
+			}
+			calls++
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
 	}
-	r.calls++
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }

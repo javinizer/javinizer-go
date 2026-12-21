@@ -391,11 +391,11 @@ func TestRemoveReplacementBackupW42_ScratchReservationSwapRefusedForeignPreserve
 	w26WriteBackup(t, base, backup, "old")
 	foreign := []byte("foreign occupant of the taken name")
 	var takenName string
-	fs := &w42OnCloseClaimFs{Fs: base, target: 2, onClose: func(name string) {
+	fs := newW42OnCloseClaimFS(base, 2, func(name string) {
 		takenName = name
 		require.NoError(t, base.Remove(name))
 		require.NoError(t, afero.WriteFile(base, name, foreign, 0o600))
-	}}
+	}, nil)
 
 	hold, err := quarantineReplacementBackupForRemoval(fs, backup, "w42 unit", nil, nil)
 	require.Nil(t, hold)
@@ -453,7 +453,7 @@ func TestRemoveReplacementBackupW42_TakeAsideClaimFailureReleasesReservation(t *
 	const backup = "/w42c/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
 	sentinel := errors.New("w42 reserve wedged")
-	fs := &w42OnCloseClaimFs{Fs: base, target: 2, openErr: sentinel}
+	fs := newW42OnCloseClaimFS(base, 2, nil, sentinel)
 
 	hold, err := quarantineReplacementBackupForRemoval(fs, backup, "w42 unit", nil, nil)
 	require.Nil(t, hold)
@@ -464,45 +464,31 @@ func TestRemoveReplacementBackupW42_TakeAsideClaimFailureReleasesReservation(t *
 		"the still-ours reservation placeholder was released — nothing lingered")
 }
 
-// w42OnCloseClaimFs watches the Nth O_EXCL quarantine-name claim: swap on
-// close (the claim→take handoff replay), or fail the reservation outright.
-type w42OnCloseClaimFs struct {
-	afero.Fs
-	target  int // which O_EXCL claim to intercept (1 = the reservation, 2 = the taken name)
-	onClose func(name string)
-	openErr error
-	seen    int
-}
-
-func (f *w42OnCloseClaimFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
-		f.seen++
-		if f.seen == f.target {
-			if f.openErr != nil {
-				return nil, f.openErr
+func newW42OnCloseClaimFS(base afero.Fs, target int, onClose func(name string), openErr error) *hookFS {
+	seen := 0
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
+				seen++
+				if seen == target {
+					if openErr != nil {
+						return nil, openErr
+					}
+					file, err := base.OpenFile(name, flag, perm)
+					if err != nil {
+						return nil, err
+					}
+					return &hookFile{File: file, onClose: func() error {
+						cerr := file.Close()
+						if cerr == nil && onClose != nil {
+							onClose(name)
+						}
+						return cerr
+					}}, nil
+				}
 			}
-			file, err := f.Fs.OpenFile(name, flag, perm)
-			if err != nil {
-				return nil, err
-			}
-			return w42OnCloseFile{File: file, name: name, onClose: f.onClose}, nil
-		}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// w42OnCloseFile runs a hook the moment the intercepted claim handle closes —
-// the claim's last act before the caller's next step.
-type w42OnCloseFile struct {
-	afero.File
-	name    string
-	onClose func(name string)
-}
-
-func (f w42OnCloseFile) Close() error {
-	err := f.File.Close()
-	if err == nil && f.onClose != nil {
-		f.onClose(f.name)
-	}
-	return err
 }

@@ -93,7 +93,12 @@ func TestRestoreReplacementJournalW15_MarkerClaimErrorFailsClosed(t *testing.T) 
 	fixture := &p3Fixture{fs: base, repo: repo}
 	op, dest := fixture.addAppliedOp(t, "job-w15", "W15-ERROR", false, "new", p3Replacement{seq: 1, backupBytes: "old"})
 	markerErr := errors.New("w15 marker claim wedged")
-	fs := &w15BusyClaimErrorFs{Fs: base, err: markerErr}
+	fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		if strings.HasSuffix(filepath.ToSlash(name), fsutil.ReplacementBusySuffix) {
+			return nil, markerErr
+		}
+		return base.OpenFile(name, flag, perm)
+	}}
 
 	restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
 	require.ErrorIs(t, err, markerErr)
@@ -113,12 +118,21 @@ func TestRestoreReplacementJournalW15_MarkerClaimErrorFailsClosed(t *testing.T) 
 func TestRestoreReplacementJournalW15_MarkerHeldThroughConsumptionAndReleased(t *testing.T) {
 	fixture := newP3Fixture()
 	op, dest := fixture.addAppliedOp(t, "job-w15", "W15-ORDER", false, "new", p3Replacement{seq: 1, backupBytes: "old"})
-	repo := &w15ObserveUpdateRepo{p3OpRepo: fixture.repo, fs: fixture.fs, dest: dest}
+	updateSawBusy := false
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: fixture.repo,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if _, err := fixture.fs.Stat(fsutil.ReplacementBusyPath(dest)); err == nil {
+				updateSawBusy = true
+			}
+			return fixture.repo.UpdateJournalInTx(ctx, id, fn)
+		},
+	}
 
 	restored, err := NewReverter(fixture.fs, repo).restoreReplacementJournal(context.Background(), op)
 	require.NoError(t, err)
 	require.True(t, restored[dest])
-	require.True(t, repo.updateSawBusy, "the marker must remain through journal consumption")
+	require.True(t, updateSawBusy, "the marker must remain through journal consumption")
 	_, err = fixture.fs.Stat(fsutil.ReplacementBusyPath(dest))
 	require.ErrorIs(t, err, os.ErrNotExist, "the marker is released after restore and consumption")
 }
@@ -127,33 +141,4 @@ func writeW15Busy(t *testing.T, fs afero.Fs, dest string, pid int, created time.
 	t.Helper()
 	content := fmt.Sprintf("pid=%d,time=%d", pid, created.UnixNano())
 	require.NoError(t, afero.WriteFile(fs, fsutil.ReplacementBusyPath(dest), []byte(content), 0o600))
-}
-
-type w15BusyClaimErrorFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w15BusyClaimErrorFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasSuffix(filepath.ToSlash(name), fsutil.ReplacementBusySuffix) {
-		return nil, f.err
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// w15ObserveUpdateRepo observes whether the durable busy marker is still held
-// when the journal consumption lands; that persistence moved from Update to
-// UpdateJournalInTx (review 4960250562), so the observation point follows.
-type w15ObserveUpdateRepo struct {
-	*p3OpRepo
-	fs            afero.Fs
-	dest          string
-	updateSawBusy bool
-}
-
-func (r *w15ObserveUpdateRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if _, err := r.fs.Stat(fsutil.ReplacementBusyPath(r.dest)); err == nil {
-		r.updateSawBusy = true
-	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }

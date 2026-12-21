@@ -18,32 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w36ReadFailFs opens the destination fine, then fails the content READ —
-// the hash stream's I/O wedge.
-type w36ReadFailFs struct {
-	afero.Fs
-	dest string
-	err  error
-}
-
-type w36ReadFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w36ReadFailFile) Read([]byte) (int, error) { return 0, f.err }
-
-func (f *w36ReadFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if name == f.dest && flag&os.O_WRONLY == 0 && flag&os.O_RDWR == 0 && flag&os.O_CREATE == 0 {
-		return w36ReadFailFile{File: file, err: f.err}, nil
-	}
-	return file, nil
-}
-
 func TestRestoredDestIdentityW36_ContentQualifierLegs(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/w36i", 0o755))
@@ -65,11 +39,20 @@ func TestRestoredDestIdentityW36_ContentQualifierLegs(t *testing.T) {
 	require.False(t, destStillNamesRestoredObject(base, dest, other),
 		"content mismatch answers false — the inode/metadata equivalence is no longer enough")
 
-	// An unreadable occupant fails closed at the hash stage.
-	require.False(t, destStillNamesRestoredObject(&w36ReadFailFs{Fs: base, dest: dest, err: errors.New("w36 read wedged")}, dest, id),
+	readErr := errors.New("w36 read wedged")
+	readFailFS := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		file, oerr := base.OpenFile(name, flag, perm)
+		if oerr != nil {
+			return nil, oerr
+		}
+		if name == dest && flag&os.O_WRONLY == 0 && flag&os.O_RDWR == 0 && flag&os.O_CREATE == 0 {
+			return &hookFile{File: file, onRead: func([]byte) (int, error) { return 0, readErr }}, nil
+		}
+		return file, nil
+	}}
+	require.False(t, destStillNamesRestoredObject(readFailFS, dest, id),
 		"a hash read failure answers false (fail closed)")
-	// An unopenable occupant fails closed the same way.
-	require.False(t, destStillNamesRestoredObject(&w36DestOpenFailFs{Fs: base, dest: dest, err: errors.New("w36 open wedged")}, dest, id),
+	require.False(t, destStillNamesRestoredObject(newW36DestOpenFailFS(base, dest, errors.New("w36 open wedged")), dest, id),
 		"a hash open failure answers false (fail closed)")
 
 	// The unknown-identity residual stands unaltered: neither facts nor

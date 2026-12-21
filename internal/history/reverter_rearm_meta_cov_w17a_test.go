@@ -16,7 +16,7 @@ import (
 
 func TestReverterRearmMetaCovW17A_PreservesModeAndMtimeOnConsumptionFailure(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &pathNormalizingChmodFs{Fs: base}
+	fs := newPathNormalizingChmodFS(base)
 	repo := &failingUpdateRepo{p3OpRepo: newP3OpRepo()}
 	ctx := context.Background()
 
@@ -73,20 +73,27 @@ func TestReverterRearmMetaCovW17A_PreservesModeAndMtimeOnConsumptionFailure(t *t
 // journaled (the marker merge fails in this fixture too, so it stays armed).
 func TestReverterRearmMetaCovW17A_RearmChmodFailureLeg(t *testing.T) {
 	base := afero.NewMemMapFs()
-	normalizingFS := &pathNormalizingChmodFs{Fs: base}
+	normalizingFS := newPathNormalizingChmodFS(base)
 	repo := &failingUpdateRepo{p3OpRepo: newP3OpRepo()}
 	fixture := &p3Fixture{fs: normalizingFS, repo: repo.p3OpRepo}
 	op, dest := fixture.addAppliedOp(t, "job-w17a", "W17A-CHMOD", false, "new", p3Replacement{seq: 1, backupBytes: "old"})
 	backup := dest + ".dlbak.a"
 	require.NoError(t, normalizingFS.Chmod(backup, 0o600))
 
-	fs := &w17aChmodFailFs{Fs: normalizingFS}
+	fired := false
+	fs := &hookFS{Fs: normalizingFS, onChmod: func(name string, mode os.FileMode) error {
+		if strings.Contains(name, rearmStagingSuffix+".") {
+			fired = true
+			return errors.New("re-arm chmod wedged")
+		}
+		return normalizingFS.Chmod(filepath.FromSlash(name), mode)
+	}}
 	consumeErr := errors.New("transient consumption outage")
 	repo.updateErr = consumeErr
 	restored, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
 	require.ErrorIs(t, err, consumeErr)
 	require.True(t, restored[dest])
-	require.True(t, fs.fired, "the pre-publish staging chmod wedge fired")
+	require.True(t, fired, "the pre-publish staging chmod wedge fired")
 	require.Equal(t, "old", p3ReadFile(t, base, dest))
 	_, err = base.Stat(backup)
 	require.ErrorIs(t, err, os.ErrNotExist, "a pre-publish mode failure never materializes the backup")
@@ -110,41 +117,23 @@ func TestReverterRearmMetaCovW17A_RearmChtimesFailureLeg(t *testing.T) {
 	info, err := base.Stat(dest)
 	require.NoError(t, err)
 
-	fs := &w17aChtimesFailFs{Fs: base}
+	fs, fired := newW17AChtimesFailFS(base)
 	require.Error(t, rearmReplacementBackup(fs, dest, backup, info))
-	require.True(t, fs.fired, "the pre-publish staged-name Chtimes wedge fired")
+	require.True(t, *fired, "the pre-publish staged-name Chtimes wedge fired")
 	_, err = base.Stat(backup)
 	require.ErrorIs(t, err, os.ErrNotExist, "a pre-publish Chtimes failure publishes nothing")
 }
 
-// w17aChmodFailFs wedges the re-arm's pre-publish metadata legs on the
-// exclusively staged `<backup>.dlrarm.<hex>` name (wave-21) — the create-time
-// mode assert inside fsutil.CreateExclusiveStagingFile. No Chmod ever
-// targets the published backup path; the fallthrough keeps the wave-17a
-// MemMapFs Windows-Chmod normalization.
-type w17aChmodFailFs struct {
-	afero.Fs
-	fired bool
-}
-
-func (f *w17aChmodFailFs) Chmod(name string, mode os.FileMode) error {
-	if strings.Contains(name, rearmStagingSuffix+".") {
-		f.fired = true
-		return errors.New("re-arm chmod wedged")
-	}
-	return f.Fs.Chmod(filepath.FromSlash(name), mode)
-}
-
-// w17aChtimesFailFs wedges the pre-publish Chtimes on the staged re-arm name.
-type w17aChtimesFailFs struct {
-	afero.Fs
-	fired bool
-}
-
-func (f *w17aChtimesFailFs) Chtimes(name string, atime, mtime time.Time) error {
-	if strings.Contains(name, rearmStagingSuffix+".") {
-		f.fired = true
-		return errors.New("re-arm chtimes wedged")
-	}
-	return f.Fs.Chtimes(name, atime, mtime)
+func newW17AChtimesFailFS(base afero.Fs) (*hookFS, *bool) {
+	fired := false
+	return &hookFS{
+		Fs: base,
+		onChtimes: func(name string, atime, mtime time.Time) error {
+			if strings.Contains(name, rearmStagingSuffix+".") {
+				fired = true
+				return errors.New("re-arm chtimes wedged")
+			}
+			return base.Chtimes(name, atime, mtime)
+		},
+	}, &fired
 }

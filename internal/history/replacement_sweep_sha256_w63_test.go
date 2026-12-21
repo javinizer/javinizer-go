@@ -83,7 +83,7 @@ func TestQuarantineReplacementBackup_W63_SHA256ReadFailRefuses(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return w36ReadFailFile{File: inner, err: errors.New("w63 read wedge")}, nil
+		return &hookFile{File: inner, onRead: func([]byte) (int, error) { return 0, errors.New("w63 read wedge") }}, nil
 	}
 	defer func() { restoreOpenReplacementSource = prev }()
 

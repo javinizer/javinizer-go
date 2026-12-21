@@ -10,27 +10,29 @@ import (
 	"testing"
 )
 
-type nfoRestoreMutationProbe struct {
-	afero.Fs
-	mkdirs, writes []string
-}
-
-func (f *nfoRestoreMutationProbe) MkdirAll(p string, m os.FileMode) error {
-	f.mkdirs = append(f.mkdirs, p)
-	return f.Fs.MkdirAll(p, m)
-}
-func (f *nfoRestoreMutationProbe) OpenFile(p string, flag int, m os.FileMode) (afero.File, error) {
-	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
-		f.writes = append(f.writes, p)
-	}
-	return f.Fs.OpenFile(p, flag, m)
+func newNFORestoreMutationProbe() (*hookFS, *[]string, *[]string) {
+	base := afero.NewMemMapFs()
+	var mkdirs, writes []string
+	return &hookFS{
+		Fs: base,
+		onMkdirAll: func(p string, m os.FileMode) error {
+			mkdirs = append(mkdirs, p)
+			return base.MkdirAll(p, m)
+		},
+		onOpenFile: func(p string, flag int, m os.FileMode) (afero.File, error) {
+			if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+				writes = append(writes, p)
+			}
+			return base.OpenFile(p, flag, m)
+		},
+	}, &mkdirs, &writes
 }
 
 func TestNFONativeRestoreAbsoluteAndVirtualCompatibility(t *testing.T) {
 	for _, hard := range []bool{false, true} {
 		for _, dir := range []string{t.TempDir(), "relative-nfo", filepath.Join(string(filepath.Separator), "virtual-nfo")} {
 			t.Run(dir+map[bool]string{false: "/soft", true: "/hard"}[hard], func(t *testing.T) {
-				fs := &nfoRestoreMutationProbe{Fs: afero.NewMemMapFs()}
+				fs, _, writes := newNFORestoreMutationProbe()
 				nfoPath := filepath.Join(dir, "movie.nfo")
 				op := &models.BatchFileOperation{OriginalPath: filepath.Join(dir, "movie.mp4"), NFOPath: nfoPath, NFOSnapshot: "saved"}
 				warning, result := restoreNFOFS(t.Context(), fs, nil, op, hard)
@@ -42,7 +44,7 @@ func TestNFONativeRestoreAbsoluteAndVirtualCompatibility(t *testing.T) {
 				if filepath.IsAbs(dir) {
 					want = filepath.Join(filepath.Clean(dir), "movie.nfo")
 				}
-				require.Equal(t, []string{want}, fs.writes)
+				require.Equal(t, []string{want}, *writes)
 				data, err := afero.ReadFile(fs, want)
 				require.NoError(t, err)
 				require.Equal(t, "saved", string(data))
@@ -66,7 +68,7 @@ func TestNFONativeRestoreRelativeBasenameCompatibility(t *testing.T) {
 func TestNFONativeRestoreDifferentDirectories(t *testing.T) {
 	for _, hard := range []bool{false, true} {
 		t.Run(map[bool]string{false: "soft", true: "hard"}[hard], func(t *testing.T) {
-			fs := &nfoRestoreMutationProbe{Fs: afero.NewMemMapFs()}
+			fs, mkdirs, writes := newNFORestoreMutationProbe()
 			root := t.TempDir()
 			originalDir := filepath.Join(root, "original")
 			nfoDir := filepath.Join(root, "snapshot")
@@ -78,8 +80,8 @@ func TestNFONativeRestoreDifferentDirectories(t *testing.T) {
 			if hard {
 				wantDir = nfoDir
 			}
-			require.Equal(t, []string{wantDir}, fs.mkdirs)
-			require.Equal(t, []string{filepath.Join(wantDir, "custom.nfo")}, fs.writes)
+			require.Equal(t, []string{wantDir}, *mkdirs)
+			require.Equal(t, []string{filepath.Join(wantDir, "custom.nfo")}, *writes)
 		})
 	}
 }

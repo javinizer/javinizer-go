@@ -13,17 +13,17 @@ import (
 
 const covW7HistoryAttempts = 64
 
-type covW7HistoryRenameFS struct {
-	afero.Fs
-	dest        string
-	renamedFrom string
-}
-
-func (f *covW7HistoryRenameFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		f.renamedFrom = oldname
-	}
-	return f.Fs.Rename(oldname, newname)
+func newCovW7HistoryRenameFS(base afero.Fs, dest string) (*hookFS, *string) {
+	var renamedFrom string
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				renamedFrom = oldname
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &renamedFrom
 }
 
 func resetHistoryRestoreCounterForW7(t *testing.T) {
@@ -44,14 +44,9 @@ func TestReverterCoverageW7_RestoreStageCollisionRetry(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dest+".rstr.1", []byte("occupied-one"), config.FilePerm))
 	require.NoError(t, afero.WriteFile(base, dest+".rstr.2", []byte("occupied-two"), config.FilePerm))
 
-	fs := &covW7HistoryRenameFS{Fs: base, dest: dest}
+	fs, renamedFrom := newCovW7HistoryRenameFS(base, dest)
 	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	// Wave-11's restoreOSPath normalizes dest once at copyRestoreBytes entry,
-	// so the staged rename surfaces in PLATFORM-NATIVE spelling on Windows
-	// (\out\W7-COLLISION\poster.jpg.rstr.3) while POSIX keeps the journal slash
-	// spelling. Compare separator-agnostically; the native spelling is
-	// intentional production behavior.
-	require.Equal(t, filepath.ToSlash(dest+".rstr.3"), filepath.ToSlash(fs.renamedFrom),
+	require.Equal(t, filepath.ToSlash(dest+".rstr.3"), filepath.ToSlash(*renamedFrom),
 		"first free staging slot must be used")
 	require.Equal(t, "restored", string(mustRead2(t, base, dest)))
 	require.Equal(t, "occupied-one", string(mustRead2(t, base, dest+".rstr.1")))
@@ -80,9 +75,9 @@ func TestReverterCoverageW7_RestoreStageSymlinkRetry(t *testing.T) {
 	}
 	resetHistoryRestoreCounterForW7(t)
 
-	fs := &covW7HistoryRenameFS{Fs: afero.NewOsFs(), dest: dest}
+	fs, renamedFrom := newCovW7HistoryRenameFS(afero.NewOsFs(), dest)
 	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	require.Equal(t, dest+".rstr.2", fs.renamedFrom, "symlink slot must be skipped")
+	require.Equal(t, dest+".rstr.2", *renamedFrom, "symlink slot must be skipped")
 	require.Equal(t, "victim-bytes", string(mustRead2(t, fs, victim)))
 	require.Equal(t, "restored", string(mustRead2(t, fs, dest)))
 	info, err := os.Lstat(link)

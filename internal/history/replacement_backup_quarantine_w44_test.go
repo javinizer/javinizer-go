@@ -37,46 +37,34 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// w44PublishCompletedFs replays the hard-link fallback's completed-with-
-// residue publish: the handoff's publish rename (backup → the LEARNED
-// reservation name) lands for real, the optional onPublish hook fires
-// (the substitution replay), and the scripted ErrPublishCompleted-carrying
-// error rides up. The reservation name is learned from the first O_EXCL
-// quarantine claim (claim 2 is the take-aside taken name; the transient
-// ".vac." claims are ignored) — restored rides (taken → reservation) carry
-// the suffix in OLDNAME and pass through.
-type w44PublishCompletedFs struct {
-	afero.Fs
-	quar      string // learned reservation name (claim 1)
-	claims    int
-	onPublish func()
-}
-
-func (f *w44PublishCompletedFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) && !strings.Contains(name, ".vac.") {
-		f.claims++
-		if f.claims == 1 {
-			f.quar = name
-		}
+func newW44PublishCompletedFS(base afero.Fs, onPublish func(quar string)) *hookFS {
+	var quar string
+	claims := 0
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) && !strings.Contains(name, ".vac.") {
+				claims++
+				if claims == 1 {
+					quar = name
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+		onRename: func(oldname, newname string) error {
+			if newname == quar && !strings.Contains(oldname, backupQuarantineSuffix) {
+				if err := base.Rename(oldname, newname); err != nil {
+					return err
+				}
+				if onPublish != nil {
+					onPublish(quar)
+				}
+				return fmt.Errorf("no-replace publish %s -> %s: staged source no longer names the just-linked object — staged name left untouched: %w: %w",
+					oldname, newname, fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f *w44PublishCompletedFs) Rename(oldname, newname string) error {
-	if newname == f.quar && !strings.Contains(oldname, backupQuarantineSuffix) {
-		if err := f.Fs.Rename(oldname, newname); err != nil {
-			return err
-		}
-		if f.onPublish != nil {
-			f.onPublish()
-		}
-		// The wave-33 staged-cleanup refusal shape: the destination link
-		// stood, the staged source could not be re-proven, the name stays
-		// owned — ErrPublishCompleted joined alongside.
-		return fmt.Errorf("no-replace publish %s -> %s: staged source no longer names the just-linked object — staged name left untouched: %w: %w",
-			oldname, newname, fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The headline wave-44 leg: the completed publish installs the quarantine —
@@ -86,7 +74,7 @@ func TestRemoveReplacementBackupW44_PublishCompletedInstallsQuarantine(t *testin
 	base := afero.NewMemMapFs()
 	const backup = "/w44h/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
-	fs := &w44PublishCompletedFs{Fs: base}
+	fs := newW44PublishCompletedFS(base, nil)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -111,13 +99,10 @@ func TestRemoveReplacementBackupW44_PublishCompletedSubstitutedReverifyStillRefu
 	const backup = "/w44s/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
 	plant := []byte("foreign substitution at the quarantine name")
-	fs := &w44PublishCompletedFs{Fs: base}
-	fs.onPublish = func() {
-		// remove+recreate: a real substitution, never a MemMap live-view
-		// truncate (the w35-documented hazard).
-		require.NoError(t, base.Remove(fs.quar))
-		require.NoError(t, afero.WriteFile(base, fs.quar, plant, 0o600))
-	}
+	fs := newW44PublishCompletedFS(base, func(quar string) {
+		require.NoError(t, base.Remove(quar))
+		require.NoError(t, afero.WriteFile(base, quar, plant, 0o600))
+	})
 
 	hold, err := quarantineReplacementBackupForRemoval(fs, backup, "w44 unit", nil, nil)
 	require.Nil(t, hold)

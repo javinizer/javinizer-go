@@ -39,66 +39,51 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w36QuarMovePlantFs plants foreign bytes at a target name the moment the
-// quarantining rename lands — the foreign claimant that makes the wedge
-// move-back fail (no-replace) and the journaled name unowned.
-type w36QuarMovePlantFs struct {
-	afero.Fs
-	plant string
-	bytes []byte
-	armed bool
+func newW36QuarMovePlantFS(base afero.Fs, plant *string, data *[]byte) *hookFS {
+	armed := false
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && !armed && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
+				armed = true
+				if werr := afero.WriteFile(base, *plant, *data, 0o644); werr != nil {
+					return werr
+				}
+			}
+			return err
+		},
+	}
 }
 
-// Wave-42: the conditional handoff issues two suffix renames — the
-// take-aside (suffix→suffix) and the publish (src→suffix); the plant lands
-// when the PUBLISH (the verified object's move) lands, never the take.
-func (f *w36QuarMovePlantFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.armed && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
-		f.armed = true
-		if werr := afero.WriteFile(f.Fs, f.plant, f.bytes, 0o644); werr != nil {
-			return werr
-		}
+func newW36DestGatePlantFS(base afero.Fs, dest string, destErr error, plant string, data []byte) *hookLstaterFS {
+	armed := false
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onRename: func(oldname, newname string) error {
+				err := base.Rename(oldname, newname)
+				if err == nil && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
+					armed = true
+					if werr := afero.WriteFile(base, plant, data, 0o644); werr != nil {
+						return werr
+					}
+				}
+				return err
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if armed && name == dest {
+				return nil, false, destErr
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				info, _, err := ls.LstatIfPossible(name)
+				return info, false, err
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
 	}
-	return err
-}
-
-// w36DestGatePlantFs additionally wedges the destination no-follow lookup
-// once the quarantine move armed — the pending-retry presence re-gate's
-// divergence instant with the failed move-back composed.
-type w36DestGatePlantFs struct {
-	afero.Fs
-	dest    string
-	destErr error
-	plant   string
-	bytes   []byte
-	armed   bool
-}
-
-// Wave-42: arms on the PUBLISH rename (oldname lacks the suffix) — never
-// the take-aside — so the destination gate wedges only once the verified
-// object provably sits at the quarantine name.
-func (f *w36DestGatePlantFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
-		f.armed = true
-		if werr := afero.WriteFile(f.Fs, f.plant, f.bytes, 0o644); werr != nil {
-			return werr
-		}
-	}
-	return err
-}
-
-func (f *w36DestGatePlantFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.armed && name == f.dest {
-		return nil, false, f.destErr
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		info, _, err := ls.LstatIfPossible(name)
-		return info, false, err
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // Sweep ARMED leg: the destination diverges after the quarantine move AND
@@ -108,9 +93,11 @@ func (f *w36DestGatePlantFs) LstatIfPossible(name string) (os.FileInfo, bool, er
 func TestSweepW36_ArmedLegFailedMoveBackMarksRearmRefused(t *testing.T) {
 	base := afero.NewOsFs()
 	repo := newP3OpRepo()
-	plantFs := &w36QuarMovePlantFs{Fs: base}
+	var plant string
+	plantBytes := []byte("foreign claimant at the journaled name")
+	plantFs := newW36QuarMovePlantFS(base, &plant, &plantBytes)
 	op, dest, backup := w25SweepCrashOpInDir(t, plantFs, repo, t.TempDir(), "W36A", []byte("original bytes"), "stamped")
-	plantFs.plant, plantFs.bytes = backup, []byte("foreign claimant at the journaled name")
+	plant = backup
 
 	w32ScriptRestoredDestSeam(t, true, false)
 
@@ -137,10 +124,13 @@ func TestSweepW36_ArmedLegFailedMoveBackMarksRearmRefused(t *testing.T) {
 // journal-only, and the failure only surfaces.
 func TestSweepW36_ArmedLegFailedMoveBackMarkerPersistFailureKeepsArmed(t *testing.T) {
 	base := afero.NewOsFs()
-	repo := &w32FailNthJournalTxRepo{p3OpRepo: newP3OpRepo(), failAt: 3 /* 1 = Undo admission, 2 = entry-presence read */, err: errors.New("w36 marker persist wedged")}
-	plantFs := &w36QuarMovePlantFs{Fs: base}
-	op, dest, backup := w25SweepCrashOpInDir(t, plantFs, repo.p3OpRepo, t.TempDir(), "W36B", []byte("original bytes"), "stamped")
-	plantFs.plant, plantFs.bytes = backup, []byte("foreign claimant at the journaled name")
+	baseRepo := newP3OpRepo()
+	repo, _ := newFailNthJournalTxRepo(baseRepo, 3, errors.New("w36 marker persist wedged"))
+	var plant string
+	plantBytes := []byte("foreign claimant at the journaled name")
+	plantFs := newW36QuarMovePlantFS(base, &plant, &plantBytes)
+	op, dest, backup := w25SweepCrashOpInDir(t, plantFs, baseRepo, t.TempDir(), "W36B", []byte("original bytes"), "stamped")
+	plant = backup
 
 	w32ScriptRestoredDestSeam(t, true, false)
 
@@ -148,7 +138,7 @@ func TestSweepW36_ArmedLegFailedMoveBackMarkerPersistFailureKeepsArmed(t *testin
 	healed, err := sweeper.Sweep(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, healed)
-	entries := w25JournalEntries(t, repo.p3OpRepo, op.ID)
+	entries := w25JournalEntries(t, baseRepo, op.ID)
 	require.Len(t, entries, 1)
 	require.False(t, entries[0].RestorePending,
 		"the durable entry stays ARMED — the disarm never committed")
@@ -183,7 +173,9 @@ func TestSweepW36_AlreadyConsumedLegFailedMoveBackSurfacesOnly(t *testing.T) {
 	require.NoError(t, err)
 	idx := &replacementLedgerIndex{journaled: map[string]*models.BatchFileOperation{sweepSlash(backup): row}}
 
-	plantFs := &w36QuarMovePlantFs{Fs: base, plant: backup, bytes: []byte("foreign claimant at the journaled name")}
+	plant := backup
+	plantBytes := []byte("foreign claimant at the journaled name")
+	plantFs := newW36QuarMovePlantFS(base, &plant, &plantBytes)
 	w32ScriptRestoredDestSeam(t, true, false)
 
 	got := NewReplacementSweeper(plantFs, repo).sweepOne(ctx, idx, "/out/W36C", info)
@@ -215,8 +207,7 @@ func TestSweepW36_LegacyPendingFailedMoveBackSurfacesOnly(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(ctx, row))
 
-	fs := &w36DestGatePlantFs{Fs: base, dest: dest, destErr: errors.New("dest lookup wedged post-quarantine"),
-		plant: backup, bytes: []byte("foreign claimant at the journaled name")}
+	fs := newW36DestGatePlantFS(base, dest, errors.New("dest lookup wedged post-quarantine"), backup, []byte("foreign claimant at the journaled name"))
 	got := NewReplacementSweeper(fs, repo).retryPendingRemoval(ctx, row.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got)
 	require.Equal(t, "foreign claimant at the journaled name", string(mustRead2(t, base, backup)))
@@ -246,8 +237,7 @@ func TestSweepW36_DurablePendingFailedMoveBackUpgradesKind(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(ctx, op))
 
-	fs := &w36DestGatePlantFs{Fs: base, dest: dest, destErr: errors.New("dest lookup wedged post-quarantine"),
-		plant: backup, bytes: []byte("foreign claimant at the journaled name")}
+	fs := newW36DestGatePlantFS(base, dest, errors.New("dest lookup wedged post-quarantine"), backup, []byte("foreign claimant at the journaled name"))
 	sweeper := NewReplacementSweeper(fs, repo)
 	got := sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got)
@@ -268,7 +258,8 @@ func TestSweepW36_DurablePendingFailedMoveBackUpgradesKind(t *testing.T) {
 // memory still upgrades and dominates the next retry.
 func TestSweepW36_DurablePendingFailedMoveBackPersistFailureKeepsCleanDurable(t *testing.T) {
 	base := afero.NewMemMapFs()
-	repo := &w32FailNthJournalTxRepo{p3OpRepo: newP3OpRepo(), failAt: 2 /* 1 = the read tx */, err: errors.New("w36 marker persist wedged")}
+	baseRepo := newP3OpRepo()
+	repo, _ := newFailNthJournalTxRepo(baseRepo, 2, errors.New("w36 marker persist wedged"))
 	ctx := context.Background()
 	dest := "/out/W36F/dest.jpg"
 	backup := dest + ".dlbak." + p3HexA
@@ -283,12 +274,11 @@ func TestSweepW36_DurablePendingFailedMoveBackPersistFailureKeepsCleanDurable(t 
 	}
 	require.NoError(t, repo.Create(ctx, op))
 
-	fs := &w36DestGatePlantFs{Fs: base, dest: dest, destErr: errors.New("dest lookup wedged post-quarantine"),
-		plant: backup, bytes: []byte("foreign claimant at the journaled name")}
+	fs := newW36DestGatePlantFS(base, dest, errors.New("dest lookup wedged post-quarantine"), backup, []byte("foreign claimant at the journaled name"))
 	sweeper := NewReplacementSweeper(fs, repo)
 	got := sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got, "nothing is consumed while the upgrade cannot be persisted")
-	entries := w25JournalEntries(t, repo.p3OpRepo, op.ID)
+	entries := w25JournalEntries(t, baseRepo, op.ID)
 	require.Len(t, entries, 1)
 	require.True(t, entries[0].RestorePending)
 	require.Equal(t, models.RestorePendingKindClean, entries[0].PendingKind(),
@@ -308,9 +298,11 @@ func TestSweepW36_DurablePendingFailedMoveBackPersistFailureKeepsCleanDurable(t 
 func TestRestoreReplacementJournalW36_FailedMoveBackMarksRearmRefused(t *testing.T) {
 	base := afero.NewOsFs()
 	repo := newP3OpRepo()
-	plantFs := &w36QuarMovePlantFs{Fs: base}
+	var plant string
+	plantBytes := []byte("foreign claimant at the journaled name")
+	plantFs := newW36QuarMovePlantFS(base, &plant, &plantBytes)
 	op, dest, backup := w25ArmedOpInDir(t, plantFs, repo, t.TempDir(), "W36R", []byte("new poster"), []byte("original poster"), "stamped")
-	plantFs.plant, plantFs.bytes = backup, []byte("foreign claimant at the journaled name")
+	plant = backup
 
 	w32ScriptRestoredDestSeam(t, true, false)
 
@@ -336,37 +328,35 @@ func TestRestoreReplacementJournalW36_FailedMoveBackMarksRearmRefused(t *testing
 // logged) — never marked against the unproven name.
 func TestRestoreReplacementJournalW36_FailedMoveBackMarkerPersistFailureKeepsArmed(t *testing.T) {
 	base := afero.NewOsFs()
-	repo := &w36FailFirstJournalTxRepo{p3OpRepo: newP3OpRepo(), err: errors.New("w36 marker persist wedged")}
-	plantFs := &w36QuarMovePlantFs{Fs: base}
-	op, dest, backup := w25ArmedOpInDir(t, plantFs, repo.p3OpRepo, t.TempDir(), "W36P", []byte("new poster"), []byte("original poster"), "stamped")
-	plantFs.plant, plantFs.bytes = backup, []byte("foreign claimant at the journaled name")
+	baseRepo := newP3OpRepo()
+	calls := 0
+	persistErr := errors.New("w36 marker persist wedged")
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: baseRepo,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if calls == 1 {
+				return persistErr
+			}
+			return baseRepo.UpdateJournalInTx(ctx, id, fn)
+		},
+	}
+	var plant string
+	plantBytes := []byte("foreign claimant at the journaled name")
+	plantFs := newW36QuarMovePlantFS(base, &plant, &plantBytes)
+	op, dest, backup := w25ArmedOpInDir(t, plantFs, baseRepo, t.TempDir(), "W36P", []byte("new poster"), []byte("original poster"), "stamped")
+	plant = backup
 
 	w32ScriptRestoredDestSeam(t, true, false)
 
 	_, err := NewReverter(plantFs, repo).restoreReplacementJournal(context.Background(), op)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "verified move-back failed")
-	entries := w25JournalEntries(t, repo.p3OpRepo, op.ID)
+	entries := w25JournalEntries(t, baseRepo, op.ID)
 	require.Len(t, entries, 1)
 	require.False(t, entries[0].RestorePending,
 		"the durable entry stays ARMED — the disarm never committed")
 	require.Equal(t, "foreign claimant at the journaled name", string(mustRead2(t, base, backup)))
 	require.Len(t, w26DirQuarNames(t, base, filepath.Dir(backup)), 1)
 	require.Equal(t, "original poster", string(mustRead2(t, base, dest)))
-}
-
-// w36FailFirstJournalTxRepo fails the FIRST UpdateJournalInTx — the
-// reverter's rearm-refused marker persist after the failed move-back.
-type w36FailFirstJournalTxRepo struct {
-	*p3OpRepo
-	calls int
-	err   error
-}
-
-func (r *w36FailFirstJournalTxRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	r.calls++
-	if r.calls == 1 {
-		return r.err
-	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }

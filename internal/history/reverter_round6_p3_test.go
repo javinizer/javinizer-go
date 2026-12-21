@@ -246,7 +246,12 @@ func TestRevert_ChainUnwindsThroughSkippedBlockers(t *testing.T) {
 
 // Chain-check query failures surface as revert errors (never an open door).
 func TestCheckDestBlocking_ScanError(t *testing.T) {
-	repo := &errScanRepo2{p3OpRepo: newP3OpRepo(), err: errors.New("scan wedged")}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: newP3OpRepo(),
+		onFindOperationsByDestination: func(context.Context, string) ([]models.BatchFileOperation, error) {
+			return nil, errors.New("scan wedged")
+		},
+	}
 	r := NewReverter(afero.NewMemMapFs(), repo)
 	op := &models.BatchFileOperation{
 		BatchJobID: "job-1", MovieID: "SCN-001", OriginalPath: "/src/s.mkv",
@@ -256,15 +261,6 @@ func TestCheckDestBlocking_ScanError(t *testing.T) {
 	err := r.checkDestBlocking(context.Background(), op, "/dst/s/poster.jpg", 1)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "destination journal")
-}
-
-type errScanRepo2 struct {
-	*p3OpRepo
-	err error
-}
-
-func (m *errScanRepo2) FindOperationsByDestination(context.Context, string) ([]models.BatchFileOperation, error) {
-	return nil, m.err
 }
 
 // consumeReplacementEntry legs: unreadable row, malformed ledger body.
@@ -337,7 +333,7 @@ func TestCheckDestBlocking_ToleranceLegs(t *testing.T) {
 // journaled dest with an indeterminate stat keeps the backup (no restore,
 // no consume) — the permission mid-tier branch of restoreAndConsume.
 func TestSweepJournaled_IndeterminateDest_KeepsBackup(t *testing.T) {
-	fs := &indeterminateStatFs{Fs: afero.NewMemMapFs(), failPath: "/out/IVD/poster.jpg"}
+	fs := newIndeterminateStatFS(afero.NewMemMapFs(), "/out/IVD/poster.jpg")
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	dest := "/out/IVD/poster.jpg"
@@ -366,17 +362,16 @@ func TestSweepJournaled_IndeterminateDest_KeepsBackup(t *testing.T) {
 	require.Len(t, gf.Replacements, 1, "no consumption happened")
 }
 
-type indeterminateStatFs struct {
-	afero.Fs
-	failPath string
-}
-
-func (f *indeterminateStatFs) Stat(name string) (os.FileInfo, error) {
-	norm := strings.ReplaceAll(name, "\\", "/")
-	if norm == f.failPath {
-		return nil, errors.New("permission denied")
+func newIndeterminateStatFS(base afero.Fs, failPath string) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onStat: func(name string) (os.FileInfo, error) {
+			if strings.ReplaceAll(name, "\\", "/") == failPath {
+				return nil, errors.New("permission denied")
+			}
+			return base.Stat(name)
+		},
 	}
-	return f.Fs.Stat(name)
 }
 
 // Marker-name immunity matrix incl. almost-correct tail lengths.
@@ -403,37 +398,33 @@ func TestCopyRestoreBytes_ErrorLegs(t *testing.T) {
 	// missing backup → read failure
 	require.Error(t, copyRestoreBytes(fs, "/missing", dst))
 	// open wedge on the staged path
-	require.Error(t, copyRestoreBytes(stagedWedgeHistoryFs{Fs: fs}, "/b", dst))
+	require.Error(t, copyRestoreBytes(newStagedWedgeHistoryFS(fs), "/b", dst))
 	// swap rename wedge: staged write succeeds, ReplaceFile fails
-	require.Error(t, copyRestoreBytes(renameDestWedgeHistoryFs{Fs: fs, dst: dst}, "/b", dst))
+	swapWedge := &hookFS{
+		Fs: fs,
+		onRename: func(from, to string) error {
+			if filepath.ToSlash(to) == filepath.ToSlash(dst) {
+				return errors.New("swap wedge")
+			}
+			return fs.Rename(from, to)
+		},
+	}
+	require.Error(t, copyRestoreBytes(swapWedge, "/b", dst))
 	got, err := afero.ReadFile(fs, dst)
 	require.NoError(t, err)
 	require.Equal(t, []byte("new"), got, "dest preserved through every failure")
 }
 
-type stagedWedgeHistoryFs struct{ afero.Fs }
-
-func (f stagedWedgeHistoryFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, ".rstr.") {
-		return nil, errors.New("staged wedge")
+func newStagedWedgeHistoryFS(base afero.Fs) afero.Fs {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(name, ".rstr.") {
+				return nil, errors.New("staged wedge")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type renameDestWedgeHistoryFs struct {
-	afero.Fs
-	dst string
-}
-
-func (f renameDestWedgeHistoryFs) Rename(from, to string) error {
-	// Wave-11's restoreOSPath normalizes dest once at copyRestoreBytes entry,
-	// so the swap arrives with the OS-native separator spelling (backslashed on
-	// Windows) rather than the journal slash spelling f.dst carries. Key the
-	// wedge separator-agnostically so it matches the post-normalization call.
-	if filepath.ToSlash(to) == filepath.ToSlash(f.dst) {
-		return errors.New("swap wedge")
-	}
-	return f.Fs.Rename(from, to)
 }
 
 // Orphan backup with destination present: delete failure is non-fatal (kept).

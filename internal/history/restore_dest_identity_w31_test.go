@@ -82,22 +82,11 @@ func TestRestoredDestIdentityW31_StatLegs(t *testing.T) {
 	require.NoError(t, err)
 	id := restoredDestIdentityFrom(info)
 
-	require.False(t, destStillNamesRestoredObject(&w31StatFailFs{Fs: base, err: errors.New("w31 stat wedged")}, "/w31b/poster.jpg", id),
+	require.False(t, destStillNamesRestoredObject(&hookFS{Fs: base, onStat: func(string) (os.FileInfo, error) { return nil, errors.New("w31 stat wedged") }}, "/w31b/poster.jpg", id),
 		"an indeterminate destination answer is never 'still ours'")
-	require.False(t, destStillNamesRestoredObject(&w31NilStatFs{Fs: base}, "/w31b/poster.jpg", id),
+	require.False(t, destStillNamesRestoredObject(&hookFS{Fs: base, onStat: func(string) (os.FileInfo, error) { return nil, nil }}, "/w31b/poster.jpg", id),
 		"a nil stat answer is never 'still ours'")
 }
-
-type w31StatFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w31StatFailFs) Stat(string) (os.FileInfo, error) { return nil, f.err }
-
-type w31NilStatFs struct{ afero.Fs }
-
-func (f *w31NilStatFs) Stat(string) (os.FileInfo, error) { return nil, nil }
 
 // Real-OsFs legs riding an actual publish: the returned identity pins the
 // landed destination; the dev/inode leg catches a same-size, re-mtimed

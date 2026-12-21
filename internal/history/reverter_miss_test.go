@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -26,7 +25,12 @@ func TestMiss_CheckAnchor_AccessDenied(t *testing.T) {
 	createTestFile(t, fs, "/dst/file.mp4", "video")
 
 	// Use a custom Fs that returns a generic error on Stat for our path
-	errorFs := &statErrorFs{Fs: fs, errorPath: "/dst/file.mp4"}
+	errorFs := &hookFS{Fs: fs, onStat: func(name string) (os.FileInfo, error) {
+		if name == "/dst/file.mp4" {
+			return nil, fmt.Errorf("permission denied")
+		}
+		return fs.Stat(name)
+	}}
 	errorReverter := NewReverter(errorFs, mockRepo)
 
 	op := &models.BatchFileOperation{
@@ -49,19 +53,6 @@ func TestMiss_CheckAnchor_AccessDenied(t *testing.T) {
 	assert.Equal(t, models.RevertReasonAccessDenied, res.Reason)
 
 	mockRepo.AssertExpectations(t)
-}
-
-// statErrorFs wraps afero.Fs and returns a generic error for Stat on a specific path
-type statErrorFs struct {
-	afero.Fs
-	errorPath string
-}
-
-func (fs *statErrorFs) Stat(name string) (os.FileInfo, error) {
-	if name == fs.errorPath {
-		return nil, fmt.Errorf("permission denied")
-	}
-	return fs.Fs.Stat(name)
 }
 
 // This specifically hits the `sourcePath != op.OriginalPath` check being false

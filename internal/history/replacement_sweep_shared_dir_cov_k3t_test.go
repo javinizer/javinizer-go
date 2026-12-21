@@ -34,45 +34,42 @@ func k3tJournaled(t *testing.T, repo *p3OpRepo, id uint) int {
 	return len(gf.Replacements)
 }
 
-// k3tScanCountingFs records every directory Open so a test can prove the
-// shared folder was enumerated exactly ONCE per sweep pass (afero.ReadDir
-// enumerates through fs.Open, and every other sweep step opens files only).
-type k3tScanCountingFs struct {
-	afero.Fs
-	mu       sync.Mutex
-	dirOpens []string
-}
-
-func (w *k3tScanCountingFs) Open(name string) (afero.File, error) {
-	f, err := w.Fs.Open(name)
-	if err == nil {
-		if fi, sErr := f.Stat(); sErr == nil && fi.IsDir() {
-			w.mu.Lock()
-			w.dirOpens = append(w.dirOpens, filepath.ToSlash(filepath.Clean(name)))
-			w.mu.Unlock()
-		}
+func newK3TScanCountingFS(base afero.Fs) (*hookFS, func(string) int) {
+	var mu sync.Mutex
+	var dirOpens []string
+	fs := &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			f, err := base.Open(name)
+			if err == nil {
+				if fi, sErr := f.Stat(); sErr == nil && fi.IsDir() {
+					mu.Lock()
+					dirOpens = append(dirOpens, filepath.ToSlash(filepath.Clean(name)))
+					mu.Unlock()
+				}
+			}
+			return f, err
+		},
 	}
-	return f, err
-}
-
-func (w *k3tScanCountingFs) dirOpenCount(dirSlash string) int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	n := 0
-	for _, d := range w.dirOpens {
-		if d == dirSlash {
-			n++
+	count := func(dirSlash string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, d := range dirOpens {
+			if d == dirSlash {
+				n++
+			}
 		}
+		return n
 	}
-	return n
+	return fs, count
 }
 
 // (a) Two armed crash-window entries for destinations in the SAME folder are
 // both restored and consumed by one sweep pass; the folder is scanned once
 // with its recorded-case spelling.
 func TestSweepDestinationsCovK3T_SharedFolderRestoresAndConsumesBothInOnePass(t *testing.T) {
-	base := &k3tScanCountingFs{Fs: afero.NewMemMapFs()}
-	fs := afero.Fs(base)
+	fs, dirOpenCount := newK3TScanCountingFS(afero.NewMemMapFs())
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	dir := "/out/K3T-SHARED"
@@ -97,7 +94,7 @@ func TestSweepDestinationsCovK3T_SharedFolderRestoresAndConsumesBothInOnePass(t 
 	}
 	require.Zero(t, k3tJournaled(t, repo, coverOp.ID), "cover row ends consumed")
 	require.Zero(t, k3tJournaled(t, repo, posterOp.ID), "poster row ends consumed")
-	require.Equal(t, 1, base.dirOpenCount(dir),
+	require.Equal(t, 1, dirOpenCount(dir),
 		"the shared folder must be enumerated exactly once for both destinations")
 }
 
@@ -106,8 +103,7 @@ func TestSweepDestinationsCovK3T_SharedFolderRestoresAndConsumesBothInOnePass(t 
 // while entries journaled under the folded spelling still arbitrate.
 func TestSweepDestinationsCovK3T_FoldedSpellingsShareOneScanGroupOnInsensitiveRoot(t *testing.T) {
 	w10SetCaseProbe(t, false) // insensitive/tolerant destination root
-	base := &k3tScanCountingFs{Fs: afero.NewMemMapFs()}
-	fs := afero.Fs(base)
+	fs, dirOpenCount := newK3TScanCountingFS(afero.NewMemMapFs())
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	enumDir := "/Out/K3T-FOLD" // only this spelling exists on disk
@@ -138,7 +134,7 @@ func TestSweepDestinationsCovK3T_FoldedSpellingsShareOneScanGroupOnInsensitiveRo
 	require.False(t, exists, "the folded twin spelling was never enumerated or created")
 	require.Zero(t, k3tJournaled(t, repo, coverOp.ID))
 	require.Zero(t, k3tJournaled(t, repo, posterOp.ID))
-	require.Equal(t, 1, base.dirOpenCount(enumDir), "one scan group ⇒ one enumeration")
+	require.Equal(t, 1, dirOpenCount(enumDir), "one scan group ⇒ one enumeration")
 }
 
 // (b) sensitive half: distinct-case folders stay SEPARATE scan groups on a
@@ -237,8 +233,7 @@ func TestSweepDestinationsCovK3T_GroupedDirWithOneEntryLeavesOtherFlowsUntouched
 // before cover (DestSeq 1); both entries — journaled on ONE row — must restore
 // and consume in a single grouped scan of the shared folder.
 func TestSweepDestinationsCovK3T_ReverseDestSeqOrderWithinOneGroup(t *testing.T) {
-	base := &k3tScanCountingFs{Fs: afero.NewMemMapFs()}
-	fs := afero.Fs(base)
+	fs, dirOpenCount := newK3TScanCountingFS(afero.NewMemMapFs())
 	repo := newP3OpRepo()
 	ctx := context.Background()
 	dir := "/out/K3T-REVSEQ"
@@ -268,7 +263,7 @@ func TestSweepDestinationsCovK3T_ReverseDestSeqOrderWithinOneGroup(t *testing.T)
 	require.Equal(t, "old-cover", string(mustRead2(t, fs, coverDest)))
 	require.Zero(t, k3tJournaled(t, repo, op.ID),
 		"both entries consumed from the one row across the grouped pass")
-	require.Equal(t, 1, base.dirOpenCount(dir),
+	require.Equal(t, 1, dirOpenCount(dir),
 		"DestSeq-reversed requests still enumerate the shared folder exactly once")
 }
 

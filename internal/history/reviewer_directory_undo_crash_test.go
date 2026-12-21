@@ -13,23 +13,6 @@ import (
 	"testing"
 )
 
-type independentUndoCrashFS struct {
-	afero.Fs
-	current, original     string
-	afterRestore, tripped bool
-}
-
-func (f *independentUndoCrashFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f *independentUndoCrashFS) Rename(a, b string) error {
-	e := f.Fs.Rename(a, b)
-	if e == nil && !f.tripped && ((!f.afterRestore && a == f.current) || (f.afterRestore && b == f.original)) {
-		f.tripped = true
-		panic("synthetic interrupted Undo directory rename")
-	}
-	return e
-}
 func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 	for _, after := range []bool{false, true} {
 		t.Run(fmt.Sprint(after), func(t *testing.T) {
@@ -46,7 +29,18 @@ func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 			require.NoError(t, e)
 			dev, ino, ok := fsutil.BoundObjectIdentity(base, cur, info)
 			require.True(t, ok)
-			fs := &independentUndoCrashFS{Fs: base, current: cur, original: old, afterRestore: after}
+			tripped := false
+			fs := &hookLstaterFS{hookFS: hookFS{
+				Fs: base,
+				onRename: func(a, b string) error {
+					err := base.Rename(a, b)
+					if err == nil && !tripped && ((!after && a == cur) || (after && b == old)) {
+						tripped = true
+						panic("synthetic interrupted Undo directory rename")
+					}
+					return err
+				},
+			}}
 			dsn := filepath.Join(root, "db.sqlite")
 			open := func() *database.DB {
 				db, e := database.New(&database.Config{Type: "sqlite", DSN: dsn, LogLevel: "error"})
@@ -67,7 +61,7 @@ func TestIndependentResidentInterruptedDirectoryUndo(t *testing.T) {
 				}()
 				_, e = NewReverter(fs, repo).RevertBatch(context.Background(), op.BatchJobID)
 			}()
-			require.True(t, fs.tripped)
+			require.True(t, tripped)
 			require.NoError(t, db.Close())
 			db = open()
 			defer db.Close()

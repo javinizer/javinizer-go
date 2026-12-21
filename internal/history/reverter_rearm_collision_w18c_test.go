@@ -121,7 +121,7 @@ func TestReverterRearmCollisionW18C_PlainRearmFailureMarksRearmRefusedPendingAnd
 
 	consumeErr := errors.New("w18c consumption transaction wedged")
 	repo := &w18TxFailRepo{p3OpRepo: fixture.repo, fail: map[int]error{1: consumeErr}}
-	fs := &w8RearmFailFs{Fs: fixture.fs}
+	fs := newW8RearmFailFS(fixture.fs)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)

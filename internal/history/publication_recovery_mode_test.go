@@ -15,23 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type recoveryModeEXDEVFS struct {
-	afero.Fs
-	target  string
-	crossed int
-}
-
-func (f *recoveryModeEXDEVFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f *recoveryModeEXDEVFS) Rename(a, b string) error {
-	if b == f.target && strings.Contains(a, ".vac.") {
-		f.crossed++
-		return syscall.EXDEV
-	}
-	return f.Fs.Rename(a, b)
-}
-
 func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 	for _, mode := range []os.FileMode{0600, 0444, 0751} {
 		for _, scenario := range []string{"stored", "missing", "invalid"} {
@@ -77,7 +60,14 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 				require.NoError(t, err)
 				defer fresh.Close()
 				reopened := database.NewBatchFileOperationRepository(fresh)
-				fs := &recoveryModeEXDEVFS{Fs: native, target: original}
+				crossed := 0
+				fs := &hookLstaterFS{hookFS: hookFS{Fs: native, onRename: func(a, b string) error {
+					if b == original && strings.Contains(a, ".vac.") {
+						crossed++
+						return syscall.EXDEV
+					}
+					return native.Rename(a, b)
+				}}}
 				result, err := NewReverter(fs, reopened).RevertBatch(t.Context(), "recovery-mode")
 				require.NoError(t, err)
 				if scenario != "stored" {
@@ -93,7 +83,7 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 				}
 				require.Equal(t, 1, result.Succeeded)
 				require.Zero(t, result.Failed)
-				require.Positive(t, fs.crossed)
+				require.Positive(t, crossed)
 				restored, err := native.Stat(original)
 				require.NoError(t, err)
 				require.Equal(t, info.Mode().Perm(), restored.Mode().Perm(), "preserve actual supported native permission bits across restart and EXDEV")
@@ -102,30 +92,6 @@ func TestPublicationRecoveryMoveModeAfterReopen(t *testing.T) {
 			})
 		}
 	}
-}
-
-type recoveryModeReadFS struct{ *recoveryModeEXDEVFS }
-type recoveryModeReadFile struct {
-	afero.File
-	fired bool
-}
-
-func (f *recoveryModeReadFile) Read(p []byte) (int, error) {
-	n, err := f.File.Read(p)
-	if n > 0 && !f.fired {
-		f.fired = true
-		if modeErr := os.Chmod(f.Name(), 0444); modeErr != nil {
-			return n, modeErr
-		}
-	}
-	return n, err
-}
-func (f *recoveryModeReadFS) Open(path string) (afero.File, error) {
-	file, err := f.Fs.Open(path)
-	if err == nil && strings.Contains(path, ".vac.") {
-		return &recoveryModeReadFile{File: file}, nil
-	}
-	return file, err
 }
 
 func TestPublicationRecoveryRejectsMidstreamModeDrift(t *testing.T) {
@@ -141,7 +107,32 @@ func TestPublicationRecoveryRejectsMidstreamModeDrift(t *testing.T) {
 	require.True(t, strong)
 	mode := uint32(info.Mode().Perm())
 	proof := &models.DeleteEntry{IdentityStrong: true, IdentityDev: dev, IdentityIno: ino, IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix(), IdentityMode: &mode}
-	fs := &recoveryModeReadFS{&recoveryModeEXDEVFS{Fs: native, target: target}}
+	fs := &hookLstaterFS{hookFS: hookFS{
+		Fs: native,
+		onRename: func(a, b string) error {
+			if b == target && strings.Contains(a, ".vac.") {
+				return syscall.EXDEV
+			}
+			return native.Rename(a, b)
+		},
+		onOpen: func(path string) (afero.File, error) {
+			file, oerr := native.Open(path)
+			if oerr == nil && strings.Contains(path, ".vac.") {
+				fired := false
+				return &hookFile{File: file, onRead: func(p []byte) (int, error) {
+					n, rerr := file.Read(p)
+					if n > 0 && !fired {
+						fired = true
+						if modeErr := os.Chmod(file.Name(), 0444); modeErr != nil {
+							return n, modeErr
+						}
+					}
+					return n, rerr
+				}}, nil
+			}
+			return file, oerr
+		},
+	}}
 	err = recoverPublicationMove(fs, models.FileMove{NewPath: source, OriginalPath: target, Proof: proof})
 	require.Error(t, err)
 	require.ErrorIs(t, err, fsutil.ErrTakeAsideForeign)

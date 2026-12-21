@@ -42,25 +42,18 @@ func w46SeedCrashWindow(t *testing.T, fs afero.Fs, repo *p3OpRepo, jobID, movieI
 	return op, filepath.FromSlash(dest), filepath.FromSlash(backup)
 }
 
-// w46WedgedReadDirFs parks the scan-dir Open (afero.ReadDir's entry point)
-// like a stalled network filesystem that never observes the context: the
-// caller releases it — after the deadline fires — to model "the wedged
-// ReadDir finally returns". Every later Open of the same dir flows through
-// immediately (the release channel stays closed).
-type w46WedgedReadDirFs struct {
-	afero.Fs
-	dir     string // slash-form scan dir whose Open wedges
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (f *w46WedgedReadDirFs) Open(name string) (afero.File, error) {
-	if filepath.ToSlash(name) == f.dir {
-		f.once.Do(func() { close(f.entered) })
-		<-f.release
+func newW46WedgedReadDirFS(base afero.Fs, dir string, entered, release chan struct{}) *hookFS {
+	var once sync.Once
+	return &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if filepath.ToSlash(name) == dir {
+				once.Do(func() { close(entered) })
+				<-release
+			}
+			return base.Open(name)
+		},
 	}
-	return f.Fs.Open(name)
 }
 
 // w46CancelOnFirstTouchFs cancels the bound context the first time any fs
@@ -127,7 +120,7 @@ func TestSweepW46_StalledReadDirPastDeadlineProcessesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	entered, release := make(chan struct{}), make(chan struct{})
-	fs := &w46WedgedReadDirFs{Fs: base, dir: "/w46-stall", entered: entered, release: release}
+	fs := newW46WedgedReadDirFS(base, "/w46-stall", entered, release)
 	go func() {
 		<-entered // the sweep is parked inside the wedged ReadDir
 		cancel()
@@ -150,7 +143,7 @@ func TestSweepDirsW46_StalledReadDirPastDeadlineProcessesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	entered, release := make(chan struct{}), make(chan struct{})
-	fs := &w46WedgedReadDirFs{Fs: base, dir: "/w46-stalld", entered: entered, release: release}
+	fs := newW46WedgedReadDirFS(base, "/w46-stalld", entered, release)
 	go func() {
 		<-entered
 		cancel()
@@ -174,7 +167,7 @@ func TestSweepDestinationsW46_StalledReadDirPastDeadlineProcessesNothing(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	entered, release := make(chan struct{}), make(chan struct{})
-	fs := &w46WedgedReadDirFs{Fs: base, dir: "/w46-stallg", entered: entered, release: release}
+	fs := newW46WedgedReadDirFS(base, "/w46-stallg", entered, release)
 	go func() {
 		<-entered
 		cancel()

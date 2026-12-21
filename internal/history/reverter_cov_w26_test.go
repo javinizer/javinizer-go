@@ -135,7 +135,26 @@ func TestRevertW26_FreshJournalStatusAbortsBeforePrimary(t *testing.T) {
 		RevertStatus: models.RevertStatusApplied,
 	}
 	require.NoError(t, baseRepo.Create(context.Background(), op))
-	repo := &w26FreshStatusRepo{p3OpRepo: baseRepo}
+	var mu sync.Mutex
+	callsCount := 0
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: baseRepo,
+		onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+			mu.Lock()
+			callsCount++
+			call := callsCount
+			mu.Unlock()
+			row, err := baseRepo.FindByID(ctx, id)
+			if err != nil {
+				return row, err
+			}
+			if call >= 2 {
+				row.GeneratedFiles = ""
+				row.RevertStatus = models.RevertStatusReverted
+			}
+			return row, nil
+		},
+	}
 	calls := &w26RevertCalls{}
 	r := NewReverter(base, repo)
 	r.fsReverter = calls
@@ -153,7 +172,7 @@ func TestRevertW26_FreshJournalStatusAbortsBeforePrimary(t *testing.T) {
 func TestRestoreNFOHardFailureW26_MkdirError(t *testing.T) {
 	repo := newP3OpRepo()
 	op := &models.BatchFileOperation{ID: 26003, NFOSnapshot: "<original/>", NFOPath: "/w26-nfo/movie.nfo"}
-	fs := &w26MkdirErrorFs{Fs: afero.NewMemMapFs()}
+	fs := &hookFS{Fs: afero.NewMemMapFs(), onMkdirAll: func(string, os.FileMode) error { return errors.New("mkdir blocked") }}
 
 	warning, result := restoreNFOFS(context.Background(), fs, repo, op, true)
 	require.Empty(t, warning)
@@ -180,34 +199,6 @@ func TestRevertW26_SerialRevertRefreshesAndCompletesOnce(t *testing.T) {
 	row, err := repo.FindByID(context.Background(), op.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertStatusReverted, row.RevertStatus)
-}
-
-type w26FreshStatusRepo struct {
-	*p3OpRepo
-	mu    sync.Mutex
-	calls int
-}
-
-func (r *w26FreshStatusRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	r.mu.Lock()
-	r.calls++
-	call := r.calls
-	r.mu.Unlock()
-	row, err := r.p3OpRepo.FindByID(ctx, id)
-	if err != nil {
-		return row, err
-	}
-	if call >= 2 {
-		row.GeneratedFiles = ""
-		row.RevertStatus = models.RevertStatusReverted
-	}
-	return row, nil
-}
-
-type w26MkdirErrorFs struct{ afero.Fs }
-
-func (f *w26MkdirErrorFs) MkdirAll(string, os.FileMode) error {
-	return errors.New("mkdir blocked")
 }
 
 type w26RevertCalls struct {

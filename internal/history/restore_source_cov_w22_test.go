@@ -104,19 +104,6 @@ func TestRestoreSourceW22_DirectoryBackupRefused(t *testing.T) {
 	require.True(t, info.IsDir())
 }
 
-type restoreSourceFlagsW22Fs struct {
-	afero.Fs
-	backup string
-	flags  int
-}
-
-func (f *restoreSourceFlagsW22Fs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.backup {
-		f.flags = flag
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 func TestRestoreSourceW22_OsFsNoFollowFlagAndIdentityCheck(t *testing.T) {
 	if restoreSourceNoFollow == 0 {
 		t.Skip("target has no portable O_NOFOLLOW flag")
@@ -127,30 +114,17 @@ func TestRestoreSourceW22_OsFsNoFollowFlagAndIdentityCheck(t *testing.T) {
 	dest := filepath.Join(root, "dest.bin")
 	require.NoError(t, os.WriteFile(backup, []byte("old"), 0o640))
 	require.NoError(t, os.WriteFile(dest, []byte("current"), 0o644))
-	fs := &restoreSourceFlagsW22Fs{Fs: afero.NewOsFs(), backup: backup}
+	base := afero.NewOsFs()
+	flags := 0
+	fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		if name == backup {
+			flags = flag
+		}
+		return base.OpenFile(name, flag, perm)
+	}}
 	require.NoError(t, copyRestoreBytes(fs, backup, dest))
-	require.NotZero(t, fs.flags&restoreSourceNoFollow)
+	require.NotZero(t, flags&restoreSourceNoFollow)
 	require.Equal(t, "old", string(mustRead2(t, fs, dest)))
-}
-
-type restoreSourceSwapW22Fs struct {
-	afero.Fs
-	backup      string
-	replacement string
-	swapped     bool
-}
-
-func (f *restoreSourceSwapW22Fs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.backup && !f.swapped {
-		f.swapped = true
-		if err := f.Fs.Rename(f.backup, f.backup+".old"); err != nil {
-			return nil, err
-		}
-		if err := f.Fs.Rename(f.replacement, f.backup); err != nil {
-			return nil, err
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func TestRestoreSourceW22_IdentitySwapRefused(t *testing.T) {
@@ -172,7 +146,19 @@ func TestRestoreSourceW22_IdentitySwapRefused(t *testing.T) {
 		t.Skip("filesystem does not expose a stable Dev/Ino identity")
 	}
 
-	fs := &restoreSourceSwapW22Fs{Fs: base, backup: backup, replacement: replacement}
+	swapped := false
+	fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		if name == backup && !swapped {
+			swapped = true
+			if err := base.Rename(backup, backup+".old"); err != nil {
+				return nil, err
+			}
+			if err := base.Rename(replacement, backup); err != nil {
+				return nil, err
+			}
+		}
+		return base.OpenFile(name, flag, perm)
+	}}
 
 	err := copyRestoreBytes(fs, backup, dest)
 	require.Error(t, err)
@@ -183,48 +169,31 @@ func TestRestoreSourceW22_IdentitySwapRefused(t *testing.T) {
 	require.True(t, errors.Is(statErr, os.ErrNotExist))
 }
 
-type restoreSourceOpenW22Fs struct {
-	afero.Fs
-	backup   string
-	openErr  error
-	statErr  error
-	statInfo os.FileInfo
-}
-
-func (f *restoreSourceOpenW22Fs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name != f.backup {
-		return f.Fs.OpenFile(name, flag, perm)
+func newRestoreSourceOpenW22FS(base afero.Fs, backup string, openErr, statErr error, statInfo os.FileInfo) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if name != backup {
+				return base.OpenFile(name, flag, perm)
+			}
+			if openErr != nil {
+				return nil, openErr
+			}
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return file, err
+			}
+			return &hookFile{File: file, onStat: func() (os.FileInfo, error) {
+				if statErr != nil {
+					return nil, statErr
+				}
+				if statInfo != nil {
+					return statInfo, nil
+				}
+				return file.Stat()
+			}}, nil
+		},
 	}
-	if f.openErr != nil {
-		return nil, f.openErr
-	}
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return file, err
-	}
-	return &restoreSourceStatW22File{File: file, err: f.statErr, info: f.statInfo}, nil
-}
-
-type restoreSourceStatW22File struct {
-	afero.File
-	err  error
-	info os.FileInfo
-}
-
-func (f *restoreSourceStatW22File) Stat() (os.FileInfo, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	if f.info != nil {
-		return f.info, nil
-	}
-	return f.File.Stat()
-}
-
-type restoreSourceNilLstatW22Fs struct{ afero.Fs }
-
-func (f *restoreSourceNilLstatW22Fs) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, true, nil
 }
 
 func TestRestoreSourceW22_ValidationFailureLegs(t *testing.T) {
@@ -241,14 +210,14 @@ func TestRestoreSourceW22_ValidationFailureLegs(t *testing.T) {
 
 	t.Run("nil lstat info", func(t *testing.T) {
 		base, backup, dest := newFixture(t)
-		err := copyRestoreBytes(&restoreSourceNilLstatW22Fs{Fs: base}, backup, dest)
+		err := copyRestoreBytes(&hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(string) (os.FileInfo, bool, error) { return nil, true, nil }}, backup, dest)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	})
 
 	t.Run("open error", func(t *testing.T) {
 		base, backup, dest := newFixture(t)
 		sentinel := errors.New("restore source open wedged")
-		fs := &restoreSourceOpenW22Fs{Fs: base, backup: backup, openErr: sentinel}
+		fs := newRestoreSourceOpenW22FS(base, backup, sentinel, nil, nil)
 		err := copyRestoreBytes(fs, backup, dest)
 		require.ErrorIs(t, err, sentinel)
 	})
@@ -256,7 +225,7 @@ func TestRestoreSourceW22_ValidationFailureLegs(t *testing.T) {
 	t.Run("opened stat error", func(t *testing.T) {
 		base, backup, dest := newFixture(t)
 		sentinel := errors.New("restore source fstat wedged")
-		fs := &restoreSourceOpenW22Fs{Fs: base, backup: backup, statErr: sentinel}
+		fs := newRestoreSourceOpenW22FS(base, backup, nil, sentinel, nil)
 		err := copyRestoreBytes(fs, backup, dest)
 		require.ErrorIs(t, err, sentinel)
 	})
@@ -267,7 +236,7 @@ func TestRestoreSourceW22_ValidationFailureLegs(t *testing.T) {
 		require.NoError(t, base.Mkdir(dir, config.DirPerm))
 		info, statErr := base.Stat(dir)
 		require.NoError(t, statErr)
-		fs := &restoreSourceOpenW22Fs{Fs: base, backup: backup, statInfo: info}
+		fs := newRestoreSourceOpenW22FS(base, backup, nil, nil, info)
 		err := copyRestoreBytes(fs, backup, dest)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 	})

@@ -327,33 +327,30 @@ func w32ScriptRestoredDestSeam(t *testing.T, answers ...bool) {
 	t.Cleanup(func() { restoredDestStillOurs = prev })
 }
 
-// w32DestPresenceGateFs fails the destination's no-follow lookup once the
-// quarantining rename has armed — the post-quarantine presence re-gate's
-// divergence instant.
-type w32DestPresenceGateFs struct {
-	afero.Fs
-	dest  string
-	armed bool
-	err   error
-}
-
-func (f *w32DestPresenceGateFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, backupQuarantineSuffix) {
-		f.armed = true
+func newW32DestPresenceGateFS(base afero.Fs, dest string, err error) *hookLstaterFS {
+	armed := false
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onRename: func(oldname, newname string) error {
+				rerr := base.Rename(oldname, newname)
+				if rerr == nil && strings.Contains(newname, backupQuarantineSuffix) {
+					armed = true
+				}
+				return rerr
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if armed && name == dest {
+				return nil, false, err
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, serr := base.Stat(name)
+			return info, false, serr
+		},
 	}
-	return err
-}
-
-func (f *w32DestPresenceGateFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.armed && name == f.dest {
-		return nil, false, f.err
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // R1 — reverter ARMED leg: the destination no longer names the just-restored
@@ -440,7 +437,7 @@ func TestRestoreReplacementJournalW32_PendingCleanPresenceDivergenceRestoresBack
 	}
 	require.NoError(t, repo.Create(context.Background(), op))
 
-	fs := &w32DestPresenceGateFs{Fs: base, dest: dest, err: errors.New("dest lookup wedged post-quarantine")}
+	fs := newW32DestPresenceGateFS(base, dest, errors.New("dest lookup wedged post-quarantine"))
 	_, err := NewReverter(fs, repo).restoreReplacementJournal(context.Background(), op)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "diverged after the backup was quarantined")
@@ -558,7 +555,7 @@ func TestSweepW32_LegacyPendingPresenceDivergenceRestoresBackup(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(ctx, row))
 
-	fs := &w32DestPresenceGateFs{Fs: base, dest: dest, err: errors.New("dest lookup wedged post-quarantine")}
+	fs := newW32DestPresenceGateFS(base, dest, errors.New("dest lookup wedged post-quarantine"))
 	got := NewReplacementSweeper(fs, repo).retryPendingRemoval(ctx, row.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got)
 	require.Equal(t, "old", string(mustRead2(t, base, backup)),
@@ -587,7 +584,7 @@ func TestSweepW32_DurablePendingPresenceDivergenceRestoresBackup(t *testing.T) {
 	}
 	require.NoError(t, repo.Create(ctx, op))
 
-	fs := &w32DestPresenceGateFs{Fs: base, dest: dest, err: errors.New("dest lookup wedged post-quarantine")}
+	fs := newW32DestPresenceGateFS(base, dest, errors.New("dest lookup wedged post-quarantine"))
 	got := NewReplacementSweeper(fs, repo).retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got)
 	require.Equal(t, "old", string(mustRead2(t, base, backup)),
@@ -633,22 +630,18 @@ func TestSweepW32_DurablePendingVanishedUnlinkUpgradesKind(t *testing.T) {
 	require.Empty(t, w25JournalEntries(t, repo, op.ID))
 }
 
-// w32FailNthJournalTxRepo fails exactly the Nth UpdateJournalInTx call — the
-// pending retry's read transaction must succeed while the vanished-class
-// marker persist (a LATER transaction) wedges.
-type w32FailNthJournalTxRepo struct {
-	*p3OpRepo
-	failAt int
-	calls  int
-	err    error
-}
-
-func (r *w32FailNthJournalTxRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	r.calls++
-	if r.calls == r.failAt {
-		return r.err
-	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
+func newFailNthJournalTxRepo(base *p3OpRepo, failAt int, err error) (*hookJournalRepo, *int) {
+	calls := 0
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if calls == failAt {
+				return err
+			}
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
+	}, &failAt
 }
 
 // R4 — retryPendingRemoval DURABLE leg, vanished class with the marker
@@ -660,7 +653,8 @@ func (r *w32FailNthJournalTxRepo) UpdateJournalInTx(ctx context.Context, id uint
 func TestSweepW32_DurablePendingVanishedUnlinkPersistFailureKeepsCleanDurable(t *testing.T) {
 	base := afero.NewMemMapFs()
 	fs := &w8RemoveFs{Fs: base, notExist: true, fail: true}
-	repo := &w32FailNthJournalTxRepo{p3OpRepo: newP3OpRepo(), failAt: 2 /* 1 = the read tx */, err: errors.New("w32 marker persist wedged")}
+	baseRepo := newP3OpRepo()
+	repo, failAt := newFailNthJournalTxRepo(baseRepo, 2, errors.New("w32 marker persist wedged"))
 	ctx := context.Background()
 	dest := "/out/W32F/dest.jpg"
 	backup := "/out/W32F/dest.jpg.dlbak." + p3HexA
@@ -679,7 +673,7 @@ func TestSweepW32_DurablePendingVanishedUnlinkPersistFailureKeepsCleanDurable(t 
 	sweeper := NewReplacementSweeper(fs, repo)
 	got := sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup))
 	require.False(t, got, "nothing is consumed while the upgrade cannot be persisted")
-	entries := w25JournalEntries(t, repo.p3OpRepo, op.ID)
+	entries := w25JournalEntries(t, baseRepo, op.ID)
 	require.Len(t, entries, 1)
 	require.True(t, entries[0].RestorePending)
 	require.Equal(t, models.RestorePendingKindClean, entries[0].PendingKind(),
@@ -693,8 +687,8 @@ func TestSweepW32_DurablePendingVanishedUnlinkPersistFailureKeepsCleanDurable(t 
 
 	// Wedge lifted: the in-process rearm-refused memory dominates the durable
 	// clean kind, so the retry consumes journal-only.
-	repo.failAt = -1
+	*failAt = -1
 	got = sweeper.retryPendingRemoval(ctx, op.ID, backup, dest, sweepSlash(backup))
 	require.True(t, got, "the in-process rearm-refused routing converges journal-only")
-	require.Empty(t, w25JournalEntries(t, repo.p3OpRepo, op.ID))
+	require.Empty(t, w25JournalEntries(t, baseRepo, op.ID))
 }

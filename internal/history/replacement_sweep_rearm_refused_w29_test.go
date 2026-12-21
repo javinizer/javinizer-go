@@ -72,12 +72,18 @@ func TestSweepW29_RearmRefusedAbsentBackupConsumedJournalOnly(t *testing.T) {
 
 	// Journal-only probe: any removal against the unowned backup name is
 	// counted; there must be none.
-	counting := &w29BackupTouchFs{Fs: fs, victim: backup}
+	removes := 0
+	counting := &hookFS{Fs: fs, onRemove: func(name string) error {
+		if strings.Contains(name, ".dlbak.") {
+			removes++
+		}
+		return fs.Remove(name)
+	}}
 	s := NewReplacementSweeper(counting, repo)
 	healed, err := s.Sweep(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, healed, "the ledger-enumerated rearm-refused pending is consumed")
-	require.Zero(t, counting.removes, "journal-only consumption runs NO path operation against the unowned backup name")
+	require.Zero(t, removes, "journal-only consumption runs NO path operation against the unowned backup name")
 
 	require.Equal(t, "restored", string(mustRead2(t, fs, dest)), "the certified destination is untouched")
 	_, serr := fs.Stat(backup)
@@ -234,21 +240,6 @@ func TestSweepW29_RearmRefusedOccupiedNameArbitratedByTheScan(t *testing.T) {
 		"the foreign occupant at the backup name is NEVER removed")
 	require.Equal(t, "restored", string(mustRead2(t, fs, dest)))
 	require.Empty(t, w29RowEntry(t, repo, op.ID), "the journal entry is consumed")
-}
-
-// w29BackupTouchFs counts Remove calls against the (unowned) backup name:
-// journal-only legs must perform zero.
-type w29BackupTouchFs struct {
-	afero.Fs
-	victim  string
-	removes int
-}
-
-func (f *w29BackupTouchFs) Remove(name string) error {
-	if strings.Contains(name, ".dlbak.") {
-		f.removes++
-	}
-	return f.Fs.Remove(name)
 }
 
 // failingUpdateRepo (from replacement_sweep_p3 framework tests) is reused;

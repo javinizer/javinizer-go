@@ -82,7 +82,7 @@ func TestReverterRestorePresenceW12_DanglingSymlinkDestCompensationRetainsRestor
 	// The wrapper MUST forward the Lstater seam (production r.fs is afero.OsFs):
 	// an fs that cannot Lstat falls back to Stat in lstatRestoreSource and
 	// re-introduces exactly the link-following misclassification under test.
-	fs := &w12PresenceFs{Fs: osfs, ls: osfs.(afero.Lstater), backup: backup, backupErr: removeErr, failBackup: true}
+	fs := newW12PresenceFS(osfs, backup, removeErr, "", nil)
 	markerErr := errors.New("marker update transient")
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: markerErr}
 
@@ -118,40 +118,26 @@ func TestReverterRestorePresenceW12_DanglingSymlinkDestCompensationRetainsRestor
 	require.False(t, gf.Replacements[0].RestorePending, "the failed marker update cannot set RestorePending")
 }
 
-// w12PresenceFs injects the two failures the compensation matrix needs while
-// preserving the afero.Lstater capability of its base — the seam the
-// pre-restore classifier depends on (production r.fs is afero.OsFs, itself an
-// Lstater). Optional lstatErr/lstatDest force the classification of one path
-// into a non-ENOENT error, proving the indeterminate arm: an undecidable
-// destination is conservatively PRESENT, never a license to vacuum restored
-// bytes as compensation.
-type w12PresenceFs struct {
-	afero.Fs
-	ls         afero.Lstater
-	backup     string
-	backupErr  error
-	failBackup bool
-	lstatDest  string
-	lstatErr   error
-}
-
-func (f *w12PresenceFs) Remove(name string) error {
-	// Wave-26: the removal gate unlinks the quarantine sibling (backup +
-	// ".dlq." + token), never the journaled pathname; wedge both spellings.
-	// The failed-unlink compensation moves the quarantined object back, so
-	// "backup retained" assertions still observe the journaled name.
-	if f.failBackup && filepath.Clean(name) == filepath.Clean(f.backup) ||
-		f.failBackup && strings.HasPrefix(filepath.Clean(name), filepath.Clean(f.backup)+backupQuarantineSuffix) {
-		return f.backupErr
+func newW12PresenceFS(base afero.Fs, backup string, backupErr error, lstatDest string, lstatErr error) *hookLstaterFS {
+	ls := base.(afero.Lstater)
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onRemove: func(name string) error {
+				if filepath.Clean(name) == filepath.Clean(backup) ||
+					strings.HasPrefix(filepath.Clean(name), filepath.Clean(backup)+backupQuarantineSuffix) {
+					return backupErr
+				}
+				return base.Remove(name)
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if lstatErr != nil && filepath.Clean(name) == filepath.Clean(lstatDest) {
+				return nil, false, lstatErr
+			}
+			return ls.LstatIfPossible(name)
+		},
 	}
-	return f.Fs.Remove(name)
-}
-
-func (f *w12PresenceFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.lstatErr != nil && filepath.Clean(name) == filepath.Clean(f.lstatDest) {
-		return nil, false, f.lstatErr
-	}
-	return f.ls.LstatIfPossible(name)
 }
 
 func TestReverterRestorePresenceW12_IndeterminateLstatStaysConservativelyPresent(t *testing.T) {
@@ -162,11 +148,7 @@ func TestReverterRestorePresenceW12_IndeterminateLstatStaysConservativelyPresent
 
 	removeErr := errors.New("backup remove wedged")
 	lstatErr := errors.New("destination lstat wedged (indeterminate)")
-	fs := &w12PresenceFs{
-		Fs: base, ls: base.(afero.Lstater),
-		backup: backup, backupErr: removeErr, failBackup: true,
-		lstatDest: dest, lstatErr: lstatErr,
-	}
+	fs := newW12PresenceFS(base, backup, removeErr, dest, lstatErr)
 	failingRepo := &failingUpdateRepo{p3OpRepo: repo, updateErr: errors.New("marker update transient")}
 
 	restored, err := NewReverter(fs, failingRepo).restoreReplacementJournal(context.Background(), op)

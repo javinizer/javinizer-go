@@ -342,60 +342,6 @@ func TestSweepW25_CrashWindowRestoreLegacyUnstampedHeals(t *testing.T) {
 
 // --- backup removal unit legs (the wave-32 successor chain) ---
 
-type w25LstatFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w25LstatFailFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		return nil, false, f.err
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-type w25LstatNilFs struct{ afero.Fs }
-
-func (f *w25LstatNilFs) LstatIfPossible(string) (os.FileInfo, bool, error) { return nil, false, nil }
-
-type w25OpenFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w25OpenFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.victim {
-		return nil, f.err
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-type w25StatBrokenFile struct{ afero.File }
-
-func (f w25StatBrokenFile) Stat() (os.FileInfo, error) { return nil, errors.New("w25 fstat wedged") }
-
-type w25StatNilFile struct{ afero.File }
-
-func (f w25StatNilFile) Stat() (os.FileInfo, error) { return nil, nil }
-
-// w25FakeStatFile substitutes the opened handle's Stat result.
-func w25FakeStatFile(inner afero.File, info os.FileInfo) afero.File {
-	return &w25StatSubstFile{File: inner, info: info}
-}
-
-type w25StatSubstFile struct {
-	afero.File
-	info os.FileInfo
-}
-
-func (f *w25StatSubstFile) Stat() (os.FileInfo, error) { return f.info, nil }
-
 func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 	ctxBackup := "/w25u/backup.bin"
 
@@ -408,14 +354,23 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 		sentinel := errors.New("w25 lstat wedged")
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, ctxBackup, []byte("x"), 0o644))
-		fs := &w25LstatFailFs{Fs: base, victim: ctxBackup, err: sentinel}
+		fs := &hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == ctxBackup {
+				return nil, false, sentinel
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		}}
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, ctxBackup, "w25 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, "x", string(mustRead2(t, base, ctxBackup)), "nothing was removed")
 	})
 
 	t.Run("lstat nil answer retains the entry", func(t *testing.T) {
-		fs := &w25LstatNilFs{Fs: afero.NewMemMapFs()}
+		fs := &hookLstaterFS{hookFS: hookFS{Fs: afero.NewMemMapFs()}, onLstat: func(string) (os.FileInfo, bool, error) { return nil, false, nil }}
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, ctxBackup, "w25 unit", nil, nil)
 		require.Error(t, err)
 		var refused *BackupRemovalRefusedError
@@ -501,7 +456,12 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 		sentinel := errors.New("w25 open wedged")
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, ctxBackup, []byte("x"), 0o644))
-		fs := &w25OpenFailFs{Fs: base, victim: ctxBackup, err: sentinel}
+		fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if name == ctxBackup {
+				return nil, sentinel
+			}
+			return base.OpenFile(name, flag, perm)
+		}}
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, ctxBackup, "w25 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel)
 		require.Equal(t, "x", string(mustRead2(t, base, ctxBackup)))
@@ -510,7 +470,12 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 	t.Run("reopen vanished is removed", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, ctxBackup, []byte("x"), 0o644))
-		fs := &w25OpenFailFs{Fs: base, victim: ctxBackup, err: os.ErrNotExist}
+		fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if name == ctxBackup {
+				return nil, os.ErrNotExist
+			}
+			return base.OpenFile(name, flag, perm)
+		}}
 		require.NoError(t, quarantineAndRemoveVerifiedReplacementBackup(fs, ctxBackup, "w25 unit", nil, nil))
 	})
 
@@ -523,7 +488,7 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return w25StatBrokenFile{File: inner}, nil
+			return &hookFile{File: inner, onStat: func() (os.FileInfo, error) { return nil, errors.New("w25 fstat wedged") }}, nil
 		}
 		defer func() { restoreOpenReplacementSource = prev }()
 		err := quarantineAndRemoveVerifiedReplacementBackup(base, ctxBackup, "w25 unit", nil, nil)
@@ -541,7 +506,7 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return w25StatNilFile{File: inner}, nil
+			return &hookFile{File: inner, onStat: func() (os.FileInfo, error) { return nil, nil }}, nil
 		}
 		defer func() { restoreOpenReplacementSource = prev }()
 		var refused *BackupRemovalRefusedError
@@ -559,7 +524,7 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return w25FakeStatFile(inner, dirInfo), nil
+			return &hookFile{File: inner, onStat: func() (os.FileInfo, error) { return dirInfo, nil }}, nil
 		}
 		defer func() { restoreOpenReplacementSource = prev }()
 		var refused *BackupRemovalRefusedError
@@ -607,28 +572,17 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 
 	t.Run("rm failure retains the entry", func(t *testing.T) {
 		sentinel := errors.New("w25 remove wedged")
-		fs := &w25RemoveFailFs{Fs: afero.NewMemMapFs(), victim: ctxBackup, err: sentinel}
+		base := afero.NewMemMapFs()
+		fs := &hookFS{Fs: base, onRemove: func(name string) error {
+			if name == ctxBackup || strings.HasPrefix(name, ctxBackup+backupQuarantineSuffix) {
+				return sentinel
+			}
+			return base.Remove(name)
+		}}
 		require.NoError(t, afero.WriteFile(fs, ctxBackup, []byte("x"), 0o644))
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, ctxBackup, "w25 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel)
 	})
-}
-
-// w25RemoveFailFs fails the final Remove for the victim name. Wave-26: the
-// removal gate unlinks the QUARANTINE sibling (victim + ".dlq." + token),
-// so the wedge covers both spellings; the wedge compensation then moves the
-// quarantined object back, keeping the pre-wave-26 assertions intact.
-type w25RemoveFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w25RemoveFailFs) Remove(name string) error {
-	if name == f.victim || strings.HasPrefix(name, f.victim+backupQuarantineSuffix) {
-		return f.err
-	}
-	return f.Fs.Remove(name)
 }
 
 // journaledEntryFacts + journalEntryPendingKind tolerate unreadable ledgers.

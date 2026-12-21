@@ -82,25 +82,17 @@ func TestSweepW30_RearmRefusedBusyArbitrationFailureKept(t *testing.T) {
 	writeSweepFile(t, base, dest, "restored", 0)
 	w30RefusedRow(t, repo, "W30-BUSYDENY", dest, p3HexB)
 
-	denied := &w30OpenDenyFs{Fs: base, denyPath: fsutil.ReplacementBusyPath(dest)}
+	denyPath := fsutil.ReplacementBusyPath(dest)
+	denied := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		if name == denyPath {
+			return nil, os.ErrPermission
+		}
+		return base.OpenFile(name, flag, perm)
+	}}
 	healed, err := NewReplacementSweeper(denied, repo).Sweep(ctx)
 	require.NoError(t, err)
 	require.Zero(t, healed)
 	require.Equal(t, 1, w30PendingCount(t, repo))
-}
-
-// w30OpenDenyFs fails OpenFile on exactly one path — the busy marker — so
-// AcquireReplacementBusy never classifies the name.
-type w30OpenDenyFs struct {
-	afero.Fs
-	denyPath string
-}
-
-func (w *w30OpenDenyFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == w.denyPath {
-		return nil, os.ErrPermission
-	}
-	return w.Fs.OpenFile(name, flag, perm)
 }
 
 // The restore-certified destination must still be PRESENT before the only
@@ -119,31 +111,6 @@ func TestSweepW30_RearmRefusedDestAbsentKept(t *testing.T) {
 	require.Equal(t, 1, w30PendingCount(t, repo))
 }
 
-// w30StatDenyFs fails name lookups on one path with a NON-ENOENT error — the
-// "backup name state indeterminate" leg's driver.
-type w30StatDenyFs struct {
-	afero.Fs
-	denyPath string
-}
-
-func (w *w30StatDenyFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == w.denyPath {
-		return nil, false, os.ErrPermission
-	}
-	if ls, ok := w.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := w.Fs.Stat(name)
-	return info, false, err
-}
-
-func (w *w30StatDenyFs) Stat(name string) (os.FileInfo, error) {
-	if name == w.denyPath {
-		return nil, os.ErrPermission
-	}
-	return w.Fs.Stat(name)
-}
-
 // An INDETERMINATE backup-name answer (lookup denied, not a clean ENOENT)
 // keeps the entry too — a removal decision against an unproven name could
 // destroy foreign bytes.
@@ -156,29 +123,34 @@ func TestSweepW30_RearmRefusedBackupStateIndeterminateKept(t *testing.T) {
 	writeSweepFile(t, base, dest, "restored", 0)
 	w30RefusedRow(t, repo, "W30-BAKIND", dest, p3HexA)
 
-	denied := &w30StatDenyFs{Fs: base, denyPath: dest + ".dlbak." + p3HexA}
+	denyPath := dest + ".dlbak." + p3HexA
+	denied := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onStat: func(name string) (os.FileInfo, error) {
+				if name == denyPath {
+					return nil, os.ErrPermission
+				}
+				return base.Stat(name)
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == denyPath {
+				return nil, false, os.ErrPermission
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	healed, err := NewReplacementSweeper(denied, repo).Sweep(ctx)
 	require.NoError(t, err)
 	require.Zero(t, healed, "an indeterminate backup name keeps the entry live")
 	require.Equal(t, 1, w30PendingCount(t, repo))
 }
 
-// w30CancelRepo cancels the sweep context as the FIRST rearm-refused
-// consumption commits, so the loop's second entry observes cancellation.
-type w30CancelRepo struct {
-	*p3OpRepo
-	once   sync.Once
-	cancel context.CancelFunc
-}
-
-func (r *w30CancelRepo) UpdateJournalInTx(ctx context.Context, recordID uint, fn database.JournalUpdateFn) error {
-	err := r.p3OpRepo.UpdateJournalInTx(ctx, recordID, fn)
-	r.once.Do(r.cancel)
-	return err
-}
-
-// Cancellation wins over ledger progress mid-loop: the second rearm-refused
-// entry is left for the next sweep.
 func TestSweepW30_RearmRefusedCancellationWinsMidLoop(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	repo := newP3OpRepo()
@@ -193,14 +165,18 @@ func TestSweepW30_RearmRefusedCancellationWinsMidLoop(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	wrapped := &w30CancelRepo{p3OpRepo: repo, cancel: cancel}
+	var once sync.Once
+	wrapped := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdateJournalInTx: func(ctx context.Context, recordID uint, fn database.JournalUpdateFn) error {
+			err := repo.UpdateJournalInTx(ctx, recordID, fn)
+			once.Do(cancel)
+			return err
+		},
+	}
 
 	healed, err := NewReplacementSweeper(fs, wrapped).Sweep(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, 1, healed, "one entry consumed before cancellation hit the loop head")
 	require.Equal(t, 1, w30PendingCount(t, repo), "the second entry stays live for the next sweep")
 }
-
-// database.BatchFileOperationRepositoryInterface conformance anchor — the
-// wrapper must keep satisfying the sweeper's repo contract.
-var _ database.BatchFileOperationRepositoryInterface = (*w30CancelRepo)(nil)

@@ -13,29 +13,6 @@ import (
 	"testing"
 )
 
-type independentDirectoryCleanupBlockFS struct {
-	afero.Fs
-	remove, rename string
-	blocked        bool
-}
-
-func (f *independentDirectoryCleanupBlockFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f *independentDirectoryCleanupBlockFS) Remove(p string) error {
-	if filepath.Clean(p) == f.remove {
-		f.blocked = true
-		return os.ErrPermission
-	}
-	return f.Fs.Remove(p)
-}
-func (f *independentDirectoryCleanupBlockFS) Rename(a, b string) error {
-	if filepath.Clean(b) == f.rename || filepath.Clean(a) == f.remove {
-		f.blocked = true
-		return os.ErrPermission
-	}
-	return f.Fs.Rename(a, b)
-}
 func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 	for _, kind := range []string{"delete", "move"} {
 		for _, mutation := range []string{"owned-blocked", "foreign", "symlink"} {
@@ -89,14 +66,32 @@ func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 				repo := database.NewBatchFileOperationRepository(db)
 				op := &models.BatchFileOperation{BatchJobID: "directory-proof", MovieID: "ABC-123", OriginalPath: filepath.Join(old, "resident.mp4"), OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusFailed, InPlaceRenamed: true, OriginalDirPath: old, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
 				require.NoError(t, repo.Create(context.Background(), op))
-				block := &independentDirectoryCleanupBlockFS{Fs: base}
+				var blockRemove, blockRename string
+				blocked := false
 				if mutation == "owned-blocked" {
 					if kind == "delete" {
-						block.remove = filepath.Join(old, "published.srt")
+						blockRemove = filepath.Join(old, "published.srt")
 					} else {
-						block.rename = filepath.Join(old, "original.srt")
+						blockRename = filepath.Join(old, "original.srt")
 					}
 				}
+				block := &hookLstaterFS{hookFS: hookFS{
+					Fs: base,
+					onRemove: func(p string) error {
+						if filepath.Clean(p) == blockRemove {
+							blocked = true
+							return os.ErrPermission
+						}
+						return base.Remove(p)
+					},
+					onRename: func(a, b string) error {
+						if filepath.Clean(b) == blockRename || filepath.Clean(a) == blockRemove {
+							blocked = true
+							return os.ErrPermission
+						}
+						return base.Rename(a, b)
+					},
+				}}
 				result, e := NewReverter(block, repo).RevertBatch(context.Background(), op.BatchJobID)
 				require.NoError(t, e)
 				t.Logf("initial Undo %+v", result)
@@ -105,7 +100,7 @@ func TestIndependentDirectoryPublicationProofRecovery(t *testing.T) {
 				require.True(t, sameResidentTestIdentity(di, restored))
 				nowPath := filepath.Join(old, "published.srt")
 				if mutation == "owned-blocked" {
-					require.True(t, block.blocked, "injected cleanup refusal must execute after directory return")
+					require.True(t, blocked, "injected cleanup refusal must execute after directory return")
 					require.Zero(t, result.Succeeded)
 					require.Equal(t, 1, result.Failed)
 					now, e := statResidentTestIdentity(t, base, nowPath)

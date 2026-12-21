@@ -127,37 +127,31 @@ func TestW10RearmReplacementBackup_RegularFileUnchanged(t *testing.T) {
 	require.ErrorIs(t, statErr, os.ErrNotExist, "the no-op must not create anything")
 }
 
-// w10RearmSrcFile wraps a real afero.File with controllable Stat/Read legs.
-type w10RearmSrcFile struct {
-	afero.File
-	statInfo os.FileInfo
-	statErr  error
-	readErr  error
-	closed   *bool
-}
-
-func (f *w10RearmSrcFile) Stat() (os.FileInfo, error) {
-	if f.statErr != nil {
-		return nil, f.statErr
+func newW10RearmSrcFile(base afero.File, statInfo os.FileInfo, statErr, readErr error, closed *bool) *hookFile {
+	return &hookFile{
+		File: base,
+		onStat: func() (os.FileInfo, error) {
+			if statErr != nil {
+				return nil, statErr
+			}
+			if statInfo != nil {
+				return statInfo, nil
+			}
+			return base.Stat()
+		},
+		onRead: func(p []byte) (int, error) {
+			if readErr != nil {
+				return 0, readErr
+			}
+			return base.Read(p)
+		},
+		onClose: func() error {
+			if closed != nil {
+				*closed = true
+			}
+			return base.Close()
+		},
 	}
-	if f.statInfo != nil {
-		return f.statInfo, nil
-	}
-	return f.File.Stat()
-}
-
-func (f *w10RearmSrcFile) Read(p []byte) (int, error) {
-	if f.readErr != nil {
-		return 0, f.readErr
-	}
-	return f.File.Read(p)
-}
-
-func (f *w10RearmSrcFile) Close() error {
-	if f.closed != nil {
-		*f.closed = true
-	}
-	return f.File.Close()
 }
 
 // TestW10OpenRearmSource_Legs drives (c): every refusal/error leg of the
@@ -185,7 +179,7 @@ func TestW10OpenRearmSource_Legs(t *testing.T) {
 
 	t.Run("nil lstat info", func(t *testing.T) {
 		base, dest, backup := newBase(t)
-		err := rearmReplacementBackup(&restoreSourceNilLstatW22Fs{Fs: base}, dest, backup, nil)
+		err := rearmReplacementBackup(&hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(string) (os.FileInfo, bool, error) { return nil, true, nil }}, dest, backup, nil)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
 		_, statErr := base.Stat(backup)
 		require.ErrorIs(t, statErr, os.ErrNotExist)
@@ -221,7 +215,7 @@ func TestW10OpenRearmSource_Legs(t *testing.T) {
 			if oerr != nil {
 				return nil, oerr
 			}
-			return &w10RearmSrcFile{File: f, statErr: sentinel, closed: &closed}, nil
+			return newW10RearmSrcFile(f, nil, sentinel, nil, &closed), nil
 		})
 		err := rearmReplacementBackup(base, dest, backup, nil)
 		require.ErrorIs(t, err, sentinel)
@@ -238,7 +232,7 @@ func TestW10OpenRearmSource_Legs(t *testing.T) {
 			if oerr != nil {
 				return nil, oerr
 			}
-			return &w10RearmSrcFile{File: f, statInfo: dirInfo, closed: &closed}, nil
+			return newW10RearmSrcFile(f, dirInfo, nil, nil, &closed), nil
 		})
 		err = rearmReplacementBackup(base, dest, backup, nil)
 		require.ErrorIs(t, err, ErrRestoreSourceRefused)
@@ -276,37 +270,6 @@ func TestW10OpenRearmSource_IdentityMismatchRefused(t *testing.T) {
 	require.ErrorIs(t, statErr, os.ErrNotExist, "foreign bytes never materialize as a backup")
 }
 
-// w10 copy-write legs: deterministic fs stubs for copyRearmSourceBytes.
-type w10MkdirAllFailFs struct{ afero.Fs }
-
-func (f *w10MkdirAllFailFs) MkdirAll(string, os.FileMode) error { return errors.New("mkdir wedged") }
-
-type w10RenameFailFs struct{ afero.Fs }
-
-func (f *w10RenameFailFs) Rename(string, string) error { return errors.New("rename wedged") }
-
-type w10CloseFailFs struct{ afero.Fs }
-
-func (f *w10CloseFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	// Wave-21: the re-arm stages through the exclusive `<backup>.dlrarm.<hex>`
-	// name (CreateExclusiveStagingFile), so the wedge keys on its marker.
-	if flag&os.O_CREATE != 0 && strings.Contains(name, rearmStagingSuffix+".") {
-		return &w10CloseFailFile{File: file}, nil
-	}
-	return file, nil
-}
-
-type w10CloseFailFile struct{ afero.File }
-
-func (w10CloseFailFile) Close() error { return errors.New("close wedged") }
-
-// TestW10RearmCopyWriteLegs pins the temp-file write side: each failure
-// returns the wrapped error and leaves the backup path untouched (the temp
-// file is cleaned up on every leg).
 func TestW10RearmCopyWriteLegs(t *testing.T) {
 	newFixture := func(t *testing.T) (afero.Fs, string, string) {
 		t.Helper()
@@ -328,7 +291,7 @@ func TestW10RearmCopyWriteLegs(t *testing.T) {
 
 	t.Run("mkdir failure", func(t *testing.T) {
 		base, dest, backup := newFixture(t)
-		err := rearmReplacementBackup(&w10MkdirAllFailFs{Fs: base}, dest, backup, nil)
+		err := rearmReplacementBackup(&hookFS{Fs: base, onMkdirAll: func(string, os.FileMode) error { return errors.New("mkdir wedged") }}, dest, backup, nil)
 		require.ErrorContains(t, err, "mkdir wedged")
 		assertNoBackup(t, base, dest)
 	})
@@ -348,7 +311,7 @@ func TestW10RearmCopyWriteLegs(t *testing.T) {
 			if oerr != nil {
 				return nil, oerr
 			}
-			return &w10RearmSrcFile{File: f, readErr: sentinel}, nil
+			return newW10RearmSrcFile(f, nil, nil, sentinel, nil), nil
 		})
 		err := rearmReplacementBackup(base, dest, backup, nil)
 		require.ErrorIs(t, err, sentinel)
@@ -357,7 +320,17 @@ func TestW10RearmCopyWriteLegs(t *testing.T) {
 
 	t.Run("close failure retains inert staged file without publishing backup", func(t *testing.T) {
 		base, dest, backup := newFixture(t)
-		err := rearmReplacementBackup(&w10CloseFailFs{Fs: base}, dest, backup, nil)
+		closeFailFS := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, oerr := base.OpenFile(name, flag, perm)
+			if oerr != nil {
+				return nil, oerr
+			}
+			if flag&os.O_CREATE != 0 && strings.Contains(name, rearmStagingSuffix+".") {
+				return &hookFile{File: file, onClose: func() error { return errors.New("close wedged") }}, nil
+			}
+			return file, nil
+		}}
+		err := rearmReplacementBackup(closeFailFS, dest, backup, nil)
 		require.ErrorContains(t, err, "close wedged")
 		_, serr := base.Stat(backup)
 		require.ErrorIs(t, serr, os.ErrNotExist)
@@ -365,7 +338,7 @@ func TestW10RearmCopyWriteLegs(t *testing.T) {
 
 	t.Run("rename failure cleans the temp file", func(t *testing.T) {
 		base, dest, backup := newFixture(t)
-		err := rearmReplacementBackup(&w10RenameFailFs{Fs: base}, dest, backup, nil)
+		err := rearmReplacementBackup(&hookFS{Fs: base, onRename: func(string, string) error { return errors.New("rename wedged") }}, dest, backup, nil)
 		require.ErrorContains(t, err, "rename wedged")
 		assertNoBackup(t, base, dest)
 	})
