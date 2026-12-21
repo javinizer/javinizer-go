@@ -1,7 +1,6 @@
 package sort
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -107,10 +106,7 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	}
 
 	// Resolve context
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 
 	return commandutil.RunBatchCommand(ctx, w, commandutil.BatchCommandOptions{
 		ConfigFile:                  configFile,

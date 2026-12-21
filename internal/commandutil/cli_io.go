@@ -8,8 +8,49 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/spf13/cobra"
 )
+
+// CommandContext returns ctx if non-nil, otherwise context.Background().
+func CommandContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+// RunRemoveReplacement deletes a replacement entry via deleteFn inside a CLI DB session and prints confirmation.
+func RunRemoveReplacement(
+	cmd *cobra.Command,
+	original, configFile, errLabel, successFmt string,
+	deleteFn func(context.Context, *database.DB, string) error,
+) error {
+	return WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		if err := deleteFn(context.Background(), db, original); err != nil {
+			return fmt.Errorf("failed to remove %s: %w", errLabel, err)
+		}
+		fmt.Printf(successFmt, original)
+		return nil
+	})
+}
+
+// RunExportReplacements lists replacement entries inside a CLI DB session and exports them as sorted JSON.
+func RunExportReplacements[T any](
+	cmd *cobra.Command,
+	args []string,
+	configFile, errLabel, exportLabel string,
+	listFn func(context.Context, *database.DB) ([]T, error),
+	key func(T) string,
+) error {
+	return WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
+		replacements, err := listFn(context.Background(), db)
+		if err != nil {
+			return fmt.Errorf("failed to list %s: %w", errLabel, err)
+		}
+		return ExportSortedJSON(cmd, args, replacements, key, exportLabel)
+	})
+}
 
 // WriteJSONExport marshals value as indented JSON and writes it to stdout or args[0].
 func WriteJSONExport(cmd *cobra.Command, args []string, value any, count int, label string) error {

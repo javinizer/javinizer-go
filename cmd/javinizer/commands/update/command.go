@@ -1,7 +1,6 @@
 package update
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -113,10 +112,7 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 
 	// In update mode: always generate NFO, never move files
 	// Context resolution
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 
 	// Leave Destination unset so each file resolves to its own source directory,
 	// rather than writing all recursive results into the scan root.

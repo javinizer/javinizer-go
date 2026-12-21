@@ -16,12 +16,6 @@ type wordReplacementCreateRequest struct {
 	MatchMode   string `json:"match_mode"`
 }
 
-type wordReplacementUpdateRequest struct {
-	Original    string `json:"original"`
-	Replacement string `json:"replacement"`
-	MatchMode   string `json:"match_mode"`
-}
-
 // validateMatchModeParam rejects unknown modes; empty means "not provided". (#228)
 func validateMatchModeParam(mode string) bool {
 	return mode == "" || models.IsValidMatchMode(mode)
@@ -75,29 +69,12 @@ func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Hand
 }
 
 func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return deleteReplacementByIDOrOriginal(replacementDeleteOps{
-		label: "word replacement",
-		findByID: func(ctx context.Context, id uint) (string, error) {
-			r, err := deps.WordReplacementRepo.FindByID(ctx, id)
-			if err != nil {
-				return "", err
-			}
-			return r.Original, nil
-		},
-		deleteByID: func(ctx context.Context, id uint) error {
-			return deps.WordReplacementRepo.DeleteByID(ctx, id)
-		},
-		findByOriginal: func(ctx context.Context, orig string) (string, error) {
-			r, err := deps.WordReplacementRepo.FindByOriginal(ctx, orig)
-			if err != nil {
-				return "", err
-			}
-			return r.Original, nil
-		},
-		deleteByOriginal: func(ctx context.Context, orig string) error {
-			return deps.WordReplacementRepo.Delete(ctx, orig)
-		},
-	}, invalidate)
+	return deleteReplacementByIDOrOriginal(
+		"word replacement",
+		deps.WordReplacementRepo,
+		func(r *models.WordReplacement) string { return r.Original },
+		invalidate,
+	)
 }
 
 type wordReplacementImportRequest struct {

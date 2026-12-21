@@ -4,25 +4,26 @@ import (
 	"context"
 	"fmt"
 
-	"gorm.io/gorm/clause"
-
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 // WordReplacementRepository persists word replacement records.
 type WordReplacementRepository struct {
-	*BaseRepository[models.WordReplacement, uint]
+	replacementRepoBase[models.WordReplacement]
 }
 
 // NewWordReplacementRepository creates a word replacement repository backed by the given database.
 func NewWordReplacementRepository(db *DB) *WordReplacementRepository {
 	return &WordReplacementRepository{
-		BaseRepository: NewBaseRepository[models.WordReplacement, uint](
-			db, "word replacement",
-			func(g models.WordReplacement) string { return g.Original },
-			WithNewEntity[models.WordReplacement, uint](func() models.WordReplacement { return models.WordReplacement{} }),
-		),
+		replacementRepoBase: newReplacementRepoBase(db, replacementRepoSpec[models.WordReplacement]{
+			entityName: "word replacement",
+			updateCols: []string{"replacement", "match_mode", colUpdatedAt},
+			newEntity:  func() models.WordReplacement { return models.WordReplacement{} },
+			originalOf: func(w *models.WordReplacement) string { return w.Original },
+			replOf:     func(w *models.WordReplacement) string { return w.Replacement },
+			setUpdated: func(w *models.WordReplacement, db *DB) { w.UpdatedAt = db.NowFunc() },
+		}),
 	}
 }
 
@@ -44,7 +45,7 @@ func (r *WordReplacementRepository) Create(ctx context.Context, replacement *mod
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
 	}
-	return WrapDuplicateKey(r.BaseRepository.Create(ctx, replacement))
+	return r.create(ctx, replacement)
 }
 
 // Upsert inserts the word replacement or updates the existing record matched by its original text.
@@ -55,30 +56,12 @@ func (r *WordReplacementRepository) Upsert(ctx context.Context, replacement *mod
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
 	}
-	replacement.UpdatedAt = r.GetDB().NowFunc()
-	if err := retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "original"}},
-			DoUpdates: clause.AssignmentColumns([]string{"replacement", "match_mode", colUpdatedAt}),
-		}, clause.Returning{}).Create(replacement).Error
-	}); err != nil {
-		op := "create"
-		if _, findErr := r.FindByOriginal(ctx, replacement.Original); findErr == nil {
-			op = "update"
-		}
-		return wrapDBErr(op, fmt.Sprintf("word replacement %s", replacement.Original), err)
-	}
-	return nil
+	return r.upsert(ctx, replacement)
 }
 
 // FindByOriginal returns the word replacement matching the given original text.
 func (r *WordReplacementRepository) FindByOriginal(ctx context.Context, original string) (*models.WordReplacement, error) {
-	var replacement models.WordReplacement
-	err := r.GetDB().WithContext(ctx).First(&replacement, "original = ?", original).Error
-	if err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("word replacement %s", original), err)
-	}
-	return &replacement, nil
+	return r.findByOriginal(ctx, original)
 }
 
 // List returns all stored word replacements.
@@ -98,10 +81,7 @@ func (r *WordReplacementRepository) DeleteByID(ctx context.Context, id uint) err
 
 // Delete removes the word replacement matching the given original text.
 func (r *WordReplacementRepository) Delete(ctx context.Context, original string) error {
-	if err := r.GetDB().WithContext(ctx).Delete(&models.WordReplacement{}, "original = ?", original).Error; err != nil {
-		return wrapDBErr("delete", fmt.Sprintf("word replacement %s", original), err)
-	}
-	return nil
+	return r.deleteByOriginal(ctx, original)
 }
 
 // GetReplacementEntries returns all stored entries including their match mode. (#228)
@@ -111,16 +91,7 @@ func (r *WordReplacementRepository) GetReplacementEntries(ctx context.Context) (
 
 // GetReplacementMap returns a map of original text to replacement text for all stored entries.
 func (r *WordReplacementRepository) GetReplacementMap(ctx context.Context) (map[string]string, error) {
-	replacements, err := r.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	result := make(map[string]string)
-	for _, r := range replacements {
-		result[r.Original] = r.Replacement
-	}
-	return result, nil
+	return r.getReplacementMap(ctx)
 }
 
 // IsDefaultWordReplacement reports whether the given original text is one of the built-in default replacements.

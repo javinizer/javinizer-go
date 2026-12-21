@@ -2,11 +2,13 @@ package scraperutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
 
 	"github.com/javinizer/javinizer-go/internal/challengedetect"
@@ -100,4 +102,40 @@ func FetchHTML(ctx context.Context, limiter *ratelimit.Limiter, client *resty.Cl
 		)
 	}
 	return decoded, resp.StatusCode(), nil
+}
+
+// FetchDocument fetches HTML, validates HTTP status, and parses the response into a goquery document.
+func FetchDocument(ctx context.Context, limiter *ratelimit.Limiter, client *resty.Client, targetURL, displayName string, checkChallenge bool) (*goquery.Document, string, error) {
+	html, status, err := FetchHTML(ctx, limiter, client, targetURL, displayName, checkChallenge)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to fetch %s detail page: %w", displayName, err)
+	}
+	if err := CheckHTTPStatus(displayName, status); err != nil {
+		return nil, "", err
+	}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to parse %s detail page: %w", displayName, err)
+	}
+	return doc, html, nil
+}
+
+// ClassifyProbeError classifies a probe fetch error or HTTP status into whether to abort probing and the error to record.
+func ClassifyProbeError(ctx context.Context, displayName string, status int, err error) (abort bool, probeErr error) {
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return true, err
+		}
+		if se, ok := models.AsScraperError(err); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
+			return true, err
+		}
+		return false, err
+	}
+	if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
+		return true, CheckHTTPStatus(displayName, status)
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return false, CheckHTTPStatus(displayName, status)
+	}
+	return false, nil
 }

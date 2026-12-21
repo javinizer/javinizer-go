@@ -117,34 +117,22 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runRemove(cmd *cobra.Command, args []string, configFile string) error {
-	original := args[0]
-
-	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
-		repo := database.NewGenreReplacementRepository(db)
-
-		if err := repo.Delete(context.Background(), original); err != nil {
-			return fmt.Errorf("failed to remove genre replacement: %w", err)
-		}
-
-		fmt.Printf("✅ Genre replacement removed: '%s'\n", original)
-
-		return nil
-	})
+	return commandutil.RunRemoveReplacement(
+		cmd, args[0], configFile, "genre replacement", "✅ Genre replacement removed: '%s'\n",
+		func(ctx context.Context, db *database.DB, original string) error {
+			return database.NewGenreReplacementRepository(db).Delete(ctx, original)
+		},
+	)
 }
 
 func runGenreExport(cmd *cobra.Command, args []string, configFile string) error {
-	return commandutil.WithCLIDB(cmd.Context(), configFile, func(db *database.DB) error {
-		repo := database.NewGenreReplacementRepository(db)
-
-		replacements, err := repo.List(context.Background())
-		if err != nil {
-			return fmt.Errorf("failed to list genre replacements: %w", err)
-		}
-
-		return commandutil.ExportSortedJSON(cmd, args, replacements, func(r models.GenreReplacement) string {
-			return r.Original
-		}, "genre replacement(s)")
-	})
+	return commandutil.RunExportReplacements(
+		cmd, args, configFile, "genre replacements", "genre replacement(s)",
+		func(ctx context.Context, db *database.DB) ([]models.GenreReplacement, error) {
+			return database.NewGenreReplacementRepository(db).List(ctx)
+		},
+		func(r models.GenreReplacement) string { return r.Original },
+	)
 }
 
 func runGenreImport(cmd *cobra.Command, args []string, configFile string) error {

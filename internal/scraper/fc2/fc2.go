@@ -76,20 +76,12 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("FC2", "failed to extract article ID from URL")
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "FC2", false)
+	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, rawURL, "FC2", false)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch FC2 detail page: %w", err)
-	}
-	if err := scraperutil.CheckHTTPStatus("FC2", status); err != nil {
 		return nil, err
 	}
 	if isFC2NotFoundPage(html) {
 		return nil, models.NewScraperNotFoundError("FC2", "page not found")
-	}
-
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse FC2 detail page: %w", err)
 	}
 
 	return parseIdentifiedDetailPage(doc, rawURL, resolveDetailArticleID(html, rawURL, articleID)), nil

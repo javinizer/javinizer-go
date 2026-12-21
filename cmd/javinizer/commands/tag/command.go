@@ -92,10 +92,7 @@ Example:
 }
 
 func runAdd(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	movieID := args[0]
 	tags := args[1:]
 
@@ -128,10 +125,7 @@ func runAdd(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runList(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewMovieTagRepository(db)
 
@@ -182,10 +176,7 @@ func runList(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runRemove(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	movieID := args[0]
 
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
@@ -212,10 +203,7 @@ func runRemove(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runSearch(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	tag := args[0]
 
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
@@ -241,10 +229,7 @@ func runSearch(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runAllTags(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		repo := database.NewMovieTagRepository(db)
 

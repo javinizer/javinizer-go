@@ -2,7 +2,6 @@ package dlgetchu
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -92,39 +91,12 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		id = ""
 	}
 
-	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, rawURL, "DLgetchu", true)
+	doc, html, err := scraperutil.FetchDocument(ctx, s.RateLimiter, s.Client, rawURL, "DLgetchu", true)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch DLgetchu detail page: %w", err)
-	}
-	if err := scraperutil.CheckHTTPStatus("DLgetchu", status); err != nil {
 		return nil, err
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse DLgetchu detail page: %w", err)
-	}
-
 	return parseDetailPage(doc, html, rawURL, id), nil
-}
-
-func classifyDLGetchuProbeError(ctx context.Context, status int, err error) (abort bool, probeErr error) {
-	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return true, err
-		}
-		if se, ok := models.AsScraperError(err); ok && (se.Kind == models.ScraperErrorKindBlocked || se.Kind == models.ScraperErrorKindRateLimited) {
-			return true, err
-		}
-		return false, err
-	}
-	if status == http.StatusForbidden || status == http.StatusUnavailableForLegalReasons || status == http.StatusTooManyRequests {
-		return true, scraperutil.CheckHTTPStatus("DLgetchu", status)
-	}
-	if status != http.StatusOK && status != http.StatusNotFound {
-		return false, scraperutil.CheckHTTPStatus("DLgetchu", status)
-	}
-	return false, nil
 }
 
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
@@ -147,7 +119,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 		if err == nil && status == http.StatusOK {
 			return candidate, nil
 		}
-		abort, probeErr := classifyDLGetchuProbeError(ctx, status, err)
+		abort, probeErr := scraperutil.ClassifyProbeError(ctx, "DLgetchu", status, err)
 		if abort {
 			return "", probeErr
 		}
@@ -164,7 +136,7 @@ func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	searchURL := fmt.Sprintf("%s/search/search_list.php?search_keyword=%s&action=search", s.BaseURL, url.QueryEscape(id))
 	html, status, err := scraperutil.FetchHTML(ctx, s.RateLimiter, s.Client, searchURL, "DLgetchu", true)
 	if err != nil || status != http.StatusOK {
-		if _, probeErr := classifyDLGetchuProbeError(ctx, status, err); probeErr != nil {
+		if _, probeErr := scraperutil.ClassifyProbeError(ctx, "DLgetchu", status, err); probeErr != nil {
 			return "", probeErr
 		}
 		if lastErr != nil {

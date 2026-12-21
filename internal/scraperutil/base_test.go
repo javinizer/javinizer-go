@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -127,4 +128,85 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestFetchDocument(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<html><title>ok</title></html>"))
+		case "/deep":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(strings.Repeat("<dl>", 511)))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := resty.New()
+
+	doc, html, err := FetchDocument(context.Background(), nil, client, srv.URL+"/ok", "TestSite", true)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", doc.Find("title").Text())
+	assert.Contains(t, html, "<title>ok</title>")
+
+	_, _, err = FetchDocument(context.Background(), nil, client, srv.URL+"/missing", "TestSite", true)
+	var scraperErr *models.ScraperError
+	require.ErrorAs(t, err, &scraperErr)
+	assert.Equal(t, models.ScraperErrorKindNotFound, scraperErr.Kind)
+
+	_, _, err = FetchDocument(context.Background(), nil, client, srv.URL+"/deep", "TestSite", true)
+	require.ErrorContains(t, err, "failed to parse TestSite detail page:")
+
+	errClient := resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("network down")
+	}))
+	_, _, err = FetchDocument(context.Background(), nil, errClient, srv.URL+"/ok", "TestSite", true)
+	require.ErrorContains(t, err, "failed to fetch TestSite detail page:")
+}
+
+func TestClassifyProbeError(t *testing.T) {
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	sentinel := errors.New("generic failure")
+	abort, err := ClassifyProbeError(canceledCtx, "TestSite", 0, sentinel)
+	assert.True(t, abort)
+	assert.ErrorIs(t, err, sentinel)
+
+	blocked := models.NewScraperStatusError("TestSite", http.StatusForbidden, "blocked")
+	abort, err = ClassifyProbeError(context.Background(), "TestSite", 0, blocked)
+	assert.True(t, abort)
+	assert.ErrorIs(t, err, blocked)
+
+	limited := models.NewScraperStatusError("TestSite", http.StatusTooManyRequests, "limited")
+	abort, err = ClassifyProbeError(context.Background(), "TestSite", 0, limited)
+	assert.True(t, abort)
+	assert.ErrorIs(t, err, limited)
+
+	abort, err = ClassifyProbeError(context.Background(), "TestSite", 0, sentinel)
+	assert.False(t, abort)
+	assert.ErrorIs(t, err, sentinel)
+
+	for _, status := range []int{http.StatusForbidden, http.StatusUnavailableForLegalReasons, http.StatusTooManyRequests} {
+		abort, err = ClassifyProbeError(context.Background(), "TestSite", status, nil)
+		assert.True(t, abort)
+		var scraperErr *models.ScraperError
+		require.ErrorAs(t, err, &scraperErr)
+		assert.Equal(t, status, scraperErr.StatusCode)
+	}
+
+	abort, err = ClassifyProbeError(context.Background(), "TestSite", http.StatusInternalServerError, nil)
+	assert.False(t, abort)
+	var scraperErr *models.ScraperError
+	require.ErrorAs(t, err, &scraperErr)
+	assert.Equal(t, http.StatusInternalServerError, scraperErr.StatusCode)
+
+	for _, status := range []int{http.StatusOK, http.StatusNotFound} {
+		abort, err = ClassifyProbeError(context.Background(), "TestSite", status, nil)
+		assert.False(t, abort)
+		assert.NoError(t, err)
+	}
 }

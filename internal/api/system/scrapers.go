@@ -88,22 +88,33 @@ func getAvailableScrapers(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
-func scraperProxyOptions(profileChoices []contracts.ScraperChoice) []contracts.ScraperOption {
+func proxyOptions(keyPrefix, enabledLabel, enabledDesc, profileLabel, profileDesc string, profileChoices []contracts.ScraperChoice) []contracts.ScraperOption {
 	return []contracts.ScraperOption{
 		{
-			Key:         "proxy.enabled",
-			Label:       "Enable proxy for this scraper",
-			Description: "Use proxy for this scraper (inherits global proxy profile when no scraper profile is selected)",
+			Key:         keyPrefix + ".enabled",
+			Label:       enabledLabel,
+			Description: enabledDesc,
 			Type:        "boolean",
 		},
 		{
-			Key:         "proxy.profile",
-			Label:       "Proxy profile",
-			Description: "Optional scraper-specific proxy profile (leave empty to inherit global default profile)",
+			Key:         keyPrefix + ".profile",
+			Label:       profileLabel,
+			Description: profileDesc,
 			Type:        "select",
 			Choices:     profileChoices,
 		},
 	}
+}
+
+func scraperProxyOptions(profileChoices []contracts.ScraperChoice) []contracts.ScraperOption {
+	return proxyOptions(
+		"proxy",
+		"Enable proxy for this scraper",
+		"Use proxy for this scraper (inherits global proxy profile when no scraper profile is selected)",
+		"Proxy profile",
+		"Optional scraper-specific proxy profile (leave empty to inherit global default profile)",
+		profileChoices,
+	)
 }
 
 func scraperUserAgentOptions() []contracts.ScraperOption {
@@ -118,21 +129,14 @@ func scraperUserAgentOptions() []contracts.ScraperOption {
 }
 
 func scraperDownloadProxyOptions(profileChoices []contracts.ScraperChoice) []contracts.ScraperOption {
-	return []contracts.ScraperOption{
-		{
-			Key:         "download_proxy.enabled",
-			Label:       "Download proxy enabled",
-			Description: "Enable scraper-specific download proxy override",
-			Type:        "boolean",
-		},
-		{
-			Key:         "download_proxy.profile",
-			Label:       "Download proxy profile",
-			Description: "Optional scraper-specific download proxy profile (leave empty to inherit scraper/global proxy profile)",
-			Type:        "select",
-			Choices:     profileChoices,
-		},
-	}
+	return proxyOptions(
+		"download_proxy",
+		"Download proxy enabled",
+		"Enable scraper-specific download proxy override",
+		"Download proxy profile",
+		"Optional scraper-specific download proxy profile (leave empty to inherit scraper/global proxy profile)",
+		profileChoices,
+	)
 }
 
 func proxyProfileChoices(apiCfg core.APIConfig) []contracts.ScraperChoice {

@@ -47,10 +47,7 @@ func NewCommand() *cobra.Command {
 }
 
 func runLogsList(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		eventRepo := database.NewEventRepository(db)
 
@@ -141,10 +138,7 @@ func runLogsList(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func runLogsStats(cmd *cobra.Command, args []string, configFile string) error {
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := commandutil.CommandContext(cmd.Context())
 	return commandutil.WithCLIDB(context.Background(), configFile, func(db *database.DB) error {
 		eventRepo := database.NewEventRepository(db)
 
