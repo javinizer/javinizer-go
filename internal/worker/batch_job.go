@@ -22,15 +22,8 @@ import (
 	"github.com/spf13/afero"
 )
 
-// BatchJobDeps groups the 9 infrastructure dependencies that BatchJob uses
-// for phase orchestration (scrape, apply, rescrape) and movie persistence.
-// All fields are optional — a job with nil deps can still be used for status
-// queries and result editing, but StartScrape/StartApply will return errors
-// if the required dependencies (WF, BatchCfg) are missing.
-//
-// Construction: callers provide BatchJobDeps via JobConfig. The 3 construction
-// paths (newBatchJob, createJob, reconstructBatchJob) each build a BatchJobDeps
-// and pass it to the shared initializer setDepsFromConfig.
+// BatchJobDeps groups infrastructure dependencies for phase orchestration and persistence.
+// All fields are optional; StartScrape/StartApply require WF and BatchCfg.
 type BatchJobDeps struct {
 	WF               workflow.WorkflowInterface                     // Workflow seam for Scrape/Apply calls
 	Matcher          matcher.MatcherInterface                       // JAV ID extraction from filenames
@@ -47,14 +40,7 @@ type BatchJobDeps struct {
 	Logger           logging.Logger                              // Structured logger seam; defaults to GlobalLogger() when nil
 }
 
-// NewBatchJobDeps constructs a BatchJobDeps with the three core dependencies
-// (workflow, matcher, poster generator) and the narrow batch configuration.
-// This is the single source of truth for BatchJobDeps construction — all callers
-// (CLI, API, TUI) should use this constructor instead of manual struct literals,
-// ensuring that new BatchJobDeps fields are added in exactly one place.
-//
-// Optional fields (BatchFileOpRepo, MovieRepo, HistoryRepo, Emitter, PersistFn,
-// Logger) can be set on the returned struct directly after construction.
+// NewBatchJobDeps constructs BatchJobDeps with its core dependencies.
 func NewBatchJobDeps(wf workflow.WorkflowInterface, m matcher.MatcherInterface, posterGen poster.PosterGenerator, batchCfg BatchJobConfig) BatchJobDeps {
 	return BatchJobDeps{
 		WF:        wf,
@@ -64,38 +50,18 @@ func NewBatchJobDeps(wf workflow.WorkflowInterface, m matcher.MatcherInterface, 
 	}
 }
 
-// JobConfig holds workflow and infrastructure dependencies for a BatchJob.
-// These are set at creation time and enable StartScrape/StartApply orchestration.
-// All fields are optional — a job created without JobConfig can still be used
-// for status queries and result editing, but StartScrape/StartApply will return
-// errors if the required dependencies (WF, BatchCfg) are missing.
-//
-// Destination, OperationModeOverride, and Update are creation-time defaults
-// persisted on the job for UI retrieval. If StartApply's ApplyPhaseConfig also
-// provides these fields, the apply-time values take precedence.
-//
-// BatchCfg consumption by BatchJob:
-//   - MaxWorkers      → pool sizing for scrape and apply
-//   - WorkerTimeout   → timeout for scrape and apply
-//   - ScraperPriority → selected scrapers for batch scrape
-//   - NFOEnabled      → NFO generation toggle during apply
+// JobConfig provides creation-time defaults and dependencies for a BatchJob.
+// ApplyPhaseConfig overrides Destination, OperationModeOverride, and Update at apply time.
 type JobConfig struct {
 	ID                    string // Pre-generated job ID (if empty, UUID is auto-generated)
 	ProfileID             string
-	Destination           string                      // Target directory for organized files (persisted on job for UI retrieval)
-	OperationModeOverride operationmode.OperationMode // Resolved operation mode (set at API boundary)
-	Update                *bool                       // Update mode: nil = don't change, true/false = set explicitly
+	Destination           string                      // Target directory for organized files
+	OperationModeOverride operationmode.OperationMode // Resolved operation mode
+	Update                *bool                       // Update mode: nil = unchanged
 	ApplyPlan             *applyplan.Plan             // Canonical proposed apply intent; nil for legacy jobs
-	BatchJobDeps                                      // Embedded deps — all 9 infrastructure fields promoted
+	BatchJobDeps
 }
 
-// setDepsFromConfig is owned by jobController. Per DEEP-1: dependency wiring
-// is a controller concern, not a state-container concern.
-// See jobController.setDepsFromConfig.
-
-// jobConfig holds configuration fields that are set at creation time or
-// from ApplyPhaseConfig at StartApply and persisted for UI retrieval.
-// Separated from BatchJob to distinguish config from runtime state.
 type jobConfig struct {
 	destination   string // Target directory for organized files
 	tempDir       string // Temp directory for poster paths
@@ -105,12 +71,7 @@ type jobConfig struct {
 	applyPlan     *applyplan.Plan             // Canonical proposed apply intent; nil for legacy jobs
 }
 
-// BatchJob represents a batch processing job.
-// Per DEEP-1: BatchJob is a pure state container — lifecycle, results, cfg, deps,
-// and events. All mutation and orchestration methods are owned by jobController
-// (SetWorkflow, SetBatchCfg, SetJobStatus, SetOperationModeOverride, StartScrape,
-// StartApply, Rescrape, Wait, markStarted) or JobRunner (Run, SetRunOptions).
-// BatchJob exposes only read accessors and attachLifecycleCallback().
+// BatchJob holds batch job state and delegates orchestration to sub-controllers.
 type BatchJob struct {
 	applyRetryFailures map[string]jobpersist.ApplyRetryFailure // protected by mu; never changes result revisions
 	ID                 models.JobID                            `json:"id"`
@@ -151,15 +112,7 @@ type BatchJob struct {
 	pendingPosterTeardowns map[string][]func() `json:"-"`
 }
 
-// newBatchJob creates a BatchJob without a JobStore.
-// Per NEW-2: this is unexported because all external construction should
-// route through JobStore.CreateJob or JobStore.CreateJobBatch, which
-// provides the single construction path with JobStore registration and
-// PersistFn wiring. This function is only used internally by
-// JobStore.createJob as the base constructor.
-//
-// The caller must provide JobConfig with at least WF and BatchCfg set
-// before calling Run(), StartScrape(), or StartApply().
+// newBatchJob creates a BatchJob without a JobStore (used by JobStore.createJob).
 func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 	job := &BatchJob{
 		ID: models.NewJobID(),
@@ -177,8 +130,6 @@ func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 		fsCaseCache:         fscase.NewFSCaseCache(nil),
 	}
 
-	// Per P-2: wireJobDeps centralizes attachLifecycleCallback, posterEditor,
-	// controller, and PersistFn wiring shared with reconstructBatchJob.
 	wireJobDeps(job, nil, nil, nil, nil)
 
 	if len(jobCfg) > 0 && jobCfg[0] != nil {
@@ -206,14 +157,8 @@ func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 }
 
 func isJobTransitioned(status models.JobStatus) bool {
-	// "Transitioned" for the gone-check means the job has left the rescrapeable
-	// active set. This intentionally includes Running (a job that already moved
-	// past Pending is not rescrapeable mid-flight and reads as gone to
-	// CompleteRescrape) and the terminal failure/cancel/revert states, but
-	// EXCLUDES Completed and Organized — a Completed/Organized job remains a
-	// valid rescrape source (its results are still authoritative). The
-	// excludeFile cancellation guard below uses a separate terminal-success
-	// check so it does not rely on this predicate's semantics.
+	// Completed and Organized remain valid rescrape sources; Running and terminal
+	// failure/cancel/revert states read as transitioned (gone) to CompleteRescrape.
 	return status == models.JobStatusRunning ||
 		status == models.JobStatusFailed ||
 		status == models.JobStatusCancelled ||
@@ -249,18 +194,8 @@ type batchJobSnapshot struct {
 	resultIndex        map[string]string // ResultID → FilePath
 }
 
-// snapshotFull reads result state via Store.SnapshotForStatus() (self-locking)
-// and job/lifecycle state under their own locks.
-//
-// ATOMICITY TRADE-OFF: the previous implementation acquired lifecycle.mu,
-// results.mu, and job.mu simultaneously so the three state groups were read
-// atomically. Store.SnapshotForStatus() acquires the results lock internally,
-// so the results lock is released before job.mu is acquired here. This
-// weakens the cross-manager atomicity guarantee previously protected by
-// TestJobStore_PersistToDatabase_AtomicSnapshot: a concurrent mutation
-// between the results snapshot and the job/lifecycle snapshot can now be
-// observed. The spec does NOT claim equivalence; the accepted inconsistency
-// window is documented and tested.
+// snapshotFull reads lifecycle, results, and job state under their own locks
+// (intentionally not held simultaneously across Store.SnapshotForStatus).
 func (job *BatchJob) snapshotFull() batchJobSnapshot {
 	job.lifecycle.mu.RLock()
 	lcSnap := job.lifecycle.statusSnapshotLocked()
@@ -366,11 +301,6 @@ func (job *BatchJob) GetOperationModeOverride() operationmode.OperationMode {
 	return job.cfg.operationMode
 }
 
-// SetOperationModeOverride is owned by jobController. Per DEEP-1: BatchJob is a
-// pure state container — config mutation is a controller concern.
-// See jobController.SetOperationModeOverride.
-// Callers with *BatchJob should use job.Controller().SetOperationModeOverride(mode).
-
 // GetDestination returns the configured destination directory for the job.
 func (job *BatchJob) GetDestination() string {
 	job.mu.RLock()
@@ -385,28 +315,15 @@ func (job *BatchJob) GetProfileID() string {
 	return job.cfg.profileID
 }
 
-// Per DEEP-2: passthrough methods removed. Callers access sub-managers
-// through composite interfaces (EditableJob, ControlledJob, BatchJobInterface)
-// or directly via job.results / job.lifecycle within the worker package.
-// For external packages (tests, CLI) that need direct sub-manager access,
-// use the Results() and Lifecycle() accessors.
-
-// Results returns the job's result Store for access to result state.
+// Results returns the job's result Store.
 func (job *BatchJob) Results() resultstore.Store {
 	return job.results
 }
 
-// Lifecycle returns the job's JobLifecycle for direct access to lifecycle
-// mutation and query methods. Per DEEP-2: replaces the 3 lifecycle-related
-// passthrough methods (GetJobStatus, Cancel, SetDeleted) with a single
-// accessor that lets callers reach the sub-manager directly.
+// Lifecycle returns the job's JobLifecycle.
 func (job *BatchJob) Lifecycle() *JobLifecycle {
 	return job.lifecycle
 }
-
-// markStarted is owned by jobController. Per DEEP-1: lifecycle transitions
-// during phase launch are a controller concern.
-// See jobController.markStarted.
 
 // GetID returns the job's unique identifier as a string.
 func (job *BatchJob) GetID() string {
@@ -415,34 +332,12 @@ func (job *BatchJob) GetID() string {
 	return job.ID.String()
 }
 
-// SetPersistError is owned by jobController. Per DEEP-1: BatchJob is a pure
-// state container — mutation is a controller concern.
-// See jobController.SetPersistError.
-// Callers with *BatchJob should use job.Controller().SetPersistError(msg).
-
 // GetPersistError returns the current persist error message in a thread-safe manner.
 func (job *BatchJob) GetPersistError() string {
 	job.mu.RLock()
 	defer job.mu.RUnlock()
 	return job.persistError
 }
-
-// SetWorkflow is owned by jobController. Per DEEP-1: BatchJob is a pure state
-// container — dependency mutation is a controller concern.
-// See jobController.SetWorkflow.
-// Callers with *BatchJob should use job.Controller().SetWorkflow(wf).
-// Production code should use the PhaseController interface.
-
-// SetBatchCfg is owned by jobController. Per DEEP-1: BatchJob is a pure state
-// container — dependency mutation is a controller concern.
-// See jobController.SetBatchCfg.
-// Callers with *BatchJob should use job.Controller().SetBatchCfg(cfg).
-
-// SetJobStatus is owned by jobController. Per DEEP-1: BatchJob is a pure state
-// container — lifecycle transitions are a controller concern.
-// See jobController.SetJobStatus.
-// Callers with *BatchJob should use job.Controller().SetJobStatus(status).
-// Production code should use the PhaseController interface.
 
 // TemplateEngine returns the job's template engine, initializing it lazily on first use.
 func (job *BatchJob) TemplateEngine() template.EngineInterface {

@@ -23,19 +23,11 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-// maxPosterVerifyBytes bounds the identity-verification snapshot: the download
-// path caps nothing, so manual-crop verification streams must not materialize
-// an unbounded same-URL-replacement body. 64 MiB covers any sane poster
-// (full-res 8 K scans stay well under this) while capping a same-URL
-// substitution at ~64 MiB per worker — under default concurrency the worst-
-// case verification footprint is bounded by ~5×64 MiB instead of ~2.5 GiB.
-// Var (not const) so tests can shrink the bound without writing big files.
+// maxPosterVerifyBytes caps manual-crop verification reads (var for tests).
 var maxPosterVerifyBytes int64 = 64 << 20
 
-// readVerificationBound reads r up to maxPosterVerifyBytes+1 bytes, enforcing
-// the verification limit *during* the read (not via a beforehand pathname
-// Stat, which a scratch-substitution writer could invalidate between checks).
-// len(out) > maxPosterVerifyBytes marks an over-limit body.
+// readVerificationBound reads at most maxPosterVerifyBytes+1 bytes so the
+// cap is enforced while streaming rather than via a racy pre-Stat.
 func readVerificationBound(r io.Reader) ([]byte, error) {
 	lr := &io.LimitedReader{R: r, N: maxPosterVerifyBytes + 1}
 	data, err := io.ReadAll(lr)
@@ -182,35 +174,10 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}
 
-	// One GET feeds every poster-producing path below — manual crop, promote,
-	// and auto crop all reuse the already-downloaded bytes, so a single-use or
-	// signed poster URL cannot be consumed twice.
+	// One GET feeds all poster paths so single-use/signed URLs are not fetched twice.
 	fullPath := uniqueTempPath(destPath, "full.tmp")
-	// Wave-42 (codex P2, PR#215): when the cropped install below returns an
-	// error carrying fsutil.ErrPublishCompleted, the staged (candidate) name
-	// could not be re-proven and may now address a FOREIGN occupant fsutil
-	// deliberately left byte-intact. The deferred scratch unlinks must then
-	// skip the candidate name — stagedRetained gates BOTH scratch legs (the
-	// candidate is fullPath when no crop applied, cropPath when it did);
-	// every other scratch cleans exactly as before. Plain failures keep the
-	// prior cleanup (stagedRetained stays "").
-	// Wave-65 (codex P2, PR#215 finding F1): BOTH scratch defers are now
-	// identity-bound exactly like the wave-62 failed-install cleanup — the
-	// scratch FileInfo is captured at the write instant (fullPath right after
-	// the download; cropPath at the crop in BOTH modes — wave-66 deepened the
-	// at-crop capture into the crop producer's identity record, see the
-	// provenance bind below) and before removal the defer SameFile-probes the
-	// name still names that record; a foreign write rotated into the
-	// crop→cleanup window is preserved byte-intact for manual cleanup instead
-	// of being destroyed by a pathname Remove.
-	// Wave-67 (codex P2, PR#215 — producer-returned records): those captures
-	// no longer run as caller-side lookups of the mutable names — the full
-	// download's record is the install's post-publish-VERIFIED identity filed
-	// on fullResult, and the crop records are the crop producers' own
-	// post-write FileInfo handed back with the result.
-	// stagedRetained's carve-outs still cover substitution / completed-publish
-	// detection (the candidate skip); the binding covers the non-retained
-	// scratch and the candidate on its plain-success/failure legs.
+	// stagedRetained skips cleanup for a candidate path that may now hold a
+	// foreign occupant; other scratch unlinks remain identity-bound.
 	stagedRetained := ""
 	var fullIdentity installedDestIdentity
 	defer func() {
@@ -233,13 +200,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		fullResult.Duration = time.Since(startTime)
 		return fullResult, err
 	}
-	// Wave-67 (codex P2, PR#215): the full download's producer record rides ON
-	// its result — the install's post-publish-verified destination identity,
-	// captured before the producer returned. No caller-side re-lookup of the
-	// mutable fullPath: a swap between producer-return and such a capture used
-	// to have the probe authenticate the substitute. The completed-despite-
-	// error (wave-41) leg files no record — an unknown identity keeps the
-	// wave-53 fail-closed posture both here and at the bind below.
+	// Use the producer's post-publish identity rather than re-statting fullPath.
 	fullIdentity = fullResult.producerIdentity
 	var verifiedSource []byte
 	if manualIntent {
@@ -289,12 +250,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 }
 
 func (d *Downloader) verifyPosterSource(fullPath string, bounds *models.CropBounds) ([]byte, *PosterRecropRequiredError) {
-	// Bound the verification allocation (codex P1-boundedness): the HTTP
-	// download has no response-size cap, so a same-URL substitution could
-	// otherwise force a multi-gigabyte in-memory snapshot merely to discover
-	// a fingerprint mismatch. The Stat gate preserves the single-snapshot
-	// guarantee (one bounded ReadFile whose bytes are both measured and
-	// cropped) without ever materializing an unbounded body.
+	// Read with a fixed byte cap so a same-URL swap cannot allocate unbounded memory.
 	verifier, openErr := d.fs.Open(fullPath)
 	if openErr != nil {
 		return nil, &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", openErr)}
@@ -318,13 +274,6 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 	cropped := false
 	if geometryUsable {
 		var cropOK bool
-		// Wave-67 (codex P2, PR#215): the crop producer hands its write leg's
-		// OWN post-write identity record back with its result — the record the
-		// install-time provenance bind authenticates against (and the
-		// scratch-defer binding), taken inside the producer before ANY
-		// install-time lookup of the name. A fallback (undecodable / aspect
-		// drift / empty rect) files no record and the name's wave-65 unknown
-		// posture (retain, never unlink on doubt) applies.
 		cropOK, cropIdentity = d.cropDownloadedPoster(verifiedSource, cropPath, bounds)
 		if cropOK {
 			fsutil.SetHiddenAttribute(d.fs, cropPath)
@@ -333,9 +282,8 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 		}
 	}
 	if !cropped && autoFallback {
-		// Auto-crop after manual verification must consume the verified byte
-		// snapshot — a scratch substitution between verify and crop must never
-		// reach the published output (codex P2 poster_recrop fallback).
+		// Consume verifiedSource when present so a scratch swap between verify
+		// and crop cannot reach the published output.
 		var cropInfo os.FileInfo
 		var cropErr error
 		if verifiedSource != nil {
@@ -348,47 +296,10 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 		}
 		fsutil.SetHiddenAttribute(d.fs, cropPath)
 		candidate = cropPath
-		// Wave-67: same producer-returned record for the auto-crop leg.
 		cropIdentity = installedIdentityFromFileInfo(cropInfo)
 	}
 
-	// Wave-47 (codex P2, PR#215 finding F1-media) as deepened by wave-48
-	// (codex P2, PR#215 finding 6): the candidate NAME is bound to the exact
-	// object downloadPoster just produced end to end. The crop writers hand
-	// back no handle, so the candidate is re-opened O_RDONLY no-follow
-	// immediately after the crop/write completes and THAT fd rides as the
-	// install provenance (bindCandidateProvenance — identity frozen from its
-	// own fstat; a failed open/fstat degrades to the wave-47 post-write
-	// no-follow capture, never a failure). installOverwriting owns the handle
-	// through every publish (the wave-29/30 bound-publish family closes it at
-	// publish adjacency and re-proves the landed destination), so a substitute
-	// rotated onto the candidate name inside the crop/write→install window is
-	// refused — before any bytes-at-dest mutation — instead of being published
-	// and confirmed as ours. Wave-53 (codex P2, PR#215 finding 2): the
-	// non-overwrite rename promote below now shares the SAME candidate-provenance
-	// binding — the bound publish re-proves the candidate name at publish
-	// adjacency, so a substitute rotated onto it inside the crop/write→promote
-	// window is refused too (the pre-shape legacy leg published by name
-	// unprovenanced). Wave-53 (codex P3, PR#215 finding 3): when both the
-	// path identity capture and the no-follow re-open fail, bindCandidateProvenance
-	// returns the typed errCandidateProvenanceUnprobeable refusal — fail CLOSED
-	// on either leg (never publish unauthenticated; nothing recorded or touched,
-	// candidate preserved for manual cleanup).
-	// Wave-66 (codex P2, PR#215 — bind the candidate to the PRODUCER'S
-	// identity): the candidate's producer record — wave-67's full-download
-	// record filed on the install's result, or the crop producers' returned
-	// post-write FileInfo — rides into BOTH the overwrite-mode bind below and
-	// the non-overwrite promote's bind
-	// (promotePosterCandidateNoReplace). bindCandidateProvenance compares its
-	// install-time Lstat AND the re-opened fd's fstat against THAT record, so
-	// a substitute rotated onto the candidate name between the producer write
-	// and the bind no longer authenticates against itself: the bind refuses
-	// typed (errStagedInputSubstituted), the substitute is preserved
-	// byte-intact, and the install/refusal posture below is unchanged.
-	// The crop source kept its original bytes; the crop itself is what gets
-	// installed, so the configured image limits apply to it. A fitted crop
-	// replaces the candidate with its own producer record (the old crop
-	// scratch is unlinked by the compressor while it still names the crop).
+	// Compress the cropped output (keeping the original crop source untouched).
 	if candidate == cropPath && cropIdentity.known && d.shouldCompressImage(MediaTypePoster, nil) {
 		if fitted, _, fittedIdentity := d.compressDownloadedImage(cropPath, destPath, cropIdentity.size, posterURL); fitted != cropPath {
 			cropPath, candidate, cropIdentity = fitted, fitted, fittedIdentity
@@ -401,10 +312,6 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 	provenance, provErr := bindCandidateProvenanceFn(d.fs, candidate, producerIdentity)
 	if provErr != nil {
 		if errors.Is(provErr, errStagedInputSubstituted) {
-			// Wave-66: the name provably stopped naming the producer-written
-			// object between the crop/download and the bind — the same
-			// retained-substitute posture as the install-time substitution
-			// refusal below, reached before installOverwriting ever ran.
 			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between the crop/write and the install-time bind); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
 		} else {
 			logging.Warnf("downloadPoster: install of %s refused — candidate %s could not be proven (path identity capture and no-follow re-open both failed); refusing to publish unauthenticated, destination untouched, candidate preserved for manual cleanup", destPath, candidate)
@@ -420,17 +327,7 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 	skipped, replaced, instErr := d.installOverwriting(ctx, candidate, destPath, ledger, provenance)
 	switch {
 	case instErr != nil:
-		// Wave-47 (codex P2, PR#215 finding F1-media): the candidate name
-		// provably stopped naming the crop/write-produced object inside the
-		// capture→install window — the staged occupant is now FOREIGN bytes.
-		// The install published nothing on the create path (the destination
-		// was never touched) and already ran the set-aside restore + journal
-		// retraction on the replace path, so the only remaining duty is
-		// retaining the candidate name: stagedRetained gates BOTH deferred
-		// scratch unlinks off it (the wave-42 retained-candidate discipline —
-		// the possibly-foreign substitute stays byte-intact for manual
-		// inspection, warn-logged, matching download()'s wave-45 refusal
-		// posture in http.go) while the non-candidate scratch still reaps.
+		// Retain candidate on substitution so a foreign file is never unlinked.
 		if errors.Is(instErr, errStagedInputSubstituted) {
 			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between crop and install); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
 			result.Error = instErr
@@ -440,21 +337,8 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 			result.Duration = time.Since(startTime)
 			return candidate, result.Error
 		}
-		// Wave-42 (codex P2, PR#215): an install error carrying
-		// fsutil.ErrPublishCompleted proves the destination WAS published
-		// with the candidate bytes — the POSIX hard-link fallback's staged
-		// cleanup could not re-prove the candidate name
-		// (fsutil.ErrPublishNoReplaceStagedUnverified: it may now address a
-		// FOREIGN occupant fsutil deliberately left byte-intact) or its
-		// unlink failed with the destination rollback failing too (wave-20).
-		// This is a completed download, never a failure: record it exactly
-		// like the success leg below (dest enters CreatedPaths through
-		// Downloaded && !Replaced, so a later revert leaves the new media
-		// behind) and NEVER remove the candidate name — unlinking there
-		// could destroy foreign bytes. The retained staged name is
-		// warn-logged for manual cleanup, matching download()'s wave-41
-		// posture in http.go. Every other error keeps the prior failure leg
-		// (both scratch names reaped by the deferred cleanups).
+		// ErrPublishCompleted means dest has the new bytes, while candidate may
+		// now address a foreign object and must be retained.
 		if fsutil.PublishCompleted(instErr) {
 			logging.Warnf("downloadPoster: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, candidate)
 			result.Downloaded = true
@@ -487,37 +371,10 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 }
 
 func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producerIdentity installedDestIdentity, existed bool, result *DownloadResult, startTime time.Time) (string, error) {
-	// overwriteExisting=false — the overwrite leg above terminated already.
-	// Wave-51 (codex P2 parity for the legacy promote): the non-overwrite
-	// promote must NEVER replace an occupied destination — 'existing
-	// artwork is never replaced outside overwrite mode' covers a racer that
-	// claimed destPath inside the download→promote window too. The
-	// pre-shape plain Rename CLOBBERED that racer on POSIX (replace
-	// semantics: its bytes destroyed, no backup, no ledger entry) while
-	// Windows's MoveFileW refused — the wave-15 classifier window on the
-	// legacy leg, plus a POSIX/Windows parity break. The promote now rides
-	// the shared no-replace primitive: a collision keeps the racer's bytes
-	// byte-intact and lands exactly the pre-download existing-artwork
-	// outcome, and the publish-completed class (the POSIX hard-link
-	// fallback's staged-residue legs) is honored like the wave-42 install
-	// path — the destination provably carries the candidate bytes and the
-	// possibly-foreign candidate name is retained for manual cleanup.
-	// Wave-53 (codex P2, PR#215 finding 2): the candidate is now bound to its
-	// validated-handle provenance BEFORE the promote publish through
-	// promotePosterCandidateNoReplace (the same bindCandidateProvenance +
-	// bound-publish discipline the overwrite install uses). A substitute
-	// rotated onto the candidate name inside the crop/write→promote window
-	// is refused (errStagedInputSubstituted) instead of being published
-	// unprovenanced — the legacy leg's last unprovenanced publish surface is
-	// closed. The both-fail refusal (finding 3) fails closed there too.
 	outcome, promoteErr := promotePosterCandidateNoReplace(d.fs, candidate, destPath, producerIdentity)
 	switch outcome {
 	case promotePosterCandidateCollision:
-		// fullResult carries the FULL download's bookkeeping: reset it to
-		// the pre-download existing-artwork outcome so the racer's
-		// destination NEVER enters CreatedPaths (a later revert would
-		// delete those foreign bytes) — exactly the early-classification
-		// leg's shape above.
+		// Reset to existing-artwork outcome so a racing file never enters CreatedPaths.
 		result.Downloaded = false
 		result.Replaced = false
 		if info, serr := d.fs.Stat(destPath); serr == nil {
@@ -561,16 +418,8 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 	}
 }
 
-// removeScratchIfStillOurs is downloadPoster's wave-65 identity-bound scratch
-// cleanup (codex P2, PR#215 finding F1), mirroring http.go's wave-62
-// failed-install cleanup: remove the scratch name ONLY when it still provably
-// names the object the caller captured at the write instant (dev/inode when
-// exposed, then size + mtime). A foreign write rotated onto the name inside
-// the crop→cleanup window is preserved byte-intact for manual cleanup
-// instead of being destroyed by a pathname Remove. An unproven/unknown
-// identity (the write never completed, or the capture failed) retains too —
-// never unlink on doubt. A name that already vanished (ENOENT) is a silent
-// no-op.
+// removeScratchIfStillOurs unlinks path only while it still matches id;
+// unknown or substituted objects are left intact for manual cleanup.
 func removeScratchIfStillOurs(fs afero.Fs, path string, id installedDestIdentity, what string) {
 	if destStillHoldsInstalledObject(fs, path, id) {
 		_ = fs.Remove(path)
@@ -592,14 +441,8 @@ func (d *Downloader) finalizePosterResult(result *DownloadResult, destPath strin
 	}
 }
 
-// cropDownloadedPoster applies the normalized review-page geometry to an
-// already-downloaded full source image and writes the cropped poster to dst.
-// Returns false when the geometry does not apply to this image (undecodable,
-// aspect drift, empty rect); the caller then falls back to the pre-geometry
-// behavior with the temp file still in place.
-// Wave-67 (codex P2, PR#215): on success the producer's own post-write
-// identity record rides back with the bool — CropPosterWithBounds'
-// producer-side capture, never a caller-side re-lookup.
+// cropDownloadedPoster crops source to dst using bounds, returning the output's
+// post-write identity on success or false to fall back when bounds do not apply.
 func (d *Downloader) cropDownloadedPoster(source []byte, dst string, bounds *models.CropBounds) (bool, installedDestIdentity) {
 	cfg, _, derr := image.DecodeConfig(bytes.NewReader(source))
 	w, h := cfg.Width, cfg.Height

@@ -55,7 +55,6 @@ type scraper struct {
 	requiredFields    []string
 }
 
-// New creates a new R18.dev scraper
 // newScraper creates a new R18.dev scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, dumpLookup models.R18DevDumpLookup, downloadProxy ...*models.ProxyConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
@@ -178,7 +177,6 @@ func (s *scraper) ScrapeURL(ctx context.Context, urlStr string) (*models.Scraper
 	return res, err
 }
 
-// ResolveDownloadProxyForHost declares R18.dev-owned media hosts for downloader proxy routing.
 func (s *scraper) GetURL(ctx context.Context, id string) (string, error) {
 	normalized := normalizeID(id)
 	return fmt.Sprintf(apiURL, normalized), nil
@@ -210,8 +208,6 @@ func isRetryExhaustedRateLimit(err error) bool {
 	return ok && (se.StatusCode == http.StatusTooManyRequests || se.StatusCode == http.StatusServiceUnavailable)
 }
 
-// doRequestWithRetry performs an HTTP request with retry logic for rate limiting
-// doRequestWithRetryCtx performs an HTTP request with retry logic for rate limiting and context support
 func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty.Response, error) {
 	var resp *resty.Response
 	var err error
@@ -251,11 +247,6 @@ func (s *scraper) doRequestWithRetryCtx(ctx context.Context, url string) (*resty
 	return resp, err
 }
 
-// contentIDURLResolver resolves a JAV ID to the R18.dev content-ID URL.
-// This seam separates the "resolve URL" decision from the "fetch → parse" execution,
-// making the search flow testable without HTTP calls.
-
-// r18ContentIDResolver implements contentIDURLResolver using the R18.dev API.
 type r18ContentIDResolver struct {
 	scraper *scraper
 }
@@ -268,26 +259,8 @@ func (r *r18ContentIDResolver) ResolveURL(ctx context.Context, id string) (strin
 func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string) (string, bool, error) {
 	s := r.scraper
 
-	// The local r18.dev dump is consulted once, up front, by Search via
-	// searchFromDump (full-metadata hit or content-id candidate resolution).
-	// By the time this resolver runs, both dump paths have missed, so there is
-	// no point re-querying the dump here — fall straight through to HTTP
-	// resolution. ResolveURL is only called from Search, so it never runs
-	// before searchFromDump.
-
-	// Step 1: Try to lookup content_id using dvd_id with multiple ID variations.
-	// Only an EXACT dvd_id match is trusted immediately. When the dvd_id= endpoint
-	// returns a movie whose dvd_id field is null (r18.dev fell back to a fuzzy
-	// content_id match), record it as a last-resort candidate and defer to
-	// resolveByContentIDVariations below.
-	//
-	// This is necessary because r18.dev sometimes has multiple content_ids that
-	// all claim the same dvd_id (a data-quality bug on their side). The dvd_id=
-	// endpoint may return any of them. resolveByContentIDVariations tries the
-	// known DMM prefixes for the series in canonical order (e.g. "118" before
-	// "436" for the "abf" series), so it picks the canonical product rather
-	// than a mislabeled one. See ABF-030: dvd_id=abf030 returns the mislabeled
-	// 436abf00030 compilation, but the real movie is 118abf030.
+	// Only trust an exact dvd_id match immediately; null-dvd_id fuzzy hits wait
+	// behind canonical content-ID prefix variations (some series share duplicate dvd_ids).
 	idVariations := []string{
 		normalizeIDWithoutStripping(id),
 		normalizeID(id),
@@ -378,19 +351,7 @@ func (r *r18ContentIDResolver) resolveURLWithErr(ctx context.Context, id string)
 		}
 	}
 
-	// Step 2: Try content-ID variations. This tries the known DMM prefixes
-	// for the series in canonical order, so it resolves to the canonical
-	// product even when the dvd_id= endpoint returned a mislabeled duplicate.
-	//
-	// Known limitation: for multi-prefix series where multiple prefixes produce
-	// 200 responses with the same series+number (e.g. "ap" with prefixes ["", "1"]),
-	// variationCoreMatches accepts the first 200 that core-matches. The prefix
-	// table order determines which prefix wins. This is the same tradeoff as
-	// ABF-030 (prefixes ["118", "436"]): the canonical order ensures the correct
-	// product is found first. If the table order is wrong for a series, the
-	// wrong prefix's 200 could be accepted. The fuzzy content_id from Step 1
-	// is NOT tried first because it may itself be a non-canonical prefix
-	// (e.g. 436abf00030 for ABF-030) that core-matches but is a different product.
+	// Step 2: try canonical DMM prefixes before any fuzzy null-dvd_id match.
 	contentIDURL, err := s.resolveByContentIDVariations(ctx, id)
 	if err != nil {
 		return "", false, err
@@ -581,18 +542,9 @@ func (s *scraper) parseResponse(ctx context.Context, data *r18Response, sourceUR
 	return result, nil
 }
 
-// resolveIDs determines the movie ID from DVDID or ContentID. With a null
-// dvd_id, an H/HD remaster content id derives its display ID: H/HD cids keep
-// the display number (1rct00156h is RCT-156H), and the admitting guards
-// (cidMatchesRemasterFuzzyQuery / markerVariationAccept) have already bound
-// the cid's number to the query's display number, so the derived identity is
-// verified rather than a synthesized echo — without it an R18-only scrape
-// would succeed with no identity to aggregate or organize. AI content ids
-// stay unset: r18.dev AI cid numbers are slot numbers, not display numbers
-// (dv00899ai is DV-818-AI), so deriving would fabricate a wrong ID; that
-// path publishes only the dvd_id the response itself supplies. Unresolved
-// prefixed T/T28 cids likewise need an actual dvd_id to establish their series
-// boundary; they must never inherit a guessed T28 identity from the parser.
+// resolveIDs derives a display ID from dvd_id or content_id.
+// AI and unresolved T/T28 content IDs require an explicit dvd_id because their
+// numeric parts are not reliable display numbers.
 func resolveIDs(data *r18Response) string {
 	return resolveMovieID(data.DVDID, data.ContentID)
 }
@@ -883,14 +835,6 @@ func stripDMMPrefix(id string) string {
 	return id
 }
 
-// resolveByContentIDVariations tries multiple content-id format variations when dvd_id lookup fails.
-// Some titles (digital-only releases) have null dvd_id, so the dvd_id endpoint returns 404.
-// We construct content_id variations (with DMM prefix, zero-padded) and try the combined endpoint.
-//
-// Each 200 response is validated: the returned content_id or dvd_id must core-match the
-// requested id (same series + number) before the variation is accepted. This guards against
-// r18.dev returning a 200 for a different movie that happens to share a prefix slot, so the
-// result does not depend solely on global prefix-table ordering.
 func isAbortableResolutionStatus(status int) bool {
 	return status == http.StatusForbidden ||
 		status == http.StatusUnavailableForLegalReasons ||

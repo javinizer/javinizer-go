@@ -24,16 +24,12 @@ import (
 // Unexported — only the composition root (Workflow) uses it.
 type applyOrchestrator interface {
 	Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult, error)
-	// planDuplicatePriming runs ONLY the organize step's planning half
-	// (read-only) so the apply phase can prime each sorted batch item's
-	// duplicate claim before worker fan-out (#240 finding A).
+	// planDuplicatePriming runs read-only organize planning to prime duplicate claims before fan-out.
 	planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error)
 }
 
-// applyOrchImpl owns the 6-step Apply sequence: revert begin, organize, merge, DisplayTitle,
-// download, NFO, revert complete. runDownload/runNFO nil-check wrappers are
-// eliminated — the orchestrator always receives real dependencies (or no-ops), so nil-checks
-// are honest checks for optional features, not defensive nil guards.
+// applyOrchImpl runs the Apply pipeline (revert begin, organize, merge,
+// DisplayTitle, download, NFO, revert complete).
 type applyOrchImpl struct {
 	fs               afero.Fs
 	organizer        organizer.OrganizerInterface
@@ -122,9 +118,7 @@ func (o *applyOrchImpl) executeSteps(
 	return nil, nil
 }
 
-// Execute runs the 6-step Apply sequence. Per CONTEXT.md: Apply is NOT atomic — if
-// organize succeeds but download or NFO generation fails, files have already been moved.
-// The caller must handle partial results.
+// Execute runs the non-atomic Apply pipeline; callers handle partial results.
 func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -213,23 +207,8 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		nfoPath:        "",
 	}
 
-	// onStepFail produces the partial ApplyResult and wraps the error,
-	// completing the revert log on failure with the partial state so any
-	// filesystem mutations already performed (e.g. an organize that moved
-	// the file) are recorded for revert. Passing nil here would blank
-	// NewPath and leave a moved file non-revertable (regression vs main,
-	// which persisted NewPath inline within OrganizeTask.Execute).
-	// codex PR #241 batch-2 F1/F2: an organize-step failure that produced NO
-	// OrganizeResult is a pre-publication terminal by construction — plan
-	// errors, validation/conflict rejections (incl. unauthorized intra-batch
-	// duplicates), and context aborts all return (nil, err) from Organize
-	// before any execute — and a strategy failure marked
-	// OrganizeResult.PrePublication published nothing either. The Begin row
-	// already exists, so the marker flows to CompleteFailed and the returned
-	// result: the row finalizes completed-noop (nothing to unwind) instead of
-	// lingering failed-with-empty-NewPath — whose "" anchor the reverter
-	// probes as anchor_missing forever, holding the batch off fully-reverted —
-	// or worse, journaling a shared intent path a promoted claimant publishes.
+	// Record partial state on failure so completed mutations remain revertable.
+	// An organize failure with no result (or PrePublication) wrote nothing.
 	onStepFail := func(stepName string, failMsg string, stepErr error, stepsSoFar stepCompletion) onStepFailResult {
 		prePub := artifact != nil || (stepName == string(progress.ProgressStepOrganize) && (state.organizeResult == nil || state.organizeResult.PrePublication))
 		if artifact != nil {
@@ -314,19 +293,8 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		stepNFO,
 	}
 
-	// codex P1 (PR #241): duplicate-ownership gate at the step-loop boundary.
-	// An authorized intra-batch duplicate (ForceUpdate) SKIPPED its move, and
-	// its OrganizeResult.FolderPath/NewPath name the WINNER's shared
-	// destination for display only. Running merge/download/NFO from here would
-	// aim those writes at the winner's folder while the winner's own pipeline
-	// produces the same artifacts — both workers concurrently writing/
-	// truncating ONE NFO (or media shared by different logical IDs) — and
-	// would journal those shared generated paths onto the loser's revert row,
-	// so reverting the loser would DELETE the winner's artifacts. Once the
-	// organize step lands DuplicateSkipped, EVERY remaining output step is
-	// skipped: only the destination owner produces and journals ancillary
-	// outputs. The duplicate warning surface is untouched — it rides back on
-	// OrganizeResult.Warnings.
+	// Stop downstream writes after DuplicateSkipped so only the destination owner
+	// writes and journals ancillary artifacts.
 	dupGate := func() bool {
 		return state.organizeResult != nil && state.organizeResult.DuplicateSkipped
 	}
@@ -420,29 +388,8 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 	}, nil
 }
 
-// planDuplicatePriming computes the organize plan for cmd WITHOUT executing
-// it, mirroring stepOrganize's command assembly. Plans that cannot register
-// a claim — organize skipped, plan error, or an organizer lacking the
-// read-only planning seam — yield no priming; the item's worker then skips
-// execution or fails with the identical plan error.
-//
-// codex r2 P2: a claim is returned ONLY for a plan that proves executable at
-// priming time — PrimeBatch never releases a failed owner on its own, so a
-// claimant whose source already vanished would otherwise own the canonical
-// key for the whole run and block (or, under ForceUpdate, ghost-skip) every
-// valid later claimant. The priming seam therefore pairs the read-only
-// planner with PlanSourceExists; a claimant failing the existence check
-// registers nothing and the next valid sorted claimant takes the key. A
-// source vanishing AFTER priming is covered by the tracker's release on
-// organize failure (see Organizer.Organize).
-//
-// codex P2 (PR #241 F1): the existence check covers STATIONARY residents
-// too — an unverified WillMove=false plan would otherwise park a born-
-// settled ghost claim on its canonical key, rejecting (or authorized-
-// skipping) every mover of the run behind a destination nothing fills.
-// Verified-before-parking is the primary defense; the resident's own
-// Organize failure releasing its parked claim covers the residual
-// priming→worker vanish window.
+// planDuplicatePriming plans cmd without executing it, returning a claim only
+// when PlanSourceExists confirms the source (including stationary residents).
 func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error) {
 	if cmd.Organize.Skip || o.organizer == nil {
 		return organizer.DuplicatePriming{}, nil
@@ -677,10 +624,7 @@ func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID Ope
 			downloadMovie = state.scrapedMediaURLs.overlay(downloadMovie)
 		}
 	}
-	// R7-3/R12-2: media install into the organizer's leaf folder — seed it
-	// as the discovery root pre-download; a DESTRUCTIVE run must never
-	// proceed with an unseeded discovery path (the startup sweep would be
-	// blind to a pre-journal crash window there).
+	// Seed the leaf folder pre-download so startup sweeps can discover overwrite backups.
 	if rl, ok := o.revertLog.(*dbRevertLog); ok && opID != "" && state.finalDir != "" && state.artifact == nil {
 		if sErr := rl.seedRoot(ctx, opID, state.finalDir); sErr != nil && cmd.OverwriteExistingMedia {
 			return fmt.Errorf("discovery-root seed failed for overwrite run: %w", sErr)
@@ -714,9 +658,7 @@ func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID Ope
 	}
 	state.downloadPaths = outcome.CreatedPaths
 	steps.Downloaded = true
-	// codex r9 P1: worker-side marker clearing keys off Steps.PosterVerified,
-	// not Downloaded — a cover/trailer-only or dedup-skipped apply must NOT be
-	// treated as proof that the recrop verification passed.
+	// Key marker clearing on PosterVerified rather than Downloaded.
 	for _, r := range outcome.Results {
 		if r.Type == downloader.MediaTypePoster && r.Downloaded && !r.Skipped && r.Error == nil {
 			steps.PosterVerified = true
@@ -798,12 +740,8 @@ type applyPipelineState struct {
 	operationID      OperationID
 }
 
-// completeRevertLogWithState marks an in-progress revert operation as failed,
-// passing the partial pipeline state so filesystem mutations already performed
-// (e.g. an organize that moved the file) are recorded for revert. The record is
-// marked RevertStatusFailed but retains NewPath, allowing revert to locate the
-// moved file. Per CONTEXT.md: called on error paths to prevent orphaned
-// RevertStatusApplied records while keeping revert actionable.
+// completeRevertLogWithState marks an in-progress revert operation failed while
+// retaining partial mutation state so revert stays actionable.
 func (o *applyOrchImpl) completeRevertLogWithState(ctx context.Context, opID OperationID, state *applyPipelineState, prePublication bool) {
 	if err := o.completeRevertLogWithStateErr(ctx, opID, state, prePublication); err != nil {
 		resolveLogger(o.logger).Warnf("[workflow] RevertLog.CompleteFailed error for %s: %v", opID, err)
@@ -842,12 +780,7 @@ func (o *applyOrchImpl) completeFailedRevertLog(ctx context.Context, opID Operat
 	return o.revertLog.CompleteFailed(cleanupCtx, opID, partial)
 }
 
-// beginRevertLog starts a revert log entry before filesystem mutation.
-// Per CONTEXT.md: Begin must be called BEFORE any filesystem mutation.
-// Begin is a pure DB write; CaptureSnapshot reads NFO separately.
-// replacementRecorder arms the downloader's revert ledger only when the
-// operation rows are durably journalled — the no-op recorder would accept
-// replacements silently, so it must never arm a destructive overwrite.
+// replacementRecorder returns rl only for durable DB-backed revert logs.
 func replacementRecorder(rl RevertLog) downloader.ReplacementRecorder {
 	if _, ok := rl.(*dbRevertLog); !ok {
 		return nil
@@ -855,20 +788,8 @@ func replacementRecorder(rl RevertLog) downloader.ReplacementRecorder {
 	return rl
 }
 
-// Returns an empty OperationID with no error when revert logging is disabled.
-// A configured logger's failed Begin is fatal for destructive apply work: no
-// filesystem step may run without a committed inverse in the ledger.
-//
-// #245: dry-run never starts journal writing at all — a dry-run plan mutates
-// nothing, so Begin's pre-record would sit in the real revert ledger as an
-// 'applied' phantom row for a planned-but-unexecuted organize. Returning the
-// empty OperationID rides the existing downstream guards instead of needing
-// dry-run branches there: Complete and completeRevertLogWithState are gated
-// on opID != "", no database row exists for CaptureSnapshot to fetch, and the
-// downloader's seedRoot/RecordReplacement lanes are unreachable with output
-// steps disabled. dbRevertLog's Complete/CompleteFailed additionally treat an
-// empty or unparsable OperationID as a nil-error no-op, so a skipped Begin
-// can never make a later completion throw.
+// beginRevertLog starts a revert log entry before any filesystem mutation.
+// Returns "" with nil error when revert logging is disabled or in DryRun mode.
 func (o *applyOrchImpl) beginRevertLog(ctx context.Context, cmd ApplyCmd) (OperationID, error) {
 	if o.revertLog == nil || cmd.DryRun {
 		return "", nil

@@ -17,24 +17,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// ---------------------------------------------------------------------------
-// APIRuntime — lifecycle manager for the API layer
-//
-// Owns hot-reload, cache invalidation, and factory lifecycle. Handlers receive
-// APIDeps through narrow group interfaces; only server.go, routes.go, and the
-// config-reload handler see APIRuntime. This split gives each struct a single
-// responsibility:
-//
-//   - APIDeps: pure DI container (what handlers need to do their job)
-//   - APIRuntime: lifecycle manager (how the server starts, reloads, and shuts down)
-//
-// APIRuntime wraps APIDeps rather than embedding it, so callers cannot
-// accidentally reach lifecycle methods through the DI container.
-// ---------------------------------------------------------------------------
-
-// lazyValue encapsulates double-checked locking for a lazily-initialized value.
-// Per S-7: extracted so that the pattern isn't duplicated per factory type.
-// The isEmpty function determines whether the cached value is considered unset.
+// lazyValue provides double-checked locking for a lazily-initialized value.
 type lazyValue struct {
 	value   any
 	gen     uint64
@@ -82,81 +65,39 @@ func (lv *lazyValue) Invalidate() {
 	lv.mu.Unlock()
 }
 
-// APIRuntime manages the lifecycle of API-layer components that change at runtime.
-// It holds a reference to APIDeps and is the only type authorized to mutate
-// config-coupled state (APIConfig snapshots, workflow factories, runtime state).
+// APIRuntime owns hot-reload, cache invalidation, and factory lifecycle for APIDeps.
 //
-// the mutable state that was previously on APIDeps has been moved
-// here so that APIDeps is truly read-only after construction. All mutations go
-// through APIRuntime methods.
-//
-// Lock ordering: reloadMu → CoreDeps.mu (and reloadMu → lazyValue.mu,
-// reloadMu → apiMu, reloadMu → RuntimeState.mu). apiMu is a leaf lock that
-// protects only the Runtime pointer and never acquires another lock. Never
-// hold CoreDeps.mu while acquiring reloadMu, or deadlock may result.
+// Lock ordering: reloadMu -> CoreDeps.mu, lazyValue.mu, apiMu, RuntimeState.mu.
+// apiMu is a leaf lock protecting Runtime. Never acquire reloadMu while holding CoreDeps.mu.
 type APIRuntime struct {
 	deps *APIDeps
 
-	// apiMu protects the Runtime pointer below. It is intentionally separate
-	// from reloadMu: Runtime is set once at init and read on the request path,
-	// while reloadMu serializes hot-reload publication. Keeping them split means
-	// a Runtime read never blocks on an in-progress reload.
+	// apiMu protects Runtime separately from reloadMu so reads do not block on reloads.
 	apiMu sync.RWMutex
 
-	// reloadMu serializes hot-reload publication so the three config-coupled
-	// holders — CoreDeps (cfg+registry), apiCfg, and the cached factory caches —
-	// are published as one atomic unit. Readers that need a consistent view
-	// across these holders take a snapshot via Snapshot() (reloadMu.RLock),
-	// which prevents them from observing a mix of old/new state mid-reload.
+	// reloadMu publishes CoreDeps, apiCfg, reloadGen, and factory invalidations atomically.
 	reloadMu sync.RWMutex
 
-	// apiCfg holds the narrow API-layer config snapshot.
-	// Rebuilt on every config hot-reload via ConfigFromAppConfig under reloadMu.
 	apiCfg APIConfig
 
-	// diskConfigSnapshot is the pre-env-overrides config as last read from disk.
-	// Owned by APIRuntime so the config-update service can preserve redacted
-	// secrets without re-reading the file on every save. Updated atomically
-	// under reloadMu alongside a config publication.
+	// diskConfigSnapshot retains the pre-env-override config last read from disk
+	// so config saves can preserve redacted secrets without re-reading disk.
 	diskConfigSnapshot *config.Config
 
-	// reloadGen is bumped under reloadMu on every config publication (reload /
-	// SetConfig). RuntimeSnapshot captures it so its factory accessors can tell
-	// whether a reload has landed since the snapshot was taken: a generation
-	// match means the shared caches are still valid for this snapshot, while a
-	// mismatch means the caches may hold a newer epoch and must not be served.
-	// Comparing generations is more robust than cfg-pointer equality, which
-	// misses a reload that reuses the same *config.Config with a new registry.
+	// reloadGen increments on every config publication so RuntimeSnapshot can
+	// detect mid-request reloads even when a *config.Config pointer is reused.
 	reloadGen uint64
 
-	// workflowFactory caches the shared dependency sub-graph (scraper, matcher,
-	// organizer, downloader, NFO generator, template engine, scanner, poster
-	// generator). Nil until first access; niled on config reload so the next
-	// call rebuilds from fresh config/registry.
-	//
-	// Per DEEP-8: a single cached factory replaces the former triple cache.
-	// The factory supports all workflow modes (NewWorkflow, NewScrapeOnlyWorkflow,
-	// NewScanOnlyWorkflow) so separate cached instances are unnecessary.
 	workflowFactory *lazyValue
-
-	// batchJobFactory caches the BatchJobFactory used for constructing batch
-	// jobs and phase configurations. Nil until first access; niled on config
-	// reload so the next call rebuilds from fresh config/matcher/posterGen.
 	batchJobFactory *lazyValue
 
 	profileCacheMu   sync.RWMutex
 	profileSnapshots map[string]*profileSnapshotEntry
 
-	// Runtime holds the mutable server runtime components (WebSocket hub, etc.).
+	// Runtime holds mutable server runtime components (WebSocket hub, etc.).
 	Runtime *RuntimeState
 
-	// reloadPauseAfterRegistry and reloadPauseAfterAPICfg are test-only seams
-	// that pause the reloader so race tests can probe publication consistency.
-	// They fire AFTER the atomic reloadMu publication block, so a paused
-	// reloader exposes a fully consistent post-publish state. Before the fix
-	// they fired inside the non-atomic windows and observed split-brain state;
-	// they remain as regression guards against reintroducing non-atomic
-	// publication. Nil in production — checked and skipped on the reload path.
+	// Test-only seams invoked after atomic reloadMu publication; nil in production.
 	reloadPauseAfterRegistry func()
 	reloadPauseAfterAPICfg   func()
 
@@ -164,21 +105,13 @@ type APIRuntime struct {
 	offlineNameSyncState
 	offlineScrapeEvidenceState
 
-	// startupSweep is configured during bootstrap and started by the API server
-	// after bootstrap has returned. Once makes the startup repair one-shot even
-	// if a caller constructs the router more than once for the same runtime.
+	// startupSweepOnce ensures the bootstrap repair sweep runs at most once per runtime.
 	startupSweepOnce sync.Once
 	startupSweep     func()
 }
 
-// NewAPIRuntime creates an APIRuntime that manages the given APIDeps.
-// It takes ownership of the built-in TokenStore cleanup worker; call Shutdown
-// when done. Shared users must coordinate their lifetime: the first Shutdown
-// stops periodic token reclamation for all of them. Dependencies must not be
-// replaced after runtime use begins.
-// Per DEEP-2: the back-reference on APIDeps has been removed; callers that
-// need both DI and lifecycle access hold *APIRuntime directly and call
-// rt.Deps() for the immutable container.
+// NewAPIRuntime creates an APIRuntime owning the built-in TokenStore cleanup worker.
+// Call Shutdown when done; dependencies must not be replaced after use begins.
 func NewAPIRuntime(deps *APIDeps) *APIRuntime {
 	r := &APIRuntime{deps: deps}
 	r.workflowFactory = newLazyValue(r.buildWorkflowFactoryLocked, func(v any) bool { return v == nil })
@@ -186,16 +119,12 @@ func NewAPIRuntime(deps *APIDeps) *APIRuntime {
 	return r
 }
 
-// Deps returns the underlying APIDeps for DI wiring (route registration, etc.).
-// This is the controlled escape hatch — callers that need the DI container
-// but not lifecycle methods should use this.
+// Deps returns the underlying APIDeps for DI wiring.
 func (r *APIRuntime) Deps() *APIDeps {
 	return r.deps
 }
 
-// InitAPIConfig initializes the APIConfig from the current config.
-// Must be called once after APIDeps is constructed, before any handler runs.
-// This is called automatically by NewServer.
+// InitAPIConfig initializes apiCfg from CoreDeps before handlers run.
 func (r *APIRuntime) InitAPIConfig() {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
@@ -215,16 +144,8 @@ func (r *APIRuntime) EnsureRuntime() *RuntimeState {
 	return r.Runtime
 }
 
-// ReplaceReloadable is defined in hot_reload.go.
-
-// GetAPIConfig returns the current narrow API config snapshot (thread-safe).
-// Concurrent handlers see a consistent snapshot, not partial writes,
-// because the entire struct is swapped under reloadMu during reload.
-//
-// Note: GetAPIConfig is safe per-call, but a handler that reads GetAPIConfig
-// and then separately reads the workflow factory can still observe a reload
-// landing between the two calls. Such handlers must use Snapshot() to pin a
-// consistent view across all config-coupled holders for the request lifetime.
+// GetAPIConfig returns the current APIConfig snapshot.
+// Callers combining APIConfig with other config-coupled state should use Snapshot().
 func (r *APIRuntime) GetAPIConfig() APIConfig {
 	r.reloadMu.RLock()
 	cfg := r.apiCfg
@@ -240,20 +161,7 @@ func (r *APIRuntime) GetRuntime() *RuntimeState {
 	return rt
 }
 
-// RuntimeSnapshot is a consistent point-in-time view of the three config-coupled
-// holders published atomically under reloadMu during hot-reload: the application
-// config, the scraper registry, and the narrow APIConfig snapshot.
-//
-// A handler that needs to read more than one of these for a single request must
-// take a Snapshot() once and read from it, rather than calling the individual
-// accessors (GetAPIConfig, CoreDeps.GetConfig, getWorkflowFactory) separately —
-// otherwise a reload landing between calls can yield a mix of old/new state.
-//
-// The captured cfg and registry pointers are the values installed by the last
-// completed reload; they remain valid to use even after a subsequent reload
-// publishes newer ones (Go GC keeps them alive). Phase 3 will add gen-gated
-// factory accessors on this type so a snapshot's factory is always built from
-// the snapshot's own cfg/registry rather than a fresher CoreDeps.
+// RuntimeSnapshot captures config, registry, and apiCfg from a single reload epoch.
 type RuntimeSnapshot struct {
 	rt                     *APIRuntime
 	cfg                    *config.Config
@@ -275,10 +183,7 @@ func (s *RuntimeSnapshot) APIConfig() APIConfig { return s.apiCfg }
 // Registry returns the scraper registry captured in this snapshot.
 func (s *RuntimeSnapshot) Registry() *scraperutil.ScraperRegistry { return s.registry }
 
-// RT returns the underlying APIRuntime. Use this only for immutable DI access
-// (Deps(), ServerCtx(), GetRuntime()) that is not config-coupled; for
-// config-coupled reads use the snapshot's own accessors so they stay consistent
-// with the captured epoch.
+// RT returns the underlying APIRuntime for non-config-coupled DI access only.
 func (s *RuntimeSnapshot) RT() *APIRuntime { return s.rt }
 
 // DownloadProxyResolvers returns registered scrapers that resolve per-host media proxies, ordered by scraper priority.
@@ -289,10 +194,7 @@ func (s *RuntimeSnapshot) DownloadProxyResolvers() []models.DownloadProxyResolve
 	return s.registry.CollectDownloadProxyResolvers(s.apiCfg.ScraperPriority)
 }
 
-// Snapshot captures a consistent view of the config-coupled runtime state by
-// reading all three holders under a single reloadMu.RLock. Use this for request
-// paths that combine reads of config, registry, and APIConfig; it guarantees
-// they all originate from the same reload epoch.
+// Snapshot captures config, registry, and apiCfg under a single reloadMu.RLock.
 func (r *APIRuntime) Snapshot() *RuntimeSnapshot {
 	r.reloadMu.RLock()
 	defer r.reloadMu.RUnlock()
@@ -313,20 +215,9 @@ func (r *APIRuntime) Snapshot() *RuntimeSnapshot {
 	}
 }
 
-// WorkflowFactory returns a WorkflowFactory consistent with this snapshot.
-//
-// If no reload has landed since the snapshot was taken (reloadGen unchanged),
-// the shared lazy cache is reused — the cache is only populated/invalidated
-// under reloadMu, and holding reloadMu.RLock here prevents a reload from
-// invalidating it mid-read, so the cached factory was necessarily built from
-// the snapshot's config. This keeps the hot path (cache hit) cheap.
-//
-// If a reload has landed (generation differs), the shared cache may now hold a
-// factory built from a newer config. Rather than serve a mismatched factory,
-// this builds a fresh factory from the snapshot's captured cfg/registry WITHOUT
-// caching it — caching a stale-epoch build would stomp the newer cache. This
-// rebuild only happens on a request that straddles a reload (rare), so the perf
-// cost is bounded.
+// WorkflowFactory returns a factory for this snapshot's reload epoch.
+// If a reload landed since Snapshot(), it builds an uncached factory from the
+// snapshot's cfg/registry so callers never observe mixed epochs.
 func (s *RuntimeSnapshot) WorkflowFactory() (*workflow.WorkflowFactory, error) {
 	if s.ProfileID() != "" {
 		if s.profileWorkflowFactory == nil {
@@ -407,22 +298,9 @@ func newMatcherFromAPIConfig(apiCfg APIConfig) matcher.MatcherInterface {
 	return mat
 }
 
-// BatchJobFactory constructs a BatchJobFactory consistent with this snapshot.
-//
-// Hot path (no reload since the snapshot): reuses the shared lazy cache under
-// reloadMu.RLock — matching WorkflowFactory()'s generation check — so
-// SetReconstructionDeps (which iterates every job in the store) runs once per
-// reload epoch, not once per request. Only when a reload has landed mid-request
-// does this build fresh from snap.APIConfig()/PosterGen()/Matcher() without
-// caching, so a stale-epoch request still gets a consistent factory without
-// poisoning the newer cache.
-//
-// The stale-epoch fresh build deliberately does NOT call SetReconstructionDeps:
-// that mutates the shared JobStore and every reconstructed job, so a stale
-// request could otherwise roll current jobs back to old Matcher/PosterGen/
-// BatchCfg after the new epoch was published. Reconstruction hydration stays on
-// the current-epoch lazy build path (buildBatchJobFactoryLocked), which is always
-// up-to-date by definition.
+// BatchJobFactory returns a BatchJobFactory for this snapshot's reload epoch.
+// Stale-epoch builds skip caching and SetReconstructionDeps so they cannot
+// overwrite newer cached state or roll back reconstructed jobs.
 func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	if s.ProfileID() != "" {
 		return s.profileBatchJobFactory
@@ -443,10 +321,7 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	if sameEpoch {
 		return nil
 	}
-	// Reload landed between snapshot and here: build fresh from the snapshot's
-	// own apiCfg/PosterGen/Matcher so the factory is internally consistent with
-	// snap.APIConfig(). Not cached, and does NOT call SetReconstructionDeps —
-	// see the doc comment above.
+	// Reload landed: build fresh without caching or calling SetReconstructionDeps.
 	posterGen := s.PosterGen()
 	if posterGen == nil {
 		logging.Error("snapshot.BatchJobFactory: workflow factory PosterGen is nil — cannot construct batch job factory without it")
@@ -464,11 +339,7 @@ func (s *RuntimeSnapshot) BatchJobFactory() worker.BatchJobFactoryInterface {
 	)
 }
 
-// NewSnapshotForTesting builds a RuntimeSnapshot without requiring a configured
-// CoreDeps, for tests that exercise resolution paths (e.g. apply-config
-// builders) with a nil/zero-config runtime. The cfg/registry fields are left
-// nil; callers that need WorkflowFactory() should configure a real runtime and
-// use Snapshot() instead.
+// NewSnapshotForTesting builds a RuntimeSnapshot without CoreDeps for unit tests.
 func NewSnapshotForTesting(rt *APIRuntime, apiCfg APIConfig) *RuntimeSnapshot {
 	return &RuntimeSnapshot{rt: rt, apiCfg: apiCfg}
 }
@@ -478,10 +349,7 @@ func (r *APIRuntime) buildWorkflowFactoryLocked() any {
 	return buildWorkflowFactoryFrom(r.deps.CoreDeps.GetConfig(), r.deps.CoreDeps.GetRegistry(), r.deps.Repos)
 }
 
-// buildWorkflowFactoryFrom constructs a WorkflowFactory from the given cfg/registry/repos.
-// Shared by the lazy cache build path (buildWorkflowFactory) and the snapshot path
-// (RuntimeSnapshot.WorkflowFactory), which builds from its captured cfg/registry when
-// a reload has invalidated the shared cache mid-request.
+// buildWorkflowFactoryFrom constructs a WorkflowFactory from cfg/registry/repos.
 func buildWorkflowFactoryFrom(cfg *config.Config, registry *scraperutil.ScraperRegistry, repos database.Repositories) any {
 	factory, err := workflow.NewWorkflowFactoryFromRepos(cfg, registry, repos)
 	if err != nil {
@@ -494,13 +362,7 @@ func buildWorkflowFactoryFrom(cfg *config.Config, registry *scraperutil.ScraperR
 	return factory
 }
 
-// getWorkflowFactory returns the cached WorkflowFactory, constructing it on first access.
-// the factory caches the shared sub-graph so that per-request Workflow
-// construction only creates a fresh RevertLog (varying by JobID).
-//
-// Per DEEP-8: a single cached factory replaces the former triple cache. The factory
-// supports all workflow modes — callers use NewWorkflow, NewScrapeOnlyWorkflow, or
-// NewScanOnlyWorkflow on the same factory instance.
+// getWorkflowFactory returns the cached WorkflowFactory, building it on first access.
 func (r *APIRuntime) getWorkflowFactory() (*workflow.WorkflowFactory, error) {
 	r.reloadMu.RLock()
 	defer r.reloadMu.RUnlock()
@@ -527,14 +389,9 @@ func (r *APIRuntime) GetWorkflow() workflow.WorkflowInterface {
 	return wf
 }
 
-// buildBatchJobFactoryLocked constructs and hydrates a factory while the caller holds reloadMu.
-//
-// Per W-3: retrieves the PosterGenerator from the cached WorkflowFactory instead of
-// constructing a new ScrapePosterGenerator, collapsing the construction site.
+// buildBatchJobFactoryLocked constructs a BatchJobFactory and hydrates
+// reconstructed jobs while the caller holds reloadMu.
 func (r *APIRuntime) buildBatchJobFactoryLocked() any {
-	// Per W-3: the factory must always be available when the API layer runs
-	// (API server starts after bootstrapping). If PosterGen is nil, return nil
-	// to signal failure rather than constructing a new one outside the factory.
 	var posterGen poster.PosterGenerator
 	if f := r.workflowFactory.Get(); f != nil {
 		posterGen = f.(*workflow.WorkflowFactory).PosterGen()
@@ -547,10 +404,6 @@ func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 	matcher := newMatcherFromAPIConfig(r.apiCfg)
 	workerBatchCfg := workerBatchConfigFromAPIConfig(r.apiCfg)
 
-	// Re-hydrate reconstructed jobs with infrastructure deps (matcher, posterGen,
-	// batchCfg) that were not available at JobStore construction time. This
-	// ensures jobs loaded from DB on startup can run apply/rescrape with the
-	// correct BatchCfg (e.g. NFOEnabled) and PosterGen after restart.
 	r.deps.JobStore.SetReconstructionDeps(matcher, posterGen, workerBatchCfg)
 
 	return worker.NewBatchJobFactory(
@@ -563,17 +416,12 @@ func (r *APIRuntime) buildBatchJobFactoryLocked() any {
 	)
 }
 
-// NewMatcher constructs a matcher.MatcherInterface from the current APIConfig snapshot.
-// This keeps matcher construction knowledge in the deps layer so that API handlers
-// don't need to import the matcher package directly.
-// Returns nil if the matcher cannot be created (e.g., invalid regex pattern).
+// NewMatcher constructs a MatcherInterface from the current APIConfig snapshot.
 func (r *APIRuntime) NewMatcher() matcher.MatcherInterface {
 	return newMatcherFromAPIConfig(r.GetAPIConfig())
 }
 
-// GetBatchWorkflow constructs the workflow used by a batch job.
-// Delegates to the cached workflow factory. Returns an error if the factory
-// cannot be created (e.g., missing DB or registry).
+// GetBatchWorkflow constructs a per-job workflow from the cached factory.
 func (r *APIRuntime) GetBatchWorkflow(jobID string) (workflow.WorkflowInterface, error) {
 	factory, err := r.getWorkflowFactory()
 	if err != nil {
@@ -582,10 +430,7 @@ func (r *APIRuntime) GetBatchWorkflow(jobID string) (workflow.WorkflowInterface,
 	return factory.NewWorkflow(jobID)
 }
 
-// GetPosterGen returns the cached PosterGenerator from the workflow factory's
-// shared sub-graph. Per W-3: the API layer retrieves the cached instance from
-// the factory instead of constructing its own, collapsing 3 construction sites to 1.
-// Returns nil if the workflow factory is unavailable.
+// GetPosterGen returns the cached PosterGenerator, or nil if unavailable.
 func (r *APIRuntime) GetPosterGen() poster.PosterGenerator {
 	if wf, err := r.getWorkflowFactory(); err == nil && wf.PosterGen() != nil {
 		return wf.PosterGen()
@@ -615,26 +460,14 @@ func (r *APIRuntime) GetPosterManager() poster.PosterManagerInterface {
 	})
 }
 
-// SetConfig sets the full application config and rebuilds the APIConfig snapshot.
-// This is a convenience method for test setup. Production code should use
-// APIRuntime.ReplaceReloadable() instead.
+// SetConfig updates cfg and invalidates cached factories atomically under reloadMu.
+// Intended for tests; production code should use ReplaceReloadable.
 func (r *APIRuntime) SetConfig(cfg *config.Config) {
 	if r.deps.CoreDeps == nil {
 		r.deps.CoreDeps = &commandutil.CoreDeps{}
 	}
-	// Publish cfg, apiCfg, generation bump, and factory invalidation together
-	// under reloadMu — the same atomic path reload uses — so a concurrent
-	// GetAPIConfig/Snapshot cannot see new cfg with stale apiCfg or stale cached
-	// factories.
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.deps.CoreDeps.SetConfig(cfg)
 	r.invalidateFactoriesLocked(cfg)
 }
-
-// ---------------------------------------------------------------------------
-// Legacy compatibility — these package-level functions delegate to APIRuntime.
-// They exist so that callers that only have *APIDeps can still perform
-// lifecycle operations without constructing an APIRuntime explicitly.
-// New code in production paths should use *APIRuntime directly.
-// ---------------------------------------------------------------------------

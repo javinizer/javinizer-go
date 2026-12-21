@@ -21,48 +21,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// noAuditIDLine is the single console sentence for runs with NO persisted
-// jobs row (#248 codex P2, R2): dry runs (a preview persists no queryable
-// batch identity) and live runs that exit during scan (zero files / zero
-// matched IDs) before the runtime ever persists a jobs row. Both branches
-// render the IDENTICAL line so `history list --batch <id>` can never be
-// pointed at an id that would answer 'batch job not found'.
+// noAuditIDLine is printed whenever a run has no persisted jobs row (dry runs
+// and live scan early-exits).
 const noAuditIDLine = "Preview (not persisted; no audit ID)"
 
-// ErrJobPersistenceFailed marks failure of the initial jobs-row persist that
-// binds a live batch's audit identity (#248 codex P2). The store itself keeps
-// best-effort swallow-and-log semantics for the API path (in-flight jobs must
-// not die on a transient persist failure — a later persist self-heals and
-// persist_error rides the job status payload), but a one-shot CLI batch turns
-// the failure into a batch STARTUP error: RunBatchCommand returns non-nil,
-// the console lands on the NOT-persisted audit line, and no unqueryable
-// `history list --batch <id>` pointer is advertised. Match via errors.Is.
+// ErrJobPersistenceFailed indicates the initial jobs-row persist failed during
+// one-shot CLI batch startup (match with errors.Is).
 var ErrJobPersistenceFailed = errors.New("batch job audit persistence failed")
 
-// BatchCommandPresenter abstracts CLI presentation for batch commands.
-// Per W-5: extracted from RunBatchCommand so that the orchestration logic is
-// decoupled from presentation. Default presenter prints to stdout;
-// tests can use a silent presenter.
+// BatchCommandPresenter abstracts CLI output for batch commands.
 type BatchCommandPresenter interface {
-	// OnHeader prints the command header (source, destination, mode, etc.).
-	// The header renders NO audit identity: at header time (pre-scan) whether
-	// a jobs row will exist is still unknown (#248 codex P2, R2) —
-	// OnAuditID owns every audit-identity sentence.
+	// OnHeader prints the command header without an audit ID (persistence is not yet known).
 	OnHeader(w io.Writer, opts BatchCommandOptions)
-	// OnAuditID prints the run's audit-trail identity line, called only once
-	// the persistence truth is known (#248 codex P2, R2): persisted=true
-	// renders the queryable batch id for live runs, strictly AFTER the
-	// runtime persisted the jobs row; persisted=false renders the 'no audit
-	// trail' sentence for runs that exit before anything was persisted (live
-	// early-exit during scan), identical to the dry-run header preview label.
+	// OnAuditID prints the batch ID once persisted, or noAuditIDLine when unpersisted.
 	OnAuditID(w io.Writer, opts BatchCommandOptions, persisted bool)
-	// OnScanStart prints the scan-started message.
 	OnScanStart(w io.Writer)
-	// OnNoFiles prints the no-files-found message.
 	OnNoFiles(w io.Writer)
-	// OnProcessingStart prints the processing-started message.
 	OnProcessingStart(w io.Writer, actionVerb string)
-	// OnSummary prints the final summary.
 	OnSummary(w io.Writer, opts BatchCommandOptions, result BatchCommandResult)
 }
 
@@ -89,17 +64,7 @@ func (p *defaultBatchCommandPresenter) OnHeader(w io.Writer, opts BatchCommandOp
 	fmt.Fprintf(w, "Destination: %s\n", opts.Destination)
 	fmt.Fprintf(w, "Mode: %s\n", map[bool]string{true: "DRY RUN", false: "LIVE"}[opts.DryRun])
 	if opts.BatchJobID != "" && opts.DryRun {
-		// Truthful rendering (#248 codex P2): a dry run intentionally
-		// persists no jobs row (NoopJobPersistence — #245's invariant
-		// stands), so the pre-generated id is NOT queryable:
-		// `history list --batch <id>` 404s with 'batch job not found'.
-		// Print a preview label instead of a queryable-looking audit
-		// ID; dry-run history rows stay reachable via plain
-		// `history list` under its Dry Run marker.
-		// A LIVE header prints no identity at all (#248 codex P2, R2):
-		// whether a jobs row will exist is only known once the runtime is
-		// constructed post-scan (the early-exit scan legs persist nothing),
-		// so the identity line defers to OnAuditID.
+		// Dry runs never persist a jobs row; live runs defer identity to OnAuditID post-persist.
 		fmt.Fprintln(w, noAuditIDLine)
 	}
 	if opts.OperationLabel != "" {
@@ -111,11 +76,6 @@ func (p *defaultBatchCommandPresenter) OnHeader(w io.Writer, opts BatchCommandOp
 	fmt.Fprintf(w, "Download Media: %v\n\n", opts.DownloadMedia)
 }
 
-// OnAuditID renders the audit identity once persistence is known (see the
-// interface contract): live runs get the queryable id strictly post-persist;
-// every unpersisted branch (live scan early-exit) gets the identical
-// dry-run no-audit sentence, so no console output ever names a batch id
-// whose jobs row does not exist.
 func (p *defaultBatchCommandPresenter) OnAuditID(w io.Writer, opts BatchCommandOptions, persisted bool) {
 	if persisted && opts.BatchJobID != "" {
 		fmt.Fprintf(w, "Batch Job: %s\n", opts.BatchJobID)
@@ -209,13 +169,7 @@ type BatchCommandOptions struct {
 	// Resolved seam strings (caller must resolve before calling)
 	Resolved *workflow.ResolvedSeamStrings
 
-	// BatchJobID is populated by RunBatchCommand before presentation. A
-	// live run's id identifies the persisted batch (audit rows, jobs row)
-	// so `javinizer history list --batch <id>` can drill into the run —
-	// printed via OnAuditID strictly AFTER the runtime persisted the jobs
-	// row; dry runs and live scan early-exits persist nothing, so the
-	// presenter renders the non-queryable no-audit sentence instead of the
-	// id (#248 codex P2, R2). Callers must leave it empty.
+	// BatchJobID is populated by RunBatchCommand; callers must leave it empty.
 	BatchJobID string
 
 	// Header label printed at the start (e.g., "Javinizer Sort" or "Javinizer Update")
@@ -236,33 +190,23 @@ type BatchCommandOptions struct {
 	// Deprecated: use Presenter instead. Kept for backward compatibility; if both
 	// are set, SummaryPrinter takes precedence for OnSummary.
 	SummaryPrinter func(w io.Writer, opts BatchCommandOptions, result BatchCommandResult)
-	// Presenter handles CLI presentation lifecycle. If nil, the default
-	// presenter that prints to stdout is used. Per W-5.
+	// Presenter handles CLI output; defaults to stdout presenter when nil.
 	Presenter BatchCommandPresenter
 }
 
 // BatchCommandResult holds the results from a batch command run.
 type BatchCommandResult struct {
-	ScanResult       *workflow.ScanAndMatchResult
-	FilePaths        []string
-	MatchedCount     int
-	UniqueIDs        map[string]bool
-	Movies           map[string]*models.Movie
-	SuccessCount     int
-	FailedCount      int
-	ApplyFailedCount int
-	// SkippedDuplicates counts files whose apply succeeded as an authorized
-	// intra-batch duplicate skip (no bytes moved). Reported separately so the
-	// console summary tells the same truth as the persisted audit rows.
+	ScanResult        *workflow.ScanAndMatchResult
+	FilePaths         []string
+	MatchedCount      int
+	UniqueIDs         map[string]bool
+	Movies            map[string]*models.Movie
+	SuccessCount      int
+	FailedCount       int
+	ApplyFailedCount  int
 	SkippedDuplicates int
 }
 
-// RunBatchCommand executes the shared scaffold: config load → prepare → bootstrap →
-// scan → BatchJob → events → summary. Both sort and update commands delegate to
-// this after constructing a BatchCommandOptions from their CLI flags.
-//
-// Per W-5: CLI presentation is delegated to a BatchCommandPresenter, making the
-// orchestration logic testable without stdout side effects.
 func formatProfileLabel(p *profile.Profile) string {
 	if p.Name != "" && p.Slug != "" && p.Name != p.Slug {
 		return fmt.Sprintf("%s (%s)", p.Name, p.Slug)
@@ -429,12 +373,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		opts.OrganizeProfileLabel = formatProfileLabel(organizeProfile)
 	}
 
-	// Pre-generate the batch job ID up front (mirrors the API organize
-	// usecase): it binds the per-job workflow's revert ledger, the persisted
-	// jobs row, and every history/eventlog audit row to ONE identity.
-	// Previously the CLI ran with no persisted identity, so
-	// batch_file_operations rows landed under "" and no history/event rows
-	// were written at all (#244).
+	// One job ID binds the revert ledger, jobs row, and audit entries.
 	opts.BatchJobID = models.NewJobID().String()
 
 	bs, err := Bootstrap(cfg)
@@ -458,25 +397,14 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 
 	if len(scanResult.Files) == 0 {
 		presenter.OnNoFiles(w)
-		// Live early-exit (#248 codex P2, R2): the runtime is never
-		// constructed and NO jobs row exists, so offer no queryable batch id
-		// (the pre-scan header printed none) — print the identical no-audit
-		// sentence dry runs use. Dry runs already labelled the preview in
-		// the header; do not repeat it.
+		// Dry runs already printed noAuditIDLine in the header.
 		if !opts.DryRun {
 			presenter.OnAuditID(w, opts, false)
 		}
 		return nil
 	}
 
-	// Extract file paths with matched IDs, keeping the per-file match metadata.
-	// ScanAndMatch derives IsMultiPart / PartNumber / PartSuffix from the
-	// directory listing; the scrape + apply phases plan part-suffixed targets
-	// (<PARTSUFFIX> / multipart NFO + media layout) from FileMatchInfo, so the
-	// map must reach the job below — discarding it collapses every part of a
-	// multi-part file onto the same destination. Mirrors the API organize
-	// usecase, which seeds ScrapePhaseConfig.FileMatchInfo from
-	// discoverSiblingPartsWithMetadata (internal/api/batch/usecases.go).
+	// Preserve FileMatchInfo so multipart targets keep their part suffixes.
 	filePaths := make([]string, 0)
 	uniqueIDs := make(map[string]bool)
 	matchInfo := make(map[string]models.FileMatchInfo, len(scanResult.Files))
@@ -488,9 +416,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		}
 	}
 	if len(filePaths) == 0 {
-		// Same live early-exit leg: scan found video files but no matched
-		// IDs, nothing was persisted — no queryable audit id is offered
-		// (#248 codex P2, R2).
 		if !opts.DryRun {
 			presenter.OnAuditID(w, opts, false)
 		}
@@ -499,23 +424,12 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 
 	matchedCount := len(filePaths)
 
-	// Step 3+: Process via BatchJob
 	presenter.OnProcessingStart(w, opts.ActionVerb)
 
-	// Create BatchJob using the BatchJobFactory seam.
-	// Per NEW-1: the factory owns infrastructure deps (WF, Matcher, PosterGen, BatchCfg)
-	// so the CLI only provides per-call varying fields.
 	batchCfg := BatchJobConfigFromAppConfig(cfg)
 	job, err := newCLIBatchJobFn(bs, cfg, opts, batchCfg, filePaths)
 	if err != nil {
 		if errors.Is(err, ErrJobPersistenceFailed) {
-			// #248 codex P2: the initial jobs-row persist failed, so the
-			// pre-generated BatchJobID names NOTHING durable — land on the
-			// NOT-persisted branch (never advertise the unqueryable id) and
-			// say setup failed instead of printing a normal per-file summary.
-			// Live runs only print the audit line: a dry run persists nothing
-			// BY DESIGN (NoopJobPersistence) and the header already carried
-			// the preview label.
 			if !opts.DryRun {
 				presenter.OnAuditID(w, opts, false)
 			}
@@ -533,12 +447,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		job.SetApplyPhaseRuntime(applyWF, BatchJobConfigFromAppConfig(applyAppCfg))
 	}
 
-	// Print the queryable batch identity ONLY post-persist (#248 codex P2,
-	// R2): CreatePersistentStandaloneJob writes the jobs row at creation,
-	// so from here on `history list --batch <id>` resolves — printing it
-	// any earlier named an id the scan early-exit legs never persisted.
-	// Dry runs persist nothing (NoopJobPersistence) and keep the header's
-	// preview label instead.
+	// Print the queryable batch ID only after the jobs row has been persisted.
 	if !opts.DryRun {
 		presenter.OnAuditID(w, opts, true)
 	}
@@ -573,10 +482,6 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 		SelectedScrapers: opts.ScraperPriority,
 		Force:            opts.ForceRefresh,
 	}
-	// Carry the scan/match metadata into the job: StartScrape seeds the
-	// result store from ScrapePhaseConfig.FileMatchInfo, and buildApplyCmd
-	// reads PartSuffix/PartNumber/IsMultiPart back out of the per-file result
-	// when planning organize destinations.
 	scrapeCfg.FileMatchInfo = matchInfo
 	applyCfg := applyOpts.ToApplyPhaseConfig()
 	applyFailureCount := &atomic.Int64{}
@@ -717,16 +622,8 @@ func defaultEventHandler(w io.Writer, event worker.JobEvent) {
 // defaultSummaryPrinter prints the standard summary for a batch command.
 func defaultSummaryPrinter(w io.Writer, opts BatchCommandOptions, result BatchCommandResult) {
 	successCount := result.SuccessCount
-	// PR #248 codex P2 (F2): a completed authorized duplicate skip lands
-	// JobStatusCompleted but moves NO bytes (the loser's row finalizes
-	// completed-noop), so organize/NFO success totals must exclude skips —
-	// completed minus SkippedDuplicates. Subtraction lives ONLY here at the
-	// summary aggregation site: "Metadata found" keeps counting every
-	// completed file (the loser WAS scraped and matched), while organize/output
-	// claims match the real file movement (1 winner moved must never read
-	// "Organized 2 file(s)"). Skips are organize-mode only, so the update-mode
-	// lines (driven by len(Movies) above and this subtraction being zero when
-	// no skips occurred) are unchanged.
+	// Exclude authorized duplicate skips from organized/NFO totals while keeping
+	// them in "Metadata found".
 	organizedCount := successCount - result.SkippedDuplicates
 	if organizedCount < 0 {
 		organizedCount = 0
@@ -756,9 +653,6 @@ func defaultSummaryPrinter(w io.Writer, opts BatchCommandOptions, result BatchCo
 		fmt.Fprintf(w, "Files organized: %s\n", map[bool]string{true: fmt.Sprintf("%d (dry-run)", organizedCount), false: fmt.Sprintf("%d", organizedCount)}[opts.DryRun])
 	}
 	if result.SkippedDuplicates > 0 {
-		// An authorized intra-batch duplicate applies as a successful skip —
-		// the console says so explicitly instead of counting the file as
-		// organized, matching its persisted noop audit row (#244).
 		fmt.Fprintf(w, "Skipped (authorized duplicates): %d\n", result.SkippedDuplicates)
 	}
 	if opts.ModeLine != "" {
