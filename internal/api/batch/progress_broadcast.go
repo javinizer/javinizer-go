@@ -38,23 +38,6 @@ func wireApplyProgressCallbacks(applyOpts *worker.ApplyPhaseConfig, job worker.B
 	return generationRef
 }
 
-// stampJobCounts enriches a WebSocket ProgressMessage with AUTHORITATIVE
-// job-level TotalFiles/Completed/Failed read from job.GetStatus() (a lock-
-// protected snapshot — see BatchJob.GetStatus → snapshotFull). It is stamped on
-// every emitted message so any latest-message read carries totals.
-//
-// Frontend consumers (Home "Current Activity" bar, BackgroundJobIndicator,
-// ProgressModal) use these instead of inferring totals from message counts —
-// that proxy was the iter-6 MAJOR regression (revert 30e6e53f): for organize,
-// messagesByFile holds only terminal per-file 'organized'/'updated' messages
-// (Progress:100), so finished/total pegged at 100% after the first file. With
-// authoritative totals, completed+failed ≤ totalFiles always, so the bar is
-// ≤100 and only reaches 100 at completion.
-//
-// Returns msg (mutated in place) for chaining; nil-safe on both msg and job.
-// A nil job (or nil status snapshot) leaves the fields zero (omitted on the
-// wire via omitempty), so older/tests paths that pass a stub returning nil are
-// unaffected.
 func loadApplyGeneration(generationRef *uint64) uint64 {
 	if generationRef == nil {
 		return 0
@@ -73,6 +56,7 @@ func stampJobCountsForApply(msg *websocket.ProgressMessage, job worker.BatchJobI
 	return msg
 }
 
+// stampJobCounts copies authoritative job-level counts onto msg (nil-safe).
 func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface) *websocket.ProgressMessage {
 	if msg == nil || job == nil {
 		return msg
@@ -85,20 +69,8 @@ func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface
 	return msg
 }
 
-// makeOrganizeCompleteBroadcaster returns an OnPhaseComplete hook that emits
-// the {status:"organization_completed"|"update_completed", progress:100}
-// WebSocket progress message at the end of the apply phase. Restores the
-// real-time completion signal dropped when organize moved from main's
-// process_organize.go (which called broadcastProgress inline with runtime
-// hub access) into the worker apply_phase (which only has the in-process
-// jobEventBroadcaster). The frontend's organize-controller primarily
-// finalizes on this WS status (handleWebSocketMessage line: '"organization_completed"').
-// isUpdate picks the wire status string matching main's contract.
-//
-// Takes an injected sink (like makeOrganizeProgressBroadcaster) so the closure
-// is unit-testable with a recording sink and the sibling factories share a
-// uniform sink-injected signature. The resolver supplies the production sink
-// via newOrganizeBroadcastSink(rt).
+// makeOrganizeCompleteBroadcaster returns an OnPhaseComplete hook emitting the
+// terminal organization_completed or update_completed message.
 func makeOrganizeCompleteBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(organized, failed int) {
 	return func(organized, failed int) {
 		status := websocket.ProgressStatusOrganizeCompleted
@@ -118,12 +90,8 @@ func makeOrganizeCompleteBroadcaster(job worker.BatchJobInterface, isUpdate bool
 	}
 }
 
-// makeOrganizeFileOrganizedBroadcaster returns an OnFileOrganized hook that
-// emits a per-file WebSocket ProgressMessage with Status "organized" (or
-// "updated" in update mode) and FilePath set, so the frontend's fileStatuses
-// map populates per file and OrganizeStatusCard renders live per-file rows.
-// Mirrors main's process_organize.go per-file success WS message. Takes an
-// injected sink so the closure is unit-testable with a recording sink.
+// makeOrganizeFileOrganizedBroadcaster returns an OnFileOrganized hook emitting
+// per-file organized, updated, or replaced status.
 func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
 	status := websocket.ProgressStatus("organized")
 	if isUpdate {
@@ -148,26 +116,8 @@ func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate
 	}
 }
 
-// makeOrganizeFileStartBroadcaster returns an OnFileOrganizeStart hook that
-// emits a per-file WebSocket ProgressMessage at the TOP of applyFile, BEFORE
-// any work begins on the file, so the Home "Current Activity" card and
-// OrganizeStatusCard show which file is currently being organized (verbose
-// organize progress) — not just the aggregate "Organized N of M files" count.
-//
-// Safety (the certified double-count-safe pattern scrape already uses): the
-// message is non-terminal (pending) with Progress 0, so it enters the
-// frontend's messagesByFile and counts in computeJobProgress's activeProgress
-// (contributing 0) — keeping the bar = finished/total (monotonic). When the
-// file completes, the terminal OnFileOrganized/OnFileFailed message
-// (Progress:100, status organized/updated/failed) OVERWRITES it in
-// messagesByFile (dedup-latest by file_path — see websocket.ts). NEVER set
-// Progress:100 here (would falsely peg the bar / break the overwrite contract).
-//
-// isUpdate selects the action verb ("Updating" vs "Organizing") so the live
-// text matches the job mode; the basename is always included. Also stamps
-// authoritative job-level counts via stampJobCounts. Takes an injected sink so
-// the closure is unit-testable with a recording sink (mirrors the sibling
-// per-file broadcasters).
+// makeOrganizeFileStartBroadcaster returns an OnFileOrganizeStart hook emitting
+// a non-terminal pending message (Progress must stay 0, never 100, until terminal overwrite).
 func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
 	action := "Organizing"
 	if isUpdate {
@@ -184,12 +134,7 @@ func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate boo
 	}
 }
 
-// makeOrganizeFileFailedBroadcaster returns an OnFileFailed hook that emits a
-// per-file WebSocket ProgressMessage with Status "failed", FilePath set, and
-// Error populated, so the frontend's fileStatuses map records the failure and
-// OrganizeStatusCard can offer a "Retry Failed" path. Mirrors main's
-// process_organize.go per-file failure WS message. Takes an injected sink so
-// the closure is unit-testable with a recording sink.
+// makeOrganizeFileFailedBroadcaster returns an OnFileFailed hook emitting per-file failure status.
 func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sink progressSink, generationRef ...*uint64) func(filePath, errMsg string) {
 	return func(filePath, errMsg string) {
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
@@ -202,11 +147,7 @@ func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sin
 	}
 }
 
-// makeScrapeFileScrapedBroadcaster returns an OnFileScraped hook that emits a
-// per-file WebSocket ProgressMessage with FilePath set and a success status,
-// so the frontend's messagesByFile populates during scrape and ProgressModal
-// shows live per-file status. Mirrors main's realtime.ProgressAdapter success
-// forwarding. Takes an injected sink so the closure is unit-testable.
+// makeScrapeFileScrapedBroadcaster returns an OnFileScraped hook emitting per-file success.
 func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, message string) {
 	return func(filePath, movieID, message string) {
 		args := map[string]any{}
@@ -225,11 +166,7 @@ func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progres
 	}
 }
 
-// makeScrapeFileFailedBroadcaster returns an OnFileScrapeFailed hook that
-// emits a per-file WebSocket ProgressMessage with FilePath + Error set and a
-// failure status, so the frontend's messagesByFile records scrape failures.
-// Mirrors main's realtime.ProgressAdapter failure forwarding. Takes an injected
-// sink so the closure is unit-testable.
+// makeScrapeFileFailedBroadcaster returns an OnFileScrapeFailed hook emitting per-file errors.
 func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, movieID, errMsg string) {
 	return func(filePath, movieID, errMsg string) {
 		args := map[string]any{errorResponseKey: errMsg}
@@ -248,21 +185,8 @@ func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progress
 	}
 }
 
-// makeScrapeStepProgressBroadcaster returns an OnScrapeStepProgress hook that
-// emits an incremental per-file WebSocket ProgressMessage with FilePath, a
-// non-terminal 'pending' status, partial progress, and the step message, so the
-// frontend's messagesByFile updates live per step and ProgressModal active rows
-// show step text during scraping (e.g. "Querying scrapers..."). Mirrors main's
-// realtime.ProgressAdapter which forwarded every step update to the WS hub.
-// Takes an injected sink so the closure is unit-testable.
-//
-// Scale note: the scrape progress reporter reports pct on a 0-1 fraction
-// (internal/scrape/scrape.go: 0.2 "Querying scrapers...", 0.7 "Aggregating...",
-// 1.0 "Completed"), whereas the WS ProgressMessage.progress and the frontend's
-// computeJobProgress both expect a 0-100 percentage (matching main, which
-// forwarded overall job progress 0-100). Scale pct*100 here so in-flight
-// partials contribute their intended weight to the progress bar and the Home
-// "Current Activity" card, instead of ~1/100th.
+// makeScrapeStepProgressBroadcaster returns an OnScrapeStepProgress hook,
+// scaling the scrape reporter's 0-1 pct to the 0-100 WebSocket scale.
 func makeScrapeStepProgressBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, step string, pct float64, msg string) {
 	return func(filePath, step string, pct float64, msg string) {
 		sink(stampJobCounts(&websocket.ProgressMessage{
@@ -275,79 +199,19 @@ func makeScrapeStepProgressBroadcaster(job worker.BatchJobInterface, sink progre
 	}
 }
 
-// newOrganizeBroadcastSink is the production progressSink used by both
-// makeOrganizeProgressBroadcaster and makeOrganizeCompleteBroadcaster: it
-// forwards a message to the WebSocket hub via broadcastProgress. Extracted to a
-// named helper (rather than an inline closure at each resolver call site) so
-// the production broadcast path is a single, unit-testable seam — a regression
-// that replaced it with a no-op closure would be caught by the e2e wiring test
-// that drives this sink through a real hub to a real client.
 func newOrganizeBroadcastSink(rt *core.APIRuntime) progressSink {
 	return func(m *websocket.ProgressMessage) {
 		broadcastProgress(rt.GetRuntime(), m)
 	}
 }
 
-// progressSink is the broadcast action makeOrganizeProgressBroadcaster and
-// makeOrganizeCompleteBroadcaster drive. It is injected so each closure is
-// testable end-to-end without a live WebSocket hub: tests pass a recording sink
-// and assert the exact messages that would reach the hub. The production caller
-// supplies newOrganizeBroadcastSink(rt), which forwards to broadcastProgress.
-//
-// This is an internal callback parameter, deliberately a bare function type
-// rather than an interface: it lets tests pass `func(m){ got = m }` directly
-// with no adapter struct. The package's ProgressBroadcaster interface
-// (rescrape_orchestrator.go) is the cross-component contract injected as a
-// struct dependency into RescrapeOrchestrator; progressSink is the narrower
-// same-package callback for the organize broadcast closures. The two model the
-// same action at different layers and coexist intentionally.
-//
-// Contract: a sink MUST be non-blocking. makeOrganizeProgressBroadcaster holds
-// its mutex across the sink call, so a blocking sink would stall every worker
-// goroutine in the apply phase. The production sink satisfies this —
-// broadcastProgress → hub.Broadcast uses a buffered channel with a
-// non-blocking select/default-drop send.
+// progressSink receives emitted WebSocket progress messages. It MUST be
+// non-blocking because callers may hold a mutex across the send.
 type progressSink func(m *websocket.ProgressMessage)
 
-// makeOrganizeProgressBroadcaster returns an OnFileProgress hook that emits an
-// incremental WebSocket ProgressMessage after each file's apply completes, so
-// the frontend progress bar advances smoothly across files (0→100) instead of
-// jumping straight to 100 on the terminal organization_completed message.
-//
-// This closes the gap left by makeOrganizeCompleteBroadcaster: the apply phase
-// produces granular per-file completion, but only the terminal hook reached the
-// WS hub, so the bar sat at 0% for the whole run then snapped to 100%. The
-// per-file step progress (organize/download/NFO) still flows only to the
-// in-process jobEventBroadcaster (consumed by TUI/CLI); the web flow gets
-// per-file aggregate throughput here.
-//
-// Scope note: this hook drives the progress BAR only. Per-file success/failure
-// STATUS (the frontend's organized/updated/failed branches keyed on file_path)
-// still reaches the web UI via the polling fallback in organize-controller, not
-// the WS hub — the per-file JobEvent{StepComplete/Failed} goes to the in-process
-// broadcaster only. Do not assume the WS path is exhaustive for row status.
-//
-// Monotonic delivery: worker goroutines invoke this concurrently and the WS hub
-// delivers from a buffered channel, so without serialization a higher count
-// could be delivered before a lower one, momentarily regressing the bar. The
-// high-water check and the sink call are both performed under a single mutex,
-// so a message is only emitted when its processed count strictly exceeds every
-// previously-emitted count, AND emits happen in that increasing order — the sink
-// never observes a regression. (An atomic filter alone would not guarantee this:
-// the filter can win while a concurrent higher count is already in flight to the
-// sink.) The terminal 100% from makeOrganizeCompleteBroadcaster fires on the
-// non-cancelled completion path — after boundedFanOut returns, i.e. after every
-// OnFileProgress call has returned. It is skipped on cancellation (the apply
-// phase returns before OnPhaseComplete), where the frontend finalizes via its
-// poll loop detecting the 'cancelled' job status.
-//
-// Status is ProgressStatusPending (non-terminal) so the frontend's
-// handleWebSocketMessage only updates the bar (msg.progress) without tripping
-// the organized/updated/failed/organization_completed branches. Progress is on
-// a 0-100 scale consumed by the frontend progress card. isUpdate picks the
-// human-readable action verb in the message text. The message construction is
-// delegated to buildOrganizeProgressMessage so the wire-format contract is
-// unit-testable without a live WebSocket hub.
+// makeOrganizeProgressBroadcaster returns an OnFileProgress hook emitting
+// strictly increasing ProgressStatusPending updates under a mutex so concurrent
+// workers cannot regress the progress bar.
 func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(processed, total int) {
 	var mu sync.Mutex
 	maxSent := 0
@@ -356,10 +220,7 @@ func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool
 		if !ok {
 			return
 		}
-		// Hold the lock across both the high-water check and the sink call so emits
-		// are serialized in increasing order: a goroutine may emit only if its
-		// processed strictly exceeds the max already emitted, and the emit happens
-		// before the lock is released, so no later lower count can overtake it.
+		// Hold mu across the check and send so emits stay strictly monotonic.
 		mu.Lock()
 		if processed <= maxSent {
 			mu.Unlock()
@@ -371,13 +232,6 @@ func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool
 	}
 }
 
-// buildOrganizeProgressMessage constructs the WebSocket ProgressMessage for a
-// per-file progress update. Returns (nil, false) when there is nothing to
-// report (total <= 0), signalling the caller to skip the broadcast. Extracted
-// from makeOrganizeProgressBroadcaster so the wire-format contract — Status is
-// non-terminal ProgressStatusPending, Progress is on the 0-100 scale, JobID is
-// set, and the message names the action verb and processed/total counts — is
-// unit-testable without a live WebSocket hub or a real job.
 func buildOrganizeProgressMessage(jobID string, isUpdate bool, processed, total int) (*websocket.ProgressMessage, bool) {
 	pct := organizeProgressPercent(processed, total)
 	if pct < 0 {
@@ -395,14 +249,7 @@ func buildOrganizeProgressMessage(jobID string, isUpdate bool, processed, total 
 	}, true
 }
 
-// organizeProgressPercent maps a running processed count and total file count
-// to the 0-100 scale the frontend progress card consumes. Returns -1 when
-// there is nothing to report (total <= 0), signalling the caller to skip the
-// broadcast. Clamps to 100 in case processed ever exceeds total (defensive —
-// the production caller's counter is bounded by total, but this helper is also
-// exercised directly by tests with arbitrary inputs). Extracted from
-// makeOrganizeProgressBroadcaster so the scale and clamping are unit-testable
-// without a live WebSocket hub.
+// organizeProgressPercent maps processed/total to [0, 100], or -1 when total <= 0.
 func organizeProgressPercent(processed, total int) float64 {
 	if total <= 0 {
 		return -1

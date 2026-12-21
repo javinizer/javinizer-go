@@ -14,21 +14,8 @@ import (
 	"github.com/spf13/afero"
 )
 
-// authorizedOverwriteWarning renders the force-overwrite audit crumb: an
-// overwrite-authorized terminal leg replaced a bytes-bearing destination.
-// Wired lanes (all keyed to PUBLISH-BOUND occupancy evidence — the publish's
-// own bound replacement signal (organize/in-place moves, organize copy,
-// inner rename via the fsutil DestReplaced verbs, PR #249 codex P2) or the
-// occupancy proven at adjacency with the destructive Remove for the link
-// install lane — never to plan-time or classify-time state): organize move,
-// organize copy, organize link install (Remove+link replaces resident bytes
-// at the destination), the in-place strategy's inner file rename and
-// non-rename file move, and the in-place-norenamefolder file rename. Composition
-// follows the authorized-duplicate warning (duplicates.go) so the whole
-// OrganizeResult.Warnings pipeline carries it verbatim — the CLI prints it
-// per-file next to the dup warnings, the eventlog persists one organize warn
-// entry, and the worker's history writer folds it into the organize history
-// metadata.
+// authorizedOverwriteWarning formats the force-overwrite audit warning keyed
+// to publish-bound occupancy displacement (never plan-time state).
 func authorizedOverwriteWarning(targetPath string) string {
 	return fmt.Sprintf("overwrite authorized: replaced existing destination %s", targetPath)
 }
@@ -39,34 +26,15 @@ func AuthorizedOverwriteWarning(targetPath string) string {
 	return authorizedOverwriteWarning(targetPath)
 }
 
-// moveFileDestReplaced is the test seam over fsutil.MoveFileFsDestReplaced
-// for the AUTHORIZED move lanes (the same discipline as fsutil's
-// publishStagedBoundDestLstat / publishStagedBoundRestream seams): the
-// failed-with-displacement post-publish classes (ErrPublishStagedIdentityBreak
-// / ErrPublishStagedExhausted) are producible only on the bound staged
-// publish's REAL-*afero.OsFs leg (fsutil's osStagingHandle gate), while the
-// EXDEV routing a move into that leg can only be wedged through a VIRTUAL
-// wrapper fs — the two gates are mutually exclusive at the afero layer, so no
-// fs-level wedge replays the shape. Tests replay fsutil's documented
-// (replaced == displacement-unioned, err) tuple contract at this call edge
-// instead; fsutil pins the real production of every such tuple itself
-// (move_destreplaced_union_w249b_test.go lineage). The predicate under test
-// stays OUTSIDE the seam — foldMovePublishCrumb — so the replay exercises the
-// production crumb keying, never a stubbed one.
+// moveFileDestReplaced is a test seam for fsutil.MoveFileFsDestReplaced so
+// tests can replay displacement-unioned error tuples without mixing OsFs and virtual fs.
 var moveFileDestReplaced = fsutil.MoveFileFsDestReplaced
 
-// filepathAbsFn is a seam for the soft-link source-absolutization error branch
-// in executeLinkPath (organizer tests swap it to inject the Getwd/failure
-// shape deterministically).
+// filepathAbsFn is a test seam for filepath.Abs in SymlinkLinkTarget.
 var filepathAbsFn = filepath.Abs
 
-// SymlinkLinkTarget computes the exact payload the organize strategy's
-// LinkModeSoft leg installs at the destination: the source path itself when
-// absolute, else its absolutized form. The fenced deferred publication's
-// delete intent pins THIS string (the symlink's entire payload is the
-// target, so the readlink payload IS the ownership certificate), and both
-// sides must derive it through one route or the pin would authenticate a
-// string the install never wrote.
+// SymlinkLinkTarget returns the symlink target installed by LinkModeSoft so
+// callers pinning the target derive the exact same string.
 func SymlinkLinkTarget(sourcePath string) (string, error) {
 	linkTarget := sourcePath
 	if !filepath.IsAbs(linkTarget) {
@@ -79,46 +47,15 @@ func SymlinkLinkTarget(sourcePath string) (string, error) {
 	return linkTarget, nil
 }
 
-// foldMovePublishCrumb is the move lanes' unified retained-crumb predicate
-// (PR #249 codex P2 follow-up) — the three strategies' duplicated
-// replace-then-key-the-crumb gates collapse into this one fold: the
-// force-overwrite crumb keys on the displacement answer ALONE, SUCCESS and
-// FAILURE alike. fsutil unions its displaced-occupancy evidence onto EVERY
-// failed-with-displacement error shape it returns: the ErrPublishCompleted
-// partial publish (source cleanup refused after the publish landed) AND the
-// post-publish identity family (ErrPublishStagedIdentityBreak /
-// ErrPublishStagedExhausted, which DELIBERATELY never wrap
-// ErrPublishCompleted — the destination name is not provably this operation's
-// own object, so the compensation/claim axis keeps its distinct non-settling
-// posture in fsutil's pending-kind lineage and in executeFile's
-// PublishCompleted classification; that axis keys on the error CLASS, this
-// crumb on the destruction FACT). Any gate riding fsutil.PublishCompleted
-// (the pre-fix predicate) dropped the identity-break/exhaustion shapes' crumb
-// off the FAILED result and silently re-opened the hidden-overwrite class
-// PR #249 closed. A confirmed replacement-free answer — every pre-publish
-// refusal and every nothing-landed failure — is always replaced == false, so
-// an unconfirmed displacement never crumbs. The fold UNIONS (||): a crumb an
-// earlier destructive step bound (the link lane's Remove-bound lineage) can
-// never be unbound by a later clean answer.
+// foldMovePublishCrumb unions publish-bound displacement into *crumb on both
+// success and failure, including identity-break errors that do not wrap ErrPublishCompleted.
 func foldMovePublishCrumb(crumb *bool, replaced bool) {
 	*crumb = *crumb || replaced
 }
 
-// linkInstallOccupantIsAlias compares identity SNAPSHOTS that must both be
-// captured BEFORE the destination Remove: the pre-Remove occupant probe
-// (linfo at the site) and the source snapshot captured by the caller at the
-// same adjacency point. With both sides frozen pre-Remove, a process that
-// swaps SourcePath AFTER the Remove cannot rewrite the answer — the
-// helper's own read happens after vs in contract order, i.e. the earlier
-// F1 fix keyed the OCCUPANT side pre-Remove but the SOURCE side was still
-// read post-Remove; this helper now takes both reads as snapshots (PR #249
-// codex follow-up).
-//
-// nil on either side (the name was vacant at its probe — the Remove then
-// tolerated NotExist on that side) or a source that is itself a symlink
-// object answers false: only POSITIVELY-PROVEN same-inode equality is an
-// alias. A symlink source never shares the destination's name-bearing link,
-// so it is never an alias of a regular occupant.
+// linkInstallOccupantIsSnapshotAlias compares pre-Remove source and occupant
+// snapshots so a post-Remove source swap cannot change the alias verdict.
+// Symlink sources or nil snapshots always return false.
 func linkInstallOccupantIsSnapshotAlias(srcInfo, occupant os.FileInfo) bool {
 	if occupant == nil || srcInfo == nil {
 		return false
@@ -129,20 +66,8 @@ func linkInstallOccupantIsSnapshotAlias(srcInfo, occupant os.FileInfo) bool {
 	return os.SameFile(srcInfo, occupant)
 }
 
-// Destination locking is unified on ONE process-wide registry,
-// fsutil.SharedDestLocks (#224 phase D): every organizer-reachable terminal
-// operation — file moves/copies/links, subtitle installs, MkdirAll directory
-// creation, and in-place directory renames — serializes per destination with
-// the downloader's install paths and the history reverter, not just with
-// other organizer legs. The registry folds key case/separator spelling and
-// refcounts entries to zero-GC; locks remain an intra-process ordering aid —
-// the atomic no-replace publish syscalls stay the cross-process safety net.
-// File destinations ride the shared file tier; the directory tier is
-// key-namespaced inside the same registry (fsutil dirLockTierSuffix), so the
-// universal holding pattern — ancestor DIRECTORY before descendant FILE — can
-// never re-acquire a key the goroutine already holds, even for degenerate
-// plans whose cleaned TargetPath equals TargetDir (sync.RWMutex has no
-// re-entrancy).
+// withDestFileLock serializes destination writes on fsutil.SharedDestLocks.
+// Always acquire the ancestor directory lock before the file lock.
 func withDestFileLock(path string, fn func() error) error {
 	release := fsutil.SharedDestLocks().Acquire(path)
 	defer release()
@@ -165,33 +90,8 @@ func withDestDirSharedLock(dir string, fn func() error) error {
 	return fn()
 }
 
-// refuseExistingDestination classifies destination state at execution time with lexical-self vs
-// #224: this remains the CLASSIFICATION authority (no-op/conflict kinds); the
-// no-clobber guarantee itself is carried syscall-atomically by the fsutil
-// no-replace composites on every unauthorized terminal leg — a foreign writer
-// landing after this classification is refused at publish, not overwritten.
-// hardlink-alias distinction: identical lexical paths (./file vs file) are identical=true —
-// operators must not touch the destination at all; a DIFFERENT path to the same inode
-// (hardlink alias) is sameInode=true and may no-op when its output type is satisfied.
-// A destination symlink object (even dangling) or an existing directory always conflicts;
-// so does a different file. Same-directory ENTRY aliases (path reaching the identical
-// directory entry through lexically distinct routes like symlinks in ancestors or case
-// folding on a case-insensitive FS) are identical=true so they're never removed.
-// Identity is evaluated with no-follow Lstat on both sides; the source's own symlink
-// status is Mint vital — a source symlink pointing at the destination's regular inode
-// is NOT an alias (it doesn't share that destination's name-bearing link).
-// classifyExistingDestination inspects the destination with kind information so
-// authorization decisions can be scoped per-kind (from #224 Phase C). It is the
-// single classification authority; refuseExistingDestination renders its
-// refusal sentence for unauthorized flows; authorized flows consult its kinds
-// (symlink/dir always conflict)
-// Lanes: identical (lexical self — never touched), sameInode (hardlink
-// alias — no-op), occupied+kind, or unoccupied.
-// destinationClassification is the four-way outcome of looking at the
-// destination: identical (lexical-self — never touch), sameInode (hardlink
-// alias — no-op), Conflict (with Kind), or unoccupied (Err==nil,
-// Conflict==nil). Struct return avoids the (conflict != nil, err == nil)
-// shape nilerr hates.
+// destinationClassification distinguishes lexical/entry identity (Identical),
+// hardlink alias (SameInode), Conflict, or unoccupied (all zero).
 type destinationClassification struct {
 	Identical bool
 	SameInode bool
@@ -228,9 +128,7 @@ func classifyExistingDestination(fs afero.Fs, src, dst string) destinationClassi
 		if lstatDst.Mode()&os.ModeSymlink != 0 {
 			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
 		}
-		// A following Stat succeeded but never truly lstat'd the object — a
-		// VMSyed/fs boundary could misreport a live symlink as a plain file.
-		// Probe for one when no true Lstat happened (#224 codex P2).
+		// When Stat followed links, probe readlink so a live symlink is never misclassified.
 		if !dstLstat && symlinkObjectExists(fs, dst) {
 			return destinationClassification{Conflict: &PlanConflict{Path: dst, Kind: ConflictSymlink}}
 		}
@@ -266,9 +164,7 @@ func sameDirectoryEntry(fs afero.Fs, src, dst string) bool {
 	return fsutil.DestKeyForRoot(dstDir, srcBase) == fsutil.DestKeyForRoot(dstDir, dstBase)
 }
 
-// refuseExistingDestination is the unauthorized-lane classifier: identical
-// (never touch), sameInode means alias no-op, and conflicts map onto the Kind
-// taxonomy (classifyExistingDestination).
+// refuseExistingDestination wraps classifyExistingDestination for unauthorized flows.
 func refuseExistingDestination(fs afero.Fs, src, dst string) (identical, sameInode bool, err error) {
 	c := classifyExistingDestination(fs, src, dst)
 	if c.Err != nil {
@@ -280,16 +176,8 @@ func refuseExistingDestination(fs afero.Fs, src, dst string) (identical, sameIno
 	return c.Identical, c.SameInode, nil
 }
 
-// mapNoReplaceRefusal translates the fsutil no-replace failure classes into the
-// organizer's existing failure vocabulary (#224): occupancy becomes the same
-// conflict the classifier reports, while a volume that cannot express an
-// atomic no-replace publish surfaces as a DISTINCT infrastructure refusal —
-// never as a content conflict.
-// destMaybeLstat probes dst without ever following links where the fs can,
-// and says whether the probing was truly no-follow. When didLstat=false the
-// info came from a link-following Stat (wrapping non-Lister or Listers whose
-// deferred Lstat gave up), so a caller CANNOT tell a live symlink from a
-// regular file from info alone — it must probe via readlink separately.
+// destMaybeLstat probes dst without following links when supported.
+// followed is true when info came from a link-following Stat.
 func destMaybeLstat(fs afero.Fs, dst string) (os.FileInfo, bool, error) {
 	if lst, ok := fs.(afero.Lstater); ok {
 		info, did, lerr := lst.LstatIfPossible(dst)
@@ -299,12 +187,11 @@ func destMaybeLstat(fs afero.Fs, dst string) (os.FileInfo, bool, error) {
 	return info, true, err
 }
 
+// mapNoReplaceRefusal maps fsutil no-replace errors into organizer refusal messages.
 func mapNoReplaceRefusal(err error, dst string) error {
 	switch {
-	// Completed-first (#224 P2): a cleanup-refusal error carries publish
-	// refusal classes transitively (collision/unsupported inside rmErr); it
-	// must NEVER be reported as a pre-publish refusal — the destination was
-	// already published and the source is preserved.
+	// Check PublishCompleted first so a post-publish cleanup error is not
+	// misreported as a pre-publish refusal.
 	case fsutil.PublishCompleted(err):
 		return fmt.Errorf("published to destination but source cleanup refused (both files preserved): %s: %w", dst, err)
 	case errors.Is(err, fsutil.ErrPublishNoReplaceUnsupported):
@@ -316,12 +203,8 @@ func mapNoReplaceRefusal(err error, dst string) error {
 	}
 }
 
-// mapLinkInstallError keeps the legacy and verified hardlink legs on one error
-// vocabulary: cross-device and permission failures keep their historical
-// guidance text, everything else wraps generically with the typed classes
-// (the verified leg's ErrTakeAsideForeign / ErrPublishCompleted /
-// ErrPublishCollision) unwrap-reachable for mapNoReplaceRefusal and the
-// caller's seat classifiers.
+// mapLinkInstallError formats EXDEV/permission errors while keeping wrapped
+// sentinel classes unwrap-reachable.
 func mapLinkInstallError(err error) error {
 	if errors.Is(err, syscall.EXDEV) {
 		return fmt.Errorf("failed to create hard link (source and destination must be on the same filesystem): %w", err)
@@ -437,9 +320,7 @@ func (s *organizeStrategy) Plan(match models.FileMatchInfo, movie *models.Movie,
 	willMove := filepath.ToSlash(match.Path) != filepath.ToSlash(targetPath)
 
 	conflicts := checkTargetConflict(s.fs, match.Path, targetPath, forceUpdate, willMove)
-	// Target dir exists as a regular FILE today — nothing can be created under
-	// it, and organizing must surface this as a directory conflict through
-	// plan conflicts (not a deep MkdirAll failure) (#224 task 3.3).
+	// Surface a regular file occupying targetDir as a plan conflict rather than a later MkdirAll error.
 	if willMove {
 		if fi, statErr := s.fs.Stat(targetDir); statErr == nil && !fi.IsDir() {
 			conflicts = append(conflicts, PlanConflict{Path: targetDir, Kind: ConflictDirectory})
@@ -583,29 +464,15 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 		return result, result.Error
 	}
 
-	// overwroteOccupiedDest records that THIS execution replaced a
-	// bytes-bearing destination the authorization suppressed (same audit
-	// contract as the move lane): the copy lane keys it to the publish-bound
-	// replacement signal of its own staged publish (PR #249 codex P2), the
-	// link lane to occupancy proven at adjacency with its Remove+install —
-	// never to plan-time state. No-op and refused lanes never set it, and a
-	// failed install discards it by returning before the warning.
+	// overwroteOccupiedDest binds to actual publish/Remove displacement, not plan-time state.
 	overwroteOccupiedDest := false
-	// copySHA256 is the tee-captured digest of the verified copy leg's single
-	// publish stream (bound via BindCopyDigestCapture): set only on a copy
-	// that actually streamed — no-op early returns leave it empty, and the
-	// caller's seal then matches the result's empty PrimaryCopySHA256.
+	// copySHA256 is set only when the verified digest-capture copy actually streamed.
 	copySHA256 := ""
-	// installedIdentity is the copied/linked primary's publish-proven identity
-	// (codex P1, PRRT_kwDORn9KaM6p3Dq1): the verified legs hand back the object
-	// they installed so the caller binds THAT object, never a destination name
-	// lookup taken after a foreign writer could have replanted it.
+	// installedIdentity records the object installed by verified legs so callers
+	// do not re-stat a destination name that another writer could swap.
 	var installedIdentity *fsutil.BoundInstallIdentity
-	// Every destination-touching step runs under the destination lock: unauthorized
-	// paths guard inside it (a plain copy would otherwise overwrite a late-created file),
-	// and authorized Remove+link work must serialize against concurrent guarded calls.
-	// The shared parent-directory lock keeps concurrent copies into the same directory
-	// parallel while an in-place directory rename (exclusive holder) drains us first.
+	// Lock ancestor directory (shared) before file so concurrent copies proceed
+	// in parallel while an exclusive directory rename drains them.
 	err := withDestDirSharedLock(plan.TargetDir, func() error {
 		return withDestFileLock(plan.TargetPath, func() error {
 			dstSameInode := false
@@ -629,9 +496,7 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 				return fmt.Errorf("failed to create directory: %w", err)
 			}
 
-			// Remove an existing target ONLY for an authorized replacement of a
-			// REGULAR FILE — symlinks, directories, and everything else at the
-			// destination are always refused (#224). Gated on IsRegular.
+			// Remove an existing target only when authorizing replacement of a regular file.
 			if plan.LinkMode != LinkModeNone && !dstLexicalSelf && plan.overwriteAuthorized {
 				var linfo os.FileInfo
 				var lerr error
@@ -645,28 +510,10 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 						return fmt.Errorf("failed to inspect target before link install: %w", lerr)
 					}
 				} else if !linfo.Mode().IsRegular() {
-					// Anything not a regular file (directory, symlink object,
-					// device…) at the destination must not be removed before
-					// installing the link output (#224 hole 1).
 					return fmt.Errorf("destination is not a regular file (cannot authorize-over): %s", plan.TargetPath)
 				}
-				// Force-overwrite audit crumb (link lane): an authorized link
-				// install REPLACES resident bytes AT THE DESTINATION — the
-				// Remove below discards a foreign occupant's entry (plus its
-				// bytes when it held the last link). The crumb keys on the
-				// REMOVE'S OWN OUTCOME — the destructive publish itself (PR #249
-				// codex P2, same publish-bound discipline as the copy/move
-				// lanes): nil means THIS lane physically unlinked a resident
-				// entry; a tolerated NotExist means the name was already vacant
-				// (nothing displaced — no crumb even though the probe above saw
-				// an occupant), and a plant inside the probe → Remove window
-				// that got unlinked always crumbs.
-				// Source identity snapshot taken pre-Remove (PR #249 codex
-				// follow-up): both sides of the alias exclusion must freeze
-				// before the point of destruction — otherwise a source swap
-				// landing between Remove and the helper's read would flip the
-				// verdict. Failures/nil fall through to NOT-an-alias cautiously
-				// (never suppresses a foreign-bytes crumb).
+				// Snapshot source before Remove so a later source swap cannot flip
+				// alias exclusion.
 				var srcSnapshot os.FileInfo
 				if lst, ok := s.fs.(afero.Lstater); ok {
 					srcSnapshot, _, _ = lst.LstatIfPossible(plan.SourcePath)
@@ -678,15 +525,7 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 					return fmt.Errorf("failed to prepare target path for link: %w", rmErr)
 				}
 				linkInstallOccupant := rmErr == nil && !linkInstallOccupantIsSnapshotAlias(srcSnapshot, linfo)
-				// The crumb binds AT THE DESTRUCTION — not at a later install
-				// success (PR #249 codex follow-up — F2): the authorized Remove
-				// above already displaced/destroyed the resident bytes, so even a
-				// link install that then FAILS (hardlink EXDEV, softlink refusal)
-				// leaves the resident gone forever, and the audit must disclose
-				// that on the FAILED result — the same partial-publish lineage
-				// discipline as fsutil.MoveFileFsDestReplaced's ErrPublishCompleted
-				// leg, where the displacement evidence rides the failed result
-				// instead of dying with the error.
+				// Bind displacement at Remove so even a subsequent link failure reports it.
 				overwroteOccupiedDest = linkInstallOccupant
 			}
 
@@ -696,20 +535,8 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 
 			switch plan.LinkMode {
 			case LinkModeHard:
-				// A caller-bound admission proof routes the install through the
-				// verified twin (codex P1, PRRT_kwDORn9KaM6nEnUw): link(2)
-				// resolves the source BY NAME, so the composite re-proves the
-				// open source handle before the link and re-proves the INSTALLED
-				// entry (which aliases whatever the source named at the link
-				// instant) after it. An entry failing that proof is bound-unlinked
-				// only while it still provably aliases the admitted source object;
-				// a divergent entry is unproven — a post-install successor of
-				// another writer may be standing at the name — and is RETAINED
-				// byte-intact with the doubt-as-published class joined (codex P1,
-				// PRRT_kwDORn9KaM6npnwi), never an unlink authenticated against the
-				// entry's own current identity. The kernel's EEXIST keeps the
-				// install no-clobber; the shared refusal/classes mapping is
-				// unchanged.
+				// Verified hardlinks re-prove source identity before and after link(2)
+				// and retain any divergent post-install entry intact.
 				if plan.verifiedSourceProof != nil {
 					linked, linkErr := fsutil.LinkFileNoReplaceVerifiedInstall(s.fs, plan.SourcePath, plan.TargetPath, s.linker.hardlink, plan.verifiedSourceProof)
 					if linkErr != nil {
@@ -721,9 +548,6 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 				if err := s.linker.hardlink(plan.SourcePath, plan.TargetPath); err != nil {
 					return mapLinkInstallError(err)
 				}
-				// Authorized link install delivered: a foreign occupant's bytes
-				// were replaced at the destination (crumb bound at the Remove
-				// above — F2 binds it at the destruction, not at this success).
 			case LinkModeSoft:
 				linkTarget, err := SymlinkLinkTarget(plan.SourcePath)
 				if err != nil {
@@ -736,21 +560,13 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 					return fmt.Errorf("failed to create soft link: %w", err)
 				}
 				installedIdentity = fsutil.NewBoundInstallLinkIdentity(nil, linkTarget)
-				// Same audit contract as the hard-link leg above (crumb bound at
-				// the Remove).
 			default:
 				if dstSameInode && !plan.overwriteAuthorized {
 					return nil
 				}
 				if !plan.overwriteAuthorized {
-					// #224: copy leg is atomically no-clobbering too. The
-					// verified twin binds the consumed bytes to the caller's
-					// admission proof at the open handle: a source renamed
-					// aside mid-publish still lands the admitted bytes — or
-					// refuses before staging (codex P1). The digest-capture twin
-					// additionally tees the stream's sha256 — the deferred
-					// publication seals its interim partial pin with the exact
-					// bytes that landed, without any second read of the payload.
+					// Verified copies bind the open source handle to the admission proof
+					// and optionally capture the streamed SHA-256 in a single pass.
 					if plan.verifiedSourceProof != nil {
 						if plan.copyDigestCapture {
 							digest, installed, copyErr := fsutil.CopyFileNoReplaceVerifiedDigestMode(s.fs, plan.SourcePath, plan.TargetPath, plan.verifiedSourceProof, plan.copyStagingMode())
@@ -773,15 +589,8 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 					}
 					return nil
 				}
-				// Authorized copy lane: the regular-file gate is also needed here —
-				// a symlink/directory destination must refuse regardless of
-				// authorization (#224 codex P1). dstLexicalSelf never reaches here
-				// (refused at classification). The gate remains a REFUSAL policy
-				// only: the crumb evidence left classify-time probing for the
-				// publish-bound signal below (PR #249 codex P2) — the staged copy
-				// can stream for arbitrary length between this classification and
-				// the publish, so any occupancy answer captured here can be raced
-				// stale by a foreign plant/vacate (a false or suppressed crumb).
+				// Symlinks and directories refuse overwrite even when authorized.
+				// Displacement warning comes from copyFile's publish-bound result below.
 				if plan.overwriteAuthorized && !dstLexicalSelf {
 					linfo, followed, lerr := destMaybeLstat(s.fs, plan.TargetPath)
 					if lerr != nil && !errors.Is(lerr, os.ErrNotExist) {
@@ -801,20 +610,11 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 				}
 				destReplaced, cerr := s.linker.copyFile(s.fs, plan.SourcePath, plan.TargetPath)
 				if cerr != nil {
-					// Unioned displacement evidence (fsutil F3) survives the
-					// copy-lane failure too: a staged publish that displaced
-					// resident bytes but failed post-publish keeps its crumb on the
-					// FAILED result — the same destruction-bound discipline as the
-					// link lane's Remove-bound crumb (F2).
 					if destReplaced {
 						overwroteOccupiedDest = true
 					}
 					return fmt.Errorf("failed to copy file: %w", cerr)
 				}
-				// Authorized copy leg delivered: the staged publish reports —
-				// bound to the replace-rename itself, alias-excluded against the
-				// source it streamed — whether resident bytes were displaced at
-				// the publish instant (crumb == PHYSICAL occupancy).
 				overwroteOccupiedDest = destReplaced
 			}
 			return nil
@@ -822,10 +622,6 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 	})
 	if err != nil {
 		result.Error = err
-		// The crumb binds at the destruction, not the install success (F2):
-		// an authorized Remove displaced the resident even when the link
-		// install then refused — the failed result still carries the
-		// displacement disclosure for the console/eventlog/history consumers.
 		if overwroteOccupiedDest {
 			result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 		}
@@ -835,8 +631,6 @@ func (s *organizeStrategy) executeCopyOrLink(plan *OrganizePlan, result *Organiz
 	result.Moved = true
 	result.PrimaryCopySHA256 = copySHA256
 	result.InstalledIdentity = installedIdentity
-	// Force-overwrite audit crumb: the replace actually landed — keep the
-	// resident bytes' replacement visible to every audit consumer.
 	if overwroteOccupiedDest {
 		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(plan.TargetPath))
 	}

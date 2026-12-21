@@ -599,13 +599,8 @@ func releaseReplacementBusy(fs afero.Fs, path, token string, claimed *BoundInsta
 	return true
 }
 
-// replacementBusyReleaseObserve reads the marker and captures ITS identity
-// through one open handle (wave-38, finding F4): Stat and Read ride the SAME
-// descriptor, so the recorded token and the dev/inode snapshot provably
-// belong to ONE observed object — a pathname swap between a path-based read
-// and a separate Lstat could never alias the record. Close errors are
-// ignored: a read-only close mutates nothing and the identity is already
-// bound. Any observation failure answers not-ok (best-effort release posture).
+// replacementBusyReleaseObserve reads the marker and its identity from one
+// open descriptor so token and identity cannot diverge across a pathname swap.
 func replacementBusyReleaseObserve(fs afero.Fs, path string, claimed *BoundInstallIdentity) (string, *BoundInstallIdentity, bool) {
 	handle, err := fs.Open(path)
 	if err != nil {
@@ -635,14 +630,8 @@ func replacementBusyReleaseObserve(fs afero.Fs, path string, claimed *BoundInsta
 // claim loop; every collision or racing claimant costs one draw.
 const replacementBusyReleaseClaimTries = 16
 
-// replacementBusyClaimReleaseScratch atomically reserves a uniquely named
-// sibling scratch for the release take-aside (wave-38, finding F4): mint via
-// the takeover-name grammar (PID + crypto random), claim O_CREATE|O_EXCL,
-// capture the reservation's own identity through the open handle's pre-close
-// Stat (mirroring the quarantine-claim discipline) so the take's pre-move
-// re-proof can refuse a foreign reservation swap. An O_EXCL collision
-// re-draws; a reservation whose identity cannot be read (or whose close
-// fails) is dropped rather than renaming over unverified bytes.
+// replacementBusyClaimReleaseScratch reserves an O_EXCL sibling scratch path
+// and captures its identity from the open handle before closing.
 func replacementBusyClaimReleaseScratch(fs afero.Fs, path string) (string, os.FileInfo, error) {
 	for attempt := 0; attempt < replacementBusyReleaseClaimTries; attempt++ {
 		candidate, err := replacementBusyTakeoverPath(path)
@@ -654,17 +643,13 @@ func replacementBusyClaimReleaseScratch(fs afero.Fs, path string) (string, os.Fi
 		case rerr == nil:
 			info, serr := reservation.Stat()
 			if serr != nil {
-				// Codex P2 (r21): with no identity read there is nothing to
-				// authenticate — the claim's own name may already be foreign, so
-				// the occupant stays for manual cleanup (never a blind pathname unlink).
+				// Without an identity snapshot, leave the path untouched rather than unlinking blindly.
 				_ = reservation.Close()
 				logging.Warnf("replacement busy release reservation %s retained — identity unproven on claim (%v); manual cleanup advised", candidate, serr)
 				return "", nil, fmt.Errorf("stat release take-aside reservation %s: %w", candidate, serr)
 			}
 			if cerr := reservation.Close(); cerr != nil {
-				// Codex P2 (r21): bind the cleanup to the captured claim identity
-				// — SameFile reproof at adjacency to the unlink; a swapped
-				// occupant is preserved.
+				// Bind cleanup to the captured claim identity so a swapped occupant is preserved.
 				if relErr := releaseClaimedBusyObject(fs, candidate, info); relErr != nil {
 					logging.Warnf("replacement busy release reservation %s retained — failed close and bound cleanup refused (%v); manual cleanup advised", candidate, relErr)
 				}
@@ -703,32 +688,11 @@ type replacementBusyInspection struct {
 	hasObservedToken bool
 }
 
-// replacementBusyInspect separates age/liveness/start-time classification from
-// ownership. An old malformed marker may be stale for arbitration purposes,
-// but it is not safe to remove because its name and mtime do not prove
-// Javinizer created it.
-//
-// Classification precedence (the first applicable arm wins):
-//  1. Malformed content is retained and is never reclaimable by age alone.
-//  2. A well-formed marker carrying the released field (the owner's final
-//     unlink failed transiently and it recorded the release in-band via
-//     releaseReplacementBusy) is stale and reclaimable regardless of PID
-//     liveness or age, ending the process-lifetime block a wedged removal
-//     would otherwise create. The reclaim still goes through the wave
-//     takeover/quarantine rules; the released bytes are preserved or
-//     returned, never silently overwritten. This arm deliberately precedes
-//     the live-PID arms because a marker may carry this very process's PID.
-//  3. A well-formed marker whose PID probe proves alive is never expired by
-//     age.
-//  4. Within that live arm, W20's start-time proof that the PID started after
-//     the marker marks it stale as PID reuse. Linux derives the start time
-//     from /proc/<pid>/stat; K4 arms Windows with the same proof through
-//     K32 GetProcessTimes. An unreadable start time keeps the liveness-only
-//     behavior rather than inventing evidence.
-//  5. A probe that proves the PID is dead marks the marker stale.
-//  6. On POSIX, age is consulted only when the probe is
-//     undecidable/unprobeable; Windows retains its conservative access-denied
-//     behavior and does not expire an unprobeable owner by age.
+// replacementBusyInspect classifies marker staleness and reclaimability:
+// malformed content is never reclaimable; released=1 markers are reclaimable
+// regardless of PID liveness; live PIDs are stale only if process start time
+// proves reuse; dead PIDs are stale; unprobeable PIDs fall back to age on
+// POSIX only (Windows fails closed).
 func replacementBusyInspect(fs afero.Fs, path string) (replacementBusyInspection, error) {
 	content, err := afero.ReadFile(fs, path)
 	if err != nil {
@@ -751,10 +715,8 @@ func replacementBusyInspect(fs afero.Fs, path string) (replacementBusyInspection
 		return inspection, nil
 	}
 	if replacementBusyIsReleased(string(content)) {
-		// The owner declared the release in-band after its final unlink wedged.
-		// This arm deliberately precedes the same-PID and live-probe arms: the
-		// marker is well-formed and may carry this very process's PID, but the
-		// recorded release supersedes both, exactly as a proven-dead PID would.
+		// Precedes same-PID and live-probe arms because an explicit release
+		// supersedes PID liveness even for this process's own PID.
 		inspection.stale = true
 		inspection.reclaimable = true
 		return inspection, nil
@@ -768,11 +730,8 @@ func replacementBusyInspect(fs afero.Fs, path string) (replacementBusyInspection
 		inspection.reclaimable = true
 		return inspection, nil
 	}
-	// First prove that the recorded owner is live. Linux then distinguishes a
-	// reused PID by comparing /proc starttime with the marker's wall-clock
-	// timestamp. A start time after the marker proves that this is a different
-	// process and makes the marker stale. If start time cannot be established,
-	// the positive liveness proof still wins over marker age.
+	// Require a positive liveness proof before comparing process start time
+	// to detect PID reuse; if start time is unavailable, liveness wins over age.
 	liveness := replacementProbePIDAliveAware(pid)
 	switch liveness {
 	case replacementPIDAlive:

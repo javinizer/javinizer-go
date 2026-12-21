@@ -43,7 +43,6 @@ type scraper struct {
 	cookies      scraperutil.CookieStore
 }
 
-// New creates a new JavDB scraper.
 // newScraper creates a new JavDB scraper.
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
 	result := httpclient.InitScraperClient(settings, globalProxy, globalFlareSolverr,
@@ -189,7 +188,6 @@ func isJavDBVideoCode(id string) bool {
 }
 
 // Search looks up a movie by ID and scrapes metadata.
-// Search looks up a movie by ID and scrapes metadata with context support.
 func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("JavDB scraper is disabled")
@@ -294,46 +292,11 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	}
 
 	targetID := normalizeIDForCompare(id)
-	// A marker-suffixed display ID (the folded spelling the matcher
-	// propagates for HD/AI remaster queries, e.g. RCT-156H from RCT-156-HD,
-	// including the E/Z-catalog-suffixed spellings like IPX-535ZH) targets
-	// the remaster release itself: a variant match or the single-link
-	// fallback would silently return the base release's page, so only
-	// exact/padding-equal identities qualify — the raw AI cid number-free
-	// exemption below included — and the query misses honestly when the
-	// remaster is not among the results.
+	// Marker-suffixed queries require matching the remaster itself rather than
+	// falling back to a base release or lone search card.
 	markerQuery := remasterMarkerSuffix(id) != ""
-	// Marker queries compare the separator-pinned series, number and
-	// folded marker class rather than raw normalized strings: JavDB lists
-	// the same HD remaster under either marker spelling (RCT-156H and
-	// RCT-156-HD), so HD folds to H — mirroring the matcher's
-	// foldRemasterMarker — while AI stays its own class. The E/Z catalog
-	// suffix letter rides along the fold (IPX-535-Z-HD and IPX-535ZH fold
-	// alike) and stays part of the compared identity. The fold key pins
-	// the series/number boundary before punctuation is discarded, as the
-	// DMM/R18 identity code does: T-28123H — and its compact t28123h
-	// spelling, per the shared t28 rule — folds to the key T+28123, never
-	// the T28+123 identity of the distinct T28-123H release, so a search
-	// result for that other series does not rank as a match. The base
-	// release carries no marker and still compares unequal; only the
-	// marker spelling is bridged. Raw marker-bearing content ids the
-	// matcher's tier-2 propagates fold onto the display listing too: the
-	// leading h_/n_ channel letter strips first (see
-	// stripRemasterChannelPrefix), then the catalog/channel prefix digits
-	// (1rct00156h -> the RCT+156H-class identity, h_003abc00123hd -> the
-	// ABC+123H-class one; see stripCompactCatalogPrefix), so the RCT-156-HD
-	// and ABC-123-HD listings rank as its match.
-	// Raw AI cids get one further bridge: their number is a server slot,
-	// not a display number (dv00899ai is DV-818AI), so a raw AI cid query
-	// compares series, catalog suffix and AI marker class against a display
-	// listing without the number — the number-free exception the DMM/R18
-	// identity code already applies (rawDisplayMatchesCID /
-	// pageDisplayIdentityForCID), but only for a unique display candidate.
-	// Raw H/HD cids keep binding the number
-	// (1rct00156h is RCT-156H, and 1rct00157h must not match RCT-156-HD),
-	// display AI queries keep binding it too, and a raw cid listing facing
-	// a raw cid query still binds literally — only the raw-cid-query vs
-	// display-listing direction is exempt (see remasterFoldMatchRank).
+	// Fold H/HD (keeping AI distinct) and pin series/number boundaries before
+	// stripping punctuation; raw AI CIDs omit the number only for a unique display candidate.
 	var foldedTargetKey remasterFoldKey
 	if markerQuery {
 		foldedTargetKey = foldRemasterMarkerKey(id)
@@ -361,13 +324,6 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 		for _, c := range candidates {
 			var match idMatchType
 			if markerQuery {
-				// Marker queries compare the separator-pinned identity +
-				// folded marker class: H and HD both spell the HD
-				// remaster, so an HD-labeled listing matches the folded
-				// H query and vice versa, while the pinned series and
-				// number keep compaction-equal spellings of different
-				// releases apart — the raw AI cid query's number-free
-				// exemption aside (see remasterFoldMatchRank).
 				match = remasterFoldMatchRank(c, foldedTargetKey)
 			} else {
 				match = idMatchRank(c, targetID)
@@ -433,17 +389,8 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 	return "", "", models.NewScraperNotFoundError("JavDB", fmt.Sprintf("movie %s not found on JavDB", id))
 }
 
-// validateFetchURL enforces the SSRF/allowed-host contract at the fetch
-// boundary. targetURL can originate from parsed page links rather than the
-// configured base URL, so every outbound fetch (direct Resty and FlareSolverr
-// resolution) must re-validate it. The allow-list is the JavDB-owned hosts
-// (javdb.com, *.javdb.com) plus the operator-configured base URL's host; a
-// host on that list is trusted and allowed through. Any other host — e.g. a
-// parsed link pointing at a private/loopback/link-local IP or a metadata
-// endpoint — is rejected via ssrf.CheckURL and the host-allow check. This is
-// the per-fetch defense-in-depth for the path instruction that
-// internal/scraper/** outbound URLs be constrained to the source's allowed
-// hosts.
+// validateFetchURL restricts outbound fetches to javdb.com subdomains or the
+// configured BaseURL host, rejecting other hosts and non-http(s) schemes.
 func (s *scraper) validateFetchURL(targetURL string) error {
 	parsed, err := url.Parse(targetURL)
 	if err != nil {
@@ -557,27 +504,9 @@ func hasDetailMetadata(result *models.ScraperResult, fallbackID string) bool {
 	return strings.TrimSpace(result.Title) != "" && !idsMatch(result.Title, fallbackID)
 }
 
-// detailIdentityMatchesQuery reports whether the parsed detail result's
-// published ID satisfies the query's remaster identity — the post-fetch
-// guard the DMM side performs on its fetched pages
-// (pageDisplayIdentityMatchesQuery, rounds 16a/18/20a). findDetailSelectionCtx
-// validates only the ID the SEARCH card showed, so a stale or redirected
-// detail URL can serve another release's page: an RCT-156H query whose
-// selected link serves RCT-156 (the base) or RCT-157-HD (another
-// remaster) must miss honestly instead of returning that release's
-// metadata under the query's identity. The comparison rides the same fold
-// machinery the search-card check uses (foldRemasterMarkerKey /
-// remasterFoldMatchRank): H and HD spell the same remaster (an RCT-156H
-// query accepts a page serving RCT-156-HD), the pinned series/number
-// boundary, E/Z catalog suffix and marker class stay bound, and the
-// variant rung still rejects the base release. The round-42 AI slot
-// exemption rides the same rank function rather than a stricter literal
-// comparison: a raw AI cid query (dv00899ai) accepts the display listing
-// it resolved to (DV-818AI) through the number-free rung, while raw H/HD
-// cids and display queries keep binding the number. A non-marker query
-// only rejects a page naming another title (ABC-123 for ABC-12), the
-// single-result fallback included. Results that publish no ID of their own
-// pass: the page-served fallback spelling is the query itself.
+// detailIdentityMatchesQuery rejects detail pages whose published ID diverges
+// from the query (using folded remaster matching for marker queries).
+// Results without a published ID pass because they inherit the selected ID.
 func detailIdentityMatchesQuery(result *models.ScraperResult, query string) bool {
 	if result == nil || strings.TrimSpace(result.ID) == "" {
 		return true
@@ -1129,8 +1058,7 @@ func extractActresses(sel *goquery.Selection) []models.ActressInfo {
 	return actresses
 }
 
-// javdbActorIDFromLink extracts the JavDB actor ID from an <a href="/actors/XXX"> link.
-// Returns "" when the link is not an actor profile link.
+// javdbActorIDFromLink extracts the actor ID from /actors/<ID>, or "".
 func javdbActorIDFromLink(a *goquery.Selection) string {
 	href, ok := a.Attr("href")
 	if !ok {
@@ -1153,10 +1081,7 @@ func javdbActorIDFromLink(a *goquery.Selection) string {
 	return strings.Trim(strings.TrimPrefix(path, prefix), "/")
 }
 
-// javdbActorAvatarURL builds the avatar image URL for a JavDB actor ID.
-// JavDB stores actor avatars at https://c0.jdbstatic.com/avatars/<pp>/<ID>.jpg
-// where <pp> is the first two characters of the ID, lowercased. Returns ""
-// when the ID is too short to form a valid path.
+// javdbActorAvatarURL builds the avatar URL for actorID, or "" if too short.
 func javdbActorAvatarURL(actorID string) string {
 	if len(actorID) < 2 {
 		return ""

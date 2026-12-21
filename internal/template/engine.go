@@ -232,7 +232,8 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 		}
 	}
 	return "", fmt.Errorf("folder template cannot fit within the available %d-byte budget by truncating title fields; shortest rendering is %d bytes; shorten the folder template or destination path, or increase max_path_length", maxBytes, shortestLen)
-} // ExecuteWithContext processes a template string with cancellation support and output limits.
+}
+
 // ExecuteWithContext processes a template string with cancellation support and output limits.
 func (e *Engine) ExecuteWithContext(execCtx context.Context, template string, ctx *Context) (string, error) {
 	if execCtx == nil {
@@ -387,12 +388,8 @@ func (e *Engine) Validate(template string) error {
 	return nil
 }
 
-// ValidateTags reports whether every tag token in the template resolves to a
-// known tag. It does not execute the template; it only checks that tag names
-// are registered or are built-in actress/conditional keywords. Returns an
-// error naming the first unknown tag, or nil if all tags are known. This lets
-// callers detect typos like <TITEL> that ExecuteWithContext would silently
-// render as empty instead of failing.
+// ValidateTags checks that every tag token resolves to a known tag and that
+// conditionals are well-formed and unnested.
 func (e *Engine) ValidateTags(template string) error {
 	if err := e.validateConditionalNesting(template); err != nil {
 		return err
@@ -438,10 +435,7 @@ func (e *Engine) ValidateTags(template string) error {
 }
 
 // validateConditionalNesting rejects nested <IF> blocks because the regex-based
-// conditional processor is single-pass and mis-renders them (e.g.
-// <IF:TITLE><IF:ID>deep</IF></IF> renders as "deep</IF>"). The shared Validate
-// allows nesting up to MaxConditionalDepth, but configured taglines/tags flow
-// through renderConfiguredText which must not write corrupted values.
+// processor is single-pass and mis-renders them.
 func (e *Engine) validateConditionalNesting(template string) error {
 	depth := 0
 	sawElse := false
@@ -560,19 +554,10 @@ func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, err
 	return value, nil
 }
 
-// applyModifier applies post-resolution modifier transformations to a resolved tag value.
-// This separates value resolution from value transformation.
 // modifierStep is a single transformation step in the modifier pipeline.
-// Each step receives the current value, the raw modifier string, the tag name,
-// and the parsed modifier. If the step handles the tag, it returns the
-// transformed value and true; otherwise it returns the original value and false.
 type modifierStep func(value, modifier, tagName string, parsed parsedModifier) (string, bool)
 
-// applyModifier applies post-resolution modifier transformations to a resolved tag value
-// using a pipeline of modifierStep functions. Each step is tried in order; the first
-// step that returns true (handled) short-circuits the pipeline.
-// This separates value resolution from value transformation and keeps each
-// modifier type in sync with parseModifier without a monolithic switch.
+// applyModifier runs modifierPipeline until a step handles the tag.
 func (e *Engine) applyModifier(value, modifier, tagName string, parsed parsedModifier) string {
 	for _, step := range e.modifierPipeline {
 		if result, handled := step(value, modifier, tagName, parsed); handled {
@@ -688,9 +673,6 @@ func (e *Engine) formatDateFromString(dateStr, pattern string) string {
 	return e.formatDate(&t, pattern)
 }
 
-// newTagRegistry builds the map of tag names to resolver functions.
-// Each resolver extracts the raw value from context; modifier processing
-// is handled separately by applyModifier.
 // newSimpleTagRegistry returns direct-field and translatable tags.
 func newSimpleTagRegistry() map[string]tagResolver {
 	registry := make(map[string]tagResolver)
@@ -985,13 +967,6 @@ func (e *Engine) applyCaseModifier(value, modifier string) string {
 // (multiple -> @Group, empty/unknown -> @Unknown).
 func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	if len(ctx.Actresses) == 0 && len(ctx.ActressDetails) == 0 {
-		// No actresses at all. Under GroupActress, mirror the original
-		// PowerShell javinizer which substitutes @Unknown when the actress
-		// list is empty — but only when unknown_actress_mode is "fallback".
-		// When the mode is "skip" (the config default), suppress the
-		// @Unknown placeholder so the field is left empty, matching the
-		// aggregator's SkipUnknown behaviour. Without GroupActress, return
-		// empty.
 		if ctx.GroupActress {
 			if ctx.skipUnknownActress() {
 				return ""
@@ -1008,14 +983,8 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	}
 	names := ctx.formatActressNamesLang(preferJa, pm.firstNameOrder)
 
-	// Join delimiter precedence (main's coherent ACTORS design):
-	//  1. Tag-level DELIM= modifier (explicit, may be empty: <ACTORS:DELIM=>).
-	//  2. ctx.ActressDelimiter (config-level actress_delimiter).
-	//  3. Default ", ".
-	// A bare non-keyword modifier (e.g. <ACTORS:|>) does NOT act as a
-	// delimiter for ACTORS — use <ACTORS:DELIM=|> instead. This avoids
-	// ambiguity with the JA/FIRST keyword modifiers. (GENRES still supports
-	// bare-modifier-as-delimiter via the registry sentinel pipeline.)
+	// Precedence: explicit DELIM= modifier, ctx.ActressDelimiter, then ", ".
+	// Bare non-keyword modifiers are not delimiters for ACTORS.
 	delimiter := ctx.ActressDelimiter
 	if delimiter == "" {
 		delimiter = ", "
@@ -1025,22 +994,12 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	}
 
 	if ctx.GroupActress {
-		// An empty list or a lone unknown actress resolves to the
-		// @Unknown replacement, regardless of the configured threshold —
-		// mirrors the original PowerShell javinizer — but only when
-		// unknown_actress_mode is "fallback". When the mode is "skip" (the
-		// config default), suppress @Unknown so the field is left empty,
-		// matching the aggregator's SkipUnknown behaviour.
 		if len(names) == 0 || (len(names) == 1 && isUnknownActressName(names[0])) {
 			if ctx.skipUnknownActress() {
 				return ""
 			}
 			return resolveGroupUnknownName(ctx.GroupUnknownActressName)
 		}
-		// Group substitution applies when the actress count reaches the
-		// configured minimum (group_actress_min, default 2 — preserves the
-		// original "more than 1" behaviour). Below the threshold names are
-		// joined normally.
 		if len(names) >= ctx.groupActressMin() {
 			groupName := ctx.GroupActressName
 			if groupName == "" {
@@ -1082,19 +1041,8 @@ func (e *Engine) resolveActressNameTag(modifier string, ctx *Context) string {
 	return ""
 }
 
-// parseActressModifier parses a modifier on the actress tags (<ACTORS>,
-// <ACTRESS>, <ACTORNAME>). It supports three kinds of components combined
-// with a comma:
-//   - Delimiter: DELIM=<value> — explicit joiner between names. Captures the
-//     remainder of the modifier literally (may contain commas).
-//   - Language spec: JA, EN, JA|EN, ...
-//   - Name order: FIRST|FIRSTNAMEORDER | LAST|LASTNAMEORDER
-//
-// Hard break: the legacy implicit-delimiter form <ACTORS:|> is no longer
-// supported. Use <ACTORS:DELIM=|> instead. When the modifier has no
-// recognized keyword and no DELIM= prefix, parseActressModifier returns an
-// empty parsedModifier and the resolver falls back to ctx.ActressDelimiter
-// (the configured actress_delimiter, default ", ").
+// parseActressModifier parses DELIM=<value>, language specs, and FIRST/LAST
+// name-order modifiers on actress tags. Unrecognized bare modifiers return empty.
 func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 	if modifier == "" {
 		return parsedModifier{}
@@ -1164,8 +1112,6 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 		}
 	}
 
-	// No DELIM= and no keyword: hard break — return empty so the resolver
-	// falls back to ctx.ActressDelimiter.
 	if !sawKeyword && !delimSet {
 		return parsedModifier{}
 	}
@@ -1207,10 +1153,7 @@ func languageSpecPrefersJapanese(languageSpec string) bool {
 	return false
 }
 
-// resolveGroupUnknownName returns the configured @Unknown replacement name,
-// falling back to the original PowerShell javinizer's hard-coded "@Unknown".
-// Used by the <ACTORS>/<ACTRESSES> resolver when GroupActress is enabled and
-// the actress list is empty or the only name is unknown.
+// resolveGroupUnknownName returns configured, or "@Unknown" when empty.
 func resolveGroupUnknownName(configured string) string {
 	if configured == "" {
 		return "@Unknown"
@@ -1218,10 +1161,7 @@ func resolveGroupUnknownName(configured string) string {
 	return configured
 }
 
-// isUnknownActressName reports whether a name should be treated as 'unknown'
-// for GroupActress substitution. Mirrors the original PowerShell javinizer
-// check: an exact empty string, or any name containing "unknown"
-// (case-insensitive).
+// isUnknownActressName reports whether name is empty or contains "unknown" (case-insensitive).
 func isUnknownActressName(name string) bool {
 	if name == "" {
 		return true

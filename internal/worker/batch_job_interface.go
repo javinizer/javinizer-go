@@ -48,9 +48,7 @@ func (r *ApplyFileResult) Warnings() []string {
 	return out
 }
 
-// BatchJobConfig holds the narrow configuration fields BatchJob actually consumes
-// from *config.Config. Instead of passing the full config monolith (200+ fields),
-// callers provide only the 4 fields BatchJob reads during scrape and apply phases.
+// BatchJobConfig holds the narrow config fields BatchJob reads during scrape and apply.
 type BatchJobConfig struct {
 	MaxWorkers      int           // cfg.Performance.MaxWorkers → pool sizing
 	WorkerTimeout   time.Duration // cfg.Performance.WorkerTimeout → per-task timeout
@@ -59,9 +57,7 @@ type BatchJobConfig struct {
 	PosterDisabled  bool          // derived from !cfg.Output.Download.DownloadPoster; marker gate skips blocking when set
 }
 
-// batchJobBase holds the 19 shared snapshot fields common to both BatchJobStatus
-// Embedded in both types to eliminate field duplication while
-// preserving the flat JSON serialization shape (Go promotes embedded struct fields).
+// batchJobBase holds shared snapshot fields embedded by BatchJobStatus to keep JSON flat.
 type batchJobBase struct {
 	ID                    models.JobID                    `json:"id"`
 	Status                models.JobStatus                `json:"status"`
@@ -97,9 +93,6 @@ type JobProgressCounts struct {
 }
 
 // BatchJobStatus is a read-only snapshot of BatchJob state for API consumers.
-// Unlike *BatchJob, this type has no mutation methods and no internal pointers
-// back to the live job. API handlers should read from this snapshot, not from
-// the live *BatchJob struct.
 type BatchJobStatus struct {
 	batchJobBase
 	Results     map[string]*resultstore.MovieResult    `json:"results"`
@@ -107,68 +100,38 @@ type BatchJobStatus struct {
 	Provenance  map[string]*resultstore.ProvenanceData `json:"provenance,omitempty"`
 }
 
-// RescrapeCmd carries everything the rescrape seam needs.
-// String-accepting: the seam resolves domain types internally.
-// No imports from models, scrape, organizer, nfo, or types.
-//
-// Infrastructure fields (Fs, TempDir, WF, PosterGen, BatchCfg) are sourced
-// from the BatchJob itself, not from the command — the job already holds
-// these from its construction path (JobStore.createJob or reconstructBatchJob).
-// Per DEEP-6: WF/BatchCfg/PosterGen overrides have been removed from phase
-// configs. API handlers must set job.deps.WF (via SetWorkflow) before calling
-// phase methods on reconstructed jobs where deps.WF is nil.
+// RescrapeCmd carries inputs for rescrape; infrastructure deps come from the BatchJob.
+// Callers must set deps.WF on reconstructed jobs before invoking phase methods.
 type RescrapeCmd struct {
 	MovieID           string   // JAV ID to rescrape
 	ManualSearchInput string   // Optional manual query or URL
 	SelectedScrapers  []string // Optional scraper filter
 	Force             bool     // Force refresh
 
-	// FilePath is the pre-resolved file path for the movie being rescraped.
-	// when set by the caller, BatchJob.Rescrape uses it directly
-	// instead of calling FindFileForMovieID internally. When empty, falls back
-	// to FindFileForMovieID for backward compatibility.
+	// FilePath overrides FindFileForMovieID when set.
 	FilePath string
 
-	// Merge controls how the freshly scraped metadata is merged into the
-	// existing MovieResult before commit. Preset/ScalarStrategy/
-	// ArrayStrategy are resolved at the factory boundary (via
-	// workflow.ResolveSeamStrings) before being placed here.
-	//
-	// MergeEnabled gates whether merging is applied at all. When false (the
-	// default for callers that don't supply merge options), CompleteRescrape
-	// preserves the historical wholesale-replace behavior so existing
-	// rescrape callers are unchanged. When true, the new scraped Movie is
-	// merged into the existing one via nfo.MergeMovieMetadataWithOptions
-	// before CommitResult — honoring the caller's requested merge policy
-	// instead of silently dropping it.
+	// Merge applies only when MergeEnabled is true; false preserves wholesale replacement.
 	Merge        workflow.MergeOptions
 	MergeEnabled bool
 }
 
-// RescrapeResult is everything the caller gets back from the rescrape seam.
-// Contains only data the API layer needs for response translation.
+// RescrapeResult holds the rescrape outcome returned to the API layer.
 type RescrapeResult struct {
-	OfflineEvidence *scrapeevidence.Report  // Read-only source evidence, separate from Movie.
-	Movie           *models.Movie           // Data struct — acceptable per RESEARCH §Architecture Patterns — Pattern 1 note
-	FieldSources    map[string]string       // Per-field scraper attribution
-	ActressSources  map[string]string       // Per-actress scraper attribution
-	ScraperResults  []*models.ScraperResult // Raw per-scraper results, retained in-memory for the review source viewer
-	Status          models.RescrapeStatus   // success, failed, gone, conflict
-	Error           string                  // Human-readable error for "failed" status
-	// TranslationWarning is the human-readable description of a partial
-	// translation failure during the rescrape (empty when clean).
-	TranslationWarning string
-	// TranslationWarningCode is the machine-readable classification of a
-	// partial translation failure during the rescrape (empty when clean).
+	OfflineEvidence        *scrapeevidence.Report // Read-only source evidence, separate from Movie.
+	Movie                  *models.Movie
+	FieldSources           map[string]string       // Per-field scraper attribution
+	ActressSources         map[string]string       // Per-actress scraper attribution
+	ScraperResults         []*models.ScraperResult // Raw per-scraper results for the review source viewer
+	Status                 models.RescrapeStatus   // success, failed, gone, conflict
+	Error                  string                  // Human-readable error for "failed" status
+	TranslationWarning     string
 	TranslationWarningCode string
 	OrphanedMovieIDs       []string // IDs that became orphaned during rescrape cleanup
 	FilePath               string   // File path that was rescraped (for provenance propagation)
-	// Revision is the post-commit landing revision of the saved result,
-	// captured inside the commit's keyed section (audit F-R15-1): the CAS
-	// echo never reads off-key, so a racer's commit cannot be mishealed.
-	Revision *uint64
-	// Revisions is the family revision snapshot captured by the same keyed
-	// commit, preventing a release→lookup race in API responses.
+	// Revision and Revisions are captured inside the commit's keyed section so
+	// CAS echoes cannot observe a racing commit landing after unlock.
+	Revision  *uint64
 	Revisions map[string]uint64
 }
 
@@ -197,117 +160,68 @@ type JobReader interface {
 }
 
 // JobEditor provides mutation operations on a job's results.
-// Consumers that only need to modify job results should depend on this
-// narrow interface rather than the full composite.
 type JobEditor interface {
-	// UpdateMovie saves a whole-movie edit for the file's movie family.
-	// Serialized per family through the keyed edit lock (D1); DB legs commit
-	// transactionally through the EditCommitter when the store wires one (D4).
+	// UpdateMovie saves a whole-movie edit under the keyed family edit lock.
 	UpdateMovie(ctx context.Context, filePath string, movie *models.Movie) error
 
-	// UpdateMovieFamily saves a whole-movie edit for every file of movieID
-	// under a SINGLE family-key acquisition — dual-key-locked when the PATCH
-	// rekeys the family to movie.ID (D1). When carryCropGeometry is true and
-	// the payload's poster_crop_bounds is nil (key omitted), the stored
-	// geometry from the named result is re-read INSIDE the key and carried
-	// onto the payload — a crop committed concurrently can never be silently
-	// reverted by a stale pre-lock read.
+	// UpdateMovieFamily saves an edit for every file of movieID under one family
+	// lock (dual-key locked on rekey), carrying crop geometry when omitted.
 	UpdateMovieFamily(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) error
 
-	// UpdateMovieFamilyWithEcho is UpdateMovieFamily PLUS the post-commit
-	// revision echo captured INSIDE the keyed section (audit F-R15-1): the
-	// CAS echo never reflects a racer's commit landing in the
-	// release→read gap.
+	// UpdateMovieFamilyWithEcho is UpdateMovieFamily plus the post-commit
+	// revision echo captured before releasing the family lock.
 	UpdateMovieFamilyWithEcho(ctx context.Context, movieID, resultID string, movie *models.Movie, opts FamilySaveOptions) (*uint64, map[string]uint64, error)
 
 	ExcludeFile(filePath string)
 
-	// ExcludeMovieFamily excludes every file of the family as one admitted
-	// editor operation (D16: callers perform the admission gate first).
+	// ExcludeMovieFamily excludes every file of movieID; callers must run the admission gate first.
 	ExcludeMovieFamily(ctx context.Context, movieID string) error
 
 	UpdatePosterCrop(movieID string, croppedURL string, bounds *models.CropBounds, sourceFull bool) error
 	UpdatePosterFromURL(ctx context.Context, movieID string, posterURL string, croppedURL string) error
 
-	// WithMovieEditLock runs fn under the family key with the cores-only
-	// view (callback sees only LockedMovieOps — two cores invoked inside one
-	// callback share the single acquisition; TestWithMovieEditLock_*
-	// callbacks contract, D1). Used when a handler must run its own
-	// pre-commit work (e.g. poster crop measure) inside the same section.
+	// WithMovieEditLock runs fn under the family lock with LockedMovieOps so
+	// multiple operations share one lock acquisition.
 	WithMovieEditLock(movieID string, fn func(m *LockedMovieOps) error) error
 
-	// ApplyFieldOverride cherry-picks a single field's value from the named
-	// scraper source's raw results and applies it to the movie, updating
-	// provenance attribution. Mirrors the original Javinizer "Replace" button.
-	// Serialized under the family key (the per-result overrideMu is retired).
-	// Returns the updated MovieResult and ProvenanceData (both clones).
+	// ApplyFieldOverride applies one field from source's raw results under the family lock.
 	ApplyFieldOverride(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)
 
-	// ApplyFieldOverrideWithRevisions also returns the family revision snapshot
-	// captured before the keyed operation releases its lock.
+	// ApplyFieldOverrideWithRevisions also returns the family revisions captured before unlock.
 	ApplyFieldOverrideWithRevisions(ctx context.Context, resultID, fieldKey, source string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error)
 
 	MarkPersistedMovie(filePath, resultID string, revision uint64)
 }
 
-// PhaseController provides phase execution and dependency-wiring operations
-// on a job. Rescrape is grouped with StartScrape/StartApply/Wait
-// because rescraping is re-scraping — the same execution-lifecycle concern.
-// Per DEEP-1: mutation methods (SetWorkflow, SetBatchCfg, SetJobStatus,
-// SetOperationModeOverride, SetPersistError) are on the controller because
-// BatchJob is a pure state container — dependency mutation and lifecycle
-// transitions are controller concerns, not state-container concerns.
+// PhaseController provides phase execution, lifecycle, and dependency wiring on a job.
 type PhaseController interface {
-	// StartScrape begins the scrape phase for the given files.
-	// Returns an error if the job cannot start (e.g., missing workflow dependency).
+	// StartScrape begins the scrape phase for files.
 	StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error
 
 	// StartApply begins the apply (organize) phase.
-	// Returns an error if the job cannot start (e.g., missing workflow dependency).
 	StartApply(ctx context.Context, cfg ApplyPhaseConfig) error
 
-	// Wait blocks until the running phase has fully settled (goroutine
-	// returned, including deferred persistence) and returns any error.
+	// Wait blocks until the running phase settles (including deferred persistence).
 	Wait() error
 
-	// Rescrape re-scrapes a single movie within the job.
 	Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error)
 	RescrapeDeferred(ctx context.Context, batchID string, cmd RescrapeCmd) (*RescrapeResult, error)
 	FinalizeRescrapes(batchID string)
 
-	// SetWorkflow sets the workflow seam on the job's deps.
-	// Per DEEP-1: moved from *BatchJob — dependency mutation is a controller concern.
 	SetWorkflow(wf workflow.WorkflowInterface)
-
-	// SetBatchCfg sets the batch configuration on the job's deps.
-	// Per DEEP-1: moved from *BatchJob — dependency mutation is a controller concern.
 	SetBatchCfg(cfg BatchJobConfig)
-
-	// SetJobStatus sets the job status directly.
-	// Per DEEP-1: moved from *BatchJob — lifecycle transitions are a controller concern.
 	SetJobStatus(status models.JobStatus)
-
-	// SetOperationModeOverride sets the operation mode for the job.
-	// Per DEEP-1: moved from *BatchJob — config mutation is a controller concern.
 	SetOperationModeOverride(mode operationmode.OperationMode) error
-
 	SetProfileID(profileID string) error
-
-	// SetPersistError sets the persist error message on the job.
-	// Per DEEP-1: moved from *BatchJob — mutation is a controller concern.
 	SetPersistError(msg string)
 }
 
 // JobCanceller provides lifecycle termination operations on a job.
-// Consumers that only need to revert or cancel a job should depend on this
-// narrow interface rather than the full composite.
 type JobCanceller interface {
 	Cancel()
 	MarkReverted()
 
-	// Done returns a channel that is closed when the job reaches a terminal state
-	// (completed, failed, cancelled, organized, or reverted). Callers can select on
-	// this to wait for a job to finish after requesting cancellation.
+	// Done is closed when the job reaches a terminal state.
 	Done() <-chan struct{}
 }
 
@@ -396,146 +310,60 @@ var (
 // Phase configuration types
 // ---------------------------------------------------------------------------
 
-// ScrapePhaseConfig carries only what the scrape phase needs.
-// No apply fields — callers constructing a scrape cannot accidentally set apply options.
-// Per DEEP-6: WF and BatchCfg overrides removed. These are resolved at the
-// factory/job level instead of per-call phase config overrides.
+// ScrapePhaseConfig configures a scrape phase run.
 type ScrapePhaseConfig struct {
-	// Per-scrape configuration
 	SelectedScrapers []string          // Restrict scraping to these scrapers (empty = all)
 	Strict           bool              // Strict mode: fail if no results from any scraper
 	Force            bool              // Force refresh: bypass cache and re-scrape
-	MovieIDOverride  map[string]string // Override movie ID per file path (rescrape use case)
-	RawInputOverride map[string]string // Per-file manual input (ID or URL) keyed by file path; takes precedence over the matcher and MovieIDOverride — resolveScrapeInput parses it into MovieID + PriorityOverride
+	MovieIDOverride  map[string]string // Override movie ID per file path
+	RawInputOverride map[string]string // Per-file manual input (ID or URL); overrides matcher and MovieIDOverride
 	PriorityOverride []string          // Reorder scraper priority instead of restricting
 
-	// Job-level config applied before scrape starts
 	FileMatchInfo map[string]models.FileMatchInfo // Match metadata per file
 
-	// OnFileScraped is invoked after each file is successfully scraped,
-	// carrying the source file path, the resolved movie ID, and a short status
-	// message. The API layer wires this to broadcast a per-file WebSocket
-	// ProgressMessage with FilePath set so the frontend's messagesByFile
-	// populates and ProgressModal shows live per-file scrape status. Mirrors
-	// main's realtime.ProgressAdapter which forwarded per-task scrape updates
-	// to the WS hub. Called concurrently from worker goroutines. Nil = no
-	// per-file success reporting.
-	OnFileScraped func(filePath, movieID, message string)
-
-	// OnFileScrapeFailed is invoked after each file's scrape fails, carrying the
-	// source file path, the resolved movie ID (may be empty when no ID was
-	// matched), and the error message. The API layer wires this to broadcast a
-	// per-file WebSocket ProgressMessage with FilePath + Error set. Mirrors
-	// main's realtime.ProgressAdapter failure forwarding. Called concurrently
-	// from worker goroutines. Nil = no per-file failure reporting.
-	OnFileScrapeFailed func(filePath, movieID, errMsg string)
-
-	// OnScrapeStepProgress is invoked for each in-flight scrape step update
-	// (e.g. "Querying scrapers...", "Aggregating metadata..."), carrying the
-	// source file path, step name, progress percentage, and message. The API
-	// layer wires this to broadcast an incremental WebSocket ProgressMessage
-	// with FilePath set so the frontend's messagesByFile updates live per step
-	// and ProgressModal active rows show step text during scraping. Mirrors
-	// main's realtime.ProgressAdapter which forwarded every step update to the
-	// WS hub. Called concurrently from worker goroutines. Nil = no incremental
-	// step-progress reporting (only terminal per-file success/error).
+	// Progress callbacks may be invoked concurrently from worker goroutines.
+	OnFileScraped        func(filePath, movieID, message string)
+	OnFileScrapeFailed   func(filePath, movieID, errMsg string)
 	OnScrapeStepProgress func(filePath, step string, pct float64, msg string)
 }
 
-// ApplyPhaseConfig carries only what the apply phase needs.
-// Directly maps to workflow.ApplyCmd fields — no drift risk.
-// Per DEEP-6: WF and BatchCfg overrides removed. These are resolved at the
-// factory/job level instead of per-call phase config overrides.
+// ApplyPhaseConfig configures an apply phase run.
 type ApplyPhaseConfig struct {
-	OnFileSkipped func(filePath string)
-	// Per-apply configuration (maps directly to ApplyCmd fields)
-	OrganizeOptions        workflow.OrganizeOptions // File organization settings
-	MergeOptions           workflow.MergeOptions    // NFO merge strategy settings
-	Destination            string                   // Target directory for organized files
-	GenerateNFO            bool                     // Generate NFO file for each movie
+	OnFileSkipped          func(filePath string)
+	OrganizeOptions        workflow.OrganizeOptions
+	MergeOptions           workflow.MergeOptions
+	Destination            string
+	GenerateNFO            bool
 	ForceNFO               bool
-	Download               bool  // Download media (poster, fanart, etc.)
-	DownloadExtrafanart    *bool // Optional override for extrafanart downloads; nil = use config default
+	Download               bool
+	DownloadExtrafanart    *bool // nil uses config default
 	OverwriteExistingMedia bool
-	DryRun                 bool     // Dry-run mode: preview without making changes
-	RetryFilePaths         []string // Apply only these previously failed result paths on retry
-	ApplyGenerationRef     *uint64  // Set to the actual lifecycle generation before apply starts
+	DryRun                 bool
+	RetryFilePaths         []string
+	ApplyGenerationRef     *uint64 // Set to the actual lifecycle generation before apply starts
 
-	ExpectedApplyGeneration *uint64 // Optional retry fence checked atomically with the lifecycle launch claim
-	ExpectedProfileID       *string // Optional profile fence checked atomically with the lifecycle launch claim
+	ExpectedApplyGeneration *uint64 // Optional retry fence checked atomically with launch claim
+	ExpectedProfileID       *string // Optional profile fence checked atomically with launch claim
 	Workflow                workflow.WorkflowInterface
 	BatchCfg                *BatchJobConfig
 
-	// Job-level config applied before apply starts
-	OperationModeOverride operationmode.OperationMode // resolved at factory boundary
-	Update                *bool                       // Update mode (in-place, no file organization); nil = don't change, true/false = set explicitly
-	TempDir               string                      // Temp directory for poster paths (from job infrastructure)
+	OperationModeOverride operationmode.OperationMode
+	Update                *bool // nil leaves unchanged
+	TempDir               string
 
-	// Hooks (apply-phase only)
 	PreApplyFunc  func(ctx context.Context, afc *ApplyFileContext) error
 	PostApplyFunc func(ctx context.Context, afc *ApplyFileContext, afr *ApplyFileResult)
 
-	// OnPhaseComplete is invoked once at the end of the apply phase with the
-	// total organized / failed file counts, before MarkOrganized / MarkCompleted.
-	// The API layer wires this to broadcast the {status:"organization_completed"|
-	// "update_completed", progress:100} WebSocket progress message so frontend
-	// clients (e.g. organize-controller's handleWebSocketMessage) can finalize
-	// the organize/update flow in real time, mirroring main's process_organize.go
-	// which called broadcastProgress inline at the end of organize.
+	// Progress callbacks may be invoked concurrently from worker goroutines.
 	OnPhaseComplete func(organized, failed int)
-
-	// OnFileProgress is invoked after each file's apply completes (success or
-	// failure) with the running count of processed files and the total file
-	// count. The API layer wires this to broadcast an incremental WebSocket
-	// ProgressMessage (0-100) so the frontend progress bar advances per file
-	// instead of jumping straight from 0 to 100 on the terminal
-	// organization_completed message. Without it, the only WS progress message
-	// the frontend receives during organize is the final 100% broadcast, so the
-	// bar sits at 0% for the entire run and snaps to 100% at the end. Called
-	// concurrently from worker goroutines; the broadcaster must be goroutine-
-	// safe (the WS hub's Broadcast is). Nil = no per-file progress reporting.
-	OnFileProgress func(processed, total int)
-
-	// OnFileOrganizeStart is invoked at the TOP of applyFile, BEFORE any work
-	// begins on the file, carrying the source file path. The API layer wires this
-	// to broadcast a per-file WebSocket ProgressMessage with Status "pending",
-	// Progress 0, and an "Organizing <basename>" message, so the Home "Current
-	// Activity" card and OrganizeStatusCard show which file is currently being
-	// organized (verbose organize progress) instead of only the aggregate
-	// "Organized N of M files" count.
-	//
-	// Double-count safety (the certified pattern scrape already uses): the
-	// non-terminal pending message (Progress 0) enters the frontend's
-	// messagesByFile and counts in computeJobProgress's activeProgress
-	// (contributing 0), keeping the bar = finished/total (monotonic). When the
-	// file completes, the terminal OnFileOrganized/OnFileFailed message
-	// (Progress:100, status organized/updated/failed) OVERWRITES it in
-	// messagesByFile (dedup-latest by file_path). Emitters MUST keep Progress <
-	// 100 (never 100) so the in-flight row stays non-terminal. Called
-	// concurrently from worker goroutines; the broadcaster must be goroutine-
-	// safe. Nil = no per-file start reporting.
+	OnFileProgress  func(processed, total int)
+	// OnFileOrganizeStart fires before apply work begins; emitters must keep
+	// Progress < 100 so the row stays non-terminal until OnFileOrganized/OnFileFailed.
 	OnFileOrganizeStart func(filePath string)
+	OnFileOrganized     func(filePath string)
 
-	// OnFileOrganized is invoked after each file is successfully organized/updated,
-	// carrying the source file path. The API layer wires this to broadcast a
-	// per-file WebSocket ProgressMessage with Status "organized"/"updated" and
-	// FilePath set, so the frontend's fileStatuses map populates per file and
-	// OrganizeStatusCard can render live per-file rows. Mirrors main's
-	// process_organize.go which sent per-file success over WS. Called concurrently
-	// from worker goroutines. Nil = no per-file success reporting.
-	OnFileOrganized func(filePath string)
-
-	// OnFileRecoveryWarning reports filesystem completion needing recovery
-	// maintenance even when the warning could not be persisted. It replaces
-	// OnFileOrganized, never OnFileFailed, and must retain the apply generation.
+	// OnFileRecoveryWarning replaces OnFileOrganized (never OnFileFailed) when
+	// apply completed on disk with a recovery warning and must retain apply generation.
 	OnFileRecoveryWarning func(filePath, warning string)
-
-	// OnFileFailed is invoked after each file's apply fails, carrying the source
-	// file path and the error message. The API layer wires this to broadcast a
-	// per-file WebSocket ProgressMessage with Status "failed", FilePath set, and
-	// Error populated, so the frontend's fileStatuses map records the failure and
-	// OrganizeStatusCard can offer a "Retry Failed" path. Mirrors main's
-	// process_organize.go which sent per-file failure over WS. Called concurrently
-	// from worker goroutines. Nil = no per-file failure reporting.
-	OnFileFailed func(filePath, errMsg string)
+	OnFileFailed          func(filePath, errMsg string)
 }
