@@ -1,13 +1,10 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
-	import { fade, scale } from 'svelte/transition';
-	import { cubicOut } from 'svelte/easing';
-	import { portalToBody } from '$lib/actions/portal';
 	import PathInput from '$lib/components/PathInput.svelte';
-	import FileBrowser from '$lib/components/FileBrowser.svelte';
+	import FolderBrowserModal from '$lib/components/FolderBrowserModal.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { toastStore } from '$lib/stores/toast';
-	import { FolderPlus, Trash2, Star, Folder, FolderOpen, X, Info } from 'lucide-svelte';
+	import { FolderPlus, Trash2, Star, Folder, FolderOpen, Info } from 'lucide-svelte';
 
 	interface Props {
 		directories: string[];
@@ -166,75 +163,26 @@
 	</p>
 </div>
 
-{#if showBrowser}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-		use:portalToBody
-		in:fade|local={{ duration: 140 }}
-		out:fade|local={{ duration: 120 }}
-		role="presentation"
-		onclick={cancelBrowse}
-		onkeydown={(e) => { if (e.key === 'Escape') cancelBrowse(); }}
-	>
-		<div
-			class="flex max-h-[80vh] w-full max-w-4xl flex-col rounded-lg bg-background shadow-xl"
-			in:scale|local={{ start: 0.97, duration: 180, easing: cubicOut }}
-			out:scale|local={{ start: 1, opacity: 0.7, duration: 140, easing: cubicOut }}
-			role="dialog"
-			aria-modal="true"
-			aria-label={m.editor_dir_browse_aria()}
-			tabindex="-1"
-			onclick={(e) => e.stopPropagation()}
-			onkeydown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
-		>
-			<div class="flex items-center justify-between border-b p-4">
-				<div>
-					<h2 class="text-lg font-semibold">{m.editor_dir_select_title()}</h2>
-					<p class="mt-0.5 text-sm text-muted-foreground">{m.editor_dir_select_desc()}</p>
-				</div>
-				<button
-					type="button"
-					class="text-muted-foreground transition-colors hover:text-foreground"
-					aria-label={m.editor_dir_close_browser_aria()}
-					onclick={cancelBrowse}
-				>
-					<X class="h-5 w-5" />
-				</button>
-			</div>
-
-			<div class="flex-1 overflow-auto p-4">
-				<FileBrowser
-					initialPath={browserInitialPath}
-					onPathChange={handleBrowserPathChange}
-					multiSelect={false}
-					folderOnly={true}
-					{whitelistPaths}
-					scope="configure"
-				/>
-			</div>
-
-			<div class="space-y-3 border-t p-4">
-				<div class="flex items-center gap-2">
-					<span class="shrink-0 text-sm font-medium text-muted-foreground">{m.editor_dir_selected_label()}</span>
-					<code class="min-w-0 flex-1 overflow-x-auto rounded bg-accent px-3 py-1.5 font-mono text-sm text-foreground">
-						{browserPath || browserInitialPath}
-					</code>
-				</div>
-				<div class="flex items-center justify-end gap-2">
-					<Button variant="outline" onclick={cancelBrowse}>
-						{#snippet children()}
-							{m.common_cancel()}
-						{/snippet}
-					</Button>
-					<Button onclick={confirmBrowse} disabled={!browserPath.trim()}>
-						{#snippet children()}
-							<FolderPlus class="mr-1 h-4 w-4" />
-							{m.editor_dir_add_directory_button()}
-						{/snippet}
-					</Button>
-				</div>
-			</div>
-		</div>
-	</div>
-{/if}
+<FolderBrowserModal
+	show={showBrowser}
+	title={m.editor_dir_select_title()}
+	description={m.editor_dir_select_desc()}
+	ariaLabel={m.editor_dir_browse_aria()}
+	closeAriaLabel={m.editor_dir_close_browser_aria()}
+	initialPath={browserInitialPath}
+	selectedPath={browserPath || browserInitialPath}
+	selectedLabel={m.editor_dir_selected_label()}
+	confirmLabel={m.editor_dir_add_directory_button()}
+	confirmDisabled={!browserPath.trim()}
+	closeOnBackdrop={true}
+	closeOnEscape={true}
+	{whitelistPaths}
+	scope="configure"
+	onPathChange={handleBrowserPathChange}
+	onCancel={cancelBrowse}
+	onConfirm={confirmBrowse}
+>
+	{#snippet confirmIcon()}
+		<FolderPlus class="mr-1 h-4 w-4" />
+	{/snippet}
+</FolderBrowserModal>

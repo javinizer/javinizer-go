@@ -1,11 +1,9 @@
 <script lang="ts">
-	import { quintOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
 	import { Image as ImageIcon, RotateCcw, Scissors, X } from 'lucide-svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import type { FileResult, Movie } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import ScreenshotManager from '$lib/components/ScreenshotManager.svelte';
 	import * as m from '$lib/paraglide/messages';
 
@@ -47,39 +45,25 @@
 		show = false;
 	}
 
-	function handleKey(e: KeyboardEvent) {
-		if (!show) return;
-		if (e.key !== 'Escape') return;
-		// If a nested dialog (cover/screenshot viewer, trailer, crop, or
-		// confirmation) is open on top of this manager, let THAT dialog's own
-		// Escape handler dismiss it — don't also close the manager underneath.
-		// Checked synchronously at keydown time, while the nested dialog is
-		// still mounted (its DOM is removed only after Svelte flushes).
-		if (document.querySelectorAll('[role="dialog"][aria-modal="true"]').length > 1) return;
-		close();
+	function canCloseEscape() {
+		return (
+			document.querySelectorAll('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')
+				.length <= 1
+		);
 	}
 </script>
 
-<svelte:window onkeydown={handleKey} />
-
-{#if show}
-	<div
-		class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-		use:portalToBody
-		in:fade|local={{ duration: 140 }}
-		out:fade|local={{ duration: 120 }}
-		role="presentation"
-		onclick={(e) => { if (e.target === e.currentTarget) close(); }}
-	>
-		<div
-			class="w-full max-w-4xl"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="image-manager-modal-title"
-			in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }}
-			out:scale|local={{ start: 1, opacity: 0.7, duration: 130, easing: quintOut }}
-		>
-			<Card class="w-full flex flex-col max-h-[90vh] overflow-hidden">
+<Modal
+	{show}
+	onClose={close}
+	backdropClass="bg-black/60 backdrop-blur-sm"
+	maxWidthClass="max-w-4xl"
+	ariaLabelledBy="image-manager-modal-title"
+	closeOnBackdrop={true}
+	closeOnEscape={true}
+	{canCloseEscape}
+>
+	<Card class="w-full flex flex-col max-h-[90vh] overflow-hidden">
 				<div class="px-6 py-4 border-b flex items-center justify-between gap-4">
 					<div class="flex items-center gap-3 min-w-0">
 						<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -149,6 +133,4 @@
 					</Button>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>

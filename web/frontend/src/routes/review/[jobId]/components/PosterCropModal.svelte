@@ -1,10 +1,8 @@
 <script lang="ts">
-	import { quintOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
 	import { LoaderCircle, X } from 'lucide-svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import { computeCropPreview, type PosterCropBox, type PosterCropMetrics } from '../review-utils';
 	import * as m from '$lib/paraglide/messages';
 
@@ -69,22 +67,16 @@
 	}
 </script>
 
-{#if show}
-	<div
-		class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-		use:portalToBody
-		in:fade|local={{ duration: 140 }}
-		out:fade|local={{ duration: 120 }}
-	>
-		<div
-			class="w-full max-w-5xl"
-			in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }}
-			out:scale|local={{ start: 1, opacity: 0.7, duration: 130, easing: quintOut }}
-		>
-			<Card class="w-full flex flex-col max-h-[92vh]">
-				<div class="p-4 border-b flex items-center justify-between">
-					<div>
-						<h2 class="text-lg font-semibold">{m.review_adjust_poster_crop()}</h2>
+<Modal
+	{show}
+	{onClose}
+	maxWidthClass="max-w-5xl"
+	ariaLabelledBy="poster-crop-modal-title"
+>
+	<Card class="w-full flex flex-col max-h-[92vh]">
+		<div class="p-4 border-b flex items-center justify-between">
+			<div>
+				<h2 id="poster-crop-modal-title" class="text-lg font-semibold">{m.review_adjust_poster_crop()}</h2>
 						<p class="text-xs text-muted-foreground">{m.review_poster_crop_drag_hint()}</p>
 					</div>
 					<Button variant="ghost" size="icon" onclick={onClose} disabled={posterCropSaving}>
@@ -198,6 +190,4 @@
 					</div>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>

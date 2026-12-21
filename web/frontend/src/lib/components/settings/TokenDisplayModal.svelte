@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { cubicOut } from 'svelte/easing';
-	import { fade, scale } from 'svelte/transition';
-	import { portalToBody } from '$lib/actions/portal';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import { AlertTriangle, Copy, Check, X } from 'lucide-svelte';
@@ -37,36 +35,18 @@
 		}
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (tokenResponse && e.key === 'Escape') {
-			onClose();
-		}
-	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-{#if tokenResponse}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<div
-		class="fixed inset-0 bg-black/50 z-50"
-		use:portalToBody
-		in:fade|local={{ duration: 150 }}
-		out:fade|local={{ duration: 120 }}
-		onclick={onClose}
-		role="presentation"
-	>
-		<div
-			class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg p-4"
-			in:scale|local={{ start: 0.97, duration: 190, easing: cubicOut }}
-			out:scale|local={{ start: 1, opacity: 0.75, duration: 140, easing: cubicOut }}
-			onclick={(e) => e.stopPropagation()}
-			role="dialog"
-			aria-modal="true"
-			aria-label={m.settings_token_modal_aria()}
-			tabindex="-1"
-		>
-			<Card class="w-full">
+<Modal
+	show={!!tokenResponse}
+	{onClose}
+	ariaLabel={m.settings_token_modal_aria()}
+	maxWidthClass="max-w-lg"
+	closeOnBackdrop={true}
+	closeOnEscape={true}
+>
+	{#if tokenResponse}
+		<Card class="w-full">
 				<div class="flex items-center justify-between p-6 border-b">
 					<div class="flex items-center gap-3">
 						<div class="flex items-center justify-center w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/30">
@@ -133,6 +113,5 @@
 					</Button>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+	{/if}
+</Modal>

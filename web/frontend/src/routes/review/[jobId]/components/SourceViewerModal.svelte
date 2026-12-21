@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { quintOut } from 'svelte/easing';
-	import { fade, scale, slide } from 'svelte/transition';
+	import { slide } from 'svelte/transition';
 	import { Check, ChevronRight, Columns3, LoaderCircle, Minus, X } from 'lucide-svelte';
-	import { portalToBody } from '$lib/actions/portal';
 	import type { CastNameProvenance, ScraperResult } from '$lib/api/types';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import { canCorrectSourceName, sourceCastNames } from '$lib/utils/source-cast';
 	import SourceNameCorrectionModal from './SourceNameCorrectionModal.svelte';
 	import { createConfigQuery } from '$lib/query/queries';
@@ -166,10 +165,6 @@
 
 	function handleKey(e: KeyboardEvent) {
 		if (!show || correctingName) return;
-		if (e.key === 'Escape') {
-			close();
-			return;
-		}
 		if (e.target instanceof HTMLElement && e.target.closest('[role="radiogroup"]')) return;
 		if (e.key === 'ArrowDown' || e.key === 'j') {
 			e.preventDefault();
@@ -185,24 +180,17 @@
 
 <svelte:window onkeydown={handleKey} />
 
-{#if show}
-	<div
-		class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-		use:portalToBody
-		inert={correctingName !== null}
-		in:fade|local={{ duration: 140 }}
-		out:fade|local={{ duration: 120 }}
-		role="presentation"
-	>
-		<div
-			class="w-full max-w-5xl"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="source-modal-title"
-			in:scale|local={{ start: 0.97, duration: 180, easing: quintOut }}
-			out:scale|local={{ start: 1, opacity: 0.7, duration: 130, easing: quintOut }}
-		>
-			<Card class="w-full flex flex-col max-h-[90vh] overflow-hidden">
+<Modal
+	{show}
+	onClose={close}
+	backdropClass="bg-black/60 backdrop-blur-sm"
+	maxWidthClass="max-w-5xl"
+	ariaLabelledBy="source-modal-title"
+	inert={correctingName !== null}
+	closeOnEscape={true}
+	canCloseEscape={() => !correctingName}
+>
+	<Card class="w-full flex flex-col max-h-[90vh] overflow-hidden">
 				<!-- Header -->
 				<div class="px-6 py-4 border-b flex items-center justify-between gap-4">
 					<div class="flex items-center gap-3 min-w-0">
@@ -484,9 +472,7 @@
 					</Button>
 				</div>
 			</Card>
-		</div>
-	</div>
-{/if}
+</Modal>
 
 {#if show && correctingName}
 	{#key `${correctingName.source}:${correctingName.source_id}:${correctingName.display_name}`}

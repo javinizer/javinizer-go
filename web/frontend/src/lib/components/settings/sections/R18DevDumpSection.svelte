@@ -3,6 +3,7 @@
 	import { formatNumber, formatDateTime } from '$lib/i18n/format';
 	import { formatBytes, getErrorMessage } from '$lib/utils';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
+	import Modal from '$lib/components/ui/Modal.svelte';
 	import { apiClient as api } from '$lib/api/client';
 	import { websocketStore } from '$lib/stores/websocket';
 	import type { DumpSearchResult, DumpStatus, R18DevDumpConfig } from '$lib/api/types';
@@ -607,33 +608,38 @@
 		<p class="text-sm text-muted-foreground">{m.settings_r18dev_unable_load()}</p>
 	{/if}
 
-	{#if showClearConfirm}
-		<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true">
-			<div class="bg-card border border-border rounded-lg p-6 max-w-sm mx-4">
-				<h3 class="text-lg font-semibold mb-2">{m.settings_r18dev_clear_confirm_title()}</h3>
-				<p class="text-sm text-muted-foreground mb-4">
-					{m.settings_r18dev_clear_confirm_desc()}
-				</p>
-				<div class="flex justify-end gap-2">
-					<button
-						type="button"
-						class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent"
-						onclick={() => showClearConfirm = false}
-						disabled={clearing}
-					>{m.common_cancel()}</button>
-					<button
-						type="button"
-						class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:cursor-not-allowed"
-						onclick={clearDump}
-						disabled={clearing}
-					>
-						{#if clearing}<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>{:else}<Trash2 class="h-4 w-4"></Trash2>{/if}
-						{clearing ? m.settings_r18dev_clearing() : m.settings_r18dev_clear_dump()}
-					</button>
-				</div>
+	<Modal
+		show={showClearConfirm}
+		onClose={() => { if (!clearing) showClearConfirm = false; }}
+		maxWidthClass="max-w-sm"
+		ariaLabelledBy="r18dev-clear-confirm-title"
+		closeOnEscape={true}
+		canCloseEscape={() => !clearing}
+	>
+		<div class="bg-card border border-border rounded-lg p-6">
+			<h3 id="r18dev-clear-confirm-title" class="text-lg font-semibold mb-2">{m.settings_r18dev_clear_confirm_title()}</h3>
+			<p class="text-sm text-muted-foreground mb-4">
+				{m.settings_r18dev_clear_confirm_desc()}
+			</p>
+			<div class="flex justify-end gap-2">
+				<button
+					type="button"
+					class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-input bg-background hover:bg-accent"
+					onclick={() => showClearConfirm = false}
+					disabled={clearing}
+				>{m.common_cancel()}</button>
+				<button
+					type="button"
+					class="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50 disabled:cursor-not-allowed"
+					onclick={clearDump}
+					disabled={clearing}
+				>
+					{#if clearing}<RefreshCw class="h-4 w-4 animate-spin"></RefreshCw>{:else}<Trash2 class="h-4 w-4"></Trash2>{/if}
+					{clearing ? m.settings_r18dev_clearing() : m.settings_r18dev_clear_dump()}
+				</button>
 			</div>
 		</div>
-	{/if}
+	</Modal>
 </SettingsSection>
 
 <style>

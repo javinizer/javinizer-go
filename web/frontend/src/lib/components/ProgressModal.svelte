@@ -2,9 +2,8 @@
 	import { untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { cubicOut } from 'svelte/easing';
-	import { fade, scale, slide } from 'svelte/transition';
+	import { slide } from 'svelte/transition';
 	import { goto } from '$app/navigation';
-	import { portalToBody } from '$lib/actions/portal';
 	import { apiClient } from '$lib/api/client';
 	import { websocketStore } from '$lib/stores/websocket';
 	import { dismiss as dismissJob } from '$lib/stores/background-job.svelte';
@@ -16,6 +15,7 @@
 	import { X, CircleCheckBig, CircleX, ChevronDown, ChevronRight } from 'lucide-svelte';
 	import Button from './ui/Button.svelte';
 	import Card from './ui/Card.svelte';
+	import Modal from './ui/Modal.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	interface Props {
@@ -176,9 +176,7 @@
 	}
 </script>
 
-<!-- Modal Overlay -->
-<div class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" use:portalToBody in:fade|local={{ duration: 150 }} out:fade|local={{ duration: 120 }}>
-	<div in:scale|local={{ start: 0.97, duration: 190, easing: cubicOut }} out:scale|local={{ start: 1, opacity: 0.75, duration: 140, easing: cubicOut }} class="w-full max-w-3xl">
+<Modal show={true} maxWidthClass="max-w-3xl" ariaLabel={m.progress_title()}>
 	<Card class="w-full max-h-[85vh] overflow-hidden flex flex-col">
 		<!-- Header -->
 		<div class="flex items-center justify-between p-6 border-b">
@@ -388,8 +386,7 @@
 			{/if}
 		</div>
 	</Card>
-	</div>
-</div>
+</Modal>
 
 <style>
 	@keyframes pulse-border {

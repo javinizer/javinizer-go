@@ -2,10 +2,10 @@
 	import { flip } from 'svelte/animate';
 	import { quintOut } from 'svelte/easing';
 	import { fly } from 'svelte/transition';
-	import { Pencil, Trash2, ImageOff } from 'lucide-svelte';
+	import { ImageOff } from 'lucide-svelte';
 	import Card from '$lib/components/ui/Card.svelte';
-	import Button from '$lib/components/ui/Button.svelte';
-	import type { Actress } from '$lib/api/types';
+	import ActressRowActions from './ActressRowActions.svelte';
+	import type { ActressViewProps } from './actress-view-props';
 	import * as m from '$lib/paraglide/messages';
 
 	let {
@@ -18,17 +18,7 @@
 		onStartEdit,
 		onRemoveActress,
 		deletePending
-	}: {
-		actresses: Actress[];
-		selectedIds: number[];
-		itemDelay: (index: number) => number;
-		getDisplayName: (actress: Actress) => string;
-		isSelected: (actress: Actress) => boolean;
-		onToggleSelection: (actress: Actress) => void;
-		onStartEdit: (actress: Actress) => void;
-		onRemoveActress: (actress: Actress) => void;
-		deletePending: boolean;
-	} = $props();
+	}: ActressViewProps & { selectedIds: number[] } = $props();
 
 	// Reactive per-image error state — reset when the list changes so a
 	// refreshed (same-URL) image re-fetches instead of staying hidden by a
@@ -83,22 +73,14 @@
 						{#if actress.aliases}
 							<p class="text-xs text-muted-foreground line-clamp-2 mt-1">{m.actresses_aliases({ aliases: actress.aliases })}</p>
 						{/if}
-						<div class="flex items-center gap-2 mt-3">
-							<Button variant="outline" size="sm" onclick={() => onStartEdit(actress)}>
-								<Pencil class="h-4 w-4" />
-								{m.actresses_edit()}
-							</Button>
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={() => onRemoveActress(actress)}
-								disabled={deletePending}
-								class="text-destructive hover:bg-destructive/10"
-							>
-								<Trash2 class="h-4 w-4" />
-								{m.actresses_delete()}
-							</Button>
-						</div>
+						<ActressRowActions
+							{actress}
+							{deletePending}
+							{onStartEdit}
+							{onRemoveActress}
+							showLabels={true}
+							class="mt-3"
+						/>
 					</div>
 				</div>
 			</Card>
