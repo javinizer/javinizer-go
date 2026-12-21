@@ -101,3 +101,24 @@ func TestMediaPathResolverScreenshotSanitizedFallbackNames(t *testing.T) {
 		})
 	}
 }
+
+func TestMediaPathResolverImageDisabledAndMultiPart(t *testing.T) {
+	movie := &models.Movie{ID: "SAMPLE-004"}
+	ctx := template.NewContextFromMovie(movie)
+	resolver := NewMediaPathResolver(organizer.MediaFormatConfig{
+		PosterFormat: "<ID><PARTSUFFIX>-poster.jpg",
+		FanartFormat: "<ID><PARTSUFFIX>-fanart.jpg",
+	}, nil)
+
+	require.Empty(t, resolver.ResolvePosterPath(movie, nil, false, ctx, "/out"))
+	require.Empty(t, resolver.ResolveFanartPath(movie, nil, false, ctx, "/out"))
+
+	files := []models.FileMatchInfo{
+		{Path: "/videos/SAMPLE-004-pt2.mp4", PartNumber: 2, PartSuffix: "-pt2", IsMultiPart: true},
+	}
+	require.Equal(t, filepath.Join("/out", "SAMPLE-004-pt2-poster.jpg"), resolver.ResolvePosterPath(movie, files, true, ctx, "/out"))
+	require.Equal(t, filepath.Join("/out", "SAMPLE-004-pt2-fanart.jpg"), resolver.ResolveFanartPath(movie, files, true, ctx, "/out"))
+	require.False(t, ctx.IsMultiPart)
+	require.Equal(t, 0, ctx.PartNumber)
+	require.Empty(t, ctx.PartSuffix)
+}

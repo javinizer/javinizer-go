@@ -170,12 +170,11 @@ func parseStts(data []byte) (totalSamples uint32, totalDelta uint64) {
 	return
 }
 
-func parseStsdVideo(data []byte) (codec string, width, height uint16) {
+func parseStsdEntry(data []byte, minLen, off1, off2 int) (codec string, field1, field2 uint16) {
 	if len(data) < 8 {
 		return "", 0, 0
 	}
-	entryCount := binary.BigEndian.Uint32(data[4:8])
-	if entryCount == 0 {
+	if binary.BigEndian.Uint32(data[4:8]) == 0 {
 		return "", 0, 0
 	}
 	off := 8
@@ -183,33 +182,20 @@ func parseStsdVideo(data []byte) (codec string, width, height uint16) {
 		return "", 0, 0
 	}
 	codec = string(data[off+4 : off+8])
-	if off+36 > len(data) {
+	if off+minLen > len(data) {
 		return codec, 0, 0
 	}
-	width = binary.BigEndian.Uint16(data[off+32 : off+34])
-	height = binary.BigEndian.Uint16(data[off+34 : off+36])
-	return codec, width, height
+	field1 = binary.BigEndian.Uint16(data[off+off1 : off+off1+2])
+	field2 = binary.BigEndian.Uint16(data[off+off2 : off+off2+2])
+	return codec, field1, field2
+}
+
+func parseStsdVideo(data []byte) (codec string, width, height uint16) {
+	return parseStsdEntry(data, 36, 32, 34)
 }
 
 func parseStsdAudio(data []byte) (codec string, channels, sampleRate uint16) {
-	if len(data) < 8 {
-		return "", 0, 0
-	}
-	entryCount := binary.BigEndian.Uint32(data[4:8])
-	if entryCount == 0 {
-		return "", 0, 0
-	}
-	off := 8
-	if off+8 > len(data) {
-		return "", 0, 0
-	}
-	codec = string(data[off+4 : off+8])
-	if off+34 > len(data) {
-		return codec, 0, 0
-	}
-	channels = binary.BigEndian.Uint16(data[off+24 : off+26])
-	sampleRate = binary.BigEndian.Uint16(data[off+32 : off+34])
-	return codec, channels, sampleRate
+	return parseStsdEntry(data, 34, 24, 32)
 }
 
 func analyzeMP4Fallback(f FileReader) (*VideoInfo, error) {

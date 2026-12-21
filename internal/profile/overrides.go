@@ -2,6 +2,8 @@ package profile
 
 import (
 	"maps"
+	"reflect"
+	"slices"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -168,13 +170,13 @@ type OutputOverride struct {
 // OverriddenSections returns the names of config sections that have overrides.
 func OverriddenSections(o ProfileOverrides) []string {
 	var sections []string
-	if hasMatchingOverrides(o.Matching) {
+	if hasAnyOverride(o.Matching) {
 		sections = append(sections, "file_matching")
 	}
 	if hasMetadataOverrides(o.Metadata) {
 		sections = append(sections, "metadata")
 	}
-	if hasOutputOverrides(o.Output) {
+	if hasAnyOverride(o.Output) {
 		sections = append(sections, "output")
 	}
 	if hasScraperOverrides(o.Scrapers) {
@@ -203,139 +205,38 @@ func hasMetadataOverrides(mo *MetadataOverride) bool {
 		return false
 	}
 	return (mo.Priority != nil && (mo.Priority.Priority != nil || len(mo.Priority.Fields) > 0)) ||
-		hasNFOOverrides(mo.NFO) ||
+		hasAnyOverride(mo.NFO) ||
 		mo.IgnoreGenres != nil ||
 		mo.RequiredFields != nil ||
-		hasTranslationOverrides(mo.Translation) ||
-		hasActressDatabaseOverrides(mo.ActressDatabase) ||
-		hasGenreReplacementOverrides(mo.GenreReplacement) ||
-		hasWordReplacementOverrides(mo.WordReplacement) ||
-		hasTagDatabaseOverrides(mo.TagDatabase)
+		hasAnyOverride(mo.Translation) ||
+		hasAnyOverride(mo.ActressDatabase) ||
+		hasAnyOverride(mo.GenreReplacement) ||
+		hasAnyOverride(mo.WordReplacement) ||
+		hasAnyOverride(mo.TagDatabase)
 }
 
-func hasNFOOverrides(n *NFOOverride) bool {
-	if n == nil {
+func hasAnyOverride[T any](v *T) bool {
+	if v == nil {
 		return false
 	}
-	return n.Enabled != nil ||
-		n.PerFile != nil ||
-		n.IncludeFanart != nil ||
-		n.IncludeTrailer != nil ||
-		n.IncludeStreamDetails != nil ||
-		n.IncludeOriginalPath != nil ||
-		n.ActressAsTag != nil ||
-		n.AddGenericRole != nil ||
-		n.AltNameRole != nil ||
-		n.UseCreditedName != nil ||
-		n.IncludeActressImages != nil ||
-		n.DisplayTitle != nil ||
-		n.FilenameTemplate != nil ||
-		n.FirstNameOrder != nil ||
-		n.ActressLanguageJA != nil ||
-		n.RatingSource != nil ||
-		n.Tagline != nil ||
-		n.UnknownActressMode != nil ||
-		n.UnknownActressText != nil ||
-		n.Tag != nil ||
-		n.Credits != nil
+	return hasAnyStructOverride(reflect.ValueOf(v).Elem())
 }
 
-func hasTranslationOverrides(t *TranslationOverride) bool {
-	if t == nil {
-		return false
+func hasAnyStructOverride(rv reflect.Value) bool {
+	for i := range rv.NumField() {
+		f := rv.Field(i)
+		if f.IsNil() {
+			continue
+		}
+		if f.Elem().Kind() == reflect.Struct {
+			if hasAnyStructOverride(f.Elem()) {
+				return true
+			}
+			continue
+		}
+		return true
 	}
-	return t.Enabled != nil ||
-		t.Provider != nil ||
-		t.SourceLanguage != nil ||
-		t.TargetLanguage != nil ||
-		t.ApplyToPrimary != nil ||
-		t.OverwriteExistingTarget != nil ||
-		hasTranslationFieldsOverrides(t.Fields)
-}
-
-func hasTranslationFieldsOverrides(f *TranslationFieldsOverride) bool {
-	if f == nil {
-		return false
-	}
-	return f.Title != nil ||
-		f.OriginalTitle != nil ||
-		f.Description != nil ||
-		f.Director != nil ||
-		f.Maker != nil ||
-		f.Label != nil ||
-		f.Series != nil ||
-		f.Genres != nil ||
-		f.Actresses != nil
-}
-
-func hasActressDatabaseOverrides(a *ActressDatabaseOverride) bool {
-	if a == nil {
-		return false
-	}
-	return a.Enabled != nil || a.AutoAdd != nil || a.ConvertAlias != nil || a.CollisionPolicy != nil
-}
-
-func hasGenreReplacementOverrides(g *GenreReplacementOverride) bool {
-	if g == nil {
-		return false
-	}
-	return g.Enabled != nil || g.AutoAdd != nil
-}
-
-func hasWordReplacementOverrides(w *WordReplacementOverride) bool {
-	return w != nil && w.Enabled != nil
-}
-
-func hasTagDatabaseOverrides(t *TagDatabaseOverride) bool {
-	return t != nil && t.Enabled != nil
-}
-
-func hasMatchingOverrides(m *MatchingOverride) bool {
-	if m == nil {
-		return false
-	}
-	return m.Extensions != nil || m.MinSizeMB != nil || m.ExcludePatterns != nil || m.RegexEnabled != nil || m.RegexPattern != nil
-}
-
-func hasOutputOverrides(o *OutputOverride) bool {
-	if o == nil {
-		return false
-	}
-	return o.FolderFormat != nil ||
-		o.FileFormat != nil ||
-		o.SubfolderFormat != nil ||
-		o.ActressDelimiter != nil ||
-		o.ActressSortOrder != nil ||
-		o.MaxTitleLength != nil ||
-		o.MaxPathLength != nil ||
-		o.FirstNameOrder != nil ||
-		o.ActressLanguageJA != nil ||
-		o.OperationMode != nil ||
-		o.RenameFile != nil ||
-		o.AllowRevert != nil ||
-		o.GroupActress != nil ||
-		o.GroupActressMin != nil ||
-		o.GroupActressName != nil ||
-		o.GroupUnknownActressName != nil ||
-		o.MoveSubtitles != nil ||
-		o.MoveFiles != nil ||
-		o.SubtitleExtensions != nil ||
-		o.PosterFallbackMode != nil ||
-		o.PosterFormat != nil ||
-		o.MaxPosterHeight != nil ||
-		o.FanartFormat != nil ||
-		o.TrailerFormat != nil ||
-		o.ScreenshotFormat != nil ||
-		o.ScreenshotFolder != nil ||
-		o.ScreenshotPadding != nil ||
-		o.ActressFolder != nil ||
-		o.ActressFormat != nil ||
-		o.DownloadCover != nil ||
-		o.DownloadPoster != nil ||
-		o.DownloadExtrafanart != nil ||
-		o.DownloadTrailer != nil ||
-		o.DownloadActress != nil ||
-		o.DownloadTimeout != nil
+	return false
 }
 
 func clonePtr[T any](p *T) *T {
@@ -350,8 +251,46 @@ func cloneStringSlicePtr(p *[]string) *[]string {
 	if p == nil {
 		return nil
 	}
-	cp := cloneStringSlice(*p)
+	cp := slices.Clone(*p)
 	return &cp
+}
+
+func cloneOverridePtr[T any](src *T) *T {
+	if src == nil {
+		return nil
+	}
+	var dst T
+	cloneStructFields(reflect.ValueOf(&dst).Elem(), reflect.ValueOf(src).Elem())
+	return &dst
+}
+
+func cloneStructFields(dst, src reflect.Value) {
+	for i := range src.NumField() {
+		sf := src.Field(i)
+		if sf.IsNil() {
+			continue
+		}
+		df := dst.Field(i)
+		elem := sf.Elem()
+		switch elem.Kind() {
+		case reflect.Struct:
+			nested := reflect.New(elem.Type())
+			cloneStructFields(nested.Elem(), elem)
+			df.Set(nested)
+		case reflect.Slice:
+			cp := reflect.New(elem.Type())
+			if !elem.IsNil() {
+				s := reflect.MakeSlice(elem.Type(), elem.Len(), elem.Len())
+				reflect.Copy(s, elem)
+				cp.Elem().Set(s)
+			}
+			df.Set(cp)
+		default:
+			cp := reflect.New(elem.Type())
+			cp.Elem().Set(elem)
+			df.Set(cp)
+		}
+	}
 }
 
 func cloneExtraValue(v any) any {
@@ -369,7 +308,7 @@ func cloneExtraValue(v any) any {
 		}
 		return cp
 	case []string:
-		return cloneStringSlice(val)
+		return slices.Clone(val)
 	case *bool:
 		return clonePtr(val)
 	case scraperconfig.ActressNameOverrides:
@@ -385,8 +324,8 @@ func cloneProfileOverrides(src ProfileOverrides) ProfileOverrides {
 	return ProfileOverrides{
 		Scrapers: cloneScrapersOverride(src.Scrapers),
 		Metadata: cloneMetadataOverride(src.Metadata),
-		Matching: cloneMatchingOverride(src.Matching),
-		Output:   cloneOutputOverride(src.Output),
+		Matching: cloneOverridePtr(src.Matching),
+		Output:   cloneOverridePtr(src.Output),
 	}
 }
 
@@ -428,179 +367,25 @@ func cloneMetadataOverride(src *MetadataOverride) *MetadataOverride {
 	var priority *config.PriorityConfig
 	if src.Priority != nil {
 		p := &config.PriorityConfig{
-			Priority: cloneStringSlice(src.Priority.Priority),
+			Priority: slices.Clone(src.Priority.Priority),
 		}
 		if src.Priority.Fields != nil {
 			p.Fields = make(map[string][]string, len(src.Priority.Fields))
 			for field, order := range src.Priority.Fields {
-				p.Fields[field] = cloneStringSlice(order)
+				p.Fields[field] = slices.Clone(order)
 			}
 		}
 		priority = p
 	}
 	return &MetadataOverride{
 		Priority:         priority,
-		NFO:              cloneNFOOverride(src.NFO),
+		NFO:              cloneOverridePtr(src.NFO),
 		IgnoreGenres:     cloneStringSlicePtr(src.IgnoreGenres),
 		RequiredFields:   cloneStringSlicePtr(src.RequiredFields),
-		Translation:      cloneTranslationOverride(src.Translation),
-		ActressDatabase:  cloneActressDatabaseOverride(src.ActressDatabase),
-		GenreReplacement: cloneGenreReplacementOverride(src.GenreReplacement),
-		WordReplacement:  cloneWordReplacementOverride(src.WordReplacement),
-		TagDatabase:      cloneTagDatabaseOverride(src.TagDatabase),
-	}
-}
-
-func cloneNFOOverride(src *NFOOverride) *NFOOverride {
-	if src == nil {
-		return nil
-	}
-	return &NFOOverride{
-		Enabled:              clonePtr(src.Enabled),
-		PerFile:              clonePtr(src.PerFile),
-		IncludeFanart:        clonePtr(src.IncludeFanart),
-		IncludeTrailer:       clonePtr(src.IncludeTrailer),
-		IncludeStreamDetails: clonePtr(src.IncludeStreamDetails),
-		IncludeOriginalPath:  clonePtr(src.IncludeOriginalPath),
-		ActressAsTag:         clonePtr(src.ActressAsTag),
-		AddGenericRole:       clonePtr(src.AddGenericRole),
-		AltNameRole:          clonePtr(src.AltNameRole),
-		UseCreditedName:      clonePtr(src.UseCreditedName),
-		IncludeActressImages: clonePtr(src.IncludeActressImages),
-		DisplayTitle:         clonePtr(src.DisplayTitle),
-		FilenameTemplate:     clonePtr(src.FilenameTemplate),
-		FirstNameOrder:       clonePtr(src.FirstNameOrder),
-		ActressLanguageJA:    clonePtr(src.ActressLanguageJA),
-		RatingSource:         clonePtr(src.RatingSource),
-		Tagline:              clonePtr(src.Tagline),
-		UnknownActressMode:   clonePtr(src.UnknownActressMode),
-		UnknownActressText:   clonePtr(src.UnknownActressText),
-		Tag:                  cloneStringSlicePtr(src.Tag),
-		Credits:              cloneStringSlicePtr(src.Credits),
-	}
-}
-
-func cloneTranslationOverride(src *TranslationOverride) *TranslationOverride {
-	if src == nil {
-		return nil
-	}
-	var fields *TranslationFieldsOverride
-	if src.Fields != nil {
-		fields = &TranslationFieldsOverride{
-			Title:         clonePtr(src.Fields.Title),
-			OriginalTitle: clonePtr(src.Fields.OriginalTitle),
-			Description:   clonePtr(src.Fields.Description),
-			Director:      clonePtr(src.Fields.Director),
-			Maker:         clonePtr(src.Fields.Maker),
-			Label:         clonePtr(src.Fields.Label),
-			Series:        clonePtr(src.Fields.Series),
-			Genres:        clonePtr(src.Fields.Genres),
-			Actresses:     clonePtr(src.Fields.Actresses),
-		}
-	}
-	return &TranslationOverride{
-		Enabled:                 clonePtr(src.Enabled),
-		Provider:                clonePtr(src.Provider),
-		SourceLanguage:          clonePtr(src.SourceLanguage),
-		TargetLanguage:          clonePtr(src.TargetLanguage),
-		ApplyToPrimary:          clonePtr(src.ApplyToPrimary),
-		OverwriteExistingTarget: clonePtr(src.OverwriteExistingTarget),
-		Fields:                  fields,
-	}
-}
-
-func cloneActressDatabaseOverride(src *ActressDatabaseOverride) *ActressDatabaseOverride {
-	if src == nil {
-		return nil
-	}
-	return &ActressDatabaseOverride{
-		Enabled:         clonePtr(src.Enabled),
-		AutoAdd:         clonePtr(src.AutoAdd),
-		ConvertAlias:    clonePtr(src.ConvertAlias),
-		CollisionPolicy: clonePtr(src.CollisionPolicy),
-	}
-}
-
-func cloneGenreReplacementOverride(src *GenreReplacementOverride) *GenreReplacementOverride {
-	if src == nil {
-		return nil
-	}
-	return &GenreReplacementOverride{
-		Enabled: clonePtr(src.Enabled),
-		AutoAdd: clonePtr(src.AutoAdd),
-	}
-}
-
-func cloneWordReplacementOverride(src *WordReplacementOverride) *WordReplacementOverride {
-	if src == nil {
-		return nil
-	}
-	return &WordReplacementOverride{
-		Enabled: clonePtr(src.Enabled),
-	}
-}
-
-func cloneTagDatabaseOverride(src *TagDatabaseOverride) *TagDatabaseOverride {
-	if src == nil {
-		return nil
-	}
-	return &TagDatabaseOverride{
-		Enabled: clonePtr(src.Enabled),
-	}
-}
-
-func cloneMatchingOverride(src *MatchingOverride) *MatchingOverride {
-	if src == nil {
-		return nil
-	}
-	return &MatchingOverride{
-		Extensions:      cloneStringSlicePtr(src.Extensions),
-		MinSizeMB:       clonePtr(src.MinSizeMB),
-		ExcludePatterns: cloneStringSlicePtr(src.ExcludePatterns),
-		RegexEnabled:    clonePtr(src.RegexEnabled),
-		RegexPattern:    clonePtr(src.RegexPattern),
-	}
-}
-
-func cloneOutputOverride(src *OutputOverride) *OutputOverride {
-	if src == nil {
-		return nil
-	}
-	return &OutputOverride{
-		FolderFormat:            clonePtr(src.FolderFormat),
-		FileFormat:              clonePtr(src.FileFormat),
-		SubfolderFormat:         cloneStringSlicePtr(src.SubfolderFormat),
-		ActressDelimiter:        clonePtr(src.ActressDelimiter),
-		ActressSortOrder:        clonePtr(src.ActressSortOrder),
-		MaxTitleLength:          clonePtr(src.MaxTitleLength),
-		MaxPathLength:           clonePtr(src.MaxPathLength),
-		FirstNameOrder:          clonePtr(src.FirstNameOrder),
-		ActressLanguageJA:       clonePtr(src.ActressLanguageJA),
-		OperationMode:           clonePtr(src.OperationMode),
-		RenameFile:              clonePtr(src.RenameFile),
-		AllowRevert:             clonePtr(src.AllowRevert),
-		GroupActress:            clonePtr(src.GroupActress),
-		GroupActressMin:         clonePtr(src.GroupActressMin),
-		GroupActressName:        clonePtr(src.GroupActressName),
-		GroupUnknownActressName: clonePtr(src.GroupUnknownActressName),
-		MoveSubtitles:           clonePtr(src.MoveSubtitles),
-		MoveFiles:               clonePtr(src.MoveFiles),
-		SubtitleExtensions:      cloneStringSlicePtr(src.SubtitleExtensions),
-		PosterFallbackMode:      clonePtr(src.PosterFallbackMode),
-		PosterFormat:            clonePtr(src.PosterFormat),
-		MaxPosterHeight:         clonePtr(src.MaxPosterHeight),
-		FanartFormat:            clonePtr(src.FanartFormat),
-		TrailerFormat:           clonePtr(src.TrailerFormat),
-		ScreenshotFormat:        clonePtr(src.ScreenshotFormat),
-		ScreenshotFolder:        clonePtr(src.ScreenshotFolder),
-		ScreenshotPadding:       clonePtr(src.ScreenshotPadding),
-		ActressFolder:           clonePtr(src.ActressFolder),
-		ActressFormat:           clonePtr(src.ActressFormat),
-		DownloadCover:           clonePtr(src.DownloadCover),
-		DownloadPoster:          clonePtr(src.DownloadPoster),
-		DownloadExtrafanart:     clonePtr(src.DownloadExtrafanart),
-		DownloadTrailer:         clonePtr(src.DownloadTrailer),
-		DownloadActress:         clonePtr(src.DownloadActress),
-		DownloadTimeout:         clonePtr(src.DownloadTimeout),
+		Translation:      cloneOverridePtr(src.Translation),
+		ActressDatabase:  cloneOverridePtr(src.ActressDatabase),
+		GenreReplacement: cloneOverridePtr(src.GenreReplacement),
+		WordReplacement:  cloneOverridePtr(src.WordReplacement),
+		TagDatabase:      cloneOverridePtr(src.TagDatabase),
 	}
 }

@@ -70,42 +70,34 @@ func joinPath(folderPath string, fileName string) string {
 	return filepath.Join(folderPath, fileName)
 }
 
-// ResolvePosterPath computes the poster filename and joins it with folderPath.
-// Returns empty string if downloadEnabled is false.
-// If fileResults contains a valid entry, its multipart info overrides ctx.
-func (r *MediaPathResolver) ResolvePosterPath(movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
+func (r *MediaPathResolver) resolveImagePath(format, suffix string, movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
 	if !downloadEnabled {
 		return ""
 	}
 
-	posterCtx := ctx.Clone()
+	imgCtx := ctx.Clone()
 	if first := models.FirstValidFileResult(fileResults); first != nil {
-		posterCtx.PartNumber = first.PartNumber
-		posterCtx.PartSuffix = first.PartSuffix
-		posterCtx.IsMultiPart = first.IsMultiPart
+		imgCtx.PartNumber = first.PartNumber
+		imgCtx.PartSuffix = first.PartSuffix
+		imgCtx.IsMultiPart = first.IsMultiPart
 	}
 
-	fileName := r.resolveMediaPath(r.cfg.PosterFormat, posterCtx, movie.ID, "poster", ".jpg", "")
+	fileName := r.resolveMediaPath(format, imgCtx, movie.ID, suffix, ".jpg", "")
 	return joinPath(folderPath, fileName)
+}
+
+// ResolvePosterPath computes the poster filename and joins it with folderPath.
+// Returns empty string if downloadEnabled is false.
+// If fileResults contains a valid entry, its multipart info overrides ctx.
+func (r *MediaPathResolver) ResolvePosterPath(movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
+	return r.resolveImagePath(r.cfg.PosterFormat, "poster", movie, fileResults, downloadEnabled, ctx, folderPath)
 }
 
 // ResolveFanartPath computes the fanart/cover filename and joins it with folderPath.
 // Returns empty string if downloadEnabled is false.
 // If fileResults contains a valid entry, its multipart info overrides ctx.
 func (r *MediaPathResolver) ResolveFanartPath(movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
-	if !downloadEnabled {
-		return ""
-	}
-
-	fanartCtx := ctx.Clone()
-	if first := models.FirstValidFileResult(fileResults); first != nil {
-		fanartCtx.PartNumber = first.PartNumber
-		fanartCtx.PartSuffix = first.PartSuffix
-		fanartCtx.IsMultiPart = first.IsMultiPart
-	}
-
-	fileName := r.resolveMediaPath(r.cfg.FanartFormat, fanartCtx, movie.ID, "fanart", ".jpg", "")
-	return joinPath(folderPath, fileName)
+	return r.resolveImagePath(r.cfg.FanartFormat, "fanart", movie, fileResults, downloadEnabled, ctx, folderPath)
 }
 
 // ResolveTrailerPath computes the trailer filename and joins it with folderPath.

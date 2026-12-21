@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -55,7 +56,7 @@ func applyScrapersOverride(dst *config.ScrapersConfig, src *ScrapersOverride) er
 		return nil
 	}
 	if src.Priority != nil && len(*src.Priority) > 0 {
-		dst.Priority = cloneStringSlice(*src.Priority)
+		dst.Priority = slices.Clone(*src.Priority)
 	}
 	if src.ScrapeActress != nil {
 		dst.ScrapeActress = *src.ScrapeActress
@@ -98,99 +99,65 @@ func applyScraperSettingsOverride(name string, target *models.ScraperSettings, o
 	return applyScraperExtra(name, target, ov.Extra)
 }
 
+func applyExtra[T any](name, key string, val any, parse func(any) (T, error), dst *T) error {
+	v, err := parse(val)
+	if err != nil {
+		return fmt.Errorf("scrapers.overrides.%s.extra.%s: %w", name, key, err)
+	}
+	*dst = v
+	return nil
+}
+
+func applyOptionalBoolExtra(name, key string, val any, dst **bool) error {
+	if val == nil {
+		*dst = nil
+		return nil
+	}
+	var v bool
+	if err := applyExtra(name, key, val, toBool, &v); err != nil {
+		return err
+	}
+	*dst = &v
+	return nil
+}
+
 func applyScraperExtra(name string, target *models.ScraperSettings, extra map[string]any) error {
 	for rawKey, val := range extra {
 		key := strings.ToLower(strings.TrimSpace(rawKey))
 		if isForbiddenScraperExtraKey(key) {
 			return fmt.Errorf("scrapers.overrides.%s.extra cannot override %q", name, key)
 		}
+		var err error
 		switch key {
 		case "timeout":
-			v, err := toInt(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.timeout: %w", name, err)
-			}
-			target.Timeout = v
+			err = applyExtra(name, key, val, toInt, &target.Timeout)
 		case "rate_limit":
-			v, err := toInt(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.rate_limit: %w", name, err)
-			}
-			target.RateLimit = v
+			err = applyExtra(name, key, val, toInt, &target.RateLimit)
 		case "retry_count":
-			v, err := toInt(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.retry_count: %w", name, err)
-			}
-			target.RetryCount = v
+			err = applyExtra(name, key, val, toInt, &target.RetryCount)
 		case "placeholder_threshold":
-			v, err := toInt(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.placeholder_threshold: %w", name, err)
-			}
-			target.PlaceholderThresholdKB = v
+			err = applyExtra(name, key, val, toInt, &target.PlaceholderThresholdKB)
 		case "use_flaresolverr":
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.use_flaresolverr: %w", name, err)
-			}
-			target.UseFlareSolverr = v
+			err = applyExtra(name, key, val, toBool, &target.UseFlareSolverr)
 		case "use_browser":
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.use_browser: %w", name, err)
-			}
-			target.UseBrowser = v
+			err = applyExtra(name, key, val, toBool, &target.UseBrowser)
 		case "scrape_bonus_screens":
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.scrape_bonus_screens: %w", name, err)
-			}
-			target.ScrapeBonusScreens = v
+			err = applyExtra(name, key, val, toBool, &target.ScrapeBonusScreens)
 		case "fallback_only":
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.fallback_only: %w", name, err)
-			}
-			target.FallbackOnly = v
+			err = applyExtra(name, key, val, toBool, &target.FallbackOnly)
 		case "actress_thumb_from_db":
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.actress_thumb_from_db: %w", name, err)
-			}
-			target.ActressThumbFromDB = v
+			err = applyExtra(name, key, val, toBool, &target.ActressThumbFromDB)
 		case "scrape_actress":
-			if val == nil {
-				target.ScrapeActress = nil
-				continue
-			}
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.scrape_actress: %w", name, err)
-			}
-			target.ScrapeActress = &v
+			err = applyOptionalBoolExtra(name, key, val, &target.ScrapeActress)
 		case "respect_retry_after":
-			if val == nil {
-				target.RespectRetryAfter = nil
-				continue
-			}
-			v, err := toBool(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.respect_retry_after: %w", name, err)
-			}
-			target.RespectRetryAfter = &v
+			err = applyOptionalBoolExtra(name, key, val, &target.RespectRetryAfter)
 		case "extra_placeholder_hashes":
-			v, err := toStringSlice(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.extra_placeholder_hashes: %w", name, err)
-			}
-			target.ExtraPlaceholderHashes = v
+			err = applyExtra(name, key, val, toStringSlice, &target.ExtraPlaceholderHashes)
 		case "actress_name_overrides":
-			v, err := toActressNameOverrides(val)
-			if err != nil {
-				return fmt.Errorf("scrapers.overrides.%s.extra.actress_name_overrides: %w", name, err)
-			}
-			target.ActressNameOverrides = v
+			err = applyExtra(name, key, val, toActressNameOverrides, &target.ActressNameOverrides)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -202,14 +169,14 @@ func applyMetadataOverride(dst *config.MetadataConfig, src *MetadataOverride) {
 	}
 	if src.Priority != nil {
 		if src.Priority.Priority != nil {
-			dst.Priority.Priority = cloneStringSlice(src.Priority.Priority)
+			dst.Priority.Priority = slices.Clone(src.Priority.Priority)
 		}
 		if src.Priority.Fields != nil {
 			if dst.Priority.Fields == nil {
 				dst.Priority.Fields = make(map[string][]string, len(src.Priority.Fields))
 			}
 			for field, order := range src.Priority.Fields {
-				dst.Priority.Fields[field] = cloneStringSlice(order)
+				dst.Priority.Fields[field] = slices.Clone(order)
 			}
 		}
 	}
@@ -217,10 +184,10 @@ func applyMetadataOverride(dst *config.MetadataConfig, src *MetadataOverride) {
 		applyNFOOverride(&dst.NFO, src.NFO)
 	}
 	if src.IgnoreGenres != nil {
-		dst.IgnoreGenres = cloneStringSlice(*src.IgnoreGenres)
+		dst.IgnoreGenres = slices.Clone(*src.IgnoreGenres)
 	}
 	if src.RequiredFields != nil {
-		dst.RequiredFields = cloneStringSlice(*src.RequiredFields)
+		dst.RequiredFields = slices.Clone(*src.RequiredFields)
 	}
 	if src.Translation != nil {
 		applyTranslationOverride(&dst.Translation, src.Translation)
@@ -266,10 +233,10 @@ func applyNFOOverride(dst *config.NFOConfig, src *NFOOverride) {
 	setIfNonNil(&dst.Format.UnknownActressText, src.UnknownActressText)
 
 	if src.Tag != nil {
-		dst.Extra.Tag = cloneStringSlice(*src.Tag)
+		dst.Extra.Tag = slices.Clone(*src.Tag)
 	}
 	if src.Credits != nil {
-		dst.Extra.Credits = cloneStringSlice(*src.Credits)
+		dst.Extra.Credits = slices.Clone(*src.Credits)
 	}
 }
 
@@ -298,11 +265,11 @@ func applyMatchingOverride(dst *config.MatchingConfig, src *MatchingOverride) {
 		return
 	}
 	if src.Extensions != nil {
-		dst.Extensions = cloneStringSlice(*src.Extensions)
+		dst.Extensions = slices.Clone(*src.Extensions)
 	}
 	setIfNonNil(&dst.MinSizeMB, src.MinSizeMB)
 	if src.ExcludePatterns != nil {
-		dst.ExcludePatterns = cloneStringSlice(*src.ExcludePatterns)
+		dst.ExcludePatterns = slices.Clone(*src.ExcludePatterns)
 	}
 	setIfNonNil(&dst.RegexEnabled, src.RegexEnabled)
 	setIfNonNil(&dst.RegexPattern, src.RegexPattern)
@@ -315,7 +282,7 @@ func applyOutputOverride(dst *config.OutputConfig, src *OutputOverride) {
 	setIfNonNil(&dst.Template.FolderFormat, src.FolderFormat)
 	setIfNonNil(&dst.Template.FileFormat, src.FileFormat)
 	if src.SubfolderFormat != nil {
-		dst.Template.SubfolderFormat = cloneStringSlice(*src.SubfolderFormat)
+		dst.Template.SubfolderFormat = slices.Clone(*src.SubfolderFormat)
 	}
 	setIfNonNil(&dst.Template.ActressDelimiter, src.ActressDelimiter)
 	setIfNonNil(&dst.Template.ActressSortOrder, src.ActressSortOrder)
@@ -334,7 +301,7 @@ func applyOutputOverride(dst *config.OutputConfig, src *OutputOverride) {
 	setIfNonNil(&dst.Operation.MoveSubtitles, src.MoveSubtitles)
 	setIfNonNil(&dst.Operation.MoveFiles, src.MoveFiles)
 	if src.SubtitleExtensions != nil {
-		dst.Operation.SubtitleExtensions = cloneStringSlice(*src.SubtitleExtensions)
+		dst.Operation.SubtitleExtensions = slices.Clone(*src.SubtitleExtensions)
 	}
 
 	setIfNonNil(&dst.MediaFormat.PosterFallbackMode, src.PosterFallbackMode)
@@ -360,15 +327,6 @@ func setIfNonNil[T any](dst *T, src *T) {
 	if src != nil {
 		*dst = *src
 	}
-}
-
-func cloneStringSlice(s []string) []string {
-	if s == nil {
-		return nil
-	}
-	out := make([]string, len(s))
-	copy(out, s)
-	return out
 }
 
 func toInt(val any) (int, error) {
@@ -415,7 +373,7 @@ func toStringSlice(val any) ([]string, error) {
 	}
 	switch v := val.(type) {
 	case []string:
-		return cloneStringSlice(v), nil
+		return slices.Clone(v), nil
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {
