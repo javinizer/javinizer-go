@@ -20,7 +20,7 @@ func TestCleanupDirectProbeQueuedCancellationStopsHTTP(t *testing.T) {
 	var requests atomic.Int32
 	s := &scraper{
 		rateLimiter: limiter,
-		client: resty.New().SetRetryCount(0).SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+		client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			requests.Add(1)
 			return dmmCancellationResponse(req, http.StatusOK), nil
 		})),
@@ -59,7 +59,7 @@ func TestCleanupSearchLimiterCancellationPreservesErrorAndCache(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var requested []string
-	s.client.SetTransport(dmmCancellationTransport(func(req *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requested = append(requested, req.URL.String())
 		// Complete the first search response, then cancel before the next
 		// query's limiter admission. The resolver used the real cached row.

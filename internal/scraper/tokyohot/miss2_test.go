@@ -150,7 +150,9 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTTH{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -229,40 +231,4 @@ func TestMiss2_ResolveDownloadProxyForHost(t *testing.T) {
 	assert.False(t, ok)
 	_ = dp
 	_ = sp
-}
-
-// --- Helper: newTHHTTPTScraper ---
-
-func newTHHTTPTScraper(server *httptest.Server, enabled bool) *scraper {
-	client := resty.New()
-	client.SetTransport(&missRTTH{server: server})
-	client.SetTimeout(5 * time.Second)
-
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     enabled,
-			BaseURL:     "https://www.tokyo-hot.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://www.tokyo-hot.com"},
-		},
-	}
-}
-
-type missRTTH struct {
-	server *httptest.Server
-}
-
-func (rt *missRTTH) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	proxyReq.Host = rt.server.Listener.Addr().String()
-	return http.DefaultTransport.RoundTrip(proxyReq)
-}
-
-type errorRTTH struct{}
-
-func (rt *errorRTTH) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }

@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
@@ -17,36 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// missRoundTripper routes all requests to the test server regardless of URL host.
-type missRoundTripper struct {
-	server *httptest.Server
-}
-
-func (rt *missRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	proxyReq := req.Clone(req.Context())
-	proxyReq.URL.Scheme = "http"
-	proxyReq.URL.Host = rt.server.Listener.Addr().String()
-	proxyReq.Host = rt.server.Listener.Addr().String()
-	return http.DefaultTransport.RoundTrip(proxyReq)
-}
-
-// newFC2HTTPTScraper creates a scraper wired to a httptest.Server via round-tripper.
-func newFC2HTTPTScraper(server *httptest.Server, enabled bool) *scraper {
-	client := resty.New()
-	client.SetTransport(&missRoundTripper{server: server})
-	client.SetTimeout(5 * time.Second)
-
-	return &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      client,
-			Enabled:     enabled,
-			BaseURL:     "https://adult.contents.fc2.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: enabled, BaseURL: "https://adult.contents.fc2.com"},
-		},
-	}
-}
 
 // --- Helper: build mock detail page ---
 func buildFC2DetailHTMLFull(articleID, title, description, releaseDate, runtime, maker string, genres []string, coverURL string, ratingJSON string) string {

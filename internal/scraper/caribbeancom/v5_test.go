@@ -169,7 +169,7 @@ func TestScrapeURLV5_StatusCodes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.statusCode), func(t *testing.T) {
-			transport := &ccMockTransport{statusCode: tt.statusCode}
+			transport := &mockTransport{statusCode: tt.statusCode}
 			s := &scraper{
 				BaseScraper: scraperutil.BaseScraper{
 					Client:      resty.New().SetTransport(transport),
@@ -631,7 +631,7 @@ func TestSearchV5_NotFound(t *testing.T) {
 func TestFetchPageCtxV5_NetworkError(t *testing.T) {
 	const target = "https://www.caribbeancom.com/moviepages/060924-001/index.html"
 	fetchErr := errors.New("synthetic connection failure")
-	transport := &ccMockTransport{err: fetchErr}
+	transport := &mockTransport{err: fetchErr}
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			Client:      resty.New().SetTransport(transport),

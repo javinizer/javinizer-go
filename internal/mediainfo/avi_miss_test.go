@@ -140,68 +140,14 @@ func TestMiss_AnalyzeAVI_TopLevelAvihChunk(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// Top-level avih chunk (not inside LIST hdrl)
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 33333)   // MicroSecPerFrame
-	writeUint32LE(t, f, 1000000) // MaxBytesPerSec
-	writeUint32LE(t, f, 0)       // PaddingGranularity
-	writeUint32LE(t, f, 0)       // Flags
-	writeUint32LE(t, f, 100)     // TotalFrames
-	writeUint32LE(t, f, 0)       // InitialFrames
-	writeUint32LE(t, f, 1)       // Streams
-	writeUint32LE(t, f, 0)       // SuggestedBufferSize
-	writeUint32LE(t, f, 640)     // Width
-	writeUint32LE(t, f, 480)     // Height
-	writeUint32LE(t, f, 0)       // Reserved[0]
-	writeUint32LE(t, f, 0)       // Reserved[1]
-	writeUint32LE(t, f, 0)       // Reserved[2]
-	writeUint32LE(t, f, 0)       // Reserved[3]
+	writeAVIHdrChunk(t, f, 33333, 1000000, 100, 1, 640, 480)
 
 	// LIST strl with video stream
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 4+8+48+8+40) // strl size
-	writeBytes(t, f, []byte("strl"))
-
-	// strh
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("XVID"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)   // Scale
-	writeUint32LE(t, f, 30)  // Rate
-	writeUint32LE(t, f, 0)   // Start
-	writeUint32LE(t, f, 100) // Length
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
-
-	// strf BITMAPINFOHEADER
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 40)
-	writeUint32LE(t, f, 40)
-	writeInt32LE(t, f, 640)
-	writeInt32LE(t, f, 480)
-	writeUint16LE(t, f, 1)
-	writeUint16LE(t, f, 24)
-	writeBytes(t, f, []byte("XVID"))
-	writeUint32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVILISTHeader(t, f, "strl", 4+8+48+8+40)
+	writeAVIVideoStream(t, f, "XVID", "XVID", 1, 30, 100, 640, 480)
 
 	_ = f.Close()
 
@@ -276,9 +222,7 @@ func TestMiss_AnalyzeAVI_WordAlignment(t *testing.T) {
 	f, err := os.Create(aviPath)
 	require.NoError(t, err)
 
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// Write a chunk with odd size to test word alignment
 	writeBytes(t, f, []byte("JUNK"))
@@ -288,22 +232,7 @@ func TestMiss_AnalyzeAVI_WordAlignment(t *testing.T) {
 	writeBytes(t, f, []byte{0})
 
 	// Now write another valid chunk to verify alignment worked
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 33333)   // MicroSecPerFrame
-	writeUint32LE(t, f, 1000000) // MaxBytesPerSec
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 640)
-	writeUint32LE(t, f, 480)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVIHdrChunk(t, f, 33333, 1000000, 100, 1, 640, 480)
 
 	_ = f.Close()
 
@@ -328,26 +257,8 @@ func TestMiss_ParseHdrlList_AvihWithinHdrl(t *testing.T) {
 	require.NoError(t, err)
 
 	// LIST hdrl with avih
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 68) // 4 + 8 + 56
-	writeBytes(t, f, []byte("hdrl"))
-
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 40000) // MicroSecPerFrame (25 fps)
-	writeUint32LE(t, f, 1000000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 250) // TotalFrames
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1280) // Width
-	writeUint32LE(t, f, 720)  // Height
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVILISTHeader(t, f, "hdrl", 68)
+	writeAVIHdrChunk(t, f, 40000, 1000000, 250, 1, 1280, 720)
 
 	_ = f.Close()
 
@@ -477,30 +388,8 @@ func TestMiss_ParseStrlList_StrfVideoReadFailure(t *testing.T) {
 	require.NoError(t, err)
 
 	// LIST strl with valid strh (vids) but truncated strf
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 70)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh for video
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)  // Scale
-	writeUint32LE(t, f, 30) // Rate
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 1920)
-	writeUint16LE(t, f, 1080)
+	writeAVILISTHeader(t, f, "strl", 70)
+	writeAVIStrhChunk(t, f, "vids", []byte("H264"), 1, 30, 100, 1920, 1080)
 
 	// strf with truncated data (declares 40 bytes but only provides partial)
 	writeBytes(t, f, []byte("strf"))
@@ -536,25 +425,7 @@ func TestMiss_ParseStrlList_StrfAudioReadFailure(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh for audio
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
+	writeAVIStrhChunk(t, f, "auds", []byte{0, 0, 0, 0}, 1, 44100, 44100, 0, 0)
 
 	// strf with truncated WAVEFORMATEX
 	writeBytes(t, f, []byte("strf"))
@@ -596,25 +467,7 @@ func TestMiss_ParseStrlList_UnknownChunkSkip(t *testing.T) {
 	writeBytes(t, f, []byte("ABCD"))
 
 	// strh for video
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 30)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
+	writeAVIStrhChunk(t, f, "vids", []byte("H264"), 1, 30, 100, 640, 480)
 
 	_ = f.Close()
 
@@ -641,45 +494,8 @@ func TestMiss_ParseStrlList_CompressionCodecOverride(t *testing.T) {
 
 	// LIST strl with vids handler "XVID" but compression "H264"
 	// The compression field should override the handler for codec name
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 4+8+48+8+40)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh — handler says XVID
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("XVID")) // handler
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 30)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
-
-	// strf BITMAPINFOHEADER — compression says H264
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 40)
-	writeUint32LE(t, f, 40)
-	writeInt32LE(t, f, 640)
-	writeInt32LE(t, f, 480)
-	writeUint16LE(t, f, 1)
-	writeUint16LE(t, f, 24)
-	writeBytes(t, f, []byte("H264")) // compression overrides handler
-	writeUint32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVILISTHeader(t, f, "strl", 4+8+48+8+40)
+	writeAVIVideoStream(t, f, "XVID", "H264", 1, 30, 100, 640, 480)
 
 	_ = f.Close()
 
@@ -710,36 +526,10 @@ func TestMiss_ParseStrlList_AudioStreamFullParse(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh for audio
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
+	writeAVIStrhChunk(t, f, "auds", []byte{0, 0, 0, 0}, 1, 44100, 44100, 0, 0)
 
 	// strf WAVEFORMATEX
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 18)
-	writeUint16LE(t, f, 0x0055) // MP3
-	writeUint16LE(t, f, 2)      // stereo
-	writeUint32LE(t, f, 44100)  // sample rate
-	writeUint32LE(t, f, 176400) // avg bytes per sec
-	writeUint16LE(t, f, 4)      // block align
-	writeUint16LE(t, f, 16)     // bits per sample
-	writeUint16LE(t, f, 0)      // cbSize
+	writeAVIAudioStrfChunk(t, f, 0x0055, 2, 44100, 176400, 4, 16, true)
 
 	_ = f.Close()
 
@@ -767,45 +557,8 @@ func TestMiss_ParseStrlList_VideoNegativeHeight(t *testing.T) {
 	require.NoError(t, err)
 
 	// LIST strl with video stream and negative height
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 4+8+48+8+40)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 30)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
-
-	// strf BITMAPINFOHEADER with negative height
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 40)
-	writeUint32LE(t, f, 40)
-	writeInt32LE(t, f, 640)
-	writeInt32LE(t, f, -480) // negative height — top-down frames
-	writeUint16LE(t, f, 1)
-	writeUint16LE(t, f, 24)
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeInt32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVILISTHeader(t, f, "strl", 4+8+48+8+40)
+	writeAVIVideoStream(t, f, "H264", "H264", 1, 30, 100, 640, -480)
 
 	_ = f.Close()
 
@@ -903,31 +656,11 @@ func TestMiss_AnalyzeAVI_VideoOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 1000)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 1000)
 
 	// LIST hdrl with avih only
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 4+8+56) // hdrl size
-	writeBytes(t, f, []byte("hdrl"))
-
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 33333)
-	writeUint32LE(t, f, 1000000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 300)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1920)
-	writeUint32LE(t, f, 1080)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
+	writeAVILISTHeader(t, f, "hdrl", 4+8+56)
+	writeAVIHdrChunk(t, f, 33333, 1000000, 300, 1, 1920, 1080)
 
 	_ = f.Close()
 
@@ -952,30 +685,8 @@ func TestMiss_ParseStrlList_ZeroScale(t *testing.T) {
 	f, err := os.Create(aviPath)
 	require.NoError(t, err)
 
-	writeBytes(t, f, []byte("LIST"))
-	writeUint32LE(t, f, 4+8+48)
-	writeBytes(t, f, []byte("strl"))
-
-	// strh with Scale=0
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)  // Scale = 0
-	writeUint32LE(t, f, 30) // Rate
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
+	writeAVILISTHeader(t, f, "strl", 4+8+48)
+	writeAVIStrhChunk(t, f, "vids", []byte("H264"), 0, 30, 100, 640, 480)
 
 	_ = f.Close()
 
@@ -1060,25 +771,7 @@ func TestMiss_ParseStrlList_EmptyStrf(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh for audio
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
+	writeAVIStrhChunk(t, f, "auds", []byte{0, 0, 0, 0}, 1, 44100, 44100, 0, 0)
 
 	// strf with 0 bytes of data
 	writeBytes(t, f, []byte("strf"))

@@ -17,10 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type currentScopeAVETransport func(*http.Request) (*http.Response, error)
-
-func (f currentScopeAVETransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestCurrentScopeAVEFetchOutcomes(t *testing.T) {
 	for _, status := range []int{http.StatusUnavailableForLegalReasons, http.StatusBadGateway, http.StatusOK} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
@@ -28,7 +24,7 @@ func TestCurrentScopeAVEFetchOutcomes(t *testing.T) {
 				BaseScraper: scraperutil.BaseScraper{
 					Enabled:     true,
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						require.Equal(t, "www.aventertainments.com", req.URL.Host)
 						return &http.Response{StatusCode: status, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`<title>Just a moment...</title><div id="cf-challenge-running"></div>`))}, nil
 					})),
@@ -50,7 +46,7 @@ func TestCurrentScopeAVEFetchOutcomes(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(currentScopeAVETransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("cancelled limiter must not dispatch HTTP")
 				return nil, context.Canceled
 			})),
@@ -101,7 +97,7 @@ func TestCurrentScopeAVECandidateInspectionBound(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://www.aventertainments.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						status, body := http.StatusOK, ""
 						if req.URL.Path == "/ppv/search" {
 							searches++
@@ -143,7 +139,7 @@ func TestCurrentScopeAVESearchDetailFailure(t *testing.T) {
 				BaseScraper: scraperutil.BaseScraper{
 					Enabled:     true,
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(currentScopeAVETransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						if tc.transportErr {
 							return nil, io.ErrUnexpectedEOF

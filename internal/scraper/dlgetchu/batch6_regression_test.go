@@ -16,10 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type batch6DLGetchuRT func(*http.Request) (*http.Response, error)
-
-func (f batch6DLGetchuRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("cancelled context before direct check", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -108,7 +104,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 	t.Run("transport error surfaced and ctx canceled during fetch aborts", func(t *testing.T) {
 		s := &scraper{
 			BaseScraper: scraperutil.BaseScraper{
-				Client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return nil, errors.New("connection refused")
 				})),
 				BaseURL:     "http://dl.getchu.local",
@@ -121,7 +117,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsAndAborts(t *testing.T) {
 
 		sCancel := &scraper{
 			BaseScraper: scraperutil.BaseScraper{
-				Client: resty.New().SetRetryCount(0).SetTransport(batch6DLGetchuRT(func(*http.Request) (*http.Response, error) {
+				Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 					return nil, context.DeadlineExceeded
 				})),
 				BaseURL:     "http://dl.getchu.local",

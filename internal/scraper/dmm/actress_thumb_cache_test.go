@@ -45,12 +45,12 @@ func newActressCacheScraper(t *testing.T, pageStatus, imageStatus int) (s *scrap
 	t.Helper()
 	pageCalls, imageCalls = new(atomic.Int32), new(atomic.Int32)
 	s = &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
-	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		pageCalls.Add(1)
 		assert.Equal(t, cacheActressPageURL, r.URL.String())
 		return dmmFixtureResponse(r, pageStatus, `<html><title>女優(あいうえ)</title></html>`), nil
 	}))
-	s.thumbnailClient = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		imageCalls.Add(1)
 		if imageStatus == 0 {
 			return nil, errors.New("probe transport failure")
@@ -262,12 +262,12 @@ func TestTryActressThumbURLs_CachedMissDoesNotHideStoredThumbnail(t *testing.T) 
 func TestProbeActressThumb_BoundedAndStopsAtEarliestHit(t *testing.T) {
 	const base = "https://pics.dmm.co.jp/mono/actjpgs/"
 	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
-	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(はたのゆい)</title></html>`), nil
 	}))
 	var inFlight, peak, cancelled atomic.Int32
 	hit := make(chan struct{})
-	s.thumbnailClient = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		n := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
@@ -301,7 +301,7 @@ func TestProbeActressThumb_BoundedAndStopsAtEarliestHit(t *testing.T) {
 func TestTryActressThumbURLs_CoalescesConcurrentLookups(t *testing.T) {
 	s, _, imageCalls := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
 	var pageCalls atomic.Int32
-	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		pageCalls.Add(1)
 		time.Sleep(100 * time.Millisecond) // keep the first lookup in flight
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
@@ -326,13 +326,13 @@ func TestTryActressThumbURLs_CoalescesConcurrentLookups(t *testing.T) {
 func TestProbeActressThumb_StopsLaunchingPastHit(t *testing.T) {
 	const base = "https://pics.dmm.co.jp/mono/actjpgs/"
 	s := &scraper{rateLimiter: ratelimit.NewLimiter(0), settings: models.ScraperSettings{Enabled: true}}
-	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(はたのゆい)</title></html>`), nil
 	}))
 	variants, _ := s.extractRomajiVariantsFromActressPageCtx(context.Background(), 777)
 	require.Greater(t, len(variants), maxThumbProbes)
 	var requests atomic.Int32
-	s.thumbnailClient = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		requests.Add(1)
 		switch r.URL.String() {
 		case base + variants[0] + ".jpg": // first guess stalls
@@ -358,7 +358,7 @@ func TestTryActressThumbURLs_SharedLookupIgnoresCallerCancellation(t *testing.T)
 	s, _, _ := newActressCacheScraper(t, http.StatusOK, http.StatusOK)
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
-	s.client = resty.New().SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client = resty.New().SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		started <- struct{}{}
 		<-release
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil

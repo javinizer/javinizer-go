@@ -109,7 +109,9 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTCarib{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -184,12 +186,6 @@ func docFromHTMLCarib(t *testing.T, html string) *goquery.Document {
 	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
 	require.NoError(t, err)
 	return doc
-}
-
-type errorRTCarib struct{}
-
-func (rt *errorRTCarib) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }
 
 // --- ScrapeURL: success with detail page ---

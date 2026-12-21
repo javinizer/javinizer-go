@@ -20,10 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type mediaBoundaryTransport func(*http.Request) (*http.Response, error)
-
-func (f mediaBoundaryTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestR18OfflineMalformedResponsePreviewAndCancellation(t *testing.T) {
 	for _, direct := range []bool{true, false} {
 		t.Run(fmt.Sprint(direct), func(t *testing.T) {
@@ -32,7 +28,7 @@ func TestR18OfflineMalformedResponsePreviewAndCancellation(t *testing.T) {
 				BaseScraper: scraperutil.BaseScraper{
 					Enabled:     true,
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 						return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 					})),
 				},
@@ -70,7 +66,7 @@ func TestR18OfflinePosterFallbackAndScreenshotDiscovery(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			Settings: models.ScraperSettings{ExtraPlaceholderHashes: []string{hash}},
-			Client: resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				key := req.Method + " " + req.URL.String()
 				calls[key]++
 				status, body := http.StatusNotFound, []byte(nil)
@@ -116,7 +112,7 @@ func TestR18OfflineConfigurationCloneAndRetryRecovery(t *testing.T) {
 	require.Equal(t, "original", s.Config().ExtraPlaceholderHashes[0])
 	require.Equal(t, "http://127.0.0.1:1", s.Config().Proxy.Profiles["fixture"].URL)
 	attempts := 0
-	s.Client = resty.New().SetTransport(mediaBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client = resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		attempts++
 		status := http.StatusOK
 		if attempts == 1 {

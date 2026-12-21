@@ -2,9 +2,6 @@ package r18dev
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -14,39 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type r18RoundTripper struct {
-	responses map[string]string
-	statuses  map[string]int
-	headers   map[string]string
-}
-
-func (rt *r18RoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	for path, body := range rt.responses {
-		if strings.Contains(req.URL.String(), path) || strings.Contains(path, req.URL.Path) {
-			status := 200
-			if s, ok := rt.statuses[path]; ok {
-				status = s
-			}
-			hdr := http.Header{"Content-Type": []string{"application/json"}}
-			if ct, ok := rt.headers[path]; ok {
-				hdr = http.Header{"Content-Type": []string{ct}}
-			}
-			return &http.Response{
-				StatusCode: status,
-				Header:     hdr,
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -67,11 +31,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	}`
 
 	client := resty.New()
-	client.SetTransport(&r18RoundTripper{
-		responses: map[string]string{
-			"r18.dev": respJSON,
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"r18.dev": respJSON,
+	}, nil, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -138,11 +100,9 @@ func TestSearchV2_Success(t *testing.T) {
 	}`
 
 	client := resty.New()
-	client.SetTransport(&r18RoundTripper{
-		responses: map[string]string{
-			"r18.dev": respJSON,
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"r18.dev": respJSON,
+	}, nil, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -163,9 +123,7 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_NotFound tests Search when movie is not found
 func TestSearchV2_NotFound(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&r18RoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{}, nil, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -184,14 +142,11 @@ func TestSearchV2_NotFound(t *testing.T) {
 // TestScrapeURLV2_HTMLResponse tests ScrapeURL when response is HTML
 func TestScrapeURLV2_HTMLResponse(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&r18RoundTripper{
-		responses: map[string]string{
-			"r18.dev/notfound": "<html><body>not found</body></html>",
-		},
-		headers: map[string]string{
-			"r18.dev/notfound": "text/html",
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"r18.dev/notfound": "<html><body>not found</body></html>",
+	}, nil, map[string]string{
+		"r18.dev/notfound": "text/html",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

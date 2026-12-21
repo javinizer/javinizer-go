@@ -19,10 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type batch6DMMRT func(*http.Request) (*http.Response, error)
-
-func (f batch6DMMRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func (s *scraper) tryDirectURLs(ctx context.Context, contentID string) []urlCandidate {
 	candidates, _ := s.tryDirectURLsWithErr(ctx, contentID)
 	return candidates
@@ -39,7 +35,7 @@ func TestBatch6_ScrapeURLPreservesCauseOnStatusZeroErrors(t *testing.T) {
 		s := &scraper{
 			enabled:     true,
 			rateLimiter: ratelimit.NewLimiter(0),
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return nil, rootErr
 			})),
 		}
@@ -59,7 +55,7 @@ func TestBatch6_ScrapeURLPreservesCauseOnStatusZeroErrors(t *testing.T) {
 		s := &scraper{
 			enabled:     true,
 			rateLimiter: ratelimit.NewLimiter(0),
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return nil, r.Context().Err()
 			})),
 		}
@@ -93,7 +89,7 @@ func TestBatch6_GetURLCtxWithResolutionAbortsOn403AndCtxCancel(t *testing.T) {
 			enabled:       true,
 			contentIDRepo: repo,
 			rateLimiter:   ratelimit.NewLimiter(0),
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				hits.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusForbidden,
@@ -122,7 +118,7 @@ func TestBatch6_GetURLCtxWithResolutionAbortsOn403AndCtxCancel(t *testing.T) {
 			enabled:       true,
 			contentIDRepo: repo,
 			rateLimiter:   ratelimit.NewLimiter(0),
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				hits.Add(1)
 				return nil, context.Canceled
 			})),
@@ -144,7 +140,7 @@ func TestBatch6_GetURLCtxWithResolutionAbortsOn403AndCtxCancel(t *testing.T) {
 			enabled:       true,
 			contentIDRepo: repo,
 			rateLimiter:   ratelimit.NewLimiter(0),
-			client: resty.New().SetRetryCount(0).SetTransport(batch6DMMRT(func(r *http.Request) (*http.Response, error) {
+			client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if strings.HasPrefix(r.URL.Path, "/search/") {
 					return &http.Response{
 						StatusCode: http.StatusOK,

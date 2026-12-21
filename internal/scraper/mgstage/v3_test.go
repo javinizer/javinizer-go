@@ -2,7 +2,6 @@ package mgstage
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -126,18 +125,3 @@ func TestExtractGenresV3(t *testing.T) {
 }
 
 // TestFetchPageCtxV3_Removed removed - mgstage doesn't have fetchPageCtx
-
-// mgsMockTransport is a mock transport
-type mgsMockTransport struct {
-	response   string
-	statusCode int
-}
-
-func (mt *mgsMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
-}

@@ -204,7 +204,7 @@ func TestScrapeURL_MissTest_DisabledNotCheckedInScrapeURL(t *testing.T) {
 	settings := testSettings("https://www.tokyo-hot.com")
 	settings.Enabled = false
 	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-	transport := &thMockTransport{statusCode: http.StatusNotFound}
+	transport := &mockTransport{statusCode: http.StatusNotFound}
 	s.Client.SetTransport(transport)
 
 	result, err := s.ScrapeURL(context.Background(), target)

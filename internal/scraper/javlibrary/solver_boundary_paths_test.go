@@ -16,9 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type solverBoundaryTransport func(*http.Request) (*http.Response, error)
-
-func (f solverBoundaryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestSolverFallbackProtocol(t *testing.T) {
 	for _, tc := range []struct {
 		name, html string
@@ -65,7 +62,7 @@ func TestSolverFallbackProtocol(t *testing.T) {
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
 			calls := 0
-			s.Client = resty.New().SetTransport(solverBoundaryTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				status, body := http.StatusForbidden, "blocked direct response"
 				if calls == 2 {

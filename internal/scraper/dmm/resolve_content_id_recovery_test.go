@@ -53,7 +53,7 @@ func TestResolveContentIDCtx_NoMatchPreservesCacheAndRecovers(t *testing.T) {
 		queries[2]: "<html><body>" + nonProductAnchors + "</body></html>",
 	}
 	var requested []string
-	s.client.SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requested = append(requested, req.Method+" "+req.URL.String())
 		require.Equal(t, http.MethodGet, req.Method)
 		body, ok := responses[req.URL.String()]

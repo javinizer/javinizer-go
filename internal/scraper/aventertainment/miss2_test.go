@@ -203,7 +203,9 @@ func TestMiss2_FindMaker(t *testing.T) {
 func TestMiss2_FetchPageCtx_Error(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTAVE{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -239,10 +241,4 @@ func TestMiss2_ApplyLanguage(t *testing.T) {
 	s2 := &scraper{BaseScraper: scraperutil.BaseScraper{BaseURL: "https://www.aventertainments.com"}, language: "ja"}
 	result2 := s2.applyLanguage("https://www.aventertainments.com/ppv/detail/123/1/1/new_detail")
 	assert.Contains(t, result2, "lang=2")
-}
-
-type errorRTAVE struct{}
-
-func (rt *errorRTAVE) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }

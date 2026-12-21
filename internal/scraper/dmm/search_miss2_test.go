@@ -177,7 +177,7 @@ func TestScrapeURL_Miss2_StatusGeneric(t *testing.T) {
 func TestScrapeURL_Miss2_RequestError(t *testing.T) {
 	client := resty.New()
 	// Use a transport that always errors
-	client.SetTransport(&errorRoundedTripper{})
+	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	s := &scraper{
 		enabled:     true,
@@ -270,7 +270,7 @@ func TestGetURLCtx_Miss2_ContentIDResolutionFailure(t *testing.T) {
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
 
 	calls := 0
-	scraper.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	scraper.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, searchURLFor("nomap001"), r.URL.String())
@@ -397,14 +397,6 @@ func TestScrapeURL_Miss2_ParseHTMLSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "dmm", result.Source)
-}
-
-// --- errorRoundedTripper: returns error on every request ---
-
-type errorRoundedTripper struct{}
-
-func (rt *errorRoundedTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, &dmmTestError{msg: "connection refused"}
 }
 
 type dmmTestError struct {

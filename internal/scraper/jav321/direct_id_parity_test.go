@@ -28,7 +28,7 @@ func TestDirectVideoIDMatchesPublicExtraction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := root + tc.path
 			var requests []string
-			client := resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			client := resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				requests = append(requests, req.URL.String())
 				return &http.Response{
 					StatusCode: http.StatusOK,

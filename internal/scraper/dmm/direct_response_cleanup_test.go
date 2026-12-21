@@ -101,7 +101,7 @@ func TestGetURLClosesDirectProbeResponses(t *testing.T) {
 					}
 				}
 			})
-			s.client.SetTransport(dmmSearchContainmentTransport(func(req *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				for _, entry := range observed {
 					require.EqualValues(t, 1, entry.body.closes.Load(), "previous response must close before the next request")
 				}
@@ -222,7 +222,7 @@ func TestGetURLClosesDirectProbeLoopbackConnections(t *testing.T) {
 			}
 		}
 	})
-	s.client.SetTransport(dmmSearchContainmentTransport(func(req *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		for _, entry := range observed {
 			require.EqualValues(t, 1, entry.body.closes.Load(), "previous probe must close before another connection is requested")
 		}

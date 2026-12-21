@@ -23,7 +23,7 @@ func TestScrapeURLStreamingMetadataContract(t *testing.T) {
 			s := newTestDMMScraper(t)
 			body := `<html><head><meta property="og:title" content="Meta title"><meta property="og:description" content="HTML description"><meta property="og:image" content="https://fixtures.invalid/html.jpg">` + tc.metadata + `</head><body><h1>HTML title</h1></body></html>`
 			var requests []string
-			s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				requests = append(requests, r.Method+" "+r.URL.String())
 				if r.Method != http.MethodGet || r.URL.String() != sourceURL {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)

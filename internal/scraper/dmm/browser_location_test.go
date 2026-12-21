@@ -26,7 +26,7 @@ func TestBrowserTitleFallbackLocation(t *testing.T) {
 			{"invalid", "://", false},
 		} {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
-				s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+				s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					switch {
 					case r.URL.String() == videoSearchAPIURL:
 						return dmmFixtureResponse(r, 200, searchBody(hit)), nil

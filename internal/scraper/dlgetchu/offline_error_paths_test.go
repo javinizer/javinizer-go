@@ -16,10 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type offlineFixtureTransport func(*http.Request) (*http.Response, error)
-
-func (f offlineFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestOfflineDetailFailureClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -35,7 +31,7 @@ func TestOfflineDetailFailureClassification(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://dl.getchu.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						require.Equal(t, "dl.getchu.com", req.URL.Host)
 						require.Equal(t, "/i/item12345", req.URL.Path)
@@ -77,7 +73,7 @@ func TestOfflineDetailSearchPropagatesFetchFailure(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://dl.getchu.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						if status == 0 {
 							return nil, io.ErrUnexpectedEOF
@@ -105,7 +101,7 @@ func TestOfflineRateLimitCancellationPreventsFetch(t *testing.T) {
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("cancelled limiter must not dispatch HTTP")
 				return nil, context.Canceled
 			})),

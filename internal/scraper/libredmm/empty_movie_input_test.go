@@ -14,7 +14,7 @@ func TestScrapeURLRejectsEmptyNormalizedMovieBeforeTransport(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	calls := 0
-	s.Client.SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	s.Client.SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		t.Errorf("empty movie identifier dispatched %s %s", req.Method, req.URL)
 		return nil, fmt.Errorf("unexpected request for empty movie identifier")

@@ -2,9 +2,6 @@ package mgstage
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,50 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// mgsRoundTripper maps URLs to HTML responses for testing
-type mgsRoundTripper struct {
-	responses map[string]string
-	statuses  map[string]int
-}
-
-func (rt *mgsRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := req.URL.String()
-	// Try direct match
-	if body, ok := rt.responses[key]; ok {
-		status := 200
-		if s, ok := rt.statuses[key]; ok {
-			status = s
-		}
-		return &http.Response{
-			StatusCode: status,
-			Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-			Body:       io.NopCloser(strings.NewReader(body)),
-			Request:    req,
-		}, nil
-	}
-	// Try path match
-	for url, body := range rt.responses {
-		if strings.Contains(url, req.URL.Path) || strings.HasSuffix(url, req.URL.RawQuery) {
-			status := 200
-			if s, ok := rt.statuses[url]; ok {
-				status = s
-			}
-			return &http.Response{
-				StatusCode: status,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL with mock transport
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -79,11 +32,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&mgsRoundTripper{
-		responses: map[string]string{
-			"https://www.mgstage.com/product/product_detail/TEST-123/": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.mgstage.com/product/product_detail/TEST-123/": detailHTML,
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -119,9 +70,7 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestScrapeURLV2_404 tests ScrapeURL with 404 response
 func TestScrapeURLV2_404(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&mgsRoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -161,12 +110,10 @@ func TestSearchV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&mgsRoundTripper{
-		responses: map[string]string{
-			"https://www.mgstage.com/search/cSearch.php?search_word=LUXU-1806&type=top&page=1&list_cnt=120": searchResultHTML,
-			"https://www.mgstage.com/product/product_detail/LUXU-1806/":                                     detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.mgstage.com/search/cSearch.php?search_word=LUXU-1806&type=top&page=1&list_cnt=120": searchResultHTML,
+		"https://www.mgstage.com/product/product_detail/LUXU-1806/":                                     detailHTML,
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -186,9 +133,7 @@ func TestSearchV2_Success(t *testing.T) {
 // TestSearchV2_NotFound tests Search when movie not found
 func TestSearchV2_NotFound(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&mgsRoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

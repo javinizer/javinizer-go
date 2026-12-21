@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,7 +135,7 @@ func TestSearch_SearchResultFlow_VideoThumbList(t *testing.T) {
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{})
 	// Direct page fetches and DMM poster probes must both stay on the fixture server.
-	s.Client.SetTransport(&urlRewriteTransport{base: server.Client().Transport, rewrite: server.URL})
+	s.Client.SetTransport(newURLRewriteTransport(server.Client().Transport, server.URL))
 
 	result, err := s.Search(context.Background(), "ONED-025")
 	if err != nil {
@@ -673,10 +672,7 @@ func TestSearch_DirectPageURL(t *testing.T) {
 	defer server.Close()
 
 	client := resty.New()
-	client.SetTransport(&urlRewriteTransport{
-		base:    http.DefaultTransport,
-		rewrite: server.URL,
-	})
+	client.SetTransport(newURLRewriteTransport(http.DefaultTransport, server.URL))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -703,20 +699,6 @@ func TestSearch_DirectPageURL(t *testing.T) {
 	}
 }
 
-type urlRewriteTransport struct {
-	base    http.RoundTripper
-	rewrite string
-}
-
-func (t *urlRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	target, _ := url.Parse(t.rewrite)
-	req = req.Clone(req.Context())
-	req.URL.Scheme = target.Scheme
-	req.URL.Host = target.Host
-	req.Host = target.Host
-	return t.base.RoundTrip(req)
-}
-
 func TestSearch_DirectPageURL_FetchError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -724,7 +706,7 @@ func TestSearch_DirectPageURL_FetchError(t *testing.T) {
 	defer server.Close()
 
 	client := resty.New()
-	client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
+	client.SetTransport(newURLRewriteTransport(http.DefaultTransport, server.URL))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -748,7 +730,7 @@ func TestSearch_DirectPageURL_NoVideoInfo(t *testing.T) {
 	defer server.Close()
 
 	client := resty.New()
-	client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
+	client.SetTransport(newURLRewriteTransport(http.DefaultTransport, server.URL))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -800,10 +782,7 @@ func TestSearch_FlareSolverrFallback(t *testing.T) {
 
 	// Use URL rewrite transport so CanHandleURL passes (javlibrary.com hostname)
 	// but requests go to the test server
-	s.Client.SetTransport(&urlRewriteTransport{
-		base:    http.DefaultTransport,
-		rewrite: server.URL,
-	})
+	s.Client.SetTransport(newURLRewriteTransport(http.DefaultTransport, server.URL))
 
 	_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
 	// FlareSolverr mock isn't perfect (session creation fails), but the
@@ -844,7 +823,7 @@ func TestSearch_FlareSolverrChallenge(t *testing.T) {
 		URL:     server.URL,
 	}
 	s := newScraper(&settings, &models.ProxyConfig{}, fsCfg)
-	s.Client.SetTransport(&urlRewriteTransport{base: http.DefaultTransport, rewrite: server.URL})
+	s.Client.SetTransport(newURLRewriteTransport(http.DefaultTransport, server.URL))
 
 	_, err := s.Search(context.Background(), "https://www.javlibrary.com/en/javliay67q.html")
 	require.Error(t, err)

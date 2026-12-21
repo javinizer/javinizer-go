@@ -47,7 +47,7 @@ func TestRedirectedDMMShell(t *testing.T) {
 				require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "VRXS-084", ContentID: "vrxs00084", Source: "dmm"}))
 				requests := []string{}
 				s := &scraper{enabled: true, scrapeActress: true, useBrowser: tc.browser, contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0)}
-				s.client = resty.New().SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					requests = append(requests, req.URL.String())
 					status, body, header := http.StatusOK, "", make(http.Header)
 					switch {
@@ -130,7 +130,7 @@ func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := fmt.Sprintf(digitalURL, "test00001")
 			s := &scraper{useBrowser: true, rateLimiter: ratelimit.NewLimiter(0)}
-			s.client = resty.New().SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				header := make(http.Header)
 				status := http.StatusOK
 				body := redirectedProductHTML
@@ -160,7 +160,7 @@ func TestDMMRedirectDomainAndPolicyGuards(t *testing.T) {
 func TestDMMLegacyProductAndTitlelessPage(t *testing.T) {
 	for _, body := range []string{`<html><h1 id="title" class="item">Legacy product</h1></html>`, redirectedShellHTML} {
 		s := &scraper{rateLimiter: ratelimit.NewLimiter(0)}
-		s.client = resty.New().SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 		}))
 		result, err := s.ScrapeURL(context.Background(), fmt.Sprintf(physicalURL, "test00001"))
@@ -182,7 +182,7 @@ func TestDMMRedirectKeepsOriginalRemasterIdentity(t *testing.T) {
 				target := fmt.Sprintf(newDigitalURL, "1rct00157h")
 				product := `<h1>Different release</h1><table><tr><td>品番：</td><td>RCT-157-HD</td></tr></table>`
 				s := &scraper{useBrowser: browser, contentIDRepo: newDMMTestRepo(t), rateLimiter: ratelimit.NewLimiter(0)}
-				s.client = resty.New().SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					status, body, header := http.StatusOK, "", make(http.Header)
 					switch {
 					case strings.Contains(req.URL.Path, "/search/"):

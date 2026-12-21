@@ -14,10 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type nestingLimitTransport func(*http.Request) (*http.Response, error)
-
-func (f nestingLimitTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestOfflineNestingLimitDMMDetailSources(t *testing.T) {
 	for _, browser := range []bool{false, true} {
 		for _, search := range []bool{false, true} {
@@ -31,7 +27,7 @@ func TestOfflineNestingLimitDMMDetailSources(t *testing.T) {
 				}
 				deep := strings.Repeat("<dl>", 511)
 				s := newScraper(&models.ScraperSettings{Enabled: true, UseBrowser: browser}, nil, models.FlareSolverrConfig{}, dmmOptions{Browser: models.BrowserConfig{Enabled: browser}, ContentIDRepo: repo})
-				s.client = resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+				s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					body := deep
 					if strings.Contains(req.URL.Path, "search") {
 						body = `<a href="` + target + `">SSIS-200</a>`
@@ -60,7 +56,7 @@ func TestOfflineNestingLimitDMMDetailSources(t *testing.T) {
 
 func TestOfflineNestingLimitDMMResolverAndActress(t *testing.T) {
 	repo := newDMMTestRepo(t)
-	s := &scraper{contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(nestingLimitTransport(func(req *http.Request) (*http.Response, error) {
+	s := &scraper{contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0), client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(strings.Repeat("<dl>", 511)))}, nil
 	}))}
 	cid, err := s.ResolveContentIDCtx(context.Background(), "SSIS-200")

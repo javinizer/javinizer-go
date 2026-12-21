@@ -17,10 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type charsetContractTransport func(*http.Request) (*http.Response, error)
-
-func (f charsetContractTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func charsetContractUTF16LE(s string) []byte {
 	out := []byte{0xff, 0xfe}
 	for _, unit := range utf16.Encode([]rune(s)) {
@@ -37,7 +33,7 @@ func charsetContractScraper(body []byte, contentType string, status int, calls *
 			Enabled:     true,
 			BaseURL:     "https://www.caribbeancom.com",
 			RateLimiter: ratelimit.NewLimiter(0),
-			Client: resty.New().SetRetryCount(0).SetTransport(charsetContractTransport(func(req *http.Request) (*http.Response, error) {
+			Client: resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				(*calls)++
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{contentType}}, Request: req, Body: io.NopCloser(bytes.NewReader(body))}, nil
 			})),

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 
@@ -17,47 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// libredmmRoundTripper maps URLs to responses for testing
-type libredmmRoundTripper struct {
-	responses map[string]string
-	statuses  map[string]int
-}
-
-func (rt *libredmmRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := req.URL.String()
-	// Also try path-only matching
-	if status, ok := rt.statuses[key]; ok {
-		body := rt.responses[key]
-		return &http.Response{
-			StatusCode: status,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(body)),
-			Request:    req,
-		}, nil
-	}
-	for url, body := range rt.responses {
-		parsedURL := url
-		if strings.Contains(parsedURL, req.URL.Path) || strings.HasSuffix(parsedURL, req.URL.Path) {
-			status := 200
-			if s, ok := rt.statuses[url]; ok {
-				status = s
-			}
-			return &http.Response{
-				StatusCode: status,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL with mock transport
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -80,11 +37,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 	body, _ := json.Marshal(payload)
 
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -143,10 +98,7 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestScrapeURLV2_404 tests ScrapeURL when API returns 404
 func TestScrapeURLV2_404(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{},
-		statuses:  map[string]int{},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{}, map[string]int{}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -167,14 +119,11 @@ func TestScrapeURLV2_404(t *testing.T) {
 // TestScrapeURLV2_502 tests ScrapeURL when API returns 502
 func TestScrapeURLV2_502(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-502": `{"err":"bad gateway"}`,
-		},
-		statuses: map[string]int{
-			"https://www.libredmm.com/api/v1/movies/IPX-502": 502,
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-502": `{"err":"bad gateway"}`,
+	}, map[string]int{
+		"https://www.libredmm.com/api/v1/movies/IPX-502": 502,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -211,11 +160,9 @@ func TestSearchV2_Success(t *testing.T) {
 	body, _ := json.Marshal(payload)
 
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -256,9 +203,7 @@ func TestSearchV2_Disabled(t *testing.T) {
 // TestSearchV2_404 tests Search when movie not found
 func TestSearchV2_404(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -282,11 +227,9 @@ func TestFetchMovieJSONCtxV2_Success(t *testing.T) {
 	body, _ := json.Marshal(payload)
 
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-123": string(body),
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -308,11 +251,9 @@ func TestFetchMovieJSONCtxV2_Success(t *testing.T) {
 // TestScrapeURLV2_PayloadError tests ScrapeURL when payload has error
 func TestScrapeURLV2_PayloadError(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-ERR": `{"err":"movie not found"}`,
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-ERR": `{"err":"movie not found"}`,
+	}, nil))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -478,14 +419,11 @@ func TestStripANSICodesV2(t *testing.T) {
 // TestScrapeURLV2_202Processing tests ScrapeURL with 202 status (processing)
 func TestScrapeURLV2_202Processing(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&libredmmRoundTripper{
-		responses: map[string]string{
-			"https://www.libredmm.com/api/v1/movies/IPX-202": `{"err":"processing"}`,
-		},
-		statuses: map[string]int{
-			"https://www.libredmm.com/api/v1/movies/IPX-202": 202,
-		},
-	})
+	client.SetTransport(newStaticJSONTransport(map[string]string{
+		"https://www.libredmm.com/api/v1/movies/IPX-202": `{"err":"processing"}`,
+	}, map[string]int{
+		"https://www.libredmm.com/api/v1/movies/IPX-202": 202,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

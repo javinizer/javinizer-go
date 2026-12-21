@@ -3,9 +3,7 @@ package tokyohot
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -41,21 +39,14 @@ func TestSearchV3_SuccessWithMockServer(t *testing.T) {
 	callCount := 0
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &thMockTransportHandler{
-		handler: func(req *http.Request) (*http.Response, error) {
-			callCount++
-			body := searchHTML
-			if callCount > 1 {
-				body = detailHTML
-			}
-			return &http.Response{
-				StatusCode: 200,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		},
-	}
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		callCount++
+		body := searchHTML
+		if callCount > 1 {
+			body = detailHTML
+		}
+		return htmlResponse(req, 200, body), nil
+	})
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -110,7 +101,7 @@ func TestScrapeURLV3_SuccessWithMockServer(t *testing.T) {
 
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &thMockTransport{
+	httpClient.Transport = &mockTransport{
 		response:   detailHTML,
 		statusCode: 200,
 	}
@@ -151,7 +142,7 @@ func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 func TestScrapeURLV3_FetchError(t *testing.T) {
 	const target = "https://www.tokyo-hot.com/product/KB-123/"
 	fetchErr := errors.New("synthetic detail fetch failure")
-	transport := &thMockTransport{err: fetchErr}
+	transport := &mockTransport{err: fetchErr}
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			Client:      resty.New().SetTransport(transport),
@@ -233,34 +224,4 @@ func TestCanHandleURLV3(t *testing.T) {
 
 	assert.True(t, scraper.CanHandleURL("https://www.tokyo-hot.com/product/KB-123/"))
 	assert.False(t, scraper.CanHandleURL("https://example.com/product/KB-123/"))
-}
-
-// thMockTransport is a mock transport for testing
-type thMockTransport struct {
-	err        error
-	requests   []*http.Request
-	response   string
-	statusCode int
-}
-
-func (mt *thMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	mt.requests = append(mt.requests, req)
-	if mt.err != nil {
-		return nil, mt.err
-	}
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(mt.response)),
-		Request:    req,
-	}, nil
-}
-
-// thMockTransportHandler is a mock transport with a custom handler
-type thMockTransportHandler struct {
-	handler func(req *http.Request) (*http.Response, error)
-}
-
-func (mt *thMockTransportHandler) RoundTrip(req *http.Request) (*http.Response, error) {
-	return mt.handler(req)
 }

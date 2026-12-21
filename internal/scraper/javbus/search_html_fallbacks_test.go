@@ -67,7 +67,7 @@ func TestSearch_OpaqueResultAndCoverFallbacks(t *testing.T) {
 			// return 404 and remain visible in the complete URL/method ledgers.
 			transport := &javbusRoundTripper{responses: responses}
 			var methods []string
-			s.Client.SetTransport(javbusFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+			s.Client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				methods = append(methods, req.Method)
 				return transport.RoundTrip(req)
 			}))

@@ -129,7 +129,9 @@ func TestMiss2_FetchPageCtx_CancelledContext(t *testing.T) {
 func TestMiss2_FetchPageCtx_NetworkError(t *testing.T) {
 	client := resty.New()
 	client.SetTimeout(1 * time.Millisecond)
-	client.SetTransport(&errorRTJL{})
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("forced network error")
+	}))
 
 	s := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -233,12 +235,6 @@ func TestMiss2_ExtractScreenshotURLs_Filters(t *testing.T) {
 func TestMiss2_Close_NilFlareSolverr(t *testing.T) {
 	s := &scraper{flaresolverr: nil}
 	assert.NoError(t, s.Close())
-}
-
-type errorRTJL struct{}
-
-func (rt *errorRTJL) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("forced network error")
 }
 
 // --- Search: search results redirect to detail ---

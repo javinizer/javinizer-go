@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-type dmmFixtureTransport func(*http.Request) (*http.Response, error)
-
-func (f dmmFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func dmmFixtureResponse(r *http.Request, status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}
 }
@@ -30,7 +26,7 @@ func dmmFixtureResponse(r *http.Request, status int, body string) *http.Response
 func stubDMMMetadataRequests(t *testing.T, s *scraper) {
 	t.Helper()
 	actressPage := regexp.MustCompile(`^/mono/dvd/-/list/=/article=actress/id=\d+/$`)
-	rt := dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		allowed := r.Method == http.MethodGet && r.URL.Host == "www.dmm.co.jp" && actressPage.MatchString(r.URL.Path)
 		allowed = allowed || r.Method == http.MethodHead && r.URL.Host == "pics.dmm.co.jp" && strings.HasSuffix(r.URL.Path, ".jpg")
 		allowed = allowed || r.Method == http.MethodGet && (r.URL.Host == "awsimgsrc.dmm.com" || r.URL.Host == "awsimgsrc.dmm.co.jp") && strings.HasSuffix(r.URL.Path, "ps.jpg")
@@ -85,7 +81,7 @@ func TestActressThumbnailClient_RejectsRedirect(t *testing.T) {
 	s := newTestDMMScraper(t)
 	var mu sync.Mutex
 	var requested []string
-	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		requested = append(requested, r.URL.String())
 		mu.Unlock()
@@ -107,7 +103,7 @@ func TestActressThumbnailClient_RejectsRedirect(t *testing.T) {
 func stubDMMCanceledRequest(t *testing.T, s *scraper, wantURL string) {
 	t.Helper()
 	calls := 0
-	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, wantURL, r.URL.String())
@@ -126,7 +122,7 @@ func stubDMMCanceledRequest(t *testing.T, s *scraper, wantURL string) {
 func stubDMMFetchError(t *testing.T, s *scraper, wantURL string) {
 	t.Helper()
 	calls := 0
-	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, wantURL, r.URL.String())

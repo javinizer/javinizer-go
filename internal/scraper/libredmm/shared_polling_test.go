@@ -41,7 +41,7 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					requests := 0
 					s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 3, pollInterval: time.Hour}
-					s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					s.Client = resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 						require.Less(t, requests, len(tc.statuses), "unexpected extra request")
 						status := tc.statuses[requests]
 						requests++
@@ -69,7 +69,7 @@ func TestSharedPollingEntryPoints(t *testing.T) {
 				defer cancel()
 				calls := 0
 				s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 3, pollInterval: time.Hour}
-				s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				s.Client = resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					calls++
 					return &http.Response{StatusCode: 202, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 				}))
@@ -103,7 +103,7 @@ func TestSharedPollingKeepsRedirectTarget(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			var paths []string
 			s := &scraper{BaseScraper: scraperutil.BaseScraper{Enabled: true, BaseURL: defaultBaseURL, RateLimiter: ratelimit.NewLimiter(0)}, maxPollAttempts: 2}
-			s.Client = resty.New().SetTransport(pollingFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				paths = append(paths, req.URL.Path)
 				status, body, header := 200, `{"movie":{"code":"resolved","base_code":"resolved","title":"Resolved movie"}}`, make(http.Header)
 				if len(paths) == 1 {

@@ -37,7 +37,7 @@ func TestSearchNeverReturnsAnotherTitle(t *testing.T) {
 			repo := newDMMTestRepo(t)
 			require.NoError(t, repo.Create(t.Context(), &models.ContentIDMapping{SearchID: "BF-342", ContentID: "bf00342", Source: "dmm"}))
 			s := &scraper{enabled: true, contentIDRepo: repo, rateLimiter: ratelimit.NewLimiter(0)}
-			s.client = resty.New().SetTransport(dmmFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				status, body := http.StatusNotFound, ""
 				if strings.Contains(req.URL.Path, "/search/") {
 					status = http.StatusOK

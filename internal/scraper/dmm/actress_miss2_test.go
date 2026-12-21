@@ -241,7 +241,7 @@ func TestTryActressThumbURLs_Miss2_WithNames(t *testing.T) {
 	s := newTestDMMScraper(t)
 	var mu sync.Mutex
 	var requested []string
-	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodHead, r.Method)
 		mu.Lock()
 		requested = append(requested, r.URL.String())
@@ -260,13 +260,13 @@ func TestTryActressThumbURLs_Miss2_WithNames(t *testing.T) {
 func TestTryActressThumbURLs_Miss2_WithDMMIDNoNames(t *testing.T) {
 	s := newTestDMMScraper(t)
 	var pageCalls, imageCalls atomic.Int32
-	s.client.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		pageCalls.Add(1)
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "https://www.dmm.co.jp/mono/dvd/-/list/=/article=actress/id=12345/", r.URL.String())
 		return dmmFixtureResponse(r, http.StatusOK, `<html><title>女優(あいうえ)</title></html>`), nil
 	}))
-	s.thumbnailClient.SetTransport(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s.thumbnailClient.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		imageCalls.Add(1)
 		assert.Equal(t, http.MethodHead, r.Method)
 		// Both guesses exist; the earlier one in guess order must win.

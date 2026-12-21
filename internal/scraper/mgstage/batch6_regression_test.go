@@ -18,10 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type batch6MGStageRT func(*http.Request) (*http.Response, error)
-
-func (f batch6MGStageRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func (s *scraper) checkDirectURL(ctx context.Context, directURL string) bool {
 	ok, _ := s.checkDirectURLWithErr(ctx, directURL)
 	return ok
@@ -30,7 +26,7 @@ func (s *scraper) checkDirectURL(ctx context.Context, directURL string) bool {
 func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 	t.Run("search 403 aborts before prefix expansion", func(t *testing.T) {
 		var hits atomic.Int32
-		client := resty.New().SetRetryCount(0).SetTransport(batch6MGStageRT(func(r *http.Request) (*http.Response, error) {
+		client := resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			hits.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusForbidden,
@@ -49,7 +45,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 
 	t.Run("prefix direct probe 503 aborts immediately", func(t *testing.T) {
 		var hits atomic.Int32
-		client := resty.New().SetRetryCount(0).SetTransport(batch6MGStageRT(func(r *http.Request) (*http.Response, error) {
+		client := resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			n := hits.Add(1)
 			status := http.StatusNotFound
 			if n == 1 {
@@ -74,7 +70,7 @@ func TestBatch6_GetURLCtxPropagatesErrorsInsteadOfNotFound(t *testing.T) {
 
 	t.Run("direct probe transport error aborts", func(t *testing.T) {
 		var hits atomic.Int32
-		client := resty.New().SetRetryCount(0).SetTransport(batch6MGStageRT(func(r *http.Request) (*http.Response, error) {
+		client := resty.New().SetRetryCount(0).SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if hits.Add(1) == 1 {
 				return &http.Response{
 					StatusCode: http.StatusOK,

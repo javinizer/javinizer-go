@@ -15,12 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type dmmSearchContainmentTransport func(*http.Request) (*http.Response, error)
-
-func (f dmmSearchContainmentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 type dmmSearchContainmentBody struct {
 	*strings.Reader
 	onClose func()
@@ -98,7 +92,7 @@ func TestGetURLRejectsOverDepthSearchDocuments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, assertCacheUnchanged := newDMMCachedSearchContainmentScraper(t)
 			var requested []string
-			s.client.SetTransport(dmmSearchContainmentTransport(func(req *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				u := req.URL.String()
 				requested = append(requested, u)
 				status, body := http.StatusOK, malformed
@@ -156,7 +150,7 @@ func TestSearchCancellationAfterSearchStopsDetailAdmission(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var requested, closed []string
-			s.client.SetTransport(dmmSearchContainmentTransport(func(req *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				u := req.URL.String()
 				requested = append(requested, u)
 				body := `<a href="` + detail + `">SSIS-200</a>`
@@ -222,7 +216,7 @@ func TestScrapeURLCanceledCallerNeverReachesHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newDMMSearchContainmentScraper(t, nil)
 			calls := 0
-			s.client.SetTransport(dmmSearchContainmentTransport(func(req *http.Request) (*http.Response, error) {
+			s.client.SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return nil, fmt.Errorf("unexpected request after cancellation: %s", req.URL)
 			}))

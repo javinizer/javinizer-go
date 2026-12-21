@@ -58,7 +58,7 @@ func TestVideoTitleFallbackPreservesPageCover(t *testing.T) {
 		{"HTML before API", og, "https://fixtures.invalid/page.jpg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.String() {
 				case direct:
 					return dmmFixtureResponse(r, 200, tc.markup), nil
@@ -86,7 +86,7 @@ func TestVideoAVRefreshExistingMovie(t *testing.T) {
 	repo := database.NewMovieRepository(db)
 	stored, err := repo.Upsert(ctx, &models.Movie{ID: "FSVSS-004", ContentID: "1fsvss00004", Title: "Original", SourceName: "libredmm"})
 	require.NoError(t, err)
-	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.String() {
 		case source:
 			return dmmFixtureResponse(r, 200, redirectedShellHTML), nil
@@ -120,7 +120,7 @@ func TestVideoAVRefreshRenderedPage(t *testing.T) {
 		{"other product", "https://video.dmm.co.jp/av/content/?id=1fsvss00005", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.String() == source {
 					res := dmmFixtureResponse(r, http.StatusFound, "")
 					res.Header.Set("Location", tc.target)
@@ -162,7 +162,7 @@ func TestVideoOnlyAVShell(t *testing.T) {
 		{"display ID no exact CID", true, searchBody(other, neighbor), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				switch {
 				case r.URL.String() == videoSearchAPIURL:
 					body, err := io.ReadAll(r.Body)
@@ -235,7 +235,7 @@ func TestFindDigitalCoverURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if tt.err != nil {
 					return nil, tt.err
@@ -254,7 +254,7 @@ func TestFindDigitalCoverURL_Request(t *testing.T) {
 		Query         string         `json:"query"`
 		Variables     map[string]any `json:"variables"`
 	}
-	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "https://test.invalid/graphql", r.URL.String())
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
@@ -274,7 +274,7 @@ func TestFindDigitalCoverURL_Request(t *testing.T) {
 }
 
 func TestFindDigitalCoverURL_CancelledContext(t *testing.T) {
-	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("unexpected request: %s", r.URL)
 		return nil, errors.New("unexpected request")
 	}))
@@ -285,7 +285,7 @@ func TestFindDigitalCoverURL_CancelledContext(t *testing.T) {
 }
 
 func TestFindDigitalCoverURL_SeparateLimiter(t *testing.T) {
-	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		return dmmFixtureResponse(r, http.StatusOK, sone042SearchBody), nil
 	}))
 	s.rateLimiter = ratelimit.NewLimiter(1 << 40)
@@ -360,7 +360,7 @@ func TestExtractMediaFields_UpgradesDVDCoverToDigital(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost && r.URL.String() == videoSearchAPIURL {
 					calls++
 					return dmmFixtureResponse(r, http.StatusOK, tt.apiBody), nil
@@ -392,7 +392,7 @@ func TestExtractMediaFields_UsesPageCIDPrefix(t *testing.T) {
 		content("13star00835", "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/13star00835/13star00835pl.jpg"),
 		content("1star00835", star835DigitalCover),
 	)
-	s := newVideoSearchScraper(dmmFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	s := newVideoSearchScraper(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPost && r.URL.String() == videoSearchAPIURL {
 			return dmmFixtureResponse(r, http.StatusOK, body), nil
 		}

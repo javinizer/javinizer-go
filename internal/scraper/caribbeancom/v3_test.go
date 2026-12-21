@@ -3,9 +3,7 @@ package caribbeancom
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -38,7 +36,7 @@ func TestSearchV3_Disabled(t *testing.T) {
 func TestScrapeURLV3_FetchError(t *testing.T) {
 	const target = "https://www.caribbeancom.com/moviepages/012345-001/"
 	fetchErr := errors.New("synthetic detail fetch failure")
-	transport := &ccMockTransport{err: fetchErr}
+	transport := &mockTransport{err: fetchErr}
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
 			Client:      resty.New().SetTransport(transport),
@@ -78,7 +76,7 @@ func TestScrapeURLV3_URLNotHandled(t *testing.T) {
 func TestFetchPageCtxV3_Non200(t *testing.T) {
 	client := resty.New()
 	httpClient := client.GetClient()
-	httpClient.Transport = &ccMockTransport{statusCode: 404}
+	httpClient.Transport = &mockTransport{statusCode: 404}
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -163,29 +161,4 @@ func TestGetURLCtxV3(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, url, "012345-001")
 	})
-}
-
-// ccMockTransport is a mock transport for testing
-type ccMockTransport struct {
-	err        error
-	requests   []*http.Request
-	response   string
-	statusCode int
-}
-
-func (mt *ccMockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	mt.requests = append(mt.requests, req)
-	if mt.err != nil {
-		return nil, mt.err
-	}
-	body := mt.response
-	if body == "" {
-		body = "<html><body>mock response</body></html>"
-	}
-	return &http.Response{
-		StatusCode: mt.statusCode,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Request:    req,
-	}, nil
 }

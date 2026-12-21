@@ -2,9 +2,6 @@ package caribbeancom
 
 import (
 	"context"
-	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/go-resty/resty/v2"
@@ -14,39 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// caribbeanRoundTripper maps URLs to HTML responses for testing
-type caribbeanRoundTripper struct {
-	responses map[string]string
-}
-
-func (rt *caribbeanRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if body, ok := rt.responses[req.URL.String()]; ok {
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-			Body:       io.NopCloser(strings.NewReader(body)),
-			Request:    req,
-		}, nil
-	}
-	// Check by path only (for dynamic hostnames in tests)
-	for url, body := range rt.responses {
-		if strings.HasSuffix(url, req.URL.Path) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"text/html; charset=UTF-8"}},
-				Body:       io.NopCloser(strings.NewReader(body)),
-				Request:    req,
-			}, nil
-		}
-	}
-	return &http.Response{
-		StatusCode: http.StatusNotFound,
-		Header:     make(http.Header),
-		Body:       io.NopCloser(strings.NewReader("not found")),
-		Request:    req,
-	}, nil
-}
 
 // TestScrapeURLV2_Success tests ScrapeURL with mock transport
 func TestScrapeURLV2_Success(t *testing.T) {
@@ -68,11 +32,9 @@ func TestScrapeURLV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{
-			"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -112,9 +74,7 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 // TestScrapeURLV2_404 tests ScrapeURL when page returns 404
 func TestScrapeURLV2_404(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -133,7 +93,7 @@ func TestScrapeURLV2_404(t *testing.T) {
 
 // TestScrapeURLV2_429 tests ScrapeURL when rate limited
 func TestScrapeURLV2_429(t *testing.T) {
-	rt := &caribbeanRoundTripper{responses: map[string]string{}}
+	rt := newStaticHTMLTransport(map[string]string{})
 	// Override with a 429 responder
 	client := resty.New()
 	client.SetTransport(rt)
@@ -175,11 +135,9 @@ func TestSearchV2_Success(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{
-			"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -237,11 +195,9 @@ func TestSearchV2_InvalidID(t *testing.T) {
 // TestFetchPageCtxV2_Success tests fetchPageCtx with successful response
 func TestFetchPageCtxV2_Success(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{
-			"https://www.caribbeancom.com/test": "<html><body>hello</body></html>",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.caribbeancom.com/test": "<html><body>hello</body></html>",
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -262,9 +218,7 @@ func TestFetchPageCtxV2_Success(t *testing.T) {
 // TestFetchPageCtxV2_Non200 tests fetchPageCtx with non-200 status
 func TestFetchPageCtxV2_Non200(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{
@@ -284,11 +238,9 @@ func TestFetchPageCtxV2_Non200(t *testing.T) {
 // TestDecodeBodyV2 checks the response decoder with a Caribbeancom page.
 func TestDecodeBodyV2(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{
-			"https://www.caribbeancom.com/test": "テストコンテンツ",
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.caribbeancom.com/test": "テストコンテンツ",
+	}))
 
 	resp, err := client.R().Get("https://www.caribbeancom.com/test")
 	require.NoError(t, err)
@@ -314,11 +266,9 @@ func TestSearchV2_WithHTTPURL(t *testing.T) {
 `
 
 	client := resty.New()
-	client.SetTransport(&caribbeanRoundTripper{
-		responses: map[string]string{
-			"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
-		},
-	})
+	client.SetTransport(newStaticHTMLTransport(map[string]string{
+		"https://www.caribbeancom.com/moviepages/120614-753/index.html": detailHTML,
+	}))
 
 	scraper := &scraper{
 		BaseScraper: scraperutil.BaseScraper{

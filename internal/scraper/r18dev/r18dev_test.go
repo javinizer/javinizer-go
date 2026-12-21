@@ -2223,10 +2223,3 @@ func TestSearch_AP288_BlankDVDID(t *testing.T) {
 	assert.Equal(t, "AP-288", result.ID)
 	assert.Equal(t, "1ap00288", result.ContentID)
 }
-
-// roundTripperFunc is a test helper for HTTP round tripper.
-type roundTripperFunc func(req *http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}

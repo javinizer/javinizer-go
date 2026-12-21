@@ -305,7 +305,7 @@ func TestScrapeURL_Miss4_Status302(t *testing.T) {
 
 func TestScrapeURL_Miss4_RequestError(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&errorRoundedTripper{})
+	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	s := &scraper{
 		enabled:     true,
@@ -436,12 +436,12 @@ func TestGetURLCtx_Miss4_SearchRequestFails(t *testing.T) {
 	}))
 
 	client := resty.New()
-	client.SetTransport(&errorRoundedTripper{})
+	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	settings := models.ScraperSettings{Enabled: true}
 	scraper := newScraper(&settings, &models.ProxyConfig{}, models.FlareSolverrConfig{},
 		dmmOptions{ScrapeActress: false, Browser: models.BrowserConfig{Enabled: false, Timeout: 30}, ContentIDRepo: repo})
-	scraper.client.SetTransport(&errorRoundedTripper{})
+	scraper.client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	_, err := scraper.GetURL(context.Background(), "SRF-001")
 	require.Error(t, err)

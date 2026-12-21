@@ -38,26 +38,10 @@ func TestMiss4_AnalyzeAVI_OddSizeChunkAlignment(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 0xFFFFFFFF)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 0xFFFFFFFF)
 
 	// avih
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 40000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 640)
-	writeUint32LE(t, f, 480)
-	for i := 0; i < 4; i++ {
-		writeUint32LE(t, f, 0)
-	}
+	writeAVIHdrChunk(t, f, 40000, 0, 100, 1, 640, 480)
 
 	// Odd-size unknown chunk (triggers word alignment at line 200-202)
 	writeBytes(t, f, []byte("JUNK"))
@@ -85,25 +69,10 @@ func TestMiss4_AnalyzeAVI_DefaultListType(t *testing.T) {
 	require.NoError(t, err)
 
 	// RIFF header
-	writeBytes(t, f, []byte("RIFF"))
-	writeUint32LE(t, f, 0xFFFFFFFF)
-	writeBytes(t, f, []byte("AVI "))
+	writeAVIRIFFHeader(t, f, 0xFFFFFFFF)
 
 	// avih
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 40000)
-	for i := 0; i < 13; i++ {
-		if i == 4 {
-			writeUint32LE(t, f, 100) // TotalFrames
-		} else if i == 7 {
-			writeUint32LE(t, f, 640) // Width
-		} else if i == 8 {
-			writeUint32LE(t, f, 480) // Height
-		} else {
-			writeUint32LE(t, f, 0)
-		}
-	}
+	writeAVIHdrChunk(t, f, 40000, 0, 100, 0, 640, 480)
 
 	// LIST with unknown type (e.g., "movi") - covers line 178-180
 	writeBytes(t, f, []byte("LIST"))
@@ -138,36 +107,7 @@ func TestMiss4_ParseStrlList_AudioStreamWithWaveFormat(t *testing.T) {
 	writeUint32LE(t, f, strlSize)
 	writeBytes(t, f, []byte("strl"))
 
-	// strh
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 48000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 480000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-
-	// strf (WAVEFORMATEX)
-	writeBytes(t, f, []byte("strf"))
-	writeUint32LE(t, f, 18)
-	writeUint16LE(t, f, 0x0055) // MP3
-	writeUint16LE(t, f, 2)      // channels
-	writeUint32LE(t, f, 48000)  // sample rate
-	writeUint32LE(t, f, 192000) // avg bytes/sec
-	writeUint16LE(t, f, 4)      // block align
-	writeUint16LE(t, f, 16)     // bits per sample
+	writeAVIAudioStream(t, f, 1, 48000, 480000, 0x0055, 2, 48000, 192000, 4, 16, false)
 
 	require.NoError(t, f.Close())
 
@@ -204,25 +144,7 @@ func TestMiss4_ParseStrlList_UnknownChunk(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh video
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 30)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
+	writeAVIStrhChunk(t, f, "vids", []byte("H264"), 1, 30, 100, 640, 480)
 
 	// Unknown chunk (e.g., "strd")
 	writeBytes(t, f, []byte("strd"))
@@ -257,25 +179,7 @@ func TestMiss4_ParseStrlList_OddSizeUnknownChunkAlignment(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh video
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("vids"))
-	writeBytes(t, f, []byte("H264"))
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 30)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 640)
-	writeUint16LE(t, f, 480)
+	writeAVIStrhChunk(t, f, "vids", []byte("H264"), 1, 30, 100, 640, 480)
 
 	// Odd-size unknown chunk
 	writeBytes(t, f, []byte("JUNK"))
@@ -312,21 +216,7 @@ func TestMiss4_ParseHdrlList_AvihInsideHdrl(t *testing.T) {
 	writeBytes(t, f, []byte("hdrl"))
 
 	// avih
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 33333) // MicroSecPerFrame
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 100) // TotalFrames
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1280) // Width
-	writeUint32LE(t, f, 720)  // Height
-	for i := 0; i < 4; i++ {
-		writeUint32LE(t, f, 0)
-	}
+	writeAVIHdrChunk(t, f, 33333, 0, 100, 1, 1280, 720)
 
 	require.NoError(t, f.Close())
 
@@ -361,21 +251,7 @@ func TestMiss4_ParseHdrlList_NonStrlListInHdrl(t *testing.T) {
 	writeBytes(t, f, []byte("hdrl"))
 
 	// avih
-	writeBytes(t, f, []byte("avih"))
-	writeUint32LE(t, f, 56)
-	writeUint32LE(t, f, 40000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 50)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 640)
-	writeUint32LE(t, f, 480)
-	for i := 0; i < 4; i++ {
-		writeUint32LE(t, f, 0)
-	}
+	writeAVIHdrChunk(t, f, 40000, 0, 50, 1, 640, 480)
 
 	// Non-strl LIST (e.g., "JUNK")
 	writeBytes(t, f, []byte("LIST"))
@@ -483,25 +359,7 @@ func TestMiss4_ParseStrlList_AudioOddSizeStrfAlignment(t *testing.T) {
 	writeBytes(t, f, []byte("strl"))
 
 	// strh audio
-	writeBytes(t, f, []byte("strh"))
-	writeUint32LE(t, f, 48)
-	writeBytes(t, f, []byte("auds"))
-	writeBytes(t, f, []byte{0, 0, 0, 0})
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 1)
-	writeUint32LE(t, f, 44100)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 441000)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint32LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
-	writeUint16LE(t, f, 0)
+	writeAVIStrhChunk(t, f, "auds", []byte{0, 0, 0, 0}, 1, 44100, 441000, 0, 0)
 
 	// strf with odd size (19 bytes)
 	writeBytes(t, f, []byte("strf"))

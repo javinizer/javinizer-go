@@ -66,7 +66,7 @@ func TestCurrentScopeJavDBSolverProtocol(t *testing.T) {
 			require.NotNil(t, s.flaresolverr)
 			t.Cleanup(func() { require.NoError(t, s.Close()) })
 			calls := 0
-			s.Client = resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+			s.Client = resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				status, body := http.StatusForbidden, "blocked direct response"
 				if calls == 2 {
@@ -115,7 +115,7 @@ func TestCurrentScopeJavDBFetchBoundary(t *testing.T) {
 		BaseScraper: scraperutil.BaseScraper{
 			BaseURL:     "https://javdb.com",
 			RateLimiter: ratelimit.NewLimiter(time.Hour),
-			Client: resty.New().SetTransport(offlineFixtureTransport(func(*http.Request) (*http.Response, error) {
+			Client: resty.New().SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("invalid or cancelled request must not reach transport")
 				return nil, context.Canceled
 			})),
@@ -176,7 +176,7 @@ func TestCurrentScopeJavDBScrapeURLSparseRetry(t *testing.T) {
 					Enabled:     true,
 					BaseURL:     "https://javdb.com",
 					RateLimiter: ratelimit.NewLimiter(0),
-					Client: resty.New().SetTransport(offlineFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					Client: resty.New().SetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 						calls++
 						status, body := http.StatusOK, "<html></html>"
 						if calls == 2 {

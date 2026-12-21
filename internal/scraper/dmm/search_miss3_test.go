@@ -167,7 +167,7 @@ func TestScrapeURL_Miss3_SuccessfulParse(t *testing.T) {
 
 func TestScrapeURL_Miss3_RequestError_StatusError(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&errorRoundedTripper{})
+	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	s := &scraper{
 		enabled:     true,
@@ -344,7 +344,7 @@ func TestTryDirectURLs_Miss3_302Status(t *testing.T) {
 
 func TestTryDirectURLs_Miss3_RequestError(t *testing.T) {
 	client := resty.New()
-	client.SetTransport(&errorRoundedTripper{})
+	client.SetTransport(newErrorTransport(&dmmTestError{msg: "connection refused"}))
 
 	s := &scraper{
 		enabled:     true,
