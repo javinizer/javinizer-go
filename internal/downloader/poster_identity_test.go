@@ -38,46 +38,38 @@ func identityServer(t *testing.T, source []byte) (*httptest.Server, *atomic.Int3
 	return server, hits
 }
 
-type identityReadFS struct {
-	afero.Fs
-	openErr   error
-	readErr   error
-	afterRead func(string) error
-}
-
-func (f *identityReadFS) Open(name string) (afero.File, error) {
-	if strings.HasSuffix(name, ".full.tmp") {
-		if f.openErr != nil {
-			return nil, f.openErr
-		}
-		file, err := f.Fs.Open(name)
-		if err != nil {
-			return nil, err
-		}
-		return &identityReadFile{File: file, readErr: f.readErr, afterRead: f.afterRead}, nil
+func newIdentityReadFS(base afero.Fs, openErr, readErr error, afterRead func(string) error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			if strings.HasSuffix(name, ".full.tmp") {
+				if openErr != nil {
+					return nil, openErr
+				}
+				file, err := base.Open(name)
+				if err != nil {
+					return nil, err
+				}
+				return &hookFile{
+					File: file,
+					read: func(p []byte) (int, error) {
+						if readErr != nil {
+							return 0, readErr
+						}
+						return file.Read(p)
+					},
+					close: func() error {
+						err := file.Close()
+						if err == nil && afterRead != nil {
+							return afterRead(file.Name())
+						}
+						return err
+					},
+				}, nil
+			}
+			return base.Open(name)
+		},
 	}
-	return f.Fs.Open(name)
-}
-
-type identityReadFile struct {
-	afero.File
-	readErr   error
-	afterRead func(string) error
-}
-
-func (f *identityReadFile) Read(p []byte) (int, error) {
-	if f.readErr != nil {
-		return 0, f.readErr
-	}
-	return f.File.Read(p)
-}
-
-func (f *identityReadFile) Close() error {
-	err := f.File.Close()
-	if err == nil && f.afterRead != nil {
-		return f.afterRead(f.Name())
-	}
-	return err
 }
 
 func requireIdentityRefusal(t *testing.T, result *DownloadResult, err error, reason PosterRecropReason, bounds *models.CropBounds) {
@@ -206,10 +198,10 @@ func TestDownloadPoster_CropConsumesVerifiedSnapshot(t *testing.T) {
 					base = afero.NewOsFs()
 				}
 				swapped := false
-				fs := &identityReadFS{Fs: base, afterRead: func(name string) error {
+				fs := newIdentityReadFS(base, nil, nil, func(name string) error {
 					swapped = true
 					return afero.WriteFile(base, name, b, 0600)
-				}}
+				})
 				server, hits := identityServer(t, a)
 				bounds := &models.CropBounds{Width: .4, Height: 1, SourceAspect: 1000.0 / 600, SourceFingerprint: assetidentity.FromBytes(a).Fingerprint}
 				result, err := newGeometryDownloader(fs).downloadPoster(context.Background(), geometryMovie(server.URL, bounds, auto), root, nil)
@@ -384,7 +376,7 @@ func TestDownloadPoster_ManualCropIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			base := afero.NewMemMapFs()
-			fs := &identityReadFS{Fs: base, openErr: tc.openErr, readErr: tc.readErr}
+			fs := newIdentityReadFS(base, tc.openErr, tc.readErr, nil)
 			server, hits := identityServer(t, tc.source)
 			bounds := &models.CropBounds{Width: .4, Height: 1, SourceAspect: 1000.0 / 600, SourceFingerprint: tc.fingerprint}
 			movie := geometryMovie(server.URL+"/source.jpg", bounds, true)
@@ -439,7 +431,7 @@ func TestDownloadPoster_BoundedVerification(t *testing.T) {
 func TestDownloadPoster_StatFailureRefusal(t *testing.T) {
 	a := p4JPEG(color.RGBA{R: 20, A: 255})
 	server, hits := identityServer(t, a)
-	fs := &identityReadFS{Fs: afero.NewMemMapFs(), openErr: errors.New("verification open refused")}
+	fs := newIdentityReadFS(afero.NewMemMapFs(), errors.New("verification open refused"), nil, nil)
 	bounds := &models.CropBounds{Width: .4, Height: 1, SourceAspect: 1000.0 / 600, SourceFingerprint: assetidentity.FromBytes(a).Fingerprint}
 	result, err := newGeometryDownloader(fs).downloadPoster(context.Background(), geometryMovie(server.URL, bounds, false), t.TempDir(), nil)
 	requireIdentityRefusal(t, result, err, SourceIdentityUnavailable, bounds)
@@ -452,10 +444,10 @@ func TestDownloadPoster_AutoCropConsumesVerifiedSnapshot(t *testing.T) {
 	root := t.TempDir()
 	base := afero.NewMemMapFs()
 	swapped := false
-	fs := &identityReadFS{Fs: base, afterRead: func(name string) error {
+	fs := newIdentityReadFS(base, nil, nil, func(name string) error {
 		swapped = true
 		return afero.WriteFile(base, name, b, 0600)
-	}}
+	})
 	server, hits := identityServer(t, a)
 	bounds := &models.CropBounds{Width: .4, Height: 1, SourceAspect: 1000.0 / 600, SourceFingerprint: assetidentity.FromBytes(a).Fingerprint}
 	movie := geometryMovie(server.URL, bounds, true)

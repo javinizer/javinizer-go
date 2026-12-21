@@ -30,40 +30,34 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// w44RollbackPublishCompletedFs replays the hard-link fallback's
-// completed-with-residue publish against the rollback quarantine handoff:
-// the publish rename (journaled backup → the LEARNED reservation name)
-// lands for real, the optional onPublish hook fires (the substitution
-// replay), and the scripted ErrPublishCompleted-carrying error rides up.
-type w44RollbackPublishCompletedFs struct {
-	afero.Fs
-	quar      string // learned reservation name (claim 1)
-	claims    int
-	onPublish func()
-}
-
-func (f *w44RollbackPublishCompletedFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) && !strings.Contains(name, ".vac.") {
-		f.claims++
-		if f.claims == 1 {
-			f.quar = name
-		}
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f *w44RollbackPublishCompletedFs) Rename(oldname, newname string) error {
-	if newname == f.quar && !strings.Contains(oldname, rollbackQuarantineSuffix) {
-		if err := f.Fs.Rename(oldname, newname); err != nil {
-			return err
-		}
-		if f.onPublish != nil {
-			f.onPublish()
-		}
-		return fmt.Errorf("no-replace publish %s -> %s: staged source no longer names the just-linked object — staged name left untouched: %w: %w",
-			oldname, newname, fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
-	}
-	return f.Fs.Rename(oldname, newname)
+func newW44RollbackPublishCompletedFs(base afero.Fs, onPublish func(quar string)) (*hookFS, *string) {
+	var quar string
+	var claims int
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if flag&os.O_EXCL != 0 && strings.Contains(name, rollbackQuarantineSuffix) && !strings.Contains(name, ".vac.") {
+				claims++
+				if claims == 1 {
+					quar = name
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+		rename: func(oldname, newname string) error {
+			if newname == quar && !strings.Contains(oldname, rollbackQuarantineSuffix) {
+				if err := base.Rename(oldname, newname); err != nil {
+					return err
+				}
+				if onPublish != nil {
+					onPublish(quar)
+				}
+				return fmt.Errorf("no-replace publish %s -> %s: staged source no longer names the just-linked object — staged name left untouched: %w: %w",
+					oldname, newname, fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &quar
 }
 
 // The headline wave-44 leg: the completed publish installs the quarantine —
@@ -73,7 +67,7 @@ func TestRollbackBackupQuarantineW44_PublishCompletedInstallsQuarantine(t *testi
 	base := afero.NewMemMapFs()
 	const backup = "/w44dh/poster.jpg.dlbak.abcd"
 	w32RollbackBackup(t, base, backup, "old")
-	fs := &w44RollbackPublishCompletedFs{Fs: base}
+	fs, quar := newW44RollbackPublishCompletedFs(base, nil)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -85,7 +79,7 @@ func TestRollbackBackupQuarantineW44_PublishCompletedInstallsQuarantine(t *testi
 	require.NotNil(t, hold)
 	_, serr := base.Stat(backup)
 	require.ErrorIs(t, serr, os.ErrNotExist, "the verified object moved off the journaled name")
-	require.Equal(t, "old", string(readW31(t, base, fs.quar)),
+	require.Equal(t, "old", string(readW31(t, base, *quar)),
 		"the installed quarantine names the verified bytes")
 	require.NoError(t, hold.RemoveVerified())
 	require.Empty(t, w32RollbackQuarNames(t, base, "/w44dh"),
@@ -102,11 +96,10 @@ func TestRollbackBackupQuarantineW44_PublishCompletedSubstitutedReverifyStillRef
 	const backup = "/w44ds/poster.jpg.dlbak.abcd"
 	w32RollbackBackup(t, base, backup, "old")
 	plant := []byte("foreign substitution at the quarantine name")
-	fs := &w44RollbackPublishCompletedFs{Fs: base}
-	fs.onPublish = func() {
-		require.NoError(t, base.Remove(fs.quar))
-		require.NoError(t, afero.WriteFile(base, fs.quar, plant, 0o600))
-	}
+	fs, _ := newW44RollbackPublishCompletedFs(base, func(quar string) {
+		require.NoError(t, base.Remove(quar))
+		require.NoError(t, afero.WriteFile(base, quar, plant, 0o600))
+	})
 
 	hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w44 unit")
 	require.Nil(t, hold)

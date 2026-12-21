@@ -36,7 +36,15 @@ func TestCopyBackupToDest_ChtimesFailureW11(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, backup, []byte("restored"), 0o600))
 
 	failure := errors.New("downloader chtimes wedged")
-	fs := covW11DownloaderChtimesFailFs{Fs: base, err: failure}
+	fs := &hookFS{
+		Fs: base,
+		chtimes: func(name string, atime, mtime time.Time) error {
+			if strings.Contains(name, ".dlrstr.") {
+				return failure
+			}
+			return base.Chtimes(name, atime, mtime)
+		},
+	}
 	err := copyBackupToDest(fs, backup, dest)
 	require.ErrorIs(t, err, failure)
 	require.Contains(t, err.Error(), "stage rollback times")
@@ -55,16 +63,4 @@ func TestCopyBackupToDest_ChtimesFailureW11(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, residue, "the unproven staged name is retained (never a pathname Remove of an occupant that may now be foreign)")
-}
-
-type covW11DownloaderChtimesFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f covW11DownloaderChtimesFailFs) Chtimes(name string, atime, mtime time.Time) error {
-	if strings.Contains(name, ".dlrstr.") {
-		return f.err
-	}
-	return f.Fs.Chtimes(name, atime, mtime)
 }

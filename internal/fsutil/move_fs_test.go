@@ -130,48 +130,38 @@ func TestCopyFileDataFs_SourceNotFound(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// failingReaderFile wraps an afero.File and makes Read return an error once a
-// configurable number of bytes have been consumed, simulating a mid-stream
-// read failure during a copy.
-type failingReaderFile struct {
-	afero.File
-	limit    int64
-	consumed int64
-}
-
-func (f *failingReaderFile) Read(p []byte) (int, error) {
-	if f.consumed >= f.limit {
-		return 0, fmt.Errorf("simulated mid-copy read failure")
+func newFailingReadFs(base afero.Fs, failPath string, limit int64) *hookFS {
+	return &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			file, err := base.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			if name == failPath {
+				var consumed int64
+				return &hookFile{
+					File: file,
+					read: func(p []byte) (int, error) {
+						if consumed >= limit {
+							return 0, fmt.Errorf("simulated mid-copy read failure")
+						}
+						remaining := limit - consumed
+						if int64(len(p)) > remaining {
+							p = p[:remaining]
+						}
+						n, rerr := file.Read(p)
+						consumed += int64(n)
+						if consumed >= limit {
+							return n, fmt.Errorf("simulated mid-copy read failure")
+						}
+						return n, rerr
+					},
+				}, nil
+			}
+			return file, nil
+		},
 	}
-	remaining := f.limit - f.consumed
-	if int64(len(p)) > remaining {
-		p = p[:remaining]
-	}
-	n, err := f.File.Read(p)
-	f.consumed += int64(n)
-	if f.consumed >= f.limit {
-		return n, fmt.Errorf("simulated mid-copy read failure")
-	}
-	return n, err
-}
-
-// failingReadFs wraps an afero.Fs and returns a failing reader for a specific
-// path so a copy can be interrupted partway through reading the source.
-type failingReadFs struct {
-	afero.Fs
-	failPath string
-	limit    int64
-}
-
-func (f *failingReadFs) Open(name string) (afero.File, error) {
-	file, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if name == f.failPath {
-		return &failingReaderFile{File: file, limit: f.limit}, nil
-	}
-	return file, nil
 }
 
 // TestCopyFileDataFs_MidCopyFailureLeavesNoPartialDst asserts the atomic-copy
@@ -186,7 +176,7 @@ func TestCopyFileDataFs_MidCopyFailureLeavesNoPartialDst(t *testing.T) {
 	require.NoError(t, afero.WriteFile(memFs, src, content, 0644))
 
 	// Source read fails after 64 bytes, mid-copy.
-	fs := &failingReadFs{Fs: memFs, failPath: src, limit: 64}
+	fs := newFailingReadFs(memFs, src, 64)
 	_, err := copyFileDataFsDestReplaced(fs, src, dst)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to copy data")
@@ -213,7 +203,7 @@ func TestCopyFileFs_MidCopyFailureLeavesNoPartialDst(t *testing.T) {
 	content := bytes.Repeat([]byte("abcdefgh"), 128) // 1 KiB
 	require.NoError(t, afero.WriteFile(memFs, src, content, 0644))
 
-	fs := &failingReadFs{Fs: memFs, failPath: src, limit: 16}
+	fs := newFailingReadFs(memFs, src, 16)
 	err := CopyFileFs(fs, src, dst)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to copy data")

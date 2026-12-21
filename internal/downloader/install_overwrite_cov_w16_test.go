@@ -21,31 +21,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w16ChurnRacerFs plays a foreign writer whose destination entry keeps
-// vanishing between publishes: Lstat always reports the destination absent
-// (the create leg keeps retrying the create publish) and every rename into
-// the destination refuses exists-class (the publish collides). The bounded
-// loop must give up with the typed churn error after
-// createPublishMaxAttempts publishes, never spin.
-type w16ChurnRacerFs struct {
-	afero.Fs
-	dest string
-}
-
-func (f *w16ChurnRacerFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.dest) {
-		return nil, false, os.ErrNotExist
-	}
-	return f.Fs.(afero.Lstater).LstatIfPossible(name)
-}
-
-func (f *w16ChurnRacerFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestInstallOverwritingW16_CreatePublishChurnBoundsOut(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/out/W16-CHURN"
@@ -54,7 +29,23 @@ func TestInstallOverwritingW16_CreatePublishChurnBoundsOut(t *testing.T) {
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w16ChurnRacerFs{Fs: base, dest: dest}
+	fs := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if filepath.Clean(newname) == filepath.Clean(dest) {
+					return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
+				}
+				return base.Rename(oldname, newname)
+			},
+		},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean(dest) {
+				return nil, false, os.ErrNotExist
+			}
+			return base.(afero.Lstater).LstatIfPossible(name)
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 

@@ -29,20 +29,6 @@ func TestCoverCopyStreamNoReplaceInstall_StagingFails(t *testing.T) {
 	require.Error(t, err, "staging file create refusal propagates")
 }
 
-// io.Copy failure: a source that reads-byte error mid-stream.
-type errorAfterByteFile struct{ afero.File }
-
-func (f *errorAfterByteFile) Read(p []byte) (int, error) {
-	if len(p) > 1 {
-		p = p[:1]
-	}
-	n, err := f.File.Read(p)
-	if err == nil && n > 0 {
-		return n, errors.New("forced mid-copy failure")
-	}
-	return n, err
-}
-
 func TestCoverCopyStreamNoReplaceInstall_CopyFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/in/a.mp4", []byte("aa"), 0o644))
@@ -51,7 +37,19 @@ func TestCoverCopyStreamNoReplaceInstall_CopyFails(t *testing.T) {
 	defer func() { _ = fin.Close() }()
 	require.NoError(t, fs.MkdirAll("/out", 0o755))
 
-	broken := &errorAfterByteFile{File: fin}
+	broken := &hookFile{
+		File: fin,
+		read: func(p []byte) (int, error) {
+			if len(p) > 1 {
+				p = p[:1]
+			}
+			n, rerr := fin.Read(p)
+			if rerr == nil && n > 0 {
+				return n, errors.New("forced mid-copy failure")
+			}
+			return n, rerr
+		},
+	}
 	_, err = copyStreamNoReplaceInstallReproof(fs, broken, "/out/x.mp4", nil)
 	require.Error(t, err, "stream error propagates wrapped as no-replace copy failure")
 	if _, lerr := fs.Stat("/out/x.mp4"); lerr == nil {
@@ -141,7 +139,23 @@ func TestCoverObserveVerifiedInstall_IndeterminateLookup(t *testing.T) {
 	info, err := fs.Stat("/dst")
 	require.NoError(t, err)
 
-	wrapped := &failFsWrap{Fs: fs, victim: "/dst"}
+	wrapped := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: fs,
+			stat: func(name string) (os.FileInfo, error) {
+				if name == "/dst" {
+					return nil, errors.New("stat indeterminate")
+				}
+				return fs.Stat(name)
+			},
+		},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if name == "/dst" {
+				return nil, false, errors.New("lstat indeterminate")
+			}
+			return fs.(afero.Lstater).LstatIfPossible(name)
+		},
+	}
 	got, err := ObserveVerifiedInstall(wrapped, "/dst", NewWeakBoundInstallIdentity(info))
 	// codex P1, PRRT_kwDORn9KaM6qJY2i: an unreadable destination is an
 	// INCONCLUSIVE observation, not a silent did-not-install — a foreign file
@@ -150,25 +164,6 @@ func TestCoverObserveVerifiedInstall_IndeterminateLookup(t *testing.T) {
 	require.Error(t, err, "an indeterminate lookup is refused, never adopted")
 	assert.True(t, errors.Is(err, ErrPublishCompleted), "the doubt class rides the refusal")
 	assert.Nil(t, got, "nothing is adopted from an unreadable destination")
-}
-
-type failFsWrap struct {
-	afero.Fs
-	victim string
-}
-
-func (f *failFsWrap) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		return nil, errors.New("stat indeterminate")
-	}
-	return f.Fs.Stat(name)
-}
-
-func (f *failFsWrap) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		return nil, false, errors.New("lstat indeterminate")
-	}
-	return f.Fs.(afero.Lstater).LstatIfPossible(name)
 }
 
 // cover the "successor-directory occupant" leg: destination is a directory.

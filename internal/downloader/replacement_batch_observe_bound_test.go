@@ -160,25 +160,6 @@ func TestReplacementBatchRollbackMoveBackRefusesForeignSuccessor(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "no foreign bytes were relocated onto the source path")
 }
 
-type rollbackMoveBackSwapFS struct {
-	afero.Fs
-	source string
-	done   bool
-}
-
-func (fs *rollbackMoveBackSwapFS) Rename(oldname, newname string) error {
-	if !fs.done && filepath.Clean(oldname) == filepath.Clean(fs.source) {
-		fs.done = true
-		if err := fs.Fs.Remove(oldname); err != nil {
-			return err
-		}
-		if err := afero.WriteFile(fs.Fs, oldname, []byte("foreign in move window"), 0o644); err != nil {
-			return err
-		}
-	}
-	return fs.Fs.Rename(oldname, newname)
-}
-
 // codex P1 (PRRT_kwDORn9KaM6qLkJ9): the rollback move-back itself re-proves
 // the taken object, so a swap after the old observation point cannot be moved
 // onto the rollback origin.
@@ -189,7 +170,23 @@ func TestReplacementBatchRollbackMoveBackBindsProofToMove(t *testing.T) {
 	dst := filepath.Join(dir, "out.mp4")
 	origin := filepath.Join(dir, "origin.mp4")
 	require.NoError(t, afero.WriteFile(base, src, []byte("ours"), 0o644))
-	batch, err := NewReplacementBatch(&rollbackMoveBackSwapFS{Fs: base, source: dst}, "op", nil)
+	var done bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done && filepath.Clean(oldname) == filepath.Clean(dst) {
+				done = true
+				if err := base.Remove(oldname); err != nil {
+					return err
+				}
+				if err := afero.WriteFile(base, oldname, []byte("foreign in move window"), 0o644); err != nil {
+					return err
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
+	batch, err := NewReplacementBatch(fs, "op", nil)
 	require.NoError(t, err)
 	_, err = batch.BeforePublish(context.Background(), dst, false)
 	require.NoError(t, err)

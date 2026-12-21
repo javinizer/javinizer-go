@@ -19,7 +19,7 @@ func TestCoverMoveNoReplaceVerifiedInstall_IndeterminateInstalledLookup(t *testi
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/in/a.mp4", []byte("data"), 0o644))
 	require.NoError(t, fs.MkdirAll("/out", 0o755))
-	wrapped := &lstatIndeterminateOnDestCreateFs{Fs: fs, victim: "/out/x.mp4"}
+	wrapped := newLstatIndeterminateOnDestCreateFs(fs, "/out/x.mp4")
 	proof := VerifiedSourceProof(func(src string, info os.FileInfo) error { return nil })
 	_, err := CopyFileNoReplaceVerifiedInstall(wrapped, "/in/a.mp4", "/out/x.mp4", proof)
 	require.Error(t, err)
@@ -27,20 +27,18 @@ func TestCoverMoveNoReplaceVerifiedInstall_IndeterminateInstalledLookup(t *testi
 	assert.Contains(t, err.Error(), "indeterminate")
 }
 
-type lstatIndeterminateOnDestCreateFs struct {
-	afero.Fs
-	victim string
-}
-
-func (f *lstatIndeterminateOnDestCreateFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.victim {
-		// Only fail once the staged rename created the destination — otherwise
-		// the pre-create probe would misclassify the destination as occupied.
-		if _, err := f.Fs.Stat(name); err == nil {
-			return nil, false, errors.New("simulated indeterminate lstat")
-		}
+func newLstatIndeterminateOnDestCreateFs(base afero.Fs, victim string) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if name == victim {
+				if _, err := base.Stat(name); err == nil {
+					return nil, false, errors.New("simulated indeterminate lstat")
+				}
+			}
+			return base.(interface {
+				LstatIfPossible(string) (os.FileInfo, bool, error)
+			}).LstatIfPossible(name)
+		},
 	}
-	return f.Fs.(interface {
-		LstatIfPossible(string) (os.FileInfo, bool, error)
-	}).LstatIfPossible(name)
 }

@@ -57,7 +57,7 @@ func TestDownloadPoster_CroppedFilesystemBranches(t *testing.T) {
 	t.Run("stat failure", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		statErr := errors.New("poster stat failed")
-		fs := statErrorFS{Fs: base, path: nativePath("/output/POSTER-001-poster.jpg"), err: statErr}
+		fs := newStatErrorFS(base, nativePath("/output/POSTER-001-poster.jpg"), statErr)
 		result, err := posterBranchDownloader(server.Client(), fs).downloadPoster(context.Background(), movie, "/output", nil, true)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, statErr)
@@ -70,7 +70,7 @@ func TestDownloadPoster_CroppedFilesystemBranches(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, path, []byte("old"), 0644))
 		// Wedge the staged byte install only; the aside/restore renames
 		// (from a .dlbak sibling) must survive so the old bytes restore.
-		fs := rejectStagedRenameFS{Fs: base}
+		fs := newRejectStagedRenameFS(base)
 		result, err := posterBranchDownloader(server.Client(), fs).downloadPoster(context.Background(), movie, "/output", nil, true, downloadLedger{opID: "test-op-branch", recorder: &armedTestLedger{}})
 		require.ErrorContains(t, err, "staged install rejected")
 		assert.False(t, result.Downloaded)

@@ -153,17 +153,6 @@ func TestPromotePosterCandidateW53_PlainFailureSurfacesError(t *testing.T) {
 	require.Equal(t, promotePosterCandidateFailed, outcome, "a plain failure is provably ours — reaped, not retained")
 }
 
-// w53OpenFileFailFs fails OpenFile (the no-follow re-open fault) while
-// leaving Lstat (captureInstalledDestIdentity) intact — the degrade posture
-// where bindCandidateProvenance hands down a known identity but no handle.
-type w53OpenFileFailFs struct {
-	afero.Fs
-}
-
-func (f w53OpenFileFailFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	return nil, errors.New("w53 candidate open wedge")
-}
-
 func TestPromotePosterCandidateW53_DegradedRecordedOnlyPostureRefused(t *testing.T) {
 	fs, candidate, dest := w53StageCandidate(t, "cropped candidate")
 	// Wrap so the promote's bindCandidateProvenance degrades: Lstat succeeds
@@ -171,7 +160,11 @@ func TestPromotePosterCandidateW53_DegradedRecordedOnlyPostureRefused(t *testing
 	// (finding 3) refuses typed instead of publishing by mutation of a merely-
 	// recorded pathname — the candidate is preserved byte-intact, the
 	// destination untouched (the re-acquire bind also fails the re-open).
-	degraded := w53OpenFileFailFs{Fs: fs}
+	sentinel := errors.New("w53 candidate open wedge")
+	degraded := &hookFS{
+		Fs:       fs,
+		openFile: func(string, int, os.FileMode) (afero.File, error) { return nil, sentinel },
+	}
 	outcome, err := promotePosterCandidateNoReplace(degraded, candidate, dest, captureInstalledDestIdentity(fs, candidate))
 	require.ErrorIs(t, err, errStagedInputSubstituted, "the degraded leg re-acquires or refuses — never publishes by name")
 	require.Equal(t, promotePosterCandidateRetained, outcome)

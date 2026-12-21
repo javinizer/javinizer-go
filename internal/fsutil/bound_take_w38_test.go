@@ -90,7 +90,7 @@ func TestTakeAsideW38_ReservationLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w38-resv-indet")
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w38 lstat wedged")
-		fs := &w38StatFailFs{Fs: base, victim: scratch, err: sentinel}
+		fs := newW38StatFailFs(base, scratch, sentinel)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -120,7 +120,7 @@ func TestTakeAsideW38_ReservationLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w38-move-fail")
 		srcInfo, _ := base.Stat(src)
 		moveErr := errors.New("w38 rename wedged")
-		fs := &w38RenameFailFs{Fs: base, from: src, err: moveErr}
+		fs := newW38RenameFailFs(base, src, moveErr)
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -136,7 +136,16 @@ func TestTakeAsideW38_ReservationLegs(t *testing.T) {
 		src, scratch, claim := w38TakeFixture(t, base, "/out/w38-move-fail-swap")
 		srcInfo, _ := base.Stat(src)
 		moveErr := errors.New("w38 rename wedged")
-		fs := &w38RenamePlantFs{Fs: base, from: src, err: moveErr, swapPath: scratch, foreign: []byte("foreign-placement")}
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if oldname == src {
+					_ = base.Remove(scratch)
+					return errors.Join(moveErr, afero.WriteFile(base, scratch, []byte("foreign-placement"), 0o600))
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -150,24 +159,6 @@ func TestTakeAsideW38_ReservationLegs(t *testing.T) {
 	})
 }
 
-// w38RenamePlantFs wedges the take-aside rename and plants foreign bytes at
-// the reservation path in the verifying-cleanup window.
-type w38RenamePlantFs struct {
-	afero.Fs
-	from     string
-	err      error
-	swapPath string
-	foreign  []byte
-}
-
-func (f *w38RenamePlantFs) Rename(oldname, newname string) error {
-	if oldname == f.from {
-		_ = f.Fs.Remove(f.swapPath)
-		return errors.Join(f.err, afero.WriteFile(f.Fs, f.swapPath, f.foreign, 0o600))
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestTakeAsideW38_PostMoveLegs(t *testing.T) {
 	t.Run("post-move scratch vanished is the vanished sentinel", func(t *testing.T) {
 		base := afero.NewMemMapFs()
@@ -176,7 +167,20 @@ func TestTakeAsideW38_PostMoveLegs(t *testing.T) {
 		// Wave-43 ordering: scratch Stat #1 is the reservation re-proof, #2 the
 		// no-replace publish's destination classification, #3 the post-move
 		// re-proof — the vanish replay fires there (once).
-		fs := &w38VanishOnStatFs{Fs: base, victim: scratch, afterCalls: 2}
+		calls := 0
+		fs := &hookFS{
+			Fs: base,
+			stat: func(name string) (os.FileInfo, error) {
+				if name == scratch {
+					calls++
+					if calls == 3 {
+						_ = base.Remove(name)
+						return nil, os.ErrNotExist
+					}
+				}
+				return base.Stat(name)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -196,7 +200,19 @@ func TestTakeAsideW38_PostMoveLegs(t *testing.T) {
 		srcInfo, _ := base.Stat(src)
 		sentinel := errors.New("w38 post-move lstat wedged")
 		// Wave-43 ordering: scratch Stat #3 is the post-move re-proof lookup.
-		fs := &w38FailNthStatFs{Fs: base, victim: scratch, n: 3, err: sentinel}
+		calls := 0
+		fs := &hookFS{
+			Fs: base,
+			stat: func(name string) (os.FileInfo, error) {
+				if name == scratch {
+					calls++
+					if calls == 3 {
+						return nil, sentinel
+					}
+				}
+				return base.Stat(name)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: w38SameProve(srcInfo)})
 		require.Nil(t, hold)
@@ -230,7 +246,21 @@ func TestTakeAsideW38_PostMoveLegs(t *testing.T) {
 		// Wave-43 ordering: the racer's re-claim of the source name lands at
 		// scratch Stat #3 (the post-move re-proof) — inside the publish's
 		// move→prove window it vacated.
-		fs := &w38ClaimOnPostMoveStatFs{Fs: base, victim: scratch, plantAt: src, n: 3}
+		calls := 0
+		fs := &hookFS{
+			Fs: base,
+			stat: func(name string) (os.FileInfo, error) {
+				if name == scratch {
+					calls++
+					if calls == 3 {
+						if err := afero.WriteFile(base, src, []byte("racer at source"), 0o600); err != nil {
+							return nil, err
+						}
+					}
+				}
+				return base.Stat(name)
+			},
+		}
 
 		hold, err := TakeAside(TakeAsideSpec{FS: fs, Src: src, Scratch: scratch, Claim: claim, Prove: prove})
 		require.Nil(t, hold)
@@ -268,7 +298,7 @@ func TestTakeAsideW38_UnlinkLegs(t *testing.T) {
 		func() { // scope the wrapper: wedge, fail once, then release
 			// The hold keeps its fs — swap is impossible without re-binding;
 			// drive the wedge via a fresh hold on the wrapper instead.
-			wfs := &w38StatFailFs{Fs: base, victim: scratch, err: sentinel}
+			wfs := newW38StatFailFs(base, scratch, sentinel)
 			whold := &BoundAside{fs: wfs, src: src, scratch: scratch, held: hold.held, moved: true}
 			require.ErrorIs(t, whold.Unlink(), sentinel)
 		}()
@@ -296,7 +326,7 @@ func TestTakeAsideW38_UnlinkLegs(t *testing.T) {
 		// rides the re-verified object back onto the freed scratch NO-REPLACE.
 		base, _, scratch, hold := newHold(t, "/out/w38-unlink-fail")
 		sentinel := errors.New("w38 terminal remove wedged")
-		wfs := &w44TerminalRemoveFailFs{Fs: base, err: sentinel, fail: 1}
+		wfs := newW44TerminalRemoveFailFs(base, sentinel, 1, false)
 		whold := &BoundAside{fs: wfs, scratch: scratch, held: hold.held, moved: true}
 		err := whold.Unlink()
 		require.ErrorIs(t, err, sentinel)
@@ -313,7 +343,7 @@ func TestTakeAsideW38_UnlinkLegs(t *testing.T) {
 
 	t.Run("terminal unlink answering ENOENT after a racer's unlink completes the hold", func(t *testing.T) {
 		base, _, scratch, hold := newHold(t, "/out/w38-unlink-enoent")
-		whold := &BoundAside{fs: &w44TerminalRemoveEnoentFs{Fs: base}, scratch: scratch, held: hold.held, moved: true}
+		whold := &BoundAside{fs: newW44TerminalRemoveEnoentFs(base), scratch: scratch, held: hold.held, moved: true}
 		require.NoError(t, whold.Unlink())
 		_, lerr := base.Stat(scratch)
 		require.ErrorIs(t, lerr, os.ErrNotExist)
@@ -382,93 +412,28 @@ func TestAsideSameObjectW38_ShapeTable(t *testing.T) {
 
 // --- wedge doubles ---------------------------------------------------------
 
-type w38StatFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w38StatFailFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-type w38FailNthStatFs struct {
-	afero.Fs
-	victim string
-	n      int
-	err    error
-	calls  int
-}
-
-func (f *w38FailNthStatFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		f.calls++
-		if f.calls == f.n {
-			return nil, f.err
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w38VanishOnStatFs answers os.ErrNotExist for the victim ONCE, at the
-// lookup after afterCalls lookups for it have passed (used to vanish the
-// scratch between the move and the post-move re-proof); later lookups pass
-// through so the wave-43 ride-back + re-proven drop can complete.
-type w38VanishOnStatFs struct {
-	afero.Fs
-	victim     string
-	afterCalls int
-	calls      int
-}
-
-func (f *w38VanishOnStatFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		f.calls++
-		if f.calls == f.afterCalls+1 {
-			_ = f.Fs.Remove(name)
-			return nil, os.ErrNotExist
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w38ClaimOnPostMoveStatFs plants a racer claimant at plantAt when the
-// victim scratch is inspected at its nth lookup (wave-43: n=3 is the
-// post-move re-proof).
-type w38ClaimOnPostMoveStatFs struct {
-	afero.Fs
-	victim  string
-	plantAt string
-	n       int
-	calls   int
-}
-
-func (f *w38ClaimOnPostMoveStatFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		f.calls++
-		if f.calls == f.n {
-			if err := afero.WriteFile(f.Fs, f.plantAt, []byte("racer at source"), 0o600); err != nil {
+func newW38StatFailFs(base afero.Fs, victim string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if name == victim {
 				return nil, err
 			}
-		}
+			return base.Stat(name)
+		},
 	}
-	return f.Fs.Stat(name)
 }
 
-type w38RenameFailFs struct {
-	afero.Fs
-	from string
-	err  error
-}
-
-func (f *w38RenameFailFs) Rename(oldname, newname string) error {
-	if oldname == f.from {
-		return f.err
+func newW38RenameFailFs(base afero.Fs, from string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if oldname == from {
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func w38Read(t *testing.T, fs afero.Fs, path string) []byte {

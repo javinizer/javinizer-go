@@ -87,22 +87,6 @@ func TestInstallOverwritingW22_BackupNameExhaustionFailsClosed(t *testing.T) {
 	require.ErrorIs(t, markerErr, os.ErrNotExist)
 }
 
-type backupCandidateErrorW22Fs struct {
-	afero.Fs
-	err error
-}
-
-func (f *backupCandidateErrorW22Fs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
-		return nil, true, f.err
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 func TestInstallOverwritingW22_BackupCandidateInspectionErrorFailsClosed(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	dir := "/out/W22-CANDIDATE-ERROR"
@@ -112,7 +96,19 @@ func TestInstallOverwritingW22_BackupCandidateInspectionErrorFailsClosed(t *test
 	require.NoError(t, afero.WriteFile(fs, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, staged, []byte("new"), 0o644))
 	sentinel := errors.New("candidate lstat wedged")
-	wrapped := &backupCandidateErrorW22Fs{Fs: fs, err: sentinel}
+	wrapped := &hookLstaterFS{
+		hookFS: hookFS{Fs: fs},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
+				return nil, true, sentinel
+			}
+			if ls, ok := fs.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := fs.Stat(name)
+			return info, false, err
+		},
+	}
 
 	d := NewDownloader(nil, wrapped, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, _, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{

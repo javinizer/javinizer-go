@@ -42,36 +42,26 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// w41PublishCompletedRenameFs replays the POSIX hard-link fallback's
-// completed-despite-error publish outcome on a virtual filesystem: the rename
-// to dest PUBLISHES for real (like link(2) landing the staged inode at the
-// destination — the destination verified present), the staged name is then
-// reoccupied by the injected foreign occupant when one is set, and the typed
-// ErrPublishCompleted-carrying error is returned. With occupant==nil it
-// replays wave-20's benign cleanup leg (the staged name simply unreaped —
-// already vacated by the virtual rename).
-type w41PublishCompletedRenameFs struct {
-	afero.Fs
-	dest     string
-	err      error
-	occupant []byte
-	staged   string
-}
-
-func (f *w41PublishCompletedRenameFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		f.staged = oldname
-		if err := f.Fs.Rename(oldname, newname); err != nil {
-			return err
-		}
-		if f.occupant != nil {
-			if err := afero.WriteFile(f.Fs, oldname, f.occupant, 0o644); err != nil {
+func newW41PublishCompletedRenameFs(base afero.Fs, dest string, err error, occupant []byte) (*hookFS, *string) {
+	var staged string
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				staged = oldname
+				if rerr := base.Rename(oldname, newname); rerr != nil {
+					return rerr
+				}
+				if occupant != nil {
+					if werr := afero.WriteFile(base, oldname, occupant, 0o644); werr != nil {
+						return werr
+					}
+				}
 				return err
 			}
-		}
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
+			return base.Rename(oldname, newname)
+		},
+	}, &staged
 }
 
 func w41MediaServer(t *testing.T, payload []byte) *httptest.Server {
@@ -99,7 +89,7 @@ func TestDownloadW41_PublishCompletedStagedUnverifiedRefusedAndKeepsForeignOccup
 	dest := "/output/W41-STAGED/poster.jpg"
 	foreign := []byte("foreign-arbitrary-occupant")
 	joined := errors.Join(fsutil.ErrPublishNoReplaceStagedUnverified, fsutil.ErrPublishCompleted)
-	fsW := &w41PublishCompletedRenameFs{Fs: base, dest: dest, err: joined, occupant: foreign}
+	fsW, staged := newW41PublishCompletedRenameFs(base, dest, joined, foreign)
 	d := NewDownloader(server.Client(), fsW, &Config{}, nil)
 
 	var logs bytes.Buffer
@@ -115,10 +105,10 @@ func TestDownloadW41_PublishCompletedStagedUnverifiedRefusedAndKeepsForeignOccup
 	require.False(t, result.Replaced, "dest never enters CreatedPaths for an unproven publish")
 
 	require.Equal(t, payload, mustReadDownloaderW7(t, base, dest), "the destination was published (cannot be undone) — the refusal certifies nothing, it does not revert bytes")
-	require.NotEmpty(t, fsW.staged, "the seam must have observed the staged name")
-	_, statErr := base.Stat(fsW.staged)
+	require.NotEmpty(t, *staged, "the seam must have observed the staged name")
+	_, statErr := base.Stat(*staged)
 	require.NoError(t, statErr, "tempPath was NOT removed — it may address a foreign occupant")
-	require.Equal(t, foreign, mustReadDownloaderW7(t, base, fsW.staged),
+	require.Equal(t, foreign, mustReadDownloaderW7(t, base, *staged),
 		"the foreign occupant at tempPath survives byte-intact")
 	require.Contains(t, logs.String(), "refusing to certify")
 	require.Contains(t, logs.String(), "left in place")
@@ -135,7 +125,7 @@ func TestDownloadW41_PublishCompletedBenignRefused(t *testing.T) {
 	dest := "/output/W41-BENIGN/cover.jpg"
 	completedErr := fmt.Errorf("no-replace publish %s -> %s: staged cleanup failed AND publish rollback failed: %w",
 		dest+".staged", dest, fsutil.ErrPublishCompleted)
-	fsW := &w41PublishCompletedRenameFs{Fs: base, dest: dest, err: completedErr}
+	fsW, _ := newW41PublishCompletedRenameFs(base, dest, completedErr, nil)
 	d := NewDownloader(server.Client(), fsW, &Config{}, nil)
 
 	result, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true)
@@ -155,7 +145,7 @@ func TestDownloadW41_PlainInstallFailureStillCleansStagedCopy(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest := "/output/W41-PLAIN/poster.jpg"
 	sentinel := errors.New("w41 publish wedged before landing")
-	fsW := &w15PublishWedgeFs{Fs: base, dest: dest, err: sentinel}
+	fsW := newW15PublishWedgeFs(base, dest, sentinel)
 	d := NewDownloader(server.Client(), fsW, &Config{}, nil)
 
 	result, err := d.download(context.Background(), server.URL+"/poster.jpg", dest, MediaTypePoster, true)

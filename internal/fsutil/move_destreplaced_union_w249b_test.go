@@ -81,36 +81,25 @@ func TestCopyFileFsDestReplaced_PostPublishIdentityBreak_KeepsDisplacementEviden
 	assert.Equal(t, []byte("winner-bytes"), retained)
 }
 
-// exdevStagedCreateWedgeFs drives the move fallback's PRE-publish copy-leg
-// failure by name: the exact (src, dst) rename refuses EXDEV (forcing the
-// cross-device fallback) and the staged O_EXCL creation refuses. The union
-// line in crossDeviceMoveFsDestReplaced then executes with legitimately
-// ZERO displacement evidence — nothing ever published, so the resident
-// occupant stays byte-intact and the answer stays false.
-type exdevStagedCreateWedgeFs struct {
-	afero.Fs
-	src, dst string
-}
-
-func (w *exdevStagedCreateWedgeFs) Rename(oldname, newname string) error {
-	if filepath.Clean(oldname) == filepath.Clean(w.src) && filepath.Clean(newname) == filepath.Clean(w.dst) {
-		return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
-	}
-	return w.Fs.Rename(oldname, newname)
-}
-
-func (w *exdevStagedCreateWedgeFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(filepath.Base(name), ".mvstg") && flag&os.O_CREATE != 0 {
-		return nil, &os.PathError{Op: "open", Path: name, Err: syscall.EACCES}
-	}
-	return w.Fs.OpenFile(name, flag, perm)
-}
-
 func TestMoveFileFsDestReplaced_EXDEVCopyLegPrepublishFailure_AnswersNoDisplacement(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/in/src.txt", []byte("winner-bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(base, "/out/dst.txt", []byte("resident-bytes"), 0o644))
-	wedge := &exdevStagedCreateWedgeFs{Fs: base, src: "/in/src.txt", dst: "/out/dst.txt"}
+	wedge := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(oldname) == filepath.Clean("/in/src.txt") && filepath.Clean(newname) == filepath.Clean("/out/dst.txt") {
+				return &os.LinkError{Op: "rename", Old: oldname, New: newname, Err: syscall.EXDEV}
+			}
+			return base.Rename(oldname, newname)
+		},
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(filepath.Base(name), ".mvstg") && flag&os.O_CREATE != 0 {
+				return nil, &os.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 
 	replaced, err := MoveFileFsDestReplaced(wedge, "/in/src.txt", "/out/dst.txt")
 	require.Error(t, err)

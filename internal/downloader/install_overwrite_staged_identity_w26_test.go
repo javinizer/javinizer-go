@@ -28,42 +28,24 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w26RenameSwapFs interposes the staged install publish (rename FROM the
-// staged ".staged*" name onto the destination): after the staged object
-// lands, swap() replays a foreign writer acting inside the publish→capture
-// window.
-type w26RenameSwapFs struct {
-	afero.Fs
-	dest  string
-	swap  func()
-	fired bool
-}
-
-func (f *w26RenameSwapFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && newname == f.dest && strings.HasPrefix(filepath.Base(oldname), ".staged") {
-		f.fired = true
-		if f.swap != nil {
-			f.swap()
-		}
-	}
-	return err
-}
-
-// A swap between the publish and (wave-25's) capture point: the foreign
-// occupant must NOT be appointed the rollback baseline — the publish result
-// is the post-publish identity break, routed through the rollback restore,
-// which REFUSES over the occupied destination. Foreign bytes stay intact,
-// the backup is retained, the journal entry stays armed.
 func TestInstallOverwritingW26_PostPublishOccupantSwapRefusedRollback(t *testing.T) {
 	base := afero.NewMemMapFs()
 	old := []byte("old bytes on disk")
 	staged, dest := w25InstallFixture(t, base, old)
 	foreign := []byte("a foreign writer's bytes — created right after the publish, longer than the install payload")
-	fs := &w26RenameSwapFs{Fs: base, dest: dest, swap: func() {
-		_ = base.Remove(dest)
-		_ = afero.WriteFile(base, dest, foreign, 0o644)
-	}}
+	var fired bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && newname == dest && strings.HasPrefix(filepath.Base(oldname), ".staged") {
+				fired = true
+				_ = base.Remove(dest)
+				_ = afero.WriteFile(base, dest, foreign, 0o644)
+			}
+			return err
+		},
+	}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	ledger := &w25Ledger{}
 
@@ -79,7 +61,7 @@ func TestInstallOverwritingW26_PostPublishOccupantSwapRefusedRollback(t *testing
 		"the no-replace rollback restore never clobbers the foreign occupant")
 	require.False(t, skipped)
 	require.True(t, replaced)
-	require.True(t, fs.fired, "the injected post-publish swap ran")
+	require.True(t, fired, "the injected post-publish swap ran")
 
 	got, rerr := afero.ReadFile(base, dest)
 	require.NoError(t, rerr)
@@ -99,24 +81,19 @@ func TestInstallOverwritingW26_PostPublishOccupantSwapRefusedRollback(t *testing
 // skipped (nothing to verify against) and the published install stands — a
 // good publish must never be repurposed into a rollback on an observability
 // gap.
-type w26StagedStatFailFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w26StagedStatFailFs) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
 func TestInstallOverwritingW26_StagedBaselineUncapturableKeepsPublishedInstall(t *testing.T) {
 	base := afero.NewMemMapFs()
 	staged, dest := w25InstallFixture(t, base, []byte("old bytes on disk"))
 	sentinel := errors.New("staged identity capture unavailable")
-	fs := &w26StagedStatFailFs{Fs: base, victim: staged, err: sentinel}
+	fs := &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if name == staged {
+				return nil, sentinel
+			}
+			return base.Stat(name)
+		},
+	}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	ledger := &w25Ledger{}
 
@@ -182,14 +159,23 @@ func TestInstallOverwritingW26_PostPublishSwapSameSizeCaughtByDevIno(t *testing.
 	foreignInfo, ferr := os.Lstat(foreign)
 	require.NoError(t, ferr)
 
-	fs := &w26RenameSwapFs{Fs: base, dest: dest, swap: func() {
-		info, lerr := os.Lstat(dest)
-		require.NoError(t, lerr)
-		require.NoError(t, os.Rename(foreign, dest),
-			"the foreign writer replaces the destination right after the publish")
-		require.NoError(t, os.Chtimes(dest, info.ModTime(), info.ModTime()),
-			"even a matching mtime must not rescue the swap")
-	}}
+	var fired bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && newname == dest && strings.HasPrefix(filepath.Base(oldname), ".staged") {
+				fired = true
+				info, lerr := os.Lstat(dest)
+				require.NoError(t, lerr)
+				require.NoError(t, os.Rename(foreign, dest),
+					"the foreign writer replaces the destination right after the publish")
+				require.NoError(t, os.Chtimes(dest, info.ModTime(), info.ModTime()),
+					"even a matching mtime must not rescue the swap")
+			}
+			return err
+		},
+	}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	ledger := &w25Ledger{}
 
@@ -198,7 +184,7 @@ func TestInstallOverwritingW26_PostPublishSwapSameSizeCaughtByDevIno(t *testing.
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "post-publish identity break",
 		"a same-bytes same-mtime foreign inode mismatches the staged baseline via dev/inode")
-	require.True(t, fs.fired)
+	require.True(t, fired)
 
 	curInfo, lerr := os.Lstat(dest)
 	require.NoError(t, lerr)

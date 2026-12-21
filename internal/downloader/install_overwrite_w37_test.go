@@ -32,40 +32,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w37PlantOnNthBackupLstatFs replays the foreign writer landing between the
-// claim-loop reservation verify (2nd backup-name Lstat) and the handoff's
-// syscall-adjacent re-verify (3rd backup-name Lstat): on the nth matching
-// lookup the placeholder is replaced by foreign bytes, then the lookup is
-// answered truthfully through the wrapped filesystem.
-type w37PlantOnNthBackupLstatFs struct {
-	afero.Fs
-	t      *testing.T
-	n      int
-	plant  []byte
-	calls  int
-	victim string
-}
-
-func (f *w37PlantOnNthBackupLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
-		f.calls++
-		if f.calls == f.n {
-			f.victim = name
-			require.NoError(f.t, f.Fs.Remove(name))
-			require.NoError(f.t, afero.WriteFile(f.Fs, name, f.plant, 0o600))
-		}
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-// Leg (i): the plant landing inside the last verify→rename interposition is
-// caught by the handoff's syscall-adjacent re-derivation — a typed collision
-// refusal, the destination untouched, the foreign occupant never renamed
-// over and never unlinked.
 func TestInstallOverwritingW37_PlantBetweenVerifiesRefusedCollision(t *testing.T) {
 	resetBackupOrdinalW22(t)
 	base := afero.NewMemMapFs()
@@ -76,7 +42,26 @@ func TestInstallOverwritingW37_PlantBetweenVerifiesRefusedCollision(t *testing.T
 	require.NoError(t, afero.WriteFile(base, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new"), 0o644))
 
-	fs := &w37PlantOnNthBackupLstatFs{Fs: base, t: t, n: 3, plant: []byte("foreign occupant")}
+	var calls int
+	var victim string
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if strings.Contains(filepath.ToSlash(name), backupSuffixForDest+".") {
+				calls++
+				if calls == 3 {
+					victim = name
+					require.NoError(t, base.Remove(name))
+					require.NoError(t, afero.WriteFile(base, name, []byte("foreign occupant"), 0o600))
+				}
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -87,35 +72,30 @@ func TestInstallOverwritingW37_PlantBetweenVerifiesRefusedCollision(t *testing.T
 		"a reservation proven foreign at syscall adjacency is the typed collision class")
 	require.Contains(t, err.Error(), "failed to set aside existing bytes")
 	require.True(t, replaced)
-	require.Equal(t, 3, fs.calls, "free-check + claim-loop verify + handoff re-verify")
+	require.Equal(t, 3, calls, "free-check + claim-loop verify + handoff re-verify")
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)), "destination untouched")
-	require.Equal(t, "foreign occupant", string(mustReadDownloaderW7(t, base, fs.victim)),
+	require.Equal(t, "foreign occupant", string(mustReadDownloaderW7(t, base, victim)),
 		"the plant was neither renamed over nor unlinked")
 	require.Equal(t, "new", string(mustReadDownloaderW7(t, base, staged)), "staged file retained")
 	require.Empty(t, recorder.get(), "a refused handoff never arms the ledger")
 }
 
-// w37RenameFailFs fails the dest→backup rename with a scripted error,
-// optionally replaying a foreign reservation-swap (or reservation removal)
-// at the exact rename instant — the window the wave-37 bound cleanup closes.
-type w37RenameFailFs struct {
-	afero.Fs
-	t     *testing.T
-	err   error
-	at    func(newname string)
-	fired bool
-}
-
-func (f *w37RenameFailFs) Rename(oldname, newname string) error {
-	if strings.Contains(filepath.ToSlash(newname), backupSuffixForDest+".") &&
-		!strings.Contains(filepath.ToSlash(oldname), backupSuffixForDest+".") {
-		f.fired = true
-		if f.at != nil {
-			f.at(newname)
-		}
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
+func newW37RenameFailFs(base afero.Fs, err error, at func(newname string)) (*hookFS, *bool) {
+	var fired bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if strings.Contains(filepath.ToSlash(newname), backupSuffixForDest+".") &&
+				!strings.Contains(filepath.ToSlash(oldname), backupSuffixForDest+".") {
+				fired = true
+				if at != nil {
+					at(newname)
+				}
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &fired
 }
 
 func newW37ArmedPair(t *testing.T, tag string) (base afero.Fs, dir, dest, staged string) {
@@ -139,19 +119,11 @@ func TestInstallOverwritingW37_RenameFailureCleanupKeepsForeign(t *testing.T) {
 
 	sentinel := errors.New("w37 rename wedged")
 	var victim string
-	fs := &w37RenameFailFs{
-		Fs:  base,
-		t:   t,
-		err: sentinel,
-		at: func(newname string) {
-			victim = newname
-			// Wave-38: the no-replace dest publish now targets a FREED name
-			// (the placeholder is taken aside first) — the plant claims it
-			// unconditionally.
-			_ = base.Remove(newname)
-			require.NoError(t, afero.WriteFile(base, newname, []byte("foreign occupant"), 0o600))
-		},
-	}
+	fs, fired := newW37RenameFailFs(base, sentinel, func(newname string) {
+		victim = newname
+		_ = base.Remove(newname)
+		require.NoError(t, afero.WriteFile(base, newname, []byte("foreign occupant"), 0o600))
+	})
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -160,7 +132,7 @@ func TestInstallOverwritingW37_RenameFailureCleanupKeepsForeign(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, sentinel, "the handoff failure surfaces with the set-aside error class")
 	require.Contains(t, err.Error(), "failed to set aside existing bytes")
-	require.True(t, fs.fired, "the scripted rename failure ran")
+	require.True(t, *fired, "the scripted rename failure ran")
 	require.True(t, replaced)
 	require.Equal(t, "current", string(mustReadDownloaderW7(t, base, dest)), "destination untouched")
 	require.Equal(t, "foreign occupant", string(mustReadDownloaderW7(t, base, victim)),
@@ -176,7 +148,7 @@ func TestInstallOverwritingW37_RenameFailureReleasesOwnPlaceholder(t *testing.T)
 	base, dir, dest, staged := newW37ArmedPair(t, "W37-RELEASEOWN")
 
 	sentinel := errors.New("w37 rename wedged")
-	fs := &w37RenameFailFs{Fs: base, t: t, err: sentinel}
+	fs, _ := newW37RenameFailFs(base, sentinel, nil)
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{
@@ -203,16 +175,9 @@ func TestInstallOverwritingW37_RenameFailureVanishedReservationSilent(t *testing
 	base, dir, dest, staged := newW37ArmedPair(t, "W37-VANISHED")
 
 	sentinel := errors.New("w37 rename wedged")
-	fs := &w37RenameFailFs{
-		Fs:  base,
-		t:   t,
-		err: sentinel,
-		at: func(newname string) {
-			// Wave-38: the reservation was already taken aside; nothing else
-			// lives at the name at this instant.
-			_ = base.Remove(newname)
-		},
-	}
+	fs, _ := newW37RenameFailFs(base, sentinel, func(newname string) {
+		_ = base.Remove(newname)
+	})
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 	_, replaced, err := d.installOverwriting(context.Background(), staged, dest, downloadLedger{

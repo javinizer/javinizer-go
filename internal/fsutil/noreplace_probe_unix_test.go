@@ -103,7 +103,10 @@ func TestNoClobberProbeCreationFailures(t *testing.T) {
 		path, fh, err := prev(fs, dest, suffix, start, mode)
 		require.NoError(t, err)
 		file = fh
-		return path, &probeStatFailureFile{File: fh}, nil
+		return path, &hookFile{
+			File: fh,
+			stat: func() (os.FileInfo, error) { return nil, syscall.EIO },
+		}, nil
 	}
 	dir := t.TempDir()
 	require.ErrorContains(t, ProbeNoClobberPublish(afero.NewOsFs(), dir), "capture no-clobber probe identity")
@@ -113,10 +116,6 @@ func TestNoClobberProbeCreationFailures(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "unidentified probe retained")
 }
-
-type probeStatFailureFile struct{ afero.File }
-
-func (f *probeStatFailureFile) Stat() (os.FileInfo, error) { return nil, syscall.EIO }
 
 func TestNoClobberProbeExclusiveCollision(t *testing.T) {
 	dir := t.TempDir()

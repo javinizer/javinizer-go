@@ -22,31 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w12TakeoverContentSwapFs makes the post-takeover readback observe bytes
-// that differ from the token the stale-marker inspection saw — the
-// deterministic form of W28's channel-orchestrated interleave — by rewriting
-// the takeover file's content once, right after the claimant's
-// marker→takeover rename. The recovery leg then moves the REAL takeover file
-// (the swapped bytes) back over its restore placeholder.
-type w12TakeoverContentSwapFs struct {
-	afero.Fs
-	markerPath string
-	swapped    []byte
-	fired      atomic.Bool
-}
-
-func (f *w12TakeoverContentSwapFs) Rename(oldpath, newpath string) error {
-	if err := f.Fs.Rename(oldpath, newpath); err != nil {
-		return err
-	}
-	if oldpath == f.markerPath && strings.HasPrefix(newpath, f.markerPath+".takeover-") && f.fired.CompareAndSwap(false, true) {
-		if werr := afero.WriteFile(f.Fs, newpath, f.swapped, 0o600); werr != nil {
-			return werr
-		}
-	}
-	return nil
-}
-
 // Acquire-level recovery on the host: a token mismatch must restore the real
 // marker content ONTO the reserved placeholder (replacing it), report busy,
 // and leave a well-formed, reclaimable marker — never a stranded 0-byte file.
@@ -62,11 +37,25 @@ func TestReplacementBusyW12_TokenMismatchRecoveryReplacesReservedPlaceholder(t *
 	require.NoError(t, afero.WriteFile(base, markerPath, original, 0o600))
 	setW28DeadProbe(t)
 
-	fs := &w12TakeoverContentSwapFs{Fs: base, markerPath: markerPath, swapped: swapped}
+	var fired atomic.Bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldpath, newpath string) error {
+			if err := base.Rename(oldpath, newpath); err != nil {
+				return err
+			}
+			if oldpath == markerPath && strings.HasPrefix(newpath, markerPath+".takeover-") && fired.CompareAndSwap(false, true) {
+				if werr := afero.WriteFile(base, newpath, swapped, 0o600); werr != nil {
+					return werr
+				}
+			}
+			return nil
+		},
+	}
 	release, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, ErrReplacementBusy, "a mismatched takeover must back down")
 	require.Nil(t, release)
-	require.True(t, fs.fired.Load(), "the takeover swap was exercised")
+	require.True(t, fired.Load(), "the takeover swap was exercised")
 
 	restored, readErr := afero.ReadFile(base, markerPath)
 	require.NoError(t, readErr)

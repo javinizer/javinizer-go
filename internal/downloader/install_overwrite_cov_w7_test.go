@@ -12,17 +12,17 @@ import (
 
 const covW7DownloaderAttempts = 64
 
-type covW7DownloaderRenameFS struct {
-	afero.Fs
-	dest        string
-	renamedFrom string
-}
-
-func (f *covW7DownloaderRenameFS) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		f.renamedFrom = oldname
-	}
-	return f.Fs.Rename(oldname, newname)
+func newCovW7DownloaderRenameFS(base afero.Fs, dest string) (*hookFS, *string) {
+	var renamedFrom string
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				renamedFrom = oldname
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &renamedFrom
 }
 
 func resetDownloaderRestoreCounterForW7(t *testing.T) {
@@ -43,9 +43,9 @@ func TestDownloaderCoverageW7_RestoreStageCollisionRetry(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, dest+".dlrstr.1", []byte("occupied-one"), 0o644))
 	require.NoError(t, afero.WriteFile(base, dest+".dlrstr.2", []byte("occupied-two"), 0o644))
 
-	fs := &covW7DownloaderRenameFS{Fs: base, dest: dest}
+	fs, renamedFrom := newCovW7DownloaderRenameFS(base, dest)
 	require.NoError(t, copyBackupToDest(fs, backup, dest))
-	require.Equal(t, dest+".dlrstr.3", fs.renamedFrom, "first free staging slot must be used")
+	require.Equal(t, dest+".dlrstr.3", *renamedFrom, "first free staging slot must be used")
 	require.Equal(t, "restored", string(mustReadDownloaderW7(t, base, dest)))
 	require.Equal(t, "occupied-one", string(mustReadDownloaderW7(t, base, dest+".dlrstr.1")))
 	require.Equal(t, "occupied-two", string(mustReadDownloaderW7(t, base, dest+".dlrstr.2")))
@@ -73,9 +73,9 @@ func TestDownloaderCoverageW7_RestoreStageSymlinkRetry(t *testing.T) {
 	}
 	resetDownloaderRestoreCounterForW7(t)
 
-	fs := &covW7DownloaderRenameFS{Fs: afero.NewOsFs(), dest: dest}
+	fs, renamedFrom := newCovW7DownloaderRenameFS(afero.NewOsFs(), dest)
 	require.NoError(t, copyBackupToDest(fs, backup, dest))
-	require.Equal(t, dest+".dlrstr.2", fs.renamedFrom, "symlink slot must be skipped")
+	require.Equal(t, dest+".dlrstr.2", *renamedFrom, "symlink slot must be skipped")
 	require.Equal(t, "victim-bytes", string(mustReadDownloaderW7(t, fs, victim)))
 	require.Equal(t, "restored", string(mustReadDownloaderW7(t, fs, dest)))
 	info, err := os.Lstat(link)

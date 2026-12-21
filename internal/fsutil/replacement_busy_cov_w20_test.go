@@ -79,10 +79,10 @@ func TestAcquireReplacementBusyW20B_MalformedStaleMarkerIsNeverTakenOver(t *test
 	old := time.Now().Add(-replacementBusyStaleAge - time.Minute)
 	require.NoError(t, base.Chtimes(path, old, old))
 
-	fs := &w20RenameCountFs{Fs: base}
+	fs, renameCalls := newW20RenameCountFs(base, nil)
 	_, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, ErrReplacementBusy)
-	require.Equal(t, int32(0), fs.renameCalls.Load(), "malformed content is not eligible for takeover")
+	require.Equal(t, int32(0), renameCalls.Load(), "malformed content is not eligible for takeover")
 	info, err := base.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
@@ -224,7 +224,7 @@ func TestAcquireReplacementBusyW20E_ClaimFailuresFailClosed(t *testing.T) {
 	writeW20BusyToken(t, base, dest, pid, time.Now().Add(-time.Hour))
 	replacementBusyRandom = func() (uint64, error) { return 1, nil }
 	renameErr := errors.New("rename wedged")
-	fs := &w20RenameCountFs{Fs: base, renameErr: renameErr}
+	fs, _ := newW20RenameCountFs(base, renameErr)
 	_, err = AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, renameErr)
 	_, err = base.Stat(path)
@@ -248,10 +248,19 @@ func TestAcquireReplacementBusyW20G_LoserReinspectionRetainsMalformedMarker(t *t
 	})
 
 	old := time.Now().Add(-replacementBusyStaleAge - time.Minute)
-	fs := &w20LostMalformedFs{Fs: base, path: path, marker: []byte("user-owned bytes"), markerTime: old}
+	var renameCalls atomic.Int32
+	fs := &hookFS{
+		Fs: base,
+		rename: func(_, _ string) error {
+			renameCalls.Add(1)
+			_ = afero.WriteFile(base, path, []byte("user-owned bytes"), 0o644)
+			_ = base.Chtimes(path, old, old)
+			return os.ErrNotExist
+		},
+	}
 	_, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, ErrReplacementBusy)
-	require.Equal(t, int32(1), fs.renameCalls.Load())
+	require.Equal(t, int32(1), renameCalls.Load())
 	content, err := afero.ReadFile(base, path)
 	require.NoError(t, err)
 	require.Equal(t, "user-owned bytes", string(content))
@@ -273,10 +282,22 @@ func TestAcquireReplacementBusyW20H_LostSourceIsRecheckedBeforeCreate(t *testing
 		replacementIsWindows = oldWindows
 	})
 
-	fs := &w20VanishedTakeoverFs{Fs: base}
+	var renameCalls atomic.Int32
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldpath, newpath string) error {
+			if renameCalls.Add(1) == 1 {
+				if err := base.Remove(oldpath); err != nil {
+					return err
+				}
+				return os.ErrNotExist
+			}
+			return base.Rename(oldpath, newpath)
+		},
+	}
 	release, err := AcquireReplacementBusy(fs, dest)
 	require.NoError(t, err)
-	require.Equal(t, int32(1), fs.renameCalls.Load())
+	require.Equal(t, int32(1), renameCalls.Load())
 	release()
 	_, err = base.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -285,7 +306,6 @@ func TestAcquireReplacementBusyW20H_LostSourceIsRecheckedBeforeCreate(t *testing
 func TestAcquireReplacementBusyW20F_LoserReinspectionErrorsFailClosed(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dest := "/out/w20-reinspect/poster.jpg"
-	path := ReplacementBusyPath(dest)
 	require.NoError(t, base.MkdirAll("/out/w20-reinspect", 0o755))
 	writeW20BusyToken(t, base, dest, 999999999, time.Now().Add(-time.Hour))
 
@@ -299,10 +319,23 @@ func TestAcquireReplacementBusyW20F_LoserReinspectionErrorsFailClosed(t *testing
 	})
 
 	inspectErr := errors.New("reinspection wedged")
-	fs := &w20LostTakeoverFs{Fs: base, path: path, inspectErr: inspectErr}
+	var renameCalls atomic.Int32
+	fs := &hookFS{
+		Fs: base,
+		rename: func(_, _ string) error {
+			renameCalls.Add(1)
+			return os.ErrNotExist
+		},
+		open: func(name string) (afero.File, error) {
+			if renameCalls.Load() > 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
+				return nil, inspectErr
+			}
+			return base.Open(name)
+		},
+	}
 	_, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, inspectErr)
-	require.Equal(t, int32(1), fs.renameCalls.Load())
+	require.Equal(t, int32(1), renameCalls.Load())
 }
 
 func writeW20BusyToken(t *testing.T, fs afero.Fs, dest string, pid int, created time.Time) {
@@ -385,68 +418,16 @@ func (f *w20InterleaveFs) Rename(oldpath, newpath string) error {
 	}
 }
 
-type w20RenameCountFs struct {
-	afero.Fs
-	renameErr   error
-	renameCalls atomic.Int32
-}
-
-func (f *w20RenameCountFs) Rename(oldpath, newpath string) error {
-	f.renameCalls.Add(1)
-	if f.renameErr != nil {
-		return f.renameErr
-	}
-	return f.Fs.Rename(oldpath, newpath)
-}
-
-type w20LostTakeoverFs struct {
-	afero.Fs
-	path        string
-	inspectErr  error
-	renameCalls atomic.Int32
-}
-
-type w20LostMalformedFs struct {
-	afero.Fs
-	path        string
-	marker      []byte
-	markerTime  time.Time
-	renameCalls atomic.Int32
-}
-
-type w20VanishedTakeoverFs struct {
-	afero.Fs
-	renameCalls atomic.Int32
-}
-
-func (f *w20LostTakeoverFs) Rename(oldpath, newpath string) error {
-	f.renameCalls.Add(1)
-	return os.ErrNotExist
-}
-
-func (f *w20LostMalformedFs) Rename(oldpath, newpath string) error {
-	f.renameCalls.Add(1)
-	_ = afero.WriteFile(f.Fs, f.path, f.marker, 0o644)
-	_ = f.Fs.Chtimes(f.path, f.markerTime, f.markerTime)
-	return os.ErrNotExist
-}
-
-func (f *w20VanishedTakeoverFs) Rename(oldpath, newpath string) error {
-	// The vanish replays ONLY at acquire's reclaim rename (the first rename
-	// of the flow); wave-43's take-aside renames inside the later release
-	// behave normally.
-	if f.renameCalls.Add(1) == 1 {
-		if err := f.Fs.Remove(oldpath); err != nil {
-			return err
-		}
-		return os.ErrNotExist
-	}
-	return f.Fs.Rename(oldpath, newpath)
-}
-
-func (f *w20LostTakeoverFs) Open(name string) (afero.File, error) {
-	if f.renameCalls.Load() > 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
-		return nil, f.inspectErr
-	}
-	return f.Fs.Open(name)
+func newW20RenameCountFs(base afero.Fs, renameErr error) (*hookFS, *atomic.Int32) {
+	var renameCalls atomic.Int32
+	return &hookFS{
+		Fs: base,
+		rename: func(oldpath, newpath string) error {
+			renameCalls.Add(1)
+			if renameErr != nil {
+				return renameErr
+			}
+			return base.Rename(oldpath, newpath)
+		},
+	}, &renameCalls
 }

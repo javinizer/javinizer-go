@@ -310,7 +310,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 	t.Run("occupied first draw climbs to the next candidate", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, lstatOccupiedAnswers: 1}
+		fs := newW32QuarClaimFs(base, 1, nil, 0, nil, nil)
 		hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.NoError(t, err)
 		require.NoError(t, hold.RemoveVerified())
@@ -321,7 +321,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		sentinel := errors.New("rollback quarantine lstat wedged")
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, lstatErr: sentinel}
+		fs := newW32QuarClaimFs(base, 0, sentinel, 0, nil, nil)
 
 		_, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.ErrorIs(t, err, sentinel)
@@ -332,7 +332,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 	t.Run("racing reservation on the first draw climbs", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, openExistAnswers: 1}
+		fs := newW32QuarClaimFs(base, 0, nil, 1, nil, nil)
 		hold, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.NoError(t, err)
 		require.NoError(t, hold.RemoveVerified())
@@ -342,7 +342,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		sentinel := errors.New("rollback quarantine reserve wedged")
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, openErr: sentinel}
+		fs := newW32QuarClaimFs(base, 0, nil, 0, sentinel, nil)
 
 		_, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.ErrorIs(t, err, sentinel)
@@ -354,7 +354,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		sentinel := errors.New("reservation close wedged")
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, closeErr: sentinel}
+		fs := newW32QuarClaimFs(base, 0, nil, 0, nil, sentinel)
 
 		_, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.ErrorIs(t, err, sentinel)
@@ -365,7 +365,7 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 	t.Run("quarantine name exhaustion refuses", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarClaimFs{Fs: base, lstatOccupiedAnswers: rollbackQuarantineClaimTries}
+		fs := newW32QuarClaimFs(base, rollbackQuarantineClaimTries, nil, 0, nil, nil)
 
 		_, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.Error(t, err)
@@ -377,7 +377,15 @@ func TestRollbackBackupQuarantineW32_LifecycleClaimMoveReverify(t *testing.T) {
 		sentinel := errors.New("rollback quarantine move wedged")
 		base := afero.NewMemMapFs()
 		w32RollbackBackup(t, base, backup, "old")
-		fs := &w32QuarMoveFailFs{Fs: base, err: sentinel}
+		fs := &hookFS{
+			Fs: base,
+			rename: func(oldname, newname string) error {
+				if strings.Contains(newname, rollbackQuarantineSuffix) {
+					return sentinel
+				}
+				return base.Rename(oldname, newname)
+			},
+		}
 
 		_, err := quarantineRollbackBackupForRemoval(fs, backup, nil, "w32 unit")
 		require.ErrorIs(t, err, sentinel)
@@ -474,71 +482,49 @@ type w32ErrReader struct{ err error }
 
 func (r w32ErrReader) Read([]byte) (int, error) { return 0, r.err }
 
-// w32QuarClaimFs wedges the claim-time Lstat/open surfaces for quarantine
-// candidate names.
-type w32QuarClaimFs struct {
-	afero.Fs
-	lstatOccupiedAnswers int
-	lstatErr             error
-	openExistAnswers     int
-	openErr              error
-	closeErr             error
-}
-
-func (f *w32QuarClaimFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if strings.Contains(name, rollbackQuarantineSuffix) {
-		if f.lstatErr != nil {
-			return nil, false, f.lstatErr
-		}
-		if f.lstatOccupiedAnswers > 0 {
-			f.lstatOccupiedAnswers--
-			info, err := f.Fs.Stat("/")
+func newW32QuarClaimFs(base afero.Fs, lstatOccupiedAnswers int, lstatErr error, openExistAnswers int, openErr, closeErr error) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if strings.Contains(name, rollbackQuarantineSuffix) {
+					if openErr != nil {
+						return nil, openErr
+					}
+					if openExistAnswers > 0 {
+						openExistAnswers--
+						return nil, os.ErrExist
+					}
+					file, err := base.OpenFile(name, flag, perm)
+					if err == nil && closeErr != nil {
+						return &hookFile{
+							File:  file,
+							close: func() error { return closeErr },
+						}, nil
+					}
+					return file, err
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+		},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if strings.Contains(name, rollbackQuarantineSuffix) {
+				if lstatErr != nil {
+					return nil, false, lstatErr
+				}
+				if lstatOccupiedAnswers > 0 {
+					lstatOccupiedAnswers--
+					info, err := base.Stat("/")
+					return info, false, err
+				}
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
 			return info, false, err
-		}
+		},
 	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-type w32CloseFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w32CloseFailFile) Close() error { return f.err }
-
-func (f *w32QuarClaimFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, rollbackQuarantineSuffix) {
-		if f.openErr != nil {
-			return nil, f.openErr
-		}
-		if f.openExistAnswers > 0 {
-			f.openExistAnswers--
-			return nil, os.ErrExist
-		}
-		file, err := f.Fs.OpenFile(name, flag, perm)
-		if err == nil && f.closeErr != nil {
-			return w32CloseFailFile{File: file, err: f.closeErr}, nil
-		}
-		return file, err
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-// w32QuarMoveFailFs wedges the quarantining rename itself.
-type w32QuarMoveFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w32QuarMoveFailFs) Rename(oldname, newname string) error {
-	if strings.Contains(newname, rollbackQuarantineSuffix) {
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // Compensation failure posture: with a racer occupying the journaled name,
@@ -612,7 +598,16 @@ func TestInstallOverwritingW32_ConfirmRollbackPostQuarantineDivergenceRestoresBa
 // (never released), the destination keeps the restored pre-existing bytes.
 func TestInstallOverwritingW32_ConfirmRollbackVanishedUnlinkKeepsArmed(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &w32QuarVanishingFs{Fs: base}
+	fs := &hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if strings.Contains(name, rollbackQuarantineSuffix) {
+				_ = base.Remove(name)
+				return os.ErrNotExist
+			}
+			return base.Remove(name)
+		},
+	}
 	old := []byte("old bytes on disk")
 	staged, dest := w25InstallFixture(t, fs, old)
 
@@ -635,20 +630,6 @@ func TestInstallOverwritingW32_ConfirmRollbackVanishedUnlinkKeepsArmed(t *testin
 	require.ErrorIs(t, statErr, os.ErrNotExist,
 		"the verified object was moved aside and vanished (replayed)")
 	require.Empty(t, w32RollbackQuarNames(t, base, filepath.Dir(dest)))
-}
-
-// w32QuarVanishingFs replays the unlink-time vanish on every ".dlq." removal:
-// the object is REALLY removed and the Remove answer is ENOENT.
-type w32QuarVanishingFs struct {
-	afero.Fs
-}
-
-func (f *w32QuarVanishingFs) Remove(name string) error {
-	if strings.Contains(name, rollbackQuarantineSuffix) {
-		_ = f.Fs.Remove(name)
-		return os.ErrNotExist
-	}
-	return f.Fs.Remove(name)
 }
 
 func requireNoDownloaderBackupW32Quar(t *testing.T, fs afero.Fs, dir string) {

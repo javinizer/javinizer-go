@@ -134,28 +134,6 @@ func TestInstallOverwritingW17_RecordFailureNormalRollbackRestoresDest(t *testin
 	}
 }
 
-// w17SwapFailPlantFs forces the staged-install ReplaceFile leg (rename FROM a
-// staged ".tmp" name onto the destination) and plants a foreign file at the
-// destination in the same breath — the racer lands between the ReplaceFile
-// failure and the rollback restore's publish.
-type w17SwapFailPlantFs struct {
-	afero.Fs
-	dest    string
-	foreign []byte
-	fired   bool
-}
-
-func (f *w17SwapFailPlantFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(filepath.Base(oldname), ".tmp") {
-		if err := afero.WriteFile(f.Fs, f.dest, f.foreign, 0o644); err != nil {
-			return err
-		}
-		f.fired = true
-		return errW17Swap
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestInstallOverwritingW17_ReplaceFailureRollbackCollisionKeepsForeignArmed(t *testing.T) {
 	logs := w16CaptureLogging(t)
 	resetBackupOrdinalW22(t)
@@ -167,7 +145,20 @@ func TestInstallOverwritingW17_ReplaceFailureRollbackCollisionKeepsForeignArmed(
 	require.NoError(t, afero.WriteFile(base, dest, []byte("original bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := &w17SwapFailPlantFs{Fs: base, dest: dest, foreign: []byte("foreign bytes")}
+	var fired bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(filepath.Base(oldname), ".tmp") {
+				if err := afero.WriteFile(base, dest, []byte("foreign bytes"), 0o644); err != nil {
+					return err
+				}
+				fired = true
+				return errW17Swap
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -176,7 +167,7 @@ func TestInstallOverwritingW17_ReplaceFailureRollbackCollisionKeepsForeignArmed(
 	require.ErrorIs(t, err, errW17Swap, "the install failure stays the surfaced error")
 	require.ErrorContains(t, err, "failed to replace")
 	require.ErrorContains(t, err, "journal entry stays armed against the retained backup")
-	require.True(t, fs.fired, "the injected race fired")
+	require.True(t, fired, "the injected race fired")
 	require.False(t, skipped)
 	require.True(t, replaced)
 
@@ -192,29 +183,6 @@ func TestInstallOverwritingW17_ReplaceFailureRollbackCollisionKeepsForeignArmed(
 	require.ErrorIs(t, markerErr, os.ErrNotExist)
 }
 
-// w17UnsupportedRestoreFs models a volume whose no-replace publish is
-// inexpressible altogether (the wave-17 fsutil.ErrPublishNoReplaceUnsupported
-// class): the staged swap fails, and the rollback restore's rename is
-// answered with the typed unsupported error — exactly what renameat2+link(2)
-// report on a FAT/exFAT destination. The refusal must retain the armed
-// backup rather than degrading into replacing semantics.
-type w17UnsupportedRestoreFs struct {
-	afero.Fs
-	dest string
-}
-
-func (f *w17UnsupportedRestoreFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) {
-		if strings.HasSuffix(filepath.Base(oldname), ".tmp") {
-			return errW17Swap
-		}
-		if strings.Contains(filepath.Base(oldname), backupSuffixForDest) {
-			return fmt.Errorf("no-replace publish %s -> %s: %w: operation not permitted", oldname, newname, fsutil.ErrPublishNoReplaceUnsupported)
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestInstallOverwritingW17_ReplaceFailureRollbackUnsupportedRetainsArmedBackup(t *testing.T) {
 	logs := w16CaptureLogging(t)
 	resetBackupOrdinalW22(t)
@@ -226,7 +194,20 @@ func TestInstallOverwritingW17_ReplaceFailureRollbackUnsupportedRetainsArmedBack
 	require.NoError(t, afero.WriteFile(base, dest, []byte("original bytes"), 0o644))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := &w17UnsupportedRestoreFs{Fs: base, dest: dest}
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) {
+				if strings.HasSuffix(filepath.Base(oldname), ".tmp") {
+					return errW17Swap
+				}
+				if strings.Contains(filepath.Base(oldname), backupSuffixForDest) {
+					return fmt.Errorf("no-replace publish %s -> %s: %w: operation not permitted", oldname, newname, fsutil.ErrPublishNoReplaceUnsupported)
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 	recorder := &armedTestLedger{}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 

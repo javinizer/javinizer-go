@@ -27,34 +27,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w19RearmStageRaceFs claims the RE-ARM publish target with foreign bytes
-// when the re-arm's staged copy is created: the OpenFile of a ".dlrstr.N"
-// staging name derives its publish target; when that target is a backup name
-// (…​.dlbak.…) rather than the destination, the fs claims it. The no-replace
-// publish then collides with the typed fsutil.ErrPublishCollision through the
-// same classify->publish window the w16 tests exercise. Rollback staging
-// (target == dest) passes untouched.
-type w19RearmStageRaceFs struct {
-	afero.Fs
-	dest    string
-	foreign []byte
-	fired   bool
-}
-
-func (f *w19RearmStageRaceFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && !f.fired && strings.Contains(filepath.Base(name), ".dlrstr.") {
-		target := strings.Split(name, ".dlrstr.")[0]
-		if filepath.Clean(target) != filepath.Clean(f.dest) && strings.Contains(filepath.Base(target), backupSuffixForDest) {
-			f.fired = true
-			if wErr := afero.WriteFile(f.Fs, target, f.foreign, 0o600); wErr != nil {
-				return nil, wErr
-			}
-		}
-	}
-	return file, err
-}
-
 // w19MarkFailLedger fails release AND the wave-19 pending mark (the marker
 // persistence outage on top of the release outage).
 type w19MarkFailLedger struct {
@@ -88,7 +60,7 @@ func TestInstallOverwritingW19_ReplaceLegRearmRefusalMarksPending(t *testing.T) 
 	dir := "/out/W19-RELEG"
 	dest, staged := w19SetupReplace(t, base, dir)
 
-	fs := &w16RearmRaceFs{Fs: base, dest: dest, foreign: []byte("foreign bytes"), rollback: true}
+	fs, fired := newW16RearmRaceFs(base, dest, []byte("foreign bytes"), true, false)
 	recorder := &covW14BReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, releaseErr: covW14BReleaseErr}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -96,7 +68,7 @@ func TestInstallOverwritingW19_ReplaceLegRearmRefusalMarksPending(t *testing.T) 
 		downloadLedger{opID: "w19-releg", recorder: recorder})
 	require.ErrorIs(t, err, errW16StagedInstall, "the rollback error stays the surfaced failure")
 	require.Equal(t, 1, recorder.releases)
-	require.True(t, fs.fired, "the injected foreign claim raced the re-arm")
+	require.True(t, *fired, "the injected foreign claim raced the re-arm")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the entry is NOT released — it converts instead of staying armed")
@@ -125,7 +97,23 @@ func TestInstallOverwritingW19_ConfirmLegRearmCollisionMarksPending(t *testing.T
 	require.NoError(t, afero.WriteFile(base, dest, []byte("original bytes"), 0o640))
 	require.NoError(t, afero.WriteFile(base, staged, []byte("new bytes"), 0o644))
 
-	fs := &w19RearmStageRaceFs{Fs: base, dest: dest, foreign: []byte("window racer bytes")}
+	var fired bool
+	fs := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && !fired && strings.Contains(filepath.Base(name), ".dlrstr.") {
+				target := strings.Split(name, ".dlrstr.")[0]
+				if filepath.Clean(target) != filepath.Clean(dest) && strings.Contains(filepath.Base(target), backupSuffixForDest) {
+					fired = true
+					if wErr := afero.WriteFile(base, target, []byte("window racer bytes"), 0o600); wErr != nil {
+						return nil, wErr
+					}
+				}
+			}
+			return file, err
+		},
+	}
 	recorder := &confirmAndReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, err: errors.New("w19 outage")}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 
@@ -133,7 +121,7 @@ func TestInstallOverwritingW19_ConfirmLegRearmCollisionMarksPending(t *testing.T
 		downloadLedger{opID: "w19-cnleg", recorder: recorder})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "install-confirm")
-	require.True(t, fs.fired, "the foreign claim landed inside the re-arm copy→publish window")
+	require.True(t, fired, "the foreign claim landed inside the re-arm copy→publish window")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the entry converts instead of staying armed")
@@ -163,7 +151,7 @@ func TestInstallOverwritingW19_MarkFailureOnTopKeepsArmedPosture(t *testing.T) {
 	dir := "/out/W19-MARKFAIL"
 	dest, staged := w19SetupReplace(t, base, dir)
 
-	fs := &w16RearmRaceFs{Fs: base, dest: dest, foreign: []byte("foreign bytes"), rollback: true}
+	fs, _ := newW16RearmRaceFs(base, dest, []byte("foreign bytes"), true, false)
 	markErr := errors.New("w19 marker persistence wedged")
 	recorder := &w19MarkFailLedger{
 		covW14BReleaseFailingLedger: &covW14BReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, releaseErr: covW14BReleaseErr},
@@ -204,7 +192,7 @@ func TestInstallOverwritingW19_PlainRearmFailureMarksRearmRefusedPending(t *test
 	dir := "/out/W19-PLAIN"
 	dest, staged := w19SetupReplace(t, base, dir)
 
-	fs := &covW14BRearmFailureFS{Fs: base, dest: dest} // plain ".dlrstr." staging wedge
+	fs := newCovW14BRearmFailureFS(base, dest) // plain ".dlrstr." staging wedge
 	recorder := &covW14BReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, releaseErr: covW14BReleaseErr}
 	d := NewDownloader(nil, fs, &Config{}, nil).WithDestLocks(fsutil.NewKeyedLockRegistry())
 

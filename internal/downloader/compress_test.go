@@ -272,39 +272,6 @@ func TestCompressDownloadedImage(t *testing.T) {
 	}
 }
 
-// brokenFile fails Stat or Read on an otherwise valid file.
-type brokenFile struct {
-	afero.File
-	fail string // "stat" or "read"
-}
-
-func (f *brokenFile) Stat() (os.FileInfo, error) {
-	if f.fail == "stat" {
-		return nil, errors.New("stat failed")
-	}
-	return f.File.Stat()
-}
-
-func (f *brokenFile) Read(p []byte) (int, error) {
-	if f.fail == "read" {
-		return 0, errors.New("read failed")
-	}
-	return f.File.Read(p)
-}
-
-type brokenOpenFs struct {
-	afero.Fs
-	fail string
-}
-
-func (f *brokenOpenFs) Open(name string) (afero.File, error) {
-	file, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &brokenFile{File: file, fail: f.fail}, nil
-}
-
 func TestReadStagedImage(t *testing.T) {
 	base := newMemFS()
 	require.NoError(t, afero.WriteFile(base, "/staged.tmp", []byte("0123456789"), 0o600))
@@ -315,7 +282,30 @@ func TestReadStagedImage(t *testing.T) {
 	assert.True(t, destStillHoldsInstalledObject(base, "/staged.tmp", id))
 
 	for _, fail := range []string{"stat", "read"} {
-		_, _, err := readStagedImage(&brokenOpenFs{Fs: base, fail: fail}, "/staged.tmp")
+		_, _, err := readStagedImage(&hookFS{
+			Fs: base,
+			open: func(name string) (afero.File, error) {
+				file, oerr := base.Open(name)
+				if oerr != nil {
+					return nil, oerr
+				}
+				return &hookFile{
+					File: file,
+					stat: func() (os.FileInfo, error) {
+						if fail == "stat" {
+							return nil, errors.New("stat failed")
+						}
+						return file.Stat()
+					},
+					read: func(p []byte) (int, error) {
+						if fail == "read" {
+							return 0, errors.New("read failed")
+						}
+						return file.Read(p)
+					},
+				}, nil
+			},
+		}, "/staged.tmp")
 		assert.ErrorContains(t, err, fail+" failed")
 	}
 

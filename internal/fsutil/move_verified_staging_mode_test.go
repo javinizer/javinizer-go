@@ -103,7 +103,7 @@ func TestVerifiedCompositesPublishExplicitStagingMode(t *testing.T) {
 		mem := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(mem, "/in/source.srt", content, 0o644))
 		require.NoError(t, mem.MkdirAll("/out", 0o755))
-		wrapped := &lstatIndeterminateOnDestCreateFs{Fs: mem, victim: "/out/source.srt"}
+		wrapped := newLstatIndeterminateOnDestCreateFs(mem, "/out/source.srt")
 		_, _, err := CopyFileNoReplaceVerifiedDigestMode(wrapped, "/in/source.srt", "/out/source.srt", admitAll, 0o644)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrPublishCompleted, "the indeterminate lookup rides the publish-completed doubt class")

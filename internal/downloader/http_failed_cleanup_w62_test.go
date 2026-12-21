@@ -17,42 +17,6 @@ import (
 // cleanup identically to the wave-59 skipped leg — a foreign occupant that
 // replaced tempPath after validation is preserved, never pathname-unlinked.
 
-// w62CancelPlantFs drives both wedges on the destination's busy marker: when
-// the marker is created (O_CREATE), it cancels ctx so installOverwriting's
-// wave-62 gate refuses after the marker lands; on Lstat of a *.tmp staged
-// name after cancellation, it plants foreign bytes at that name.
-type w62CancelPlantFs struct {
-	afero.Fs
-	dest      string
-	cancel    context.CancelFunc
-	ctx       context.Context
-	canceled  bool
-	planted   bool
-	plantData []byte
-}
-
-func (f *w62CancelPlantFs) OpenFile(name string, flags int, perm os.FileMode) (afero.File, error) {
-	if !f.canceled && strings.HasPrefix(name, f.dest+".dlbusy") && flags&os.O_CREATE != 0 {
-		f.cancel()
-		f.canceled = true
-	}
-	return f.Fs.OpenFile(name, flags, perm)
-}
-
-func (f *w62CancelPlantFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.canceled && !f.planted && strings.HasSuffix(name, ".tmp") {
-		if err := afero.WriteFile(f.Fs, name, f.plantData, 0o600); err != nil {
-			return nil, false, err
-		}
-		f.planted = true
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 func TestDownloadW62_FailedInstallPreservesForeignStagedOccupant(t *testing.T) {
 	payload := []byte("w62-image bytes")
 	server := w41MediaServer(t, payload)
@@ -65,7 +29,32 @@ func TestDownloadW62_FailedInstallPreservesForeignStagedOccupant(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	plant := []byte("w62 foreign occupant at tempPath")
-	fs := &w62CancelPlantFs{Fs: base, dest: dest, cancel: cancel, ctx: ctx, plantData: plant}
+	var canceled, planted bool
+	fs := &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			openFile: func(name string, flags int, perm os.FileMode) (afero.File, error) {
+				if !canceled && strings.HasPrefix(name, dest+".dlbusy") && flags&os.O_CREATE != 0 {
+					cancel()
+					canceled = true
+				}
+				return base.OpenFile(name, flags, perm)
+			},
+		},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if canceled && !planted && strings.HasSuffix(name, ".tmp") {
+				if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
+					return nil, false, err
+				}
+				planted = true
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 
 	var logs bytes.Buffer
 	restore := logging.SetOutput(&logs)
@@ -74,7 +63,7 @@ func TestDownloadW62_FailedInstallPreservesForeignStagedOccupant(t *testing.T) {
 	d := NewDownloader(server.Client(), fs, &Config{}, nil)
 	result, err := d.download(ctx, server.URL+"/poster.jpg", dest, MediaTypePoster, true)
 	require.Error(t, err)
-	require.True(t, fs.canceled, "the cancel fired inside the busy-marker acquisition")
+	require.True(t, canceled, "the cancel fired inside the busy-marker acquisition")
 	_ = result
 
 	// The staged name a foreign occupant replaced must be preserved byte-intact.

@@ -38,36 +38,27 @@ func TestCoverCopyVerifiedInstall_OpenSourceFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "verified copy: open source")
 }
 
-// move_verified.go:265-266 — the opened source handle Stat fails.
-type wCovStatFailFile struct {
-	afero.File
-	err error
-}
-
-func (f *wCovStatFailFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-type wCovStatFailFS struct {
-	afero.Fs
-	target string
-	err    error
-}
-
-func (s *wCovStatFailFS) Open(name string) (afero.File, error) {
-	f, err := s.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if name == s.target {
-		return &wCovStatFailFile{File: f, err: s.err}, nil
-	}
-	return f, nil
-}
-
 func TestCoverCopyVerifiedInstall_SrcStatFails(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/in/a.mp4", []byte("data"), 0o644))
 	require.NoError(t, fs.MkdirAll("/out", 0o755))
-	wrapped := &wCovStatFailFS{Fs: fs, target: "/in/a.mp4", err: errors.New("stat denied")}
+	statErr := errors.New("stat denied")
+	wrapped := &hookFS{
+		Fs: fs,
+		open: func(name string) (afero.File, error) {
+			f, err := fs.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			if name == "/in/a.mp4" {
+				return &hookFile{
+					File: f,
+					stat: func() (os.FileInfo, error) { return nil, statErr },
+				}, nil
+			}
+			return f, nil
+		},
+	}
 	proof := func(src string, info os.FileInfo) error { return nil }
 	_, err := CopyFileNoReplaceVerifiedInstall(wrapped, "/in/a.mp4", "/out/x.mp4", proof)
 	require.Error(t, err)

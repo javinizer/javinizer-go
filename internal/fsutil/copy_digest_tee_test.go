@@ -111,57 +111,35 @@ func TestCopyFileNoReplaceDigest_ClassifyDoneCarriesNoDigest(t *testing.T) {
 // --- Fault legs of the digest composites: every failure carries NO digest,
 // so a seal can never be attributed to bytes that did not land. ---
 
-type mkdirAllFailFS struct {
-	afero.Fs
-	err error
-}
-
-func (f *mkdirAllFailFS) MkdirAll(string, os.FileMode) error { return f.err }
-
-type openVerifiedStatFailFS struct {
-	afero.Fs
-	err error
-}
-
-func (f *openVerifiedStatFailFS) Open(name string) (afero.File, error) {
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
+func newMkdirAllFailFS(base afero.Fs, err error) *hookFS {
+	return &hookFS{
+		Fs:       base,
+		mkdirAll: func(string, os.FileMode) error { return err },
 	}
-	return &partialDigestFaultFile{File: fh, statErr: f.err}, nil
 }
 
-// midStreamFailFS wedges the source's Read after quota bytes, replaying an
-// SMB drop mid-stream: the copy's staged-discard discipline must answer with
-// no destination and no digest.
-type midStreamFailFS struct {
-	afero.Fs
-	quota int
-	err   error
-}
-
-type midStreamFailFile struct {
-	afero.File
-	seen  int
-	quota int
-	err   error
-}
-
-func (f *midStreamFailFile) Read(p []byte) (int, error) {
-	if f.seen >= f.quota {
-		return 0, f.err
+func newMidStreamFailFS(base afero.Fs, quota int, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		open: func(name string) (afero.File, error) {
+			fh, oerr := base.Open(name)
+			if oerr != nil {
+				return nil, oerr
+			}
+			var seen int
+			return &hookFile{
+				File: fh,
+				read: func(p []byte) (int, error) {
+					if seen >= quota {
+						return 0, err
+					}
+					n, rerr := fh.Read(p)
+					seen += n
+					return n, rerr
+				},
+			}, nil
+		},
 	}
-	n, err := f.File.Read(p)
-	f.seen += n
-	return n, err
-}
-
-func (f *midStreamFailFS) Open(name string) (afero.File, error) {
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &midStreamFailFile{File: fh, quota: f.quota, err: f.err}, nil
 }
 
 func TestCopyFileNoReplaceDigest_FaultLegs(t *testing.T) {
@@ -178,7 +156,7 @@ func TestCopyFileNoReplaceDigest_FaultLegs(t *testing.T) {
 
 	t.Run("destination directory failure carries no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := copyFileNoReplaceDigest(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst)
+		digest, err := copyFileNoReplaceDigest(newMkdirAllFailFS(fs, sentinel), src, dst)
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -189,7 +167,7 @@ func TestCopyFileNoReplaceDigest_FaultLegs(t *testing.T) {
 
 	t.Run("mid-stream source failure publishes nothing and no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, err := copyFileNoReplaceDigest(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst)
+		digest, err := copyFileNoReplaceDigest(newMidStreamFailFS(fs, 8, sentinel), src, dst)
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -212,7 +190,7 @@ func TestCopyFileNoReplaceVerifiedDigest_FaultLegs(t *testing.T) {
 
 	t.Run("destination directory failure carries no digest", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&mkdirAllFailFS{Fs: fs, err: sentinel}, src, dst, admit, stagingFileMode())
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(newMkdirAllFailFS(fs, sentinel), src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 	})
@@ -226,7 +204,17 @@ func TestCopyFileNoReplaceVerifiedDigest_FaultLegs(t *testing.T) {
 
 	t.Run("handle stat failure refuses before a byte flows", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&openVerifiedStatFailFS{Fs: fs, err: sentinel}, src, dst, admit, stagingFileMode())
+		statFailFS := &hookFS{
+			Fs: fs,
+			open: func(name string) (afero.File, error) {
+				fh, err := fs.Open(name)
+				if err != nil {
+					return nil, err
+				}
+				return &partialDigestFaultFile{File: fh, statErr: sentinel}, nil
+			},
+		}
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(statFailFS, src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -235,7 +223,7 @@ func TestCopyFileNoReplaceVerifiedDigest_FaultLegs(t *testing.T) {
 
 	t.Run("mid-stream failure inside the verified lane too", func(t *testing.T) {
 		fs, src, dst := seed(t)
-		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&midStreamFailFS{Fs: fs, quota: 8, err: sentinel}, src, dst, admit, stagingFileMode())
+		digest, _, err := CopyFileNoReplaceVerifiedDigestMode(newMidStreamFailFS(fs, 8, sentinel), src, dst, admit, stagingFileMode())
 		require.ErrorIs(t, err, sentinel)
 		assert.Empty(t, digest)
 		_, statErr := os.Stat(dst)
@@ -261,26 +249,21 @@ func (m *midStreamMutator) open(name string) (afero.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &midStreamMutatingFile{File: fh, mut: m, name: name}, nil
-}
-
-type midStreamMutatingFile struct {
-	afero.File
-	mut  *midStreamMutator
-	name string
-	seen int
-}
-
-func (f *midStreamMutatingFile) Read(p []byte) (int, error) {
-	if !f.mut.mutated && f.seen >= f.mut.quota {
-		f.mut.mutated = true
-		if err := afero.WriteFile(f.mut.fs, f.name, f.mut.body, 0o644); err != nil {
-			return 0, err
-		}
-	}
-	n, err := f.File.Read(p)
-	f.seen += n
-	return n, err
+	var seen int
+	return &hookFile{
+		File: fh,
+		read: func(p []byte) (int, error) {
+			if !m.mutated && seen >= m.quota {
+				m.mutated = true
+				if err := afero.WriteFile(m.fs, name, m.body, 0o644); err != nil {
+					return 0, err
+				}
+			}
+			n, rerr := fh.Read(p)
+			seen += n
+			return n, rerr
+		},
+	}, nil
 }
 
 // The P2 replay on both verified copy lanes: the admitted object is
@@ -339,41 +322,6 @@ func TestCopyFileNoReplaceVerified_MidStreamMutationRefusesPublication(t *testin
 	}
 }
 
-// reproofStatFailFile answers the admission handle Stat cleanly, then wedges
-// the RE-INSPECTION the post-stream re-proof runs (the closure built by
-// reproofStreamedSource) — an NFS/SMB-style handle invalidated mid-stream —
-// so the lane's re-inspect guard fires rather than the drift classifier.
-type reproofStatFailFile struct {
-	afero.File
-	calls int
-	err   error
-}
-
-func (f *reproofStatFailFile) Stat() (os.FileInfo, error) {
-	f.calls++
-	if f.calls > 1 {
-		return nil, f.err
-	}
-	return f.File.Stat()
-}
-
-// reproofStatFailFS hands each opened source one reproofStatFailFile and keeps
-// it, so the test can pin the exact admission/re-inspection Stat call count.
-type reproofStatFailFS struct {
-	afero.Fs
-	err  error
-	last *reproofStatFailFile
-}
-
-func (f *reproofStatFailFS) Open(name string) (afero.File, error) {
-	fh, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	f.last = &reproofStatFailFile{File: fh, err: f.err}
-	return f.last, nil
-}
-
 // The re-proof's re-inspection fault on both verified copy lanes: the
 // admission Stat passes, the staged stream lands every admitted byte, and only
 // the post-stream handle re-inspection wedges. The refusal must carry the
@@ -401,33 +349,38 @@ func TestCopyFileNoReplaceVerified_ReproofStatFaultRefusesPublication(t *testing
 			dst := filepath.Join(root, "out", "dst.mkv")
 			require.NoError(t, os.WriteFile(src, []byte("payload for the re-inspect fault leg"), 0o644))
 			admit := func(string, os.FileInfo) error { return nil }
-			fault := &reproofStatFailFS{Fs: base, err: sentinel}
+			calls := 0
+			fault := &hookFS{
+				Fs: base,
+				open: func(name string) (afero.File, error) {
+					fh, err := base.Open(name)
+					if err != nil {
+						return nil, err
+					}
+					return &hookFile{
+						File: fh,
+						stat: func() (os.FileInfo, error) {
+							calls++
+							if calls > 1 {
+								return nil, sentinel
+							}
+							return fh.Stat()
+						},
+					}, nil
+				},
+			}
 
 			digest, err := lane.run(fault, src, dst, admit)
 			require.ErrorIs(t, err, sentinel)
 			assert.ErrorContains(t, err, "re-inspect the streamed")
 			assert.NotErrorIs(t, err, ErrTakeAsideForeign, "an indeterminate re-inspection is not a foreign-object drift verdict")
 			assert.Empty(t, digest, "no digest may be attributed to bytes the re-proof never re-inspected")
-			require.NotNil(t, fault.last)
-			assert.Equal(t, 2, fault.last.calls, "exactly the admission Stat and the post-stream re-inspection touched the source handle")
+			assert.Equal(t, 2, calls, "exactly the admission Stat and the post-stream re-inspection touched the source handle")
 			_, statErr := os.Stat(dst)
 			assert.True(t, os.IsNotExist(statErr), "the refused publication writes no destination")
 			assertNoBoundResidue(t, base, root)
 		})
 	}
-}
-
-type openFailForSrcFS struct {
-	afero.Fs
-	src string
-	err error
-}
-
-func (f *openFailForSrcFS) Open(name string) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.src) {
-		return nil, f.err
-	}
-	return f.Fs.Open(name)
 }
 
 func TestCopyFileNoReplaceVerifiedDigest_SourceOpenRefuseCarriesNoDigest(t *testing.T) {
@@ -439,7 +392,16 @@ func TestCopyFileNoReplaceVerifiedDigest_SourceOpenRefuseCarriesNoDigest(t *test
 	require.NoError(t, os.WriteFile(src, []byte("payload"), 0o644))
 	sentinel := errors.New("source open wedged")
 
-	digest, _, err := CopyFileNoReplaceVerifiedDigestMode(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst, func(string, os.FileInfo) error { return nil }, stagingFileMode())
+	openFailFS := &hookFS{
+		Fs: fs,
+		open: func(name string) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(src) {
+				return nil, sentinel
+			}
+			return fs.Open(name)
+		},
+	}
+	digest, _, err := CopyFileNoReplaceVerifiedDigestMode(openFailFS, src, dst, func(string, os.FileInfo) error { return nil }, stagingFileMode())
 	require.ErrorIs(t, err, sentinel)
 	assert.Empty(t, digest)
 	_, statErr := os.Stat(dst)
@@ -492,7 +454,16 @@ func TestCopyFileNoReplaceDigest_SourceOpenRefuseCarriesNoDigest(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("payload whose open is refused"), 0o644))
 	sentinel := errors.New("source open wedged")
 
-	digest, err := copyFileNoReplaceDigest(&openFailForSrcFS{Fs: fs, src: src, err: sentinel}, src, dst)
+	openFailFS := &hookFS{
+		Fs: fs,
+		open: func(name string) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(src) {
+				return nil, sentinel
+			}
+			return fs.Open(name)
+		},
+	}
+	digest, err := copyFileNoReplaceDigest(openFailFS, src, dst)
 	require.ErrorIs(t, err, sentinel)
 	assert.ErrorContains(t, err, "no-replace copy: open source")
 	assert.Empty(t, digest)

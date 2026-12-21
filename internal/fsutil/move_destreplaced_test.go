@@ -173,27 +173,24 @@ func TestMoveFileFsDestReplaced(t *testing.T) {
 	})
 }
 
-// exdevOnceRenameFs forces the FIRST rename of the named source to fail EXDEV
-// so MoveFileFsDestReplaced takes the cross-device fallback; every other
-// rename (the staged publish inside the fallback) delegates normally.
-type exdevOnceRenameFs struct {
-	afero.Fs
-	injectSrc string
-	injected  bool
-}
-
-func (e *exdevOnceRenameFs) Rename(src, dst string) error {
-	if !e.injected && src == e.injectSrc {
-		e.injected = true
-		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: syscall.EXDEV}
+func newExdevOnceRenameFs(base afero.Fs, injectSrc string) *hookFS {
+	var injected bool
+	return &hookFS{
+		Fs: base,
+		rename: func(src, dst string) error {
+			if !injected && src == injectSrc {
+				injected = true
+				return &os.LinkError{Op: "rename", Old: src, New: dst, Err: syscall.EXDEV}
+			}
+			return base.Rename(src, dst)
+		},
 	}
-	return e.Fs.Rename(src, dst)
 }
 
 func TestMoveFileFsDestReplaced_CrossDeviceLeg(t *testing.T) {
 	t.Run("cross-device onto occupied destination propagates the publish signal", func(t *testing.T) {
 		base := afero.NewMemMapFs()
-		fs := &exdevOnceRenameFs{Fs: base, injectSrc: "/src.txt"}
+		fs := newExdevOnceRenameFs(base, "/src.txt")
 		require.NoError(t, afero.WriteFile(base, "/src.txt", []byte("winner-bytes"), 0o644))
 		require.NoError(t, afero.WriteFile(base, "/out/dst.txt", []byte("resident-bytes"), 0o644))
 
@@ -211,7 +208,7 @@ func TestMoveFileFsDestReplaced_CrossDeviceLeg(t *testing.T) {
 
 	t.Run("cross-device onto vacant destination stays silent", func(t *testing.T) {
 		base := afero.NewMemMapFs()
-		fs := &exdevOnceRenameFs{Fs: base, injectSrc: "/src.txt"}
+		fs := newExdevOnceRenameFs(base, "/src.txt")
 		require.NoError(t, afero.WriteFile(base, "/src.txt", []byte("winner-bytes"), 0o644))
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/src.txt", "/out/dst.txt")
@@ -277,25 +274,21 @@ func TestPublishProbeIdentity_StatLegs(t *testing.T) {
 	t.Run("indeterminate probes answer no displacement — confirm-or-silent", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, afero.WriteFile(base, "/src.txt", []byte("winner-bytes"), 0o644))
-		fs := probeDenyFs{Fs: statOnlyFs{base}, deny: map[string]bool{"/src.txt": true, "/dst.txt": true}}
+		denyBase := statOnlyFs{base}
+		deny := map[string]bool{"/src.txt": true, "/dst.txt": true}
+		fs := &hookFS{
+			Fs: denyBase,
+			stat: func(name string) (os.FileInfo, error) {
+				if deny[name] {
+					return nil, errors.New("probe denied")
+				}
+				return denyBase.Stat(name)
+			},
+		}
 
 		replaced, err := MoveFileFsDestReplaced(fs, "/src.txt", "/dst.txt")
 		require.NoError(t, err)
 		assert.False(t, replaced,
 			"failed identity probes apply no alias exclusion and a failed occupancy probe claims nothing")
 	})
-}
-
-// probeDenyFs fails Stat on the denied names only, making the publish probes
-// indeterminate while every other operation (read/rename) delegates normally.
-type probeDenyFs struct {
-	afero.Fs
-	deny map[string]bool
-}
-
-func (d probeDenyFs) Stat(name string) (os.FileInfo, error) {
-	if d.deny[name] {
-		return nil, errors.New("probe denied")
-	}
-	return d.Fs.Stat(name)
 }

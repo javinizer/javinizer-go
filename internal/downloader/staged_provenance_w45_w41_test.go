@@ -30,22 +30,6 @@ import (
 
 var errW45Stat = errors.New("w45 staged handle stat failure")
 
-// w45StatFailFile fails Stat (fault injection for validateDownloadedMedia's
-// identity-capture leg).
-type w45StatFailFile struct{ afero.File }
-
-func (w45StatFailFile) Stat() (os.FileInfo, error) { return nil, errW45Stat }
-
-type w45StatFailFS struct{ afero.Fs }
-
-func (f w45StatFailFS) Open(name string) (afero.File, error) {
-	base, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return w45StatFailFile{File: base}, nil
-}
-
 // w45Ledger is the minimal armed-ledger recorder the provenance replace tests
 // drive (same shape as the wave-25 recording ledger).
 type w45Ledger struct {
@@ -346,7 +330,19 @@ func TestValidateDownloadedMediaW45_ReturnsHandleIdentity(t *testing.T) {
 	provenance := installedIdentityFromFileInfo(info)
 	require.True(t, provenance.known, "the validated record freezes into a usable provenance snapshot")
 
-	_, _, err = validateDownloadedMedia(w45StatFailFS{Fs: fs}, "/tmp-dl", "", "/out/cover.jpg")
+	_, _, err = validateDownloadedMedia(&hookFS{
+		Fs: fs,
+		open: func(name string) (afero.File, error) {
+			file, oerr := fs.Open(name)
+			if oerr != nil {
+				return nil, oerr
+			}
+			return &hookFile{
+				File: file,
+				stat: func() (os.FileInfo, error) { return nil, errW45Stat },
+			}, nil
+		},
+	}, "/tmp-dl", "", "/out/cover.jpg")
 	require.ErrorContains(t, err, "failed to stat downloaded file")
 	require.ErrorIs(t, err, errW45Stat)
 }

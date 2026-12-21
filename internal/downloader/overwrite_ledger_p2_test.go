@@ -107,15 +107,16 @@ func (l *armedTestLedger) get() []replacementRecord {
 // rejectStagedRenameFS rejects every rename FROM a staged temp name — it
 // models a disk that tolerates the backup aside but refuses the final byte
 // swap (the restore path must engage).
-type rejectStagedRenameFS struct {
-	afero.Fs
-}
-
-func (f rejectStagedRenameFS) Rename(oldname, newname string) error {
-	if strings.HasSuffix(oldname, ".tmp") {
-		return errors.New("staged install rejected")
+func newRejectStagedRenameFS(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if strings.HasSuffix(oldname, ".tmp") {
+				return errors.New("staged install rejected")
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // --- P3 named contract tests (discipline landing) ---
@@ -402,16 +403,6 @@ func TestDownload_ConfirmAndReleaseBothFail_BackupSurvivesRollback(t *testing.T)
 	assert.Equal(t, old, data)
 }
 
-// stagedWedgeFS fails OpenFile on downloader restore-staging paths.
-type stagedWedgeFS struct{ afero.Fs }
-
-func (f stagedWedgeFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, ".dlrstr.") {
-		return nil, errors.New("staged wedge")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
 type confirmAndReleaseFailingLedger struct {
 	*armedTestLedger
 	err error
@@ -430,7 +421,16 @@ func TestCopyBackupToDest_ErrorsSurface(t *testing.T) {
 	require.Error(t, copyBackupToDest(fs, "/missing.backup", "/dest"))
 
 	require.NoError(t, afero.WriteFile(fs, "/b.bin", []byte("x"), 0o644))
-	wedged := stagedWedgeFS{Fs: afero.NewMemMapFs()}
+	wedgedBase := afero.NewMemMapFs()
+	wedged := &hookFS{
+		Fs: wedgedBase,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(name, ".dlrstr.") {
+				return nil, errors.New("staged wedge")
+			}
+			return wedgedBase.OpenFile(name, flag, perm)
+		},
+	}
 	require.NoError(t, afero.WriteFile(wedged, "/b.bin", []byte("x"), 0o644))
 	require.Error(t, copyBackupToDest(wedged, "/b.bin", "/d"), "staged-open failure surfaces")
 	// The staged artifact is cleaned up on error.
@@ -460,7 +460,15 @@ func TestDownload_OverwriteAsideFailureRefusesDestroy(t *testing.T) {
 	dest := "/output/ASF-poster.jpg"
 	old := []byte("old")
 	require.NoError(t, afero.WriteFile(base, dest, old, 0644))
-	fs := rejectSpecificRenameFS{Fs: base, blockSrc: dest}
+	fs := &hookFS{
+		Fs: base,
+		rename: func(src, dst string) error {
+			if strings.Contains(src, dest) || strings.Contains(dst, dest) {
+				return errors.New("rename wedged")
+			}
+			return base.Rename(src, dst)
+		},
+	}
 	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
 	rec := &armedTestLedger{}
 	_, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true, nil,
@@ -471,18 +479,6 @@ func TestDownload_OverwriteAsideFailureRefusesDestroy(t *testing.T) {
 	require.NoError(t, rerr)
 	assert.Equal(t, old, got, "pre-existing bytes intact after the refused swap")
 	assert.Empty(t, rec.get(), "nothing journaled when the set-aside failed")
-}
-
-type rejectSpecificRenameFS struct {
-	afero.Fs
-	blockSrc string
-}
-
-func (f rejectSpecificRenameFS) Rename(src, dst string) error {
-	if strings.Contains(src, f.blockSrc) || strings.Contains(dst, f.blockSrc) {
-		return errors.New("rename wedged")
-	}
-	return f.Fs.Rename(src, dst)
 }
 
 // codex P3 R17-2 side: a destination that IS a directory must be refused —
@@ -610,7 +606,15 @@ func TestOverwrite_StatErrorLeg(t *testing.T) {
 	require.NoError(t, base.MkdirAll("/output", 0o755))
 	require.NoError(t, afero.WriteFile(base, dest, []byte("x"), 0o644))
 
-	fst := &statErrFS{Fs: base, victim: dest}
+	fst := &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if name == dest {
+				return nil, os.ErrPermission
+			}
+			return base.Stat(name)
+		},
+	}
 	d := NewDownloader(nil, fst, &Config{DownloadCover: true}, nil)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -627,18 +631,6 @@ func TestOverwrite_StatErrorLeg(t *testing.T) {
 	assert.Equal(t, []byte("x"), content, "untouched")
 }
 
-type statErrFS struct {
-	afero.Fs
-	victim string
-}
-
-func (f *statErrFS) Stat(name string) (os.FileInfo, error) {
-	if name == f.victim {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.Stat(name)
-}
-
 // Confirm-fail + copy rollback staging failure: compound message surfaces.
 func TestDownload_ConfirmRollbackBothLegs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -651,7 +643,15 @@ func TestDownload_ConfirmRollbackBothLegs(t *testing.T) {
 	dest := "/output/CRL-poster.jpg"
 	require.NoError(t, afero.WriteFile(base, dest, []byte("old"), 0o644))
 
-	fst := &statErrFailPlusRename{Fs: base, stagedDst: dest + ".dlrstr."}
+	fst := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.HasPrefix(name, dest+".dlrstr.") {
+				return nil, errors.New("wedge")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	d := NewDownloader(server.Client(), fst, &Config{DownloadCover: true}, nil)
 	rec := &confirmAndReleaseFailingLedger{armedTestLedger: &armedTestLedger{}, err: errors.New("db")}
 
@@ -660,18 +660,6 @@ func TestDownload_ConfirmRollbackBothLegs(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "install-confirm failed")
 	require.Contains(t, err.Error(), "rollback restore failed")
-}
-
-type statErrFailPlusRename struct {
-	afero.Fs
-	stagedDst string
-}
-
-func (f *statErrFailPlusRename) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.HasPrefix(name, f.stagedDst) {
-		return nil, errors.New("wedge")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 // The cancel-respect legs with redirected async work: the entire rollback chain terminates the leg.

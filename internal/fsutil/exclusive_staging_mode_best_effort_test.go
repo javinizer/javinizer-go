@@ -9,15 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type chmodErrnoFs struct {
-	afero.Fs
-	errno error
-}
-
-func (f chmodErrnoFs) Chmod(name string, _ os.FileMode) error {
-	return &os.PathError{Op: "chmod", Path: name, Err: f.errno}
-}
-
 func TestCreateExclusiveStagingFileModeBestEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -32,7 +23,12 @@ func TestCreateExclusiveStagingFileModeBestEffort(t *testing.T) {
 		{"strict EPERM", syscall.EPERM, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fs := chmodErrnoFs{Fs: afero.NewMemMapFs(), errno: tc.errno}
+			fs := &hookFS{
+				Fs: afero.NewMemMapFs(),
+				chmod: func(name string, _ os.FileMode) error {
+					return &os.PathError{Op: "chmod", Path: name, Err: tc.errno}
+				},
+			}
 			create := CreateExclusiveStagingFile
 			if tc.bestEffort {
 				create = CreateExclusiveStagingFileModeBestEffort

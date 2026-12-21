@@ -26,31 +26,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// w59SwapOnLstatFs swaps the first .tmp-staged name it sees via Lstat with
-// the foreign plant — the deterministic form of a directory writer winning
-// the validation→cleanup window. validateDownloadedMedia reads through the
-// OPEN handle (fstat, never a path Lstat) and installOverwriting's skip path
-// never Lstats the staged name, so the first path Lstat of tempPath is the
-// cleanup's SameFile gate.
-type w59SwapOnLstatFs struct {
-	afero.Fs
-	plant []byte
-	fired atomic.Bool
-}
-
-func (f *w59SwapOnLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if strings.HasSuffix(name, ".tmp") && f.fired.CompareAndSwap(false, true) {
-		if err := afero.WriteFile(f.Fs, name, f.plant, 0o600); err != nil {
-			return nil, false, err
-		}
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 // A swap after skip preserves the foreign occupant at tempPath byte-intact
 // and the download outcome's accounting stays the skip shape — pre-wave-59
 // the pathname Remove deleted it.
@@ -65,7 +40,22 @@ func TestDownloadW59_SkipCleanupPreservesForeignOccupantAtTempPath(t *testing.T)
 	require.NoError(t, afero.WriteFile(base, dest, []byte("existing artwork"), 0o644))
 
 	plant := []byte("foreign-plant-occupant")
-	fs := &w59SwapOnLstatFs{Fs: base, plant: plant}
+	var fired atomic.Bool
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		lstat: func(name string) (os.FileInfo, bool, error) {
+			if strings.HasSuffix(name, ".tmp") && fired.CompareAndSwap(false, true) {
+				if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
+					return nil, false, err
+				}
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -77,7 +67,7 @@ func TestDownloadW59_SkipCleanupPreservesForeignOccupantAtTempPath(t *testing.T)
 	require.True(t, result.Skipped, "the unarmed-ledger install skipped")
 	require.False(t, result.Downloaded)
 	require.Equal(t, dest, result.LocalPath)
-	require.True(t, fs.fired.Load(), "the skip-cleanup SameFile gate must have Lstat'd the staged name")
+	require.True(t, fired.Load(), "the skip-cleanup SameFile gate must have Lstat'd the staged name")
 
 	// The foreign occupant at the staged tempPath survived byte-intact —
 	// pre-wave-59 the pathname Remove would have deleted it.

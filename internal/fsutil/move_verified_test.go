@@ -540,24 +540,21 @@ func assertVerifiedTakeCompletedClassStripped(t *testing.T) {
 	assert.Equal(t, 1, claims)
 }
 
-// exdevHookFS fails the claim→destination no-replace rename with EXDEV,
-// routing the verified move onto its cross-device copy leg.
-type exdevHookFS struct {
-	afero.Fs
-	dst  string
-	fire bool
-}
-
-func (f *exdevHookFS) Rename(oldname, newname string) error {
-	if f.fire && filepath.Clean(newname) == filepath.Clean(f.dst) && strings.Contains(oldname, ".vac.") {
-		return fmt.Errorf("simulated cross-device link: %w", syscall.EXDEV)
+func newExdevHookFS(base afero.Fs, dst string) *hookFS {
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dst) && strings.Contains(oldname, ".vac.") {
+				return fmt.Errorf("simulated cross-device link: %w", syscall.EXDEV)
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 func TestMoveFileNoReplaceVerifiedCrossDevicePublishesAdmitted(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	fs := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	fs := newExdevHookFS(base, dst)
 	proof, _ := verifyProofOf(t, base, src)
 	require.NoError(t, MoveFileNoReplaceVerified(fs, src, dst, proof))
 	got, err := afero.ReadFile(base, dst)
@@ -570,7 +567,7 @@ func TestMoveFileNoReplaceVerifiedCrossDevicePublishesAdmitted(t *testing.T) {
 
 func TestMoveFileNoReplaceVerifiedCrossDeviceCopyFailureRestores(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	exdev := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	exdev := newExdevHookFS(base, dst)
 	fs := &verifyHookFS{Fs: exdev, openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
 		if strings.Contains(name, ".nrstg.") {
 			return nil, errors.New("staging draw denied")
@@ -590,7 +587,7 @@ func TestMoveFileNoReplaceVerifiedCrossDeviceCopyFailureRestores(t *testing.T) {
 
 func TestMoveFileNoReplaceVerifiedCrossDeviceClaimOpenFailureRestores(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	exdev := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	exdev := newExdevHookFS(base, dst)
 	fs := &verifyHookFS{Fs: exdev, open: func(name string) (afero.File, error) {
 		if strings.Contains(name, ".vac.") {
 			return nil, errors.New("claim open denied")
@@ -608,14 +605,14 @@ func TestMoveFileNoReplaceVerifiedCrossDeviceClaimOpenFailureRestores(t *testing
 
 func TestMoveFileNoReplaceVerifiedCrossDeviceClaimStatFailureRestores(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	exdev := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	exdev := newExdevHookFS(base, dst)
 	fs := &verifyHookFS{Fs: exdev, open: func(name string) (afero.File, error) {
 		if strings.Contains(name, ".vac.") {
 			fh, err := exdev.Open(name)
 			if err != nil {
 				return nil, err
 			}
-			return &statFailFile{File: fh}, nil
+			return newStatFailFile(fh), nil
 		}
 		return exdev.Open(name)
 	}}
@@ -630,7 +627,7 @@ func TestMoveFileNoReplaceVerifiedCrossDeviceClaimStatFailureRestores(t *testing
 
 func TestMoveFileNoReplaceVerifiedCrossDeviceClaimProofRefusalRestores(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	fs := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	fs := newExdevHookFS(base, dst)
 	proof, _ := verifyProofOf(t, base, src)
 	calls := 0
 	flipping := VerifiedSourceProof(func(path string, info os.FileInfo) error {
@@ -658,7 +655,7 @@ func TestMoveFileNoReplaceVerifiedCrossDeviceClaimProofRefusalRestores(t *testin
 func TestMoveFileNoReplaceVerifiedCrossDeviceMidStreamMutationRestores(t *testing.T) {
 	base, src, dst, _ := verifyFixture(t)
 	mutant := []byte(strings.Repeat("post-admission in-place rewrite ", 64))
-	exdev := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	exdev := newExdevHookFS(base, dst)
 	mut := &midStreamMutator{fs: base, body: mutant, quota: 2}
 	fs := &verifyHookFS{Fs: exdev, open: func(name string) (afero.File, error) {
 		if strings.Contains(name, ".vac.") {
@@ -683,7 +680,7 @@ func TestMoveFileNoReplaceVerifiedCrossDeviceMidStreamMutationRestores(t *testin
 // matching MoveFileNoReplace's cross-device cleanup refusal.
 func TestMoveFileNoReplaceVerifiedCrossDeviceCleanupRefusalCompleted(t *testing.T) {
 	base, src, dst, body := verifyFixture(t)
-	exdev := &exdevHookFS{Fs: base, dst: dst, fire: true}
+	exdev := newExdevHookFS(base, dst)
 	fs := &verifyHookFS{Fs: exdev, openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
 		if strings.Count(name, ".vac.") >= 2 {
 			return nil, errors.New("terminal draw denied")
@@ -758,7 +755,7 @@ func TestCopyFileNoReplaceVerifiedHandleStatFailure(t *testing.T) {
 	fs := &verifyHookFS{Fs: base, open: func(name string) (afero.File, error) {
 		fh, err := base.Open(name)
 		if err == nil && filepath.Clean(name) == filepath.Clean(src) {
-			return &statFailFile{File: fh}, nil
+			return newStatFailFile(fh), nil
 		}
 		return fh, err
 	}}

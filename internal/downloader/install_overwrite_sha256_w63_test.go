@@ -49,7 +49,7 @@ func TestW63_CaptureReplacementBackupFacts_SHA256(t *testing.T) {
 func TestW63_CaptureReplacementBackupFacts_OpenFail(t *testing.T) {
 	base := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(base, "/w63/backup", []byte("payload"), 0o644))
-	fs := w48OpenFileFailFs{Fs: base, err: errors.New("w63 open wedge")}
+	fs := newW48OpenFileFailFs(base, errors.New("w63 open wedge"))
 
 	_, err := captureReplacementBackupFacts(fs, "/w63/backup")
 	require.Error(t, err, "an open failure fails the capture closed")

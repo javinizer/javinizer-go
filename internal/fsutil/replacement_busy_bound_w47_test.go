@@ -36,158 +36,75 @@ func w47OSDir(t *testing.T) (afero.Fs, string) {
 	return afero.NewOsFs(), t.TempDir()
 }
 
-// w47StatWedgeFs replays ONE mutation into the first Stat call whose name
-// matches match() — the deterministic form of a directory writer winning a
-// verify→remove window.
-type w47StatWedgeFs struct {
-	afero.Fs
-	match func(string) bool
-	fire  func(afero.Fs) error
-	fired atomic.Bool
+func newW47StatWedgeFs(base afero.Fs, match func(string) bool, fire func(afero.Fs) error) (*hookFS, *atomic.Bool) {
+	var fired atomic.Bool
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if match(name) && fired.CompareAndSwap(false, true) {
+				if err := fire(base); err != nil {
+					return nil, err
+				}
+			}
+			return base.Stat(name)
+		},
+	}, &fired
 }
 
-func (f *w47StatWedgeFs) Stat(name string) (os.FileInfo, error) {
-	if f.match(name) && f.fired.CompareAndSwap(false, true) {
-		if err := f.fire(f.Fs); err != nil {
-			return nil, err
-		}
-	}
-	return f.Fs.Stat(name)
-}
-
-// w47StatFailOnceFs fails the first matched Stat with err — the indeterminate
-// lookup leg.
-type w47StatFailOnceFs struct {
-	afero.Fs
-	match func(string) bool
-	err   error
-	fired atomic.Bool
-}
-
-func (f *w47StatFailOnceFs) Stat(name string) (os.FileInfo, error) {
-	if f.match(name) && f.fired.CompareAndSwap(false, true) {
-		return nil, f.err
-	}
-	return f.Fs.Stat(name)
-}
-
-// w47ConfirmFired is the test-side arm check shared by every wedge below.
-func (f *w47StatWedgeFs) w47ConfirmFired(t *testing.T, what string) {
-	t.Helper()
-	require.True(t, f.fired.Load(), "the wedge must have replayed %s", what)
-}
-
-// w47RacerOnRemoveFs installs a racer's marker at target immediately after
-// the wave-59 bound unlink's vacate rename frees it (the release→restore
-// window of the takeover return): the vacate Rename(target, ".vac.") moves
-// the placeholder off the name, and the racer claims the freed name before
-// the restore's no-replace publish can land.
-type w47RacerOnRemoveFs struct {
-	afero.Fs
-	target string
-	racer  []byte
-	fired  atomic.Bool
-}
-
-func (f *w47RacerOnRemoveFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && oldname == f.target && strings.Contains(newname, ".vac.") && f.fired.CompareAndSwap(false, true) {
-		_ = afero.WriteFile(f.Fs, f.target, f.racer, 0o600)
-	}
-	return err
-}
-
-// w47ClaimWedgeFs drives AcquireReplacementBusy's claim legs: the O_EXCL
-// marker claim returns a file with the configured write/stat behavior, and
-// the optional Stat wedge replays a mid-cleanup mutation of the marker name.
-type w47ClaimWedgeFs struct {
-	afero.Fs
-	writeErr error
-	statErr  error
-	plant    []byte // non-nil: swap the marker for these bytes at the cleanup lookup
-	vanish   bool   // remove the marker at the cleanup lookup instead
-	lookup   atomic.Bool
-}
-
-func (f *w47ClaimWedgeFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if flag&os.O_EXCL != 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
-		return &w47ClaimWedgeFile{File: file, fs: f}, nil
-	}
-	return file, nil
-}
-
-func (f *w47ClaimWedgeFs) Stat(name string) (os.FileInfo, error) {
-	if strings.HasSuffix(name, ReplacementBusySuffix) && (f.plant != nil || f.vanish) && f.lookup.CompareAndSwap(false, true) {
-		if f.vanish {
-			if err := f.Fs.Remove(name); err != nil && !os.IsNotExist(err) {
+func newW47StatFailOnceFs(base afero.Fs, match func(string) bool, err error) *hookFS {
+	var fired atomic.Bool
+	return &hookFS{
+		Fs: base,
+		stat: func(name string) (os.FileInfo, error) {
+			if match(name) && fired.CompareAndSwap(false, true) {
 				return nil, err
 			}
-		} else if err := afero.WriteFile(f.Fs, name, f.plant, 0o600); err != nil {
-			return nil, err
-		}
+			return base.Stat(name)
+		},
 	}
-	return f.Fs.Stat(name)
 }
 
-type w47ClaimWedgeFile struct {
-	afero.File
-	fs *w47ClaimWedgeFs
-}
-
-func (f *w47ClaimWedgeFile) WriteString(s string) (int, error) {
-	if f.fs.writeErr != nil {
-		return 0, f.fs.writeErr
-	}
-	return f.File.WriteString(s)
-}
-
-func (f *w47ClaimWedgeFile) Stat() (os.FileInfo, error) {
-	if f.fs.statErr != nil {
-		return nil, f.fs.statErr
-	}
-	return f.File.Stat()
-}
-
-// w47ObserveWedgeFs fails the takeover file's Stat or Read through the
-// observe descriptor.
-type w47ObserveWedgeFs struct {
-	afero.Fs
-	statErr error
-	readErr error
-}
-
-func (f *w47ObserveWedgeFs) Open(name string) (afero.File, error) {
-	file, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if strings.Contains(name, ".takeover-") {
-		return &w47ObserveWedgeFile{File: file, fs: f}, nil
-	}
-	return file, nil
-}
-
-type w47ObserveWedgeFile struct {
-	afero.File
-	fs *w47ObserveWedgeFs
-}
-
-func (f *w47ObserveWedgeFile) Stat() (os.FileInfo, error) {
-	if f.fs.statErr != nil {
-		return nil, f.fs.statErr
-	}
-	return f.File.Stat()
-}
-
-func (f *w47ObserveWedgeFile) Read(b []byte) (int, error) {
-	if f.fs.readErr != nil {
-		return 0, f.fs.readErr
-	}
-	return f.File.Read(b)
+func newW47ClaimWedgeFs(base afero.Fs, writeErr, statErr error, plant []byte, vanish bool) (*hookFS, *atomic.Bool) {
+	var lookup atomic.Bool
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if flag&os.O_EXCL != 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
+				return &hookFile{
+					File: file,
+					writeString: func(s string) (int, error) {
+						if writeErr != nil {
+							return 0, writeErr
+						}
+						return file.WriteString(s)
+					},
+					stat: func() (os.FileInfo, error) {
+						if statErr != nil {
+							return nil, statErr
+						}
+						return file.Stat()
+					},
+				}, nil
+			}
+			return file, nil
+		},
+		stat: func(name string) (os.FileInfo, error) {
+			if strings.HasSuffix(name, ReplacementBusySuffix) && (plant != nil || vanish) && lookup.CompareAndSwap(false, true) {
+				if vanish {
+					if err := base.Remove(name); err != nil && !os.IsNotExist(err) {
+						return nil, err
+					}
+				} else if err := afero.WriteFile(base, name, plant, 0o600); err != nil {
+					return nil, err
+				}
+			}
+			return base.Stat(name)
+		},
+	}, &lookup
 }
 
 // w47TakeoverMatch matches the dynamically-named takeover sibling.
@@ -210,29 +127,24 @@ func TestReplacementBusyW47_ReclaimPlantInRemoveWindowPreserved(t *testing.T) {
 
 	plant := w47PlantBytes()
 	// swap wedge: rewrite the takeover file in the remove-adjacency lookup.
-	swap := &w47StatWedgeFs{
-		Fs:    base,
-		match: w47TakeoverMatch,
-		fire: func(f afero.Fs) error {
-			// locate the single takeover file in the directory and plant over it
-			entries, rerr := afero.ReadDir(f, dir)
-			if rerr != nil {
-				return rerr
+	swap, swapFired := newW47StatWedgeFs(base, w47TakeoverMatch, func(f afero.Fs) error {
+		entries, rerr := afero.ReadDir(f, dir)
+		if rerr != nil {
+			return rerr
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".takeover-") {
+				return afero.WriteFile(f, filepath.Join(dir, e.Name()), plant, 0o600)
 			}
-			for _, e := range entries {
-				if strings.Contains(e.Name(), ".takeover-") {
-					return afero.WriteFile(f, filepath.Join(dir, e.Name()), plant, 0o600)
-				}
-			}
-			return errors.New("no takeover file found")
-		},
-	}
+		}
+		return errors.New("no takeover file found")
+	})
 
 	_, err := AcquireReplacementBusy(swap, dest)
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrTakeAsideForeign,
 		"the bound reclaim refuses a swapped takeover instead of deleting it")
-	require.True(t, swap.fired.Load(), "the remove-window wedge must have fired")
+	require.True(t, swapFired.Load(), "the remove-window wedge must have fired")
 
 	entries, rerr := afero.ReadDir(base, dir)
 	require.NoError(t, rerr)
@@ -257,22 +169,18 @@ func TestReplacementBusyW47_ReclaimVanishedTakeoverCompletesAcquire(t *testing.T
 	writeW28StaleMarker(t, base, dest)
 	setW28DeadProbe(t)
 
-	vanish := &w47StatWedgeFs{
-		Fs:    base,
-		match: w47TakeoverMatch,
-		fire: func(f afero.Fs) error {
-			entries, rerr := afero.ReadDir(f, "/out/w47-reclaim-vanish")
-			if rerr != nil {
-				return rerr
+	vanish, _ := newW47StatWedgeFs(base, w47TakeoverMatch, func(f afero.Fs) error {
+		entries, rerr := afero.ReadDir(f, "/out/w47-reclaim-vanish")
+		if rerr != nil {
+			return rerr
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".takeover-") {
+				return f.Remove("/out/w47-reclaim-vanish/" + e.Name())
 			}
-			for _, e := range entries {
-				if strings.Contains(e.Name(), ".takeover-") {
-					return f.Remove("/out/w47-reclaim-vanish/" + e.Name())
-				}
-			}
-			return errors.New("no takeover file found")
-		},
-	}
+		}
+		return errors.New("no takeover file found")
+	})
 
 	release, err := AcquireReplacementBusy(vanish, dest)
 	require.NoError(t, err, "a takeover that vanished before the bound unlink is the completed cleanup")
@@ -291,7 +199,7 @@ func TestReplacementBusyW47_ReclaimIndeterminateLookupFailsClosed(t *testing.T) 
 	setW28DeadProbe(t)
 
 	statErr := errors.New("takeover lookup wedged")
-	wedge := &w47StatFailOnceFs{Fs: base, match: w47TakeoverMatch, err: statErr}
+	wedge := newW47StatFailOnceFs(base, w47TakeoverMatch, statErr)
 	_, err := AcquireReplacementBusy(wedge, dest)
 	require.ErrorIs(t, err, statErr)
 
@@ -325,7 +233,33 @@ func TestReplacementBusyW47_TakeoverObserveLegsFailClosed(t *testing.T) {
 			writeW28StaleMarker(t, base, dest)
 			setW28DeadProbe(t)
 
-			wedge := &w47ObserveWedgeFs{Fs: base, statErr: tc.statErr, readErr: tc.readErr}
+			wedge := &hookFS{
+				Fs: base,
+				open: func(name string) (afero.File, error) {
+					file, err := base.Open(name)
+					if err != nil {
+						return nil, err
+					}
+					if strings.Contains(name, ".takeover-") {
+						return &hookFile{
+							File: file,
+							stat: func() (os.FileInfo, error) {
+								if tc.statErr != nil {
+									return nil, tc.statErr
+								}
+								return file.Stat()
+							},
+							read: func(b []byte) (int, error) {
+								if tc.readErr != nil {
+									return 0, tc.readErr
+								}
+								return file.Read(b)
+							},
+						}, nil
+					}
+					return file, nil
+				},
+			}
 			_, err := AcquireReplacementBusy(wedge, dest)
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "read replacement busy takeover marker")
@@ -346,7 +280,7 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 		dest := filepath.Join(dir, "poster.jpg")
 		path := ReplacementBusyPath(dest)
 		plant := w47PlantBytes()
-		fs := &w47ClaimWedgeFs{Fs: base, writeErr: writeErr, plant: plant}
+		fs, lookup := newW47ClaimWedgeFs(base, writeErr, nil, plant, false)
 
 		var logs bytes.Buffer
 		restoreLog := logging.SetOutput(&logs)
@@ -354,7 +288,7 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 
 		_, err := AcquireReplacementBusy(fs, dest)
 		require.ErrorIs(t, err, writeErr)
-		require.True(t, fs.lookup.Load(), "the cleanup lookup wedge must have fired")
+		require.True(t, lookup.Load(), "the cleanup lookup wedge must have fired")
 		got, gerr := afero.ReadFile(base, path)
 		require.NoError(t, gerr)
 		require.Equal(t, plant, got, "the swapped-in foreign marker keeps its bytes")
@@ -366,7 +300,7 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 		dest := "/out/w47-claim-vanish/poster.jpg"
 		require.NoError(t, base.MkdirAll("/out/w47-claim-vanish", 0o755))
 		path := ReplacementBusyPath(dest)
-		fs := &w47ClaimWedgeFs{Fs: base, writeErr: writeErr, vanish: true}
+		fs, _ := newW47ClaimWedgeFs(base, writeErr, nil, nil, true)
 
 		_, err := AcquireReplacementBusy(fs, dest)
 		require.ErrorIs(t, err, writeErr)
@@ -380,14 +314,9 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 		require.NoError(t, base.MkdirAll("/out/w47-claim-ind", 0o755))
 		path := ReplacementBusyPath(dest)
 		plant := w47PlantBytes()
-		fs := &w47ClaimWedgeFs{Fs: base, writeErr: writeErr, plant: plant}
-		// First cleanup lookup replays an IO failure instead of a swap.
-		fs.lookup.Store(true) // disarm the swap arm for this leg
-		failArm := &w47StatFailOnceFs{
-			Fs:    fs,
-			match: func(name string) bool { return strings.HasSuffix(name, ReplacementBusySuffix) },
-			err:   errors.New("cleanup lookup wedged"),
-		}
+		fs, lookup := newW47ClaimWedgeFs(base, writeErr, nil, plant, false)
+		lookup.Store(true)
+		failArm := newW47StatFailOnceFs(fs, func(name string) bool { return strings.HasSuffix(name, ReplacementBusySuffix) }, errors.New("cleanup lookup wedged"))
 		var logs bytes.Buffer
 		restoreLog := logging.SetOutput(&logs)
 		t.Cleanup(restoreLog)
@@ -405,7 +334,7 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 		require.NoError(t, base.MkdirAll("/out/w47-claim-stat", 0o755))
 		path := ReplacementBusyPath(dest)
 		statErr := errors.New("claim handle stat wedged")
-		fs := &w47ClaimWedgeFs{Fs: base, writeErr: writeErr, statErr: statErr}
+		fs, _ := newW47ClaimWedgeFs(base, writeErr, statErr, nil, false)
 
 		var logs bytes.Buffer
 		restoreLog := logging.SetOutput(&logs)
@@ -423,7 +352,7 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 		dest := "/out/w47-claim-statleg/poster.jpg"
 		require.NoError(t, base.MkdirAll("/out/w47-claim-statleg", 0o755))
 		statErr := errors.New("claim pre-close stat wedged")
-		fs := &w47ClaimWedgeFs{Fs: base, statErr: statErr}
+		fs, _ := newW47ClaimWedgeFs(base, nil, statErr, nil, false)
 
 		_, err := AcquireReplacementBusy(fs, dest)
 		require.ErrorIs(t, err, statErr)
@@ -431,41 +360,32 @@ func TestReplacementBusyW47_ClaimFailureCleanupLegs(t *testing.T) {
 	})
 }
 
-// w47PlaceholderStatFs drives the takeover-return placeholder identity
-// capture legs: the O_EXCL placeholder returns a file whose Stat (and
-// optionally Close) fails.
-type w47PlaceholderStatFs struct {
-	afero.Fs
-	statErr  error
-	closeErr error
-}
-
-func (f *w47PlaceholderStatFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
+func newW47PlaceholderStatFs(base afero.Fs, statErr, closeErr error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if flag&os.O_EXCL != 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
+				return &hookFile{
+					File: file,
+					stat: func() (os.FileInfo, error) {
+						if statErr != nil {
+							return nil, statErr
+						}
+						return file.Stat()
+					},
+					close: func() error {
+						_ = file.Close()
+						return closeErr
+					},
+				}, nil
+			}
+			return file, nil
+		},
 	}
-	if flag&os.O_EXCL != 0 && strings.HasSuffix(name, ReplacementBusySuffix) {
-		return &w47PlaceholderStatFile{File: file, fs: f}, nil
-	}
-	return file, nil
-}
-
-type w47PlaceholderStatFile struct {
-	afero.File
-	fs *w47PlaceholderStatFs
-}
-
-func (f *w47PlaceholderStatFile) Stat() (os.FileInfo, error) {
-	if f.fs.statErr != nil {
-		return nil, f.fs.statErr
-	}
-	return f.File.Stat()
-}
-
-func (f *w47PlaceholderStatFile) Close() error {
-	_ = f.File.Close()
-	return f.fs.closeErr
 }
 
 // Takeover return: a placeholder whose identity cannot be captured is never
@@ -489,7 +409,7 @@ func TestReplacementBusyW47_ReturnTakeoverPlaceholderStatFailure(t *testing.T) {
 		restoreLog := logging.SetOutput(&logs)
 		t.Cleanup(restoreLog)
 
-		fs := &w47PlaceholderStatFs{Fs: base, statErr: statErr}
+		fs := newW47PlaceholderStatFs(base, statErr, nil)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, statErr)
 		require.ErrorContains(t, err, "stat replacement busy restore placeholder")
@@ -513,7 +433,7 @@ func TestReplacementBusyW47_ReturnTakeoverPlaceholderStatFailure(t *testing.T) {
 		content := []byte("pid=123,time=456")
 		require.NoError(t, afero.WriteFile(base, takeover, content, 0o600))
 
-		fs := &w47PlaceholderStatFs{Fs: base, statErr: statErr, closeErr: closeErr}
+		fs := newW47PlaceholderStatFs(base, statErr, closeErr)
 		err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 		require.ErrorIs(t, err, closeErr)
 		require.ErrorContains(t, err, "close replacement busy restore placeholder")
@@ -533,17 +453,13 @@ func TestReplacementBusyW47_ReturnTakeoverPlaceholderSwapQuarantines(t *testing.
 	require.NoError(t, afero.WriteFile(base, takeover, content, 0o600))
 
 	foreign := w47PlantBytes()
-	swap := &w47StatWedgeFs{
-		Fs:    base,
-		match: func(name string) bool { return name == path },
-		fire: func(f afero.Fs) error {
-			return afero.WriteFile(f, path, foreign, 0o600)
-		},
-	}
+	swap, swapFired := newW47StatWedgeFs(base, func(name string) bool { return name == path }, func(f afero.Fs) error {
+		return afero.WriteFile(f, path, foreign, 0o600)
+	})
 
 	err := replacementBusyReturnTakeover(swap, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.NoError(t, err, "the takeover bytes are preserved in quarantine — the failure is the foreign claim's, not ours")
-	require.True(t, swap.fired.Load(), "the placeholder-swap wedge must have fired")
+	require.True(t, swapFired.Load(), "the placeholder-swap wedge must have fired")
 
 	got, gerr := afero.ReadFile(base, path)
 	require.NoError(t, gerr)
@@ -579,11 +495,21 @@ func TestReplacementBusyW47_ReturnTakeoverRacerWinQuarantines(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, takeover, content, 0o600))
 
 	racer := w47PlantBytes()
-	wedge := &w47RacerOnRemoveFs{Fs: base, target: path, racer: racer}
+	var fired atomic.Bool
+	wedge := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && oldname == path && strings.Contains(newname, ".vac.") && fired.CompareAndSwap(false, true) {
+				_ = afero.WriteFile(base, path, racer, 0o600)
+			}
+			return err
+		},
+	}
 
 	err := replacementBusyReturnTakeover(wedge, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.NoError(t, err, "the racer's live marker wins; the takeover bytes are quarantined")
-	require.True(t, wedge.fired.Load(), "the racer window wedge must have fired")
+	require.True(t, fired.Load(), "the racer window wedge must have fired")
 
 	got, gerr := afero.ReadFile(base, path)
 	require.NoError(t, gerr)
@@ -605,47 +531,6 @@ func TestReplacementBusyW47_ReturnTakeoverRacerWinQuarantines(t *testing.T) {
 	require.True(t, foundQuarantine)
 }
 
-// w47RefusalCloseFailFs combines a failing placeholder Close with a racer
-// planted inside the release→restore window: the publish refuses (typed
-// collision), the takeover bytes still ride to quarantine, and the close
-// error keeps dominating the surfacing (the w17 contract).
-type w47RefusalCloseFailFs struct {
-	afero.Fs
-	closeErr error
-	target   string
-	racer    []byte
-	raced    atomic.Bool
-}
-
-func (f *w47RefusalCloseFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	if flag&os.O_EXCL != 0 && name == f.target {
-		return &w47RefusalCloseFailFile{File: file, fs: f}, nil
-	}
-	return file, nil
-}
-
-func (f *w47RefusalCloseFailFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && oldname == f.target && strings.Contains(newname, ".vac.") && f.raced.CompareAndSwap(false, true) {
-		_ = afero.WriteFile(f.Fs, f.target, f.racer, 0o600)
-	}
-	return err
-}
-
-type w47RefusalCloseFailFile struct {
-	afero.File
-	fs *w47RefusalCloseFailFs
-}
-
-func (f *w47RefusalCloseFailFile) Close() error {
-	_ = f.File.Close()
-	return f.fs.closeErr
-}
-
 func TestReplacementBusyW47_ReturnTakeoverRefusalCloseFailSurfacesClose(t *testing.T) {
 	base := afero.NewMemMapFs()
 	dir := "/out/w47-return-refusalclose"
@@ -658,12 +543,38 @@ func TestReplacementBusyW47_ReturnTakeoverRefusalCloseFailSurfacesClose(t *testi
 
 	closeErr := errors.New("placeholder close wedged")
 	racer := w47PlantBytes()
-	wedge := &w47RefusalCloseFailFs{Fs: base, closeErr: closeErr, target: path, racer: racer}
+	var raced atomic.Bool
+	wedge := &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if flag&os.O_EXCL != 0 && name == path {
+				return &hookFile{
+					File: file,
+					close: func() error {
+						_ = file.Close()
+						return closeErr
+					},
+				}, nil
+			}
+			return file, nil
+		},
+		rename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && oldname == path && strings.Contains(newname, ".vac.") && raced.CompareAndSwap(false, true) {
+				_ = afero.WriteFile(base, path, racer, 0o600)
+			}
+			return err
+		},
+	}
 
 	err := replacementBusyReturnTakeover(wedge, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.ErrorIs(t, err, closeErr,
 		"the close error keeps dominating even when the restore refused on a window racer")
-	require.True(t, wedge.raced.Load(), "the racer wedge must have fired")
+	require.True(t, raced.Load(), "the racer wedge must have fired")
 
 	got, gerr := afero.ReadFile(base, path)
 	require.NoError(t, gerr)
@@ -700,7 +611,7 @@ func TestReplacementBusyW47_ReturnTakeoverWedgedReleaseQuarantines(t *testing.T)
 	// unlink, so the wedged remove targets the fresh ".vac." terminal name
 	// the vacate rename armed — w59TerminalRemoveFailFs learns that name
 	// (size-agnostic: the placeholder is 0 bytes).
-	wedge := &w59TerminalRemoveFailFs{Fs: base, err: removeErr, fail: 1}
+	wedge, _ := newW59TerminalRemoveFailFs(base, removeErr, 1)
 
 	err := replacementBusyReturnTakeover(wedge, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.NoError(t, err)
@@ -736,19 +647,15 @@ func TestReplacementBusyW47_QuarantineBoundRemoveRefusesSwap(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, takeover, content, 0o600))
 
 	plant := w47PlantBytes()
-	swap := &w47StatWedgeFs{
-		Fs:    base,
-		match: w47TakeoverMatch,
-		fire: func(f afero.Fs) error {
-			return afero.WriteFile(f, takeover, plant, 0o600)
-		},
-	}
+	swap, swapFired := newW47StatWedgeFs(base, w47TakeoverMatch, func(f afero.Fs) error {
+		return afero.WriteFile(f, takeover, plant, 0o600)
+	})
 
 	err := replacementBusyReturnTakeover(swap, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
 	require.ErrorContains(t, err, "remove replacement busy takeover marker after quarantine")
-	require.True(t, swap.fired.Load())
+	require.True(t, swapFired.Load())
 
 	got, gerr := afero.ReadFile(base, takeover)
 	require.NoError(t, gerr)

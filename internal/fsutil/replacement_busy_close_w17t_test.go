@@ -24,61 +24,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w17CloseFailFile fails Close with a fixed error after delegating to the
-// real close (the placeholder IS created; only its close reports failure).
-type w17CloseFailFile struct {
-	afero.File
-	err error
-}
-
-func (f *w17CloseFailFile) Close() error {
-	_ = f.File.Close()
-	return f.err
-}
-
-// w17PlaceholderWedgeFs wedges the takeover-return close path: Close failure
-// on the marker placeholder, an optional restore (rename) failure for the
-// takeover→path leg, and an optional terminal-remove failure (wave-59: the
-// bound unlink removes the placeholder via a fresh ".vac." terminal name, so
-// the wedge arms that name through the vacate rename and fails its remove).
-// Nil errors delegate.
-type w17PlaceholderWedgeFs struct {
-	afero.Fs
-	path       string
-	takeover   string
-	closeErr   error
-	restoreErr error
-	removeErr  error
-	armed      atomic.Value // string: the vacate-armed terminal name
-}
-
-func (f *w17PlaceholderWedgeFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
+func newW17PlaceholderWedgeFs(base afero.Fs, path, takeover string, closeErr, restoreErr, removeErr error) *hookFS {
+	var armed atomic.Value
+	return &hookFS{
+		Fs: base,
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			if closeErr != nil && name == path && flag&os.O_EXCL != 0 {
+				return &hookFile{
+					File: file,
+					close: func() error {
+						_ = file.Close()
+						return closeErr
+					},
+				}, nil
+			}
+			return file, nil
+		},
+		rename: func(oldpath, newpath string) error {
+			if restoreErr != nil && oldpath == takeover && newpath == path {
+				return restoreErr
+			}
+			err := base.Rename(oldpath, newpath)
+			if err == nil && removeErr != nil && strings.Contains(newpath, ".vac.") {
+				armed.Store(newpath)
+			}
+			return err
+		},
+		remove: func(name string) error {
+			if removeErr != nil && name == armed.Load() {
+				return removeErr
+			}
+			return base.Remove(name)
+		},
 	}
-	if f.closeErr != nil && name == f.path && flag&os.O_EXCL != 0 {
-		return &w17CloseFailFile{File: file, err: f.closeErr}, nil
-	}
-	return file, nil
-}
-
-func (f *w17PlaceholderWedgeFs) Rename(oldpath, newpath string) error {
-	if f.restoreErr != nil && oldpath == f.takeover && newpath == f.path {
-		return f.restoreErr
-	}
-	err := f.Fs.Rename(oldpath, newpath)
-	if err == nil && f.removeErr != nil && strings.Contains(newpath, ".vac.") {
-		f.armed.Store(newpath)
-	}
-	return err
-}
-
-func (f *w17PlaceholderWedgeFs) Remove(name string) error {
-	if f.removeErr != nil && name == f.armed.Load() {
-		return f.removeErr
-	}
-	return f.Fs.Remove(name)
 }
 
 // Close fails, restore succeeds: the displaced marker content lands back on
@@ -87,7 +69,7 @@ func (f *w17PlaceholderWedgeFs) Remove(name string) error {
 func TestReplacementBusyW17T_PlaceholderCloseFailureRestoresDisplacedMarker(t *testing.T) {
 	base, path, takeover, content := newW28TakeoverFixture(t, false)
 	closeErr := errors.New("w17t placeholder close wedged")
-	fs := &w17PlaceholderWedgeFs{Fs: base, path: path, takeover: takeover, closeErr: closeErr}
+	fs := newW17PlaceholderWedgeFs(base, path, takeover, closeErr, nil, nil)
 
 	err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.ErrorIs(t, err, closeErr)
@@ -114,7 +96,7 @@ func TestReplacementBusyW17T_CloseAndRestoreFailRemovesPlaceholder(t *testing.T)
 	base, path, takeover, content := newW28TakeoverFixture(t, false)
 	closeErr := errors.New("w17t placeholder close wedged")
 	restoreErr := errors.New("w17t takeover restore wedged")
-	fs := &w17PlaceholderWedgeFs{Fs: base, path: path, takeover: takeover, closeErr: closeErr, restoreErr: restoreErr}
+	fs := newW17PlaceholderWedgeFs(base, path, takeover, closeErr, restoreErr, nil)
 
 	err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.ErrorIs(t, err, closeErr)
@@ -149,8 +131,7 @@ func TestReplacementBusyW17T_AllRecoveriesFailWarnAndSurface(t *testing.T) {
 	closeErr := errors.New("w17t placeholder close wedged")
 	restoreErr := errors.New("w17t takeover restore wedged")
 	removeErr := errors.New("w17t placeholder remove wedged")
-	fs := &w17PlaceholderWedgeFs{Fs: base, path: path, takeover: takeover,
-		closeErr: closeErr, restoreErr: restoreErr, removeErr: removeErr}
+	fs := newW17PlaceholderWedgeFs(base, path, takeover, closeErr, restoreErr, removeErr)
 
 	err := replacementBusyReturnTakeover(fs, path, takeover, content, w28TakeoverIdentity(t, base, takeover))
 	require.ErrorIs(t, err, closeErr)

@@ -96,17 +96,6 @@ func geometryMovie(url string, bounds *models.CropBounds, autoCrop bool) *models
 // renameFailFs blocks only the final promote rename (dst = the poster
 // destination); the downloader's internal atomic ".tmp" staging is let
 // through — the promote step is the one under test.
-type renameFailFs struct {
-	afero.Fs
-}
-
-func (f renameFailFs) Rename(src, dst string) error {
-	if strings.HasSuffix(dst, "-poster.jpg") {
-		return errTestRenameFail
-	}
-	return f.Fs.Rename(src, dst)
-}
-
 var errTestRenameFail = errors.New("rename blocked")
 
 // Download failure with otherwise-applyable geometry: the error propagates
@@ -185,7 +174,16 @@ func TestDownloadPoster_DegenerateRectFallsBack(t *testing.T) {
 // temp path in the result.
 func TestDownloadPoster_PromoteFailureIsCleanError(t *testing.T) {
 	destDir := t.TempDir()
-	fs := renameFailFs{afero.NewMemMapFs()}
+	base := afero.NewMemMapFs()
+	fs := &hookFS{
+		Fs: base,
+		rename: func(src, dst string) error {
+			if strings.HasSuffix(dst, "-poster.jpg") {
+				return errTestRenameFail
+			}
+			return base.Rename(src, dst)
+		},
+	}
 	// Undecodable payload: the geometry path bails to the direct-promote fallback.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		// Binary-typed so the content guard lets it through: an undecodable

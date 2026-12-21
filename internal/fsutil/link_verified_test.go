@@ -13,15 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// statFailingFile wedges the verified link's post-open handle Stat leg: the
-// handle opens but refuses to describe itself.
-type statFailingFile struct {
-	afero.File
-	err error
-}
-
-func (f statFailingFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
 // syslessInfo strips the kernel identity a lookup carried (the weak-probe
 // shape of a wrapped filesystem): a STRONG admission must refuse to re-prove
 // through it rather than degrade to the metadata legs.
@@ -133,7 +124,10 @@ func TestLinkFileNoReplaceVerifiedHandleStatFault(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return statFailingFile{File: file, err: errors.New("describe denied")}, nil
+		return &hookFile{
+			File: file,
+			stat: func() (os.FileInfo, error) { return nil, errors.New("describe denied") },
+		}, nil
 	}}
 	proof, _ := verifyProofOf(t, base, src)
 	called := false

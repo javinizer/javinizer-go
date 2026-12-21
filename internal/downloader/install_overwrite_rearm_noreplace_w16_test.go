@@ -41,49 +41,35 @@ import (
 
 var errW16StagedInstall = errors.New("w16 staged install wedged")
 
-// w16RearmRaceFs drives the ReplaceFile-failure rollback with a foreign
-// claim on the backup name: rollbackAt claims it inside Rename right after
-// the rollback restore consumed the real backup (Stat at re-arm time sees it
-// occupied → refusal shortcut); stageAt claims it inside OpenFile when the
-// re-arm's staged copy is created (the no-replace publish collides). Exactly
-// one leg is armed per test.
-type w16RearmRaceFs struct {
-	afero.Fs
-	dest     string
-	foreign  []byte
-	rollback bool
-	stage    bool
-	fired    bool
-}
-
-func (f *w16RearmRaceFs) Rename(oldname, newname string) error {
-	if filepath.Clean(newname) == filepath.Clean(f.dest) && strings.HasSuffix(filepath.Base(oldname), ".tmp") {
-		return errW16StagedInstall // force the ReplaceFile-failure rollback leg
-	}
-	if f.rollback && !f.fired && filepath.Clean(newname) == filepath.Clean(f.dest) && strings.Contains(filepath.Base(oldname), ".dlbak.") {
-		// The rollback restore (backup → dest) succeeded — its rename CONSUMED
-		// the backup, so claim the just-vacated name with foreign bytes.
-		if err := f.Fs.Rename(oldname, newname); err != nil {
-			return err
-		}
-		f.fired = true
-		return afero.WriteFile(f.Fs, oldname, f.foreign, 0o600)
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-func (f *w16RearmRaceFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && f.stage && !f.fired && strings.Contains(filepath.Base(name), ".dlrstr.") {
-		// The re-arm staging name derives from its publish target: claim the
-		// backup name with foreign bytes AFTER the re-arm's Stat said ENOENT.
-		f.fired = true
-		target := strings.Split(name, ".dlrstr.")[0]
-		if wErr := afero.WriteFile(f.Fs, target, f.foreign, 0o600); wErr != nil {
-			return nil, wErr
-		}
-	}
-	return file, err
+func newW16RearmRaceFs(base afero.Fs, dest string, foreign []byte, rollback, stage bool) (*hookFS, *bool) {
+	var fired bool
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if filepath.Clean(newname) == filepath.Clean(dest) && strings.HasSuffix(filepath.Base(oldname), ".tmp") {
+				return errW16StagedInstall
+			}
+			if rollback && !fired && filepath.Clean(newname) == filepath.Clean(dest) && strings.Contains(filepath.Base(oldname), ".dlbak.") {
+				if err := base.Rename(oldname, newname); err != nil {
+					return err
+				}
+				fired = true
+				return afero.WriteFile(base, oldname, foreign, 0o600)
+			}
+			return base.Rename(oldname, newname)
+		},
+		openFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && stage && !fired && strings.Contains(filepath.Base(name), ".dlrstr.") {
+				fired = true
+				target := strings.Split(name, ".dlrstr.")[0]
+				if wErr := afero.WriteFile(base, target, foreign, 0o600); wErr != nil {
+					return nil, wErr
+				}
+			}
+			return file, err
+		},
+	}, &fired
 }
 
 func w16InstallOverwritingRollback(t *testing.T, fs afero.Fs, dir string, firedRecorder **covW14BReleaseFailingLedger) error {
@@ -118,13 +104,13 @@ func TestInstallOverwritingW16_RearmRefusesForeignOccupiedBackupName(t *testing.
 	base := afero.NewMemMapFs()
 	dir := "/out/W16-REARM-OCCUPIED"
 	dest := filepath.Join(dir, "poster.jpg")
-	fs := &w16RearmRaceFs{Fs: base, dest: dest, foreign: []byte("foreign bytes"), rollback: true}
+	fs, fired := newW16RearmRaceFs(base, dest, []byte("foreign bytes"), true, false)
 
 	var recorder *covW14BReleaseFailingLedger
 	err := w16InstallOverwritingRollback(t, fs, dir, &recorder)
 	require.ErrorIs(t, err, errW16StagedInstall, "the rollback error stays the surfaced failure")
 	require.Equal(t, 1, recorder.releases)
-	require.True(t, fs.fired, "the injected foreign claim fired")
+	require.True(t, *fired, "the injected foreign claim fired")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the journal entry is kept in its prior armed state, not consumed")
@@ -151,13 +137,13 @@ func TestInstallOverwritingW16_RearmPublishCollisionKeepsForeignBytes(t *testing
 	base := afero.NewMemMapFs()
 	dir := "/out/W16-REARM-COLLIDE"
 	dest := filepath.Join(dir, "poster.jpg")
-	fs := &w16RearmRaceFs{Fs: base, dest: dest, foreign: []byte("window racer bytes"), stage: true}
+	fs, fired := newW16RearmRaceFs(base, dest, []byte("window racer bytes"), false, true)
 
 	var recorder *covW14BReleaseFailingLedger
 	err := w16InstallOverwritingRollback(t, fs, dir, &recorder)
 	require.ErrorIs(t, err, errW16StagedInstall)
 	require.Equal(t, 1, recorder.releases)
-	require.True(t, fs.fired, "the injected mid-window claim fired")
+	require.True(t, *fired, "the injected mid-window claim fired")
 
 	records := recorder.get()
 	require.Len(t, records, 1, "the journal entry stays armed/pending")

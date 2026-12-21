@@ -47,35 +47,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// w57ProveSwapFs replays a foreign swap onto the marker name BETWEEN the
-// claim-cleanup's asideLstat (which proved the marker was ours) and the
-// TakeAside's no-replace src→scratch publish: the publish rename moves the
-// PLANT onto the fresh vacated scratch name, the post-move Prove identity
-// check catches it (dev/inode diverges from the claimed marker on the real
-// OsFs), and the preservational rewind restores the plant onto the marker
-// name byte-intact — never deleted. Mirrors w59SwapOnVacateRenameFs's shape,
-// keyed on the marker path (the claim-cleanup's src) instead of the scratch.
-type w57ProveSwapFs struct {
-	afero.Fs
-	marker string
-	plant  []byte
-	done   atomic.Bool
-}
-
-func (f *w57ProveSwapFs) Rename(oldname, newname string) error {
-	if !f.done.Load() && oldname == f.marker && strings.Contains(newname, ".vac.") {
-		f.done.Store(true)
-		foreign := f.marker + ".foreign"
-		if err := afero.WriteFile(f.Fs, foreign, f.plant, 0o600); err != nil {
-			return err
-		}
-		if err := f.Fs.Rename(foreign, oldname); err != nil { // foreign now at the marker name
-			return err
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 // The claim-cleanup's first bound-unlink step reserves a fresh vacated
 // terminal name (claimTakeAsideVacName). A failed entropy draw (the
 // vacate-name token) refuses the cleanup closed: the marker is left
@@ -91,7 +62,7 @@ func TestReplacementBusyW57_ClaimCleanupVacNameReserveFailureKeepsMarker(t *test
 	dest := filepath.Join(dir, "poster.jpg")
 	path := ReplacementBusyPath(dest)
 	writeErr := errors.New("claim write wedged")
-	fs := &w47ClaimWedgeFs{Fs: base, writeErr: writeErr}
+	fs, _ := newW47ClaimWedgeFs(base, writeErr, nil, nil, false)
 
 	// Wedge the vacate-name entropy seam so claimTakeAsideVacName cannot draw
 	// a terminal token — the claim cleanup's cerr leg.
@@ -125,8 +96,24 @@ func TestReplacementBusyW57_ClaimCleanupTakeAsideProveFailureKeepsOccupant(t *te
 	path := ReplacementBusyPath(dest)
 	plant := w47PlantBytes()
 	writeErr := errors.New("claim write wedged")
-	swap := &w57ProveSwapFs{Fs: base, marker: path, plant: plant}
-	fs := &w47ClaimWedgeFs{Fs: swap, writeErr: writeErr}
+	var done atomic.Bool
+	swap := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done.Load() && oldname == path && strings.Contains(newname, ".vac.") {
+				done.Store(true)
+				foreign := path + ".foreign"
+				if err := afero.WriteFile(base, foreign, plant, 0o600); err != nil {
+					return err
+				}
+				if err := base.Rename(foreign, oldname); err != nil {
+					return err
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
+	fs, _ := newW47ClaimWedgeFs(swap, writeErr, nil, nil, false)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -134,7 +121,7 @@ func TestReplacementBusyW57_ClaimCleanupTakeAsideProveFailureKeepsOccupant(t *te
 
 	_, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, writeErr, "the original claim write failure still surfaces")
-	require.True(t, swap.done.Load(),
+	require.True(t, done.Load(),
 		"the src→scratch publish wedge must have fired inside TakeAside")
 	require.Contains(t, logs.String(), "take-aside failed",
 		"the claim cleanup warned when the take-aside's Prove identity check refused the swapped occupant")
@@ -156,11 +143,8 @@ func TestReplacementBusyW57_ClaimCleanupUnlinkFailurePreservesOccupant(t *testin
 	path := ReplacementBusyPath(dest)
 	writeErr := errors.New("claim write wedged")
 	removeErr := errors.New("terminal unlink wedged")
-	fs := &w59TerminalRemoveFailFs{
-		Fs:   &w47ClaimWedgeFs{Fs: base, writeErr: writeErr},
-		err:  removeErr,
-		fail: 2, // 1 = dropVacatedReservation's bound cleanup (F2), 2 = hold.Unlink's marker terminal
-	}
+	claimFS, _ := newW47ClaimWedgeFs(base, writeErr, nil, nil, false)
+	fs, fails := newW59TerminalRemoveFailFs(claimFS, removeErr, 2)
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)
@@ -168,7 +152,7 @@ func TestReplacementBusyW57_ClaimCleanupUnlinkFailurePreservesOccupant(t *testin
 
 	_, err := AcquireReplacementBusy(fs, dest)
 	require.ErrorIs(t, err, writeErr, "the original claim write failure still surfaces")
-	require.Equal(t, 2, fs.fails,
+	require.Equal(t, 2, *fails,
 		"both bound unlinks' terminal removes must have been armed and refused")
 	require.Contains(t, logs.String(), "could not be bound-unlinked",
 		"the claim cleanup warned when the vacated reservation's bound cleanup refused (F2)")

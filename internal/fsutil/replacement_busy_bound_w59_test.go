@@ -23,60 +23,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w59SwapOnVacateRenameFs replays a foreign swap onto the claimed name
-// BETWEEN the bound-unlink's #1 no-follow re-prove (which passed) and the
-// no-replace vacate rename: the rename moves the PLANT onto the fresh
-// terminal name, the terminal identity re-bind catches it, and the
-// preservational ride-back rewinds the plant onto the claimed name — never
-// deleted.
-type w59SwapOnVacateRenameFs struct {
-	afero.Fs
-	scratch string
-	plant   []byte
-	done    bool
-}
-
-func (f *w59SwapOnVacateRenameFs) Rename(oldname, newname string) error {
-	if !f.done && oldname == f.scratch && strings.Contains(newname, ".vac.") {
-		f.done = true
-		foreign := f.scratch + ".foreign"
-		if err := afero.WriteFile(f.Fs, foreign, f.plant, 0o600); err != nil {
-			return err
-		}
-		if err := f.Fs.Rename(foreign, oldname); err != nil { // foreign now at the claimed name
-			return err
-		}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-// w59TerminalRemoveFailFs arms the bound unlink's terminal name through the
-// vacate rename REGARDLESS of the moved object's size (releaseClaimedBusyObject
-// unlinks 0-byte placeholders too — w44TerminalRemoveFailFs's size>0 gate
-// excludes the w44 fixture's own 0-byte reservation, not this flow's object)
-// and fails the first armed Remove. Mirrors w44TerminalRemoveFailFs's shape.
-type w59TerminalRemoveFailFs struct {
-	afero.Fs
-	err   error
-	fail  int
-	armed atomic.Value // string: the vacate-armed terminal name
-	fails int
-}
-
-func (f *w59TerminalRemoveFailFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, ".vac.") {
-		f.armed.Store(newname)
-	}
-	return err
-}
-
-func (f *w59TerminalRemoveFailFs) Remove(name string) error {
-	if name == f.armed.Load() && (f.fail < 0 || f.fails < f.fail) {
-		f.fails++
-		return f.err
-	}
-	return f.Fs.Remove(name)
+func newW59TerminalRemoveFailFs(base afero.Fs, err error, fail int) (*hookFS, *int) {
+	var armed atomic.Value
+	var fails int
+	return &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			rerr := base.Rename(oldname, newname)
+			if rerr == nil && strings.Contains(newname, ".vac.") {
+				armed.Store(newname)
+			}
+			return rerr
+		},
+		remove: func(name string) error {
+			if name == armed.Load() && (fail < 0 || fails < fail) {
+				fails++
+				return err
+			}
+			return base.Remove(name)
+		},
+	}, &fails
 }
 
 // A swap in the verify→unlink window is refused typed and the foreign plant
@@ -91,12 +57,28 @@ func TestReleaseClaimedBusyObjectW59_SwapInVerifyUnlinkWindowPreserved(t *testin
 	require.NoError(t, err)
 
 	plant := []byte("foreign-plant-bytes")
-	fs := &w59SwapOnVacateRenameFs{Fs: base, scratch: path, plant: plant}
+	var done bool
+	fs := &hookFS{
+		Fs: base,
+		rename: func(oldname, newname string) error {
+			if !done && oldname == path && strings.Contains(newname, ".vac.") {
+				done = true
+				foreign := path + ".foreign"
+				if err := afero.WriteFile(base, foreign, plant, 0o600); err != nil {
+					return err
+				}
+				if err := base.Rename(foreign, oldname); err != nil {
+					return err
+				}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}
 
 	err = releaseClaimedBusyObject(fs, path, info)
 	require.ErrorIs(t, err, ErrTakeAsideForeign,
 		"a swap in the verify→unlink window is refused, never deleted")
-	require.True(t, fs.done, "the vacate-rename wedge must have fired")
+	require.True(t, done, "the vacate-rename wedge must have fired")
 	got, rerr := afero.ReadFile(base, path)
 	require.NoError(t, rerr)
 	require.Equal(t, plant, got,

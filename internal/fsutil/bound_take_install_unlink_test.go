@@ -34,7 +34,7 @@ func TestUnlinkVerifiedInstallW_ClaimFailureRefuses(t *testing.T) {
 
 func TestUnlinkVerifiedInstallW_ReleaseFailureForeignRetains(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-rel", "verified bytes")
-	fs := &w43VacClaimCloseFs{Fs: base, plant: []byte("foreign swap at the terminal claim")}
+	fs := newW43VacClaimCloseFs(base, []byte("foreign swap at the terminal claim"), false)
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideForeign)
@@ -43,7 +43,7 @@ func TestUnlinkVerifiedInstallW_ReleaseFailureForeignRetains(t *testing.T) {
 
 func TestUnlinkVerifiedInstallW_VacateCollisionRefuses(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-coll", "verified bytes")
-	fs := &w43PlantAfterVacReleaseFs{Fs: base, plant: []byte("racer owning the fresh terminal draw")}
+	fs := newW43PlantAfterVacReleaseFs(base, []byte("racer owning the fresh terminal draw"))
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, ErrPublishCollision)
@@ -53,7 +53,7 @@ func TestUnlinkVerifiedInstallW_VacateCollisionRefuses(t *testing.T) {
 
 func TestUnlinkVerifiedInstallW_VacateVanishedRefuses(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-van", "verified bytes")
-	fs := &w19SrcVanishOnVacateFs{Fs: base, src: name}
+	fs := newW19SrcVanishOnVacateFs(base, name)
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideVanished)
@@ -62,7 +62,7 @@ func TestUnlinkVerifiedInstallW_VacateVanishedRefuses(t *testing.T) {
 
 func TestUnlinkVerifiedInstallW_TerminalVanishedRefuses(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-tvan", "verified bytes")
-	fs := &w44VanishVacAfterUnlinkVacateFs{Fs: base, scratch: name}
+	fs := newW44VanishVacAfterUnlinkVacateFs(base, name)
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideVanished)
@@ -72,7 +72,7 @@ func TestUnlinkVerifiedInstallW_TerminalVanishedRefuses(t *testing.T) {
 func TestUnlinkVerifiedInstallW_TerminalIndeterminateRewinds(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-tind", "verified bytes")
 	sentinel := errors.New("uvi terminal lstat wedged")
-	fs := &w43FailPostVacateLookupFs{Fs: base, err: sentinel}
+	fs, _ := newW43FailPostVacateLookupFs(base, sentinel)
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, sentinel)
@@ -83,7 +83,7 @@ func TestUnlinkVerifiedInstallW_TerminalIndeterminateRewinds(t *testing.T) {
 func TestUnlinkVerifiedInstallW_WedgedRemoveReclaimedStrands(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-wedge", "verified bytes")
 	sentinel := errors.New("uvi terminal remove wedged")
-	fs := &w44TerminalRemoveFailFs{Fs: base, err: sentinel, fail: -1, plantScratchOnFail: true}
+	fs := newW44TerminalRemoveFailFs(base, sentinel, -1, true)
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, sentinel)
@@ -121,24 +121,23 @@ func TestBoundInstallIdentity_Accessors(t *testing.T) {
 	require.Zero(t, dev+ino)
 }
 
-type wTermRemoveNotExistFs struct{ afero.Fs }
-
-func (f *wTermRemoveNotExistFs) Remove(name string) error {
-	if strings.Contains(name, ".vac.") {
-		if err := f.Fs.Remove(name); err != nil {
-			return err
-		}
-		return os.ErrNotExist
-	}
-	return f.Fs.Remove(name)
-}
-
 // The terminal vanishing under the final remove (a directory writer deleting
 // it between the rebind and the remove) is the vanished sentinel, not a
 // completed unlink.
 func TestUnlinkVerifiedInstallW_TerminalVanishedAtRemove(t *testing.T) {
 	base, name, verified := w19UVInstallFixture(t, "/uvi-tvr", "verified bytes")
-	fs := &wTermRemoveNotExistFs{Fs: base}
+	fs := &hookFS{
+		Fs: base,
+		remove: func(name string) error {
+			if strings.Contains(name, ".vac.") {
+				if err := base.Remove(name); err != nil {
+					return err
+				}
+				return os.ErrNotExist
+			}
+			return base.Remove(name)
+		},
+	}
 
 	err := UnlinkVerifiedInstall(fs, name, verified)
 	require.ErrorIs(t, err, ErrTakeAsideVanished)
