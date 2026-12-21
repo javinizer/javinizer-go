@@ -11,13 +11,7 @@ import (
 )
 
 func TestHistoryRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
 	t.Run("Create history record", func(t *testing.T) {
@@ -107,7 +101,7 @@ func TestHistoryRepository(t *testing.T) {
 		require.NoError(t, repo.Create(context.TODO(), history))
 		require.NoError(t, repo.Delete(context.TODO(), history.ID))
 
-		_, err = repo.FindByID(context.TODO(), history.ID)
+		_, err := repo.FindByID(context.TODO(), history.ID)
 		assert.Error(t, err)
 	})
 
@@ -138,7 +132,7 @@ func TestHistoryRepository(t *testing.T) {
 		futureTime := time.Now().Add(1 * time.Hour)
 		require.NoError(t, repo.DeleteOlderThan(context.TODO(), futureTime))
 
-		_, err = repo.FindByID(context.TODO(), oldHistory.ID)
+		_, err := repo.FindByID(context.TODO(), oldHistory.ID)
 		assert.Error(t, err)
 	})
 
@@ -205,11 +199,7 @@ func TestHistoryRepository(t *testing.T) {
 }
 
 func TestHistoryRepository_GetStats(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewHistoryRepository(db)
 
 	empty, err := repo.GetStats(t.Context())

@@ -21,7 +21,6 @@ import (
 // --- listWordReplacements: repo.List error ---
 
 func TestListWordReplacements_Miss_RepoListError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
 
@@ -40,7 +39,6 @@ func TestListWordReplacements_Miss_RepoListError(t *testing.T) {
 // --- createWordReplacement: FindByOriginal non-NotFound error ---
 
 func TestCreateWordReplacement_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(nil, errors.New("conn refused"))
 
@@ -61,7 +59,6 @@ func TestCreateWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 // --- createWordReplacement: Create error ---
 
 func TestCreateWordReplacement_Miss_CreateError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(nil, database.ErrNotFound)
 	mockRepo.EXPECT().Create(context.Background(), &models.WordReplacement{Original: "F***", Replacement: "Fuck"}).Return(errors.New("write fail"))
@@ -83,7 +80,6 @@ func TestCreateWordReplacement_Miss_CreateError(t *testing.T) {
 // --- deleteWordReplacement: by ID, FindByID non-NotFound error ---
 
 func TestDeleteWordReplacement_Miss_FindByIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(nil, errors.New("conn refused"))
 
@@ -102,7 +98,6 @@ func TestDeleteWordReplacement_Miss_FindByIDError(t *testing.T) {
 // --- deleteWordReplacement: by ID, DeleteByID error ---
 
 func TestDeleteWordReplacement_Miss_DeleteByIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(
 		&models.WordReplacement{Original: "F***", Replacement: "Fuck"}, nil)
@@ -123,7 +118,6 @@ func TestDeleteWordReplacement_Miss_DeleteByIDError(t *testing.T) {
 // --- deleteWordReplacement: by original, FindByOriginal non-NotFound error ---
 
 func TestDeleteWordReplacement_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(nil, errors.New("conn refused"))
 
@@ -142,7 +136,6 @@ func TestDeleteWordReplacement_Miss_FindByOriginalError(t *testing.T) {
 // --- deleteWordReplacement: by original, Delete error ---
 
 func TestDeleteWordReplacement_Miss_DeleteError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "F***").Return(
 		&models.WordReplacement{Original: "F***", Replacement: "Fuck"}, nil)
@@ -163,7 +156,6 @@ func TestDeleteWordReplacement_Miss_DeleteError(t *testing.T) {
 // --- deleteWordReplacement: invalid id format ---
 
 func TestDeleteWordReplacement_Miss_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -181,7 +173,6 @@ func TestDeleteWordReplacement_Miss_InvalidID(t *testing.T) {
 // --- importWordReplacements: invalid JSON ---
 
 func TestImportWordReplacements_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -199,7 +190,6 @@ func TestImportWordReplacements_Miss_InvalidJSON(t *testing.T) {
 // --- importWordReplacements: FindByOriginal error during import ---
 
 func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "CENSORED").Return(nil, errors.New("db error"))
 
@@ -230,7 +220,6 @@ func TestImportWordReplacements_Miss_FindByOriginalError(t *testing.T) {
 // --- importWordReplacements: Create error during import ---
 
 func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "CENSORED").Return(nil, database.ErrNotFound)
 	mockRepo.EXPECT().Create(context.Background(), &models.WordReplacement{Original: "CENSORED", Replacement: "Uncensored", MatchMode: models.MatchModeLiteral}).Return(errors.New("write fail"))
@@ -262,7 +251,6 @@ func TestImportWordReplacements_Miss_CreateError(t *testing.T) {
 // --- importWordReplacements: Upsert error during import ---
 
 func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "CENSORED").Return(
 		&models.WordReplacement{Original: "CENSORED", Replacement: "Old"}, nil)
@@ -295,7 +283,6 @@ func TestImportWordReplacements_Miss_UpsertError(t *testing.T) {
 // --- importWordReplacements: empty original counts as error ---
 
 func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -324,7 +311,6 @@ func TestImportWordReplacements_Miss_EmptyOriginal(t *testing.T) {
 // --- createWordReplacement: bad JSON body ---
 
 func TestCreateWordReplacement_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -342,7 +328,6 @@ func TestCreateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 // --- updateWordReplacement: bad JSON body ---
 
 func TestUpdateWordReplacement_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{WordReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -360,7 +345,6 @@ func TestUpdateWordReplacement_Miss_InvalidJSON(t *testing.T) {
 // --- listWordReplacements: offset beyond list length ---
 
 func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return([]models.WordReplacement{
 		{Original: "F***", Replacement: "Fuck"},
@@ -385,7 +369,6 @@ func TestListWordReplacements_Miss_OffsetBeyondLength(t *testing.T) {
 // --- importWordReplacements: default word skipped when includeDefaults is false ---
 
 func TestImportWordReplacements_Miss_DefaultWordSkipped(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockWordReplacementRepositoryInterface(t)
 	// IsDefaultWordReplacement should return true for a default word — no repo calls expected
 	// for a default word when includeDefaults is false

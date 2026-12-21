@@ -1,13 +1,13 @@
 package token_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/token"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -16,28 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func captureOutput(t *testing.T, fn func()) string {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	defer func() { os.Stdout = oldStdout }()
-
-	rOut, wOut, _ := os.Pipe()
-	os.Stdout = wOut
-
-	outC := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	fn()
-	require.NoError(t, wOut.Close())
-
-	return <-outC
-}
 
 func setupTokenTestDB(t *testing.T) string {
 	t.Helper()
@@ -74,7 +52,7 @@ func TestRunCreate_Success(t *testing.T) {
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create"})
 
-	stdout := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -89,7 +67,7 @@ func TestRunCreate_WithName(t *testing.T) {
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "my-token"})
 
-	stdout := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -103,7 +81,7 @@ func TestRunCreate_JSONOutput(t *testing.T) {
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "json-token", "--json"})
 
-	stdout := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -121,7 +99,7 @@ func TestRunCreate_Unnamed(t *testing.T) {
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create"})
 
-	stdout := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -134,14 +112,14 @@ func TestRunRevoke_Success(t *testing.T) {
 
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "to-revoke"})
-	_ = captureOutput(t, func() {
+	_, _ = testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "list", "--json"})
-	listOutput := captureOutput(t, func() {
+	listOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -153,7 +131,7 @@ func TestRunRevoke_Success(t *testing.T) {
 
 	rootCmd3 := buildRootCmd(configPath)
 	rootCmd3.SetArgs([]string{"token", "revoke", tokenID})
-	revokeOutput := captureOutput(t, func() {
+	revokeOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -166,7 +144,7 @@ func TestRunRevoke_ByPrefix(t *testing.T) {
 
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "prefix-test", "--json"})
-	createOutput := captureOutput(t, func() {
+	createOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -177,7 +155,7 @@ func TestRunRevoke_ByPrefix(t *testing.T) {
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "revoke", "jv_" + prefix})
-	revokeOutput := captureOutput(t, func() {
+	revokeOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -209,7 +187,7 @@ func TestRunRevoke_JSONOutput(t *testing.T) {
 
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "revoke-json", "--json"})
-	createOutput := captureOutput(t, func() {
+	createOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -220,7 +198,7 @@ func TestRunRevoke_JSONOutput(t *testing.T) {
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "revoke", tokenID, "--json"})
-	revokeOutput := captureOutput(t, func() {
+	revokeOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -236,14 +214,14 @@ func TestRunList_Success(t *testing.T) {
 
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "list-test"})
-	_ = captureOutput(t, func() {
+	_, _ = testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "list"})
-	listOutput := captureOutput(t, func() {
+	listOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -260,7 +238,7 @@ func TestRunList_Empty(t *testing.T) {
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "list"})
 
-	stdout := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -273,14 +251,14 @@ func TestRunList_JSONOutput(t *testing.T) {
 
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", "json-list"})
-	_ = captureOutput(t, func() {
+	_, _ = testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "list", "--json"})
-	listOutput := captureOutput(t, func() {
+	listOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -299,14 +277,14 @@ func TestRunList_LongNameTruncated(t *testing.T) {
 	longName := "this-is-a-very-long-token-name-that-exceeds-thirty-characters"
 	rootCmd := buildRootCmd(configPath)
 	rootCmd.SetArgs([]string{"token", "create", "--name", longName})
-	_ = captureOutput(t, func() {
+	_, _ = testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
 
 	rootCmd2 := buildRootCmd(configPath)
 	rootCmd2.SetArgs([]string{"token", "list"})
-	listOutput := captureOutput(t, func() {
+	listOutput, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})

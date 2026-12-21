@@ -27,7 +27,6 @@ func TestInstallEnvironmentInjector_StampsContext(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			deps := &commandutil.CoreDeps{}
 			deps.SetInstallEnvironment(tt.env)
 
@@ -49,8 +48,6 @@ func TestInstallEnvironmentInjector_StampsContext(t *testing.T) {
 }
 
 func TestInstallEnvironmentInjector_NilDepsDefaultsToCLI(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.Use(InstallEnvironmentInjector(nil))
 	router.GET("/test", func(c *gin.Context) {
@@ -72,8 +69,6 @@ func TestInstallEnvironmentInjector_NilDepsDefaultsToCLI(t *testing.T) {
 // deps.InstallEnvironment() on a nil pointer and panic. The injector accepts
 // the concrete pointer directly so the nil check works.
 func TestInstallEnvironmentInjector_TypedNilDepsDefaultsToCLI(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	var typedNil *commandutil.CoreDeps
 	router := gin.New()
 	router.Use(InstallEnvironmentInjector(typedNil))

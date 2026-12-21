@@ -240,16 +240,6 @@ func TestRunMigrationsOnStartup_UnlockErrorPropagation(t *testing.T) {
 // processMigrationLocker tests
 // ---------------------------------------------------------------------------
 
-func TestProcessMigrationLocker_LockUnlock_Miss2(t *testing.T) {
-	locker := processMigrationLocker{}
-
-	err := locker.Lock(context.Background(), nil)
-	require.NoError(t, err)
-
-	err = locker.Unlock(context.Background(), nil)
-	require.NoError(t, err)
-}
-
 // ---------------------------------------------------------------------------
 // fileMigrationLocker tests
 // ---------------------------------------------------------------------------

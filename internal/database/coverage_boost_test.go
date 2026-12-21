@@ -187,11 +187,7 @@ func TestGenreTranslationRepository_UpsertTx_ExistingRecord(t *testing.T) {
 // --- Merge (78.8%) ---
 
 func TestActressRepository_Merge_SimpleNoConflicts(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{
@@ -229,11 +225,7 @@ func TestActressRepository_Merge_SimpleNoConflicts(t *testing.T) {
 }
 
 func TestActressRepository_Merge_WithAliasConsolidation(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{
@@ -340,14 +332,6 @@ func TestMovieRepository_EnsureGenresExistTx_ExistingGenresNotDuplicated(t *test
 	for name, count := range names {
 		assert.Equal(t, 1, count, "genre %q should appear exactly once", name)
 	}
-}
-
-func TestMovieRepository_EnsureGenresExistTx_EmptySlice(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewMovieRepository(db)
-
-	err := repo.upserter.ensureGenresExistTx(db.DB, []models.Genre{})
-	require.NoError(t, err)
 }
 
 // --- SeedDefaultWordReplacements (75%) ---

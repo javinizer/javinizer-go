@@ -16,8 +16,6 @@ import (
 // --- registerStaticWebRoutes with UI available (line 165-185) ---
 
 func TestRegisterStaticWebRoutes_WithUI(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	// If the web UI is available in this build, test the routes
 	if !assets.uiAvailable {
@@ -42,8 +40,6 @@ func TestRegisterStaticWebRoutes_WithUI(t *testing.T) {
 // --- registerNoRouteHandler with UI available and HTML Accept (line 190-210) ---
 
 func TestRegisterNoRouteHandler_WithUI_HTMLAccept(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
 		t.Skip("Web UI assets not available in test build")
@@ -65,8 +61,6 @@ func TestRegisterNoRouteHandler_WithUI_HTMLAccept(t *testing.T) {
 // --- registerNoRouteHandler with UI and HEAD method (line 198) ---
 
 func TestRegisterNoRouteHandler_PersonalizedHTMLIsPrivate(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
 		t.Skip("Web UI assets not available in test build")
@@ -87,8 +81,6 @@ func TestRegisterNoRouteHandler_PersonalizedHTMLIsPrivate(t *testing.T) {
 }
 
 func TestRegisterNoRouteHandler_WithUI_HeadMethod(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
 		t.Skip("Web UI assets not available in test build")
@@ -108,8 +100,6 @@ func TestRegisterNoRouteHandler_WithUI_HeadMethod(t *testing.T) {
 // --- registerNoRouteHandler with UI and POST method (should return 404 JSON) ---
 
 func TestRegisterNoRouteHandler_WithUI_PostMethod(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
 		t.Skip("Web UI assets not available in test build")
@@ -129,8 +119,6 @@ func TestRegisterNoRouteHandler_WithUI_PostMethod(t *testing.T) {
 // --- registerNoRouteHandler without UI and non-HTML Accept (line 214) ---
 
 func TestRegisterNoRouteHandler_NoUI_NonHTMLAccept(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	assets := webUIAssets{} // no UI available
 	registerNoRouteHandler(router, assets, nil)
@@ -157,8 +145,6 @@ func TestLoadWebUIAssets_DoesNotPanic(t *testing.T) {
 // --- registerCORSMiddleware with same-origin (line 68-92) ---
 
 func TestRegisterCORSMiddleware_SameOrigin(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// This test verifies the CORS middleware doesn't panic with various origins
 	router := gin.New()
 
@@ -177,8 +163,6 @@ func TestRegisterCORSMiddleware_SameOrigin(t *testing.T) {
 // --- registerCORSMiddleware with OPTIONS method (line 85) ---
 
 func TestRegisterCORSMiddleware_OptionsMethod(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.OPTIONS("/test", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
@@ -195,8 +179,6 @@ func TestRegisterCORSMiddleware_OptionsMethod(t *testing.T) {
 // --- acceptsHTML helper (line 77-115) ---
 
 func TestAcceptsHTML_EmptyAccept(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		result := acceptsHTML(c)
@@ -212,8 +194,6 @@ func TestAcceptsHTML_EmptyAccept(t *testing.T) {
 }
 
 func TestAcceptsHTML_WithHTMLAccept(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		result := acceptsHTML(c)
@@ -229,8 +209,6 @@ func TestAcceptsHTML_WithHTMLAccept(t *testing.T) {
 }
 
 func TestAcceptsHTML_WithZeroQValue(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		result := acceptsHTML(c)
@@ -246,8 +224,6 @@ func TestAcceptsHTML_WithZeroQValue(t *testing.T) {
 }
 
 func TestAcceptsHTML_WithZeroPointQValue(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		result := acceptsHTML(c)
@@ -263,8 +239,6 @@ func TestAcceptsHTML_WithZeroPointQValue(t *testing.T) {
 }
 
 func TestAcceptsHTML_WithJSONOnly(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {
 		result := acceptsHTML(c)
@@ -340,8 +314,6 @@ func TestIsOriginAllowed_EmptyOrigin(t *testing.T) {
 // --- registerNoRouteHandler debug logging (line 189) ---
 
 func TestRegisterNoRouteHandler_DebugLogging(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	assets := webUIAssets{}
 	registerNoRouteHandler(router, assets, nil)
@@ -360,8 +332,6 @@ func TestRegisterNoRouteHandler_DebugLogging(t *testing.T) {
 // route is registered and serves the file when the asset is present in the
 // embedded FS.
 func TestRegisterStaticWebRoutes_JavinizerPNG(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	assets := loadWebUIAssets()
 	if !assets.uiAvailable {
 		t.Skip("Web UI assets not available in test build")

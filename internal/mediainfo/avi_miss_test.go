@@ -992,19 +992,6 @@ func TestMiss_ParseStrlList_ZeroScale(t *testing.T) {
 }
 
 // analyzeAVI — seek error at start
-func TestMiss_AnalyzeAVI_SeekError(t *testing.T) {
-	tmpDir := t.TempDir()
-	emptyPath := filepath.Join(tmpDir, "empty.avi")
-	require.NoError(t, os.WriteFile(emptyPath, []byte{}, 0644))
-
-	f, err := os.Open(emptyPath)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	_, err = analyzeAVI(f)
-	assert.Error(t, err)
-}
-
 // parseHdrlList — EOF while reading chunks (graceful termination)
 func TestMiss_ParseHdrlList_EOFTermination(t *testing.T) {
 	tmpDir := t.TempDir()

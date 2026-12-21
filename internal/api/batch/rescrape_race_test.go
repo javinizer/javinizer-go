@@ -37,7 +37,6 @@ func setJobDeleted(job *worker.BatchJob, deleted bool) {
 // P0 CRITICAL - Poster deleted when sibling has nil Data but valid MovieID
 func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -113,7 +112,6 @@ func TestRescrapeBatchMovie_MultiPartPosterCleanup_DataNilSibling(t *testing.T) 
 // P0 CRITICAL - Rescrape allowed during invalid job states
 func TestRescrapeBatchMovie_JobLifecycleRace(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -322,7 +320,6 @@ func TestRescrapeBatchMovie_CASRevisionConflict(t *testing.T) {
 	// we simulate concurrent modification by changing the revision between
 	// the initial read and the final update.
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -370,7 +367,6 @@ func TestRescrapeBatchMovie_ConcurrentRescrapeDetected(t *testing.T) {
 	// We simulate this by starting a rescrape, then modifying the revision
 	// before the handler can complete its CAS check.
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -459,7 +455,6 @@ func (s *blockedRescrapeScraper) Config() *models.ScraperSettings {
 // P2 DEFENSIVE - Concurrent rescrapes corrupt job state
 func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -525,7 +520,6 @@ func TestRescrapeBatchMovie_ConcurrentJobStateMutation(t *testing.T) {
 // P0 PLATFORM - ID case changes delete poster on case-insensitive filesystems
 func TestRescrapeBatchMovie_IDNormalization_CaseInsensitiveFS(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -575,7 +569,6 @@ func TestRescrapeBatchMovie_IDNormalization_CaseInsensitiveFS(t *testing.T) {
 // P2 MEDIUM - URL with no compatible scrapers should provide clear feedback
 func TestRescrapeBatchMovie_ScraperCompatibility_Validation(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -613,7 +606,6 @@ func TestRescrapeBatchMovie_ScraperCompatibility_Validation(t *testing.T) {
 // P2 MEDIUM - Unicode/invisible characters in input should be sanitized
 func TestRescrapeBatchMovie_MalformedInput_Handling(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -675,7 +667,6 @@ func TestRescrapeBatchMovie_MalformedInput_Handling(t *testing.T) {
 // This tests the "normal" cleanup path (not the skip conditions)
 func TestRescrapeBatchMovie_PosterCleanup(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -735,7 +726,6 @@ func TestRescrapeBatchMovie_OverlappingRescrape_CaseInsensitiveFS(t *testing.T) 
 	}
 
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -791,7 +781,6 @@ func TestRescrapeBatchMovie_OverlappingRescrape_CaseInsensitiveFS(t *testing.T) 
 // - The second rescrape correctly cleans up the intermediate poster (concurrent overwrite branch)
 func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -993,7 +982,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteCleanup(t *testing.T) {
 // Expected: ABC-002 poster should be cleaned up (not orphaned), even though movie.ID == oldMovieID
 func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -1117,7 +1105,6 @@ func TestRescrapeBatchMovie_ConcurrentOverwriteResolvesToOriginal(t *testing.T) 
 // not at the route lookup level.
 func TestRescrapeBatchMovie_SequentialStaleOverwriteSucceeds(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
@@ -1213,7 +1200,6 @@ func (s *posterGeneratingStubScraper) Config() *models.ScraperSettings {
 // Tests different combinations of preset and strategy parameters
 func TestRescrapeBatchMovie_UpdateMode(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")

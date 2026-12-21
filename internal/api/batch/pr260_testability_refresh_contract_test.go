@@ -24,7 +24,6 @@ func (nilMovieReadRepo) FindByContentID(context.Context, string) (*models.Movie,
 }
 
 func TestPR260RefreshNegativeInterfaceContractsDoNotPublishSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	movie := &models.Movie{ID: "PR260-testability-refresh", ContentID: "PR260-testability-refresh", Title: "persisted"}
 	_, err := deps.Repos.MovieRepo.Upsert(context.Background(), movie)

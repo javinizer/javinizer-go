@@ -20,7 +20,6 @@ import (
 
 func TestVersionCheck_EnabledReleaseFixture(t *testing.T) {
 	mockVersionRelease(t, http.StatusOK, `{"tag_name":"v9.9.9","prerelease":false}`)
-	gin.SetMode(gin.TestMode)
 
 	tempDataDir := t.TempDir()
 	t.Setenv("JAVINIZER_DATA_DIR", tempDataDir)

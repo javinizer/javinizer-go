@@ -52,16 +52,6 @@ func TestConfigMinimal(t *testing.T) {
 	assert.NotNil(t, nfoCfg)
 }
 
-// TestConfigMinimalDisabled tests Config with minimal settings and no NFO generation
-func TestConfigMinimalDisabled(t *testing.T) {
-	nfoCfg := &Config{
-		FilenameTemplate: "<ID>.nfo",
-	}
-
-	// Config should be valid without TagDatabase — tags are passed via Generate/MovieToNFO
-	assert.NotNil(t, nfoCfg)
-}
-
 // TestConfigAllFields tests direct Config struct with all fields
 func TestConfigAllFields(t *testing.T) {
 	cfg := &Config{

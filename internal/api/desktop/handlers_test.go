@@ -20,7 +20,6 @@ import (
 )
 
 func init() {
-	gin.SetMode(gin.TestMode)
 }
 
 type stubUpdater struct {

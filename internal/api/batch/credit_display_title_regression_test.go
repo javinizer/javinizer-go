@@ -36,7 +36,6 @@ func TestCreditDisplayTitleSaveMatchesAuthoritativePreview(t *testing.T) {
 		{name: "empty cast", emptyCast: true, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			titleTemplate := "<ACTRESSES> - <TITLE>"
 			if tc.emptyCast {
 				titleTemplate = "<ACTORS>"

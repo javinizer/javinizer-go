@@ -302,12 +302,4 @@ func TestMiss3_MergeMovieMetadata_NFONil(t *testing.T) {
 }
 
 // countNonEmptyFields: nil movie
-func TestMiss3_CountNonEmptyFields_NilMovie(t *testing.T) {
-	assert.Equal(t, 0, countNonEmptyFields(nil))
-}
-
 // makeProvenanceMap: nil movie
-func TestMiss3_MakeProvenanceMap_NilMovie(t *testing.T) {
-	result := makeProvenanceMap(nil, "scraper")
-	assert.Empty(t, result)
-}

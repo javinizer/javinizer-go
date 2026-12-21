@@ -19,7 +19,6 @@ import (
 )
 
 func TestGetAvailableScrapers_ProfileOverrideAndNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Scrapers.Priority = []string{"r18dev", "dmm"}
 	deps := testkit.CreateTestDeps(t, cfg, "")

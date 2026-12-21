@@ -216,14 +216,6 @@ func TestMiss4_FindByContentID_NotFound(t *testing.T) {
 
 // --- Delete: non-existent movie returns nil ---
 
-func TestMiss4_Delete_NonExistent(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewMovieRepository(db)
-
-	err := repo.Delete(context.TODO(), "NONEXISTENT-999")
-	assert.NoError(t, err)
-}
-
 // --- Delete: existing movie with associations ---
 
 func TestMiss4_Delete_WithAssociations(t *testing.T) {

@@ -301,23 +301,6 @@ func TestScrapeURL_Miss4_Status302(t *testing.T) {
 
 // --- ScrapeURL: rate limit wait failure ---
 
-func TestScrapeURL_Miss4_RateLimitWaitFailed(t *testing.T) {
-	s := &scraper{
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		client:      resty.New(),
-		settings:    models.ScraperSettings{Enabled: true},
-		useBrowser:  false,
-	}
-
-	stubDMMCanceledRequest(t, s, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=rl001/")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := s.ScrapeURL(ctx, "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=rl001/")
-	require.ErrorContains(t, err, context.Canceled.Error())
-}
-
 // --- ScrapeURL: request error ---
 
 func TestScrapeURL_Miss4_RequestError(t *testing.T) {

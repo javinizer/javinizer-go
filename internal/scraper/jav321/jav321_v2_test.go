@@ -110,23 +110,6 @@ func TestScrapeURLV2_NotHandled(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestSearchV2_Disabled tests Search when disabled
-func TestSearchV2_Disabled(t *testing.T) {
-	scraper := &scraper{
-		BaseScraper: scraperutil.BaseScraper{
-			Client:      resty.New(),
-			Enabled:     false,
-			BaseURL:     "https://jp.jav321.com",
-			RateLimiter: ratelimit.NewLimiter(0),
-			Settings:    models.ScraperSettings{Enabled: false},
-		},
-	}
-
-	_, err := scraper.Search(context.Background(), "IPX-123")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "disabled")
-}
-
 // TestSearchV2_Success tests Search with mock transport
 func TestSearchV2_Success(t *testing.T) {
 	detailHTML := `

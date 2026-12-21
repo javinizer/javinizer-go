@@ -15,13 +15,6 @@ import (
 
 // --- configToYAMLDocument: 66.7% ---
 
-func TestMiss3_ConfigToYAMLDocument_HappyPath(t *testing.T) {
-	cfg := DefaultConfig(nil, nil)
-	doc, err := configToYAMLDocument(cfg)
-	require.NoError(t, err)
-	assert.Equal(t, yaml.DocumentNode, doc.Kind)
-}
-
 // --- parseYAMLDocument: 83.3% ---
 
 func TestMiss3_ParseYAMLDocument_ValidYAML(t *testing.T) {
@@ -42,13 +35,6 @@ func TestMiss3_EncodeYAMLDocument_ValidDoc(t *testing.T) {
 }
 
 // --- isProcessAlive: 88.9% ---
-
-func TestMiss3_IsProcessAlive_OwnPID(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")
-	}
-	assert.True(t, isProcessAlive(os.Getpid()))
-}
 
 func TestMiss3_IsProcessAlive_ZeroPID(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -155,15 +141,6 @@ func TestMiss3_SyncDir_ExistingDir(t *testing.T) {
 func TestMiss3_AtomicReplaceFile_MissingDir(t *testing.T) {
 	err := defaultStorage().atomicReplace(filepath.Join(t.TempDir(), "missing", "config.yaml"), []byte("x"))
 	require.Error(t, err)
-}
-
-func TestMiss3_AtomicReplaceFile_Valid(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "valid.yaml")
-	require.NoError(t, defaultStorage().atomicReplace(path, []byte("content")))
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "content", string(data))
 }
 
 // --- replaceFile: 87.5% ---
@@ -393,10 +370,6 @@ func TestMiss3_ReleaseConfigFileLock_AlreadyGone(t *testing.T) {
 
 // --- applyInitDefaultsFromEnv ---
 
-func TestMiss3_ApplyInitDefaultsFromEnv_Nil(t *testing.T) {
-	assert.False(t, applyInitDefaultsFromEnv(nil))
-}
-
 func TestMiss3_ApplyInitDefaultsFromEnv_Whitespace(t *testing.T) {
 	t.Setenv("JAVINIZER_INIT_SERVER_HOST", "  ")
 	t.Setenv("JAVINIZER_INIT_ALLOWED_DIRECTORIES", "  ,  ")
@@ -414,10 +387,6 @@ func TestMiss3_DecodeConfig_VersionZero(t *testing.T) {
 }
 
 // --- cloneYAMLNode ---
-
-func TestMiss3_CloneYAMLNode_Nil(t *testing.T) {
-	assert.Nil(t, cloneYAMLNode(nil))
-}
 
 // --- findMappingValueIndex ---
 

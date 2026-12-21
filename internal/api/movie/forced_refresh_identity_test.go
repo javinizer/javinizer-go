@@ -30,7 +30,6 @@ func TestForcedRefreshAPIConflictLeavesStoredMovieReadable(t *testing.T) {
 		{"same_display", "REFRESH-101", "different00101"}, {"changed_display", "OTHER-101", "different00101"}, {"blank_display", "", "different00101"}, {"changed_display_missing_content", "OTHER-101", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			ctx := context.Background()
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Priority = []string{"r18dev"}

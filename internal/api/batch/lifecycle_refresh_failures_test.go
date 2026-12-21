@@ -16,7 +16,6 @@ import (
 )
 
 func TestPR260BatchProjectionReadFailureLeavesSnapshotUntouched(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	movie := &models.Movie{ContentID: "PR260-not-persisted", Title: "snapshot", Credits: []models.MovieCredit{{CreditedName: "snapshot credit"}}}
 	result := &resultstore.MovieResult{Movie: movie, FileMatchInfo: models.FileMatchInfo{MovieID: movie.ContentID}}
@@ -32,7 +31,6 @@ func TestPR260BatchProjectionReadFailureLeavesSnapshotUntouched(t *testing.T) {
 }
 
 func TestPR260BatchProjectionMissingRecordKeepsSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	movie := &models.Movie{ContentID: "PR260-missing-batch", ID: "PR260-missing-batch", Title: "original", Credits: []models.MovieCredit{{CreditedName: "unresolved"}}}
 	result := &resultstore.MovieResult{Movie: movie, FileMatchInfo: models.FileMatchInfo{MovieID: movie.ID}}
@@ -48,7 +46,6 @@ func TestPR260BatchProjectionMissingRecordKeepsSnapshot(t *testing.T) {
 }
 
 func TestPR260BatchFullGetProjectionFailureDoesNotReturnSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	job := deps.JobStore.CreateJobBatch([]string{"failure.mp4"})
 	movie := &models.Movie{ContentID: "PR260-canceled-get", ID: "PR260-canceled-get", Title: "snapshot"}

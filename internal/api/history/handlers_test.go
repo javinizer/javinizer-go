@@ -59,8 +59,6 @@ func seedHistoryData(t *testing.T, repo *database.HistoryRepository) {
 }
 
 func TestGetHistory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		queryParams    string
@@ -212,8 +210,6 @@ func TestGetHistory(t *testing.T) {
 }
 
 func TestGetHistoryStats(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		seedData       bool
@@ -291,8 +287,6 @@ func TestGetHistoryStats(t *testing.T) {
 }
 
 func TestGetHistoryStats_EmptyDatabase(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() {
 		_ = db.Close()
@@ -320,8 +314,6 @@ func TestGetHistoryStats_EmptyDatabase(t *testing.T) {
 }
 
 func TestGetHistoryStats_WithAllOperationTypes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() {
 		_ = db.Close()
@@ -364,7 +356,6 @@ func TestGetHistoryStats_WithAllOperationTypes(t *testing.T) {
 func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 	// This test uses the real DB repository which has error handling paths
 	// The mock repo in the existing tests doesn't return errors
-	gin.SetMode(gin.TestMode)
 
 	db, repo := setupHistoryTestDB(t)
 	defer func() {
@@ -396,8 +387,6 @@ func TestGetHistoryStats_AllFailurePaths(t *testing.T) {
 }
 
 func TestDeleteHistory(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		historyID      string
@@ -458,8 +447,6 @@ func TestDeleteHistory(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		queryParams    string
@@ -540,8 +527,6 @@ func TestDeleteHistoryBulk(t *testing.T) {
 }
 
 func TestGetHistory_WithDateFilter(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -571,8 +556,6 @@ func TestGetHistory_WithDateFilter(t *testing.T) {
 }
 
 func TestGetHistoryStats_ByOperationType(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -604,8 +587,6 @@ func TestGetHistoryStats_ByOperationType(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_ByOperationType(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -626,8 +607,6 @@ func TestDeleteHistoryBulk_ByOperationType(t *testing.T) {
 }
 
 func TestHistoryRecordFields(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() {
 		_ = db.Close()
@@ -674,8 +653,6 @@ func TestHistoryRecordFields(t *testing.T) {
 }
 
 func TestHistoryPaginationEdgeCases(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() {
 		_ = db.Close()
@@ -723,8 +700,6 @@ func TestHistoryPaginationEdgeCases(t *testing.T) {
 }
 
 func TestGetHistory_StatusFailed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -750,8 +725,6 @@ func TestGetHistory_StatusFailed(t *testing.T) {
 }
 
 func TestGetHistory_DefaultList(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	db, repo := setupHistoryTestDB(t)
 	defer func() { _ = db.Close() }()
 
@@ -778,8 +751,6 @@ func TestGetHistory_DefaultList(t *testing.T) {
 // matching row. With >10 matching rows, limit=10&offset=0 returns exactly 10
 // records and the true total, and offset shifts the window without overlap.
 func TestGetHistory_FilteredPagination(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	type filterCase struct {
 		name  string
 		query string

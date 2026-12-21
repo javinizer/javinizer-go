@@ -13,13 +13,7 @@ import (
 )
 
 func TestActressRepository(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	t.Run("Create actress", func(t *testing.T) {
@@ -278,11 +272,7 @@ func TestActress_FullName(t *testing.T) {
 
 // TestActressRepository_Crud tests CRUD operations
 func TestActressRepository_Crud(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	t.Run("FindByID", func(t *testing.T) {
@@ -349,11 +339,7 @@ func TestActressRepository_Crud(t *testing.T) {
 
 // TestActressRepository_Sorting tests sorting operations
 func TestActressRepository_Sorting(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	// Create actresses
@@ -393,11 +379,7 @@ func TestActressRepository_Sorting(t *testing.T) {
 }
 
 func TestActressRepository_FindByDMMID(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	t.Run("FindByDMMID found", func(t *testing.T) {
@@ -437,11 +419,7 @@ func TestActressRepository_FindByDMMID(t *testing.T) {
 }
 
 func TestActressRepository_FindByFirstNameLastName(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	t.Run("FindByFirstNameLastName found", func(t *testing.T) {
@@ -469,11 +447,7 @@ func TestActressRepository_FindByFirstNameLastName(t *testing.T) {
 
 // TestActressRepository_Search tests search operations
 func TestActressRepository_Search(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	// Create actresses with unique DMMID
@@ -501,11 +475,7 @@ func TestActressRepository_Search(t *testing.T) {
 }
 
 func TestActressRepository_PreviewMerge(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{
@@ -540,11 +510,7 @@ func TestActressRepository_PreviewMerge(t *testing.T) {
 }
 
 func TestActressRepository_Merge_WithAssociationsAndAliases(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{
@@ -615,11 +581,7 @@ func TestActressRepository_Merge_WithAssociationsAndAliases(t *testing.T) {
 }
 
 func TestActressRepository_Merge_DMMIDCollision(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{DMMID: 90001, FirstName: "Target", LastName: "Actor", JapaneseName: "重複A"}
@@ -639,17 +601,13 @@ func TestActressRepository_Merge_DMMIDCollision(t *testing.T) {
 	duplicate := &models.Actress{DMMID: 90002, FirstName: "Other", LastName: "Actor", JapaneseName: "重複C"}
 	require.NoError(t, repo.Create(context.TODO(), duplicate))
 
-	_, err = repo.Merge(context.TODO(), target.ID, source.ID, map[string]string{"dmm_id": "source"})
+	_, err := repo.Merge(context.TODO(), target.ID, source.ID, map[string]string{"dmm_id": "source"})
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrActressMergeUniqueConstraint) || strings.Contains(err.Error(), ErrActressMergeUniqueConstraint.Error()))
 }
 
 func TestActressRepository_Merge_UpsertsSourceAliasEvenWhenAlreadyOnTarget(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	target := &models.Actress{
@@ -676,7 +634,7 @@ func TestActressRepository_Merge_UpsertsSourceAliasEvenWhenAlreadyOnTarget(t *te
 	}
 	require.NoError(t, db.DB.Create(stale).Error)
 
-	_, err = repo.Merge(context.TODO(), target.ID, source.ID, map[string]string{
+	_, err := repo.Merge(context.TODO(), target.ID, source.ID, map[string]string{
 		"dmm_id": "target",
 	})
 	require.ErrorIs(t, err, ErrActressAliasOwnershipConflict)

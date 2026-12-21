@@ -14,7 +14,6 @@ import (
 )
 
 func TestCreditPreviewCandidateRenameMatchesSavedQuarantine(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("<ACTORS>"), "")
 	a := models.Actress{FirstName: "Original", Origin: "scraper"}
 	b := models.Actress{FirstName: "Edited", Origin: "scraper"}

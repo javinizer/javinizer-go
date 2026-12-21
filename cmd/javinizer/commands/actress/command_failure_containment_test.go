@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/actress"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -42,7 +44,7 @@ func executeActressCLI(t *testing.T, configPath string, input io.Reader, args ..
 	root.SetIn(input)
 	root.SetArgs(append([]string{"--config", configPath, "actress"}, args...))
 	var err error
-	stdout, stderr := captureOutput(t, func() { err = root.Execute() })
+	stdout, stderr := testutil.CaptureOutput(t, func() { err = root.Execute() })
 	return output.String() + diagnostics.String() + stdout + stderr, err
 }
 

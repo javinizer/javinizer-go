@@ -38,7 +38,6 @@ func (s *applyReceiptCountingStore) GetBatchJob(string) (worker.BatchJobInterfac
 func (s *applyReceiptCountingStore) PersistJobByID(string) error { s.persists.Add(1); return nil }
 
 func TestApplyStartResponse_RequestScopedReceipt(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	for _, endpoint := range []struct {
 		name        string
 		handler     func(*core.APIRuntime) gin.HandlerFunc

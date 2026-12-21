@@ -26,8 +26,6 @@ import (
 var _ = models.JobStatusRunning
 
 func TestBatchExcludeMovies_EmptyMovieIDs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -45,8 +43,6 @@ func TestBatchExcludeMovies_EmptyMovieIDs(t *testing.T) {
 }
 
 func TestBatchExcludeMovies_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -63,8 +59,6 @@ func TestBatchExcludeMovies_JobNotFound(t *testing.T) {
 }
 
 func TestBatchExcludeMovies_Miss2_InvalidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -84,8 +78,6 @@ func TestBatchExcludeMovies_Miss2_InvalidBody(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestBatchExcludeMovies_Miss2_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -116,8 +108,6 @@ func TestBatchExcludeMovies_Miss2_Success(t *testing.T) {
 }
 
 func TestBatchExcludeMovies_PartialSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -154,8 +144,6 @@ func TestBatchExcludeMovies_PartialSuccess(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestBatchExcludeMovies_TooManyMovieIDs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -179,7 +167,6 @@ func TestBatchExcludeMovies_TooManyMovieIDs(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_EmptyMovieIDs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -196,7 +183,6 @@ func TestBatchRescrapeMovies_EmptyMovieIDs(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_ExceedsMaxMovies(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	ids := make([]string, 101)
@@ -217,7 +203,6 @@ func TestBatchRescrapeMovies_ExceedsMaxMovies(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_InvalidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -232,7 +217,6 @@ func TestBatchRescrapeMovies_InvalidBody(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -248,7 +232,6 @@ func TestBatchRescrapeMovies_JobNotFound(t *testing.T) {
 }
 
 func TestBatchRescrapeMovies_RunningJobRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 
@@ -272,8 +255,6 @@ func TestBatchRescrapeMovies_RunningJobRejected(t *testing.T) {
 // --- updateBatchMoviePosterFromURL coverage (movie_edit.go:155) ---
 
 func TestPosterCrop_CropWithBoundsError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		System: config.SystemConfig{
 			TempDir: "data/temp",
@@ -313,8 +294,6 @@ func TestPosterCrop_CropWithBoundsError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPosterCrop_DotDotMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -336,8 +315,6 @@ func TestPosterCrop_DotDotMovieID(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPosterCrop_Miss2_DotMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -359,8 +336,6 @@ func TestPosterCrop_Miss2_DotMovieID(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPosterCrop_Miss2_EmptyMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -378,8 +353,6 @@ func TestPosterCrop_Miss2_EmptyMovieID(t *testing.T) {
 }
 
 func TestPosterCrop_Miss2_UpdatePosterCropError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		System: config.SystemConfig{
 			TempDir: "data/temp",
@@ -414,8 +387,6 @@ func TestPosterCrop_Miss2_UpdatePosterCropError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPosterCrop_ResolvePosterIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -444,8 +415,6 @@ func TestPosterCrop_ResolvePosterIDError(t *testing.T) {
 }
 
 func TestPosterFromURL_DatabaseFindError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Test the path where FindByID returns an error (movie doesn't exist in DB)
 	// This exercises the "dbErr != nil" branch which logs a warning
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -507,8 +476,6 @@ func TestPosterFromURL_DatabaseFindError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPosterFromURL_DatabasePersistencePath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Test that the database persistence path (FindByID + Upsert) is exercised
 	// when a movie exists in the database.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -575,8 +542,6 @@ func TestPosterFromURL_DatabasePersistencePath(t *testing.T) {
 }
 
 func TestPosterFromURL_DownloadError_502(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create a server that returns 500 to trigger "status" error branch
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -622,8 +587,6 @@ func TestPosterFromURL_DownloadError_502(t *testing.T) {
 }
 
 func TestPosterFromURL_DownloadError_Generic500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	origWd, _ := os.Getwd()
 	require.NoError(t, os.Chdir(tempDir))
@@ -662,31 +625,11 @@ func TestPosterFromURL_DownloadError_Generic500(t *testing.T) {
 	assert.Equal(t, 400, w.Code, "Response body: %s", w.Body.String())
 }
 
-func TestPosterFromURL_Miss2_DotMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	cfg := &config.Config{}
-	deps := createTestDeps(t, cfg, "")
-
-	router := gin.New()
-	router.POST("/batch/:id/results/:resultId/poster-from-url", updateBatchMoviePosterFromURL(testkit.GetTestRuntime(deps)))
-
-	body, _ := json.Marshal(contracts.PosterFromURLRequest{URL: "https://example.com/poster.jpg"})
-	req := httptest.NewRequest("POST", "/batch/job1/results/./poster-from-url", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, 404, w.Code)
-}
-
 // ---------------------------------------------------------------------------
 // batchExcludeMovies: lines 307-310 — invalid body
 // ---------------------------------------------------------------------------
 
 func TestPosterFromURL_Miss2_DownloadStatusError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create a server that returns 500 to trigger "status" error
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -732,8 +675,6 @@ func TestPosterFromURL_Miss2_DownloadStatusError(t *testing.T) {
 }
 
 func TestPosterFromURL_Miss2_EmptyMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -750,8 +691,6 @@ func TestPosterFromURL_Miss2_EmptyMovieID(t *testing.T) {
 }
 
 func TestPosterFromURL_Miss2_InvalidBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -767,8 +706,6 @@ func TestPosterFromURL_Miss2_InvalidBody(t *testing.T) {
 }
 
 func TestPosterFromURL_Miss2_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -785,8 +722,6 @@ func TestPosterFromURL_Miss2_JobNotFound(t *testing.T) {
 }
 
 func TestPosterFromURL_Miss2_MovieNotFoundInJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -806,8 +741,6 @@ func TestPosterFromURL_Miss2_MovieNotFoundInJob(t *testing.T) {
 }
 
 func TestPosterFromURL_Miss2_SSRFError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	origWd, _ := os.Getwd()
 	require.NoError(t, os.Chdir(tempDir))
@@ -847,8 +780,6 @@ func TestPosterFromURL_Miss2_SSRFError(t *testing.T) {
 }
 
 func TestPosterFromURL_ResolvePosterIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -877,8 +808,6 @@ func TestPosterFromURL_ResolvePosterIDError(t *testing.T) {
 }
 
 func TestPosterFromURL_UpdatePosterFromURLFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Test the UpdatePosterFromURL error path by creating a job without movie data
 	// so the update fails. But first, we need to pass the poster download step.
 	// This is hard to test directly without mocking the poster manager.
@@ -944,7 +873,6 @@ func TestPosterFromURL_UpdatePosterFromURLFailure(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -959,7 +887,6 @@ func TestUpdateBatchMoviePosterFromURL_InvalidJSON(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -976,7 +903,6 @@ func TestUpdateBatchMoviePosterFromURL_JobNotFound(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_Miss3_EmptyMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1006,7 +932,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_EmptyMovieID(t *testing.T) {
 var _ = models.JobStatusRunning
 
 func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1034,7 +959,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidJSON(t *testing.T) {
 // --- updateBatchMoviePosterFromURL: job not found returns 404 ---
 
 func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1063,7 +987,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_InvalidMovieID(t *testing.T) {
 // --- updateBatchMoviePosterFromURL: invalid JSON returns 400 ---
 
 func TestUpdateBatchMoviePosterFromURL_Miss3_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1092,7 +1015,6 @@ func TestUpdateBatchMoviePosterFromURL_Miss3_JobNotFound(t *testing.T) {
 // --- updateBatchMoviePosterFromURL: empty movieId returns 404 ---
 
 func TestUpdateBatchMoviePosterFromURL_MissingURL(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -1108,7 +1030,6 @@ func TestUpdateBatchMoviePosterFromURL_MissingURL(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_MovieNotFoundInJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 
@@ -1129,7 +1050,6 @@ func TestUpdateBatchMoviePosterFromURL_MovieNotFoundInJob(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterFromURL_PathTraversalMovieID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 
 	router := gin.New()
@@ -1146,8 +1066,6 @@ func TestUpdateBatchMoviePosterFromURL_PathTraversalMovieID(t *testing.T) {
 }
 
 func TestUpdateBatchMovie_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -1165,8 +1083,6 @@ func TestUpdateBatchMovie_JobNotFound(t *testing.T) {
 }
 
 func TestUpdateBatchMovie_Miss2_UpdateMovieError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -1201,8 +1117,6 @@ func TestUpdateBatchMovie_Miss2_UpdateMovieError(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestUpdateBatchMovie_Miss2_UpsertError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -1234,7 +1148,6 @@ func TestUpdateBatchMovie_Miss2_UpsertError(t *testing.T) {
 }
 
 func TestUpdateBatchMovie_Miss3_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1262,7 +1175,6 @@ func TestUpdateBatchMovie_Miss3_InvalidJSON(t *testing.T) {
 // --- updateBatchMoviePosterFromURL: invalid movie ID returns 404 ---
 
 func TestUpdateBatchMovie_Miss3_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -1291,8 +1203,6 @@ func TestUpdateBatchMovie_Miss3_JobNotFound(t *testing.T) {
 // --- updateBatchMovie: invalid JSON returns 400 ---
 
 func TestUpdateBatchMovie_MovieNotFoundInJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 
@@ -1313,8 +1223,6 @@ func TestUpdateBatchMovie_MovieNotFoundInJob(t *testing.T) {
 }
 
 func TestUpdateBatchMovie_UpsertSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 

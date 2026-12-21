@@ -38,8 +38,6 @@ func (m *mockJobStoreForTemp) GetJob(id string) (*worker.BatchJobStatus, bool) {
 // TestServeTempPoster_JobStoreWithTempDir tests the path where JobStore returns a
 // job with a TempDir override — hits the "job.TempDir" branch in serveTempPoster.
 func TestServeTempPoster_JobStoreWithTempDir(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	defaultTempDir := t.TempDir()
 	jobTempDir := t.TempDir()
 
@@ -82,8 +80,6 @@ func TestServeTempPoster_JobStoreWithTempDir(t *testing.T) {
 // TestServeCroppedPoster_CacheControl tests that the Cache-Control header
 // is set for valid cropped poster requests.
 func TestServeCroppedPoster_CacheControl2(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tmpDir := t.TempDir()
 	originalWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -107,8 +103,6 @@ func TestServeCroppedPoster_CacheControl2(t *testing.T) {
 
 // TestServeTempImage_EmptyURLParam hits the "url query parameter is required" branch.
 func TestServeTempImage_EmptyURLParam(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
@@ -126,8 +120,6 @@ func TestServeTempImage_EmptyURLParam(t *testing.T) {
 
 // TestServeTempImage_FTPScheme hits the "invalid image url" branch for non-http(s) scheme.
 func TestServeTempImage_FTPScheme(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
@@ -145,8 +137,6 @@ func TestServeTempImage_FTPScheme(t *testing.T) {
 
 // TestServeTempImage_MissingHost hits the "invalid image url" branch for URL without host.
 func TestServeTempImage_MissingHost(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.ImageCacheEnabled = false
 	deps := newTestDeps(cfg)
@@ -163,8 +153,6 @@ func TestServeTempImage_MissingHost(t *testing.T) {
 
 // TestServeTempImage_PrivateIPBlocked tests the SSRF check blocking private IPs.
 func TestServeTempImage_PrivateIPBlocked(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("192.168.1.1")}, nil
 	})
@@ -186,8 +174,6 @@ func TestServeTempImage_PrivateIPBlocked(t *testing.T) {
 
 // TestServeTempImage_UpstreamNon200Status hits the "image source returned non-200 status" path.
 func TestServeTempImage_UpstreamNon200Status(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
 	})
@@ -216,8 +202,6 @@ func TestServeTempImage_UpstreamNon200Status(t *testing.T) {
 // TestServeTempImage_SuccessWithNoContentType hits the path where
 // Content-Type header is empty and defaults to "image/jpeg".
 func TestServeTempImage_SuccessWithNoContentType(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
 	})
@@ -250,8 +234,6 @@ func TestServeTempImage_SuccessWithNoContentType(t *testing.T) {
 // TestServeTempImage_CustomUserAgent tests the custom User-Agent path
 // when apiCfg.ScraperUserAgent is set.
 func TestServeTempImage_CustomUserAgent(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
 	})

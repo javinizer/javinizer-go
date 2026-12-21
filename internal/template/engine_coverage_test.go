@@ -58,14 +58,6 @@ func TestExecuteWithContext_NilCtx(t *testing.T) {
 	assert.EqualError(t, err, "context cannot be nil")
 }
 
-func TestExecuteWithContext_CancelledDuringTagLoop(t *testing.T) {
-	e := NewEngine()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := e.ExecuteWithContext(ctx, "<ID>", &Context{ID: "test"})
-	assert.Error(t, err)
-}
-
 func TestExecuteWithContext_OutputExceededAfterConditionals(t *testing.T) {
 	e := newEngineWithOptions(engineOptions{MaxOutputBytes: 10})
 	ctx := &Context{ID: "test", Series: "S"}

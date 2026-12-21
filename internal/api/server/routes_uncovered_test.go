@@ -10,8 +10,6 @@ import (
 )
 
 func TestServeScalarDocs_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/docs", serveScalarDocs)
 
@@ -25,8 +23,6 @@ func TestServeScalarDocs_Uncovered(t *testing.T) {
 }
 
 func TestRegisterDocumentationRoutes_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	registerDocumentationRoutes(router)
 
@@ -45,8 +41,6 @@ func TestRegisterDocumentationRoutes_Uncovered(t *testing.T) {
 }
 
 func TestLogRegisteredRoutes_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/test", func(c *gin.Context) {})
 
@@ -64,8 +58,6 @@ func TestLoadWebUIAssets_Uncovered(t *testing.T) {
 }
 
 func TestRegisterNoRouteHandler_NoUI_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	// Empty assets (no UI available)
 	assets := webUIAssets{}

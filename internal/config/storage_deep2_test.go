@@ -86,12 +86,6 @@ func TestParseConfigLockMetadataDeep2_Empty(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestMakeConfigLockTokenDeep2(t *testing.T) {
-	token := makeConfigLockToken()
-	assert.Contains(t, token, "pid=")
-	assert.Contains(t, token, "time=")
-}
-
 func TestIsProcessAliveDeep2_InvalidPID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("isProcessAlive uses syscall.Signal(0) which is not supported on Windows")

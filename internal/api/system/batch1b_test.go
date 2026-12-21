@@ -75,8 +75,6 @@ func TestConfigUpdateService_ScraperResolverConcurrentWithReload(t *testing.T) {
 }
 
 func TestUpdateSecurityConfig_RejectsOversizedBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, config.Save(cfg, configFile))
@@ -101,8 +99,6 @@ func TestUpdateSecurityConfig_RejectsOversizedBody(t *testing.T) {
 }
 
 func TestUpdateConfig_RejectsOversizedBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, config.Save(cfg, configFile))
@@ -127,8 +123,6 @@ func TestUpdateConfig_RejectsOversizedBody(t *testing.T) {
 }
 
 func TestUpdateConfig_ReadsBodyBeforeAcquiringConfigLock(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, config.Save(cfg, configFile))
@@ -181,8 +175,6 @@ func TestUpdateConfig_ReadsBodyBeforeAcquiringConfigLock(t *testing.T) {
 }
 
 func TestSystemHandlers_NilRuntimeInitializedSafely(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	require.NoError(t, config.Save(cfg, configFile))

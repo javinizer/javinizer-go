@@ -1,13 +1,13 @@
 package word_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/word"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -17,44 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-
-	return <-outC, <-errC
-}
 
 func setupWordTestDB(t *testing.T) (string, string) {
 	t.Helper()
@@ -84,7 +46,7 @@ func TestWordList_Success(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "add", "TestWord", "ReplacedWord"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -95,7 +57,7 @@ func TestWordList_Success(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"word", "add", "AnotherWord", "AnotherReplacement"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -106,7 +68,7 @@ func TestWordList_Success(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"word", "list"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -127,7 +89,7 @@ func TestWordList_DefaultsSeeded(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "list"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -145,7 +107,7 @@ func TestWordAdd_Remove_Roundtrip(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "add", "MyWord", "MyReplacement"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -157,7 +119,7 @@ func TestWordAdd_Remove_Roundtrip(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"word", "list"})
-	stdout2, _ := captureOutput(t, func() {
+	stdout2, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -176,7 +138,7 @@ func TestWordAdd_Remove_Roundtrip(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"word", "remove", "MyWord"})
-	stdout3, _ := captureOutput(t, func() {
+	stdout3, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -196,7 +158,7 @@ func TestWordExport_WithData(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "add", "WordA", "A"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -207,7 +169,7 @@ func TestWordExport_WithData(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"word", "add", "WordB", "B"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})
@@ -218,7 +180,7 @@ func TestWordExport_WithData(t *testing.T) {
 	rootCmd3.AddCommand(cmd3)
 
 	rootCmd3.SetArgs([]string{"word", "export"})
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd3.Execute()
 		require.NoError(t, err)
 	})
@@ -241,7 +203,7 @@ func TestWordExport_DefaultsSeeded(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "export"})
-	stdout, stderr := captureOutput(t, func() {
+	stdout, stderr := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -268,7 +230,7 @@ func TestWordImport_Valid(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "import", importPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -307,7 +269,7 @@ func TestWordImport_SkipsDefaults(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "import", importPath})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -355,7 +317,7 @@ func TestWordImport_IncludeDefaults(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "import", importPath, "--include-defaults"})
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -390,7 +352,7 @@ func TestWordImport_InvalidJSON(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"word", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to parse JSON")
@@ -411,7 +373,7 @@ func TestWordImport_EmptyArray(t *testing.T) {
 
 	rootCmd.SetArgs([]string{"word", "import", importPath})
 
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no word replacements found")
@@ -427,7 +389,7 @@ func TestWordExportImport_Roundtrip(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 
 	rootCmd.SetArgs([]string{"word", "add", "TestExport", "Exported"})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -441,7 +403,7 @@ func TestWordExportImport_Roundtrip(t *testing.T) {
 	rootCmd2.AddCommand(cmd2)
 
 	rootCmd2.SetArgs([]string{"word", "export", exportPath})
-	captureOutput(t, func() {
+	testutil.CaptureOutput(t, func() {
 		err := rootCmd2.Execute()
 		require.NoError(t, err)
 	})

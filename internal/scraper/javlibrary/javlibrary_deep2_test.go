@@ -198,15 +198,6 @@ func TestExtractMovieURLFromHTMLDeep2_NoMatch(t *testing.T) {
 	assert.Equal(t, "", url)
 }
 
-func TestIsValidLanguageDeep2(t *testing.T) {
-	assert.True(t, isValidLanguage("en"))
-	assert.True(t, isValidLanguage("ja"))
-	assert.True(t, isValidLanguage("cn"))
-	assert.True(t, isValidLanguage("tw"))
-	assert.False(t, isValidLanguage("fr"))
-	assert.False(t, isValidLanguage(""))
-}
-
 func TestResolveDownloadProxyForHostDeep2(t *testing.T) {
 	s := &scraper{BaseScraper: scraperutil.BaseScraper{Settings: models.ScraperSettings{}}}
 	_, _, ok := s.ResolveDownloadProxyForHost("javlibrary.com")

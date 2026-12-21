@@ -20,7 +20,6 @@ import (
 )
 
 func TestBatchMovieSaveDoesNotUndoCollisionRelinkWithStaleSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	ctx := context.Background()
@@ -140,7 +139,6 @@ func TestBatchMovieSaveDoesNotUndoCollisionRelinkWithStaleSnapshot(t *testing.T)
 }
 
 func TestBatchMovieSaveRejectsExplicitStaleCastAfterCollisionRelink(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	ctx := context.Background()
@@ -221,7 +219,6 @@ func TestBatchMovieSaveRejectsExplicitStaleCastAfterCollisionRelink(t *testing.T
 }
 
 func TestBatchMovieSaveRejectsExplicitStaleCastAfterCanonicalAdoption(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	ctx := context.Background()
@@ -296,7 +293,6 @@ func TestBatchMovieSaveRejectsExplicitStaleCastAfterCanonicalAdoption(t *testing
 }
 
 func TestBatchExplicitCastDeletedPersistedMovieConflicts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	ctx := context.Background()

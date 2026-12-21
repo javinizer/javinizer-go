@@ -49,7 +49,6 @@ func (successfulStatusReverterP6) RevertScrape(context.Context, string, string) 
 }
 
 func TestRevertHandlersMarkLiveJobReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name string
 		path func(string) string
@@ -81,7 +80,6 @@ func TestRevertHandlersMarkLiveJobReverted(t *testing.T) {
 }
 
 func TestRevertHandlersStatusPersistFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name  string
 		route string

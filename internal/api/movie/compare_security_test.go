@@ -18,8 +18,6 @@ import (
 )
 
 func TestCompareNFO_EnforcesDeniedDirectoriesAndUNCPolicy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	allowedDir := t.TempDir()
 	deniedDir := filepath.Join(allowedDir, "denied")
 	require.NoError(t, os.MkdirAll(deniedDir, 0o755))

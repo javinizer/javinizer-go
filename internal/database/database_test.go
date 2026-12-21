@@ -104,16 +104,11 @@ func TestParseLogLevelEdgeCases(t *testing.T) {
 }
 
 func TestDBAutoMigrate_DMMIDPartialUniqueIndex(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-	db, err := New(cfg)
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Ensure partial unique index exists for dmm_id > 0.
 	var count int
-	err = db.DB.Raw(
+	err := db.DB.Raw(
 		"SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='actresses' AND name='idx_actresses_dmm_id_positive' AND sql LIKE '%WHERE dmm_id > 0%'",
 	).Scan(&count).Error
 	require.NoError(t, err)

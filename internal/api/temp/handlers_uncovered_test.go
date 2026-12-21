@@ -48,8 +48,6 @@ func TestResolveTempImageReferer_Uncovered(t *testing.T) {
 }
 
 func TestServeCroppedPoster_InvalidFilename_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	router := gin.New()
 	router.GET("/posters/:filename", serveCroppedPoster())
 
@@ -86,8 +84,6 @@ func TestServeCroppedPoster_InvalidFilename_Uncovered(t *testing.T) {
 }
 
 func TestServeTempImage_MissingURL_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 
@@ -102,8 +98,6 @@ func TestServeTempImage_MissingURL_Uncovered(t *testing.T) {
 }
 
 func TestServeTempImage_InvalidURL_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDeps(cfg)
 

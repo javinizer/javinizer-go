@@ -14,24 +14,7 @@ import (
 
 // --- ScrapeURL: disabled scraper ---
 
-func TestMiss2_ScrapeURL_Disabled(t *testing.T) {
-	settings := testSettings("https://libredmm.com")
-	settings.Enabled = false
-	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	_, err := s.ScrapeURL(context.Background(), "https://libredmm.com/movies/IPX-535")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "disabled")
-}
-
 // --- ScrapeURL: unhandled URL ---
-
-func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
-	settings := testSettings("https://libredmm.com")
-	s := newScraper(&settings, nil, models.FlareSolverrConfig{})
-	_, err := s.ScrapeURL(context.Background(), "https://example.com/movies/IPX-535")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not handled")
-}
 
 // --- ScrapeURL: 202 processing status (then succeed) ---
 

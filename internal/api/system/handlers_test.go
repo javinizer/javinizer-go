@@ -31,7 +31,6 @@ import (
 var baseTestRegistry *scraperutil.ScraperRegistry
 
 func init() {
-	gin.SetMode(gin.TestMode)
 	baseTestRegistry = scraperutil.NewScraperRegistry()
 	scraper.RegisterAll(baseTestRegistry)
 }

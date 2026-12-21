@@ -22,8 +22,6 @@ import (
 // --- RegisterRoutes: verifies route registration ---
 
 func TestRegisterRoutes_Miss_RouteRegistration(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
@@ -50,8 +48,6 @@ func TestRegisterRoutes_Miss_RouteRegistration(t *testing.T) {
 // --- scanDirectory: workflow error ---
 
 func TestScanDirectory_Miss_WorkflowError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "test.mp4"), []byte("test"), 0644))
 
@@ -89,8 +85,6 @@ func TestScanDirectory_Miss_WorkflowError(t *testing.T) {
 // --- browseDirectory: entry.Info error ---
 
 func TestBrowseDirectory_Miss_EntryInfoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	// Create a file (not directory) that might cause issues
 	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "test.txt"), []byte("test"), 0644))
@@ -124,8 +118,6 @@ func TestBrowseDirectory_Miss_EntryInfoError(t *testing.T) {
 // --- autocompletePath: empty path ---
 
 func TestAutocompletePath_Miss_EmptyPath(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{"/"}
 
@@ -149,8 +141,6 @@ func TestAutocompletePath_Miss_EmptyPath(t *testing.T) {
 // --- scanDirectory: invalid JSON body ---
 
 func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
@@ -169,8 +159,6 @@ func TestScanDirectory_Miss_InvalidJSON(t *testing.T) {
 // --- browseDirectory: invalid JSON body ---
 
 func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
@@ -189,8 +177,6 @@ func TestBrowseDirectory_Miss_InvalidJSON(t *testing.T) {
 // --- autocompletePath: invalid JSON body ---
 
 func TestAutocompletePath_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	deps := newTestDepsFromConfig(cfg)
 
@@ -209,8 +195,6 @@ func TestAutocompletePath_Miss_InvalidJSON(t *testing.T) {
 // --- getCurrentWorkingDirectory: error path ---
 
 func TestGetCurrentWorkingDirectory_Miss_WithAllowedDirs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedDirectories = []string{"/media/videos", "/data/movies"}
 

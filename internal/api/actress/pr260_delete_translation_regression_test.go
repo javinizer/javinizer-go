@@ -30,7 +30,6 @@ func TestRegisteredDeleteActressRemovesTranslationsWithForeignKeysOnOrOff(t *tes
 			require.NoError(t, db.Create(&movie).Error)
 			require.NoError(t, db.Exec("INSERT INTO movie_actresses (movie_content_id, actress_id) VALUES (?, ?)", movie.ContentID, actress.ID).Error)
 
-			gin.SetMode(gin.TestMode)
 			router := gin.New()
 			v1 := router.Group("/api/v1")
 			RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))

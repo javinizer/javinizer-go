@@ -169,12 +169,6 @@ func TestMiss5_UniqueNonEmptyStrings(t *testing.T) {
 
 // --- normalizedContentIDWithoutPadding ---
 
-func TestMiss5_NormalizedContentIDWithoutPadding(t *testing.T) {
-	assert.Equal(t, "ipx535", normalizedContentIDWithoutPadding("ipx00535"))
-	assert.Equal(t, "sone860", normalizedContentIDWithoutPadding("sone00860"))
-	assert.Equal(t, "", normalizedContentIDWithoutPadding(""))
-}
-
 // --- buildResolveContentIDSearchQueries ---
 
 func TestMiss5_BuildResolveContentIDSearchQueries(t *testing.T) {

@@ -13,7 +13,6 @@ import (
 )
 
 func TestPR260BatchFullRefreshAuthoritativeEmptyCreditsAndSlimSnapshot(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	persisted := &models.Movie{ID: "PR260-refresh-authority", ContentID: "PR260-refresh-authority", Title: "database"}
 	_, err := deps.Repos.MovieRepo.Upsert(nil, persisted)

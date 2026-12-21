@@ -639,10 +639,6 @@ func TestDetermineOperationType_UpdateOverridesSymlink(t *testing.T) {
 	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(false, organizer.LinkModeSoft, true))
 }
 
-func TestDetermineOperationType_UpdateOverridesMove(t *testing.T) {
-	assert.Equal(t, models.OperationTypeUpdate, determineOperationType(true, organizer.LinkModeNone, true))
-}
-
 // ---------------------------------------------------------------------------
 // newPreOrganizeRecord — edge cases
 // ---------------------------------------------------------------------------

@@ -11,7 +11,6 @@ import (
 )
 
 func TestRegisterRoutes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	protected := r.Group("/api/v1")
 

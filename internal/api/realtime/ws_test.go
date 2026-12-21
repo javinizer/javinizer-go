@@ -674,7 +674,6 @@ func newTestRuntimeDeps(hub *ws.Hub) *core.APIDeps {
 
 // createTestServer creates an HTTP test server with WebSocket handler
 func createTestServer(t *testing.T, hub *ws.Hub) *httptest.Server {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/ws", handleWebSocket(testkit.GetTestRuntime(newTestRuntimeDeps(hub))))
 	return httptest.NewServer(router)

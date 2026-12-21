@@ -21,7 +21,6 @@ import (
 // --- listGenreReplacements: repo.List error ---
 
 func TestListGenreReplacements_Miss_RepoListError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
 
@@ -40,7 +39,6 @@ func TestListGenreReplacements_Miss_RepoListError(t *testing.T) {
 // --- createGenreReplacement: FindByOriginal non-NotFound error ---
 
 func TestCreateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, errors.New("conn refused")) // non-NotFound error
 
@@ -61,7 +59,6 @@ func TestCreateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 // --- createGenreReplacement: Create error ---
 
 func TestCreateGenreReplacement_Miss_CreateError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, database.ErrNotFound)
 	mockRepo.EXPECT().Create(context.Background(), &models.GenreReplacement{Original: "HD", Replacement: "High Definition"}).Return(errors.New("write fail"))
@@ -83,7 +80,6 @@ func TestCreateGenreReplacement_Miss_CreateError(t *testing.T) {
 // --- updateGenreReplacement: FindByOriginal non-NotFound error ---
 
 func TestUpdateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, errors.New("conn refused"))
 
@@ -104,7 +100,6 @@ func TestUpdateGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 // --- updateGenreReplacement: Upsert error ---
 
 func TestUpdateGenreReplacement_Miss_UpsertError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "Old"}, nil)
@@ -127,7 +122,6 @@ func TestUpdateGenreReplacement_Miss_UpsertError(t *testing.T) {
 // --- deleteGenreReplacement: by ID, FindByID non-NotFound error ---
 
 func TestDeleteGenreReplacement_Miss_FindByIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(nil, errors.New("conn refused"))
 
@@ -146,7 +140,6 @@ func TestDeleteGenreReplacement_Miss_FindByIDError(t *testing.T) {
 // --- deleteGenreReplacement: by ID, DeleteByID error ---
 
 func TestDeleteGenreReplacement_Miss_DeleteByIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(1)).Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "High Definition"}, nil)
@@ -167,7 +160,6 @@ func TestDeleteGenreReplacement_Miss_DeleteByIDError(t *testing.T) {
 // --- deleteGenreReplacement: by original, FindByOriginal non-NotFound error ---
 
 func TestDeleteGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, errors.New("conn refused"))
 
@@ -186,7 +178,6 @@ func TestDeleteGenreReplacement_Miss_FindByOriginalError(t *testing.T) {
 // --- deleteGenreReplacement: by original, Delete error ---
 
 func TestDeleteGenreReplacement_Miss_DeleteError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "High Definition"}, nil)
@@ -207,7 +198,6 @@ func TestDeleteGenreReplacement_Miss_DeleteError(t *testing.T) {
 // --- deleteGenreReplacement: invalid id format ---
 
 func TestDeleteGenreReplacement_Miss_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -225,7 +215,6 @@ func TestDeleteGenreReplacement_Miss_InvalidID(t *testing.T) {
 // --- importGenreReplacements: invalid JSON ---
 
 func TestImportGenreReplacements_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -243,7 +232,6 @@ func TestImportGenreReplacements_Miss_InvalidJSON(t *testing.T) {
 // --- importGenreReplacements: FindByOriginal error during import ---
 
 func TestImportGenreReplacements_Miss_FindByOriginalError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, errors.New("db error"))
 
@@ -273,7 +261,6 @@ func TestImportGenreReplacements_Miss_FindByOriginalError(t *testing.T) {
 // --- importGenreReplacements: Create error during import ---
 
 func TestImportGenreReplacements_Miss_CreateError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, database.ErrNotFound)
 	mockRepo.EXPECT().Create(context.Background(), &models.GenreReplacement{Original: "HD", Replacement: "High Definition"}).Return(errors.New("write fail"))
@@ -304,7 +291,6 @@ func TestImportGenreReplacements_Miss_CreateError(t *testing.T) {
 // --- importGenreReplacements: Upsert error during import (existing with changed replacement) ---
 
 func TestImportGenreReplacements_Miss_UpsertError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "Old"}, nil)
@@ -336,7 +322,6 @@ func TestImportGenreReplacements_Miss_UpsertError(t *testing.T) {
 // --- importGenreReplacements: empty original counts as error ---
 
 func TestImportGenreReplacements_Miss_EmptyOriginal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -364,7 +349,6 @@ func TestImportGenreReplacements_Miss_EmptyOriginal(t *testing.T) {
 // --- createGenreReplacement: bad JSON body ---
 
 func TestCreateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -382,7 +366,6 @@ func TestCreateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 // --- updateGenreReplacement: bad JSON body ---
 
 func TestUpdateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -400,7 +383,6 @@ func TestUpdateGenreReplacement_Miss_InvalidJSON(t *testing.T) {
 // --- listGenreReplacements: offset beyond list length ---
 
 func TestListGenreReplacements_Miss_OffsetBeyondLength(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return([]models.GenreReplacement{
 		{Original: "HD", Replacement: "High Definition"},

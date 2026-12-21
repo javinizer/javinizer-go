@@ -14,7 +14,6 @@ import (
 )
 
 func TestRescrapeRejectsUnreadMalformedTrailingPayloadAndReleasesAdmission(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.System.TempDir = t.TempDir()
 	deps := createTestDeps(t, cfg, "")

@@ -32,7 +32,6 @@ func (s *forcedIdentitySource) Search(_ context.Context, id string) (*models.Scr
 func TestForcedRefreshCancelledCandidateCannotBecomeRecoveredSave(t *testing.T) {
 	for _, mode := range []string{"missing_target", "existing_target", "identity_changes_after_scrape", "identity_changes_before_persist", "missing_content"} {
 		t.Run(mode, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Priority = []string{"r18dev"}
 			cfg.System.TempDir = t.TempDir()

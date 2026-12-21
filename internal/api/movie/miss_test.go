@@ -25,8 +25,6 @@ import (
 // --- scrapeMovie: cancelled request context ---
 
 func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -59,8 +57,6 @@ func TestScrapeMovie_Miss_CancelledContext(t *testing.T) {
 // --- scrapeMovie: workflow not available ---
 
 func TestScrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -86,8 +82,6 @@ func TestScrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 // --- scrapeMovie: invalid JSON body ---
 
 func TestScrapeMovie_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -110,8 +104,6 @@ func TestScrapeMovie_Miss_InvalidJSON(t *testing.T) {
 // --- getMovie: not found ---
 
 func TestGetMovie_Miss_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -134,8 +126,6 @@ func TestGetMovie_Miss_NotFound(t *testing.T) {
 // --- listMovies: repo error ---
 
 func TestListMovies_Miss_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	movieDeps := NewMovieDeps(&errMovieRepo{})
 
 	w := httptest.NewRecorder()
@@ -150,8 +140,6 @@ func TestListMovies_Miss_RepoError(t *testing.T) {
 // --- rescrapeMovie: empty selected scrapers ---
 
 func TestRescrapeMovie_Miss_EmptyScrapers(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -178,8 +166,6 @@ func TestRescrapeMovie_Miss_EmptyScrapers(t *testing.T) {
 // --- rescrapeMovie: workflow not available ---
 
 func TestRescrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -206,8 +192,6 @@ func TestRescrapeMovie_Miss_WorkflowNotAvailable(t *testing.T) {
 // --- rescrapeMovie: invalid JSON body ---
 
 func TestRescrapeMovie_Miss_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cfg := &config.Config{
 		Scrapers: config.ScrapersConfig{
 			Priority: []string{"r18dev"},
@@ -231,8 +215,6 @@ func TestRescrapeMovie_Miss_InvalidJSON(t *testing.T) {
 // --- compareNFO: workflow not available ---
 
 func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	nfoPath := filepath.Join(tempDir, "WF-001.nfo")
 	require.NoError(t, os.WriteFile(nfoPath, []byte(`<?xml version="1.0"?><movie><title>Test</title></movie>`), 0644))
@@ -270,8 +252,6 @@ func TestCompareNFO_Miss_WorkflowNotAvailable(t *testing.T) {
 // --- compareNFO: invalid preset ---
 
 func TestCompareNFO_Miss_InvalidPreset(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	nfoPath := filepath.Join(tempDir, "INV-001.nfo")
 	require.NoError(t, os.WriteFile(nfoPath, []byte(`<?xml version="1.0"?><movie><title>Test</title></movie>`), 0644))

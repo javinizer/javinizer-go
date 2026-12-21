@@ -35,7 +35,6 @@ import (
 
 func newGinCtx(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	return c, w
@@ -133,7 +132,6 @@ func TestPosterCrop_ManagerErrorRestoresBackupAnd400(t *testing.T) {
 
 func fromURLFixture(t *testing.T, movieID string) (*coreDepsOut, *worker.BatchJob, *workermocks.MockBatchJobInterface, *gin.Engine, *httptest.Server) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{System: config.SystemConfig{TempDir: "data/temp"}}, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/" + movieID + ".mp4"})
 	job.Controller().SetJobStatus(models.JobStatusCompleted)
@@ -246,7 +244,6 @@ func freePort(t *testing.T) int {
 }
 
 func TestPosterFromURL_DownloadStatusClassifiedBadGateway(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))

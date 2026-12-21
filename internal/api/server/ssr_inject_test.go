@@ -18,7 +18,6 @@ import (
 )
 
 func TestInjectSSRState_AuthNotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	rt := &core.APIRuntime{}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -30,7 +29,6 @@ func TestInjectSSRState_AuthNotInitialized(t *testing.T) {
 }
 
 func TestInjectSSRState_NilRuntime_ReturnsOriginalHTML(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/browse", nil)
@@ -40,7 +38,6 @@ func TestInjectSSRState_NilRuntime_ReturnsOriginalHTML(t *testing.T) {
 }
 
 func TestInjectSSRState_WithBrowseBootstrapCookie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	rt := &core.APIRuntime{}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -88,7 +85,6 @@ func TestInjectSSRState_InvalidBrowseBootstrapCookieIsIgnored(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gin.SetMode(gin.TestMode)
 			rt := &core.APIRuntime{}
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
@@ -113,7 +109,6 @@ func TestInjectSSRState_BrowseBootstrapPreservesPlusAndPercentPaths(t *testing.T
 	// "/media/A+B" into "/media/A B" and mis-decoded literal "%" sequences —
 	// production reloads then hydrated a different browse/destination path
 	// than the user left.
-	gin.SetMode(gin.TestMode)
 	rt := &core.APIRuntime{}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -128,7 +123,6 @@ func TestInjectSSRState_BrowseBootstrapPreservesPlusAndPercentPaths(t *testing.T
 }
 
 func TestInjectSSRState_NoHeadMarker_ReturnsOriginalHTML(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	rt := &core.APIRuntime{}
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -143,7 +137,6 @@ func TestResolveSSRAuth_NilRuntime(t *testing.T) {
 }
 
 func TestInjectSSRState_UninitializedAuthManager(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := t.TempDir() + "/config.yaml"
 	deps := createTestDeps(t, cfg, configFile)
@@ -160,7 +153,6 @@ func TestInjectSSRState_UninitializedAuthManager(t *testing.T) {
 }
 
 func TestInjectSSRState_InitializedAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := t.TempDir() + "/config.yaml"
 	deps := createTestDeps(t, cfg, configFile)

@@ -1,18 +1,18 @@
 package batch
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/stretchr/testify/require"
-	"net/http"
-	"net/http/httptest"
-	"testing"
 )
 
 func TestFinalAuthoritativeRefreshRejectsDeletedLiveJob(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, &config.Config{}, "")
 	movie := &models.Movie{ID: "PR260-refresh-vanished", ContentID: "PR260-refresh-vanished", Title: "database"}
 	_, err := deps.Repos.MovieRepo.Upsert(nil, movie)

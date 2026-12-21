@@ -34,7 +34,6 @@ func setupActressTestDB(t *testing.T) (*database.DB, database.ActressRepositoryI
 }
 
 func TestListActresses_WithSearch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	// Seed data
@@ -59,7 +58,6 @@ func TestListActresses_WithSearch(t *testing.T) {
 }
 
 func TestListActresses_NoSearch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano"}))
@@ -82,7 +80,6 @@ func TestListActresses_NoSearch(t *testing.T) {
 }
 
 func TestListActresses_WithSortBy(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 30, FirstName: "A", LastName: "One"}))
@@ -106,7 +103,6 @@ func TestListActresses_WithSortBy(t *testing.T) {
 }
 
 func TestListActresses_InvalidSort(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -121,7 +117,6 @@ func TestListActresses_InvalidSort(t *testing.T) {
 }
 
 func TestListActresses_WithTranslations(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, transRepo := setupActressTestDB(t)
 
 	actress := &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"}
@@ -156,7 +151,6 @@ func TestListActresses_WithTranslations(t *testing.T) {
 }
 
 func TestListActresses_TranslationRepoNil(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	require.NoError(t, repo.Create(context.Background(), &models.Actress{DMMID: 1, FirstName: "Yui"}))
@@ -179,7 +173,6 @@ func TestListActresses_TranslationRepoNil(t *testing.T) {
 }
 
 func TestGetActress_Found(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	actress := &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"}
@@ -203,7 +196,6 @@ func TestGetActress_Found(t *testing.T) {
 }
 
 func TestGetActress_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -218,7 +210,6 @@ func TestGetActress_NotFound(t *testing.T) {
 }
 
 func TestGetActress_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -233,7 +224,6 @@ func TestGetActress_InvalidID(t *testing.T) {
 }
 
 func TestGetActress_WithTranslation(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, transRepo := setupActressTestDB(t)
 
 	actress := &models.Actress{DMMID: 1, FirstName: "Yui", LastName: "Hatano", JapaneseName: "波多野結衣"}
@@ -267,7 +257,6 @@ func TestGetActress_WithTranslation(t *testing.T) {
 }
 
 func TestGetActress_TranslationBestEffort(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	actress := &models.Actress{DMMID: 1, FirstName: "Yui"}
@@ -290,7 +279,6 @@ func TestGetActress_TranslationBestEffort(t *testing.T) {
 }
 
 func TestCreateActress_Handler(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -325,7 +313,6 @@ func TestCreateActress_Handler(t *testing.T) {
 }
 
 func TestCreateActress_InvalidPayload(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -348,7 +335,6 @@ func TestCreateActress_InvalidPayload(t *testing.T) {
 }
 
 func TestUpdateActress_Handler(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	existing := &models.Actress{DMMID: 200, FirstName: "Old", LastName: "Name"}
@@ -381,7 +367,6 @@ func TestUpdateActress_Handler(t *testing.T) {
 }
 
 func TestDeleteActress_Handler(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	existing := &models.Actress{DMMID: 300, FirstName: "ToDelete"}
@@ -403,7 +388,6 @@ func TestDeleteActress_Handler(t *testing.T) {
 }
 
 func TestListActresses_Empty(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	deps := ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}
@@ -423,7 +407,6 @@ func TestListActresses_Empty(t *testing.T) {
 }
 
 func TestListActresses_PaginationWithSearch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	_, repo, _ := setupActressTestDB(t)
 
 	// Create 5 actresses with similar names

@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	historypkg "github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -27,7 +29,7 @@ import (
 )
 
 func TestRunHistoryRevertW24_WedgedInnerSweepReleasesCommand(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	batchID := "w24-wedged-batch"
@@ -79,7 +81,7 @@ func TestRunHistoryRevertW24_WedgedInnerSweepReleasesCommand(t *testing.T) {
 	rootCmd.SetArgs([]string{"history", "revert", batchID})
 
 	start := time.Now()
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		execErr := rootCmd.Execute()
 		require.NoError(t, execErr)
 	})

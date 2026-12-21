@@ -143,15 +143,11 @@ func TestProcessMigrationLocker_LockUnlock_Partial(t *testing.T) {
 // --- RunMigrationsOnStartup: nil context (line 40) ---
 
 func TestRunMigrationsOnStartup_NilContext_Partial(t *testing.T) {
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Running again with nil context should still work (creates background context)
 	// Actually the function accepts ctx, but let's just test the normal case again
-	err = db.RunMigrationsOnStartup(context.Background())
+	err := db.RunMigrationsOnStartup(context.Background())
 	require.NoError(t, err)
 }
 
@@ -282,11 +278,7 @@ func TestCreateSQLiteBackupSnapshot_FileDSN_Partial(t *testing.T) {
 func TestRunMigrationsOnStartup_BaselineHashMismatch_Partial(t *testing.T) {
 	// This is hard to trigger because it requires the baseline migration content
 	// to have changed after being applied. We can simulate it by storing a wrong hash.
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 
 	// Store a wrong baseline hash to simulate content change
 	sqlDB, err := db.DB.DB()

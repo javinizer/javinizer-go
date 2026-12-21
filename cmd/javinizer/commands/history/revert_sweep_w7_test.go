@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
@@ -171,7 +173,7 @@ func TestRunPreRevertSweep_DeadlineExceededLogsAndProceeds(t *testing.T) {
 // unrelated directory is NOT scanned (pre-fix, the all-roots startup sweep
 // would have healed it).
 func TestRunHistoryRevert_PreRevertSweepHealsInScopeOnly(t *testing.T) {
-	configPath, db := setupRevertMissDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	ctx := context.Background()
@@ -207,7 +209,7 @@ func TestRunHistoryRevert_PreRevertSweepHealsInScopeOnly(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "revert", "job-target-sweep"})
 
-	output := captureMissOutput(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		require.NoError(t, rootCmd.Execute())
 	})
 	assert.Contains(t, output, "Reverted batch")

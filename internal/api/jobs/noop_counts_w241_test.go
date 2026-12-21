@@ -42,8 +42,6 @@ func seedOpsW241(t *testing.T, deps *core.APIDeps, jobID string, statuses map[st
 }
 
 func TestGetJobW241_NoopCountExposed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -72,8 +70,6 @@ func TestGetJobW241_NoopCountExposed(t *testing.T) {
 }
 
 func TestListJobsW241_NoopCountExposed(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -115,8 +111,6 @@ func TestListJobsW241_NoopCountExposed(t *testing.T) {
 }
 
 func TestListJobsW241_EmptyJobList(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -191,8 +185,6 @@ func TestJobStatsW241_NoopCountErrorPropagates(t *testing.T) {
 // though a noop row remains. Before F2 the noop row leaked into the
 // operation/reverted subtraction and misreported the revertible total.
 func TestRevertOperationW241_NoopRowDoesNotBlockJobReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 

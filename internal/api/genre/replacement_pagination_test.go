@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -18,7 +17,6 @@ import (
 )
 
 func TestReplacementPagination(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	maxInt := strconv.Itoa(math.MaxInt)
 	endpoints := []struct {
 		name         string

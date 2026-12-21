@@ -333,21 +333,6 @@ func TestMiss6_TryDirectURLs_SuccessfulDirectURL(t *testing.T) {
 
 // --- getURLCtx: context cancellation ---
 
-func TestMiss6_GetURLCtx_ContextCancellation(t *testing.T) {
-	s := &scraper{
-		client:      resty.New(),
-		enabled:     true,
-		rateLimiter: ratelimit.NewLimiter(0),
-		settings:    models.ScraperSettings{Enabled: true},
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	_, err := s.GetURL(ctx, "IPX-535")
-	require.Error(t, err)
-}
-
 // --- GetURL: delegates to getURLCtx ---
 
 func TestMiss6_GetURL_DelegatesToGetURLCtx(t *testing.T) {

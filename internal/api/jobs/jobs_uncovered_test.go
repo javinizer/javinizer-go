@@ -18,8 +18,6 @@ import (
 )
 
 func TestGetJob_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -58,8 +56,6 @@ func TestGetJob_Uncovered(t *testing.T) {
 }
 
 func TestGetJob_NotFound_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -76,8 +72,6 @@ func TestGetJob_NotFound_Uncovered(t *testing.T) {
 }
 
 func TestListJobs_StatusFilter_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

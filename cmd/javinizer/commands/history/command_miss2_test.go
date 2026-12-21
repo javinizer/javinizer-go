@@ -1,15 +1,12 @@
 package history
 
 import (
-	"bytes"
 	"context"
-	"io"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
@@ -17,51 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// captureMiss2Output captures stdout during fn execution.
-func captureMiss2Output(t *testing.T, fn func()) string {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	defer func() { os.Stdout = oldStdout }()
-
-	rOut, wOut, _ := os.Pipe()
-	os.Stdout = wOut
-
-	outC := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	fn()
-	require.NoError(t, wOut.Close())
-
-	return <-outC
-}
-
-// setupMiss2TestDB creates a config + migrated DB for miss2-coverage tests.
-func setupMiss2TestDB(t *testing.T) (configPath string, db *database.DB) {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	return configPath, db
-}
-
 // --- runHistoryList with operation filter (line 93) ---
 
 func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -87,7 +43,7 @@ func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "-o", "scrape"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -98,7 +54,7 @@ func TestRunHistoryList_FilterByOperation_Miss2(t *testing.T) {
 // --- runHistoryList with status filter (line 95) ---
 
 func TestRunHistoryList_FilterByStatus_Miss2(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -124,7 +80,7 @@ func TestRunHistoryList_FilterByStatus_Miss2(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "-s", "failed"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -135,7 +91,7 @@ func TestRunHistoryList_FilterByStatus_Miss2(t *testing.T) {
 // --- runHistoryList with no records (line 99) ---
 
 func TestRunHistoryList_NoRecords(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	rootCmd := &cobra.Command{Use: "root"}
@@ -144,7 +100,7 @@ func TestRunHistoryList_NoRecords(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -155,7 +111,7 @@ func TestRunHistoryList_NoRecords(t *testing.T) {
 // --- runHistoryList with dry-run=false record (line 139 dry-run display) ---
 
 func TestRunHistoryList_NonDryRunRecord(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -174,7 +130,7 @@ func TestRunHistoryList_NonDryRunRecord(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -185,7 +141,7 @@ func TestRunHistoryList_NonDryRunRecord(t *testing.T) {
 // --- runHistoryStats with actual data (lines 171-200) ---
 
 func TestRunHistoryStats_WithData(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -222,7 +178,7 @@ func TestRunHistoryStats_WithData(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "stats"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -243,7 +199,7 @@ func TestRunHistoryStats_WithData(t *testing.T) {
 // --- runHistoryMovie with various record types (lines 209-248) ---
 
 func TestRunHistoryMovie_WithOriginalAndNewPath(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -263,7 +219,7 @@ func TestRunHistoryMovie_WithOriginalAndNewPath(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "PATH-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -273,7 +229,7 @@ func TestRunHistoryMovie_WithOriginalAndNewPath(t *testing.T) {
 }
 
 func TestRunHistoryMovie_WithDryRunRecord(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -292,7 +248,7 @@ func TestRunHistoryMovie_WithDryRunRecord(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "DRYMOV-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -301,7 +257,7 @@ func TestRunHistoryMovie_WithDryRunRecord(t *testing.T) {
 }
 
 func TestRunHistoryMovie_WithErrorMessage(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -320,7 +276,7 @@ func TestRunHistoryMovie_WithErrorMessage(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "ERRMOV-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -329,7 +285,7 @@ func TestRunHistoryMovie_WithErrorMessage(t *testing.T) {
 }
 
 func TestRunHistoryMovie_RevertedRecord(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -347,7 +303,7 @@ func TestRunHistoryMovie_RevertedRecord(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "REVMOV-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -356,7 +312,7 @@ func TestRunHistoryMovie_RevertedRecord(t *testing.T) {
 }
 
 func TestRunHistoryMovie_NoHistoryFound(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	rootCmd := &cobra.Command{Use: "root"}
@@ -365,7 +321,7 @@ func TestRunHistoryMovie_NoHistoryFound(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "NONEXISTENT-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -374,7 +330,7 @@ func TestRunHistoryMovie_NoHistoryFound(t *testing.T) {
 }
 
 func TestRunHistoryMovie_WithMetadataNonEmpty(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -393,7 +349,7 @@ func TestRunHistoryMovie_WithMetadataNonEmpty(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "movie", "META2-001"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -404,7 +360,7 @@ func TestRunHistoryMovie_WithMetadataNonEmpty(t *testing.T) {
 // --- runHistoryListBatch with no operations (line 370) ---
 
 func TestRunHistoryListBatch_NoOperations_Miss2(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -423,7 +379,7 @@ func TestRunHistoryListBatch_NoOperations_Miss2(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "empty-ops-batch"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -434,7 +390,7 @@ func TestRunHistoryListBatch_NoOperations_Miss2(t *testing.T) {
 // --- runHistoryListBatch with completed job (status icon) ---
 
 func TestRunHistoryListBatch_CompletedJob(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -456,7 +412,7 @@ func TestRunHistoryListBatch_CompletedJob(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "list", "--batch", "completed-batch"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})
@@ -467,7 +423,7 @@ func TestRunHistoryListBatch_CompletedJob(t *testing.T) {
 // --- runHistoryListBatch not found (line 330) ---
 
 func TestRunHistoryListBatch_BatchNotFound_Miss2(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	rootCmd := &cobra.Command{Use: "root"}
@@ -510,7 +466,7 @@ func TestTruncatePath_LongPath(t *testing.T) {
 // --- runHistoryClean with no records to delete ---
 
 func TestRunHistoryClean_NoOldRecords(t *testing.T) {
-	configPath, db := setupMiss2TestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	repo := database.NewHistoryRepository(db)
@@ -529,7 +485,7 @@ func TestRunHistoryClean_NoOldRecords(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"history", "clean", "-d", "30"})
 
-	output := captureMiss2Output(t, func() {
+	output, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err)
 	})

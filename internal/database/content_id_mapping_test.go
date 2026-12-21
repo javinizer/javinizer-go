@@ -157,14 +157,7 @@ func TestContentIDMappingRepository(t *testing.T) {
 
 	t.Run("GetAll with empty database", func(t *testing.T) {
 		// Create fresh database
-		cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-
-		db2, err := New(cfg)
-		require.NoError(t, err)
-		defer func() { _ = db2.Close() }()
-
-		err = db2.RunMigrationsOnStartup(context.Background())
-		require.NoError(t, err)
+		db2 := newDatabaseTestDB(t)
 
 		repo2 := NewContentIDMappingRepository(db2)
 

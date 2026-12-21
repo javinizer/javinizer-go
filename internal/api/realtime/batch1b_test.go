@@ -11,8 +11,6 @@ import (
 )
 
 func TestHandleWebSocket_NilRuntimeStateReturns503(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	rt := core.NewAPIRuntime(&core.APIDeps{})
 	t.Cleanup(rt.Shutdown)
 

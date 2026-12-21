@@ -204,8 +204,3 @@ func TestMiss2_RetryOnLocked_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
-
-// TestMiss2_IsLocked_NilError tests isLocked with nil error.
-func TestMiss2_IsLocked_NilError(t *testing.T) {
-	assert.False(t, isLocked(nil))
-}

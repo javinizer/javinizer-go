@@ -25,7 +25,6 @@ import (
 // setupCompleteServer creates a fully-wired server with real database
 func setupCompleteServer(t *testing.T) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 
 	db := setupTestDB(t)
 	cfg := config.DefaultConfig(nil, nil)

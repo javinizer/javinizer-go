@@ -16,7 +16,6 @@ import (
 )
 
 func TestPrepareBatchRequest_DoesNotDrainBodyAndEnforcesStatusGates(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := createTestDeps(t, config.DefaultConfig(nil, nil), "")
 	snapshot := testkit.GetTestRuntime(deps).Snapshot()
 
@@ -83,8 +82,6 @@ func TestPrepareBatchRequest_DoesNotDrainBodyAndEnforcesStatusGates(t *testing.T
 }
 
 func TestBindSingleJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	t.Run("nil request returns EOF", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

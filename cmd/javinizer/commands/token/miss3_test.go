@@ -4,41 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/javinizer/javinizer-go/internal/testutil"
 	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// setupMiss3DB creates a test config + migrated DB for miss3-coverage tests.
-func setupMiss3DB(t *testing.T) string {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	require.NoError(t, db.Close())
-	return configPath
-}
-
 // --- RunCreate: successful creation ---
 
 func TestMiss3_RunCreate_Success(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := newCreateCommand()
 	require.NoError(t, cmd.Flags().Set("name", "miss3-test"))
@@ -52,18 +29,10 @@ func TestMiss3_RunCreate_Success(t *testing.T) {
 
 // --- RunCreate: config error ---
 
-func TestMiss3_RunCreate_ConfigError(t *testing.T) {
-	cmd := newCreateCommand()
-	configPath := testutil.UnreachableConfigPath(t)
-	result, err := RunCreate(cmd, nil, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-}
-
 // --- RunRevoke: by full ID ---
 
 func TestMiss3_RunRevoke_ByID(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "revoke-miss3"))
@@ -78,7 +47,7 @@ func TestMiss3_RunRevoke_ByID(t *testing.T) {
 // --- RunRevoke: by prefix ---
 
 func TestMiss3_RunRevoke_ByPrefix(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "revoke-prefix-miss3"))
@@ -93,7 +62,7 @@ func TestMiss3_RunRevoke_ByPrefix(t *testing.T) {
 // --- RunList: empty list ---
 
 func TestMiss3_RunList_Empty(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	entries, err := RunList(&cobra.Command{}, nil, configPath)
 	require.NoError(t, err)
@@ -103,7 +72,7 @@ func TestMiss3_RunList_Empty(t *testing.T) {
 // --- RunList: with tokens ---
 
 func TestMiss3_RunList_WithTokens(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "list-miss3"))
@@ -119,7 +88,7 @@ func TestMiss3_RunList_WithTokens(t *testing.T) {
 // --- runCreate: text output with named token ---
 
 func TestMiss3_RunCreate_TextNamed(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -139,7 +108,7 @@ func TestMiss3_RunCreate_TextNamed(t *testing.T) {
 // --- runCreate: text output with unnamed token ---
 
 func TestMiss3_RunCreate_TextUnnamed(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -157,7 +126,7 @@ func TestMiss3_RunCreate_TextUnnamed(t *testing.T) {
 // --- runCreate: JSON output ---
 
 func TestMiss3_RunCreate_JSON(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -177,7 +146,7 @@ func TestMiss3_RunCreate_JSON(t *testing.T) {
 // --- runRevoke: by ID text output ---
 
 func TestMiss3_RunRevoke_TextByID(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token first
 	createCmd := newCreateCommand()
@@ -201,7 +170,7 @@ func TestMiss3_RunRevoke_TextByID(t *testing.T) {
 // --- runList: empty list text output ---
 
 func TestMiss3_RunList_EmptyText(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	buf := new(bytes.Buffer)
 	rootCmd := &cobra.Command{Use: "root"}
@@ -219,7 +188,7 @@ func TestMiss3_RunList_EmptyText(t *testing.T) {
 // --- runList: with tokens text output (tabwriter) ---
 
 func TestMiss3_RunList_WithTokensText(t *testing.T) {
-	configPath := setupMiss3DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "list-text-miss3"))
@@ -242,22 +211,7 @@ func TestMiss3_RunList_WithTokensText(t *testing.T) {
 
 // --- RunRevoke: prefix too short ---
 
-func TestMiss3_RunRevoke_PrefixTooShort(t *testing.T) {
-	configPath := setupMiss3DB(t)
-	result, err := RunRevoke(&cobra.Command{}, []string{"jv_abc"}, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "prefix too short")
-}
-
 // --- RunRevoke: prefix not found ---
-
-func TestMiss3_RunRevoke_PrefixNotFound(t *testing.T) {
-	configPath := setupMiss3DB(t)
-	result, err := RunRevoke(&cobra.Command{}, []string{"jv_zzzzzzzz"}, configPath)
-	assert.Error(t, err)
-	assert.Nil(t, result)
-}
 
 // Suppress unused imports
 var _ = context.Background

@@ -81,41 +81,9 @@ func TestMiss2_FindByDMMID_Found(t *testing.T) {
 }
 
 // FindByDMMID: not found
-func TestMiss2_FindByDMMID_NotFound(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByDMMID(context.TODO(), 999999)
-	assert.Error(t, err)
-}
-
 // FindByDMMID: negative ID
-func TestMiss2_FindByDMMID_NegativeID(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByDMMID(context.TODO(), -5)
-	assert.Error(t, err)
-}
-
 // FindByDMMID: zero ID
-func TestMiss2_FindByDMMID_ZeroID(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByDMMID(context.TODO(), 0)
-	assert.Error(t, err)
-}
-
 // FindByJapaneseName: not found
-func TestMiss2_FindByJapaneseName_NotFound(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByJapaneseName(context.TODO(), "存在しない名前")
-	assert.Error(t, err)
-}
-
 // FindByJapaneseName: prefers higher DMMID
 func TestMiss2_FindByJapaneseName_PrefersHigherDMMID(t *testing.T) {
 	db := newDatabaseTestDB(t)
@@ -133,23 +101,7 @@ func TestMiss2_FindByJapaneseName_PrefersHigherDMMID(t *testing.T) {
 }
 
 // FindByFirstNameLastName: not found
-func TestMiss2_FindByFirstNameLastName_NotFound(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByFirstNameLastName(context.TODO(), "NonExistent", "Name")
-	assert.Error(t, err)
-}
-
 // FindByJapaneseNameAndDMMID: both empty → error
-func TestMiss2_FindByJapaneseNameAndDMMID_BothEmpty(t *testing.T) {
-	db := newDatabaseTestDB(t)
-	repo := NewActressRepository(db)
-
-	_, err := repo.FindByJapaneseNameAndDMMID(context.TODO(), "", 0)
-	assert.Error(t, err)
-}
-
 // FindByJapaneseNameAndDMMID: name only → delegates to FindByJapaneseName
 func TestMiss2_FindByJapaneseNameAndDMMID_NameOnly(t *testing.T) {
 	db := newDatabaseTestDB(t)

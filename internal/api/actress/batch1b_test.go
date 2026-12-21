@@ -31,8 +31,6 @@ func (r *captureCandidatePaginationRepo) CountCandidates(_ context.Context) (int
 }
 
 func TestListCandidates_PaginationValidation(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cases := []struct {
 		name       string
 		query      string
@@ -65,7 +63,6 @@ func TestListCandidates_PaginationValidation(t *testing.T) {
 }
 
 func TestCandidates_ZeroIDRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps := ActressDeps{}
 	router := gin.New()
 	root := router.Group("/")

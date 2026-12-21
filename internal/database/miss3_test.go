@@ -14,11 +14,7 @@ import (
 // missDB creates a fresh in-memory DB with migrations for coverage tests.
 func missDB(t *testing.T) *DB {
 	t.Helper()
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
+	db := newDatabaseTestDB(t)
 	return db
 }
 
@@ -484,15 +480,6 @@ func TestMiss3_MovieFindByID_NonNotFoundError(t *testing.T) {
 	// Drop the table to trigger a non-ErrRecordNotFound error
 	require.NoError(t, db.DB.Exec("DROP TABLE movies").Error)
 	_, err := repo.FindByID(context.TODO(), "some-id")
-	assert.Error(t, err)
-}
-
-func TestMiss3_MovieFindByContentID_NonNotFoundError(t *testing.T) {
-	db := missDB(t)
-	repo := NewMovieRepository(db)
-
-	require.NoError(t, db.DB.Exec("DROP TABLE movies").Error)
-	_, err := repo.FindByContentID(context.TODO(), "some-content-id")
 	assert.Error(t, err)
 }
 

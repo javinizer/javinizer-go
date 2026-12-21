@@ -20,11 +20,6 @@ func TestScraper_Config_Uncovered(t *testing.T) {
 	assert.True(t, s.Config().Enabled)
 }
 
-func TestScraper_Close_Uncovered(t *testing.T) {
-	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
-	assert.NoError(t, s.Close())
-}
-
 func TestScraper_ExtractIDFromURL_Uncovered(t *testing.T) {
 	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
 

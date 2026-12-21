@@ -2,44 +2,23 @@ package genre_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"github.com/javinizer/javinizer-go/internal/testutil"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
 	genrecmd "github.com/javinizer/javinizer-go/cmd/javinizer/commands/genre"
-	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// setupMiss2TestDB creates a config + migrated DB for miss2-coverage tests.
-func setupMiss2TestDB(t *testing.T) string {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	require.NoError(t, db.Close())
-	return configPath
-}
-
 // --- genre add via cobra ---
 
 func TestRunAdd_Miss2_ViaCobra(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
@@ -68,7 +47,7 @@ func TestRunAdd_Miss2_InvalidConfig(t *testing.T) {
 // --- genre list via cobra ---
 
 func TestRunList_Miss2_ViaCobra(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
@@ -97,7 +76,7 @@ func TestRunList_Miss2_InvalidConfig(t *testing.T) {
 // --- genre remove via cobra ---
 
 func TestRunRemove_Miss2_ViaCobra(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	// Add first, then remove
 	rootCmd := &cobra.Command{Use: "root"}
@@ -134,7 +113,7 @@ func TestRunRemove_Miss2_InvalidConfig(t *testing.T) {
 // --- genre export to file ---
 
 func TestRunGenreExport_Miss2_ToFile(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	tmpDir := t.TempDir()
 	exportPath := filepath.Join(tmpDir, "genres.json")
@@ -156,7 +135,7 @@ func TestRunGenreExport_Miss2_ToFile(t *testing.T) {
 // --- genre export to stdout ---
 
 func TestRunGenreExport_Miss2_Stdout(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
@@ -189,7 +168,7 @@ func TestRunGenreExport_Miss2_InvalidConfig(t *testing.T) {
 // --- genre import via cobra ---
 
 func TestRunGenreImport_Miss2_ViaCobra(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	tmpDir := t.TempDir()
 	importPath := filepath.Join(tmpDir, "genres.json")
@@ -209,7 +188,7 @@ func TestRunGenreImport_Miss2_ViaCobra(t *testing.T) {
 // --- genre import with nonexistent file ---
 
 func TestRunGenreImport_Miss2_FileReadError(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
@@ -224,7 +203,7 @@ func TestRunGenreImport_Miss2_FileReadError(t *testing.T) {
 // --- genre import with invalid JSON ---
 
 func TestRunGenreImport_Miss2_InvalidJSON(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	tmpDir := t.TempDir()
 	importPath := filepath.Join(tmpDir, "bad.json")
@@ -243,7 +222,7 @@ func TestRunGenreImport_Miss2_InvalidJSON(t *testing.T) {
 // --- genre import with empty array ---
 
 func TestRunGenreImport_Miss2_EmptyArray(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	tmpDir := t.TempDir()
 	importPath := filepath.Join(tmpDir, "empty.json")
@@ -262,7 +241,7 @@ func TestRunGenreImport_Miss2_EmptyArray(t *testing.T) {
 // --- genre export to write-protected path ---
 
 func TestRunGenreExport_Miss2_WriteError(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	rootCmd := &cobra.Command{Use: "root"}
 	rootCmd.PersistentFlags().String("config", configPath, "config file")
@@ -277,7 +256,7 @@ func TestRunGenreExport_Miss2_WriteError(t *testing.T) {
 // --- genre import with skipped existing (same replacement) ---
 
 func TestRunGenreImport_Miss2_SkippedExisting(t *testing.T) {
-	configPath := setupMiss2TestDB(t)
+	configPath, _ := setupGenreTestDB(t)
 
 	// Add a genre replacement first
 	rootCmd := &cobra.Command{Use: "root"}

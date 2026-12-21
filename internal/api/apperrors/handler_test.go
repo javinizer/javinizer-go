@@ -13,7 +13,6 @@ import (
 )
 
 func init() {
-	gin.SetMode(gin.TestMode)
 }
 
 func TestWriteAPIError_PathError(t *testing.T) {

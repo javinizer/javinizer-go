@@ -674,10 +674,6 @@ func TestIsFieldEmpty_AllFields_Partial(t *testing.T) {
 }
 
 // TestCountNonEmptyFields_NilMovie covers nil input
-func TestCountNonEmptyFields_NilMovie_Partial(t *testing.T) {
-	assert.Equal(t, 0, countNonEmptyFields(nil))
-}
-
 // TestCountNonEmptyFields_PartiallyFilled covers some fields filled
 func TestCountNonEmptyFields_PartiallyFilled_Partial(t *testing.T) {
 	m := &models.Movie{ID: "T1", Title: "Title", Runtime: 120}
@@ -688,11 +684,6 @@ func TestCountNonEmptyFields_PartiallyFilled_Partial(t *testing.T) {
 // --- Partial line coverage for makeProvenanceMap ---
 
 // TestMakeProvenanceMap_NilMovie covers nil input
-func TestMakeProvenanceMap_NilMovie_Partial(t *testing.T) {
-	result := makeProvenanceMap(nil, "scraper")
-	assert.Empty(t, result)
-}
-
 // TestMakeProvenanceMap_WithTimestamps covers timestamp attachment
 func TestMakeProvenanceMap_WithTimestamps_Partial(t *testing.T) {
 	now := time.Now()

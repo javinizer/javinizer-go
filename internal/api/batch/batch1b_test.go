@@ -104,8 +104,6 @@ func TestGetExistingNFO_SnapshotErrorReturns500(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterCrop_UsesJobTempDirAfterReload(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	cfg := config.DefaultConfig(nil, nil)

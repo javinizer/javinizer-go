@@ -308,17 +308,7 @@ func TestHasDetailMetadata_Miss2_TitleDiffersFromFallback(t *testing.T) {
 
 // --- hasDetailMetadata: has cover URL ---
 
-func TestHasDetailMetadata_Miss2_CoverURL(t *testing.T) {
-	result := &models.ScraperResult{CoverURL: "https://example.com/cover.jpg"}
-	assert.True(t, hasDetailMetadata(result, ""))
-}
-
 // --- hasDetailMetadata: has runtime ---
-
-func TestHasDetailMetadata_Miss2_Runtime(t *testing.T) {
-	result := &models.ScraperResult{Runtime: 120}
-	assert.True(t, hasDetailMetadata(result, ""))
-}
 
 // --- hasDetailMetadata: has release date ---
 

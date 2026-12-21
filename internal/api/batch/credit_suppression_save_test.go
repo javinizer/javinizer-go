@@ -47,7 +47,6 @@ func newSuppressionFixture(t *testing.T, parts int) *suppressionFixture {
 
 func newSuppressionFixtureWithConfig(t *testing.T, parts int, cfg *config.Config) *suppressionFixture {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	cfg.System.TempDir = t.TempDir()
 	f := &suppressionFixture{deps: createTestDeps(t, cfg, "")}
 	f.actress = models.Actress{FirstName: "Canonical", LastName: "Name", Verified: true, Origin: "user"}

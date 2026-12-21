@@ -55,7 +55,6 @@ func (c *countingProfileRepo) FindByID(ctx context.Context, id string) (*models.
 
 func setupBatchProfileEnv(t *testing.T) (*gin.Engine, *core.APIDeps, *core.APIRuntime, string, string) {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	root := t.TempDir()
 	srcDir := filepath.Join(root, "src")
 	dstDir := filepath.Join(root, "dst")
@@ -613,7 +612,6 @@ func TestBatchProfile_PosterCropFromURLAndCancelUseProfileSnapshot(t *testing.T)
 }
 
 func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	root := t.TempDir()
 	srcDir := filepath.Join(root, "src")
 	dstDir := filepath.Join(root, "dst")
@@ -843,7 +841,6 @@ func TestBatchProfile_SwapSyncsWorkerBatchConfigAndErrorPaths(t *testing.T) {
 }
 
 func TestBatchProfile_CancelSucceedsWhenProfileBecomesInvalid(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Metadata.Translation.Enabled = true
 	cfg.Metadata.Translation.Provider = "openai"
@@ -890,7 +887,6 @@ func TestBatchProfile_CancelSucceedsWhenProfileBecomesInvalid(t *testing.T) {
 }
 
 func TestBatchProfile_SwapRejectedForOrganizedAndRevertedJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	deps := createTestDeps(t, cfg, "")
 	rt := testkit.GetTestRuntime(deps)
@@ -932,7 +928,6 @@ func (j *swapBeforeApplyJob) StartApply(ctx context.Context, cfg worker.ApplyPha
 }
 
 func TestBatchProfile_ApplyRejectsOverlappingProfileSwap(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	nilSnap, nilProfileID, err := snapshotForJobWithProfileID(context.Background(), testkit.GetTestRuntime(createTestDeps(t, config.DefaultConfig(nil, nil), "")), nil)
 	require.NoError(t, err)
 	require.NotNil(t, nilSnap)

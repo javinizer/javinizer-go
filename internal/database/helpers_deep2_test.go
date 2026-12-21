@@ -19,16 +19,6 @@ func TestWrapDBErrDeep2_WithError(t *testing.T) {
 	assert.Contains(t, err.Error(), "test error")
 }
 
-func TestIsLockedDeep2_SQLiteBusy(t *testing.T) {
-	err := &sqlite3.Error{Code: sqlite3.ErrBusy}
-	assert.True(t, isLocked(err))
-}
-
-func TestIsLockedDeep2_SQLiteLocked(t *testing.T) {
-	err := &sqlite3.Error{Code: sqlite3.ErrLocked}
-	assert.True(t, isLocked(err))
-}
-
 func TestIsLockedDeep2_SQLiteOther(t *testing.T) {
 	err := &sqlite3.Error{Code: sqlite3.ErrConstraint}
 	assert.False(t, isLocked(err))

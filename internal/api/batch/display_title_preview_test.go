@@ -40,7 +40,6 @@ func addDisplayPreviewResult(deps *core.APIDeps) string {
 }
 
 func TestPreviewDisplayTitle_RendersTemplate(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("[<ID>] <TITLE>"), "")
@@ -65,7 +64,6 @@ func TestPreviewDisplayTitle_RendersTemplate(t *testing.T) {
 }
 
 func TestPreviewDisplayTitle_EmptyTemplateFallsBackToTitle(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig(""), "")
@@ -90,7 +88,6 @@ func TestPreviewDisplayTitle_EmptyTemplateFallsBackToTitle(t *testing.T) {
 }
 
 func TestPreviewDisplayTitle_MissingMovie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("[<ID>] <TITLE>"), "")
@@ -108,7 +105,6 @@ func TestPreviewDisplayTitle_MissingMovie(t *testing.T) {
 }
 
 func TestPreviewDisplayTitle_InvalidJSON(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	deps := createTestDeps(t, newDisplayTitlePreviewConfig("[<ID>] <TITLE>"), "")
@@ -126,7 +122,6 @@ func TestPreviewDisplayTitle_InvalidJSON(t *testing.T) {
 }
 
 func TestPreviewDisplayTitle_FactoryUnavailable(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := newDisplayTitlePreviewConfig("[<ID>] <TITLE>")

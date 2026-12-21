@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,29 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupMiss4DB creates a test config + migrated DB.
-func setupMiss4DB(t *testing.T) string {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath := filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	require.NoError(t, db.Close())
-	return configPath
-}
-
 // --- RunCreate: Prepare config error (line 84-85) ---
 
 func TestMiss4_RunCreate_PrepareError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a config that will fail Prepare — empty scraper priority
 	cfg, err := config.LoadOrCreate(configPath)
@@ -59,7 +39,7 @@ func TestMiss4_RunCreate_PrepareError(t *testing.T) {
 // --- RunRevoke: Prepare config error (line 168-169) ---
 
 func TestMiss4_RunRevoke_PrepareError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cfg, err := config.LoadOrCreate(configPath)
 	require.NoError(t, err)
@@ -74,7 +54,7 @@ func TestMiss4_RunRevoke_PrepareError(t *testing.T) {
 // --- RunList: Prepare config error (line 254-255) ---
 
 func TestMiss4_RunList_PrepareError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cfg, err := config.LoadOrCreate(configPath)
 	require.NoError(t, err)
@@ -111,7 +91,7 @@ func (w *failAfterNWriter) Write(p []byte) (n int, err error) {
 }
 
 func TestMiss4_RunCreate_TextOutputWriteError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Build a cobra command that uses an error writer
 	cmd := &cobra.Command{Use: "test"}
@@ -128,7 +108,7 @@ func TestMiss4_RunCreate_TextOutputWriteError(t *testing.T) {
 // --- runCreate: fmt.Fprintf error on 2nd write (line 134) ---
 
 func TestMiss4_RunCreate_TextOutputWriteError2(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -143,7 +123,7 @@ func TestMiss4_RunCreate_TextOutputWriteError2(t *testing.T) {
 // --- runCreate: fmt.Fprintf error on 3rd write (line 137) ---
 
 func TestMiss4_RunCreate_TextOutputWriteError3(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -158,7 +138,7 @@ func TestMiss4_RunCreate_TextOutputWriteError3(t *testing.T) {
 // --- runCreate: fmt.Fprintf error on 4th write (line 140) ---
 
 func TestMiss4_RunCreate_TextOutputWriteError4(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -173,7 +153,7 @@ func TestMiss4_RunCreate_TextOutputWriteError4(t *testing.T) {
 // --- runCreate: fmt.Fprintf error on later writes ---
 
 func TestMiss4_RunCreate_TextOutputWriteError5(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -186,7 +166,7 @@ func TestMiss4_RunCreate_TextOutputWriteError5(t *testing.T) {
 }
 
 func TestMiss4_RunCreate_TextOutputWriteError6(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -199,7 +179,7 @@ func TestMiss4_RunCreate_TextOutputWriteError6(t *testing.T) {
 }
 
 func TestMiss4_RunCreate_TextOutputWriteError7(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -212,7 +192,7 @@ func TestMiss4_RunCreate_TextOutputWriteError7(t *testing.T) {
 }
 
 func TestMiss4_RunCreate_TextOutputWriteError8(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	cmd := &cobra.Command{Use: "test"}
 	cmd.PersistentFlags().String("config", configPath, "")
@@ -227,7 +207,7 @@ func TestMiss4_RunCreate_TextOutputWriteError8(t *testing.T) {
 // --- runRevoke: fmt.Fprintf error paths in text output (lines 231-242) ---
 
 func TestMiss4_RunRevoke_TextOutputWriteError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token first
 	createCmd := newCreateCommand()
@@ -245,7 +225,7 @@ func TestMiss4_RunRevoke_TextOutputWriteError(t *testing.T) {
 }
 
 func TestMiss4_RunRevoke_TextOutputWriteError2(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-revoke-err2"))
@@ -261,7 +241,7 @@ func TestMiss4_RunRevoke_TextOutputWriteError2(t *testing.T) {
 }
 
 func TestMiss4_RunRevoke_TextOutputWriteError3(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-revoke-err3"))
@@ -277,7 +257,7 @@ func TestMiss4_RunRevoke_TextOutputWriteError3(t *testing.T) {
 }
 
 func TestMiss4_RunRevoke_TextOutputWriteError4(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-revoke-err4"))
@@ -295,7 +275,7 @@ func TestMiss4_RunRevoke_TextOutputWriteError4(t *testing.T) {
 // --- runList: tabwriter fmt.Fprintf error (line 327-328) ---
 
 func TestMiss4_RunList_TabwriterWriteError(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token so the list is not empty
 	createCmd := newCreateCommand()
@@ -313,7 +293,7 @@ func TestMiss4_RunList_TabwriterWriteError(t *testing.T) {
 }
 
 func TestMiss4_RunList_TabwriterWriteError2(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-list-err2"))
@@ -331,7 +311,7 @@ func TestMiss4_RunList_TabwriterWriteError2(t *testing.T) {
 // --- runList: name truncation (> 30 chars, line 303) ---
 
 func TestMiss4_RunList_LongNameTruncation(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create a token with a very long name
 	longName := strings.Repeat("a", 35)
@@ -358,7 +338,7 @@ func TestMiss4_RunList_LongNameTruncation(t *testing.T) {
 // --- runList: token with LastUsedAt set (line 309-311) ---
 
 func TestMiss4_RunList_TokenWithLastUsedAt(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	// Create token then use it (sets LastUsedAt)
 	createCmd := newCreateCommand()
@@ -399,7 +379,7 @@ func TestMiss4_RunList_TokenWithLastUsedAt(t *testing.T) {
 // --- runRevoke: JSON output (line 225-226, printJSON for revoke) ---
 
 func TestMiss4_RunRevoke_JSONOutput(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-revoke-json"))
@@ -424,7 +404,7 @@ func TestMiss4_RunRevoke_JSONOutput(t *testing.T) {
 // --- runList: JSON output with tokens (line 297-300) ---
 
 func TestMiss4_RunList_JSONOutputWithTokens(t *testing.T) {
-	configPath := setupMiss4DB(t)
+	configPath := setupMissTestDB(t)
 
 	createCmd := newCreateCommand()
 	require.NoError(t, createCmd.Flags().Set("name", "miss4-list-json"))

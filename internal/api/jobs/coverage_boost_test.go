@@ -21,7 +21,6 @@ import (
 )
 
 func TestGetJob_WithOpAndRevertCounts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -44,7 +43,6 @@ func TestGetJob_WithOpAndRevertCounts(t *testing.T) {
 }
 
 func TestGetJob_AllTimestampFields(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -78,7 +76,6 @@ func TestGetJob_AllTimestampFields(t *testing.T) {
 }
 
 func TestListJobs_VerifyOperationCounts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -106,7 +103,6 @@ func TestListJobs_VerifyOperationCounts(t *testing.T) {
 }
 
 func TestListOperations_RevertedAtPopulated(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -136,7 +132,6 @@ func TestListOperations_RevertedAtPopulated(t *testing.T) {
 }
 
 func TestRevertBatch_PartiallyFails(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -188,7 +183,6 @@ func TestRevertBatch_PartiallyFails(t *testing.T) {
 }
 
 func TestRevertOperation_FailedStatusRejected(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -206,7 +200,6 @@ func TestRevertOperation_FailedStatusRejected(t *testing.T) {
 }
 
 func TestRevertCheck_DisabledConfig(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	cfg := deps.CoreDeps.GetConfig()
 	cfg.Output.Operation.AllowRevert = false
@@ -226,7 +219,6 @@ func TestRevertCheck_DisabledConfig(t *testing.T) {
 }
 
 func TestRevertCheck_NoOpsReturnsEmptyOverlaps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -255,7 +247,6 @@ func TestRevertCheck_NoOpsReturnsEmptyOverlaps(t *testing.T) {
 }
 
 func TestRevertCheck_JobMissingReturns404(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -272,7 +263,6 @@ func TestRevertCheck_JobMissingReturns404(t *testing.T) {
 }
 
 func TestRevertCheck_OverlapAcrossJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	deps, db, _ := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 

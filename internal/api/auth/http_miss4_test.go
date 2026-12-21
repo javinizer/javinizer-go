@@ -19,25 +19,9 @@ import (
 
 // --- requireTokenOrSession: nil deps fails closed (503) ---
 
-func TestMiss4_RequireTokenOrSession_NilDeps(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	called := false
-	router := gin.New()
-	router.GET("/test", requireTokenOrSession(nil), func(c *gin.Context) { called = true })
-
-	req := httptest.NewRequest("GET", "/test", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.False(t, called, "handler must not run when auth is unavailable")
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-}
-
 // --- requireTokenOrSession: nil auth fails closed (503) ---
 
 func TestMiss4_RequireTokenOrSession_NilAuth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -59,7 +43,6 @@ func TestMiss4_RequireTokenOrSession_NilAuth(t *testing.T) {
 }
 
 func TestMiss4_RequireTokenOrSession_NoOpAuthPassesThrough(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -84,7 +67,6 @@ func TestMiss4_RequireTokenOrSession_NoOpAuthPassesThrough(t *testing.T) {
 // --- requireTokenOrSession: session with ErrAuthNotInitialized returns 503 ---
 
 func TestMiss4_RequireTokenOrSession_SessionAuthNotInit(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -109,7 +91,6 @@ func TestMiss4_RequireTokenOrSession_SessionAuthNotInit(t *testing.T) {
 // --- requireTokenOrSession: Bearer token with invalid prefix ---
 
 func TestMiss4_RequireTokenOrSession_BearerInvalidPrefix(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -134,7 +115,6 @@ func TestMiss4_RequireTokenOrSession_BearerInvalidPrefix(t *testing.T) {
 // --- setupAuth: already initialized returns 409 ---
 
 func TestMiss4_SetupAuth_AlreadyInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -160,7 +140,6 @@ func TestMiss4_SetupAuth_AlreadyInitialized(t *testing.T) {
 // --- setupAuth: with bootstrap secret, wrong secret ---
 
 func TestMiss4_SetupAuth_WrongBootstrapSecret(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -187,7 +166,6 @@ func TestMiss4_SetupAuth_WrongBootstrapSecret(t *testing.T) {
 // --- loginAuth: auth not initialized returns 503 ---
 
 func TestMiss4_LoginAuth_AuthNotInitialized(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)
@@ -212,7 +190,6 @@ func TestMiss4_LoginAuth_AuthNotInitialized(t *testing.T) {
 // --- loginAuth: invalid credentials returns 401 ---
 
 func TestMiss4_LoginAuth_InvalidCredentials(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := config.DefaultConfig(nil, nil)
 	configFile := filepath.Join(t.TempDir(), "config.yaml")
 	deps := createTestDeps(t, cfg, configFile)

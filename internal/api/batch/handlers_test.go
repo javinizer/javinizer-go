@@ -336,8 +336,6 @@ func TestUpdateBatchMovie(t *testing.T) {
 }
 
 func TestUpdateBatchMoviePosterCrop(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tempDir := t.TempDir()
 	originalWd, err := os.Getwd()
 	require.NoError(t, err)

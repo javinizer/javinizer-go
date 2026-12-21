@@ -1,15 +1,15 @@
 package info_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/testutil"
 
 	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/info"
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -121,44 +121,6 @@ func createTestConfig(t *testing.T, opts ...ConfigOption) (string, *config.Confi
 	return configPath, cfg
 }
 
-func captureOutput(t *testing.T, fn func()) (string, string) {
-	t.Helper()
-
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
-
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
-	os.Stdout = wOut
-	os.Stderr = wErr
-
-	outC := make(chan string)
-	errC := make(chan string)
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rOut)
-		outC <- buf.String()
-	}()
-
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, rErr)
-		errC <- buf.String()
-	}()
-
-	fn()
-
-	require.NoError(t, wOut.Close())
-	require.NoError(t, wErr.Close())
-
-	return <-outC, <-errC
-}
-
 // Tests
 
 // TestRunInfo_DisplaysConfiguration verifies that run displays config information
@@ -180,7 +142,7 @@ func TestRunInfo_DisplaysConfiguration(t *testing.T) {
 	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -260,7 +222,7 @@ func TestRunInfo_ShowsScraperPriority(t *testing.T) {
 			// Execute the info subcommand
 			rootCmd.SetArgs([]string{"info"})
 
-			stdout, _ := captureOutput(t, func() {
+			stdout, _ := testutil.CaptureOutput(t, func() {
 				err := rootCmd.Execute()
 				require.NoError(t, err, "command execution failed")
 			})
@@ -324,7 +286,7 @@ func TestRunInfo_ShowsOutputConfiguration(t *testing.T) {
 			// Execute the info subcommand
 			rootCmd.SetArgs([]string{"info"})
 
-			stdout, _ := captureOutput(t, func() {
+			stdout, _ := testutil.CaptureOutput(t, func() {
 				err := rootCmd.Execute()
 				require.NoError(t, err, "command execution failed")
 			})
@@ -367,7 +329,7 @@ func TestRunInfo_ShowsDatabasePath(t *testing.T) {
 	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -399,7 +361,7 @@ func TestRunInfo_WithDefaultConfig(t *testing.T) {
 	// Execute the info subcommand
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -429,7 +391,7 @@ func TestRunInfo_UpdateSection_Disabled(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -451,7 +413,7 @@ func TestRunInfo_UpdateSection_NeverChecked(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -477,7 +439,7 @@ func TestRunInfo_UpdateSection_CachedState(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})
@@ -506,7 +468,7 @@ func TestRunInfo_UpdateSection_PrereleaseWarning(t *testing.T) {
 	rootCmd.AddCommand(cmd)
 	rootCmd.SetArgs([]string{"info"})
 
-	stdout, _ := captureOutput(t, func() {
+	stdout, _ := testutil.CaptureOutput(t, func() {
 		err := rootCmd.Execute()
 		require.NoError(t, err, "command execution failed")
 	})

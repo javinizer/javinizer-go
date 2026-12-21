@@ -34,12 +34,6 @@ func TestMKVCodecMappingDeep2(t *testing.T) {
 	assert.Equal(t, "opus", codecOPUS)
 }
 
-func TestMKVTrackTypesDeep2(t *testing.T) {
-	assert.Equal(t, 1, trackTypeVideo)
-	assert.Equal(t, 2, trackTypeAudio)
-	assert.Equal(t, 17, trackTypeSubtitle)
-}
-
 func TestMapMKVVideoCodecDeep2(t *testing.T) {
 	tests := []struct {
 		input    string

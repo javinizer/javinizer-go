@@ -77,7 +77,6 @@ func doJSON(t *testing.T, router *gin.Engine, method, path string, payload any) 
 // four edit endpoints reject review edits while the job is Pending or
 // Running with the scrape phase marker.
 func TestEditEndpoints_ScrapingJob_Returns409(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 
 	cases := []struct {
@@ -130,7 +129,6 @@ func TestEditEndpoints_ScrapingJob_Returns409(t *testing.T) {
 // TestExcludeDuringRunningPhase_Returns409 — exclusions are admitted editor
 // operations: 409 while a phase is Running (BOTH currentPhase values).
 func TestExcludeDuringRunningPhase_Returns409(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 
 	for _, phase := range []string{string(worker.JobPhaseScrape), string(worker.JobPhaseApply)} {
@@ -161,7 +159,6 @@ func TestExcludeDuringRunningPhase_Returns409(t *testing.T) {
 // TestStore_EditAfterDelete410 — the store-level tombstone surfaces as HTTP
 // 410 (not 404) on edit endpoints.
 func TestStore_EditAfterDelete410(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/AAA-100.mp4"})
@@ -188,7 +185,6 @@ func TestStore_EditAfterDelete410(t *testing.T) {
 // inside the tx yields 5xx, no movie-row change, no envelope change, no
 // in-memory publication. A subsequent clean save commits everything.
 func TestUpdateBatchMovie_TransactionCommitFailure_Returns5xxAndRollsEverythingBack(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/path/to/AAA-200.mp4"})

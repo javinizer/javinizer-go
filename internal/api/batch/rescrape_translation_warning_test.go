@@ -26,7 +26,6 @@ import (
 // issues no progress broadcast, so the response is the only carrier.
 func TestRescrapeBatchMovie_TranslationWarningFields(t *testing.T) {
 	initTestWebSocket(t)
-	gin.SetMode(gin.TestMode)
 
 	doRescrape := func(t *testing.T, cfg *config.Config) *httptest.ResponseRecorder {
 		t.Helper()

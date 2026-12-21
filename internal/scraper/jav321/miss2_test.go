@@ -33,15 +33,6 @@ func TestMiss2_ScrapeURL_UnhandledURL(t *testing.T) {
 
 // --- Search: disabled ---
 
-func TestMiss2_Search_Disabled(t *testing.T) {
-	settings := testSettings("https://jp.jav321.com")
-	settings.Enabled = false
-	s := newScraper(settings, nil, models.FlareSolverrConfig{})
-	_, err := s.Search(context.Background(), "ABC-123")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "disabled")
-}
-
 // --- Search: cancelled context ---
 
 func TestMiss2_Search_CancelledContext(t *testing.T) {

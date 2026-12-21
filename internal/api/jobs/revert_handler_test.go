@@ -23,8 +23,6 @@ import (
 )
 
 func TestRevertBatch_Disabled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -48,8 +46,6 @@ func TestRevertBatch_Disabled(t *testing.T) {
 }
 
 func TestRevertBatch_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -69,8 +65,6 @@ func TestRevertBatch_NotFound(t *testing.T) {
 }
 
 func TestRevertBatch_WrongStatus(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -93,8 +87,6 @@ func TestRevertBatch_WrongStatus(t *testing.T) {
 }
 
 func TestRevertBatch_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -125,8 +117,6 @@ func TestRevertBatch_Success(t *testing.T) {
 }
 
 func TestRevertBatch_AlreadyReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -155,8 +145,6 @@ func TestRevertBatch_AlreadyReverted(t *testing.T) {
 }
 
 func TestRevertBatch_NoOperationsFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, _ := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -192,8 +180,6 @@ func TestRevertBatch_NoOperationsFound(t *testing.T) {
 }
 
 func TestRevertBatch_MultipleMovies(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -218,8 +204,6 @@ func TestRevertBatch_MultipleMovies(t *testing.T) {
 }
 
 func TestRevertOperation_Disabled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -239,8 +223,6 @@ func TestRevertOperation_Disabled(t *testing.T) {
 }
 
 func TestRevertOperation_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -256,8 +238,6 @@ func TestRevertOperation_NotFound(t *testing.T) {
 }
 
 func TestRevertOperation_WrongStatus(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -280,8 +260,6 @@ func TestRevertOperation_WrongStatus(t *testing.T) {
 }
 
 func TestRevertOperation_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -304,8 +282,6 @@ func TestRevertOperation_Success(t *testing.T) {
 }
 
 func TestRevertOperation_AlreadyReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	deps.Reverter = history.NewReverter(afero.NewOsFs(), deps.Repos.BatchFileOpRepo)
@@ -432,8 +408,6 @@ func TestRevertOperation_NoOpRemainsSuccessful(t *testing.T) {
 }
 
 func TestRevertOperation_NoOperationsForMovie(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -451,8 +425,6 @@ func TestRevertOperation_NoOperationsForMovie(t *testing.T) {
 }
 
 func TestRevertBatch_PartialFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -519,8 +491,6 @@ func TestRevertBatch_PartialFailure(t *testing.T) {
 }
 
 func TestRevertBatch_AllRevertedUpdatesJobStatus(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 

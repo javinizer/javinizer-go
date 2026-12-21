@@ -21,7 +21,6 @@ import (
 // --- listGenres: repo.List error ---
 
 func TestListGenres_Miss2_RepoListError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
 
@@ -45,7 +44,6 @@ func TestListGenres_Miss2_RepoListError(t *testing.T) {
 // --- listGenres: with translations ---
 
 func TestListGenres_Miss2_WithTranslations(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return([]models.Genre{
 		{ID: 1, Name: "HD"},
@@ -77,7 +75,6 @@ func TestListGenres_Miss2_WithTranslations(t *testing.T) {
 // --- listGenres: translation repo nil (best-effort skip) ---
 
 func TestListGenres_Miss2_TranslationNilSkipped(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return([]models.Genre{
 		{ID: 1, Name: "HD"},
@@ -102,7 +99,6 @@ func TestListGenres_Miss2_TranslationNilSkipped(t *testing.T) {
 // --- updateGenreReplacement: not found returns 404 ---
 
 func TestUpdateGenreReplacement_Miss2_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(nil, database.ErrNotFound)
 
@@ -122,7 +118,6 @@ func TestUpdateGenreReplacement_Miss2_NotFound(t *testing.T) {
 // --- updateGenreReplacement: empty original returns 400 ---
 
 func TestUpdateGenreReplacement_Miss2_EmptyOriginal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -142,7 +137,6 @@ func TestUpdateGenreReplacement_Miss2_EmptyOriginal(t *testing.T) {
 // --- deleteGenreReplacement: no id or original returns 400 ---
 
 func TestDeleteGenreReplacement_Miss2_NoParams(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 
 	deps := NewGenreDeps(database.ReplacementRepos{GenreReplacementRepo: mockRepo}, database.TranslationRepos{})
@@ -160,7 +154,6 @@ func TestDeleteGenreReplacement_Miss2_NoParams(t *testing.T) {
 // --- deleteGenreReplacement: by ID, not found ---
 
 func TestDeleteGenreReplacement_Miss2_NotFoundByID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByID(context.Background(), uint(999)).Return(nil, database.ErrNotFound)
 
@@ -178,7 +171,6 @@ func TestDeleteGenreReplacement_Miss2_NotFoundByID(t *testing.T) {
 // --- deleteGenreReplacement: by original, not found ---
 
 func TestDeleteGenreReplacement_Miss2_NotFoundByOriginal(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "NONEXISTENT").Return(nil, database.ErrNotFound)
 
@@ -196,7 +188,6 @@ func TestDeleteGenreReplacement_Miss2_NotFoundByOriginal(t *testing.T) {
 // --- createGenreReplacement: already exists returns 200 ---
 
 func TestCreateGenreReplacement_Miss2_AlreadyExists(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "High Definition"}, nil)
@@ -217,7 +208,6 @@ func TestCreateGenreReplacement_Miss2_AlreadyExists(t *testing.T) {
 // --- exportGenreReplacements: repo error ---
 
 func TestExportGenreReplacements_Miss2_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().List(context.Background()).Return(nil, errors.New("db offline"))
 
@@ -235,7 +225,6 @@ func TestExportGenreReplacements_Miss2_RepoError(t *testing.T) {
 // --- importGenreReplacements: skipped (existing same replacement) ---
 
 func TestImportGenreReplacements_Miss2_SkippedExisting(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	mockRepo := mocks.NewMockGenreReplacementRepositoryInterface(t)
 	mockRepo.EXPECT().FindByOriginal(context.Background(), "HD").Return(
 		&models.GenreReplacement{Original: "HD", Replacement: "High Definition"}, nil)

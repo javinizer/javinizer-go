@@ -32,8 +32,6 @@ func newFullGenreDeps(t *testing.T) (GenreDeps, *database.DB) {
 }
 
 func TestListGenres_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, _ := newFullGenreDeps(t)
 
 	// Seed genre via repo
@@ -59,8 +57,6 @@ func TestListGenres_Uncovered(t *testing.T) {
 }
 
 func TestListGenres_WithTranslations_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, _ := newFullGenreDeps(t)
 
 	_, err := deps.GenreRepo.FindOrCreate(context.Background(), "Action")
@@ -82,8 +78,6 @@ func TestListGenres_WithTranslations_Uncovered(t *testing.T) {
 }
 
 func TestListGenres_RepoError_Uncovered(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps := NewGenreDeps(
 		database.ReplacementRepos{GenreRepo: &errorGenreRepo{}},
 		database.TranslationRepos{},

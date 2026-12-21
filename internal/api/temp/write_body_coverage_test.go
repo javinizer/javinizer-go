@@ -20,7 +20,6 @@ func (w *writeBodyErrorWriter) WriteHeader(status int)    { w.status = status }
 func (w *writeBodyErrorWriter) Write([]byte) (int, error) { return 0, errors.New("writer failed") }
 
 func TestWriteImageBodyHeadRequest(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c := newGinTestContext(recorder)
 	c.Request.Method = http.MethodHead
@@ -32,7 +31,6 @@ func TestWriteImageBodyHeadRequest(t *testing.T) {
 }
 
 func TestWriteImageBodyWriterFailureAborts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	writer := &writeBodyErrorWriter{header: make(http.Header)}
 	c, _ := gin.CreateTestContext(writer)
 	c.Request = httptest.NewRequest(http.MethodGet, "/temp/image", nil)

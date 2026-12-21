@@ -29,8 +29,6 @@ func newTestDeps(cfg *config.Config) *core.APIDeps {
 }
 
 func TestServeTempPoster(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create temp directory structure
 	tempDir := t.TempDir()
 
@@ -115,8 +113,6 @@ func TestServeTempPoster(t *testing.T) {
 }
 
 func TestServeTempPoster_PathTraversalDefenseInDepth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create temp directory structure
 	tempDir := t.TempDir()
 
@@ -149,8 +145,6 @@ func TestServeTempPoster_PathTraversalDefenseInDepth(t *testing.T) {
 }
 
 func TestServeCroppedPoster(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create temp directory structure
 	tempDir := t.TempDir()
 	originalWd, err := os.Getwd()
@@ -225,8 +219,6 @@ func TestServeCroppedPoster(t *testing.T) {
 }
 
 func TestServeCroppedPoster_PathTraversalDefenseInDepth(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create temp directory structure
 	tempDir := t.TempDir()
 	originalWd, err := os.Getwd()
@@ -256,8 +248,6 @@ func TestServeCroppedPoster_PathTraversalDefenseInDepth(t *testing.T) {
 }
 
 func TestServeTempPoster_ValidJpgExtensions(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Create temp directory structure
 	tempDir := t.TempDir()
 
@@ -358,8 +348,6 @@ func TestResolveTempImageReferer(t *testing.T) {
 }
 
 func TestServeTempImage(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	cleanup := ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("8.8.8.8")}, nil
 	})

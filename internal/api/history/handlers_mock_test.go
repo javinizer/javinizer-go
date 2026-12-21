@@ -35,7 +35,6 @@ func newMockRepo(t *testing.T) *mocks.MockHistoryRepositoryInterface {
 // ---------------------------------------------------------------------------
 
 func TestGetHistory_MovieIDCountError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-123"}).Return(int64(0), errors.New("db error"))
@@ -55,7 +54,6 @@ func TestGetHistory_MovieIDCountError(t *testing.T) {
 }
 
 func TestGetHistory_MovieIDRetrieveError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-123"}).Return(int64(1), nil)
@@ -76,7 +74,6 @@ func TestGetHistory_MovieIDRetrieveError(t *testing.T) {
 }
 
 func TestGetHistory_OperationCountError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}).Return(int64(0), errors.New("db error"))
@@ -96,7 +93,6 @@ func TestGetHistory_OperationCountError(t *testing.T) {
 }
 
 func TestGetHistory_OperationRetrieveError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape}).Return(int64(1), nil)
@@ -117,7 +113,6 @@ func TestGetHistory_OperationRetrieveError(t *testing.T) {
 }
 
 func TestGetHistory_StatusCountError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusFailed}).Return(int64(0), errors.New("db error"))
@@ -137,7 +132,6 @@ func TestGetHistory_StatusCountError(t *testing.T) {
 }
 
 func TestGetHistory_StatusRetrieveError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Status: models.HistoryStatusFailed}).Return(int64(1), nil)
@@ -158,7 +152,6 @@ func TestGetHistory_StatusRetrieveError(t *testing.T) {
 }
 
 func TestGetHistory_CountError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(0), errors.New("db error"))
@@ -178,7 +171,6 @@ func TestGetHistory_CountError(t *testing.T) {
 }
 
 func TestGetHistory_ListError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{}).Return(int64(10), nil)
@@ -199,7 +191,6 @@ func TestGetHistory_ListError(t *testing.T) {
 }
 
 func TestGetHistory_MovieIDWithPagination(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -230,7 +221,6 @@ func TestGetHistory_MovieIDWithPagination(t *testing.T) {
 }
 
 func TestGetHistory_OperationFilterSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -256,7 +246,6 @@ func TestGetHistory_OperationFilterSuccess(t *testing.T) {
 }
 
 func TestGetHistory_StatusFilterReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -283,7 +272,6 @@ func TestGetHistory_StatusFilterReverted(t *testing.T) {
 }
 
 func TestGetHistory_DefaultListSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -311,7 +299,6 @@ func TestGetHistory_DefaultListSuccess(t *testing.T) {
 
 // Movie and operation predicates are passed together.
 func TestGetHistory_MovieIDAndOperationCompose(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001", Operation: models.HistoryOpScrape}).Return(int64(0), nil)
@@ -329,7 +316,6 @@ func TestGetHistory_MovieIDAndOperationCompose(t *testing.T) {
 
 // Operation and status predicates are passed together.
 func TestGetHistory_OperationAndStatusCompose(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}).Return(int64(0), nil)
@@ -350,7 +336,6 @@ func TestGetHistory_OperationAndStatusCompose(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetHistoryStats_Error(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().GetStats(context.Background()).Return(nil, errors.New("db error"))
@@ -370,7 +355,6 @@ func TestGetHistoryStats_Error(t *testing.T) {
 }
 
 func TestGetHistoryStats_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().GetStats(context.Background()).Return(&database.HistoryStats{
@@ -410,7 +394,6 @@ func TestGetHistoryStats_Success(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDeleteHistory_InvalidID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -429,7 +412,6 @@ func TestDeleteHistory_InvalidID(t *testing.T) {
 }
 
 func TestDeleteHistory_NotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().FindByID(context.Background(), uint(999)).Return(nil, database.ErrNotFound)
@@ -449,7 +431,6 @@ func TestDeleteHistory_NotFound(t *testing.T) {
 }
 
 func TestDeleteHistory_DeleteError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -471,7 +452,6 @@ func TestDeleteHistory_DeleteError(t *testing.T) {
 }
 
 func TestDeleteHistory_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -489,7 +469,6 @@ func TestDeleteHistory_Success(t *testing.T) {
 }
 
 func TestDeleteHistory_NegativeID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -504,7 +483,6 @@ func TestDeleteHistory_NegativeID(t *testing.T) {
 }
 
 func TestDeleteHistory_ZeroID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	// ID 0 parses fine but FindByID should return not found
@@ -525,7 +503,6 @@ func TestDeleteHistory_ZeroID(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDeleteHistoryBulk_MissingParams(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -543,7 +520,6 @@ func TestDeleteHistoryBulk_MissingParams(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_CountByMovieIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(0), errors.New("db error"))
@@ -563,7 +539,6 @@ func TestDeleteHistoryBulk_CountByMovieIDError(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_DeleteByMovieIDError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
@@ -584,7 +559,6 @@ func TestDeleteHistoryBulk_DeleteByMovieIDError(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_DeleteByMovieIDSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(2), nil)
@@ -605,7 +579,6 @@ func TestDeleteHistoryBulk_DeleteByMovieIDSuccess(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_InvalidOlderThanDays(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -623,7 +596,6 @@ func TestDeleteHistoryBulk_InvalidOlderThanDays(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_OlderThanDaysZero(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -637,7 +609,6 @@ func TestDeleteHistoryBulk_OlderThanDaysZero(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_OlderThanDaysNegative(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -651,7 +622,6 @@ func TestDeleteHistoryBulk_OlderThanDaysNegative(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_CountBeforeError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.On("Count", mock.Anything).Return(int64(0), errors.New("db error")).Once()
@@ -671,7 +641,6 @@ func TestDeleteHistoryBulk_CountBeforeError(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_DeleteOlderThanError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.On("Count", mock.Anything).Return(int64(10), nil).Once()
@@ -692,7 +661,6 @@ func TestDeleteHistoryBulk_DeleteOlderThanError(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_CountAfterError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.On("Count", mock.Anything).Return(int64(10), nil).Once()
@@ -714,7 +682,6 @@ func TestDeleteHistoryBulk_CountAfterError(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_OlderThanDaysSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.On("Count", mock.Anything).Return(int64(10), nil).Once()
@@ -736,7 +703,6 @@ func TestDeleteHistoryBulk_OlderThanDaysSuccess(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_OlderThanDaysDeletesNone(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.On("Count", mock.Anything).Return(int64(5), nil).Once()
@@ -762,7 +728,6 @@ func TestDeleteHistoryBulk_OlderThanDaysDeletesNone(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetHistory_MovieIDEmptyString(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	// Empty movie_id should fall through to the operation/status/default path
@@ -780,7 +745,6 @@ func TestGetHistory_MovieIDEmptyString(t *testing.T) {
 }
 
 func TestDeleteHistoryBulk_MovieIDEmptyOlderThanDaysSet(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	// movie_id is empty, older_than_days is set — should use older_than_days path
@@ -803,7 +767,6 @@ func TestDeleteHistoryBulk_MovieIDEmptyOlderThanDaysSet(t *testing.T) {
 }
 
 func TestGetHistory_MovieIDFilterWithEmptyResult(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "NONEXISTENT"}).Return(int64(0), nil)
@@ -825,7 +788,6 @@ func TestGetHistory_MovieIDFilterWithEmptyResult(t *testing.T) {
 }
 
 func TestGetHistory_AllFiltersEmptyFallsToDefault(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	// All query params present but empty — should use default list path
@@ -847,7 +809,6 @@ func TestGetHistory_AllFiltersEmptyFallsToDefault(t *testing.T) {
 }
 
 func TestGetHistory_MovieIDWithOffsetBeyondResults(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	repo.EXPECT().CountFiltered(context.Background(), database.HistoryFilter{MovieID: "ABC-001"}).Return(int64(1), nil)
@@ -874,7 +835,6 @@ func TestGetHistory_MovieIDWithOffsetBeyondResults(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetHistory_RecordWithAllFields(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	ts := time.Date(2026, 6, 8, 14, 30, 0, 0, time.UTC)
@@ -926,7 +886,6 @@ func TestGetHistory_RecordWithAllFields(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDeleteHistory_OverflowID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()
@@ -949,7 +908,6 @@ func TestDeleteHistory_OverflowID(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestDeleteHistoryBulk_RejectsBothMovieIDAndOlderThanDays(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := newMockRepo(t)
 
 	router := gin.New()

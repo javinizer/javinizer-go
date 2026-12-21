@@ -10,7 +10,6 @@ import (
 
 // TestRegisterRoutesV3_DoesNotPanic tests that RegisterRoutes doesn't panic with nil group
 func TestRegisterRoutesV3_DoesNotPanic(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("/api")
 
@@ -22,7 +21,6 @@ func TestRegisterRoutesV3_DoesNotPanic(t *testing.T) {
 
 // TestRegisterRoutesV3_RouteCount tests that the expected number of routes are registered
 func TestRegisterRoutesV3_RouteCount(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	protected := router.Group("/api")
 

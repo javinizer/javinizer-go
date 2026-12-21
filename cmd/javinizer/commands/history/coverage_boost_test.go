@@ -2,40 +2,21 @@ package history
 
 import (
 	"context"
-	"github.com/javinizer/javinizer-go/internal/testutil"
-	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/testutil"
+
+	"testing"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
-// setupBatchTestDB creates a test database with migrations for batch tests.
-func setupBatchTestDB(t *testing.T) (configPath string, db *database.DB) {
-	t.Helper()
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "data", "test.db")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0755))
-
-	cfg := config.DefaultConfig(nil, nil)
-	cfg.Database.DSN = dbPath
-	configPath = filepath.Join(tmpDir, "config.yaml")
-	require.NoError(t, config.Save(cfg, configPath))
-
-	db, err := database.New(&database.Config{Type: cfg.Database.Type, DSN: cfg.Database.DSN, LogLevel: cfg.Database.LogLevel})
-	require.NoError(t, err)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	return configPath, db
-}
-
 func TestRunHistoryListBatch_BatchNotFound(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	rootCmd := &cobra.Command{Use: "root"}
@@ -50,7 +31,7 @@ func TestRunHistoryListBatch_BatchNotFound(t *testing.T) {
 }
 
 func TestRunHistoryListBatch_WithJob(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -99,7 +80,7 @@ func TestRunHistoryListBatch_WithJob(t *testing.T) {
 }
 
 func TestRunHistoryListBatch_NoOperations(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -137,7 +118,7 @@ func TestRunHistoryRevert_InvalidConfig(t *testing.T) {
 }
 
 func TestRunHistoryRevert_BatchNotFound(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	rootCmd := &cobra.Command{Use: "root"}
@@ -152,7 +133,7 @@ func TestRunHistoryRevert_BatchNotFound(t *testing.T) {
 }
 
 func TestRunHistoryRevert_JobNotOrganized(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -177,7 +158,7 @@ func TestRunHistoryRevert_JobNotOrganized(t *testing.T) {
 }
 
 func TestRunHistoryRevert_NoOperationsFound(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)
@@ -203,7 +184,7 @@ func TestRunHistoryRevert_NoOperationsFound(t *testing.T) {
 }
 
 func TestRunHistoryRevert_WithScrapeIDsFlag(t *testing.T) {
-	configPath, db := setupBatchTestDB(t)
+	configPath, db := setupMissTestDB(t)
 	defer db.Close()
 
 	jobRepo := database.NewJobRepository(db)

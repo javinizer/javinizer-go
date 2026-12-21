@@ -15,8 +15,6 @@ import (
 // --- eventStats: error branch when GetStats fails ---
 
 func TestEventStats_RepoError(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	mockRepo := mocks.NewMockEventRepositoryInterface(t)
 	// eventlog.GetStats calls repo.Count first
 	mockRepo.EXPECT().Count(context.Background()).Return(int64(0), errors.New("db unavailable"))

@@ -20,7 +20,6 @@ import (
 )
 
 func evidenceMovieRouter(deps MovieDeps, rescrape bool) (*gin.Engine, *http.Request) {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
 	path, body := "/scrape", `{"id":"TEST-001","show_offline_evidence":true}`

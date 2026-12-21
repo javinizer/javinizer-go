@@ -20,7 +20,6 @@ import (
 )
 
 func TestGetHistoryCombinedFiltersRepository(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	db, repo := setupHistoryTestDB(t)
 	defer db.Close()
 	var rows []models.History
@@ -94,7 +93,6 @@ func TestGetHistoryCombinedFiltersRepository(t *testing.T) {
 }
 
 func TestDeleteHistoryLookupClassification(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name    string
 		err     error

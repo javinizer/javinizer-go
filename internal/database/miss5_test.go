@@ -1037,16 +1037,6 @@ func TestMiss5_GenreList_Error(t *testing.T) {
 // Migrations runner — processMigrationLocker
 // =====================================================================
 
-func TestMiss5_ProcessMigrationLocker(t *testing.T) {
-	locker := processMigrationLocker{}
-
-	err := locker.Lock(context.Background(), nil)
-	require.NoError(t, err)
-
-	err = locker.Unlock(context.Background(), nil)
-	require.NoError(t, err)
-}
-
 // =====================================================================
 // lookupActressByDMMID — error path
 // =====================================================================

@@ -55,7 +55,6 @@ func TestPromoteCandidateErrorStatusMapping(t *testing.T) {
 }
 
 func TestPromoteCandidateRejectsZeroID(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	repo := mocks.NewMockActressRepositoryInterface(t)
 	router := gin.New()
 	router.POST("/candidates/:id/promote", PromoteCandidate(ActressDeps{ContentRepos: database.ContentRepos{ActressRepo: repo}}))

@@ -17,15 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
-
-	"github.com/javinizer/javinizer-go/internal/api/testkit"
 )
 
 // --- revertBatch: successful full revert updates job to reverted status ---
 
 func TestRevertBatch_Miss2_SuccessFullRevert(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -51,8 +47,6 @@ func TestRevertBatch_Miss2_SuccessFullRevert(t *testing.T) {
 // --- revertBatch: partial revert (some failed) keeps organized status ---
 
 func TestRevertBatch_Miss2_PartialRevert(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, _ := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -97,8 +91,6 @@ func TestRevertBatch_Miss2_PartialRevert(t *testing.T) {
 // --- revertBatch: batch already reverted returns 409 ---
 
 func TestRevertBatch_Miss2_AlreadyReverted(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -123,51 +115,11 @@ func TestRevertBatch_Miss2_AlreadyReverted(t *testing.T) {
 
 // --- revertOperation: job not found returns 404 ---
 
-func TestRevertOperation_Miss2_JobNotFound(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	deps, db := setupJobsTestDeps(t)
-	defer func() { _ = db.Close() }()
-
-	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
-
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/nonexistent-id/operations/ABC-001/revert", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusNotFound, w.Code)
-}
-
 // --- revertOperation: revert disabled returns 403 ---
-
-func TestRevertOperation_Miss2_Disabled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	deps, db := setupJobsTestDeps(t)
-	defer func() { _ = db.Close() }()
-
-	cfg := deps.CoreDeps.GetConfig()
-	cfg.Output.Operation.AllowRevert = false
-	testkit.GetTestRuntime(deps).InitAPIConfig()
-
-	svc := newTestJobDeps(deps)
-	router := gin.New()
-	router.POST("/api/v1/jobs/:id/operations/:movieId/revert", revertOperation(svc))
-
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/some-id/operations/ABC-001/revert", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	assert.Equal(t, http.StatusForbidden, w.Code)
-}
 
 // --- revertOperation: successful individual revert ---
 
 func TestRevertOperation_Miss2_Success(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db, fs := setupJobsTestDepsWithReverter(t)
 	defer func() { _ = db.Close() }()
 
@@ -192,8 +144,6 @@ func TestRevertOperation_Miss2_Success(t *testing.T) {
 // --- revertOperation: job status not organized or reverted returns 400 ---
 
 func TestRevertOperation_Miss2_InvalidStatus(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 

@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/javinizer/javinizer-go/internal/api/core"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/api/core"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -23,8 +24,6 @@ import (
 )
 
 func TestListJobs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		queryParams    string
@@ -113,8 +112,6 @@ func TestListJobs(t *testing.T) {
 }
 
 func TestListOperations(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		setupFn        func(*testing.T, *core.APIDeps) string // returns the job ID to use
@@ -199,8 +196,6 @@ func TestListOperations(t *testing.T) {
 }
 
 func TestRevertDisabled(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	// Verify that revert endpoints return 403 when AllowRevert is false (default)
 	t.Run("revert_batch_returns_403_when_disabled", func(t *testing.T) {
 		deps, db := setupJobsTestDeps(t)
@@ -243,8 +238,6 @@ func TestRevertDisabled(t *testing.T) {
 }
 
 func TestRevertBatch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		setupFn        func(*testing.T, *core.APIDeps, afero.Fs) string // returns jobID
@@ -340,8 +333,6 @@ func TestRevertBatch(t *testing.T) {
 }
 
 func TestListJobs_EmptyDatabase(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	deps, db := setupJobsTestDeps(t)
 	defer func() { _ = db.Close() }()
 
@@ -360,8 +351,6 @@ func TestListJobs_EmptyDatabase(t *testing.T) {
 }
 
 func TestRevertOperation(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	tests := []struct {
 		name           string
 		setupFn        func(*testing.T, *core.APIDeps, afero.Fs) (jobID string, movieID string)

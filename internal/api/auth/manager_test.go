@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestMain(m *testing.M) {
+	gin.SetMode(gin.TestMode)
 	defaultSetupArgon2Params = argon2Params{Memory: 8, Time: 1, Threads: 1, KeyLen: 32}
 	os.Exit(m.Run())
 }

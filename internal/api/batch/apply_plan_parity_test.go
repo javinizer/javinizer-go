@@ -93,7 +93,6 @@ func TestPreviewApplyParity_MergeOverrideRepresentations(t *testing.T) {
 }
 
 func TestPreviewHTTPApplyParity(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	root := t.TempDir()
 	outputDir := filepath.Join(root, "output")
 	require.NoError(t, os.MkdirAll(outputDir, 0o755))

@@ -9,20 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTestDBV2(t *testing.T) *DB {
-	t.Helper()
-	cfg := &Config{Type: "sqlite", DSN: ":memory:", LogLevel: "error"}
-	db, err := New(cfg)
-	require.NoError(t, err)
-	require.NotNil(t, db)
-	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-	return db
-}
-
 // TestActressRepositoryListAllV2 tests ListAll
 func TestActressRepositoryListAllV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repo := NewActressRepository(db)
 
 	// Create test actresses
@@ -39,8 +28,7 @@ func TestActressRepositoryListAllV2(t *testing.T) {
 
 // TestGenreReplacementRepositoryFindByIDV2 tests FindByID
 func TestGenreReplacementRepositoryFindByIDV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repo := NewGenreReplacementRepository(db)
 
 	// Create a genre replacement
@@ -58,8 +46,7 @@ func TestGenreReplacementRepositoryFindByIDV2(t *testing.T) {
 
 // TestGenreReplacementRepositoryDeleteByIDV2 tests DeleteByID
 func TestGenreReplacementRepositoryDeleteByIDV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repo := NewGenreReplacementRepository(db)
 
 	// Create a genre replacement
@@ -79,8 +66,7 @@ func TestGenreReplacementRepositoryDeleteByIDV2(t *testing.T) {
 
 // TestJobRepositoryUpdateV2 tests Update
 func TestJobRepositoryUpdateV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
 
 	// Create a job
@@ -101,8 +87,7 @@ func TestJobRepositoryUpdateV2(t *testing.T) {
 
 // TestJobRepositoryUpsertV2 tests Upsert
 func TestJobRepositoryUpsertV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repo := NewJobRepository(db)
 
 	// Create a job first
@@ -122,8 +107,7 @@ func TestJobRepositoryUpsertV2(t *testing.T) {
 
 // TestRepositoriesV2 tests Repositories function
 func TestRepositoriesV2(t *testing.T) {
-	db := setupTestDBV2(t)
-	defer func() { _ = db.Close() }()
+	db := newDatabaseTestDB(t)
 	repos := db.Repositories()
 	require.NotNil(t, repos)
 	assert.NotNil(t, repos.MovieRepo)

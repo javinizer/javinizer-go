@@ -23,8 +23,6 @@ func (r *findByIDErrorRepo) FindByID(_ context.Context, _ string) (*models.Movie
 }
 
 func TestGetMovie_DBErrorReturns500(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
 	movieDeps := NewMovieDeps(&findByIDErrorRepo{err: errors.New("sqlite disk I/O error")})
 	router := gin.New()
 	router.GET("/movies/:id", getMovie(movieDeps))

@@ -126,7 +126,6 @@ type fixture struct {
 
 func newFixture(t *testing.T, writeMiddleware ...gin.HandlerFunc) *fixture {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
 	deps := &core.APIDeps{Auth: authStub{}}
 	rt := core.NewAPIRuntime(deps)
 	t.Cleanup(rt.Shutdown)

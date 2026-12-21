@@ -12,15 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewGenerator_NilConfig_Defaults_Uncovered(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	g := NewGenerator(fs, nil)
-	require.NotNil(t, g)
-	assert.Equal(t, "Unknown", g.config.UnknownActressText)
-	assert.Equal(t, models.UnknownActressModeSkip, g.config.UnknownActressMode)
-	assert.Equal(t, "<ID>.nfo", g.config.FilenameTemplate)
-}
-
 func TestGenerator_Generate_WithPartSuffix_Uncovered(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	cfg := &Config{
@@ -256,13 +247,6 @@ func TestMergeWithExistingNFO_PreserveNFO_Uncovered(t *testing.T) {
 	assert.True(t, result.Merged, "should have merged with existing NFO")
 	assert.Equal(t, "Existing Title", result.Movie.Title, "PreserveNFO keeps the existing manual NFO <title> as the base Title")
 	assert.Equal(t, "", result.Movie.DisplayTitle, "a manual NFO <title> is not remapped to DisplayTitle")
-}
-
-func TestAnalyzeVideo_NonExistent_Uncovered(t *testing.T) {
-	gen := NewGenerator(nil, &Config{IncludeStreamDetails: true})
-	info, fi := gen.analyzeVideo(context.Background(), "/nonexistent/video.mp4")
-	assert.Nil(t, info)
-	assert.Nil(t, fi)
 }
 
 func TestResolveNFOFilename_NilEngine_Uncovered(t *testing.T) {

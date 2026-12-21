@@ -23,7 +23,6 @@ import (
 // from the new Title + the configured display_title template, not left stale.
 // It also asserts the PATCH response returns the derived movie (not req.Movie).
 func TestUpdateBatchMovie_ReDerivesDisplayTitleOnSave(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{
@@ -79,7 +78,6 @@ func TestUpdateBatchMovie_ReDerivesDisplayTitleOnSave(t *testing.T) {
 // derived value. (RenderDisplayTitle returns "" only if the factory is nil; with
 // a factory and no template, ApplyDisplayTitleFromSource sets DisplayTitle=Title.)
 func TestUpdateBatchMovie_DisplayTitleFallsBackToTitleWithoutTemplate(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	initTestWebSocket(t)
 
 	cfg := &config.Config{Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}

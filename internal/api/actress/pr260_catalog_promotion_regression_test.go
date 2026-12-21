@@ -61,7 +61,6 @@ func newCatalogUpdateFixture(t *testing.T) catalogUpdateFixture {
 	unrelatedAlias := models.ActressAlias{AliasName: "Unrelated Alias", CanonicalName: other.FullName()}
 	require.NoError(t, db.Create(&unrelatedAlias).Error)
 
-	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	v1 := router.Group("/api/v1")
 	RegisterRoutes(v1, v1, NewActressDeps(repos.ContentRepos, repos.TranslationRepos))
