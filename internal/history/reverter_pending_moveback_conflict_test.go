@@ -35,27 +35,6 @@ func (pendingMoveDanglingLinkInfo) ModTime() time.Time { return time.Time{} }
 func (pendingMoveDanglingLinkInfo) IsDir() bool        { return false }
 func (pendingMoveDanglingLinkInfo) Sys() any           { return nil }
 
-// pendingMoveDanglingLinkFs models a dangling symlink over MemMapFs (which has
-// no symlink model of its own): the no-follow lookup reports the link as an
-// existing directory entry while every following access — including the
-// conflict gate's Stat in revertPrimaryFileFS — still reads the pathname as
-// vacant. The wrapper mirrors the round-26 symlinkEntryLstatFs pattern.
-type pendingMoveDanglingLinkFs struct {
-	afero.Fs
-	linkPath string
-}
-
-func (f *pendingMoveDanglingLinkFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.linkPath) {
-		return pendingMoveDanglingLinkInfo{name: filepath.Base(f.linkPath)}, true, nil
-	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 func pendingMoveIntentOp(t *testing.T, id uint, movieID, src, dst string) *models.BatchFileOperation {
 	t.Helper()
 	gf := models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: src, NewPath: dst}}}
@@ -138,7 +117,19 @@ func TestRevertFile_PendingMoveMemfsDanglingLinkSourceConflicts(t *testing.T) {
 	)
 	require.NoError(t, base.MkdirAll("/dst/lib", 0o777))
 	require.NoError(t, afero.WriteFile(base, dst, []byte("moved bytes"), 0o666))
-	fs := &pendingMoveDanglingLinkFs{Fs: base, linkPath: src}
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean(src) {
+				return pendingMoveDanglingLinkInfo{name: filepath.Base(src)}, true, nil
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
+	}
 
 	op := pendingMoveIntentOp(t, 812, "ABC-123", src, dst)
 	mockRepo := mocks.NewMockBatchFileOperationRepositoryInterface(t)

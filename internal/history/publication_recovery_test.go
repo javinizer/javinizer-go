@@ -58,19 +58,6 @@ func TestRecoverPublicationMoveBoundIdentity(t *testing.T) {
 	}
 }
 
-type recoveryNoLinkFS struct{ afero.Fs }
-type recoveryReadlinkErrorFS struct{ afero.Fs }
-
-func (f recoveryReadlinkErrorFS) ReadlinkIfPossible(string) (string, error) {
-	return "", os.ErrPermission
-}
-
-type recoveryLstatErrorFS struct{ afero.Fs }
-
-func (f recoveryLstatErrorFS) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, true, os.ErrPermission
-}
-
 func TestPublicationRecoveryStatusProof(t *testing.T) {
 	for _, kind := range []string{"legacy", "missing", "unproven", "unobservable", "same before", "same after", "foreign", "directory", "weak", "link", "link foreign", "link regular", "link unavailable", "link error"} {
 		t.Run(kind, func(t *testing.T) {
@@ -94,7 +81,7 @@ func TestPublicationRecoveryStatusProof(t *testing.T) {
 				proof.RecoveryUnproven = true
 				wantErr = true
 			case "unobservable":
-				fs = recoveryLstatErrorFS{native}
+				fs = &hookLstaterFS{hookFS: hookFS{Fs: native}, onLstat: func(string) (os.FileInfo, bool, error) { return nil, true, os.ErrPermission }}
 				wantErr = true
 			case "same after":
 				after = true
@@ -126,10 +113,10 @@ func TestPublicationRecoveryStatusProof(t *testing.T) {
 					proof.LinkTarget = "different"
 					after = true
 				case "link unavailable":
-					fs = recoveryNoLinkFS{native}
+					fs = &hookLstaterFS{hookFS: hookFS{Fs: native}}
 					wantErr = true
 				case "link error":
-					fs = recoveryReadlinkErrorFS{native}
+					fs = &hookLinkReaderFS{hookLstaterFS: hookLstaterFS{hookFS: hookFS{Fs: native}}, onReadlink: func(string) (string, error) { return "", os.ErrPermission }}
 					wantErr = true
 				}
 			}
@@ -143,20 +130,6 @@ func TestPublicationRecoveryStatusProof(t *testing.T) {
 		})
 	}
 }
-
-func (f recoveryNoLinkFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-func (f recoveryReadlinkErrorFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-
-type recoveryRemoveErrorFS struct{ afero.Fs }
-
-func (f recoveryRemoveErrorFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-func (f recoveryRemoveErrorFS) Remove(string) error { return os.ErrPermission }
 
 func TestPublicationRecoveryRetainedOutputStaysRetryable(t *testing.T) {
 	for _, weak := range []bool{false, true} {
@@ -175,7 +148,7 @@ func TestPublicationRecoveryRetainedOutputStaysRetryable(t *testing.T) {
 			ledger := models.GeneratedFilesJSON{PrimaryResident: true, PlannedDeletes: []models.DeleteEntry{proof}}
 			op := &models.BatchFileOperation{BatchJobID: "recovery-status", MovieID: "ABC-123", OriginalPath: path + ".primary", OperationType: models.OperationTypeCopy, RevertStatus: models.RevertStatusFailed, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
 			require.NoError(t, repo.Create(t.Context(), op))
-			r := NewReverter(recoveryRemoveErrorFS{native}, repo)
+			r := NewReverter(&hookLstaterFS{hookFS: hookFS{Fs: native, onRemove: func(string) error { return os.ErrPermission }}}, repo)
 			result, err := r.revertFile(t.Context(), op)
 			require.NoError(t, err)
 			require.Equal(t, models.RevertOutcomeFailed, result.Outcome)

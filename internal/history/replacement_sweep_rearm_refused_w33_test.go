@@ -43,38 +43,6 @@ func w33TwoRefusedRow(t *testing.T, repo *p3OpRepo, movieID, dest1, backup1, des
 	return op
 }
 
-// w33PlantOnScanFs plants a marker file into scanDir the first time the sweep
-// OPENS that directory for enumeration — the deterministic replay of "a
-// marker PLANTED in a journaled dir before the scan" but AFTER the ledger
-// leg's absent-proof observed the name as missing.
-type w33PlantOnScanFs struct {
-	afero.Fs
-	scanDir  string
-	plant    string
-	contents []byte
-	done     bool
-}
-
-func (f *w33PlantOnScanFs) Open(name string) (afero.File, error) {
-	// Compare through the sweep's own probe-aware destination key: the
-	// sweeper may open the directory under a different separator spelling
-	// than the fixture used (Windows journal spellings/deriving normalize
-	// through sweepSlash), and a literal byte comparison silently never
-	// fired the plant on the Windows runner (CI CI-4).
-	if !f.done && sweepSlash(name) == sweepSlash(f.scanDir) {
-		f.done = true
-		if err := afero.WriteFile(f.Fs, f.plant, f.contents, 0o644); err != nil {
-			return nil, err
-		}
-	}
-	return f.Fs.Open(name)
-}
-
-// The core fix: the ledger leg consumes BOTH rearm-refused pendings
-// journal-only (backup names absent at the absent-proof — the plant lands
-// only when the directory scan opens the dir), and the planted marker at the
-// just-consumed name is then ORPHAN-retained byte-intact — the stale idx
-// owner routing (quarantine-delete) must be gone.
 func TestSweepW33_LedgerConsumptionRetractsStaleIndexRouting(t *testing.T) {
 	base := afero.NewMemMapFs()
 	repo := newP3OpRepo()
@@ -90,7 +58,16 @@ func TestSweepW33_LedgerConsumptionRetractsStaleIndexRouting(t *testing.T) {
 	op := w33TwoRefusedRow(t, repo, "W33-STALEROUTE", dest1, backup1, dest2, backup2)
 
 	plantBytes := []byte("W33-PLANTED-FOREIGN-BYTES")
-	fs := &w33PlantOnScanFs{Fs: base, scanDir: dir, plant: backup2, contents: plantBytes}
+	done := false
+	fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
+		if !done && sweepSlash(name) == sweepSlash(dir) {
+			done = true
+			if err := afero.WriteFile(base, backup2, plantBytes, 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return base.Open(name)
+	}}
 
 	var logs bytes.Buffer
 	restore := logging.SetOutput(&logs)
@@ -99,7 +76,7 @@ func TestSweepW33_LedgerConsumptionRetractsStaleIndexRouting(t *testing.T) {
 	healed, err := NewReplacementSweeper(fs, repo).Sweep(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 2, healed, "both rearm-refused pendings consume journal-only; the planted marker heals nothing")
-	require.True(t, fs.done, "the scan opened the directory (the plant landed before enumeration)")
+	require.True(t, done, "the scan opened the directory (the plant landed before enumeration)")
 
 	require.Equal(t, plantBytes, mustRead2(t, base, backup2),
 		"the planted marker is ORPHAN-retained byte-intact — never quarantine-deleted through the stale owner")

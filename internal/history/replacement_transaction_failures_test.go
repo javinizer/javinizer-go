@@ -15,51 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type statusFailureRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (r *statusFailureRepo) UpdateRevertStatus(context.Context, uint, models.RevertStatusEnum) error {
-	return r.err
-}
-
-type installedMatchFaultFS struct {
-	afero.Fs
-	open func(string) (afero.File, error)
-}
-
-func (f *installedMatchFaultFS) Open(name string) (afero.File, error) {
-	if f.open != nil {
-		return f.open(name)
-	}
-	return f.Fs.Open(name)
-}
-
-type readFailureFile struct {
-	afero.File
-	readErr, closeErr error
-}
-
-func (f *readFailureFile) Read([]byte) (int, error) { return 0, f.readErr }
-func (f *readFailureFile) Close() error {
-	_ = f.File.Close()
-	return f.closeErr
-}
-
-type readlinkFailureFS struct {
-	afero.Fs
-	err error
-}
-
-func (f *readlinkFailureFS) ReadlinkIfPossible(string) (string, error) { return "", f.err }
-func (f *readlinkFailureFS) SymlinkIfPossible(oldname, newname string) error {
-	if linker, ok := f.Fs.(afero.Linker); ok {
-		return linker.SymlinkIfPossible(oldname, newname)
-	}
-	return afero.ErrNoSymlink
-}
-
 func primaryReplacementOperation(t *testing.T, fs afero.Fs, repo *p3OpRepo, withInstalled bool, withBackup bool) *models.BatchFileOperation {
 	t.Helper()
 	newPath, original, backup := "/dst/movie.mkv", "/src/movie.mkv", "/dst/movie.mkv.dlbak.primary"
@@ -106,7 +61,12 @@ func TestMissingInstalledPrimaryKeepsJournalWhenRestoreFails(t *testing.T) {
 func TestMissingInstalledPrimarySurfacesStatusPersistenceFailure(t *testing.T) {
 	fs, baseRepo := afero.NewMemMapFs(), newP3OpRepo()
 	op := primaryReplacementOperation(t, fs, baseRepo, false, true)
-	repo := &statusFailureRepo{p3OpRepo: baseRepo, err: errors.New("status unavailable")}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: baseRepo,
+		onUpdateRevertStatus: func(context.Context, uint, models.RevertStatusEnum) error {
+			return errors.New("status unavailable")
+		},
+	}
 	result, err := NewReverter(fs, repo).revertFile(t.Context(), op)
 	require.Nil(t, result)
 	require.ErrorContains(t, err, "status unavailable")
@@ -136,28 +96,45 @@ func TestInstalledDestinationVerificationPropagatesReadFailures(t *testing.T) {
 
 	t.Run("open", func(t *testing.T) {
 		sentinel := errors.New("open failed")
-		fs := &installedMatchFaultFS{Fs: base, open: func(string) (afero.File, error) { return nil, sentinel }}
+		fs := &hookFS{Fs: base, onOpen: func(string) (afero.File, error) { return nil, sentinel }}
 		_, err := installedDestinationMatches(fs, "/dest", info, entry)
 		require.ErrorIs(t, err, sentinel)
 	})
 	t.Run("read", func(t *testing.T) {
 		sentinel := errors.New("read failed")
-		fs := &installedMatchFaultFS{Fs: base, open: func(name string) (afero.File, error) {
+		fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
 			f, openErr := base.Open(name)
-			return &readFailureFile{File: f, readErr: sentinel}, openErr
+			return &hookFile{File: f, onRead: func([]byte) (int, error) { return 0, sentinel }}, openErr
 		}}
 		_, err := installedDestinationMatches(fs, "/dest", info, entry)
 		require.ErrorIs(t, err, sentinel)
 	})
 	t.Run("close", func(t *testing.T) {
 		sentinel := errors.New("close failed")
-		fs := &installedMatchFaultFS{Fs: base, open: func(name string) (afero.File, error) {
+		fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
 			f, openErr := base.Open(name)
-			return &readFailureFile{File: f, readErr: io.EOF, closeErr: sentinel}, openErr
+			return &hookFile{
+				File:    f,
+				onRead:  func([]byte) (int, error) { return 0, io.EOF },
+				onClose: func() error { _ = f.Close(); return sentinel },
+			}, openErr
 		}}
 		_, err := installedDestinationMatches(fs, "/dest", info, entry)
 		require.ErrorIs(t, err, sentinel)
 	})
+}
+
+type readlinkFailureFS struct {
+	afero.Fs
+	err error
+}
+
+func (f *readlinkFailureFS) ReadlinkIfPossible(string) (string, error) { return "", f.err }
+func (f *readlinkFailureFS) SymlinkIfPossible(oldname, newname string) error {
+	if linker, ok := f.Fs.(afero.Linker); ok {
+		return linker.SymlinkIfPossible(oldname, newname)
+	}
+	return afero.ErrNoSymlink
 }
 
 func TestInstalledSymlinkVerificationRequiresReadableTarget(t *testing.T) {
@@ -171,7 +148,7 @@ func TestInstalledSymlinkVerificationRequiresReadableTarget(t *testing.T) {
 	sum := sha256.Sum256([]byte(target))
 	entry := models.ReplacementEntry{InstalledSize: int64(len(target)), InstalledSHA256: hex.EncodeToString(sum[:])}
 
-	_, err = installedDestinationMatches(&installedMatchFaultFS{Fs: base}, link, info, entry)
+	_, err = installedDestinationMatches(&hookFS{Fs: base}, link, info, entry)
 	require.ErrorContains(t, err, "cannot read symlink")
 	sentinel := errors.New("readlink failed")
 	_, err = installedDestinationMatches(&readlinkFailureFS{Fs: base, err: sentinel}, link, info, entry)
@@ -190,7 +167,7 @@ func TestRevertPreservesJournalWhenInstalledDestinationCannotBeVerified(t *testi
 	op.GeneratedFiles = models.MarshalLedgerJSON(gf)
 	require.NoError(t, fixture.repo.Update(t.Context(), op))
 	sentinel := errors.New("verification read failed")
-	fs := &installedMatchFaultFS{Fs: fixture.fs, open: func(name string) (afero.File, error) {
+	fs := &hookFS{Fs: fixture.fs, onOpen: func(name string) (afero.File, error) {
 		if name == dest {
 			return nil, sentinel
 		}

@@ -76,16 +76,7 @@ func TestW9OpenRestoreSourceNoFollowDefault(t *testing.T) {
 	_, err = openRestoreSourceNoFollow(fs, "/bk/absent.dlbak")
 	require.True(t, errors.Is(err, os.ErrNotExist), "plain open errors surface unchanged, got %v", err)
 
-	symlinkFs := &w9OpenErrFs{Fs: fs, err: fsutil.ErrOpenNoFollowSymlink}
+	symlinkFs := &hookFS{Fs: fs, onOpenFile: func(string, int, os.FileMode) (afero.File, error) { return nil, fsutil.ErrOpenNoFollowSymlink }}
 	_, err = openRestoreSourceNoFollow(symlinkFs, backup)
 	require.True(t, errors.Is(err, ErrRestoreSourceRefused))
-}
-
-type w9OpenErrFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w9OpenErrFs) OpenFile(string, int, os.FileMode) (afero.File, error) {
-	return nil, f.err
 }

@@ -96,7 +96,7 @@ func TestSweepDirs_SkipsUnreadableAndDuplicateDirs(t *testing.T) {
 // TestSweepDirs_IndexErrorSurfaces: an unreadable journal index is an error,
 // never a silent zero-sweep (R7-2).
 func TestSweepDirs_IndexErrorSurfaces(t *testing.T) {
-	broken := &covW2DErrorIndexRepo{p3OpRepo: newP3OpRepo(), err: errors.New("index unavailable")}
+	broken := newCovW2DErrorIndexRepo(newP3OpRepo(), errors.New("index unavailable"))
 	healed, err := NewReplacementSweeper(afero.NewMemMapFs(), broken).SweepDirs(context.Background(), []string{"/anywhere"})
 	require.Error(t, err)
 	require.Equal(t, 0, healed)

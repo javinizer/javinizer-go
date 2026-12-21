@@ -20,28 +20,20 @@ import (
 // occupant SUPPRESSES the recovery with both objects retained byte-intact,
 // instead of a plain POSIX rename replacing and destroying it.
 
-// moveBackLatePlantFS plants a foreign occupant the first time a pending
-// delete's pinned payload is opened for hashing — deterministically modelling
-// a file recreated after the vacancy prepass but before the move-back loop
-// runs: the prepass probes OriginalPath vacant, this Open is exactly the
-// "planned-delete hashes are streaming" window the finding flags, and the
-// rename executes only afterwards.
-type moveBackLatePlantFS struct {
-	afero.Fs
-	trigger string
-	plant   string
-	data    []byte
-	planted bool
-}
-
-func (f *moveBackLatePlantFS) Open(name string) (afero.File, error) {
-	if !f.planted && filepath.Clean(name) == filepath.Clean(f.trigger) {
-		if err := afero.WriteFile(f.Fs, f.plant, f.data, 0o666); err != nil {
-			return nil, err
-		}
-		f.planted = true
-	}
-	return f.Fs.Open(name)
+func newMoveBackLatePlantFS(base afero.Fs, trigger, plant string, data []byte) (*hookFS, *bool) {
+	planted := false
+	return &hookFS{
+		Fs: base,
+		onOpen: func(name string) (afero.File, error) {
+			if !planted && filepath.Clean(name) == filepath.Clean(trigger) {
+				if err := afero.WriteFile(base, plant, data, 0o666); err != nil {
+					return nil, err
+				}
+				planted = true
+			}
+			return base.Open(name)
+		},
+	}, &planted
 }
 
 func moveBackLateOp(src, dst, pinned string, pinBytes []byte) *models.BatchFileOperation {
@@ -70,11 +62,11 @@ func TestCleanupGeneratedFilesFS_MoveBackLateOccupantInProbeGapRetainedNoReplace
 		require.NoError(t, base.MkdirAll(filepath.Dir(src), 0o777))
 		require.NoError(t, afero.WriteFile(base, dst, moved, 0o666))
 		require.NoError(t, afero.WriteFile(base, pinned, pinBytes, 0o666))
-		fs := &moveBackLatePlantFS{Fs: base, trigger: pinned, plant: src, data: occupant}
+		fs, planted := newMoveBackLatePlantFS(base, pinned, src, occupant)
 
 		cleanupGeneratedFilesFS(fs, moveBackLateOp(src, dst, pinned, pinBytes), "/dst-w161n")
 
-		require.True(t, fs.planted, "the occupant genuinely landed inside the probe→rename gap")
+		require.True(t, *planted, "the occupant genuinely landed inside the probe→rename gap")
 		got, err := afero.ReadFile(base, src)
 		require.NoError(t, err)
 		assert.Equal(t, occupant, got, "the late occupant is never replaced by the move-back")
@@ -93,11 +85,11 @@ func TestCleanupGeneratedFilesFS_MoveBackLateOccupantInProbeGapRetainedNoReplace
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o777))
 		require.NoError(t, afero.WriteFile(base, dst, moved, 0o666))
 		require.NoError(t, afero.WriteFile(base, pinned, pinBytes, 0o666))
-		fs := &moveBackLatePlantFS{Fs: base, trigger: pinned, plant: src, data: occupant}
+		fs, planted := newMoveBackLatePlantFS(base, pinned, src, occupant)
 
 		cleanupGeneratedFilesFS(fs, moveBackLateOp(src, dst, pinned, pinBytes), filepath.Join(root, "dst"))
 
-		require.True(t, fs.planted, "the occupant genuinely landed inside the probe→rename gap")
+		require.True(t, *planted, "the occupant genuinely landed inside the probe→rename gap")
 		got, err := afero.ReadFile(base, src)
 		require.NoError(t, err)
 		assert.Equal(t, occupant, got, "the late occupant is never replaced by the move-back")

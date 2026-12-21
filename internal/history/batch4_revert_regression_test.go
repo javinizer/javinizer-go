@@ -17,49 +17,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-type failMkdirAllFS struct {
-	afero.Fs
-	failPath string
-}
-
-func (f *failMkdirAllFS) MkdirAll(path string, perm os.FileMode) error {
-	if filepath.Clean(path) == filepath.Clean(f.failPath) {
-		return errors.New("mkdir failed")
-	}
-	return f.Fs.MkdirAll(path, perm)
-}
-
-type failRollbackRenameFS struct {
-	afero.Fs
-	failFirst  string
-	failSecond string
-}
-
-func (f *failRollbackRenameFS) Rename(oldname, newname string) error {
-	cleanOld := filepath.Clean(oldname)
-	if cleanOld == filepath.Clean(f.failFirst) || cleanOld == filepath.Clean(f.failSecond) {
-		return errors.New("rename failed")
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
-type failReadDirFS struct {
-	afero.Fs
-}
-
-func (f *failReadDirFS) Open(name string) (afero.File, error) {
-	return nil, errors.New("readdir failed")
-}
-
-type sameFileAliasFS struct {
-	afero.Fs
-	info os.FileInfo
-}
-
-func (f *sameFileAliasFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	return f.info, true, nil
-}
-
 func TestIsCaseOnlySelfAlias_Edges(t *testing.T) {
 	fs := afero.NewMemMapFs()
 	assert.False(t, isCaseOnlySelfAlias(fs, "/a/B.mp4", "/a/b.mp4", nil))
@@ -75,18 +32,19 @@ func TestIsCaseOnlySelfAlias_Edges(t *testing.T) {
 	require.NoError(t, os.WriteFile(other, []byte("y"), 0o644))
 	otherInfo, err := os.Lstat(other)
 	require.NoError(t, err)
-	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: otherInfo}, "/a/B.mp4", "/a/b.mp4", dstInfo))
+	assert.False(t, isCaseOnlySelfAlias(&hookLstaterFS{hookFS: hookFS{Fs: fs}, onLstat: func(string) (os.FileInfo, bool, error) { return otherInfo, true, nil }}, "/a/B.mp4", "/a/b.mp4", dstInfo))
 
 	require.NoError(t, fs.MkdirAll("/hl", 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/hl/ABC-123.mp4", []byte("x"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, "/hl/abc-123.mp4", []byte("x"), 0o644))
-	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: dstInfo}, "/hl/ABC-123.mp4", "/hl/abc-123.mp4", dstInfo))
+	assert.False(t, isCaseOnlySelfAlias(&hookLstaterFS{hookFS: hookFS{Fs: fs}, onLstat: func(string) (os.FileInfo, bool, error) { return dstInfo, true, nil }}, "/hl/ABC-123.mp4", "/hl/abc-123.mp4", dstInfo))
 
 	require.NoError(t, fs.MkdirAll("/single/Sub", 0o755))
 	require.NoError(t, afero.WriteFile(fs, "/single/Sub/ABC-123.mp4", []byte("x"), 0o644))
-	assert.True(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: fs, info: dstInfo}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
+	assert.True(t, isCaseOnlySelfAlias(&hookLstaterFS{hookFS: hookFS{Fs: fs}, onLstat: func(string) (os.FileInfo, bool, error) { return dstInfo, true, nil }}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
 
-	assert.False(t, isCaseOnlySelfAlias(&sameFileAliasFS{Fs: &failReadDirFS{Fs: fs}, info: dstInfo}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
+	failReadDir := &hookFS{Fs: fs, onOpen: func(string) (afero.File, error) { return nil, errors.New("readdir failed") }}
+	assert.False(t, isCaseOnlySelfAlias(&hookLstaterFS{hookFS: hookFS{Fs: failReadDir}, onLstat: func(string) (os.FileInfo, bool, error) { return dstInfo, true, nil }}, "/single/Sub/ABC-123.mp4", "/single/sub/abc-123.mp4", dstInfo))
 }
 
 func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
@@ -204,7 +162,13 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 		_, statErr := fs.Stat(filepath.Join(curDir, "organized.mkv"))
 		assert.NoError(t, statErr)
 
-		fs2 := &failMkdirAllFS{Fs: afero.NewMemMapFs(), failPath: origDir}
+		base2 := afero.NewMemMapFs()
+		fs2 := &hookFS{Fs: base2, onMkdirAll: func(path string, perm os.FileMode) error {
+			if filepath.Clean(path) == filepath.Clean(origDir) {
+				return errors.New("mkdir failed")
+			}
+			return base2.MkdirAll(path, perm)
+		}}
 		require.NoError(t, fs2.Fs.MkdirAll(curDir, 0o755))
 		require.NoError(t, afero.WriteFile(fs2.Fs, filepath.Join(curDir, "organized.mkv"), []byte("new"), 0o644))
 		repo2 := mocks.NewMockBatchFileOperationRepositoryInterface(t)
@@ -221,11 +185,15 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 		base3 := afero.NewMemMapFs()
 		require.NoError(t, base3.MkdirAll(curDir, 0o755))
 		require.NoError(t, afero.WriteFile(base3, filepath.Join(curDir, "organized.mkv"), []byte("new"), 0o644))
-		fs3 := &failRollbackRenameFS{
-			Fs:         base3,
-			failFirst:  filepath.Join(origDir, "organized.mkv"),
-			failSecond: origDir,
-		}
+		failFirst := filepath.Join(origDir, "organized.mkv")
+		failSecond := origDir
+		fs3 := &hookFS{Fs: base3, onRename: func(oldname, newname string) error {
+			cleanOld := filepath.Clean(oldname)
+			if cleanOld == filepath.Clean(failFirst) || cleanOld == filepath.Clean(failSecond) {
+				return errors.New("rename failed")
+			}
+			return base3.Rename(oldname, newname)
+		}}
 		repo3 := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 		repo3.EXPECT().UpdateRevertStatus(mock.Anything, uint(6), models.RevertStatusFailed).Return(nil)
 		op3 := *op
@@ -235,18 +203,6 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 		require.NotNil(t, res)
 		assert.Equal(t, models.RevertReasonUnexpectedPathState, res.Reason)
 	})
-}
-
-type failWritePathFS struct {
-	afero.Fs
-	failPath string
-}
-
-func (f *failWritePathFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.failPath) && flag&(os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_RDWR) != 0 {
-		return nil, errors.New("write denied")
-	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 func TestRevertFile_MissingPrimaryReplacementCleansArtifactsMovesSubtitlesAndRestoresNFO(t *testing.T) {
@@ -339,7 +295,12 @@ func TestRevertFile_MissingPrimaryReplacementCleansArtifactsMovesSubtitlesAndRes
 		require.NoError(t, baseFS.MkdirAll(curDir, 0o755))
 		require.NoError(t, afero.WriteFile(baseFS, primaryBackup, []byte("prior-video"), 0o644))
 		require.NoError(t, afero.WriteFile(baseFS, generatedPoster, []byte("generated-poster"), 0o644))
-		fs := &failWritePathFS{Fs: baseFS, failPath: blockedNFO}
+		fs := &hookFS{Fs: baseFS, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if filepath.Clean(name) == filepath.Clean(blockedNFO) && flag&(os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_RDWR) != 0 {
+				return nil, errors.New("write denied")
+			}
+			return baseFS.OpenFile(name, flag, perm)
+		}}
 
 		ledger := models.GeneratedFilesJSON{
 			Delete: []string{generatedPoster},

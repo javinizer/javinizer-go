@@ -248,7 +248,12 @@ func TestReplacementOwnershipCovW8_PendingHelperLegs(t *testing.T) {
 	require.NoError(t, markReplacementEntryRestorePendingKind(context.Background(), repo, live.ID, sweepSlash(backup), models.RestorePendingKindClean))
 	gone := &rowGoneRepo2{p3OpRepo: repo, goneID: live.ID}
 	require.Error(t, markReplacementEntryRestorePendingKind(context.Background(), gone, live.ID, sweepSlash(backup), models.RestorePendingKindClean))
-	nilRepo := &w8NilRowRepo{p3OpRepo: repo}
+	nilRepo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: repo,
+		onUpdateJournalInTx: func(context.Context, uint, database.JournalUpdateFn) error {
+			return fmt.Errorf("owner row missing: %w", database.ErrNotFound)
+		},
+	}
 	require.Error(t, markReplacementEntryRestorePendingKind(context.Background(), nilRepo, live.ID, sweepSlash(backup), models.RestorePendingKindClean))
 	broken := *live
 	broken.GeneratedFiles = `{"replacements":broken`
@@ -269,7 +274,7 @@ func TestReplacementOwnershipCovW8_PendingHelperLegs(t *testing.T) {
 
 func TestReplacementOwnershipCovW8_RearmHelperLegs(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &pathNormalizingChmodFs{Fs: base}
+	fs := newPathNormalizingChmodFS(base)
 	dest := "/out/W8-REARM/dest.jpg"
 	backup := "/out/W8-REARM/dest.jpg.dlbak." + p3HexA
 	require.NoError(t, fs.MkdirAll(filepath.Dir(dest), config.DirPerm))
@@ -298,7 +303,7 @@ func TestReplacementOwnershipCovW8_ReverterWarningLegs(t *testing.T) {
 
 	t.Run("backup re-arm failure", func(t *testing.T) {
 		base := afero.NewMemMapFs()
-		fs := &w8RearmFailFs{Fs: base}
+		fs := newW8RearmFailFS(base)
 		repo := &failingUpdateRepo{p3OpRepo: newP3OpRepo(), updateErr: errors.New("consume update failed")}
 		f := &p3Fixture{fs: fs, repo: repo.p3OpRepo}
 		op, _ := f.addAppliedOp(t, "job-1", "W8-REARM-ERR", false, "new", p3Replacement{seq: 1, backupBytes: "old"})
@@ -403,7 +408,7 @@ func TestReplacementOwnershipCovW8_RetryPendingRemovalLegs(t *testing.T) {
 	})
 
 	t.Run("pending cleanup re-arm failure", func(t *testing.T) {
-		fs := &w8RearmFailFs{Fs: afero.NewMemMapFs()}
+		fs := newW8RearmFailFS(afero.NewMemMapFs())
 		base := newP3OpRepo()
 		repo := &flakySweepRepo{p3OpRepo: base, fail: true}
 		dest, backup := "/out/W8-R9/dest.jpg", "/out/W8-R9/dest.jpg.dlbak."+p3HexA
@@ -415,7 +420,7 @@ func TestReplacementOwnershipCovW8_RetryPendingRemovalLegs(t *testing.T) {
 	})
 
 	t.Run("initial cleanup re-arm failure", func(t *testing.T) {
-		fs := &w8RearmFailFs{Fs: afero.NewMemMapFs()}
+		fs := newW8RearmFailFS(afero.NewMemMapFs())
 		base := newP3OpRepo()
 		repo := &flakySweepRepo{p3OpRepo: base, fail: true}
 		dest, backup := "/out/W8-R10/dest.jpg", "/out/W8-R10/dest.jpg.dlbak."+p3HexA
@@ -444,20 +449,13 @@ func TestReplacementOwnershipCovW8_RetryPendingRemovalLegs(t *testing.T) {
 	})
 }
 
-type w8NilRowRepo struct{ *p3OpRepo }
-
-// The owner-row-missing leg moved from FindByID to UpdateJournalInTx (review
-// 4960250562): a missing row surfaces as ErrNotFound before fn runs.
-func (r *w8NilRowRepo) UpdateJournalInTx(context.Context, uint, database.JournalUpdateFn) error {
-	return fmt.Errorf("owner row missing: %w", database.ErrNotFound)
-}
-
-// pathNormalizingChmodFs compensates for afero.MemMapFs.Chmod looking up
-// the unnormalized path on Windows, unlike its other path operations.
-type pathNormalizingChmodFs struct{ afero.Fs }
-
-func (f *pathNormalizingChmodFs) Chmod(name string, mode os.FileMode) error {
-	return f.Fs.Chmod(filepath.FromSlash(name), mode)
+func newPathNormalizingChmodFS(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onChmod: func(name string, mode os.FileMode) error {
+			return base.Chmod(filepath.FromSlash(name), mode)
+		},
+	}
 }
 
 func requireLogPathContains(t *testing.T, logs, path string) {
@@ -466,16 +464,16 @@ func requireLogPathContains(t *testing.T, logs, path string) {
 	require.Contains(t, normalizedLogs, filepath.ToSlash(path))
 }
 
-type w8RearmFailFs struct{ afero.Fs }
-
-// The wedge targets the re-arm's exclusively-staged copy name (wave-21:
-// `<backup>.dlrarm.<hex>`), so the failure lands BEFORE any publish attempt
-// — the re-arm's pre-publish failure class.
-func (f *w8RearmFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if strings.Contains(name, rearmStagingSuffix+".") {
-		return nil, errors.New("re-arm temp open wedged")
+func newW8RearmFailFS(base afero.Fs) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if strings.Contains(name, rearmStagingSuffix+".") {
+				return nil, errors.New("re-arm temp open wedged")
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 type w8RemoveFs struct {

@@ -23,7 +23,15 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 	snapshot := "<movie>\r\n<title>Original &amp; retained</title>\r\n</movie>\r\n"
 	require.NoError(t, afero.WriteFile(base, videoPath, videoBytes, 0644))
 	require.NoError(t, afero.WriteFile(base, nfoPath, currentNFO, 0644))
-	repo := &nfoRestoreStatusRecordingRepo{p3OpRepo: newP3OpRepo()}
+	baseRepo := newP3OpRepo()
+	var statuses []models.RevertStatusEnum
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: baseRepo,
+		onUpdateRevertStatus: func(ctx context.Context, id uint, status models.RevertStatusEnum) error {
+			statuses = append(statuses, status)
+			return baseRepo.UpdateRevertStatus(ctx, id, status)
+		},
+	}
 	retainUndo := true
 	op := &models.BatchFileOperation{
 		BatchJobID:     "nfo-restore-retry",
@@ -37,7 +45,20 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 		RevertStatus:   models.RevertStatusApplied,
 	}
 	require.NoError(t, repo.Create(ctx, op))
-	fs := &nfoRestoreWriteFailureFS{Fs: base, denied: nfoPath, reject: true}
+	reject := true
+	writeAttempts := 0
+	fs := &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if filepath.Clean(name) == nfoPath && flag&(os.O_WRONLY|os.O_RDWR) != 0 {
+				writeAttempts++
+				if reject {
+					return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+				}
+			}
+			return base.OpenFile(name, flag, perm)
+		},
+	}
 	reverter := NewReverter(fs, repo)
 
 	result, err := reverter.RevertBatch(ctx, op.BatchJobID)
@@ -52,8 +73,8 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcomes[0].Outcome)
 	require.Equal(t, models.RevertReasonNFORestoreFailed, result.Outcomes[0].Reason)
 	require.Contains(t, result.Outcomes[0].Error, "failed to restore NFO")
-	require.Equal(t, 1, fs.writeAttempts)
-	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed}, repo.statuses, "a failed restore must never mark the operation reverted")
+	require.Equal(t, 1, writeAttempts)
+	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed}, statuses, "a failed restore must never mark the operation reverted")
 	row, err := repo.FindByID(ctx, op.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertStatusFailed, row.RevertStatus)
@@ -70,7 +91,7 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 
 	// Once the write refusal is removed, the same public batch operation must
 	// consume the retained snapshot and only then become terminally reverted.
-	fs.reject = false
+	reject = false
 	result, err = reverter.RevertBatch(ctx, op.BatchJobID)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Total)
@@ -81,8 +102,8 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 	require.Equal(t, models.RevertOutcomeReverted, result.Outcomes[0].Outcome)
 	require.Empty(t, result.Outcomes[0].Reason)
 	require.Empty(t, result.Outcomes[0].Error)
-	require.Equal(t, 2, fs.writeAttempts)
-	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed, models.RevertStatusReverted}, repo.statuses)
+	require.Equal(t, 2, writeAttempts)
+	require.Equal(t, []models.RevertStatusEnum{models.RevertStatusFailed, models.RevertStatusReverted}, statuses)
 	row, err = repo.FindByID(ctx, op.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.RevertStatusReverted, row.RevertStatus)
@@ -91,31 +112,4 @@ func TestRevertBatchNFORestoreFailureRetainsVideoAndCanRetry(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}
-}
-
-type nfoRestoreWriteFailureFS struct {
-	afero.Fs
-	denied        string
-	reject        bool
-	writeAttempts int
-}
-
-func (fs *nfoRestoreWriteFailureFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if filepath.Clean(name) == fs.denied && flag&(os.O_WRONLY|os.O_RDWR) != 0 {
-		fs.writeAttempts++
-		if fs.reject {
-			return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
-		}
-	}
-	return fs.Fs.OpenFile(name, flag, perm)
-}
-
-type nfoRestoreStatusRecordingRepo struct {
-	*p3OpRepo
-	statuses []models.RevertStatusEnum
-}
-
-func (repo *nfoRestoreStatusRecordingRepo) UpdateRevertStatus(ctx context.Context, id uint, status models.RevertStatusEnum) error {
-	repo.statuses = append(repo.statuses, status)
-	return repo.p3OpRepo.UpdateRevertStatus(ctx, id, status)
 }

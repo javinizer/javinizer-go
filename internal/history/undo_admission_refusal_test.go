@@ -77,28 +77,25 @@ func undoAdmissionTree(t *testing.T, fs afero.Fs) map[string]string {
 	return tree
 }
 
-// The hook commits a different row after the caller's initial read but before
-// the admission transaction. The real in-memory transaction still executes
-// the production callback and persists only when that callback requests it.
-type undoAdmissionBoundaryRepo struct {
-	*p3OpRepo
-	beforeTx func()
-	calls    int
-	persist  []bool
-}
-
-func (r *undoAdmissionBoundaryRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	r.calls++
-	if r.beforeTx != nil {
-		hook := r.beforeTx
-		r.beforeTx = nil
-		hook()
-	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		next, persist, err := fn(current)
-		r.persist = append(r.persist, persist)
-		return next, persist, err
-	})
+func newUndoAdmissionBoundaryRepo(base *p3OpRepo, beforeTx func()) (*hookJournalRepo, *int, *[]bool) {
+	calls := 0
+	var persist []bool
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if beforeTx != nil {
+				hook := beforeTx
+				beforeTx = nil
+				hook()
+			}
+			return base.UpdateJournalInTx(ctx, id, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
+				next, p, err := fn(current)
+				persist = append(persist, p)
+				return next, p, err
+			})
+		},
+	}, &calls, &persist
 }
 
 func TestUndoAdmissionMalformedLedgerRefusesBeforeMutation(t *testing.T) {
@@ -107,7 +104,7 @@ func TestUndoAdmissionMalformedLedgerRefusesBeforeMutation(t *testing.T) {
 	createTestFile(t, base, "/library/generated.nfo", "generated metadata")
 	before := undoAdmissionTree(t, base)
 	fs := &undoAdmissionNoMutationFS{Fs: base}
-	repo := &undoAdmissionBoundaryRepo{p3OpRepo: newP3OpRepo()}
+	repo, calls, persist := newUndoAdmissionBoundaryRepo(newP3OpRepo(), nil)
 	op := &models.BatchFileOperation{BatchJobID: "malformed-admission", MovieID: "BAD-001", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, OriginalPath: "/incoming/movie.mp4", NewPath: "/library/movie.mp4", GeneratedFiles: `{"delete":broken`}
 	require.NoError(t, repo.Create(t.Context(), op))
 	beforeRow := *op
@@ -119,8 +116,8 @@ func TestUndoAdmissionMalformedLedgerRefusesBeforeMutation(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
 	require.Equal(t, parseErr.Error(), result.Error)
-	require.Equal(t, 1, repo.calls)
-	require.Equal(t, []bool{false}, repo.persist)
+	require.Equal(t, 1, *calls)
+	require.Equal(t, []bool{false}, *persist)
 	stored, err := repo.FindByID(t.Context(), op.ID)
 	require.NoError(t, err)
 	require.Equal(t, beforeRow, *stored, "malformed admission must not rewrite history")
@@ -143,16 +140,16 @@ func TestUndoAdmissionTerminalTransactionStopsReverter(t *testing.T) {
 			terminalRow := *op
 			terminalRow.RevertStatus = terminal
 			terminalRow.GeneratedFiles = models.MarshalLedgerJSON(models.GeneratedFilesJSON{Delete: []string{"/library/generated.nfo", "/library/late.nfo"}})
-			repo := &undoAdmissionBoundaryRepo{p3OpRepo: inner, beforeTx: func() {
+			repo, calls, persist := newUndoAdmissionBoundaryRepo(inner, func() {
 				require.Equal(t, models.RevertStatusApplied, op.RevertStatus, "the first guard saw an applied row")
 				require.NoError(t, inner.Update(t.Context(), &terminalRow))
-			}}
+			})
 
 			result, err := NewReverter(fs, repo).revertFile(t.Context(), op)
 			require.ErrorIs(t, err, ErrBatchAlreadyReverted, "the second guard must use the transactional terminal status")
 			require.Nil(t, result)
-			require.Equal(t, 1, repo.calls)
-			require.Equal(t, []bool{false}, repo.persist, "terminal admission must not add UndoStarted")
+			require.Equal(t, 1, *calls)
+			require.Equal(t, []bool{false}, *persist, "terminal admission must not add UndoStarted")
 			require.Equal(t, terminal, op.RevertStatus)
 			require.Equal(t, terminalRow.GeneratedFiles, op.GeneratedFiles)
 			stored, err := inner.FindByID(t.Context(), op.ID)
@@ -177,13 +174,13 @@ func TestUndoAdmissionTerminalTransactionStopsSweepRestore(t *testing.T) {
 			op := journalRow(t, inner, "terminal-sweep", "TERM-002", dest, backup, 1, models.RevertStatusApplied)
 			terminalRow := *op
 			terminalRow.RevertStatus = terminal
-			repo := &undoAdmissionBoundaryRepo{p3OpRepo: inner, beforeTx: func() {
+			repo, calls, persist := newUndoAdmissionBoundaryRepo(inner, func() {
 				require.NoError(t, inner.Update(t.Context(), &terminalRow))
-			}}
+			})
 
 			require.False(t, NewReplacementSweeper(fs, repo).restoreAndConsume(t.Context(), op, backup, dest, sweepSlash(backup), nil))
-			require.Equal(t, 1, repo.calls, "the terminal transition must occur at atomic admission")
-			require.Equal(t, []bool{false}, repo.persist)
+			require.Equal(t, 1, *calls, "the terminal transition must occur at atomic admission")
+			require.Equal(t, []bool{false}, *persist)
 			stored, err := inner.FindByID(t.Context(), op.ID)
 			require.NoError(t, err)
 			require.Equal(t, terminalRow, *stored, "refusal preserves the terminal row and recoverable inverse")
@@ -203,7 +200,7 @@ func TestUndoAdmissionPendingRetryRefusesBeforeCleanup(t *testing.T) {
 			createTestFile(t, base, backup, "retained backup occupant")
 			before := undoAdmissionTree(t, base)
 			fs := &undoAdmissionNoMutationFS{Fs: base}
-			repo := &undoAdmissionBoundaryRepo{p3OpRepo: newP3OpRepo()}
+			repo, calls, persist := newUndoAdmissionBoundaryRepo(newP3OpRepo(), nil)
 			entry := models.ReplacementEntry{Destination: dest, Backup: backup, DestSeq: 1, Installed: true}
 			require.True(t, entry.SetRestorePending(kind))
 			op := &models.BatchFileOperation{BatchJobID: "held-pending-retry", MovieID: "HELD-001", RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{PublicationPending: true, Replacements: []models.ReplacementEntry{entry}})}
@@ -217,8 +214,8 @@ func TestUndoAdmissionPendingRetryRefusesBeforeCleanup(t *testing.T) {
 			}
 
 			require.False(t, sweeper.retryPendingRemovalClaimed(ctx, op.ID, backup, dest, sweepSlash(backup), nil))
-			require.Equal(t, 1, repo.calls)
-			require.Equal(t, []bool{false}, repo.persist)
+			require.Equal(t, 1, *calls)
+			require.Equal(t, []bool{false}, *persist)
 			stored, err := repo.FindByID(t.Context(), op.ID)
 			require.NoError(t, err)
 			require.Equal(t, beforeRow, *stored, "pending publication must retain the exact ledger without admitting Undo")

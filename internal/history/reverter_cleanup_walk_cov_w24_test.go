@@ -44,10 +44,10 @@ func TestCleanupEmptyDirDownwardFSW24_RemoveFailureStopsWalk(t *testing.T) {
 	parent := filepath.Dir(leaf)
 	require.NoError(t, base.MkdirAll(leaf, 0o755))
 
-	fs := &w24RemoveProbeFs{Fs: base, failPath: parent}
+	fs, removed := newW24RemoveProbeFS(base, parent)
 	cleanupEmptyDirDownwardFS(fs, leaf, filepath.Join(string(filepath.Separator), "w24-remove-failure"))
 
-	require.Equal(t, []string{filepath.Clean(leaf), filepath.Clean(parent)}, fs.removed)
+	require.Equal(t, []string{filepath.Clean(leaf), filepath.Clean(parent)}, *removed)
 	_, err := base.Stat(leaf)
 	require.True(t, os.IsNotExist(err), "the child remove should succeed before the parent remove fails")
 	_, err = base.Stat(parent)
@@ -60,32 +60,32 @@ func TestCleanupEmptyDirDownwardFSW24_RootBoundary(t *testing.T) {
 	leaf := filepath.Join(top, "a", "b")
 	require.NoError(t, base.MkdirAll(leaf, 0o755))
 
-	fs := &w24RemoveProbeFs{Fs: base}
+	fs, removed := newW24RemoveProbeFS(base, "")
 	cleanupEmptyDirDownwardFS(fs, leaf, "")
 
 	require.Equal(t, []string{
 		filepath.Clean(leaf),
 		filepath.Clean(filepath.Dir(leaf)),
 		filepath.Clean(top),
-	}, fs.removed, "the walk must remove empty levels and stop when the parent is the filesystem root")
+	}, *removed, "the walk must remove empty levels and stop when the parent is the filesystem root")
 	for _, path := range []string{leaf, filepath.Dir(leaf), top} {
 		_, err := base.Stat(path)
 		require.True(t, os.IsNotExist(err), "%s should be removed", path)
 	}
-	require.NotContains(t, fs.removed, filepath.Clean(string(filepath.Separator)), "the root itself must not be removed")
+	require.NotContains(t, *removed, filepath.Clean(string(filepath.Separator)), "the root itself must not be removed")
 }
 
-type w24RemoveProbeFs struct {
-	afero.Fs
-	failPath string
-	removed  []string
-}
-
-func (f *w24RemoveProbeFs) Remove(name string) error {
-	clean := filepath.Clean(name)
-	f.removed = append(f.removed, clean)
-	if f.failPath != "" && clean == filepath.Clean(f.failPath) {
-		return errors.New("w24 remove failure")
-	}
-	return f.Fs.Remove(name)
+func newW24RemoveProbeFS(base afero.Fs, failPath string) (*hookFS, *[]string) {
+	var removed []string
+	return &hookFS{
+		Fs: base,
+		onRemove: func(name string) error {
+			clean := filepath.Clean(name)
+			removed = append(removed, clean)
+			if failPath != "" && clean == filepath.Clean(failPath) {
+				return errors.New("w24 remove failure")
+			}
+			return base.Remove(name)
+		},
+	}, &removed
 }

@@ -22,26 +22,20 @@ type cleanupLinkModeInfo struct{ os.FileInfo }
 
 func (cleanupLinkModeInfo) Mode() os.FileMode { return os.ModeSymlink | 0o777 }
 
-// cleanupLinkEntryLstatFs reports linkPath as a symlink directory entry
-// through the no-follow lookup while the wrapped memfs keeps its own state
-// for that path: seed a real file there to model a link whose TARGET carries
-// those bytes (a following Stat/Open still resolves them), or leave it absent
-// to model a dangling link (a following Stat answers ENOENT).
-type cleanupLinkEntryLstatFs struct {
-	afero.Fs
-	linkPath string
-	info     os.FileInfo
-}
-
-func (f *cleanupLinkEntryLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.linkPath) {
-		return cleanupLinkModeInfo{f.info}, true, nil
+func newCleanupLinkEntryLstatFS(base afero.Fs, linkPath string, info os.FileInfo) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean(linkPath) {
+				return cleanupLinkModeInfo{info}, true, nil
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			fi, err := base.Stat(name)
+			return fi, false, err
+		},
 	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // codex P2 (PRRT_kwDORn9KaM6m5HFu): the move-back source-vacancy probe is
@@ -113,7 +107,7 @@ func TestCleanupGeneratedFilesFS_MoveBackSourceOccupants(t *testing.T) {
 		seedTarget(t, base)
 		targetInfo, err := base.Stat(dst)
 		require.NoError(t, err)
-		fs := &cleanupLinkEntryLstatFs{Fs: base, linkPath: src, info: targetInfo}
+		fs := newCleanupLinkEntryLstatFS(base, src, targetInfo)
 		cleanupGeneratedFilesFS(fs, newOp(false), "/dst-w161e")
 		if _, err := base.Stat(src); !os.IsNotExist(err) {
 			t.Fatalf("the rename never materialized anything over the foreign link: %v", err)
@@ -131,7 +125,7 @@ func TestCleanupGeneratedFilesFS_MoveBackSourceOccupants(t *testing.T) {
 		seedTarget(t, base)
 		targetInfo, err := base.Stat(dst)
 		require.NoError(t, err)
-		fs := &cleanupLinkEntryLstatFs{Fs: base, linkPath: src, info: targetInfo}
+		fs := newCleanupLinkEntryLstatFS(base, src, targetInfo)
 		cleanupGeneratedFilesFS(fs, newOp(true), "/dst-w161e")
 		got, err := afero.ReadFile(base, dst)
 		require.NoError(t, err, "neither the rename nor the pin may act on an armed-and-suppressed target")
@@ -204,7 +198,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteEntryKinds(t *testing.T) {
 		seed(t, base, []byte("published"))
 		targetInfo, err := base.Stat(dst)
 		require.NoError(t, err)
-		fs := &cleanupLinkEntryLstatFs{Fs: base, linkPath: dst, info: targetInfo}
+		fs := newCleanupLinkEntryLstatFS(base, dst, targetInfo)
 		cleanupGeneratedFilesFS(fs, newOp(sha256HexOf([]byte("published"))), "/dst-w161f")
 		link, lerr := lstatRestoreSource(fs, dst)
 		require.NoError(t, lerr)
@@ -218,7 +212,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteEntryKinds(t *testing.T) {
 	t.Run("unprovable destination is retained fail-closed", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		seed(t, base, []byte("published"))
-		fs := &statDenyFS{Fs: base, path: dst, err: errors.New("probe denied")}
+		fs := newStatDenyFS(base, dst, errors.New("probe denied"))
 		cleanupGeneratedFilesFS(fs, newOp(sha256HexOf([]byte("published"))), "/dst-w161f")
 		got, err := afero.ReadFile(base, dst)
 		require.NoError(t, err)

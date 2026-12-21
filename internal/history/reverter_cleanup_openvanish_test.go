@@ -12,34 +12,28 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// openVanishFs models a planned-delete destination that vanishes between the
-// no-follow occupancy probe and the read-back: LstatIfPossible still reports
-// the pinned REGULAR file (a stale probe raced ahead of an unlink) while Open
-// answers ENOENT for exactly that path. Like statDenyFS, only the named
-// path's legs are intercepted; everything else delegates to the wrapped fs.
-// A nil info lets the base fs answer the no-follow lookup itself.
-type openVanishFs struct {
-	afero.Fs
-	path string
-	info os.FileInfo
-}
-
-func (f *openVanishFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) && f.info != nil {
-		return f.info, true, nil
+func newOpenVanishFS(base afero.Fs, path string, info os.FileInfo) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onOpen: func(name string) (afero.File, error) {
+				if filepath.Clean(name) == filepath.Clean(path) {
+					return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
+				}
+				return base.Open(name)
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if filepath.Clean(name) == filepath.Clean(path) && info != nil {
+				return info, true, nil
+			}
+			if lst, ok := base.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			fi, err := base.Stat(name)
+			return fi, false, err
+		},
 	}
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f *openVanishFs) Open(name string) (afero.File, error) {
-	if filepath.Clean(name) == filepath.Clean(f.path) {
-		return nil, &os.PathError{Op: "open", Path: name, Err: os.ErrNotExist}
-	}
-	return f.Fs.Open(name)
 }
 
 // A planned delete whose destination disappears between the lstat probe and
@@ -65,7 +59,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteOpenVanishes(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/probe-template", []byte("x"), 0o666))
 		templateInfo, err := base.Stat("/probe-template")
 		require.NoError(t, err)
-		fs := &openVanishFs{Fs: base, path: dst, info: templateInfo}
+		fs := newOpenVanishFS(base, dst, templateInfo)
 		cleanupGeneratedFilesFS(fs, newOp(), "/dst-w161h")
 		if _, err := base.Stat(filepath.Dir(dst)); !os.IsNotExist(err) {
 			t.Fatalf("the consumed entry's empty parent was pruned: %v", err)
@@ -79,7 +73,7 @@ func TestCleanupGeneratedFilesFS_PlannedDeleteOpenVanishes(t *testing.T) {
 		base := afero.NewMemMapFs()
 		require.NoError(t, base.MkdirAll(filepath.Dir(dst), 0o777))
 		require.NoError(t, afero.WriteFile(base, dst, []byte("published"), 0o666))
-		fs := &openVanishFs{Fs: base, path: dst}
+		fs := newOpenVanishFS(base, dst, nil)
 		cleanupGeneratedFilesFS(fs, newOp(), "/dst-w161h")
 		got, err := afero.ReadFile(base, dst)
 		require.NoError(t, err)

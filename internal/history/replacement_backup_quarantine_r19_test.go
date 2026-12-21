@@ -22,28 +22,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// wR19ReleaseFs scripts the Nth no-follow Lstat of the quarantine name so a
-// racer's vanish / indeterminate answer / foreign swap can be replayed inside
-// the SameFile-lstat pair's verify→unlink window. Every other name passes
-// through to the underlying filesystem.
-type wR19ReleaseFs struct {
-	afero.Fs
-	quarantine string
-	script     func(call int) (os.FileInfo, error)
-	calls      int
-}
-
-func (f *wR19ReleaseFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.quarantine {
-		f.calls++
-		info, err := f.script(f.calls)
-		return info, true, err
+func newWR19ReleaseFS(base afero.Fs, quarantine string, script func(call int) (os.FileInfo, error)) *hookLstaterFS {
+	calls := 0
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == quarantine {
+				calls++
+				info, err := script(calls)
+				return info, true, err
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
 	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
 }
 
 // r19QuarFixture creates a 0-byte quarantine placeholder at name and returns
@@ -74,9 +69,9 @@ func TestReleaseBackupQuarantineR19_FirstProofIndeterminateRetains(t *testing.T)
 	require.NoError(t, base.MkdirAll("/r19-ind1", 0o755))
 	claim := r19QuarFixture(t, base, quar)
 	sentinel := errors.New("r19 first lookup wedged")
-	fs := &wR19ReleaseFs{Fs: base, quarantine: quar, script: func(call int) (os.FileInfo, error) {
+	fs := newWR19ReleaseFS(base, quar, func(call int) (os.FileInfo, error) {
 		return nil, sentinel // the first (and only) proof is indeterminate
-	}}
+	})
 	logs, restore := r19CaptureLogs(t)
 	t.Cleanup(restore)
 
@@ -95,14 +90,14 @@ func TestReleaseBackupQuarantineR19_SecondProofVanishedReleases(t *testing.T) {
 	const quar = "/r19-van2/q.dlq.token"
 	require.NoError(t, base.MkdirAll("/r19-van2", 0o755))
 	claim := r19QuarFixture(t, base, quar)
-	fs := &wR19ReleaseFs{Fs: base, quarantine: quar, script: func(call int) (os.FileInfo, error) {
+	fs := newWR19ReleaseFS(base, quar, func(call int) (os.FileInfo, error) {
 		if call == 1 {
 			return claim, nil // first proof passes
 		}
 		// the placeholder vanished between the proofs through nobody's unlink
 		require.NoError(t, base.Remove(quar))
 		return nil, afero.ErrFileNotFound
-	}}
+	})
 	logs, restore := r19CaptureLogs(t)
 	t.Cleanup(restore)
 
@@ -120,12 +115,12 @@ func TestReleaseBackupQuarantineR19_SecondProofIndeterminateRetains(t *testing.T
 	require.NoError(t, base.MkdirAll("/r19-ind2", 0o755))
 	claim := r19QuarFixture(t, base, quar)
 	sentinel := errors.New("r19 re-proof wedged")
-	fs := &wR19ReleaseFs{Fs: base, quarantine: quar, script: func(call int) (os.FileInfo, error) {
+	fs := newWR19ReleaseFS(base, quar, func(call int) (os.FileInfo, error) {
 		if call == 1 {
 			return claim, nil
 		}
 		return nil, sentinel // indeterminate at the adjacency re-proof
-	}}
+	})
 	logs, restore := r19CaptureLogs(t)
 	t.Cleanup(restore)
 
@@ -147,7 +142,7 @@ func TestReleaseBackupQuarantineR19_SecondProofForeignSwapRetains(t *testing.T) 
 	// A real foreign occupant (non-zero size) swapped onto the name between
 	// the first proof and the adjacency re-proof.
 	foreign := []byte("foreign occupant between the proofs")
-	fs := &wR19ReleaseFs{Fs: base, quarantine: quar, script: func(call int) (os.FileInfo, error) {
+	fs := newWR19ReleaseFS(base, quar, func(call int) (os.FileInfo, error) {
 		if call == 1 {
 			return claim, nil // first proof: still our 0-byte placeholder
 		}
@@ -155,7 +150,7 @@ func TestReleaseBackupQuarantineR19_SecondProofForeignSwapRetains(t *testing.T) 
 		require.NoError(t, base.Remove(quar))
 		require.NoError(t, afero.WriteFile(base, quar, foreign, 0o600))
 		return base.Stat(quar)
-	}}
+	})
 	logs, restore := r19CaptureLogs(t)
 	t.Cleanup(restore)
 

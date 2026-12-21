@@ -68,37 +68,13 @@ type w21MetaEvent struct {
 	mode os.FileMode
 }
 
-// w21RecordMetaFs records Chmod/Chtimes operations in call order. The
-// fallthrough keeps the wave-17a MemMapFs Windows-Chmod normalization so the
-// test is host-portable.
-type w21RecordMetaFs struct {
-	afero.Fs
-	events *[]w21MetaEvent
-}
-
-func (f *w21RecordMetaFs) Chmod(name string, mode os.FileMode) error {
-	*f.events = append(*f.events, w21MetaEvent{op: "chmod", path: name, mode: mode})
-	return f.Fs.Chmod(filepath.FromSlash(name), mode)
-}
-
-func (f *w21RecordMetaFs) Chtimes(name string, atime, mtime time.Time) error {
-	*f.events = append(*f.events, w21MetaEvent{op: "chtimes", path: name})
-	return f.Fs.Chtimes(name, atime, mtime)
-}
-
-// w21SeamedRearmFixture builds dest (+ pinned mode/mtime) for a direct
-// re-arm and installs the recording seams; it returns the reasoned backup
-// path, the destination info, and the event log.
-func w21SeamedRearmFixture(t *testing.T, dir string) (fs *w21RecordMetaFs, dest, backup string, info os.FileInfo, events *[]w21MetaEvent) {
+func w21SeamedRearmFixture(t *testing.T, dir string) (fs *hookFS, dest, backup string, info os.FileInfo, events *[]w21MetaEvent) {
 	t.Helper()
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll(dir, 0o755))
 	dest = dir + "/poster.jpg"
 	backup = dest + ".dlbak." + p3HexA
 	require.NoError(t, afero.WriteFile(base, dest, []byte("current-bytes"), 0o640))
-	// afero MemMapFs stores entries under filepath.Clean'd keys while its
-	// Chmod does a RAW name lookup — normalize exactly like the wave-17a
-	// harness so the slash-spelled fixture name hits on the Windows runner.
 	require.NoError(t, base.Chmod(filepath.FromSlash(dest), 0o640))
 	mtime := time.Unix(1690000000, 0)
 	require.NoError(t, base.Chtimes(dest, mtime, mtime))
@@ -107,7 +83,17 @@ func w21SeamedRearmFixture(t *testing.T, dir string) (fs *w21RecordMetaFs, dest,
 	require.NoError(t, statErr)
 
 	events = &[]w21MetaEvent{}
-	fs = &w21RecordMetaFs{Fs: base, events: events}
+	fs = &hookFS{
+		Fs: base,
+		onChmod: func(name string, mode os.FileMode) error {
+			*events = append(*events, w21MetaEvent{op: "chmod", path: name, mode: mode})
+			return base.Chmod(filepath.FromSlash(name), mode)
+		},
+		onChtimes: func(name string, atime, mtime time.Time) error {
+			*events = append(*events, w21MetaEvent{op: "chtimes", path: name})
+			return base.Chtimes(name, atime, mtime)
+		},
+	}
 
 	prevOwn := restoreStagingOwnershipFn
 	restoreStagingOwnershipFn = func(_ afero.Fs, staged afero.File, _ os.FileInfo) {
@@ -285,7 +271,7 @@ func TestRearmW21_PublishCompletedLeavesOwnedBackupWithFullMetadata(t *testing.T
 func TestRearmW21_PrePublishFailuresNeverReachThePublishSeam(t *testing.T) {
 	t.Run("staging open wedged", func(t *testing.T) {
 		fs, dest, backup, info, events := w21SeamedRearmFixture(t, "/out/W21-PP-OPEN")
-		wedge := &w8RearmFailFs{Fs: fs}
+		wedge := newW8RearmFailFS(fs)
 		err := rearmReplacementBackup(wedge, dest, backup, info)
 		require.Error(t, err)
 		for _, e := range *events {
@@ -297,7 +283,7 @@ func TestRearmW21_PrePublishFailuresNeverReachThePublishSeam(t *testing.T) {
 
 	t.Run("staged Chtimes wedged", func(t *testing.T) {
 		fs, dest, backup, info, events := w21SeamedRearmFixture(t, "/out/W21-PP-CTIMES")
-		wedge := &w17aChtimesFailFs{Fs: fs}
+		wedge, _ := newW17AChtimesFailFS(fs)
 		err := rearmReplacementBackup(wedge, dest, backup, info)
 		require.ErrorContains(t, err, "re-arm chtimes wedged")
 		for _, e := range *events {

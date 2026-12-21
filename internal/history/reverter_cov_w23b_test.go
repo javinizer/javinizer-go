@@ -216,7 +216,12 @@ func TestRestoreReplacementJournalW23B_FreshRowFailures(t *testing.T) {
 		baseRepo := newP3OpRepo()
 		op, _ := newW23BSingleDestinationOp(t, base, baseRepo)
 		sentinel := errors.New("fresh row unavailable")
-		repo := &w23bFindByIDErrorRepo{p3OpRepo: baseRepo, err: sentinel}
+		repo := &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: baseRepo,
+			onFindByID: func(context.Context, uint) (*models.BatchFileOperation, error) {
+				return nil, sentinel
+			},
+		}
 		_, err := NewReverter(base, repo).restoreReplacementJournal(context.Background(), op)
 		require.ErrorIs(t, err, sentinel)
 	})
@@ -225,7 +230,12 @@ func TestRestoreReplacementJournalW23B_FreshRowFailures(t *testing.T) {
 		base := afero.NewMemMapFs()
 		baseRepo := newP3OpRepo()
 		op, _ := newW23BSingleDestinationOp(t, base, baseRepo)
-		repo := &w23bNilFindByIDRepo{p3OpRepo: baseRepo}
+		repo := &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: baseRepo,
+			onFindByID: func(context.Context, uint) (*models.BatchFileOperation, error) {
+				return nil, nil
+			},
+		}
 		_, err := NewReverter(base, repo).restoreReplacementJournal(context.Background(), op)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "row not found")
@@ -235,7 +245,17 @@ func TestRestoreReplacementJournalW23B_FreshRowFailures(t *testing.T) {
 		base := afero.NewMemMapFs()
 		baseRepo := newP3OpRepo()
 		op, _ := newW23BSingleDestinationOp(t, base, baseRepo)
-		repo := &w23bMalformedFindByIDRepo{p3OpRepo: baseRepo}
+		repo := &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: baseRepo,
+			onFindByID: func(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
+				row, err := baseRepo.FindByID(ctx, id)
+				if err != nil {
+					return row, err
+				}
+				row.GeneratedFiles = `{"replacements":broken`
+				return row, nil
+			},
+		}
 		_, err := NewReverter(base, repo).restoreReplacementJournal(context.Background(), op)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed to re-parse journal")
@@ -266,8 +286,18 @@ func TestRevertW23B_WaiterRefreshFailures(t *testing.T) {
 		repo database.BatchFileOperationRepositoryInterface
 		want string
 	}{
-		{name: "find error", repo: &w23bFindByIDErrorRepo{p3OpRepo: newP3OpRepo(), err: errors.New("waiter row unavailable")}, want: "after acquiring revert lock"},
-		{name: "nil row", repo: &w23bNilFindByIDRepo{p3OpRepo: newP3OpRepo()}, want: "row not found"},
+		{name: "find error", repo: &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: newP3OpRepo(),
+			onFindByID: func(context.Context, uint) (*models.BatchFileOperation, error) {
+				return nil, errors.New("waiter row unavailable")
+			},
+		}, want: "after acquiring revert lock"},
+		{name: "nil row", repo: &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: newP3OpRepo(),
+			onFindByID: func(context.Context, uint) (*models.BatchFileOperation, error) {
+				return nil, nil
+			},
+		}, want: "row not found"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,32 +326,6 @@ func TestRevertW23B_WaiterRefreshFailures(t *testing.T) {
 			require.Contains(t, err.Error(), tc.want)
 		})
 	}
-}
-
-type w23bFindByIDErrorRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (r *w23bFindByIDErrorRepo) FindByID(context.Context, uint) (*models.BatchFileOperation, error) {
-	return nil, r.err
-}
-
-type w23bNilFindByIDRepo struct{ *p3OpRepo }
-
-func (r *w23bNilFindByIDRepo) FindByID(context.Context, uint) (*models.BatchFileOperation, error) {
-	return nil, nil
-}
-
-type w23bMalformedFindByIDRepo struct{ *p3OpRepo }
-
-func (r *w23bMalformedFindByIDRepo) FindByID(ctx context.Context, id uint) (*models.BatchFileOperation, error) {
-	row, err := r.p3OpRepo.FindByID(ctx, id)
-	if err != nil {
-		return row, err
-	}
-	row.GeneratedFiles = `{"replacements":broken`
-	return row, nil
 }
 
 func waitForW23BRevertWaiter(t *testing.T, id uint) {

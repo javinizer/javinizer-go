@@ -434,42 +434,6 @@ func TestReplacementSweeper_PruneOperationBackups_CancellationAfterBusyClaim(t *
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-type pruneLedgerErrorRepo struct {
-	*p3OpRepo
-	err error
-}
-
-func (r *pruneLedgerErrorRepo) FindOperationsWithLedger(context.Context) ([]models.BatchFileOperation, error) {
-	return nil, r.err
-}
-
-type cancelPruneLedgerRepo struct {
-	*p3OpRepo
-	cancel context.CancelFunc
-}
-
-func (r *cancelPruneLedgerRepo) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
-	rows, err := r.p3OpRepo.FindOperationsWithLedger(ctx)
-	r.cancel()
-	return rows, err
-}
-
-type revokeOnLedgerRepo struct {
-	*p3OpRepo
-	dest string
-}
-
-func (r *revokeOnLedgerRepo) FindOperationsWithLedger(ctx context.Context) ([]models.BatchFileOperation, error) {
-	rows, err := r.p3OpRepo.FindOperationsWithLedger(ctx)
-	key := sweepBusyClaims.resolver.Key(r.dest)
-	sweepBusyClaims.mu.Lock()
-	if claim := sweepBusyClaims.byDest[key]; claim != nil {
-		claim.revoke()
-	}
-	sweepBusyClaims.mu.Unlock()
-	return rows, err
-}
-
 func installedPruneCandidate(t *testing.T, repo *p3OpRepo, jobID, movieID, dest, backup string) *models.BatchFileOperation {
 	t.Helper()
 	op := journalRow(t, repo, jobID, movieID, dest, backup, 1, models.RevertStatusApplied)
@@ -485,7 +449,12 @@ func TestReplacementSweeper_PruneOperationBackups_ErrorBranches(t *testing.T) {
 	t.Run("live ledger read failure", func(t *testing.T) {
 		base := newP3OpRepo()
 		op := installedPruneCandidate(t, base, "job-read-failure", "PRUNE-READ", "/out/PRUNE-READ/poster.jpg", "/out/PRUNE-READ/poster.jpg.dlbak."+p3HexA)
-		repo := &pruneLedgerErrorRepo{p3OpRepo: base, err: errors.New("ledger read failed")}
+		repo := &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: base,
+			onFindOperationsWithLedger: func(context.Context) ([]models.BatchFileOperation, error) {
+				return nil, errors.New("ledger read failed")
+			},
+		}
 		err := NewReplacementSweeper(afero.NewMemMapFs(), repo).PruneOperationBackups(context.Background(), []models.BatchFileOperation{*op})
 		require.Contains(t, err.Error(), "ledger read failed")
 	})
@@ -502,7 +471,14 @@ func TestReplacementSweeper_PruneOperationBackups_ErrorBranches(t *testing.T) {
 		base := newP3OpRepo()
 		op := installedPruneCandidate(t, base, "job-cancel-prune", "PRUNE-CANCEL-LEDGER", "/out/PRUNE-CANCEL-LEDGER/poster.jpg", "/out/PRUNE-CANCEL-LEDGER/poster.jpg.dlbak."+p3HexA)
 		ctx, cancel := context.WithCancel(context.Background())
-		repo := &cancelPruneLedgerRepo{p3OpRepo: base, cancel: cancel}
+		repo := &hookJournalRepo{
+			BatchFileOperationRepositoryInterface: base,
+			onFindOperationsWithLedger: func(ctx context.Context) ([]models.BatchFileOperation, error) {
+				rows, err := base.FindOperationsWithLedger(ctx)
+				cancel()
+				return rows, err
+			},
+		}
 		err := NewReplacementSweeper(afero.NewMemMapFs(), repo).PruneOperationBackups(ctx, []models.BatchFileOperation{*op})
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -531,73 +507,6 @@ func TestReplacementSweeper_PruneOperationBackups_ErrorBranches(t *testing.T) {
 	})
 }
 
-type cancelOnPruneRemoveFs struct {
-	afero.Fs
-	cancel context.CancelFunc
-	fired  bool
-}
-
-func (f *cancelOnPruneRemoveFs) Remove(name string) error {
-	var size int64
-	if strings.Contains(name, backupQuarantineSuffix) {
-		if info, statErr := f.Fs.Stat(name); statErr == nil {
-			size = info.Size()
-		}
-	}
-	err := f.Fs.Remove(name)
-	if err == nil && !f.fired && size > 0 {
-		f.fired = true
-		f.cancel()
-	}
-	return err
-}
-
-type cancelOnPruneQuarantineFs struct {
-	afero.Fs
-	cancel      context.CancelFunc
-	fired       bool
-	plantPath   string
-	plantBytes  []byte
-	postMoveErr error
-	quarName    string
-	revokeDest  string
-	revoke      bool
-}
-
-func (f *cancelOnPruneQuarantineFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && !f.fired && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
-		f.fired = true
-		f.quarName = newname
-		if f.revoke {
-			key := sweepBusyClaims.resolver.Key(f.revokeDest)
-			sweepBusyClaims.mu.Lock()
-			if claim := sweepBusyClaims.byDest[key]; claim != nil {
-				claim.revoke()
-			}
-			sweepBusyClaims.mu.Unlock()
-		}
-		if f.plantPath != "" {
-			if werr := afero.WriteFile(f.Fs, f.plantPath, f.plantBytes, 0o644); werr != nil {
-				return werr
-			}
-		}
-		f.cancel()
-	}
-	return err
-}
-
-func (f *cancelOnPruneQuarantineFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if f.postMoveErr != nil && f.fired && name == f.quarName {
-		return nil, false, f.postMoveErr
-	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		return ls.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
 func TestReplacementSweeper_PruneOperationBackups_QuarantineFailure(t *testing.T) {
 	fs := afero.NewOsFs()
 	dir := t.TempDir()
@@ -617,7 +526,7 @@ func TestReplacementSweeper_PruneOperationBackups_QuarantineFailure(t *testing.T
 func TestReplacementSweeper_PruneOperationBackups_CancellationAfterQuarantine(t *testing.T) {
 	base := afero.NewMemMapFs()
 	ctx, cancel := context.WithCancel(context.Background())
-	fs := &cancelOnPruneQuarantineFs{Fs: base, cancel: cancel}
+	fs := newCancelOnPruneQuarantineFS(base, cancel, "", nil, nil, "", false)
 	dest := "/out/PRUNE-CANCEL-QUAR/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
 	require.NoError(t, fs.MkdirAll("/out/PRUNE-CANCEL-QUAR", 0o755))
@@ -637,7 +546,7 @@ func TestReplacementSweeper_PruneOperationBackups_PersistsPartialPostMoveHold(t 
 	base := afero.NewMemMapFs()
 	dest := "/out/PRUNE-QUAR-VERIFY/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
-	fs := &cancelOnPruneQuarantineFs{Fs: base, cancel: func() {}, plantPath: backup, plantBytes: []byte("foreign"), postMoveErr: errors.New("post-move verification failed")}
+	fs := newCancelOnPruneQuarantineFS(base, func() {}, backup, []byte("foreign"), errors.New("post-move verification failed"), "", false)
 	require.NoError(t, fs.MkdirAll("/out/PRUNE-QUAR-VERIFY", 0o755))
 	require.NoError(t, afero.WriteFile(fs, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, backup, []byte("old"), 0o644))
@@ -664,7 +573,7 @@ func TestReplacementSweeper_PruneOperationBackups_RevokedAfterQuarantinePersists
 	base := afero.NewMemMapFs()
 	dest := "/out/PRUNE-REVOKE-UNLINK/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
-	fs := &cancelOnPruneQuarantineFs{Fs: base, cancel: func() {}, revoke: true, revokeDest: dest}
+	fs := newCancelOnPruneQuarantineFS(base, func() {}, "", nil, nil, dest, true)
 	require.NoError(t, fs.MkdirAll("/out/PRUNE-REVOKE-UNLINK", 0o755))
 	require.NoError(t, afero.WriteFile(fs, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, backup, []byte("old"), 0o644))
@@ -692,7 +601,7 @@ func TestReplacementSweeper_PruneOperationBackups_PersistsQuarantineAfterRestore
 	ctx, cancel := context.WithCancel(context.Background())
 	dest := "/out/PRUNE-QUAR-PERSIST/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
-	fs := &cancelOnPruneQuarantineFs{Fs: base, cancel: cancel, plantPath: backup, plantBytes: []byte("foreign")}
+	fs := newCancelOnPruneQuarantineFS(base, cancel, backup, []byte("foreign"), nil, "", false)
 	require.NoError(t, fs.MkdirAll("/out/PRUNE-QUAR-PERSIST", 0o755))
 	require.NoError(t, afero.WriteFile(fs, dest, []byte("current"), 0o644))
 	require.NoError(t, afero.WriteFile(fs, backup, []byte("old"), 0o644))
@@ -722,7 +631,21 @@ func TestReplacementSweeper_PruneOperationBackups_PersistsQuarantineAfterRestore
 func TestReplacementSweeper_PruneOperationBackups_CancellationRetractsPriorConsumption(t *testing.T) {
 	base := afero.NewMemMapFs()
 	ctx, cancel := context.WithCancel(context.Background())
-	fs := &cancelOnPruneRemoveFs{Fs: base, cancel: cancel}
+	fired := false
+	fs := &hookFS{Fs: base, onRemove: func(name string) error {
+		var size int64
+		if strings.Contains(name, backupQuarantineSuffix) {
+			if info, statErr := base.Stat(name); statErr == nil {
+				size = info.Size()
+			}
+		}
+		err := base.Remove(name)
+		if err == nil && !fired && size > 0 {
+			fired = true
+			cancel()
+		}
+		return err
+	}}
 	jobID := "job-cancel-retract"
 	destA := "/out/PRUNE-CANCEL-RETRACT/a.jpg"
 	backupA := destA + ".dlbak." + p3HexA
@@ -869,19 +792,46 @@ func TestReplacementSweeper_RetractConsumedEntries_Branches(t *testing.T) {
 	require.Equal(t, backupB, gf.Replacements[0].Backup)
 }
 
-type retractErrorRepo struct {
-	*p3OpRepo
-	err   error
-	calls int
-}
-
-func (r *retractErrorRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	r.calls++
-	// Admission and the prune-pending marker must commit before retraction fails.
-	if r.calls > 2 {
-		return r.err
+func newCancelOnPruneQuarantineFS(base afero.Fs, cancel context.CancelFunc, plantPath string, plantBytes []byte, postMoveErr error, revokeDest string, revoke bool) *hookLstaterFS {
+	fired := false
+	var quarName string
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onRename: func(oldname, newname string) error {
+				err := base.Rename(oldname, newname)
+				if err == nil && !fired && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
+					fired = true
+					quarName = newname
+					if revoke {
+						key := sweepBusyClaims.resolver.Key(revokeDest)
+						sweepBusyClaims.mu.Lock()
+						if claim := sweepBusyClaims.byDest[key]; claim != nil {
+							claim.revoke()
+						}
+						sweepBusyClaims.mu.Unlock()
+					}
+					if plantPath != "" {
+						if werr := afero.WriteFile(base, plantPath, plantBytes, 0o644); werr != nil {
+							return werr
+						}
+					}
+					cancel()
+				}
+				return err
+			},
+		},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if postMoveErr != nil && fired && name == quarName {
+				return nil, false, postMoveErr
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				return ls.LstatIfPossible(name)
+			}
+			info, err := base.Stat(name)
+			return info, false, err
+		},
 	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }
 
 func TestReplacementSweeper_PrunePendingRetryConsumesWithoutRestore(t *testing.T) {
@@ -1115,32 +1065,13 @@ func TestReplacementSweeper_PrunePendingPersistsPartialQuarantine(t *testing.T) 
 	require.True(t, gf.Replacements[0].SetRestorePending(models.RestorePendingKindPrune))
 	op.GeneratedFiles = models.MarshalLedgerJSON(gf)
 	require.NoError(t, repo.Update(context.Background(), op))
-	fs := &cancelOnPruneQuarantineFs{Fs: base, cancel: func() {}, plantPath: backup, plantBytes: []byte("foreign"), postMoveErr: errors.New("prune retry post-move wedge")}
+	fs := newCancelOnPruneQuarantineFS(base, func() {}, backup, []byte("foreign"), errors.New("prune retry post-move wedge"), "", false)
 	require.False(t, NewReplacementSweeper(fs, repo).retryPendingRemoval(context.Background(), op.ID, backup, dest, sweepSlash(backup)))
 	row, err := repo.FindByID(context.Background(), op.ID)
 	require.NoError(t, err)
 	got, err := models.ParseGeneratedFiles(row.GeneratedFiles)
 	require.NoError(t, err)
 	require.Contains(t, got.Replacements[0].Backup, backupQuarantineSuffix)
-}
-
-// cancelSweepReadDirErrorFs cancels after the ledger index is built, then
-// makes the directory scan fail. That leaves the final prune-pending loop as
-// the next cancellation observation point.
-type cancelSweepReadDirErrorFs struct {
-	afero.Fs
-	dir    string
-	cancel context.CancelFunc
-	fired  bool
-}
-
-func (f *cancelSweepReadDirErrorFs) Open(name string) (afero.File, error) {
-	if !f.fired && filepath.Clean(name) == filepath.Clean(f.dir) {
-		f.fired = true
-		f.cancel()
-		return nil, errors.New("directory scan canceled")
-	}
-	return f.Fs.Open(name)
 }
 
 func TestReplacementSweeper_Sweep_PrunePendingCancellationBeforeRetry(t *testing.T) {
@@ -1159,7 +1090,15 @@ func TestReplacementSweeper_Sweep_PrunePendingCancellationBeforeRetry(t *testing
 	require.NoError(t, repo.Update(context.Background(), op))
 
 	ctx, cancel := context.WithCancel(context.Background())
-	fs := &cancelSweepReadDirErrorFs{Fs: base, dir: dir, cancel: cancel}
+	fired := false
+	fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
+		if !fired && filepath.Clean(name) == filepath.Clean(dir) {
+			fired = true
+			cancel()
+			return nil, errors.New("directory scan canceled")
+		}
+		return base.Open(name)
+	}}
 	healed, err := NewReplacementSweeper(fs, repo).Sweep(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Zero(t, healed)
@@ -1185,7 +1124,7 @@ func TestReplacementSweeper_PrunePendingIndeterminateBackupKeepsIntent(t *testin
 	require.True(t, gf.Replacements[0].SetRestorePending(models.RestorePendingKindPrune))
 	op.GeneratedFiles = models.MarshalLedgerJSON(gf)
 	require.NoError(t, baseRepo.Update(context.Background(), op))
-	fs := &indeterminateStatFs{Fs: base, failPath: backup}
+	fs := newIndeterminateStatFS(base, backup)
 	require.False(t, NewReplacementSweeper(fs, baseRepo).retryPendingRemoval(context.Background(), op.ID, backup, dest, sweepSlash(backup)))
 }
 
@@ -1243,7 +1182,18 @@ func TestReplacementSweeper_PruneOperationBackups_RetractionFailureSurfaces(t *t
 	}})
 	op := &models.BatchFileOperation{BatchJobID: "retract-failure", GeneratedFiles: raw, RevertStatus: models.RevertStatusApplied}
 	require.NoError(t, base.Create(context.Background(), op))
-	repo := &retractErrorRepo{p3OpRepo: base, err: errors.New("journal retraction failed")}
+	calls := 0
+	retractErr := errors.New("journal retraction failed")
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if calls > 2 {
+				return retractErr
+			}
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
+	}
 	prev := acquireReplacementBusyExFn
 	acquireReplacementBusyExFn = func(fsys afero.Fs, dest string) (func(), string, error) {
 		if dest == destB {
@@ -1299,7 +1249,19 @@ func TestReplacementSweeper_PruneOperationBackups_RevokedBeforeQuarantine(t *tes
 	dest := "/out/PRUNE-REVOKE/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
 	op := installedPruneCandidate(t, base, "job-revoke", "PRUNE-REVOKE", dest, backup)
-	repo := &revokeOnLedgerRepo{p3OpRepo: base, dest: dest}
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onFindOperationsWithLedger: func(ctx context.Context) ([]models.BatchFileOperation, error) {
+			rows, err := base.FindOperationsWithLedger(ctx)
+			key := sweepBusyClaims.resolver.Key(dest)
+			sweepBusyClaims.mu.Lock()
+			if claim := sweepBusyClaims.byDest[key]; claim != nil {
+				claim.revoke()
+			}
+			sweepBusyClaims.mu.Unlock()
+			return rows, err
+		},
+	}
 
 	err := NewReplacementSweeper(fs, repo).PruneOperationBackups(context.Background(), []models.BatchFileOperation{*op})
 	require.ErrorIs(t, err, fsutil.ErrReplacementBusy)

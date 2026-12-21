@@ -38,7 +38,7 @@ func TestPrimaryUndoBSDNativeMutationWitness(t *testing.T) {
 
 func TestPrimaryUndoBSDMutationWitnessStatError(t *testing.T) {
 	sentinel := errors.New("synthetic native Stat failure")
-	got, err := primaryUndoObserveChange(&errPinnedStatFile{err: sentinel})
+	got, err := primaryUndoObserveChange(&hookFile{onStat: func() (os.FileInfo, error) { return nil, sentinel }})
 	require.ErrorIs(t, err, sentinel)
 	require.Equal(t, primaryUndoChangeWitness{}, got)
 }
@@ -59,7 +59,8 @@ func TestPrimaryUndoBSDMutationWitnessRefusesNonNativeStat(t *testing.T) {
 		{name: "typed nil native Stat", sys: (*syscall.Stat_t)(nil)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			file := w25FakeStatFile(nil, primaryUndoBSDSysInfo{sys: tc.sys})
+			info := primaryUndoBSDSysInfo{sys: tc.sys}
+			file := &hookFile{onStat: func() (os.FileInfo, error) { return info, nil }}
 			got, err := primaryUndoObserveChange(file)
 			require.ErrorContains(t, err, "primary Undo requires a native mutation witness")
 			require.Equal(t, primaryUndoChangeWitness{}, got)

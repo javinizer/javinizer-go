@@ -26,26 +26,21 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w16SweepRacerFs claims the restore's destination inside the publish window:
-// the first rename INTO dest (the staged ".rstr." publish) lands foreign
-// bytes first and refuses exists-class, exactly what the platform no-replace
-// primitive reports.
-type w16SweepRacerFs struct {
-	afero.Fs
-	dest   string
-	racer  []byte
-	landed bool
-}
-
-func (f *w16SweepRacerFs) Rename(oldname, newname string) error {
-	if !f.landed && filepath.Clean(newname) == filepath.Clean(f.dest) {
-		f.landed = true
-		if err := afero.WriteFile(f.Fs, f.dest, f.racer, 0o644); err != nil {
-			return err
-		}
-		return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
-	}
-	return f.Fs.Rename(oldname, newname)
+func newW16SweepRacerFS(base afero.Fs, dest string, racer []byte) (*hookFS, *bool) {
+	landed := false
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if !landed && filepath.Clean(newname) == filepath.Clean(dest) {
+				landed = true
+				if err := afero.WriteFile(base, dest, racer, 0o644); err != nil {
+					return err
+				}
+				return &os.PathError{Op: "rename", Path: newname, Err: os.ErrExist}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}, &landed
 }
 
 func w16NoStagedRestoreLeftovers(t *testing.T, fs afero.Fs, dir string) {
@@ -68,11 +63,11 @@ func TestSweepW16_JournaledMissingDestRestoreCollisionKeepsEverything(t *testing
 	writeSweepFile(t, base, backup, "pre-crash", time.Hour)
 	op := journalRow(t, repo, "job-1", "W16-SWP", dest, backup, 1, models.RevertStatusApplied)
 
-	fs := &w16SweepRacerFs{Fs: base, dest: dest, racer: []byte("racer bytes")}
+	fs, landed := newW16SweepRacerFS(base, dest, []byte("racer bytes"))
 	healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, healed, "a collision restores nothing")
-	require.True(t, fs.landed, "the injected race fired")
+	require.True(t, *landed, "the injected race fired")
 
 	require.Equal(t, "racer bytes", string(mustRead2(t, base, dest)),
 		"the racer's bytes at the destination are never replaced")
@@ -102,11 +97,11 @@ func TestSweepW16_OrphanMissingDestRestoreCollisionKeepsEverything(t *testing.T)
 	// A sibling journal puts the directory in sweep space.
 	journalRow(t, repo, "job-1", "W16-SIB", dir+"/other.jpg", dir+"/other.jpg.dlbak."+p3HexC, 1, models.RevertStatusApplied)
 
-	fs := &w16SweepRacerFs{Fs: base, dest: dest, racer: []byte("racer bytes")}
+	fs, landed := newW16SweepRacerFS(base, dest, []byte("racer bytes"))
 	healed, err := NewReplacementSweeper(fs, repo).Sweep(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 0, healed, "a collided orphan restore is retained, not reported healed")
-	require.True(t, fs.landed)
+	require.True(t, *landed)
 
 	require.Equal(t, "racer bytes", string(mustRead2(t, base, dest)))
 	require.Equal(t, "last-copy", string(mustRead2(t, base, backup)),

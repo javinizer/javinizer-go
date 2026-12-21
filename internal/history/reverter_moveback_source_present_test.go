@@ -14,17 +14,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type statDenyFS struct {
-	afero.Fs
-	path string
-	err  error
-}
-
-func (f *statDenyFS) Stat(name string) (os.FileInfo, error) {
-	if name == f.path {
-		return nil, f.err
+func newStatDenyFS(base afero.Fs, path string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onStat: func(name string) (os.FileInfo, error) {
+			if name == path {
+				return nil, err
+			}
+			return base.Stat(name)
+		},
 	}
-	return f.Fs.Stat(name)
 }
 
 func sha256HexOf(b []byte) string {
@@ -104,7 +103,7 @@ func TestCleanupGeneratedFilesFS_MoveBackSourcePresentSuppressesRename(t *testin
 		seedTarget(t, base, []byte("part two"))
 		seedSource(t, base, []byte("user re-edit"))
 		op := newMoveOp(t, sha256HexOf([]byte("part two")))
-		fs := &statDenyFS{Fs: base, path: src, err: errors.New("stat denied")}
+		fs := newStatDenyFS(base, src, errors.New("stat denied"))
 		cleanupGeneratedFilesFS(fs, op, "/dst")
 		assertFileBytes(t, base, src, []byte("user re-edit"))
 		assertFileBytes(t, base, dst, []byte("part two"))

@@ -201,25 +201,20 @@ func TestPrimaryUndoWeakMutationWitnessRefused(t *testing.T) {
 	require.ErrorContains(t, err, "native mutation witness")
 }
 
-type primaryUndoCrossDeviceFaultFS struct {
-	afero.Fs
-	renamed bool
-}
-
-func (fs *primaryUndoCrossDeviceFaultFS) Rename(source, dest string) error {
-	fs.renamed = true
-	return &os.LinkError{Op: "rename", Old: source, New: dest, Err: syscall.EXDEV}
-}
 func TestPrimaryUndoReverterAdmissionFailurePreservesPrimary(t *testing.T) {
 	f := newPrimaryUndoFixture(t)
-	fs := &primaryUndoCrossDeviceFaultFS{Fs: f.fs}
+	renamed := false
+	fs := &hookFS{Fs: f.fs, onRename: func(source, dest string) error {
+		renamed = true
+		return &os.LinkError{Op: "rename", Old: source, New: dest, Err: syscall.EXDEV}
+	}}
 	fault := &primaryUndoFaultRepo{BatchFileOperationRepositoryInterface: f.repo, state: "planned"}
 	cleaned := false
 	result, err := revertPrimaryFileFS(context.Background(), fs, fault, f.op, func(string, string) { cleaned = true })
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, models.RevertOutcomeFailed, result.Outcome)
-	require.True(t, fs.renamed)
+	require.True(t, renamed)
 	require.True(t, fault.fired)
 	require.False(t, cleaned)
 	require.FileExists(t, f.op.NewPath)

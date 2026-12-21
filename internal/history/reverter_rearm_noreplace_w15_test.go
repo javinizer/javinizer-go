@@ -130,35 +130,23 @@ func TestW15RearmNormalPublishUnchanged(t *testing.T) {
 	require.Len(t, w15DirListing(t, base, dir), 2, "dest + backup only — no staged residue")
 }
 
-// w15ConsumeFailRepo fails the NEXT journal transaction, mimicking the
-// consumption commit failure that sends restoreReplacementJournal into its
-// re-arm compensation.
-type w15ConsumeFailRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	failNext bool
-}
-
-func (m *w15ConsumeFailRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	if m.failNext {
-		m.failNext = false
-		return errors.New("w15 consumption transaction wedged")
-	}
-	return m.BatchFileOperationRepositoryInterface.UpdateJournalInTx(ctx, id, fn)
-}
-
-// End-to-end through the reverter's consume-failure compensation: the restore
-// lands, the consumption fails, the re-arm collides with the foreign claim —
-// and the sweep-facing posture is exactly the pre-fix kept path: the error
-// surfaces, the journal entry is kept for a retry (round 18: marked
-// RestorePending, never left armed against the occupant), and the foreign
-// bytes survive.
 func TestW15ReverterRearmCollisionKeepsArmedPostureAndForeignBytes(t *testing.T) {
 	fixture := newP3Fixture()
 	op, dest := fixture.addAppliedOp(t, "job-w15-rearm", "W15-REARM", false, "new", p3Replacement{seq: 1, backupBytes: "old"})
 	backup := dest + ".dlbak.a"
 
 	race := &w15BackupRaceFs{Fs: fixture.fs, target: backup, foreign: []byte("foreign-bytes")}
-	repo := &w15ConsumeFailRepo{BatchFileOperationRepositoryInterface: fixture.repo, failNext: true}
+	failNext := true
+	repo := &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: fixture.repo,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			if failNext {
+				failNext = false
+				return errors.New("w15 consumption transaction wedged")
+			}
+			return fixture.repo.UpdateJournalInTx(ctx, id, fn)
+		},
+	}
 
 	_, err := NewReverter(race, repo).restoreReplacementJournal(context.Background(), op)
 	require.Error(t, err, "the consumption failure still surfaces as the revert error")

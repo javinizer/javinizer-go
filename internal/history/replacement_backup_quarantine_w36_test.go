@@ -44,39 +44,25 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// w36SwapOnCloseFile replays the foreign writer landing inside the
-// claim→move handoff: the very instant the reservation handle closes (the
-// claim's last act before the caller's pre-move verify), the swap hook runs
-// against the reserved .dlq. name.
-type w36SwapOnCloseFile struct {
-	afero.File
-	name    string
-	onClose func(name string)
-}
-
-func (f w36SwapOnCloseFile) Close() error {
-	err := f.File.Close()
-	if err == nil && f.onClose != nil {
-		f.onClose(f.name)
-	}
-	return err
-}
-
-// w36ReservationSwapFs wraps the FIRST quarantine-reservation create with
-// the swap-on-close file — the claim→verify handoff replay (finding F4).
-type w36ReservationSwapFs struct {
-	afero.Fs
-	swap  func(name string)
-	fired bool
-}
-
-func (f *w36ReservationSwapFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && f.swap != nil && !f.fired && flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
-		f.fired = true
-		return w36SwapOnCloseFile{File: file, name: name, onClose: f.swap}, nil
-	}
-	return file, err
+func newW36ReservationSwapFS(base afero.Fs, swap func(name string)) (*hookFS, *bool) {
+	fired := false
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			file, err := base.OpenFile(name, flag, perm)
+			if err == nil && swap != nil && !fired && flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
+				fired = true
+				return &hookFile{File: file, onClose: func() error {
+					cerr := file.Close()
+					if cerr == nil {
+						swap(name)
+					}
+					return cerr
+				}}, nil
+			}
+			return file, err
+		},
+	}, &fired
 }
 
 // F4 headline, metadata leg (every platform): the reservation placeholder is
@@ -87,17 +73,17 @@ func TestRemoveReplacementBackupW36_ForeignReservationSwapRefused(t *testing.T) 
 	base := afero.NewMemMapFs()
 	const backup = "/w36s/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
-	fs := &w36ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, fired := newW36ReservationSwapFS(base, func(name string) {
 		require.NoError(t, base.Remove(name))
 		require.NoError(t, afero.WriteFile(base, name, []byte("foreign reservation occupant"), 0o600))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w36 unit", nil, nil)
 	require.Error(t, err)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision,
 		"a reservation proven foreign is the typed collision class")
 	require.Contains(t, err.Error(), "no longer names the claimed empty placeholder")
-	require.True(t, fs.fired)
+	require.True(t, *fired)
 	require.Equal(t, "old", string(mustRead2(t, base, backup)),
 		"the journaled backup never moved — the refusal pre-empts the rename")
 	names := w26DirQuarNames(t, base, "/w36s")
@@ -119,16 +105,16 @@ func TestRemoveReplacementBackupW36_ReservationDevInodeMismatchRefused(t *testin
 	foreign := filepath.Join(tmp, "foreign-placeholder")
 	require.NoError(t, os.WriteFile(foreign, nil, 0o600))
 
-	fs := &w36ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, fired := newW36ReservationSwapFS(base, func(name string) {
 		claimInfo, lerr := os.Lstat(name)
 		require.NoError(t, lerr)
 		require.NoError(t, os.Chtimes(foreign, claimInfo.ModTime(), claimInfo.ModTime()))
 		require.NoError(t, os.Remove(name))
 		require.NoError(t, os.Rename(foreign, name))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w36 unit", nil, nil)
-	require.True(t, fs.fired)
+	require.True(t, *fired)
 	require.Error(t, err)
 	require.ErrorIs(t, err, fsutil.ErrPublishCollision)
 	require.Contains(t, err.Error(), "dev/inode mismatch")
@@ -144,9 +130,9 @@ func TestRemoveReplacementBackupW36_ReservationVanishRefuses(t *testing.T) {
 	base := afero.NewMemMapFs()
 	const backup = "/w36v/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
-	fs := &w36ReservationSwapFs{Fs: base, swap: func(name string) {
+	fs, _ := newW36ReservationSwapFS(base, func(name string) {
 		require.NoError(t, base.Remove(name))
-	}}
+	})
 
 	err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w36 unit", nil, nil)
 	require.Error(t, err)
@@ -156,36 +142,18 @@ func TestRemoveReplacementBackupW36_ReservationVanishRefuses(t *testing.T) {
 	require.Empty(t, w26DirQuarNames(t, base, "/w36v"), "nothing relocated, nothing planted")
 }
 
-// w36QuarStatFailFs fails the Stat of every freshly-claimed quarantine
-// reservation (the claim's post-create identity capture, F4's new leg).
-type w36QuarStatFailFs struct {
-	afero.Fs
-	err error
-}
-
-type w36QuarStatFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w36QuarStatFailFile) Stat() (os.FileInfo, error) { return nil, f.err }
-
-func (f *w36QuarStatFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	file, err := f.Fs.OpenFile(name, flag, perm)
-	if err == nil && flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
-		return w36QuarStatFailFile{File: file, err: f.err}, nil
-	}
-	return file, err
-}
-
-// The claim's reservation-Stat wedge: the unknown-state placeholder is
-// dropped and the claim fails closed before any move consideration.
 func TestRemoveReplacementBackupW36_ReservationStatFailureRetainsPlaceholder(t *testing.T) {
 	base := afero.NewMemMapFs()
 	const backup = "/w36t/poster.jpg.dlbak." + p3HexA
 	w26WriteBackup(t, base, backup, "old")
 	sentinel := errors.New("w36 quarantine reservation stat wedged")
-	fs := &w36QuarStatFailFs{Fs: base, err: sentinel}
+	fs := &hookFS{Fs: base, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+		file, err := base.OpenFile(name, flag, perm)
+		if err == nil && flag&os.O_EXCL != 0 && strings.Contains(name, backupQuarantineSuffix) {
+			return &hookFile{File: file, onStat: func() (os.FileInfo, error) { return nil, sentinel }}, nil
+		}
+		return file, err
+	}}
 
 	var logs bytes.Buffer
 	restoreLog := logging.SetOutput(&logs)

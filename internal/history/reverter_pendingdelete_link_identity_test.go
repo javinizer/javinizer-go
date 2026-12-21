@@ -24,31 +24,20 @@ import (
 // remove. Symlink-bearing legs run on OsFs and skip where the platform
 // cannot create links (unprivileged Windows).
 
-// symlinkVacClaimHookFs is vacClaimHookFs plus a TRUE no-follow Lstat: the
-// symlink pin's regularity pre-check must see the link OBJECT (a wrapped fs
-// exposing only the afero.Fs interface falls back to a following Stat, whose
-// answer — the link's target — belongs to a different entry entirely).
-type symlinkVacClaimHookFs struct {
-	afero.Fs
-	target string
-	hook   func()
-	done   bool
-}
-
-func (f *symlinkVacClaimHookFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if !f.done && flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 && strings.HasPrefix(name, f.target+".vac.") {
-		f.done = true
-		f.hook()
-	}
-	return f.Fs.OpenFile(name, flag, perm)
-}
-
-func (f *symlinkVacClaimHookFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
+func newSymlinkVacClaimHookFS(base afero.Fs, target string, hook func()) (*hookLstaterFS, *bool) {
+	done := false
+	return &hookLstaterFS{
+		hookFS: hookFS{
+			Fs: base,
+			onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+				if !done && flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 && strings.HasPrefix(name, target+".vac.") {
+					done = true
+					hook()
+				}
+				return base.OpenFile(name, flag, perm)
+			},
+		},
+	}, &done
 }
 
 func pinLedgerOp(typ models.OperationTypeEnum, entries ...models.DeleteEntry) *models.BatchFileOperation {
@@ -148,14 +137,14 @@ func TestCleanupGeneratedFilesFS_SoftLinkPinSwapInsideWindowRewinds(t *testing.T
 	foreign := filepath.Join(root, "incoming", "foreign.mkv")
 	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
 
-	fs := &symlinkVacClaimHookFs{Fs: base, target: dest, hook: func() {
+	fs, done := newSymlinkVacClaimHookFS(base, dest, func() {
 		require.NoError(t, os.Remove(dest))
 		if err := os.Symlink(foreign, dest); err != nil {
 			panic(err)
 		}
-	}}
+	})
 	cleanupGeneratedFilesFS(fs, pinLedgerOp(models.OperationTypeSymlink, models.DeleteEntry{Path: dest, LinkTarget: source}), root)
-	require.True(t, fs.done, "the swap actually fired inside the window")
+	require.True(t, *done, "the swap actually fired inside the window")
 	got, err := os.Readlink(dest)
 	require.NoError(t, err, "the swapped-in foreign link is retained byte-intact")
 	assert.Equal(t, foreign, got)
@@ -350,23 +339,12 @@ func TestCleanupGeneratedFilesFS_SealedCopyPinUsesFullHashLeg(t *testing.T) {
 // shapes: every doubt retains (retention-first), every proven vanish
 // consumes. ---
 
-// lstatFailFS forces the no-follow probe to answer something other than
-// present/absent: an indeterminate occupancy NEVER licenses a removal.
-type lstatFailFS struct {
-	afero.Fs
-	err error
-}
-
-func (f *lstatFailFS) LstatIfPossible(string) (os.FileInfo, bool, error) {
-	return nil, true, f.err
-}
-
 func TestCleanupGeneratedFilesFS_PinProbeFailureRetains(t *testing.T) {
 	sentinel := errors.New("lstat refused")
 	base := afero.NewMemMapFs()
 	require.NoError(t, base.MkdirAll("/lib", 0o755))
 	require.NoError(t, afero.WriteFile(base, "/lib/movie.mkv", []byte("vid"), 0o644))
-	fs := &lstatFailFS{Fs: base, err: sentinel}
+	fs := &hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(string) (os.FileInfo, bool, error) { return nil, true, sentinel }}
 	for _, shape := range []struct {
 		name  string
 		typ   models.OperationTypeEnum
@@ -385,33 +363,11 @@ func TestCleanupGeneratedFilesFS_PinProbeFailureRetains(t *testing.T) {
 	}
 }
 
-// symlinkRenameFaultFs forwards the true no-follow probes but wedges the
-// vacate rename: the removal errors non-vanished and the reverter retains
-// (never a pathname delete on a moving doubt).
-type symlinkRenameFaultFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *symlinkRenameFaultFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f *symlinkRenameFaultFs) ReadlinkIfPossible(name string) (string, error) {
-	return f.Fs.(afero.LinkReader).ReadlinkIfPossible(name)
-}
-
-func (f *symlinkRenameFaultFs) Rename(string, string) error { return f.err }
-
 func TestCleanupGeneratedFilesFS_SoftLinkPinVacateRefusalRetains(t *testing.T) {
 	base, root, source, dest := setupLinkPair(t)
 	mustSymlink(t, source, dest)
 	sentinel := errors.New("vacate wedged")
-	fs := &symlinkRenameFaultFs{Fs: base, err: sentinel}
+	fs := &hookLinkReaderFS{hookLstaterFS: hookLstaterFS{hookFS: hookFS{Fs: base, onRename: func(string, string) error { return sentinel }}}}
 
 	cleanupGeneratedFilesFS(fs, pinLedgerOp(models.OperationTypeSymlink, models.DeleteEntry{Path: dest, LinkTarget: source}), root)
 	got, err := os.Readlink(dest)
@@ -429,9 +385,9 @@ func TestCleanupGeneratedFilesFS_VanishLegsConsume(t *testing.T) {
 		require.NoError(t, afero.WriteFile(base, "/lib/movie.mkv", []byte("vid"), 0o644))
 		info, statErr := base.Stat("/lib/movie.mkv")
 		require.NoError(t, statErr)
-		fs := &vacateVanishFs{Fs: base, target: "/lib/movie.mkv"}
+		fs, done := newVacateVanishFS(base, "/lib/movie.mkv")
 		cleanupGeneratedFilesFS(fs, pinLedgerOp(models.OperationTypeHardlink, models.DeleteEntry{Path: "/lib/movie.mkv", IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}), "/lib")
-		assert.True(t, fs.done, "the vacate hook ran — else the leg proves nothing")
+		assert.True(t, *done, "the vacate hook ran — else the leg proves nothing")
 	})
 
 }
@@ -447,12 +403,12 @@ func TestCleanupGeneratedFilesFS_PinWindowSwapRewinds(t *testing.T) {
 		info, statErr := base.Stat("/lib/movie.mkv")
 		require.NoError(t, statErr)
 		plant := []byte("a foreign occupant swapped inside the window")
-		fs := &vacClaimHookFs{Fs: base, target: "/lib/movie.mkv", hook: func() {
+		fs, done := newVacClaimHookFS(base, "/lib/movie.mkv", func() {
 			require.NoError(t, base.Rename("/lib/movie.mkv", "/lib/aside.bin"))
 			require.NoError(t, afero.WriteFile(base, "/lib/movie.mkv", plant, 0o644))
-		}}
+		})
 		cleanupGeneratedFilesFS(fs, pinLedgerOp(models.OperationTypeHardlink, models.DeleteEntry{Path: "/lib/movie.mkv", IdentitySize: info.Size(), IdentityModUnix: info.ModTime().Unix()}), "/lib")
-		require.True(t, fs.done)
+		require.True(t, *done)
 		got, readErr := afero.ReadFile(base, "/lib/movie.mkv")
 		require.NoError(t, readErr)
 		assert.Equal(t, plant, got, "the foreign occupant rides back byte-intact")
@@ -460,45 +416,25 @@ func TestCleanupGeneratedFilesFS_PinWindowSwapRewinds(t *testing.T) {
 
 }
 
-// symlinkVacateVanishFs removes the pinned name the moment the vacate rename
-// reaches it and answers ENOENT (the vacateVanishFs discipline, with the
-// no-follow probe interfaces the symlink leg requires): the entry consumed
-// itself — the reverter prunes the empty parent, same as the other shapes.
-type symlinkVacateVanishFs struct {
-	afero.Fs
-	target string
-	done   bool
-}
-
-func (f *symlinkVacateVanishFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if lst, ok := f.Fs.(afero.Lstater); ok {
-		return lst.LstatIfPossible(name)
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-func (f *symlinkVacateVanishFs) ReadlinkIfPossible(name string) (string, error) {
-	return f.Fs.(afero.LinkReader).ReadlinkIfPossible(name)
-}
-
-func (f *symlinkVacateVanishFs) Rename(oldname, newname string) error {
-	if !f.done && filepath.Clean(oldname) == filepath.Clean(f.target) {
-		f.done = true
-		if rmErr := f.Fs.Remove(oldname); rmErr != nil && !os.IsNotExist(rmErr) {
-			return rmErr
-		}
-		return &os.PathError{Op: "rename", Path: oldname, Err: os.ErrNotExist}
-	}
-	return f.Fs.Rename(oldname, newname)
-}
-
 func TestCleanupGeneratedFilesFS_SoftLinkPinVanishedUnderUnlinkConsumes(t *testing.T) {
 	base, root, source, dest := setupLinkPair(t)
 	mustSymlink(t, source, dest)
-	fs := &symlinkVacateVanishFs{Fs: base, target: dest}
+	done := false
+	fs := &hookLinkReaderFS{hookLstaterFS: hookLstaterFS{hookFS: hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if !done && filepath.Clean(oldname) == filepath.Clean(dest) {
+				done = true
+				if rmErr := base.Remove(oldname); rmErr != nil && !os.IsNotExist(rmErr) {
+					return rmErr
+				}
+				return &os.PathError{Op: "rename", Path: oldname, Err: os.ErrNotExist}
+			}
+			return base.Rename(oldname, newname)
+		},
+	}}}
 
 	cleanupGeneratedFilesFS(fs, pinLedgerOp(models.OperationTypeSymlink, models.DeleteEntry{Path: dest, LinkTarget: source}), root)
-	require.True(t, fs.done, "the vanish actually fired at the vacate")
+	require.True(t, done, "the vanish actually fired at the vacate")
 	assert.FileExists(t, source, "the target object was never involved")
 }

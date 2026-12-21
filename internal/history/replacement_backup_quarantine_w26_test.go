@@ -46,29 +46,23 @@ import (
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 )
 
-// w26RenameHookFs replays the directory writer racing inside the removal
-// gate's open→rename window: the hook fires exactly once, right BEFORE the
-// quarantining rename delegates. Wave-42: the conditional handoff issues TWO
-// suffix renames — the take-aside (suffix→suffix) and the publish (src→
-// suffix); the hooks bind to the PUBLISH, the move of the journaled occupant.
-type w26RenameHookFs struct {
-	afero.Fs
-	beforeMove func()
-	afterMove  func()
-}
-
-func (f *w26RenameHookFs) Rename(oldname, newname string) error {
-	if strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
-		if f.beforeMove != nil {
-			f.beforeMove()
-		}
-		err := f.Fs.Rename(oldname, newname)
-		if err == nil && f.afterMove != nil {
-			f.afterMove()
-		}
-		return err
+func newW26RenameHookFS(base afero.Fs, beforeMove, afterMove func()) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			if strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
+				if beforeMove != nil {
+					beforeMove()
+				}
+				err := base.Rename(oldname, newname)
+				if err == nil && afterMove != nil {
+					afterMove()
+				}
+				return err
+			}
+			return base.Rename(oldname, newname)
+		},
 	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The finding's headline case: the verified object is safely quarantined and
@@ -83,12 +77,9 @@ func TestRemoveReplacementBackupW26_PlantAtJournaledNameSurvivesQuarantine(t *te
 	backup := filepath.Join(tmp, "poster.jpg.dlbak."+p3HexA)
 	require.NoError(t, os.WriteFile(backup, []byte("verified owned set-aside"), 0o640))
 
-	fs := &w26RenameHookFs{Fs: base, afterMove: func() {
-		// The racer plants foreign bytes on the journaled name between our
-		// quarantine move and the final unlink — under wave-25 this is the
-		// remove-by-pathname target.
+	fs := newW26RenameHookFS(base, nil, func() {
 		require.NoError(t, os.WriteFile(backup, []byte("foreign plant on the journaled name"), 0o644))
-	}}
+	})
 
 	require.NoError(t, quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil),
 		"the verified object was quarantined + re-verified + removed — the removal itself succeeds")
@@ -116,10 +107,10 @@ func TestRemoveReplacementBackupW26_SubstitutionBeforeMoveRefusesAndPreserves(t 
 	backup := filepath.Join(tmp, "poster.jpg.dlbak."+p3HexA)
 	require.NoError(t, os.WriteFile(backup, []byte("verified owned set-aside"), 0o640))
 
-	fs := &w26RenameHookFs{Fs: base, beforeMove: func() {
+	fs := newW26RenameHookFS(base, func() {
 		require.NoError(t, os.Remove(backup))
 		require.NoError(t, os.WriteFile(backup, []byte("foreign plant substituted before the move"), 0o644))
-	}}
+	}, nil)
 
 	err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil)
 	var refused *BackupRemovalRefusedError
@@ -181,51 +172,33 @@ func (f *w26QuarLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error)
 	return info, false, err
 }
 
-// w26QuarGateFs stages the final-unlink legs: afterMove plants a foreign file
-// on the journaled name after the quarantine PUBLISH move (wave-42: the
-// take-aside rename never fires it), removeErr wedges the quarantine unlink
-// itself, and notExist answers it already-removed. The wave-42 take-aside
-// placeholder unlink (a 0-byte scratch with a warn-only wedge posture) is
-// never the scripted victim — the wedge keys on the publish-target name.
-type w26QuarGateFs struct {
-	afero.Fs
-	quarName  string
-	afterMove func()
-	removeErr error
-	notExist  bool
-}
-
-func (f *w26QuarGateFs) Rename(oldname, newname string) error {
-	err := f.Fs.Rename(oldname, newname)
-	if err == nil && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
-		f.quarName = newname
-		if f.afterMove != nil {
-			f.afterMove()
-		}
-	}
-	return err
-}
-
-func (f *w26QuarGateFs) Remove(name string) error {
-	// Wave-r19: the verified unlink runs the bound terminal unlink
-	// (vacate→rebind→unlink terminal), so the scripted victim is the
-	// object-bearing terminal Remove (a .dlq.-bearing name holding the
-	// verified object after the vacate), not the vacated quarantine name.
-	// The take-aside's 0-byte placeholder removes (warn-only) and the
-	// bound-unlink's own 0-byte terminal-placeholder release fall through
-	// (size 0); only the object-bearing remove carries the scripted arms.
-	if strings.Contains(name, backupQuarantineSuffix) {
-		if info, err := f.Fs.Stat(name); err == nil && info.Size() > 0 {
-			if f.notExist {
-				_ = f.Fs.Remove(name)
-				return os.ErrNotExist
+func newW26QuarGateFS(base afero.Fs, afterMove func(), removeErr error, notExist bool) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onRename: func(oldname, newname string) error {
+			err := base.Rename(oldname, newname)
+			if err == nil && strings.Contains(newname, backupQuarantineSuffix) && !strings.Contains(oldname, backupQuarantineSuffix) {
+				if afterMove != nil {
+					afterMove()
+				}
 			}
-			if f.removeErr != nil {
-				return f.removeErr
+			return err
+		},
+		onRemove: func(name string) error {
+			if strings.Contains(name, backupQuarantineSuffix) {
+				if info, err := base.Stat(name); err == nil && info.Size() > 0 {
+					if notExist {
+						_ = base.Remove(name)
+						return os.ErrNotExist
+					}
+					if removeErr != nil {
+						return removeErr
+					}
+				}
 			}
-		}
+			return base.Remove(name)
+		},
 	}
-	return f.Fs.Remove(name)
 }
 
 func w26WriteBackup(t *testing.T, fs afero.Fs, backup, content string) {
@@ -331,7 +304,7 @@ func TestRemoveReplacementBackupW26_FinalUnlinkLegs(t *testing.T) {
 		sentinel := errors.New("quarantine unlink wedged")
 		base := afero.NewMemMapFs()
 		w26WriteBackup(t, base, backup, "old")
-		fs := &w26QuarGateFs{Fs: base, removeErr: sentinel}
+		fs := newW26QuarGateFS(base, nil, sentinel, false)
 
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel)
@@ -343,7 +316,7 @@ func TestRemoveReplacementBackupW26_FinalUnlinkLegs(t *testing.T) {
 	t.Run("already-removed quarantine unlink is indeterminate retention", func(t *testing.T) {
 		base := afero.NewMemMapFs()
 		w26WriteBackup(t, base, backup, "old")
-		fs := &w26QuarGateFs{Fs: base, notExist: true}
+		fs := newW26QuarGateFS(base, nil, nil, true)
 
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil)
 		require.ErrorIs(t, err, errReplacementBackupQuarantineVanished,
@@ -357,13 +330,9 @@ func TestRemoveReplacementBackupW26_FinalUnlinkLegs(t *testing.T) {
 		sentinel := errors.New("quarantine unlink wedged")
 		base := afero.NewMemMapFs()
 		w26WriteBackup(t, base, backup, "old")
-		fs := &w26QuarGateFs{
-			Fs:        base,
-			removeErr: sentinel,
-			afterMove: func() {
-				require.NoError(t, afero.WriteFile(base, backup, []byte("racer occupant on the journaled name"), 0o644))
-			},
-		}
+		fs := newW26QuarGateFS(base, func() {
+			require.NoError(t, afero.WriteFile(base, backup, []byte("racer occupant on the journaled name"), 0o644))
+		}, sentinel, false)
 
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel, "the original unlink failure still surfaces")
@@ -409,13 +378,6 @@ func (f *w26QuarClaimFs) LstatIfPossible(name string) (os.FileInfo, bool, error)
 	return info, false, err
 }
 
-type w26CloseFailFile struct {
-	afero.File
-	err error
-}
-
-func (f w26CloseFailFile) Close() error { return f.err }
-
 func (f *w26QuarClaimFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
 	if strings.Contains(name, backupQuarantineSuffix) {
 		if f.openErr != nil {
@@ -427,7 +389,7 @@ func (f *w26QuarClaimFs) OpenFile(name string, flag int, perm os.FileMode) (afer
 		}
 		file, err := f.Fs.OpenFile(name, flag, perm)
 		if err == nil && f.closeErr != nil {
-			return w26CloseFailFile{File: file, err: f.closeErr}, nil
+			return &hookFile{File: file, onClose: func() error { return f.closeErr }}, nil
 		}
 		return file, err
 	}
@@ -522,7 +484,12 @@ func TestRemoveReplacementBackupW26_QuarantineClaimLegs(t *testing.T) {
 		sentinel := errors.New("quarantine move wedged")
 		base := afero.NewMemMapFs()
 		w26WriteBackup(t, base, backup, "old")
-		fs := &w26MoveFailFs{Fs: base, err: sentinel}
+		fs := &hookFS{Fs: base, onRename: func(oldname, newname string) error {
+			if strings.Contains(newname, backupQuarantineSuffix) {
+				return sentinel
+			}
+			return base.Rename(oldname, newname)
+		}}
 
 		err := quarantineAndRemoveVerifiedReplacementBackup(fs, backup, "w26 unit", nil, nil)
 		require.ErrorIs(t, err, sentinel)
@@ -530,19 +497,6 @@ func TestRemoveReplacementBackupW26_QuarantineClaimLegs(t *testing.T) {
 			"a failed move relocated nothing — the journaled occupant stays put")
 		require.Empty(t, w26DirQuarNames(t, base, "/w26c"), "the reservation placeholder was cleaned")
 	})
-}
-
-// w26MoveFailFs wedges the quarantining rename itself.
-type w26MoveFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f *w26MoveFailFs) Rename(oldname, newname string) error {
-	if strings.Contains(newname, backupQuarantineSuffix) {
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The Windows-posture seam closes the no-follow handle BEFORE the quarantine

@@ -110,7 +110,7 @@ func TestReplacementPendingCovW9_ConcurrentSweepsSynchronizePendingState(t *test
 
 func TestReplacementPendingCovW9_RearmPreservesModeAndMtime(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &pathNormalizingChmodFs{Fs: base}
+	fs := newPathNormalizingChmodFS(base)
 	repo := &flakySweepRepo{p3OpRepo: newP3OpRepo(), fail: true}
 	ctx := context.Background()
 	dest := "/out/W9-PERM/poster.jpg"
@@ -149,7 +149,14 @@ func TestReplacementPendingCovW9_RearmPreservesModeAndMtime(t *testing.T) {
 // backup never materializes.
 func TestReplacementPendingCovW9_RearmChmodFailure(t *testing.T) {
 	base := afero.NewMemMapFs()
-	fs := &w9ChmodFailFs{Fs: base}
+	fired := false
+	fs := &hookFS{Fs: base, onChmod: func(name string, mode os.FileMode) error {
+		if strings.Contains(name, rearmStagingSuffix+".") {
+			fired = true
+			return errors.New("chmod wedged")
+		}
+		return base.Chmod(name, mode)
+	}}
 	dest := "/out/W9-CHMOD/dest.jpg"
 	backup := dest + ".dlbak." + p3HexA
 	require.NoError(t, base.MkdirAll(filepath.Dir(dest), config.DirPerm))
@@ -157,53 +164,34 @@ func TestReplacementPendingCovW9_RearmChmodFailure(t *testing.T) {
 	info, err := base.Stat(dest)
 	require.NoError(t, err)
 	require.Error(t, rearmReplacementBackup(fs, dest, backup, info))
-	require.True(t, fs.fired, "the staged-name chmod wedge fired")
+	require.True(t, fired, "the staged-name chmod wedge fired")
 	_, serr := base.Stat(backup)
 	require.ErrorIs(t, serr, os.ErrNotExist, "a pre-publish mode failure publishes nothing")
 }
 
-type w9ChmodFailFs struct {
-	afero.Fs
-	fired bool
-}
-
-func (f *w9ChmodFailFs) Chmod(name string, mode os.FileMode) error {
-	if strings.Contains(name, rearmStagingSuffix+".") {
-		f.fired = true
-		return errors.New("chmod wedged")
-	}
-	return f.Fs.Chmod(name, mode)
-}
-
-// w9MalformedSecondCallRepo serves a corrupted row on a chosen journal
-// transaction call: with backup removal FAILING, call 2 is restoreAndConsume's
-// marker merge; with removal succeeding, call 2 is the consumption merge.
-// Covers the post-classification parse/undo legs (review 4960250562
-// restructured the journal section into explicit transactions).
-type w9MalformedSecondCallRepo struct {
-	*p3OpRepo
-	calls int
-	at    int
-}
-
-func (r *w9MalformedSecondCallRepo) UpdateJournalInTx(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
-	r.calls++
-	at := r.at
+func newW9MalformedSecondCallRepo(base *p3OpRepo, at int) *hookJournalRepo {
+	calls := 0
 	if at == 0 {
 		at = 2
 	}
-	if r.calls == at {
-		_, _, err := fn(&models.BatchFileOperation{ID: id, GeneratedFiles: "{\"replacements\":broken"})
-		return err
+	return &hookJournalRepo{
+		BatchFileOperationRepositoryInterface: base,
+		onUpdateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			calls++
+			if calls == at {
+				_, _, err := fn(&models.BatchFileOperation{ID: id, GeneratedFiles: "{\"replacements\":broken"})
+				return err
+			}
+			return base.UpdateJournalInTx(ctx, id, fn)
+		},
 	}
-	return r.p3OpRepo.UpdateJournalInTx(ctx, id, fn)
 }
 
 func TestReplacementPendingCovW9_MarkerMergeMalformedLedgerUndoesRestore(t *testing.T) {
 	base := afero.NewMemMapFs()
 	fs := &w8RemoveFs{Fs: base, err: errors.New("backup remove wedged"), fail: true}
 	baseRepo := newP3OpRepo()
-	repo := &w9MalformedSecondCallRepo{p3OpRepo: baseRepo}
+	repo := newW9MalformedSecondCallRepo(baseRepo, 0)
 	ctx := context.Background()
 	dest := "/out/W9-MALFORMED/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
@@ -234,7 +222,7 @@ func TestReplacementPendingCovW9_MarkerMergeMalformedLedgerUndoesRestore(t *test
 func TestReplacementPendingCovW9_ConsumeMergeMalformedLedgerRearmsAndUndoes(t *testing.T) {
 	base := afero.NewMemMapFs()
 	baseRepo := newP3OpRepo()
-	repo := &w9MalformedSecondCallRepo{p3OpRepo: baseRepo}
+	repo := newW9MalformedSecondCallRepo(baseRepo, 0)
 	ctx := context.Background()
 	dest := "/out/W9-MALCONSUME/poster.jpg"
 	backup := dest + ".dlbak." + p3HexA
@@ -258,7 +246,7 @@ func TestReplacementPendingCovW9_ConsumeMergeMalformedLedgerRearmsAndUndoes(t *t
 func TestReplacementPendingCovW9_RetryConsumeMalformedLedgerRearms(t *testing.T) {
 	base := afero.NewMemMapFs()
 	baseRepo := newP3OpRepo()
-	repo := &w9MalformedSecondCallRepo{p3OpRepo: baseRepo}
+	repo := newW9MalformedSecondCallRepo(baseRepo, 0)
 	ctx := context.Background()
 	dest := "/out/W9-RETRYMAL/dest.jpg"
 	backup := dest + ".dlbak." + p3HexA

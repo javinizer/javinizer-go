@@ -36,7 +36,12 @@ func TestCopyRestoreBytes_ChtimesFailureW11(t *testing.T) {
 	require.NoError(t, afero.WriteFile(base, backup, []byte("restored"), 0o600))
 
 	failure := errors.New("history chtimes wedged")
-	fs := covW11HistoryChtimesFailFs{Fs: base, err: failure}
+	fs := &hookFS{Fs: base, onChtimes: func(name string, atime, mtime time.Time) error {
+		if strings.Contains(name, ".rstr.") {
+			return failure
+		}
+		return base.Chtimes(name, atime, mtime)
+	}}
 	err := copyRestoreBytes(fs, backup, dest)
 	require.ErrorIs(t, err, failure)
 	require.Contains(t, err.Error(), "stage restore times")
@@ -54,16 +59,4 @@ func TestCopyRestoreBytes_ChtimesFailureW11(t *testing.T) {
 		}
 	}
 	require.True(t, found, "the unproven staged name is RETAINED (never a pathname Remove of an occupant that may now be foreign)")
-}
-
-type covW11HistoryChtimesFailFs struct {
-	afero.Fs
-	err error
-}
-
-func (f covW11HistoryChtimesFailFs) Chtimes(name string, atime, mtime time.Time) error {
-	if strings.Contains(name, ".rstr.") {
-		return f.err
-	}
-	return f.Fs.Chtimes(name, atime, mtime)
 }

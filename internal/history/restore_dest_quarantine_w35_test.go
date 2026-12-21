@@ -28,40 +28,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// w35DestLstatFs scripts the destination's no-follow lookup — the wave-35
-// gate's mode/indeterminate legs — while every other name passes through.
-type w35DestLstatFs struct {
-	afero.Fs
-	dest string
-	info os.FileInfo
-	err  error
-}
-
-func (f *w35DestLstatFs) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	if name == f.dest {
-		return f.info, false, f.err
+func newW35DestLstatFS(base afero.Fs, dest string, info os.FileInfo) *hookLstaterFS {
+	return &hookLstaterFS{
+		hookFS: hookFS{Fs: base},
+		onLstat: func(name string) (os.FileInfo, bool, error) {
+			if name == dest {
+				return info, false, nil
+			}
+			if ls, ok := base.(afero.Lstater); ok {
+				fi, _, err := ls.LstatIfPossible(name)
+				return fi, false, err
+			}
+			fi, err := base.Stat(name)
+			return fi, false, err
+		},
 	}
-	if ls, ok := f.Fs.(afero.Lstater); ok {
-		info, _, err := ls.LstatIfPossible(name)
-		return info, false, err
-	}
-	info, err := f.Fs.Stat(name)
-	return info, false, err
-}
-
-// w35MoveWedgeFs fails the quarantining rename of the victim (its dest +
-// ".dlq." sibling) — the move leg's failure instant.
-type w35MoveWedgeFs struct {
-	afero.Fs
-	victim string
-	err    error
-}
-
-func (f *w35MoveWedgeFs) Rename(oldname, newname string) error {
-	if strings.Contains(newname, f.victim+backupQuarantineSuffix) {
-		return f.err
-	}
-	return f.Fs.Rename(oldname, newname)
 }
 
 // The finding's headline, metadata leg: dest stopped naming the published
@@ -153,7 +134,7 @@ func TestRestoredDestQuarantineW35_ScriptedDevInodeMismatchRefused(t *testing.T)
 	foreignInfo, ferr := os.Lstat(foreign)
 	require.NoError(t, ferr)
 
-	fs := &w35DestLstatFs{Fs: base, dest: dest, info: foreignInfo}
+	fs := newW35DestLstatFS(base, dest, foreignInfo)
 	err = removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentityFrom(pubInfo))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "dev/inode mismatch")
@@ -174,7 +155,7 @@ func TestRestoredDestQuarantineW35_HashOpenFailureBindsNothing(t *testing.T) {
 	id := restoredDestIdentityFromContent(pubInfo, sha256.Sum256(published))
 
 	sentinel := errors.New("w36 dest open wedged")
-	fs := &w36DestOpenFailFs{Fs: base, dest: dest, err: sentinel}
+	fs := newW36DestOpenFailFS(base, dest, sentinel)
 	err = removeRestoredDestQuarantined(fs, dest, "w35 unit", id)
 	require.Error(t, err)
 	require.ErrorIs(t, err, sentinel)
@@ -225,7 +206,7 @@ func TestRestoredDestQuarantineW36_ContentMismatchAfterIdentityMatchRefused(t *t
 	require.NoError(t, os.Remove(dest))
 	require.NoError(t, os.WriteFile(dest, []byte("KLMNOPQRST"), 0o644))
 	require.NoError(t, os.Chtimes(dest, pubInfo.ModTime(), pubInfo.ModTime()))
-	fs := &w35DestLstatFs{Fs: base, dest: dest, info: pubInfo}
+	fs := newW35DestLstatFS(base, dest, pubInfo)
 
 	err = removeRestoredDestQuarantined(fs, dest, "w35 unit", id)
 	require.Error(t, err)
@@ -238,19 +219,16 @@ func TestRestoredDestQuarantineW36_ContentMismatchAfterIdentityMatchRefused(t *t
 	require.Len(t, entries, 1, "nothing was claimed, moved, or removed besides the refusal itself")
 }
 
-// w36DestOpenFailFs fails the no-follow open of the destination while every
-// other call passes through — the wave-36 content-gate's hash-open wedge.
-type w36DestOpenFailFs struct {
-	afero.Fs
-	dest string
-	err  error
-}
-
-func (f *w36DestOpenFailFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.dest && flag&os.O_WRONLY == 0 && flag&os.O_RDWR == 0 && flag&os.O_CREATE == 0 {
-		return nil, f.err
+func newW36DestOpenFailFS(base afero.Fs, dest string, err error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if name == dest && flag&os.O_WRONLY == 0 && flag&os.O_RDWR == 0 && flag&os.O_CREATE == 0 {
+				return nil, err
+			}
+			return base.OpenFile(name, flag, perm)
+		},
 	}
-	return f.Fs.OpenFile(name, flag, perm)
 }
 
 // The plain path: dest still names the published object — it is quarantined,
@@ -268,12 +246,9 @@ func TestRestoredDestQuarantineW35_PlainPathUnlinksVerifiedObject(t *testing.T) 
 	pubInfo, err := os.Lstat(dest)
 	require.NoError(t, err)
 
-	fs := &w26RenameHookFs{Fs: base, afterMove: func() {
-		// The plant lands on the destination name between the quarantine
-		// move and the verified unlink — under the pre-wave-35 pathname
-		// unlink this would have been the Remove target.
+	fs := newW26RenameHookFS(base, nil, func() {
 		require.NoError(t, os.WriteFile(dest, []byte("foreign plant mid-flow"), 0o644))
-	}}
+	})
 
 	require.NoError(t, removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentityFrom(pubInfo)),
 		"the verified object was quarantined + re-verified + removed — the removal itself succeeds")
@@ -302,10 +277,10 @@ func TestRestoredDestQuarantineW35_SubstitutionBeforeMoveRefusesAndPreserves(t *
 	pubInfo, err := os.Lstat(dest)
 	require.NoError(t, err)
 
-	fs := &w26RenameHookFs{Fs: base, beforeMove: func() {
+	fs := newW26RenameHookFS(base, func() {
 		require.NoError(t, os.Remove(dest))
 		require.NoError(t, os.WriteFile(dest, []byte("foreign plant substituted before the move"), 0o644))
-	}}
+	}, nil)
 
 	err = removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentityFrom(pubInfo))
 	require.Error(t, err)
@@ -483,7 +458,7 @@ func TestRestoredDestQuarantineW35_GateLegsRemoveNothing(t *testing.T) {
 		require.NoError(t, os.Symlink("nowhere", linkRoot+"/link"))
 		linkInfo, lerr := os.Lstat(linkRoot + "/link")
 		require.NoError(t, lerr)
-		fs := &w35DestLstatFs{Fs: base, dest: dest, info: linkInfo}
+		fs := newW35DestLstatFS(base, dest, linkInfo)
 
 		err := removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentity{})
 		require.Error(t, err)
@@ -518,7 +493,12 @@ func TestRestoredDestQuarantineW35_ClaimAndMoveWedgesRemoveNothing(t *testing.T)
 		dest := "/w35w/poster.jpg"
 		require.NoError(t, afero.WriteFile(base, dest, []byte("restored bytes"), 0o644))
 		sentinel := errors.New("w35 rename wedged")
-		fs := &w35MoveWedgeFs{Fs: base, victim: dest, err: sentinel}
+		fs := &hookFS{Fs: base, onRename: func(oldname, newname string) error {
+			if strings.Contains(newname, dest+backupQuarantineSuffix) {
+				return sentinel
+			}
+			return base.Rename(oldname, newname)
+		}}
 
 		err := removeRestoredDestQuarantined(fs, dest, "w35 unit", restoredDestIdentity{})
 		require.ErrorIs(t, err, sentinel)

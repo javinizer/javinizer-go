@@ -12,16 +12,6 @@ type residentCleanupMaskedInfo struct{ os.FileInfo }
 
 func (residentCleanupMaskedInfo) Sys() any { return nil }
 
-type residentCleanupMaskedFS struct{ afero.Fs }
-
-func (f residentCleanupMaskedFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	info, follow, err := f.Fs.(afero.Lstater).LstatIfPossible(path)
-	if err != nil {
-		return nil, follow, err
-	}
-	return residentCleanupMaskedInfo{info}, follow, nil
-}
-
 func TestResidentCleanupAliasBoundaryRequiresNativeDirectoryProof(t *testing.T) {
 	for _, scenario := range []string{"match", "empty-stop", "dot-stop", "no-lstat", "weak", "masked-native", "missing-stop", "missing-child", "file-stop", "file-child", "foreign-root", "following", "symlink-child"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -41,7 +31,14 @@ func TestResidentCleanupAliasBoundaryRequiresNativeDirectoryProof(t *testing.T) 
 			case "no-lstat":
 				fs = struct{ afero.Fs }{fs}
 			case "masked-native":
-				fs = residentCleanupMaskedFS{fs}
+				base := fs
+				fs = &hookLstaterFS{hookFS: hookFS{Fs: base}, onLstat: func(path string) (os.FileInfo, bool, error) {
+					info, follow, err := base.(afero.Lstater).LstatIfPossible(path)
+					if err != nil {
+						return nil, follow, err
+					}
+					return residentCleanupMaskedInfo{info}, follow, nil
+				}}
 			case "missing-stop":
 				stop = filepath.Join(root, "missing")
 			case "missing-child":
