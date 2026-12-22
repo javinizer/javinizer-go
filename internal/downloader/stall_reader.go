@@ -34,7 +34,7 @@ type StallReader struct {
 	closeOnce    sync.Once
 }
 
-// NewStallReader wraps body with a stall watchdog. If idleTimeout <= 0, returns a no-op wrapper.
+// NewStallReader wraps body with a stall watchdog.
 func NewStallReader(body io.ReadCloser, idleTimeout time.Duration, ctx context.Context) *StallReader {
 	return &StallReader{
 		body:        body,

@@ -11,9 +11,6 @@ type syncWriteCloser interface {
 	Sync() error
 }
 
-// writeSyncClose takes responsibility for exactly one Close of an open handle.
-// A failed write or sync remains the primary error even if closing also fails.
-// Callers retain all namespace, cleanup, ownership and publication decisions.
 func writeSyncClose(file syncWriteCloser, data []byte, description string) error {
 	if _, err := file.Write(data); err != nil {
 		_ = file.Close()

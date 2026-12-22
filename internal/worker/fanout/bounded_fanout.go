@@ -6,17 +6,7 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// BoundedFanOut dispatches work items across a bounded errgroup, collecting
-// outcomes via a buffered channel. The caller owns pre-loop setup (building
-// commands, filtering) and post-drain aggregation (trackResults, lifecycle marks).
-//
-// The per-item work function runs under panic recovery at the caller's site
-// (applyFile/scrapeFile already wrap with withFileRecovery) — BoundedFanOut
-// itself does NOT add recovery, to keep the seam thin.
-//
-// Cancellation: when ctx is cancelled, eg.Wait() drains remaining goroutines
-// and closes the outcome channel. Callers should check ctx.Err() after
-// BoundedFanOut returns and call lifecycle.MarkCancelled() if needed.
+// BoundedFanOut dispatches work items across a bounded errgroup, collecting outcomes via a buffered channel.
 func BoundedFanOut[T any, I any](
 	ctx context.Context,
 	maxWorkers int,
@@ -36,7 +26,6 @@ func BoundedFanOut[T any, I any](
 		})
 	}
 
-	// Close outcome channel when all goroutines complete.
 	go func() {
 		_ = eg.Wait()
 		close(outcomeCh)

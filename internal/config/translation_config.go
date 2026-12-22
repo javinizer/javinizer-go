@@ -10,10 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// translationProviderOpenAI is the canonical name of the OpenAI translation
-// provider, used as the default and in provider switches across the config
-// package. Centralized as a constant to satisfy goconst and keep the literal
-// in one place.
 const translationProviderOpenAI = "openai"
 
 // MetadataConfig holds metadata aggregation settings
@@ -83,8 +79,7 @@ type GoogleTranslationConfig struct {
 	APIKey  string            `yaml:"api_key" json:"api_key"`   // Required for paid mode
 }
 
-// OpenAICompatibleTranslationConfig holds settings for self-hosted or third-party
-// OpenAI-compatible translation endpoints (Ollama, vLLM, LM Studio, OpenRouter, etc.).
+// OpenAICompatibleTranslationConfig holds settings for self-hosted or third-party OpenAI-compatible translation endpoints (Ollama, vLLM, LM Studio, OpenRouter, etc.).
 type OpenAICompatibleTranslationConfig struct {
 	BaseURL        string `yaml:"base_url" json:"base_url"`                         // e.g., http://localhost:11434/v1
 	APIKey         string `yaml:"api_key" json:"api_key"`                           // Optional for local endpoints
@@ -101,49 +96,15 @@ type AnthropicTranslationConfig struct {
 }
 
 // PriorityConfig defines scraper priority for metadata aggregation.
-// Supports both a global priority list and per-field overrides.
-// When marshaled, per-field entries appear as top-level keys in the priority object:
-//
-//	priority:
-//	  id: [r18dev, dmm]
-//	  title: [dmm, r18dev]
-//
-// The Priority field is the global default; Fields overrides per metadata field.
 type PriorityConfig struct {
 	// Priority is the global scraper execution order.
 	// If empty, derived from registered scraper priorities at initialization.
 	// If set, used directly for all metadata fields that lack a Fields override.
-	Priority []string `yaml:"priority" json:"priority"`
-	// Fields holds per-metadata-field scraper priority overrides.
-	// Keys are snake_case field names matching the API (e.g. "title", "actress", "cover_url").
-	// A non-empty value [a,b] means "consult a then b exclusively". A PRESENT key
-	// whose value is an empty slice ([]string{} / []) inherits the global Priority
-	// list (commit 9f882f22's documented intent: "[] still means 'inherit global'"),
-	// so configs carrying [] (common from the pre-9f882f22 merge era) upgrade
-	// safely instead of wiping the field. An ABSENT key (or a nil slice) also
-	// inherits. Deliberate suppression uses the ["__skip__"] sentinel, which
-	// matches no real scraper so the field is left empty.
-	Fields map[string][]string `yaml:"-" json:"-"`
+	Priority []string            `yaml:"priority" json:"priority"`
+	Fields   map[string][]string `yaml:"-" json:"-"`
 }
 
-// PerFieldOverride returns the raw per-field override stored under fieldKey,
-// WITHOUT falling back to the global Priority list. This is the raw
-// "is there an override key?" accessor: it returns the raw value for a PRESENT
-// key (including an explicit empty slice []string{}), and nil only for an
-// ABSENT key.
-//
-// NOTE: this is a RAW accessor — it does NOT decide resolution. A present-empty
-// [] is returned as a non-nil empty slice here, but resolution sites
-// (aggregator.resolvePriorities/getFieldPriorityFromConfig,
-// AggregateWithPriority) guard with `len(fp) > 0`, so a present [] inherits the
-// global priority (commit 9f882f22's documented intent: "[] still means 'inherit
-// global'"); deliberate suppression uses the ["__skip__"] sentinel (matches no
-// real scraper). PerFieldOverride is kept as a raw accessor so callers can
-// distinguish "explicitly stored []" from "absent" (e.g. for diagnostics/UI)
-// even though both now resolve to inherit.
-//
-// A nil slice stored under a present key is returned as nil, matching the
-// null/undefined = inherit contract.
+// PerFieldOverride returns the raw per-field override stored under fieldKey, WITHOUT falling back to the global Priority list.
 func (p *PriorityConfig) PerFieldOverride(fieldKey string) []string {
 	if p == nil {
 		return nil
@@ -155,7 +116,6 @@ func (p *PriorityConfig) PerFieldOverride(fieldKey string) []string {
 }
 
 // MarshalJSON serializes PriorityConfig as a flat JSON object.
-// The "priority" key holds the global list; per-field keys hold overrides.
 func (p PriorityConfig) MarshalJSON() ([]byte, error) {
 	m := make(map[string]any, 1+len(p.Fields))
 	if p.Priority != nil {
@@ -168,8 +128,6 @@ func (p PriorityConfig) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON deserializes PriorityConfig from a flat JSON object.
-// The "priority" key populates the global list; all other array-valued keys
-// populate Fields.
 func (p *PriorityConfig) UnmarshalJSON(data []byte) error {
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -202,8 +160,6 @@ func (p *PriorityConfig) UnmarshalYAML(node *yaml.Node) error {
 	return p.decodeFromMap(raw)
 }
 
-// decodeFromMap populates Priority and Fields from a generic map.
-// "priority" key → Priority; all other string-array keys → Fields.
 func (p *PriorityConfig) decodeFromMap(raw map[string]any) error {
 	p.Fields = make(map[string][]string)
 	for key, value := range raw {
@@ -226,7 +182,6 @@ func (p *PriorityConfig) decodeFromMap(raw map[string]any) error {
 			}
 			continue
 		}
-		// Per-field override
 		if value == nil {
 			continue
 		}
@@ -269,14 +224,11 @@ type WordReplacementConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"` // Enable word replacement from database
 }
 
-// tagDatabaseConfig holds per-movie tag database configuration
 type tagDatabaseConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"` // Enable per-movie tag lookup from database
 }
 
 // R18DevDumpConfig holds configuration for the local r18.dev dump sidecar.
-// When enabled and the dump database is present, the r18.dev scraper consults
-// it for exact content_id resolution before falling back to live HTTP probing.
 type R18DevDumpConfig struct {
 	Enabled        bool   `yaml:"enabled" json:"enabled"` // Consult local dump before HTTP content_id resolution
 	Path           string `yaml:"path" json:"path"`       // Sidecar SQLite path (empty = default data/r18dev/r18dev_dump.db)
@@ -284,26 +236,22 @@ type R18DevDumpConfig struct {
 	MaxAgeDays     int    `yaml:"max_age_days" json:"max_age_days"`
 }
 
-// completenessConfig holds completeness scoring configuration
 type completenessConfig struct {
 	Enabled bool                   `yaml:"enabled" json:"enabled"`
 	Tiers   completenessTierConfig `yaml:"tiers" json:"tiers"`
 }
 
-// completenessTierConfig holds tier definitions for completeness scoring
 type completenessTierConfig struct {
 	Essential  completenessTierDefinition `yaml:"essential" json:"essential"`
 	Important  completenessTierDefinition `yaml:"important" json:"important"`
 	NiceToHave completenessTierDefinition `yaml:"nice_to_have" json:"nice_to_have"`
 }
 
-// completenessTierDefinition defines a single tier's weight and assigned fields
 type completenessTierDefinition struct {
 	Weight int      `yaml:"weight" json:"weight"` // Percentage weight (0-100, must sum to 100 across tiers)
 	Fields []string `yaml:"fields" json:"fields"` // Movie field names assigned to this tier
 }
 
-// MarshalJSON serializes completenessConfig with proper snake_case keys
 func (cc completenessConfig) MarshalJSON() ([]byte, error) {
 	type Alias completenessConfig
 	return json.Marshal((*Alias)(&cc))
@@ -342,9 +290,7 @@ type NFOExtraConfig struct {
 	Credits []string `yaml:"credits" json:"credits"`
 }
 
-// NFOConfig holds NFO generation settings, composed of feature toggles,
-// format/display settings, and extra metadata lists.
-// The sub-structs use yaml:",inline" so the YAML layout remains flat under "nfo:".
+// NFOConfig holds NFO generation settings, composed of feature toggles, format/display settings, and extra metadata lists.
 type NFOConfig struct {
 	Feature NFOFeatureConfig `yaml:",inline"`
 	Format  NFOFormatConfig  `yaml:",inline"`
@@ -357,11 +303,7 @@ func (n *NFOConfig) IsUnknownActressFallback() bool {
 }
 
 // SettingsHash computes a deterministic hash of output-affecting translation settings.
-// The hash is used for cache invalidation - when settings change, the hash changes,
-// triggering re-translation of cached movies.
-// Returns a 16-character hex string (truncated SHA256).
 func (tc *TranslationConfig) SettingsHash() string {
-	// Extract only output-affecting settings (exclude api_key, base_url, timeout)
 	hashInput := settingsHashInput{
 		Provider:                tc.Provider,
 		SourceLanguage:          strings.ToLower(strings.TrimSpace(tc.SourceLanguage)),
@@ -371,7 +313,6 @@ func (tc *TranslationConfig) SettingsHash() string {
 		Fields:                  tc.Fields,
 	}
 
-	// Add provider-specific model settings (these affect output)
 	switch tc.Provider {
 	case translationProviderOpenAI:
 		hashInput.OpenAIModel = tc.OpenAI.Model
@@ -386,18 +327,13 @@ func (tc *TranslationConfig) SettingsHash() string {
 		hashInput.GoogleMode = string(tc.Google.Mode)
 	}
 
-	// Serialize to JSON with sorted keys for determinism
 	jsonBytes, _ := json.Marshal(hashInput)
 
-	// Compute SHA256 hash
 	hash := sha256.Sum256(jsonBytes)
 
-	// Return truncated hex string (16 chars = 64 bits, sufficient for our use case)
 	return hex.EncodeToString(hash[:8])
 }
 
-// settingsHashInput is a simplified struct for hash computation.
-// Only includes settings that affect translation output.
 type settingsHashInput struct {
 	Provider                       string                  `json:"provider"`
 	SourceLanguage                 string                  `json:"source_language"`

@@ -109,8 +109,7 @@ func runMigrationStep(m Migration, cfg *Config, ctx *MigrationContext) error {
 	return m.Migrate(cfg)
 }
 
-// LegacyMigration migrates configs from versions 0, 1, and 2 to version 3 by
-// backing up the existing file and replacing its contents with the embedded default.
+// LegacyMigration migrates configs from versions 0, 1, and 2 to version 3 by backing up the existing file and replacing its contents with the embedded default.
 type LegacyMigration struct{}
 
 // NewLegacyMigration returns a new LegacyMigration.

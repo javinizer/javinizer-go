@@ -55,8 +55,7 @@ type OpenVerifiedRegularFileSpec struct {
 	Refuse              func(path, reason string) error
 }
 
-// OpenVerifiedRegularFile validates that spec.Path is a regular non-symlink file, opens it via spec.OpenFn,
-// and verifies that the opened handle matches the Lstat object.
+// OpenVerifiedRegularFile validates that spec.Path is a regular non-symlink file, opens it via spec.OpenFn, and verifies that the opened handle matches the Lstat object.
 func OpenVerifiedRegularFile(spec OpenVerifiedRegularFileSpec) (afero.File, os.FileInfo, os.FileInfo, error) {
 	sourceInfo, err := LstatIfPossible(spec.FS, spec.Path)
 	if err != nil {

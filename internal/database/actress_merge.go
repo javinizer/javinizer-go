@@ -60,18 +60,11 @@ type MergePlan struct {
 	decisions mergeDecisions
 }
 
-// actressMerger handles actress merge operations, extracted from ActressRepository
-// to keep the repository focused on CRUD and the merge logic independently testable.
 type actressMerger struct {
 	repo ActressRepositoryInterface
 }
 
-// moveMovieAssociations moves movie associations from source actress to target actress.
-// Returns count of updated movies. Uses the provided transaction.
 func moveMovieAssociations(tx *gorm.DB, sourceID, targetID uint) (int, error) {
-	// A legacy row whose movie key is NULL or missing cannot project onto a
-	// movie, and the inner join below cannot transfer it. Remove it
-	// transactionally before deleting the source identity.
 	if err := tx.Exec(`
 DELETE FROM movie_actresses
 WHERE actress_id = ?
@@ -85,8 +78,6 @@ WHERE actress_id = ?
 		return 0, err
 	}
 
-	// Use the join table to find only movies that reference the source actress,
-	// avoiding a full-table scan that loads every movie into memory.
 	var movieContentIDs []string
 	if err := tx.Model(&models.Movie{}).
 		Select("movies.content_id").
@@ -312,8 +303,6 @@ func reconcileMergedActressTranslationsTx(tx *gorm.DB, targetID, sourceID uint, 
 	return nil
 }
 
-// upsertActressAliases creates or updates actress alias records through the
-// normalized ownership guard. Uses the provided transaction.
 func upsertActressAliases(tx *gorm.DB, aliases []string, canonicalName string) error {
 	canonicalName = strings.TrimSpace(canonicalName)
 	canonicalKey := models.NormalizeActressNameKey(canonicalName)
@@ -342,7 +331,6 @@ func upsertActressAliases(tx *gorm.DB, aliases []string, canonicalName string) e
 	return nil
 }
 
-// loadPair loads and validates a pair of actresses for merge operations.
 func (m *actressMerger) loadPair(ctx context.Context, targetID, sourceID uint) (*models.Actress, *models.Actress, error) {
 	if targetID == 0 || sourceID == 0 {
 		return nil, nil, ErrActressMergeInvalidID
@@ -362,7 +350,6 @@ func (m *actressMerger) loadPair(ctx context.Context, targetID, sourceID uint) (
 	return target, source, nil
 }
 
-// PreviewMerge previews a merge between two actresses without modifying the database.
 func (m *actressMerger) PreviewMerge(ctx context.Context, targetID, sourceID uint) (*ActressMergePreview, error) {
 	return m.previewWithOptions(ctx, targetID, sourceID, ActressMergeOptions{})
 }
@@ -382,7 +369,7 @@ func (m *actressMerger) previewWithOptions(ctx context.Context, targetID, source
 	merged := mergeActressValuesResolved(target, source, decisions)
 
 	canonicalName := canonicalActressName(&merged)
-	merged.Aliases, _, _ = mergeAliasValues(target.Aliases, collectActressAliasCandidates(source), canonicalName) // 3rd return (added aliases) not needed at call site
+	merged.Aliases, _, _ = mergeAliasValues(target.Aliases, collectActressAliasCandidates(source), canonicalName)
 
 	byField := make(map[string]ActressMergeConflict, len(conflicts))
 	for _, conflict := range conflicts {
@@ -401,7 +388,6 @@ func (m *actressMerger) previewWithOptions(ctx context.Context, targetID, source
 	}, nil
 }
 
-// PlanMerge validates and normalizes field decisions without modifying the database.
 func (m *actressMerger) PlanMerge(ctx context.Context, targetID, sourceID uint, resolutions map[string]string) (*MergePlan, error) {
 	return m.planWithOptions(ctx, targetID, sourceID, ActressMergeOptions{Resolutions: resolutions})
 }
@@ -422,9 +408,6 @@ func (m *actressMerger) planWithOptions(ctx context.Context, targetID, sourceID 
 	}, nil
 }
 
-// ExecuteMerge applies a MergePlan to transaction-current actress rows.
-// It performs the row updates, association moves, alias upserts, and source deletion.
-// The db parameter provides the database connection for the transaction boundary.
 func (m *actressMerger) ExecuteMerge(ctx context.Context, plan *MergePlan, db *DB) (*ActressMergeResult, error) {
 	targetID := plan.TargetID
 	sourceID := plan.SourceID
@@ -507,8 +490,6 @@ func (m *actressMerger) ExecuteMerge(ctx context.Context, plan *MergePlan, db *D
 				}
 				return wrapDBErr("update", fmt.Sprintf("merge actress %d", targetID), err)
 			}
-			// A manually merged identity must not inherit import-name eligibility,
-			// even when its canonical names happen to remain unchanged.
 			if err := revokeImportNameManagementTx(tx, targetID); err != nil {
 				return err
 			}
@@ -590,8 +571,6 @@ func (m *actressMerger) ExecuteMerge(ctx context.Context, plan *MergePlan, db *D
 	}, nil
 }
 
-// Merge computes a merge plan and executes it in one call.
-// For finer control, use PlanMerge + ExecuteMerge separately.
 func (m *actressMerger) Merge(ctx context.Context, targetID, sourceID uint, resolutions map[string]string, db *DB) (*ActressMergeResult, error) {
 	plan, err := m.PlanMerge(ctx, targetID, sourceID, resolutions)
 	if err != nil {

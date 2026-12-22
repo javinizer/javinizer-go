@@ -20,16 +20,11 @@ import (
 	"github.com/spf13/afero"
 )
 
-// applyOrchestrator is the internal interface for the Apply phase.
-// Unexported — only the composition root (Workflow) uses it.
 type applyOrchestrator interface {
 	Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult, error)
-	// planDuplicatePriming runs read-only organize planning to prime duplicate claims before fan-out.
 	planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error)
 }
 
-// applyOrchImpl runs the Apply pipeline (revert begin, organize, merge,
-// DisplayTitle, download, NFO, revert complete).
 type applyOrchImpl struct {
 	fs               afero.Fs
 	organizer        organizer.OrganizerInterface
@@ -69,32 +64,20 @@ func newApplyOrchestrator(
 	}
 }
 
-// applyStep defines a named, executable step in the Apply pipeline.
-// Each step can report progress and returns an error on failure.
 type applyStep struct {
-	name         string                // step identifier (used in FailedStep)
-	failMsg      string                // human-readable error prefix on failure (e.g. "organization", "NFO generation")
-	progressMsg  string                // empty if no progress report for this step
-	progressPct  float64               // progress percentage for this step
-	progressStep progress.ProgressStep // progress step enum value
+	name         string
+	failMsg      string
+	progressMsg  string
+	progressPct  float64
+	progressStep progress.ProgressStep
 	execute      func() error
 }
 
-// onStepFailResult is returned by onStepFail to signal a step failure with
-// the partial result and wrapped error.
 type onStepFailResult struct {
 	result *ApplyResult
 	err    error
 }
 
-// executeSteps iterates through steps with progress reporting and revert-log
-// completion on failure. If a step fails, onStepFail is called to produce the
-// partial ApplyResult and wrapped error. Returns nil on success (all steps passed).
-//
-// skipDownstream, when non-nil, is evaluated before EVERY step; once it returns
-// true the loop stops WITHOUT failing — the duplicate-ownership gate uses this
-// to halt the entire downstream output pipeline (merge/title/download/NFO) as
-// one boundary decision instead of per-step checks.
 func (o *applyOrchImpl) executeSteps(
 	ctx context.Context,
 	steps []applyStep,
@@ -118,7 +101,6 @@ func (o *applyOrchImpl) executeSteps(
 	return nil, nil
 }
 
-// Execute runs the non-atomic Apply pipeline; callers handle partial results.
 func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -152,9 +134,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		return &ApplyResult{Movie: cmd.Movie, VideoOutcome: "skipped", PrePublication: true}, nil
 	}
 
-	// Unfenced legacy Apply may move the video during organize. Classify the
-	// existing cast before that mutation and reuse the read-only merge result.
-	// Fenced Apply merges in its private stage before publishing any files.
 	var preflightMerge *nfo.MergeWithExistingResult
 	if artifactFencer(cmd) == nil && o.nfoGen != nil {
 		result := o.nfoGen.MergeWithExistingNFO(cmd.Movie, o.existingNFOMergeOptions(cmd.Match, cmd))
@@ -164,7 +143,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		preflightMerge = &result
 	}
 
-	// Step 0: Begin revert log BEFORE any filesystem mutation.
 	opID, beginErr := o.beginRevertLog(ctx, cmd)
 	if beginErr != nil {
 		return &ApplyResult{
@@ -192,7 +170,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 
 	var steps stepCompletion
 
-	// Build the pipeline state that steps mutate via closure.
 	state := &applyPipelineState{
 		movie:          movie,
 		preflightMerge: preflightMerge,
@@ -207,8 +184,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		nfoPath:        "",
 	}
 
-	// Record partial state on failure so completed mutations remain revertable.
-	// An organize failure with no result (or PrePublication) wrote nothing.
 	onStepFail := func(stepName string, failMsg string, stepErr error, stepsSoFar stepCompletion) onStepFailResult {
 		prePub := artifact != nil || (stepName == string(progress.ProgressStepOrganize) && (state.organizeResult == nil || state.organizeResult.PrePublication))
 		if artifact != nil {
@@ -232,7 +207,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		}
 	}
 
-	// Step 1: Organize (if not skipped).
 	var stepOrganize applyStep
 	if !cmd.Organize.Skip && o.organizer != nil {
 		stepOrganize = applyStep{
@@ -250,21 +224,18 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		}
 	}
 
-	// Step 2: NFO merge.
 	stepMerge := applyStep{
 		name:    "merge",
 		failMsg: "merge",
 		execute: func() error { return o.stepMerge(cmd, state, &steps) },
 	}
 
-	// Step 3: Display title.
 	stepDisplayTitle := applyStep{
 		name:    "display_title",
 		failMsg: "display title",
 		execute: func() error { return o.stepDisplayTitle(ctx, cmd, state, &steps) },
 	}
 
-	// Step 4: Download media.
 	stepDownload := applyStep{
 		name:         "download",
 		failMsg:      "download",
@@ -274,7 +245,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		execute:      func() error { return o.stepDownload(ctx, cmd, opID, state, &steps) },
 	}
 
-	// Step 5: Generate NFO.
 	stepNFO := applyStep{
 		name:         "nfo_generation",
 		failMsg:      "NFO generation",
@@ -284,7 +254,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		execute:      func() error { return o.stepNFO(ctx, cmd, state, &steps) },
 	}
 
-	// Execute all steps.
 	pipelineSteps := []applyStep{
 		stepOrganize,
 		stepMerge,
@@ -293,8 +262,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		stepNFO,
 	}
 
-	// Stop downstream writes after DuplicateSkipped so only the destination owner
-	// writes and journals ancillary artifacts.
 	dupGate := func() bool {
 		return state.organizeResult != nil && state.organizeResult.DuplicateSkipped
 	}
@@ -328,7 +295,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 
 	var recoveryWarning string
 	var publicationFinalized bool
-	// Step 6: Complete revert log AFTER all filesystem mutations succeed.
 	if o.revertLog != nil && opID != "" {
 		applyResult := &ApplyResult{
 			PublicationFinalized: true,
@@ -344,7 +310,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		if completeErr := o.revertLog.Complete(ctx, opID, applyResult); completeErr != nil {
 			publicationFinalized = errors.Is(completeErr, ErrBackupCleanupPending)
 			if artifact != nil && artifact.residentPrimary && !errors.Is(completeErr, ErrBackupCleanupPending) {
-				// Preserve the submitted checkpoint for exact reconciliation retries.
 				partial := *applyResult
 				partial.PublicationFinalized = false
 				partial.FailedStep = "revert_log_finalization"
@@ -388,8 +353,6 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 	}, nil
 }
 
-// planDuplicatePriming plans cmd without executing it, returning a claim only
-// when PlanSourceExists confirms the source (including stationary residents).
 func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error) {
 	if cmd.Organize.Skip || o.organizer == nil {
 		return organizer.DuplicatePriming{}, nil
@@ -421,7 +384,6 @@ func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) 
 	}, nil
 }
 
-// stepOrganize executes the organize step: move/link files to destination.
 func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	if o.organizer == nil {
 		return fmt.Errorf("organize requires an organizer")
@@ -438,15 +400,9 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 		ForceRenameFile:  cmd.Organize.ForceRenameFile,
 		DuplicateTracker: cmd.Organize.DuplicateTracker,
 	}
-	// A video-deferred artifact stage keeps the real source file in place
-	// until the fenced publication: organize here is plan-only so downloads
-	// and the NFO still target the staged folder structure without the
-	// multi-GB payload ever being copied into the staging tree.
 	if state.artifact != nil && state.artifact.videoStagingDeferred() {
 		organizeToDestination := cmd.OperationMode == "" || cmd.OperationMode == operationmode.OperationModeOrganize
 		if state.artifact.inPlace || organizeToDestination {
-			// Apply path budgets to the real destination. A temporary stage
-			// beneath the movie folder must not consume that budget twice.
 			organizeCmd.Match = state.artifact.original.Match
 			organizeCmd.Match.Path = state.artifact.sourcePath
 			organizeCmd.DestDir = state.artifact.finalRoot
@@ -467,8 +423,6 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return fmt.Errorf("planned artifact path escapes destination: %s", plan.TargetDir)
 			}
-			// Keep the final relative layout so NFO merging and publication
-			// map temporary paths back to the same canonical output paths.
 			targetDir = filepath.Join(state.artifact.root, rel)
 			targetPath = filepath.Join(targetDir, filepath.Base(plan.TargetPath))
 		}
@@ -518,16 +472,12 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 	return nil
 }
 
-// stepMerge merges scraped data with any existing NFO on disk.
 func (o *applyOrchImpl) stepMerge(cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	state.scrapedMediaURLs = snapshotScrapedMedia(cmd.Movie)
 	if o.nfoGen == nil {
 		steps.Merged = true
 		return nil
 	}
-	// Capture the manual review-page crop geometry before the merge: the
-	// merger rebuilds a fresh Movie and does not know about the runtime-only
-	// geometry, so carry/clear is decided here at the apply boundary.
 	var preBounds *models.CropBounds
 	var preFull bool
 	if state.movie != nil {
@@ -572,8 +522,6 @@ func (o *applyOrchImpl) existingNFOMergeOptions(match models.FileMatchInfo, cmd 
 	}
 }
 
-// Full-source intent must reach the downloader even if NFO merge changes the URL;
-// dropping it here would bypass byte verification and silently publish a fallback.
 func carryPosterCropAcrossMerge(merged *models.Movie, preBounds *models.CropBounds, preFull bool) {
 	if merged == nil {
 		return
@@ -588,7 +536,6 @@ func carryPosterCropAcrossMerge(merged *models.Movie, preBounds *models.CropBoun
 	merged.Poster.PosterCropSourceFull = false
 }
 
-// stepDisplayTitle applies the display title template or falls back to Title.
 func (o *applyOrchImpl) stepDisplayTitle(ctx context.Context, cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	if o.applyCfg.DisplayTitle != "" && o.templateEngine != nil {
 		titleSrc := cmd.DisplayTitleSrc
@@ -603,7 +550,6 @@ func (o *applyOrchImpl) stepDisplayTitle(ctx context.Context, cmd ApplyCmd, stat
 	return nil
 }
 
-// stepDownload downloads cover, poster, trailer, and extrafanart media.
 func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID OperationID, state *applyPipelineState, steps *stepCompletion) error {
 	downloadEnabled := cmd.Download && !cmd.DryRun
 	if !downloadEnabled || o.downloader == nil {
@@ -624,7 +570,6 @@ func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID Ope
 			downloadMovie = state.scrapedMediaURLs.overlay(downloadMovie)
 		}
 	}
-	// Seed the leaf folder pre-download so startup sweeps can discover overwrite backups.
 	if rl, ok := o.revertLog.(*dbRevertLog); ok && opID != "" && state.finalDir != "" && state.artifact == nil {
 		if sErr := rl.seedRoot(ctx, opID, state.finalDir); sErr != nil && cmd.OverwriteExistingMedia {
 			return fmt.Errorf("discovery-root seed failed for overwrite run: %w", sErr)
@@ -658,7 +603,6 @@ func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID Ope
 	}
 	state.downloadPaths = outcome.CreatedPaths
 	steps.Downloaded = true
-	// Key marker clearing on PosterVerified rather than Downloaded.
 	for _, r := range outcome.Results {
 		if r.Type == downloader.MediaTypePoster && r.Downloaded && !r.Skipped && r.Error == nil {
 			steps.PosterVerified = true
@@ -668,7 +612,6 @@ func (o *applyOrchImpl) stepDownload(ctx context.Context, cmd ApplyCmd, opID Ope
 	return nil
 }
 
-// stepNFO generates the NFO metadata file for the movie.
 func (o *applyOrchImpl) stepNFO(ctx context.Context, cmd ApplyCmd, state *applyPipelineState, steps *stepCompletion) error {
 	if !cmd.GenerateNFO || cmd.DryRun || o.nfoGen == nil {
 		return nil
@@ -697,14 +640,8 @@ func (o *applyOrchImpl) stepNFO(ctx context.Context, cmd ApplyCmd, state *applyP
 	nameCfg.PartSuffix = partSuffix
 	nameCfg.PartNumber = cmd.Match.PartNumber
 
-	// Use the post-organize video path when the file was moved, so that
-	// stream details (runtime/codec/resolution) can still be extracted.
-	// Falling back to cmd.Match.Path preserves the original behavior when
-	// organize is skipped or copy/in-place (file remains at source).
 	videoPath := cmd.Match.Path
 	if state.artifact != nil && state.artifact.videoStagingDeferred() {
-		// The video is still at its real source: no rename has run yet, so the
-		// planned (staged) NewPath names nothing on disk.
 		videoPath = state.artifact.sourcePath
 	} else if state.organizeResult != nil && state.organizeResult.NewPath != "" {
 		videoPath = state.organizeResult.NewPath
@@ -721,8 +658,6 @@ func (o *applyOrchImpl) stepNFO(ctx context.Context, cmd ApplyCmd, state *applyP
 	return nil
 }
 
-// applyPipelineState holds mutable state shared across the apply pipeline steps.
-// Steps mutate this via closure — eliminating the need for per-step return value plumbing.
 type applyPipelineState struct {
 	preflightMerge      *nfo.MergeWithExistingResult
 	publicationRecovery *models.PublicationRecovery
@@ -740,8 +675,6 @@ type applyPipelineState struct {
 	operationID      OperationID
 }
 
-// completeRevertLogWithState marks an in-progress revert operation failed while
-// retaining partial mutation state so revert stays actionable.
 func (o *applyOrchImpl) completeRevertLogWithState(ctx context.Context, opID OperationID, state *applyPipelineState, prePublication bool) {
 	if err := o.completeRevertLogWithStateErr(ctx, opID, state, prePublication); err != nil {
 		resolveLogger(o.logger).Warnf("[workflow] RevertLog.CompleteFailed error for %s: %v", opID, err)
@@ -767,11 +700,6 @@ func (o *applyOrchImpl) completeRevertLogWithStateErr(ctx context.Context, opID 
 	return o.completeFailedRevertLog(ctx, opID, partial)
 }
 
-// Failed-apply bookkeeping is compensation, not additional Apply work. A late
-// request cancellation must not prevent its already-produced recovery proofs
-// from replacing promoted path-only claims in the durable ledger. Keep context
-// values but give cooperative repository calls their own bounded cleanup window;
-// this does not impose a wall-clock bound on filesystem or lock operations.
 const failedApplyReconcileTimeout = 30 * time.Second
 
 func (o *applyOrchImpl) completeFailedRevertLog(ctx context.Context, opID OperationID, partial *ApplyResult) error {
@@ -780,7 +708,6 @@ func (o *applyOrchImpl) completeFailedRevertLog(ctx context.Context, opID Operat
 	return o.revertLog.CompleteFailed(cleanupCtx, opID, partial)
 }
 
-// replacementRecorder returns rl only for durable DB-backed revert logs.
 func replacementRecorder(rl RevertLog) downloader.ReplacementRecorder {
 	if _, ok := rl.(*dbRevertLog); !ok {
 		return nil
@@ -788,8 +715,6 @@ func replacementRecorder(rl RevertLog) downloader.ReplacementRecorder {
 	return rl
 }
 
-// beginRevertLog starts a revert log entry before any filesystem mutation.
-// Returns "" with nil error when revert logging is disabled or in DryRun mode.
 func (o *applyOrchImpl) beginRevertLog(ctx context.Context, cmd ApplyCmd) (OperationID, error) {
 	if o.revertLog == nil || cmd.DryRun {
 		return "", nil
@@ -799,14 +724,10 @@ func (o *applyOrchImpl) beginRevertLog(ctx context.Context, cmd ApplyCmd) (Opera
 		resolveLogger(o.logger).Errorf("[workflow] RevertLog.Begin failed for %s: %v — aborting before destructive steps", cmd.Movie.ID, beginErr)
 		return opID, fmt.Errorf("revert log begin failed: %w", beginErr)
 	}
-	// snapshot is optional enrichment — failure doesn't block Apply.
 	o.revertLog.CaptureSnapshot(ctx, opID, cmd)
 	return opID, nil
 }
 
-// noOpApplyOrchestrator returns an error — Apply is not configured for ScrapeOnly workflows.
-// Callers that need ScrapeOnly behavior should use factory.NewScrapeOnlyWorkflow(), which wires the real
-// scrape orchestrator but leaves Apply unconfigured.
 type noOpApplyOrchestrator struct{}
 
 var _ applyOrchestrator = (*noOpApplyOrchestrator)(nil)

@@ -8,8 +8,6 @@ import (
 	"os"
 )
 
-// Failed-publication move inverses carry the original install's eager identity.
-// Re-prove that object inside the move, never relocate a later name occupant.
 func recoverPublicationMove(fs afero.Fs, move models.FileMove) error {
 	if move.Proof == nil {
 		return fsutil.MoveFileNoReplace(fs, move.NewPath, move.OriginalPath)
@@ -33,8 +31,6 @@ func recoverPublicationMove(fs afero.Fs, move models.FileMove) error {
 	return err
 }
 
-// Check only new failed-publication proofs. Unobservable or still-owned output
-// cannot be reported as recovered; a positively different occupant is excluded.
 func checkPublicationRecovery(fs afero.Fs, ledger models.GeneratedFilesJSON, afterCleanup bool) error {
 	entries := append([]models.DeleteEntry(nil), ledger.PlannedDeletes...)
 	for _, move := range ledger.MoveBack {

@@ -13,10 +13,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/poster"
 )
 
-// reconcileEvictWitness completes a COMMITTED eviction: no commit ⇒ sweep the
-// witness without touching canon; commit ⇒ evict then sweep (codex cloud P1
-// @SJPs — a bootstrap-before-commit crash pits full witness-vs-row semantics
-// eternally; the row's effective poster source is the arbiter).
 func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, wpath string) int {
 	data, err := afero.ReadFile(c.fs, wpath)
 	var w poster.EvictWitness
@@ -29,7 +25,7 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 		return 0
 	}
 	if c.jobRepo == nil {
-		return 0 // no arbiter — keep everything
+		return 0
 	}
 	job, jerr := c.jobRepo.FindByID(ctx, jobID)
 	if jerr != nil {
@@ -42,13 +38,7 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 	}
 	committed := false
 	if w.FilePath != "" {
-		// Scoped arbitration: ONLY the witness's own row can prove its commit
-		// landed — never a same-ID sibling that migrated earlier.
 		if r, ok := res[w.FilePath]; ok && r != nil && r.Movie != nil {
-			// codex PR#211 round 9: legacy rows whose canonical Movie.ID is
-			// empty share their identity through the matcher alias — an eviction
-			// targeted at the alias must accept the alias (or its canonical ID)
-			// as the persisted witness's identity.
 			liveID := strings.TrimSpace(r.Movie.ID)
 			if liveID == "" {
 				liveID = strings.TrimSpace(r.FileMatchInfo.MovieID)
@@ -59,7 +49,6 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 			}
 		}
 	} else {
-		// Legacy content-less witnesses arbitrate family-wide (pre-P3 records).
 		for _, r := range res {
 			if r == nil || r.Movie == nil {
 				continue
@@ -83,7 +72,6 @@ func (c *TempDirCleaner) reconcileEvictWitness(ctx context.Context, dir, jobID, 
 			return 0
 		}
 	}
-	// sweep the witness either way (uncommitted → nothing to do; committed → done)
 	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
 		logging.Warnf("evict witness sweep %s: %v", wpath, rmErr)
 		return 0

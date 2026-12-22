@@ -8,10 +8,6 @@ import (
 
 const primaryUndoCopyChunk = 256 * 1024
 
-// These wrappers intentionally expose neither WriterTo nor ReaderFrom, so a
-// fast path cannot bypass cancellation checks or read an unbounded file at once.
-// Cancellation cannot interrupt an already-running underlying Read or Write;
-// it prevents the next chunk and discards a read completed after cancellation.
 type primaryUndoContextReader struct {
 	ctx context.Context
 	src io.Reader
@@ -45,10 +41,6 @@ func primaryUndoCopyContext(ctx context.Context, dst io.Writer, src io.Reader) (
 	return io.CopyBuffer(primaryUndoContextWriter{ctx: ctx, dst: dst}, primaryUndoContextReader{ctx: ctx, src: src}, make([]byte, primaryUndoCopyChunk))
 }
 
-// Report cancellation even when it arrives during a deferred read-only Close
-// without a namespace mutation. A completed mutation still needs its directory-
-// sync tail. Retain all errors and the durable recovery journal; this does not
-// grant permission to continue hashing, taking claims, or unlinking.
 func primaryUndoCanceledMutation(ctx context.Context, path string, err error) error {
 	if ctx.Err() == nil {
 		return err

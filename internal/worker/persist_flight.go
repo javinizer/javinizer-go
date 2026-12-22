@@ -6,9 +6,6 @@ import (
 	"sync"
 )
 
-// jobPersistFlight serializes envelope persistence per job while coalescing
-// requests that arrive during an active commit. The callback must take a fresh
-// snapshot on every invocation; the flight never stores a stale snapshot.
 type jobPersistFlight struct {
 	mu            sync.Mutex
 	active        bool
@@ -78,8 +75,6 @@ func (f *jobPersistFlight) do(ctx context.Context, persist func() error) error {
 
 		f.mu.Lock()
 		if err == nil && f.dirty {
-			// A request arrived while the callback was running. Clear only the
-			// coalescing marker; keep all waiters attached to the next fresh pass.
 			f.dirty = false
 			f.mu.Unlock()
 			continue
@@ -104,10 +99,6 @@ func (f *jobPersistFlight) do(ctx context.Context, persist func() error) error {
 	}
 }
 
-// acquireExclusive fences new persistence requests and waits for the active
-// owner (including its fresh coalesced follow-up) to finish. The caller owns
-// the returned release function; a successful delete intentionally keeps the
-// fence closed, while a failed delete releases it so the job remains usable.
 func (f *jobPersistFlight) acquireExclusive(ctx context.Context) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -145,9 +136,6 @@ func (f *jobPersistFlight) releaseExclusive() {
 	f.finishExclusive(nil, false)
 }
 
-// sealExclusive permanently closes the flight with err (used after a
-// successful deletion; callers holding an old BatchJob pointer receive the
-// typed gone outcome rather than starting a new persist).
 func (f *jobPersistFlight) sealExclusive(err error) {
 	f.finishExclusive(err, true)
 }

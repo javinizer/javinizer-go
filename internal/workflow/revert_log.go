@@ -22,7 +22,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-// nfoSnapshotResult holds the result of reading an NFO snapshot.
 type nfoSnapshotResult struct {
 	Content   string
 	FoundPath string
@@ -32,57 +31,33 @@ type nfoSnapshotResult struct {
 type OperationID = string
 
 // RevertLog is the seam for revert-history lifecycle.
-// Begin writes the pre-mutation DB record before filesystem changes;
-// CaptureSnapshot optionally records the existing NFO; Complete records the outcome.
 type RevertLog interface {
-	// Begin persists a pre-mutation record before any filesystem I/O.
 	Begin(ctx context.Context, cmd ApplyCmd) (OperationID, error)
 
-	// CaptureSnapshot reads the existing NFO and updates the revert record.
-	// Failures are logged and ignored so Begin's record remains usable.
 	CaptureSnapshot(ctx context.Context, opID OperationID, cmd ApplyCmd)
 
-	// Complete records the post-Apply outcome (or marks failed when result is nil).
 	Complete(ctx context.Context, opID OperationID, result *ApplyResult) error
 
-	// CompleteFailed records a failed apply while retaining partial filesystem mutations.
 	CompleteFailed(ctx context.Context, opID OperationID, result *ApplyResult) error
 
-	// RecordMoveIntent journals a pending move before consuming the source without
-	// touching completion columns.
 	RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error
 
-	// ReconcileMoveIntents replaces pending MoveBack intents with confirmed outcomes.
 	ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error
 
-	// ReconcileDeleteIntents replaces pending PlannedDeletes with confirmed installs.
 	ReconcileDeleteIntents(ctx context.Context, opID OperationID, keep []string) error
 
-	// RecordDeleteIntent journals hash-pinned delete intents before install without
-	// touching completion columns.
 	RecordDeleteIntent(ctx context.Context, opID OperationID, entries []models.DeleteEntry) error
 
-	// FinalizeDeleteIntentCopyDigest upgrades an interim partial copy pin to the
-	// teed full sha256. Unsealed interim rows are retained on recovery; missing or
-	// already-sealed entries are idempotent no-ops.
 	FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error
 
-	// RecordReplacement journals a set-aside backup before new bytes install,
-	// optionally stamping backupFacts in the same atomic write for ownership checks.
 	RecordReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, backupFacts ...models.ReplacementBackupFacts) error
 
-	// ReleaseReplacement retracts a journal entry rolled back by the downloader.
 	ReleaseReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 
-	// MarkReplacementRestorePending marks an entry restore-pending with
-	// models.RestorePendingKindRearmRefused after backup re-arm refusal.
 	MarkReplacementRestorePending(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 
-	// MarkReplacementRestorePendingKind marks an entry restore-pending with an
-	// explicit routing kind (rearm-refused or clean); unknown kinds are rejected.
 	MarkReplacementRestorePendingKind(ctx context.Context, opID OperationID, replacedPath, backupPath, kind string) error
 
-	// ConfirmReplacement marks a journaled replacement installed.
 	ConfirmReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error
 }
 
@@ -100,8 +75,7 @@ func NewRevertLogConfig(allowRevert bool, nfoCfg *nfo.Config) *RevertLogConfig {
 	}
 }
 
-// ToNFONameConfig converts RevertLogConfig to nfo.NFONameConfig, filling in
-// the caller-provided multipart fields.
+// ToNFONameConfig converts RevertLogConfig to nfo.NFONameConfig, filling in the caller-provided multipart fields.
 func (c *RevertLogConfig) ToNFONameConfig(isMultiPart bool, partSuffix string, partNumber int) nfo.NFONameConfig {
 	if c.NFOCfg != nil {
 		return c.NFOCfg.ToNFONameConfig(isMultiPart, partSuffix, partNumber)
@@ -113,7 +87,6 @@ func (c *RevertLogConfig) ToNFONameConfig(isMultiPart bool, partSuffix string, p
 	}
 }
 
-// noOpRevertLog is used when no repository or config is available.
 type noOpRevertLog struct{}
 
 func (noOpRevertLog) Begin(_ context.Context, _ ApplyCmd) (OperationID, error) {
@@ -169,7 +142,6 @@ func (noOpRevertLog) ConfirmReplacement(_ context.Context, _ OperationID, _, _ s
 	return nil
 }
 
-// dbRevertLog persists BatchFileOperation records via BatchFileOperationRepository.
 type dbRevertLog struct {
 	repo           database.BatchFileOperationRepositoryInterface
 	cfg            *RevertLogConfig
@@ -195,7 +167,6 @@ func readNFOSnapshot(logger logging.Logger, fs afero.Fs, candidatePaths ...strin
 		if err != nil {
 			continue
 		}
-		// Native absolute paths are I/O addresses, not volume-free virtual keys.
 		if filepath.IsAbs(p) {
 			canonical = filepath.Clean(p)
 		}
@@ -242,7 +213,6 @@ func newPreOrganizeRecord(batchJobID, movieID, originalPath, nfoSnapshot, nfoPat
 	}
 }
 
-// appendLedgerRoot adds root to the ledger's seeded discovery roots (dedup).
 func appendLedgerRoot(raw, root string) string {
 	if raw == "" {
 		return models.MarshalLedgerJSON(models.GeneratedFilesJSON{Roots: []string{root}})
@@ -261,9 +231,6 @@ func appendLedgerRoot(raw, root string) string {
 	return data
 }
 
-// When promotePinnedDeletes is true (graduated outcomes/reconciles), armed
-// MoveBack entries consume pending delete pins at the same path; when false
-// (RecordMoveIntent), pins stay as crash-window proof until consumption.
 func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes bool) string {
 	if priorRaw == "" {
 		return newRaw
@@ -298,8 +265,6 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	fresh.UndoStarted = fresh.UndoStarted || prior.UndoStarted
 	fresh.PublicationPending = fresh.PublicationPending || prior.PublicationPending
 	fresh.PrimaryResident = fresh.PrimaryResident || prior.PrimaryResident
-	// A replaced NFO only keeps deletion ownership if an earlier create intent
-	// existed; otherwise Undo would restore the backup and then delete it.
 	keys := fsutil.NewDestKeyResolver()
 	preexisting := make(map[string]bool, len(prior.Replacements))
 	for _, replacement := range prior.Replacements {
@@ -332,7 +297,6 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 	if len(fresh.Roots) == 0 {
 		fresh.Roots = prior.Roots
 	}
-	// Carry prior pending move intents forward, deduplicated by endpoint pair.
 	for _, priorMB := range prior.MoveBack {
 		dupe := false
 		for _, freshMB := range fresh.MoveBack {
@@ -370,7 +334,6 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 		}
 		fresh.PlannedDeletes = keptPinned
 	}
-	// Retain hash-pinned PlannedDeletes not yet graduated into Delete or MoveBack.
 	for _, priorPD := range prior.PlannedDeletes {
 		if promotePinnedDeletes && moveBackTargets[priorPD.Path] {
 			continue
@@ -396,8 +359,6 @@ func mergeReplacementLedgerIntents(priorRaw, newRaw string, promotePinnedDeletes
 			fresh.PlannedDeletes = append(fresh.PlannedDeletes, priorPD)
 		}
 	}
-	// Keep restored replacements user-owned across directory undo, except when
-	// an earlier create/delete intent already owned that output.
 	if fresh.DirectoryMove != nil {
 		owned := make(map[string]bool, len(prior.Delete)+len(prior.PlannedDeletes))
 		for _, path := range prior.Delete {
@@ -433,7 +394,6 @@ func buildGeneratedFilesJSON(_ logging.Logger, nfoPath string, subtitleMoves []m
 		moveBackList := make([]models.FileMove, 0, len(subtitleMoves))
 		for _, sr := range subtitleMoves {
 			switch {
-			// Copied subtitles keep their source, so revert deletes the copy; moved subtitles move back.
 			case sr.Copied && sr.NewPath != "":
 				gf.Delete = append(gf.Delete, sr.NewPath)
 			case sr.Moved && sr.OriginalPath != "" && sr.NewPath != "":
@@ -452,8 +412,6 @@ func buildGeneratedFilesJSON(_ logging.Logger, nfoPath string, subtitleMoves []m
 	return models.MarshalLedgerJSON(gf)
 }
 
-// completionLedgerMergeOpt merges newRaw into currentRaw, appends folderRoot
-// as a discovery root, and reconciles recovery state. persist=false marks a no-op.
 func completionLedgerMergeOpt(currentRaw, newRaw, folderRoot string, promotePinnedDeletes bool, recovery ...*models.PublicationRecovery) (next models.GeneratedFilesJSON, persist bool, merged string, err error) {
 	merged = mergeReplacementLedgerIntents(currentRaw, newRaw, promotePinnedDeletes)
 	if folderRoot != "" {
@@ -476,9 +434,6 @@ func completionLedgerMergeOpt(currentRaw, newRaw, folderRoot string, promotePinn
 	return gf, true, merged, nil
 }
 
-// mergeJournalInTx merges against the fresh serialized journal. Completion
-// callers also attach their narrow metadata update to this same transaction,
-// so Undo cannot observe journal ownership with stale path/status columns.
 func (l *dbRevertLog) mergeJournalInTx(ctx context.Context, recordID uint, opID OperationID, caller, newRaw, folderRoot string, recovery ...*models.PublicationRecovery) (string, error) {
 	return l.mergeJournalInTxOpt(ctx, recordID, opID, caller, newRaw, folderRoot, true, recovery...)
 }
@@ -488,12 +443,10 @@ func (l *dbRevertLog) mergeJournalInTxOpt(ctx context.Context, recordID uint, op
 	return state.raw, err
 }
 
-// Publication guard changes commit atomically with the authoritative journal.
 func (l *dbRevertLog) mergePublicationJournalInTx(ctx context.Context, recordID uint, opID OperationID, caller, newRaw, folderRoot string, promotePinnedDeletes, pending, finalized bool, request applyJournalRequest, recovery ...*models.PublicationRecovery) (applyJournalState, error) {
 	state, txErr := l.updateApplyJournal(ctx, recordID, request, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		next, persist, m, err := completionLedgerMergeOpt(current.GeneratedFiles, newRaw, folderRoot, promotePinnedDeletes, recovery...)
 		if err == nil && (pending || finalized) {
-			// An idempotent merge returns a zero next value; parse its bytes.
 			next, err = models.ParseGeneratedFiles(m)
 			if err == nil {
 				next.PublicationPending = pending && !finalized
@@ -512,9 +465,6 @@ func (l *dbRevertLog) mergePublicationJournalInTx(ctx context.Context, recordID 
 	return state, nil
 }
 
-// persistNonJournalColumns writes source snapshots only after verifying their
-// captured journal/status still authorizes them. Apply completion uses the
-// atomic journal-and-completion-columns transaction instead.
 func (l *dbRevertLog) persistNonJournalColumns(ctx context.Context, opID OperationID, record *models.BatchFileOperation, expected applyJournalState) error {
 	ctx = database.WithOperationColumnGuard(ctx, guardApplyColumns(expected))
 	err := l.repo.UpdateNonJournalFields(ctx, record)
@@ -536,7 +486,6 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 
 	sourceDir := filepath.Dir(cmd.Match.Path)
 
-	// Seed the discovery root pre-mutation to cover crashes before any journal entry.
 	retainUndo := l.cfg == nil || l.cfg.AllowRevert
 	seedLedger := models.GeneratedFilesJSON{UndoRetention: &retainUndo}
 	if cmd.DestPath != "" {
@@ -556,7 +505,6 @@ func (l *dbRevertLog) Begin(ctx context.Context, cmd ApplyCmd) (OperationID, err
 	return fmt.Sprintf("%d", preRecord.ID), nil
 }
 
-// ReconcileMoveIntents replaces pending MoveBack intents with confirmed outcomes.
 func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID, keep []models.FileMove) error {
 	if opID == "" {
 		return nil
@@ -572,7 +520,6 @@ func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID
 
 	_, txErr := l.updateApplyJournal(ctx, recordID, applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		gf.MoveBack = append([]models.FileMove(nil), keep...)
-		// Drop pending delete pins covered by a confirmed move-back arm.
 		if len(gf.PlannedDeletes) > 0 {
 			keepTargets := make(map[string]bool, len(keep))
 			for _, fm := range keep {
@@ -598,7 +545,6 @@ func (l *dbRevertLog) ReconcileMoveIntents(ctx context.Context, opID OperationID
 	return txErr
 }
 
-// ReconcileDeleteIntents retains only confirmed PlannedDeletes entries.
 func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID OperationID, keep []string) error {
 	if opID == "" {
 		return nil
@@ -639,8 +585,6 @@ func (l *dbRevertLog) ReconcileDeleteIntents(ctx context.Context, opID Operation
 	return txErr
 }
 
-// FinalizeDeleteIntentCopyDigest upgrades an interim partial copy pin to its
-// full sha256; absent, mismatched, or already-sealed entries are no-ops.
 func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID OperationID, path, sha256 string) error {
 	if opID == "" {
 		return nil
@@ -677,7 +621,6 @@ func (l *dbRevertLog) FinalizeDeleteIntentCopyDigest(ctx context.Context, opID O
 	return txErr
 }
 
-// RecordMoveIntent appends a pending MoveBack entry under the serialized journal lock.
 func (l *dbRevertLog) RecordMoveIntent(ctx context.Context, opID OperationID, originalPath, newPath string) error {
 	if opID == "" {
 		return nil
@@ -717,7 +660,6 @@ func (l *dbRevertLog) RecordDeleteIntent(ctx context.Context, opID OperationID, 
 	return err
 }
 
-// CaptureSnapshot reads the existing NFO file and stores it on the revert record.
 func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd ApplyCmd) {
 	if opID == "" || cmd.Movie == nil {
 		return
@@ -783,14 +725,11 @@ func (l *dbRevertLog) CaptureSnapshot(ctx context.Context, opID OperationID, cmd
 		preRecord.OriginalDirPath = sourceDir
 	}
 
-	// Update non-journal columns only so concurrent journal appends and reverts are preserved.
 	if updateErr := l.persistNonJournalColumns(ctx, opID, preRecord, expected); updateErr != nil {
 		resolveLogger(l.logger).Warnf("[revert-log] CaptureSnapshot: failed to update record %s: %v", opID, updateErr)
 	}
 }
 
-// noopJournal reports whether result made no filesystem mutations (duplicate
-// skip or pre-publication abort), so the row must not journal shared target paths.
 func noopJournal(result *ApplyResult) bool {
 	if result == nil {
 		return false
@@ -806,8 +745,6 @@ func (l *dbRevertLog) Complete(ctx context.Context, opID OperationID, result *Ap
 	if err := l.completeOperation(ctx, opID, result, false); err != nil {
 		return err
 	}
-	// Only the final checkpoint, outside the publication fence, may discard
-	// transaction backups. Intermediate Complete calls must remain reversible.
 	if result == nil || !result.PublicationFinalized || opID == "" {
 		return nil
 	}
@@ -822,14 +759,9 @@ func (l *dbRevertLog) Complete(ctx context.Context, opID OperationID, result *Ap
 	return nil
 }
 
-// ErrBackupCleanupPending means publication committed but an owned recovery
-// artifact could not yet be removed. The ledger is retained for startup retry.
+// ErrBackupCleanupPending means publication committed but an owned recovery artifact could not yet be removed.
 var ErrBackupCleanupPending = errors.New("operation succeeded; transaction backup cleanup pending")
 
-// CompleteFailed records a failed apply while preserving any filesystem
-// mutations already performed. It reuses the success-path persistence logic
-// so NewPath and generated files are retained (keeping the record revertable),
-// then marks the record RevertStatusFailed.
 func (l *dbRevertLog) CompleteFailed(ctx context.Context, opID OperationID, result *ApplyResult) error {
 	return l.completeOperation(ctx, opID, result, true)
 }
@@ -859,7 +791,7 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 		return fmt.Errorf("revert log %s: find record %s: %w", caller, opID, err)
 	}
 	if preRecord == nil {
-		return nil // genuinely not found — no error
+		return nil
 	}
 
 	if result == nil {
@@ -887,7 +819,6 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 		}
 		inPlaceRenamed = org.InPlaceRenamed
 		for _, sr := range org.Subtitles {
-			// Skip successor-refused seats so foreign occupants never enter the delete ledger.
 			if (sr.Moved || sr.Copied) && !sr.SuccessorRefused {
 				subtitles = append(subtitles, sr.SubtitleMove)
 			}
@@ -898,7 +829,6 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 		folderRoot = org.FolderPath
 	}
 
-	// Never journal shared winner/destination paths onto a noop row.
 	nfoPath, foundNFOPath, downloadPaths := result.NFOPath, result.FoundNFOPath, result.DownloadPaths
 	if noop {
 		nfoPath, foundNFOPath, downloadPaths = "", "", nil
@@ -943,12 +873,8 @@ func (l *dbRevertLog) completeOperation(ctx context.Context, opID OperationID, r
 	return nil
 }
 
-// replacementLedgerLocks serializes per-operation journal read-modify-writes
-// shared with the history sweeper.
 var replacementLedgerLocks = fsutil.SharedJournalLocks()
 
-// RecordReplacement journals a replaced backup onto the operation row using a
-// monotonic restart-persistent per-destination sequence.
 func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string, backupFacts ...models.ReplacementBackupFacts) error {
 	if opID == "" {
 		return fmt.Errorf("revert log RecordReplacement: empty operation ID")
@@ -961,13 +887,11 @@ func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, r
 	release := replacementLedgerLocks.Acquire(opID)
 	defer release()
 
-	// Computed outside the row tx: .dlbusy excludes cross-process armers of this destination.
 	seq, err := nextDestSequence(ctx, l.repo, replacedPath)
 	if err != nil {
 		return fmt.Errorf("revert log RecordReplacement: sequence for %s: %w", replacedPath, err)
 	}
 
-	// Append against the fresh in-tx row so concurrent cross-process sweeps aren't lost.
 	_, txErr := l.updateApplyJournal(ctx, uint(recordID64), applyJournalRequest{}, func(current *models.BatchFileOperation, gf models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		var facts models.ReplacementBackupFacts
 		if len(backupFacts) > 0 {
@@ -992,9 +916,6 @@ func (l *dbRevertLog) RecordReplacement(ctx context.Context, opID OperationID, r
 	return nil
 }
 
-// ReleaseReplacement removes the journaled entry for a backup the downloader
-// rolled back onto its destination. Missing entries are tolerated (idempotent
-// rollback); a missing row is not.
 func (l *dbRevertLog) ReleaseReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
 	if opID == "" {
 		return fmt.Errorf("revert log ReleaseReplacement: empty operation ID")
@@ -1016,7 +937,7 @@ func (l *dbRevertLog) ReleaseReplacement(ctx context.Context, opID OperationID, 
 			kept = append(kept, e)
 		}
 		if len(kept) == len(gf.Replacements) {
-			return gf, false, nil // entry already gone (e.g. sweep consumed it) — idempotent
+			return gf, false, nil
 		}
 		gf.Replacements = kept
 		return gf, true, nil
@@ -1030,15 +951,10 @@ func (l *dbRevertLog) ReleaseReplacement(ctx context.Context, opID OperationID, 
 	return nil
 }
 
-// MarkReplacementRestorePending marks an entry restore-pending with
-// models.RestorePendingKindRearmRefused.
 func (l *dbRevertLog) MarkReplacementRestorePending(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
 	return l.MarkReplacementRestorePendingKind(ctx, opID, replacedPath, backupPath, models.RestorePendingKindRearmRefused)
 }
 
-// MarkReplacementRestorePendingKind marks an entry restore-pending with an
-// explicit routing kind (clean or rearm-refused). Missing entries are
-// idempotent; unknown kinds are rejected.
 func (l *dbRevertLog) MarkReplacementRestorePendingKind(ctx context.Context, opID OperationID, replacedPath, backupPath, kind string) error {
 	if opID == "" {
 		return fmt.Errorf("revert log MarkReplacementRestorePending: empty operation ID")
@@ -1061,12 +977,12 @@ func (l *dbRevertLog) MarkReplacementRestorePendingKind(ctx context.Context, opI
 			e := &gf.Replacements[i]
 			if e.Destination == replacedPath && e.Backup == backupPath {
 				if !e.SetRestorePending(kind) {
-					return gf, false, nil // already carries the mark at this kind — idempotent
+					return gf, false, nil
 				}
 				return gf, true, nil
 			}
 		}
-		return gf, false, nil // entry already gone (e.g. consumed meanwhile) — idempotent
+		return gf, false, nil
 	})
 	switch {
 	case errors.Is(txErr, database.ErrNotFound):
@@ -1077,12 +993,10 @@ func (l *dbRevertLog) MarkReplacementRestorePendingKind(ctx context.Context, opI
 	return nil
 }
 
-// ConfirmReplacement flips the matching journal entry to installed.
 func (l *dbRevertLog) ConfirmReplacement(ctx context.Context, opID OperationID, replacedPath, backupPath string) error {
 	return l.confirmReplacement(ctx, opID, replacedPath, backupPath, nil)
 }
 
-// ConfirmReplacementInstalled persists the exact installed output identity.
 func (l *dbRevertLog) ConfirmReplacementInstalled(ctx context.Context, opID, replacedPath, backupPath string, facts models.ReplacementBackupFacts) error {
 	return l.confirmReplacement(ctx, opID, replacedPath, backupPath, &facts)
 }
@@ -1115,7 +1029,7 @@ func (l *dbRevertLog) confirmReplacement(ctx context.Context, opID OperationID, 
 			}
 		}
 		if !changed {
-			return gf, false, nil // entry already confirmed or retracted — idempotent
+			return gf, false, nil
 		}
 		return gf, true, nil
 	})
@@ -1128,8 +1042,6 @@ func (l *dbRevertLog) confirmReplacement(ctx context.Context, opID OperationID, 
 	return nil
 }
 
-// seedRoot appends a discovery root to the operation ledger (dedup). Errors
-// surface so the startup sweep never misses nested folders beyond its walk bound.
 func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root string) error {
 	if opID == "" || root == "" {
 		return nil
@@ -1158,8 +1070,6 @@ func (l *dbRevertLog) seedRoot(ctx context.Context, opID OperationID, root strin
 	return nil
 }
 
-// nextDestSequence returns max DestSeq+1 across all operations for destination,
-// grouped via fsutil.DestKey (POSIX keeps backslashes distinct; Windows folds slashes).
 func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, destination string) (int64, error) {
 	rows, err := repo.FindOperationsByDestination(ctx, destination)
 	if err != nil {
@@ -1169,7 +1079,7 @@ func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepos
 	for i := range rows {
 		gf, err := models.ParseGeneratedFiles(rows[i].GeneratedFiles)
 		if err != nil {
-			continue // unparsable rows contribute no sequence floor
+			continue
 		}
 		for _, rep := range gf.Replacements {
 			if fsutil.DestKey(rep.Destination) == fsutil.DestKey(destination) && rep.DestSeq > maxSeq {
@@ -1180,9 +1090,7 @@ func nextDestSequence(ctx context.Context, repo database.BatchFileOperationRepos
 	return maxSeq + 1, nil
 }
 
-// NewRevertLogFromConfig creates a DB-backed RevertLog when repo and cfg are
-// non-nil (otherwise noOpRevertLog). Recording is independent of AllowRevert;
-// AllowRevert only gates successful-backup retention and revert HTTP actions.
+// NewRevertLogFromConfig creates a DB-backed RevertLog when repo and cfg are non-nil (otherwise noOpRevertLog).
 func NewRevertLogFromConfig(repo database.BatchFileOperationRepositoryInterface, cfg *RevertLogConfig, jobID string, fs afero.Fs, templateEngine template.EngineInterface, logger logging.Logger) RevertLog {
 	if cfg == nil || repo == nil {
 		return noOpRevertLog{}

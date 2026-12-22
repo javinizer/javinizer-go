@@ -10,8 +10,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// All Apply journal writers share this transaction-level policy. A read outside
-// the transaction cannot authorize either an additive or subtractive mutation.
 type applyJournalRequest struct {
 	terminal *models.ApplyTerminal
 	columns  *database.JournalCompletionColumns
@@ -23,8 +21,6 @@ type applyJournalState struct {
 }
 
 func terminalJournalRequest(outcome, raw string, metadata []string, recovery *models.PublicationRecovery) applyJournalRequest {
-	// This payload contains only strings, integers, booleans and their slices;
-	// marshaling cannot fail. Include carried recovery proofs explicitly.
 	payload, _ := json.Marshal(struct {
 		Outcome  string
 		Journal  string
@@ -105,8 +101,6 @@ func guardApplyColumns(expected applyJournalState) func(*models.BatchFileOperati
 		if current.GeneratedFiles != expected.raw || current.RevertStatus != expected.status {
 			return fmt.Errorf("Apply columns refused: operation %d changed after its authoritative snapshot", current.ID)
 		}
-		// expected came from successful journal admission or the explicitly open
-		// snapshot admission. Equality under this transaction preserves that grant.
 		return nil
 	}
 }

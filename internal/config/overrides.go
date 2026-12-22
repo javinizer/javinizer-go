@@ -8,40 +8,32 @@ import (
 )
 
 // ApplyEnvironmentOverrides applies environment variable overrides to config.
-// envLookup, when provided, replaces os.Getenv for testability.
-// When omitted or nil, os.Getenv is used.
 func ApplyEnvironmentOverrides(cfg *Config, envLookup ...func(key string) string) {
 	lookup := os.Getenv
 	if len(envLookup) > 0 && envLookup[0] != nil {
 		lookup = envLookup[0]
 	}
 
-	// LOG_LEVEL - Override log level
 	if envLogLevel := lookup("LOG_LEVEL"); envLogLevel != "" {
 		cfg.Logging.Level = strings.ToLower(envLogLevel)
 	}
 
-	// UMASK - Override file creation mask
 	if envUmask := lookup("UMASK"); envUmask != "" {
 		cfg.System.Umask = envUmask
 	}
 
-	// JAVINIZER_TEMP_DIR - Override temp directory
 	if envTempDir := lookup("JAVINIZER_TEMP_DIR"); envTempDir != "" {
 		cfg.System.TempDir = envTempDir
 	}
 
-	// JAVINIZER_DB - Override database DSN path
 	if envDB := lookup("JAVINIZER_DB"); envDB != "" {
 		cfg.Database.DSN = envDB
 	}
 
-	// JAVINIZER_R18DEV_DUMP_PATH - Override r18.dev dump sidecar path
 	if envDump := lookup("JAVINIZER_R18DEV_DUMP_PATH"); envDump != "" {
 		cfg.Metadata.R18DevDump.Path = envDump
 	}
 
-	// JAVINIZER_LOG_DIR - Override log output directory
 	if envLogDir := lookup("JAVINIZER_LOG_DIR"); envLogDir != "" {
 		outputs := strings.Split(cfg.Logging.Output, ",")
 		newOutputs := make([]string, 0, len(outputs))
@@ -59,7 +51,6 @@ func ApplyEnvironmentOverrides(cfg *Config, envLookup ...func(key string) string
 		cfg.Logging.Output = strings.Join(newOutputs, ",")
 	}
 
-	// Translation provider credentials/settings
 	if provider := lookup("TRANSLATION_PROVIDER"); provider != "" {
 		cfg.Metadata.Translation.Provider = strings.ToLower(strings.TrimSpace(provider))
 	}
@@ -91,7 +82,6 @@ func ApplyEnvironmentOverrides(cfg *Config, envLookup ...func(key string) string
 		cfg.Metadata.Translation.Anthropic.APIKey = strings.TrimSpace(anthropicKey)
 	}
 
-	// Translation provider settings (separate from credentials)
 	if provider := lookup("METADATA_TRANSLATION_PROVIDER"); provider != "" {
 		cfg.Metadata.Translation.Provider = strings.ToLower(strings.TrimSpace(provider))
 	}
@@ -112,9 +102,4 @@ func ApplyEnvironmentOverrides(cfg *Config, envLookup ...func(key string) string
 	if overwrite := lookup("METADATA_TRANSLATION_OVERWRITE_EXISTING_TARGET"); overwrite != "" {
 		cfg.Metadata.Translation.OverwriteExistingTarget = overwrite == "true"
 	}
-	// Note: TRANSLATION_PROVIDER is intentionally NOT re-read here. It is
-	// already applied as a legacy alias at the top of this function (before the
-	// METADATA_TRANSLATION_* block), so the canonical METADATA_TRANSLATION_PROVIDER
-	// above takes precedence. Re-reading TRANSLATION_PROVIDER here would silently
-	// override METADATA_TRANSLATION_PROVIDER, inverting the documented precedence.
 }

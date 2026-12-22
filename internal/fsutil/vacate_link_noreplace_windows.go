@@ -10,11 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// vacateLinkObjectOsFs is the Windows kernel leg of the symlink-shaped
-// vacate: MoveFileEx WITHOUT MOVEFILE_REPLACE_EXISTING renames the reparse
-// point OBJECT itself (never its target) and fails ERROR_ALREADY_EXISTS
-// atomically on an occupied terminal — the same primitive the OsFs leg of
-// PublishNoReplace uses for regular files, so the classes mirror it exactly.
 func vacateLinkObjectOsFs(name, terminal string) error {
 	srcPtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {

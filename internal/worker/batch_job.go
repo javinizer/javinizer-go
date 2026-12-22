@@ -23,21 +23,20 @@ import (
 )
 
 // BatchJobDeps groups infrastructure dependencies for phase orchestration and persistence.
-// All fields are optional; StartScrape/StartApply require WF and BatchCfg.
 type BatchJobDeps struct {
-	WF               workflow.WorkflowInterface                     // Workflow seam for Scrape/Apply calls
-	Matcher          matcher.MatcherInterface                       // JAV ID extraction from filenames
-	PosterGen        poster.PosterGenerator                         // Poster generation for scraped movies
-	BatchCfg         BatchJobConfig                                 // Narrow config fields (replaces *config.Config)
-	BatchFileOpRepo  database.BatchFileOperationRepositoryInterface // Batch file operations repository
-	MovieRepo        database.MovieRepositoryInterface              // Movie persistence for batch editing
+	WF               workflow.WorkflowInterface
+	Matcher          matcher.MatcherInterface
+	PosterGen        poster.PosterGenerator
+	BatchCfg         BatchJobConfig
+	BatchFileOpRepo  database.BatchFileOperationRepositoryInterface
+	MovieRepo        database.MovieRepositoryInterface
 	PublicationFence database.ApplyPublicationFencer
-	ActressRepo      database.ActressRepositoryInterface         // Actress persistence for explicit review-page edits
-	HistoryRepo      database.HistoryRepositoryInterface         // History repository
-	CollisionRepo    database.CreditCollisionRepositoryInterface // Collision gate for organize
-	Emitter          eventlog.EventEmitter                       // Event emission for audit trail
-	PersistFn        func() error                                // Callback to persist job state to database; phases log-and-continue on error, phase starts fail closed on marker-persist error
-	Logger           logging.Logger                              // Structured logger seam; defaults to GlobalLogger() when nil
+	ActressRepo      database.ActressRepositoryInterface
+	HistoryRepo      database.HistoryRepositoryInterface
+	CollisionRepo    database.CreditCollisionRepositoryInterface
+	Emitter          eventlog.EventEmitter
+	PersistFn        func() error
+	Logger           logging.Logger
 }
 
 // NewBatchJobDeps constructs BatchJobDeps with its core dependencies.
@@ -51,59 +50,53 @@ func NewBatchJobDeps(wf workflow.WorkflowInterface, m matcher.MatcherInterface, 
 }
 
 // JobConfig provides creation-time defaults and dependencies for a BatchJob.
-// ApplyPhaseConfig overrides Destination, OperationModeOverride, and Update at apply time.
 type JobConfig struct {
-	ID                    string // Pre-generated job ID (if empty, UUID is auto-generated)
+	ID                    string
 	ProfileID             string
-	Destination           string                      // Target directory for organized files
-	OperationModeOverride operationmode.OperationMode // Resolved operation mode
-	Update                *bool                       // Update mode: nil = unchanged
-	ApplyPlan             *applyplan.Plan             // Canonical proposed apply intent; nil for legacy jobs
+	Destination           string
+	OperationModeOverride operationmode.OperationMode
+	Update                *bool
+	ApplyPlan             *applyplan.Plan
 	BatchJobDeps
 }
 
 type jobConfig struct {
-	destination   string // Target directory for organized files
-	tempDir       string // Temp directory for poster paths
+	destination   string
+	tempDir       string
 	profileID     string
-	operationMode operationmode.OperationMode // Resolved operation mode (set at API boundary)
-	update        bool                        // Update mode (in-place, no file organization)
-	applyPlan     *applyplan.Plan             // Canonical proposed apply intent; nil for legacy jobs
+	operationMode operationmode.OperationMode
+	update        bool
+	applyPlan     *applyplan.Plan
 }
 
 // BatchJob holds batch job state and delegates orchestration to sub-controllers.
 type BatchJob struct {
-	applyRetryFailures map[string]jobpersist.ApplyRetryFailure // protected by mu; never changes result revisions
-	ID                 models.JobID                            `json:"id"`
-	mu                 sync.RWMutex                            `json:"-"`
-	lifecycle          *JobLifecycle                           `json:"-"` // Lifecycle state: status, timestamps, Done channel
-	results            resultstore.Store                       `json:"-"` // Result state: Results map, progress counters, files (sole result-state seam)
+	applyRetryFailures map[string]jobpersist.ApplyRetryFailure
+	ID                 models.JobID      `json:"id"`
+	mu                 sync.RWMutex      `json:"-"`
+	lifecycle          *JobLifecycle     `json:"-"`
+	results            resultstore.Store `json:"-"`
 
-	// Retained on BatchJob (not mutex-protected state groups)
 	StartedAt          time.Time `json:"started_at"`
 	pruneVersion       uint64
 	envelopeGeneration uint64
 	persistFlight      *jobPersistFlight `json:"-"`
 
-	// Configuration — set from ApplyPhaseConfig at StartApply or from DB during reconstruction.
-	// External callers cannot mutate these; configuration flows through StartApply(ctx, ApplyPhaseConfig).
-	cfg                 jobConfig                // Job config: destination, tempDir, operationMode, update
-	persistError        string                   // Output field written by persistToDatabase, read via GetPersistError()
-	templateEngine      template.EngineInterface `json:"-"` // Shared template engine (safe for concurrent use)
-	batchJobEventSource `json:"-"`               // Event streaming (embedded: Subscribe, SendJobEvent, CloseEventBroadcaster)
-	fs                  afero.Fs                 `json:"-"` // Filesystem for poster cleanup (nil = OS fs)
+	cfg                 jobConfig
+	persistError        string
+	templateEngine      template.EngineInterface `json:"-"`
+	batchJobEventSource `json:"-"`
+	fs                  afero.Fs `json:"-"`
 
-	// Infrastructure dependencies (set via JobConfig, not persisted)
 	deps BatchJobDeps `json:"-"`
 
-	// Sub-orchestrators (delegated from jobController methods)
-	rescrapePhase RescrapePhase  `json:"-"` // Rescrape phase sub-orchestrator
-	scrapePhase   *ScrapePhase   `json:"-"` // Scrape phase sub-orchestrator
-	applyPhase    ApplyPhase     `json:"-"` // Apply phase sub-orchestrator
-	posterEditor  *PosterEditor  `json:"-"` // Poster mutation delegation (extracted from BatchJob)
-	controller    *jobController `json:"-"` // Phase-launch orchestration (DEEP-1: owns StartScrape/StartApply/Rescrape)
+	rescrapePhase RescrapePhase  `json:"-"`
+	scrapePhase   *ScrapePhase   `json:"-"`
+	applyPhase    ApplyPhase     `json:"-"`
+	posterEditor  *PosterEditor  `json:"-"`
+	controller    *jobController `json:"-"`
 
-	fsCaseCache *fscase.FSCaseCache `json:"-"` // Per-job filesystem case-sensitivity cache
+	fsCaseCache *fscase.FSCaseCache `json:"-"`
 
 	editLocks              *keyedMutexRegistry `json:"-"`
 	admission              *admissionBarrier   `json:"-"`
@@ -112,7 +105,6 @@ type BatchJob struct {
 	pendingPosterTeardowns map[string][]func() `json:"-"`
 }
 
-// newBatchJob creates a BatchJob without a JobStore (used by JobStore.createJob).
 func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 	job := &BatchJob{
 		ID: models.NewJobID(),
@@ -157,8 +149,6 @@ func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
 }
 
 func isJobTransitioned(status models.JobStatus) bool {
-	// Completed and Organized remain valid rescrape sources; Running and terminal
-	// failure/cancel/revert states read as transitioned (gone) to CompleteRescrape.
 	return status == models.JobStatusRunning ||
 		status == models.JobStatusFailed ||
 		status == models.JobStatusCancelled ||
@@ -167,9 +157,6 @@ func isJobTransitioned(status models.JobStatus) bool {
 
 func (job *BatchJob) attachLifecycleCallback() {
 	job.lifecycle.markCompletedFn = func() {
-		// ForceCompleteProgress recalculates progress and, if below 100%, sets it
-		// to 100%. The cross-boundary recalculation that previously reached
-		// directly into results.mu is now mediated by the Store interface.
 		job.results.ForceCompleteProgress()
 	}
 	job.results.SetGoneChecker(func() bool {
@@ -179,10 +166,6 @@ func (job *BatchJob) attachLifecycleCallback() {
 	})
 }
 
-// batchJobSnapshot is a consistent point-in-time view of all BatchJob state.
-// the shared base eliminates the field-fan-out across GetStatus,
-// snapshotForPersist — adding a new field changes
-// batchJobBase + batchJobSnapshot, not three separate methods.
 type batchJobSnapshot struct {
 	applyRetryFailures map[string]jobpersist.ApplyRetryFailure
 	batchJobBase
@@ -191,11 +174,9 @@ type batchJobSnapshot struct {
 	envelopeGeneration uint64
 	results            map[string]*resultstore.MovieResult
 	provenance         map[string]*resultstore.ProvenanceData
-	resultIndex        map[string]string // ResultID → FilePath
+	resultIndex        map[string]string
 }
 
-// snapshotFull reads lifecycle, results, and job state under their own locks
-// (intentionally not held simultaneously across Store.SnapshotForStatus).
 func (job *BatchJob) snapshotFull() batchJobSnapshot {
 	job.lifecycle.mu.RLock()
 	lcSnap := job.lifecycle.statusSnapshotLocked()

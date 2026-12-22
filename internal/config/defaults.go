@@ -2,22 +2,12 @@ package config
 
 import "github.com/javinizer/javinizer-go/internal/models"
 
-// defaultScraperPriority mirrors the priority order documented in
-// configs/config.yaml.example (the single source of truth) so
-// DefaultConfig(nil, nil) and the example agree on scraper ordering (and thus
-// on rating_source). Previously this started with "dmm" while the example
-// started with "r18dev", causing getFirstScraperPriorityStatic() and
-// DefaultConfig to set rating_source to "dmm" despite the example documenting
-// "r18dev".
 var defaultScraperPriority = []string{
 	"r18dev", "libredmm", "dmm", "javlibrary",
 	"javdb", "javbus", "jav321", "mgstage", "tokyohot", "aventertainment",
 	"caribbeancom", "dlgetchu", "fc2", "javstash", "xcity", "avchannel",
 }
 
-// getFirstScraperPriorityStatic returns the first element of the hardcoded
-// default scraper priority list. Callers that need dynamic (registry-based)
-// priorities should inject them via DefaultConfig() instead.
 func getFirstScraperPriorityStatic() string {
 	if len(defaultScraperPriority) > 0 {
 		return defaultScraperPriority[0]
@@ -25,7 +15,6 @@ func getFirstScraperPriorityStatic() string {
 	return ""
 }
 
-// defaultServerConfig returns the default server configuration.
 func defaultServerConfig() ServerConfig {
 	return ServerConfig{
 		Host: "localhost",
@@ -33,7 +22,6 @@ func defaultServerConfig() ServerConfig {
 	}
 }
 
-// defaultAPIConfig returns the default API configuration.
 func defaultAPIConfig() APIConfig {
 	return APIConfig{
 		Security: SecurityConfig{
@@ -56,14 +44,13 @@ func defaultAPIConfig() APIConfig {
 	}
 }
 
-// defaultScraperConfig returns the default scraper configuration.
 func defaultScraperConfig(priorities []string, defaults map[string]*models.ScraperSettings) ScrapersConfig {
 	return ScrapersConfig{
 		UserAgent:             "",
-		Referer:               dmmBaseURL, // Referer header for CDN compatibility (required by DMM/R18 CDN)
-		TimeoutSeconds:        30,         // HTTP client timeout
+		Referer:               dmmBaseURL,
+		TimeoutSeconds:        30,
 		RequestTimeoutSeconds: 180,
-		Priority:              priorities, // Caller-injected scraper execution order
+		Priority:              priorities,
 		FlareSolverr: models.FlareSolverrConfig{
 			Enabled:    false,
 			URL:        "http://localhost:8191/v1",
@@ -71,10 +58,10 @@ func defaultScraperConfig(priorities []string, defaults map[string]*models.Scrap
 			MaxRetries: 3,
 			SessionTTL: 300,
 		},
-		ScrapeActress: true, // Global scrape_actress default (opt-out behavior)
+		ScrapeActress: true,
 		Browser: models.BrowserConfig{
-			Enabled:      false, // Opt-in
-			BinaryPath:   "",    // Auto-discovered if empty
+			Enabled:      false,
+			BinaryPath:   "",
 			Timeout:      30,
 			MaxRetries:   3,
 			Headless:     true,
@@ -99,13 +86,12 @@ func defaultScraperConfig(priorities []string, defaults map[string]*models.Scrap
 	}
 }
 
-// defaultTranslationConfig returns the default translation configuration.
 func defaultTranslationConfig() TranslationConfig {
 	thinkingDisabled := false
 	return TranslationConfig{
-		Enabled:                 false, // Opt-in to avoid API calls unless explicitly configured
+		Enabled:                 false,
 		Provider:                translationProviderOpenAI,
-		SourceLanguage:          "ja", // Japanese content translated to English
+		SourceLanguage:          "ja",
 		TargetLanguage:          "en",
 		TimeoutSeconds:          60,
 		ApplyToPrimary:          true,
@@ -150,12 +136,11 @@ func defaultTranslationConfig() TranslationConfig {
 	}
 }
 
-// defaultMetadataConfig returns the default metadata configuration.
 func defaultMetadataConfig() MetadataConfig {
 	return MetadataConfig{
 		OfflineScrapeEvidence: defaultOfflineScrapeEvidenceConfig(),
 		Priority: PriorityConfig{
-			Priority: nil, // Derived from registered scraper priorities at runtime
+			Priority: nil,
 		},
 		ActressDatabase: ActressDatabaseConfig{
 			Enabled:                true,
@@ -169,14 +154,14 @@ func defaultMetadataConfig() MetadataConfig {
 			AutoAdd: true,
 		},
 		WordReplacement: WordReplacementConfig{
-			Enabled: false, // Opt-in: rewrites all text fields
+			Enabled: false,
 		},
 		TagDatabase: tagDatabaseConfig{
-			Enabled: false, // Opt-in feature for per-movie custom tags
+			Enabled: false,
 		},
 		R18DevDump: R18DevDumpConfig{
-			Enabled:        true,                         // Harmless without the dump file; activates on `javinizer dump download`
-			Path:           "data/r18dev/r18dev_dump.db", // Relative to working dir, like the main DB
+			Enabled:        true,
+			Path:           "data/r18dev/r18dev_dump.db",
 			LookupStrategy: "balanced",
 		},
 		Translation:  defaultTranslationConfig(),
@@ -186,7 +171,6 @@ func defaultMetadataConfig() MetadataConfig {
 	}
 }
 
-// defaultNFOConfig returns the default NFO configuration.
 func defaultNFOConfig() NFOConfig {
 	return NFOConfig{
 		Feature: NFOFeatureConfig{
@@ -205,7 +189,7 @@ func defaultNFOConfig() NFOConfig {
 		Format: NFOFormatConfig{
 			DisplayTitle:       "<TITLE>",
 			FilenameTemplate:   "<ID>.nfo",
-			FirstNameOrder:     true, // NFO defaults to FirstName LastName (Kodi/Plex convention); output.first_name_order defaults to false (Japanese convention)
+			FirstNameOrder:     true,
 			ActressLanguageJA:  false,
 			RatingSource:       getFirstScraperPriorityStatic(),
 			Tagline:            "",
@@ -216,7 +200,6 @@ func defaultNFOConfig() NFOConfig {
 	}
 }
 
-// defaultCompletenessConfig returns the default completeness configuration.
 func defaultCompletenessConfig() completenessConfig {
 	return completenessConfig{
 		Enabled: false,
@@ -237,7 +220,6 @@ func defaultCompletenessConfig() completenessConfig {
 	}
 }
 
-// defaultOutputConfig returns the default output configuration.
 func defaultOutputConfig() OutputConfig {
 	return OutputConfig{
 		Template: OutputTemplateConfig{
@@ -248,16 +230,16 @@ func defaultOutputConfig() OutputConfig {
 			ActressSortOrder: "original",
 			MaxTitleLength:   100,
 			MaxPathLength:    240,
-			FirstNameOrder:   false, // Default to LastName FirstName (Japanese naming convention)
+			FirstNameOrder:   false,
 		},
 		Operation: OutputOperationConfig{
 			OperationMode:           "",
-			RenameFile:              true,       // Rename files by default
-			AllowRevert:             false,      // Opt-in: revert is disabled by default for safety
-			GroupActress:            false,      // Don't group actresses by default
-			GroupActressMin:         2,          // Default: group when >= 2 actresses (preserves "more than 1" behavior)
-			GroupActressName:        "@Group",   // Default group name when group_actress is enabled
-			GroupUnknownActressName: "@Unknown", // Default unknown-actress name when group_actress is enabled and the actress list is empty or unknown
+			RenameFile:              true,
+			AllowRevert:             false,
+			GroupActress:            false,
+			GroupActressMin:         2,
+			GroupActressName:        "@Group",
+			GroupUnknownActressName: "@Unknown",
 			MoveSubtitles:           false,
 			MoveFiles:               false,
 			SubtitleExtensions:      []string{".srt", ".ass", ".ssa", ".smi", ".vtt"},
@@ -265,8 +247,8 @@ func defaultOutputConfig() OutputConfig {
 		MediaFormat: OutputMediaFormatConfig{
 			PosterFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-poster.jpg",
 			PosterFallbackMode: "legacy",
-			MaxPosterHeight:    0, // No cap — preserve source resolution
-			MaxImageWidth:      0, // No limits — keep downloaded images as served
+			MaxPosterHeight:    0,
+			MaxImageWidth:      0,
 			MaxImageHeight:     0,
 			MaxImageSizeKB:     0,
 			ImageQuality:       85,
@@ -284,7 +266,7 @@ func defaultOutputConfig() OutputConfig {
 			DownloadExtrafanart: true,
 			DownloadTrailer:     true,
 			DownloadActress:     true,
-			DownloadTimeout:     120, // idle/stall timeout: abort if no bytes received for this duration (0 = no idle timeout)
+			DownloadTimeout:     120,
 			DownloadProxy: models.ProxyConfig{
 				Enabled: false,
 			},
@@ -292,7 +274,6 @@ func defaultOutputConfig() OutputConfig {
 	}
 }
 
-// defaultLoggingConfig returns the default logging configuration.
 func defaultLoggingConfig() LoggingConfig {
 	return LoggingConfig{
 		Level:      "info",
@@ -305,16 +286,11 @@ func defaultLoggingConfig() LoggingConfig {
 	}
 }
 
-// DefaultConfig returns the default configuration. Priorities and defaults are
-// injected by the caller so the config package has no dependency on scraperutil.
-// Pass nil for both to use the hardcoded fallbacks (suitable for structural
-// defaults that YAML unmarshaling immediately overrides).
+// DefaultConfig returns the default configuration.
 func DefaultConfig(priorities []string, defaults map[string]*models.ScraperSettings) *Config {
-	// Use injected priorities or fall back to hardcoded defaults.
 	if len(priorities) == 0 {
 		priorities = defaultScraperPriority
 	}
-	// Use injected defaults or fall back to empty map.
 	if defaults == nil {
 		defaults = make(map[string]*models.ScraperSettings)
 	}
@@ -339,7 +315,7 @@ func DefaultConfig(priorities []string, defaults map[string]*models.ScraperSetti
 		Database: DatabaseConfig{
 			Type:     "sqlite",
 			DSN:      "data/javinizer.db",
-			LogLevel: "silent", // Default: no SQL query logging
+			LogLevel: "silent",
 		},
 		Logging: defaultLoggingConfig(),
 		Performance: PerformanceConfig{
@@ -362,10 +338,6 @@ func DefaultConfig(priorities []string, defaults map[string]*models.ScraperSetti
 			ImageCacheTTLHours:        168,
 			ImageCacheMaxSizeMB:       512,
 		},
-		// VersionCheckStableOnly is intentionally omitted: its zero value (false)
-		// is the correct default (prereleases allowed). Existing configs that
-		// lack the field inherit false via decodeConfig's load-into-DefaultConfig,
-		// so no migration is required.
 		WebUI: webUIConfig{
 			DefaultReviewView: "grid-poster",
 			Favorites:         FavoritesConfig{Genre: []string{}},

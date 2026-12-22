@@ -9,8 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// PersistRevertedStatus persists a job's reverted status, retrying on
-// ErrStaleEnvelopeGeneration when concurrent envelope commits advance the row.
+// PersistRevertedStatus persists a job's reverted status, retrying on ErrStaleEnvelopeGeneration when concurrent envelope commits advance the row.
 func PersistRevertedStatus(ctx context.Context, repo database.JobRepositoryInterface, job *models.Job) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -35,8 +34,7 @@ func PersistRevertedStatus(ctx context.Context, repo database.JobRepositoryInter
 	}
 }
 
-// MarkJobReverted transitions job to JobStatusReverted with a current timestamp
-// and persists it via PersistRevertedStatus.
+// MarkJobReverted transitions job to JobStatusReverted with a current timestamp and persists it via PersistRevertedStatus.
 func MarkJobReverted(ctx context.Context, repo database.JobRepositoryInterface, job *models.Job) error {
 	now := time.Now()
 	job.Status = models.JobStatusReverted
@@ -44,8 +42,7 @@ func MarkJobReverted(ctx context.Context, repo database.JobRepositoryInterface, 
 	return PersistRevertedStatus(ctx, repo, job)
 }
 
-// HasPendingRevertOperations reports whether any operations for batchJobID
-// remain in applied or failed revert status.
+// HasPendingRevertOperations reports whether any operations for batchJobID remain in applied or failed revert status.
 func HasPendingRevertOperations(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, batchJobID string) (bool, error) {
 	appliedCount, err := repo.CountByBatchJobIDAndRevertStatus(ctx, batchJobID, models.RevertStatusApplied)
 	if err != nil {

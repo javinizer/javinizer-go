@@ -202,8 +202,7 @@ func (rt *ResultTracker) FindFilePathsForMovieID(movieID string) []string {
 	return cp
 }
 
-// FindMovieResultForMovieID returns the MovieResult for the primary file path
-// associated with a movie ID.
+// FindMovieResultForMovieID returns the MovieResult for the primary file path associated with a movie ID.
 func (rt *ResultTracker) FindMovieResultForMovieID(movieID string) (*MovieResult, error) {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
@@ -238,8 +237,7 @@ func (rt *ResultTracker) GetMovieResultsForMovieID(movieID string) []*MovieResul
 	return results
 }
 
-// GetFileMatchInfosForMovieID returns FileMatchInfo for all files associated
-// with a movie ID.
+// GetFileMatchInfosForMovieID returns FileMatchInfo for all files associated with a movie ID.
 func (rt *ResultTracker) GetFileMatchInfosForMovieID(movieID string) []models.FileMatchInfo {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
@@ -254,8 +252,7 @@ func (rt *ResultTracker) GetFileMatchInfosForMovieID(movieID string) []models.Fi
 	return infos
 }
 
-// GetFileResultByResultID returns the MovieResult and its file path for
-// a given stable ResultID (thread-safe).
+// GetFileResultByResultID returns the MovieResult and its file path for a given stable ResultID (thread-safe).
 func (rt *ResultTracker) GetFileResultByResultID(resultID string) (*MovieResult, string, bool) {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
@@ -269,8 +266,7 @@ func (rt *ResultTracker) GetFileResultByResultID(resultID string) (*MovieResult,
 	return nil, "", false
 }
 
-// SnapshotForStatus returns a point-in-time snapshot of result data alongside
-// progress counters.
+// SnapshotForStatus returns a point-in-time snapshot of result data alongside progress counters.
 func (rt *ResultTracker) SnapshotForStatus() (ResultSnapshot, ProgressSnapshot) {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()

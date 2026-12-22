@@ -19,9 +19,7 @@ var ErrMovieCreditSuppressed = errors.New("credit is suppressed; restore it expl
 // ErrMovieCreditUnverified requires candidates to be verified before attachment.
 var ErrMovieCreditUnverified = errors.New("actress must be verified before adding a user credit")
 
-// AddUserCredit adds an explicit, scrape-resistant credit without replacing the
-// movie's cast. Existing credits retain their display overrides and ordering.
-// This updates database render state only; it does not rewrite existing files.
+// AddUserCredit adds an explicit, scrape-resistant credit without replacing the movie's cast.
 func (r *MovieCreditRepository) AddUserCredit(ctx context.Context, movieID string, actressID uint) (*models.MovieCredit, error) {
 	movieID = strings.TrimSpace(movieID)
 	if movieID == "" || actressID == 0 {
@@ -31,9 +29,6 @@ func (r *MovieCreditRepository) AddUserCredit(ctx context.Context, movieID strin
 	err := retryOnLocked(func() error {
 		result = models.MovieCredit{}
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Acquire SQLite write admission before any lookup/snapshot. Unlike SELECT
-			// FOR UPDATE (ignored by SQLite), even a zero-row UPDATE holds the writer
-			// lock, preventing stale read/modify/write decisions across independent pools.
 			if err := tx.Exec("UPDATE movies SET content_id = content_id WHERE 0").Error; err != nil {
 				return err
 			}
@@ -95,7 +90,6 @@ func (r *MovieCreditRepository) AddUserCredit(ctx context.Context, movieID strin
 				if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
 					return err
 				}
-				// Return the committed operation's snapshot, not a post-commit re-read.
 				return tx.Preload("Actress").First(&result, credit.ID).Error
 			})
 		})
@@ -106,8 +100,6 @@ func (r *MovieCreditRepository) AddUserCredit(ctx context.Context, movieID strin
 	return &result, nil
 }
 
-// Preserve projection-only legacy cast members when introducing authoritative
-// credits. Existing credits (including suppression/override state) are untouched.
 func preserveLegacyCastCreditsTx(tx *gorm.DB, contentID string) error {
 	var actresses []models.Actress
 	if err := tx.Model(&models.Actress{}).

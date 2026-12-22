@@ -23,8 +23,6 @@ func directoryIdentityMatches(fs afero.Fs, path string, info os.FileInfo, move *
 	return ok && dev == move.Device && ino == move.Inode
 }
 
-// A directory inverse is independent of primary filenames. Only the admitted
-// directory object can authorize recovery, including when both aliases vanished.
 func (r *Reverter) residentDirectoryLocation(move *models.DirectoryMove) (string, error) {
 	lst, ok := r.fs.(afero.Lstater)
 	if !ok {
@@ -43,8 +41,6 @@ func (r *Reverter) residentDirectoryLocation(move *models.DirectoryMove) (string
 			found = path
 			continue
 		}
-		// Reservation files can remain from a pre-take crash; they are not the
-		// directory. An occupied original always blocks compensation.
 		if path == move.Original {
 			return "", fmt.Errorf("directory recovery destination conflict: %s", path)
 		}
@@ -61,8 +57,6 @@ func (r *Reverter) restoreResidentDirectory(ctx context.Context, op *models.Batc
 		return err
 	}
 	scratch := filepath.Join(filepath.Dir(source), ".javinizer-directory-"+rand.Text())
-	// Record the recovery scratch name before the filesystem can consume the
-	// directory. Interrupted Undo is recoverable through the same identity.
 	release := fsutil.SharedJournalLocks().Acquire(strconv.Itoa(int(op.ID)))
 	err = r.batchFileOpRepo.UpdateJournalInTx(ctx, op.ID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
 		ledger, err := models.ParseGeneratedFiles(current.GeneratedFiles)
@@ -123,8 +117,6 @@ func remapResidentDirectoryPath(move *models.DirectoryMove, path string) string 
 	return path
 }
 
-// Recovery proofs travel with their directory, including on a resumed Undo
-// after the directory inverse completed but artifact cleanup did not.
 func remapResidentDirectoryLedger(ledger *models.GeneratedFilesJSON) {
 	if ledger.DirectoryMove == nil {
 		return
@@ -145,9 +137,6 @@ func remapResidentDirectoryLedger(ledger *models.GeneratedFilesJSON) {
 	}
 }
 
-// residentCleanupAliasBoundary accepts an alternate spelling only when each
-// traversed component is a real directory and one is the exact stop object.
-// It grants no file ownership and never expands cleanup above that object.
 func residentCleanupAliasBoundary(fs afero.Fs, dir, stop string) string {
 	if filepath.Clean(stop) == "." {
 		return ""

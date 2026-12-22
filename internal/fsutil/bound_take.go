@@ -1,19 +1,5 @@
 package fsutil
 
-// Take-aside moves a verified object onto a reserved scratch name before a
-// destructive pathname step so foreign bytes are never overwritten or unlinked:
-//
-//  1. The caller reserves scratch O_EXCL and captures its Claim identity.
-//  2. TakeAside re-proves the reservation, vacates it no-replace to a fresh
-//     crypto-claimed name, re-proves the vacated claim, publishes src onto
-//     scratch no-replace, re-proves src at scratch via Prove, and drops the
-//     vacated placeholder claim-bound.
-//  3. BoundAside.Unlink vacates the proven object a second time onto a fresh
-//     crypto-claimed terminal name, re-binds it there, and unlinks only the
-//     terminal name.
-//
-// All compensations use PublishNoReplace so racing claimants stay byte-intact.
-
 import (
 	cryptorand "crypto/rand"
 	"encoding/hex"
@@ -27,35 +13,24 @@ import (
 	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
-// ErrTakeAsideForeign indicates a take-aside object or reservation failed its
-// identity proof; the foreign occupant is preserved byte-intact.
+// ErrTakeAsideForeign indicates a take-aside object or reservation failed its identity proof; the foreign occupant is preserved byte-intact.
 var ErrTakeAsideForeign = errors.New("take-aside object failed the identity proof — foreign bytes preserved")
 
-// ErrTakeAsideVanished indicates a take-aside scratch or vacated name was
-// unexpectedly empty at a binding check (indeterminate, not a completed unlink).
+// ErrTakeAsideVanished indicates a take-aside scratch or vacated name was unexpectedly empty at a binding check (indeterminate, not a completed unlink).
 var ErrTakeAsideVanished = errors.New("take-aside object vanished before its bound operation completed")
 
-// ErrTakeAsideRestoreFailed indicates a no-replace compensation move could not
-// restore src or scratch; the displaced object stays recoverable at its aside name.
+// ErrTakeAsideRestoreFailed indicates a no-replace compensation move could not restore src or scratch; the displaced object stays recoverable at its aside name.
 var ErrTakeAsideRestoreFailed = errors.New("take-aside compensation could not restore the source name no-replace")
 
 // TakeAsideSpec carries the inputs for one TakeAside call.
 type TakeAsideSpec struct {
-	// FS is the filesystem used for all lookups, moves, and removals.
-	FS afero.Fs
-	// Src is the path whose currently named object is taken aside.
-	Src string
-	// Scratch is the sibling name reserved O_EXCL by the caller.
+	FS      afero.Fs
+	Src     string
 	Scratch string
-	// Claim is the scratch reservation's pre-close handle Stat, re-proven
-	// before vacating scratch.
-	Claim os.FileInfo
-	// Prove verifies the object moved to Scratch matches what the caller
-	// verified at Src; nil accepts it, errors are wrapped.
-	Prove func(moved os.FileInfo) error
+	Claim   os.FileInfo
+	Prove   func(moved os.FileInfo) error
 }
 
-// asideLstat looks up name without following a final symlink when FS supports Lstater.
 func asideLstat(fs afero.Fs, name string) (os.FileInfo, error) {
 	if ls, ok := fs.(afero.Lstater); ok {
 		info, _, err := ls.LstatIfPossible(name)
@@ -64,10 +39,6 @@ func asideLstat(fs afero.Fs, name string) (os.FileInfo, error) {
 	return fs.Stat(name)
 }
 
-// asideSameObject reports whether cur still names expect: regular non-symlink,
-// matching dev/inode when both sides expose them, and matching size and mtime.
-// Strong keys cannot ride a FileInfo wrapper because Go 1.27's os.SameFile
-// type-asserts the concrete *os.fileStat.
 func asideSameObject(cur, expect os.FileInfo) bool {
 	if cur == nil || expect == nil || cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() {
 		return false
@@ -80,15 +51,10 @@ func asideSameObject(cur, expect os.FileInfo) bool {
 	return cur.Size() == expect.Size() && cur.ModTime().Equal(expect.ModTime())
 }
 
-// takeAsideVacClaimTries bounds vacated-name reservation retries on collision.
 const takeAsideVacClaimTries = 64
 
-// takeAsideVacRandReader supplies entropy for vacated-name tokens (overridable in tests).
 var takeAsideVacRandReader io.Reader = cryptorand.Reader
 
-// claimTakeAsideVacName reserves scratch+".vac."+token O_EXCL and returns its
-// pre-close handle Stat. If Stat fails the file is retained because its identity
-// is unproven; if Close fails it is released identity-bound.
 func claimTakeAsideVacName(fs afero.Fs, scratch string) (string, os.FileInfo, error) {
 	for attempt := 0; attempt < takeAsideVacClaimTries; attempt++ {
 		var token [16]byte
@@ -101,13 +67,11 @@ func claimTakeAsideVacName(fs afero.Fs, scratch string) (string, os.FileInfo, er
 		case rerr == nil:
 			info, serr := reservation.Stat()
 			if serr != nil {
-				// Identity is unproven, so retain the file rather than risk removing foreign bytes.
 				_ = reservation.Close()
 				logging.Warnf("take-aside vacated reservation %s left in place — its identity could not be proven (%v); manual cleanup advised", candidate, serr)
 				return "", nil, fmt.Errorf("stat take-aside vacated reservation %s: %w", candidate, serr)
 			}
 			if cerr := reservation.Close(); cerr != nil {
-				// Identity was captured; release only if it still matches.
 				if relErr := releaseTakeAsideVacClaim(fs, candidate, info); relErr != nil {
 					logging.Warnf("take-aside vacated reservation %s close-failure cleanup refused — the occupant no longer provably names our claimed placeholder (%v); left byte-intact for manual cleanup", candidate, relErr)
 				}
@@ -123,10 +87,7 @@ func claimTakeAsideVacName(fs afero.Fs, scratch string) (string, os.FileInfo, er
 	return "", nil, fmt.Errorf("take-aside vacated names exhausted for %s after %d attempts", scratch, takeAsideVacClaimTries)
 }
 
-// releaseTakeAsideVacClaim removes the claimed vacated placeholder only if it
-// still matches vacClaim, leaving any foreign swap byte-intact.
 func releaseTakeAsideVacClaim(fs afero.Fs, vacName string, vacClaim os.FileInfo) error {
-	// Re-bind twice at syscall adjacency (cannot call Unlink because Unlink calls back here).
 	cur, lerr := asideLstat(fs, vacName)
 	switch {
 	case os.IsNotExist(lerr):
@@ -152,8 +113,6 @@ func releaseTakeAsideVacClaim(fs afero.Fs, vacName string, vacClaim os.FileInfo)
 	return nil
 }
 
-// dropVacatedReservation removes the vacated placeholder via UnlinkVerified
-// after confirming it still matches claim; mismatches warn and leave it intact.
 func dropVacatedReservation(fs afero.Fs, vacName string, claim os.FileInfo) {
 	cur, lerr := asideLstat(fs, vacName)
 	switch {
@@ -163,7 +122,6 @@ func dropVacatedReservation(fs afero.Fs, vacName string, claim os.FileInfo) {
 		logging.Warnf("take-aside vacated reservation cleanup of %s refused — the occupant no longer provably names the claimed placeholder; left byte-intact for manual cleanup", vacName)
 		return
 	}
-	// Route through UnlinkVerified to avoid a verify→Remove pathname swap window.
 	if uerr := UnlinkVerified(fs, vacName, claim); uerr != nil {
 		if errors.Is(uerr, ErrTakeAsideVanished) {
 			return
@@ -172,15 +130,12 @@ func dropVacatedReservation(fs afero.Fs, vacName string, claim os.FileInfo) {
 	}
 }
 
-// dropClaimedReservation removes name only if it still matches claim.
 func dropClaimedReservation(fs afero.Fs, name string, claim os.FileInfo) {
 	if cur, lerr := asideLstat(fs, name); lerr == nil && asideSameObject(cur, claim) {
 		_ = fs.Remove(name)
 	}
 }
 
-// vacRestoreOrDrop moves vacName back onto scratch no-replace and drops the
-// restored reservation claim-bound, joining ErrTakeAsideRestoreFailed on failure.
 func vacRestoreOrDrop(fs afero.Fs, scratch, vacName string, claim os.FileInfo, err error) error {
 	if back := PublishNoReplace(fs, vacName, scratch); back != nil {
 		return errors.Join(err, fmt.Errorf("%w: scratch %s occupied or indeterminate — the vacated object stays recoverable at %s: %v", ErrTakeAsideRestoreFailed, scratch, vacName, back))
@@ -201,12 +156,7 @@ type BoundAside struct {
 // Scratch returns the reserved scratch name.
 func (h *BoundAside) Scratch() string { return h.scratch }
 
-// TakeAside re-proves Scratch against Claim, vacates the reservation no-replace
-// onto a fresh crypto-claimed name, publishes Src onto the freed Scratch
-// no-replace, verifies the moved object with Prove, and drops the vacated
-// placeholder claim-bound. All failure compensations move objects back
-// no-replace, returning ErrTakeAsideForeign, ErrTakeAsideVanished, or joining
-// ErrTakeAsideRestoreFailed without overwriting foreign occupants.
+// TakeAside re-proves Scratch against Claim, vacates the reservation no-replace onto a fresh crypto-claimed name, publishes Src onto the freed Scratch no-replace, verifies the moved object with Prove, and drops the vacated placeholder claim-bound.
 func TakeAside(spec TakeAsideSpec) (*BoundAside, error) {
 	reservation, rerr := asideLstat(spec.FS, spec.Scratch)
 	switch {
@@ -215,7 +165,6 @@ func TakeAside(spec TakeAsideSpec) (*BoundAside, error) {
 	case !asideSameObject(reservation, spec.Claim):
 		return nil, fmt.Errorf("take-aside reservation %s no longer names the claimed placeholder — foreign reservation swap: %w", spec.Scratch, ErrTakeAsideForeign)
 	}
-	// Vacate the reservation itself no-replace so any swapped-in plant is preserved.
 	vacName, vacClaim, cerr := claimTakeAsideVacName(spec.FS, spec.Scratch)
 	if cerr != nil {
 		dropClaimedReservation(spec.FS, spec.Scratch, spec.Claim)
@@ -276,8 +225,7 @@ func (h *BoundAside) restoreOrJoinVac(vacName string, claim os.FileInfo, err err
 	return vacRestoreOrDrop(h.fs, h.scratch, vacName, claim, h.restoreOrJoin(err))
 }
 
-// Restore moves the taken-aside object back onto src via PublishNoReplace,
-// returning ErrTakeAsideRestoreFailed on failure. Idempotent once restored or unlinked.
+// Restore moves the taken-aside object back onto src via PublishNoReplace, returning ErrTakeAsideRestoreFailed on failure.
 func (h *BoundAside) Restore() error {
 	if !h.moved {
 		return nil
@@ -289,11 +237,7 @@ func (h *BoundAside) Restore() error {
 	return nil
 }
 
-// Unlink removes the proven held object by vacating it onto a fresh
-// crypto-claimed terminal name, re-binding it there, and unlinking only the
-// terminal name (closing the scratch verify→Remove window). ENOENT counts as
-// success because the object is already gone; foreign substitutions or failed
-// removes rewind to scratch no-replace without unlinking anything.
+// Unlink removes the proven held object by vacating it onto a fresh crypto-claimed terminal name, re-binding it there, and unlinking only the terminal name (closing the scratch verify→Remove window).
 func (h *BoundAside) Unlink() error {
 	if !h.moved || h.held == nil {
 		return nil
@@ -316,7 +260,6 @@ func (h *BoundAside) Unlink() error {
 		return relErr
 	}
 	if pubErr := PublishNoReplace(h.fs, h.scratch, vacName); pubErr != nil {
-		// Treat ErrPublishCompleted as refusal: hard-link fallback may leave both names linked.
 		return fmt.Errorf("bound unlink's terminal vacate of %s onto %s refused — every occupant preserved byte-intact: %w", h.scratch, vacName, pubErr)
 	}
 	terminal, terr := asideLstat(h.fs, vacName)
@@ -340,8 +283,6 @@ func (h *BoundAside) Unlink() error {
 	return nil
 }
 
-// rerideTerminal rewinds the terminal object back onto scratch no-replace;
-// on refusal it joins ErrTakeAsideRestoreFailed and marks the hold unmoved.
 func (h *BoundAside) rerideTerminal(vacName string, err error) error {
 	if back := PublishNoReplace(h.fs, vacName, h.scratch); back != nil {
 		h.moved = false
@@ -350,10 +291,7 @@ func (h *BoundAside) rerideTerminal(vacName string, err error) error {
 	return err
 }
 
-// UnlinkVerified removes name only after vacating it no-replace to a fresh
-// crypto-claimed terminal sibling and re-binding it against verified. ENOENT
-// returns ErrTakeAsideVanished, mismatches return ErrTakeAsideForeign, and
-// failed rewinds join ErrTakeAsideRestoreFailed.
+// UnlinkVerified removes name only after vacating it no-replace to a fresh crypto-claimed terminal sibling and re-binding it against verified.
 func UnlinkVerified(fs afero.Fs, name string, verified os.FileInfo) error {
 	terminal, termClaim, cerr := claimTakeAsideVacName(fs, name)
 	if cerr != nil {
@@ -386,8 +324,7 @@ func UnlinkVerified(fs afero.Fs, name string, verified os.FileInfo) error {
 	return nil
 }
 
-// UnlinkVerifiedInstall is UnlinkVerified for identities whose publish carried
-// a strong kernel key.
+// UnlinkVerifiedInstall is UnlinkVerified for identities whose publish carried a strong kernel key.
 func UnlinkVerifiedInstall(fs afero.Fs, name string, verified *BoundInstallIdentity) error {
 	if verified == nil || verified.FileInfo() == nil {
 		return fmt.Errorf("bound install unlink of %s requires the identity its publish produced", name)
@@ -428,11 +365,7 @@ func UnlinkVerifiedInstall(fs afero.Fs, name string, verified *BoundInstallIdent
 	return nil
 }
 
-// ObserveVerifiedInstall confirms name still addresses the object a verified
-// publish installed. Absence or indeterminate lookup returns ErrPublishCompleted
-// (inconclusive, never silently uninstalled); non-regular or diverging occupants
-// join ErrPublishSuccessorUnproven and ErrPublishCompleted so callers retain
-// the occupant without adopting or arming rollback against it.
+// ObserveVerifiedInstall confirms name still addresses the object a verified publish installed.
 func ObserveVerifiedInstall(fs afero.Fs, name string, installed *BoundInstallIdentity) (os.FileInfo, error) {
 	if installed == nil || installed.FileInfo() == nil && installed.LinkTarget() == "" {
 		return nil, fmt.Errorf("bound install observation of %s requires the identity its publish produced", name)
@@ -462,7 +395,6 @@ func ObserveVerifiedInstall(fs afero.Fs, name string, installed *BoundInstallIde
 		return cur, nil
 	}
 	if cur.Mode()&os.ModeSymlink != 0 || !cur.Mode().IsRegular() {
-		// Reject non-regular occupants so unbound confirmation cannot adopt or unlink a planted link.
 		return nil, errors.Join(
 			fmt.Errorf("%w: %s no longer names a regular-file object of this operation's install (mode %v) — the occupant is an explicitly unproven successor, retained byte-intact (never adopted as installed output)", ErrPublishSuccessorUnproven, name, cur.Mode()),
 			fmt.Errorf("%w: this operation's own installed bytes may still stand elsewhere under another name", ErrPublishCompleted),
@@ -503,8 +435,6 @@ func sameBoundInstallObject(fs afero.Fs, name string, cur os.FileInfo, installed
 	return cur.Size() == info.Size() && cur.ModTime().Equal(info.ModTime()), nil
 }
 
-// rerideBoundUnlink rewinds terminal back onto name no-replace after a doubt
-// leg, joining ErrTakeAsideRestoreFailed if the rewind fails.
 func rerideBoundUnlink(fs afero.Fs, terminal, name string, err error) error {
 	if back := PublishNoReplace(fs, terminal, name); back != nil {
 		return errors.Join(err, fmt.Errorf("%w: %s re-claimed or indeterminate — the terminal object stays recoverable at %s: %v", ErrTakeAsideRestoreFailed, name, terminal, back))

@@ -38,25 +38,21 @@ func newScanAndMatchOrchestrator(s scanner.ScannerInterface, scanCfg scanner.Con
 	}
 }
 
-// Execute runs the scan + match + multipart validation pipeline.
 func (o *scanAndMatchOrchImpl) Execute(ctx context.Context, cmd ScanAndMatchCmd) (*ScanAndMatchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	// Validate required inputs.
 	if cmd.Directory == "" {
 		return nil, fmt.Errorf("directory is required for scan and match")
 	}
 
-	// Apply timeout if specified.
 	if cmd.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(cmd.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
 
-	// Use the pre-built scanner, or construct one as fallback.
 	scan := o.scanner
 	if scan == nil {
 		if o.fs == nil {
@@ -66,13 +62,11 @@ func (o *scanAndMatchOrchImpl) Execute(ctx context.Context, cmd ScanAndMatchCmd)
 		scan = scanner.NewScanner(o.fs, &scanConfig)
 	}
 
-	// Determine max files limit.
 	maxFiles := cmd.MaxFiles
 	if maxFiles == 0 {
 		maxFiles = o.maxFilesPerScan
 	}
 
-	// Execute scan.
 	var scanResult *scanner.ScanResult
 	var err error
 
@@ -86,10 +80,8 @@ func (o *scanAndMatchOrchImpl) Execute(ctx context.Context, cmd ScanAndMatchCmd)
 		return nil, fmt.Errorf("scan failed: %w", err)
 	}
 
-	// Match results using the orchestrator's matcher.
 	var matchResults []matcher.MatchResult
 	if o.matcher != nil {
-		// scanResult.Files is already []models.FileMatchInfo
 		matchResults = o.matcher.Match(scanResult.Files)
 		matchResults = matcher.ValidateMultipartInDirectory(matchResults)
 	} else {
@@ -100,15 +92,13 @@ func (o *scanAndMatchOrchImpl) Execute(ctx context.Context, cmd ScanAndMatchCmd)
 		}
 	}
 
-	// Build result.
 	result := &ScanAndMatchResult{
 		Skipped:      scanResult.SkippedCount,
 		SkippedPaths: scanResult.Skipped,
 		TimedOut:     scanResult.TimedOut,
 	}
 
-	// Build models.FileMatchInfo slice from scan + match results.
-	matchMap := make(map[string]int) // path -> index in matchResults
+	matchMap := make(map[string]int)
 	for i, mr := range matchResults {
 		matchMap[mr.File.Path] = i
 	}
@@ -133,9 +123,6 @@ func (o *scanAndMatchOrchImpl) Execute(ctx context.Context, cmd ScanAndMatchCmd)
 	return result, nil
 }
 
-// noOpScanAndMatchOrchestrator returns an error when ScanAndMatch is called on a Workflow
-// that was not configured for scanning.
-// Per T-098-03: returns error (not silent success) — callers detect misconfiguration.
 type noOpScanAndMatchOrchestrator struct{}
 
 var _ scanAndMatchOrchestrator = (*noOpScanAndMatchOrchestrator)(nil)

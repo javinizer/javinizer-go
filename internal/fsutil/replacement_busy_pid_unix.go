@@ -17,9 +17,6 @@ func replacementProbePIDAliveAwarePlatform(pid int) replacementPIDLiveness {
 	return replacementProcessLiveness(pid)
 }
 
-// replacementProcessLiveness keeps POSIX probe outcomes distinct: ESRCH is a
-// proof that the process is gone, while other inspection failures are
-// undecidable and may use the classifier's age fallback.
 func replacementProcessLiveness(pid int) replacementPIDLiveness {
 	if pid <= 0 {
 		return replacementPIDDead

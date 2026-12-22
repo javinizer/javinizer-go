@@ -51,8 +51,7 @@ func IsDuplicateKey(err error) bool {
 	return false
 }
 
-// WrapDuplicateKey wraps duplicate-key errors with ErrDuplicateKey while
-// preserving original context, otherwise returns err unchanged.
+// WrapDuplicateKey wraps duplicate-key errors with ErrDuplicateKey while preserving original context, otherwise returns err unchanged.
 func WrapDuplicateKey(err error) error {
 	if !IsDuplicateKey(err) {
 		return err

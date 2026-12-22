@@ -11,16 +11,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-// MediaPathResolver computes media file paths (poster, fanart, trailer, screenshots)
-// without downloading. Both the preview orchestrator and the downloader use this
-// to ensure consistent naming: template → fallback → sanitize → join.
+// MediaPathResolver computes media file paths (poster, fanart, trailer, screenshots) without downloading.
 type MediaPathResolver struct {
 	cfg    organizer.MediaFormatConfig
 	engine template.EngineInterface
 }
 
-// NewMediaPathResolver creates a resolver that computes media file paths
-// using the given format config and template engine.
+// NewMediaPathResolver creates a resolver that computes media file paths using the given format config and template engine.
 func NewMediaPathResolver(cfg organizer.MediaFormatConfig, engine template.EngineInterface) *MediaPathResolver {
 	if engine == nil {
 		engine = template.NewEngine()
@@ -28,15 +25,6 @@ func NewMediaPathResolver(cfg organizer.MediaFormatConfig, engine template.Engin
 	return &MediaPathResolver{cfg: cfg, engine: engine}
 }
 
-// resolveMediaPath computes a media filename using the template → fallback →
-// sanitize → second-fallback pattern shared by poster, fanart, and trailer
-// resolution. If the template format is empty or fails, it falls back to
-// "{id}-{fallbackSuffix}" with the given extension. After sanitization, if
-// the result is still empty, it uses a sanitized ID as the base.
-//
-// If templateExt is non-empty and the template produced a result that lacks a
-// file extension, the extension is appended. This handles the trailer case
-// where the template may produce a basename without the correct extension.
 func (r *MediaPathResolver) resolveMediaPath(format string, ctx *template.Context, fallbackID string, fallbackSuffix string, fallbackExt string, templateExt string) string {
 	fileName, err := r.engine.Execute(format, ctx)
 	templateProduced := err == nil && fileName != ""
@@ -53,7 +41,6 @@ func (r *MediaPathResolver) resolveMediaPath(format string, ctx *template.Contex
 		fileName = fmt.Sprintf("%s-%s%s", sanitizedID, fallbackSuffix, fallbackExt)
 	}
 
-	// If the template produced the filename and it lacks an extension, append one.
 	if templateProduced && templateExt != "" && filepath.Ext(fileName) == "" {
 		fileName += templateExt
 	}
@@ -61,8 +48,6 @@ func (r *MediaPathResolver) resolveMediaPath(format string, ctx *template.Contex
 	return fileName
 }
 
-// joinPath joins the filename with the folder path, returning just the
-// filename if folderPath is empty.
 func joinPath(folderPath string, fileName string) string {
 	if folderPath == "" {
 		return fileName
@@ -87,22 +72,16 @@ func (r *MediaPathResolver) resolveImagePath(format, suffix string, movie *model
 }
 
 // ResolvePosterPath computes the poster filename and joins it with folderPath.
-// Returns empty string if downloadEnabled is false.
-// If fileResults contains a valid entry, its multipart info overrides ctx.
 func (r *MediaPathResolver) ResolvePosterPath(movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
 	return r.resolveImagePath(r.cfg.PosterFormat, "poster", movie, fileResults, downloadEnabled, ctx, folderPath)
 }
 
 // ResolveFanartPath computes the fanart/cover filename and joins it with folderPath.
-// Returns empty string if downloadEnabled is false.
-// If fileResults contains a valid entry, its multipart info overrides ctx.
 func (r *MediaPathResolver) ResolveFanartPath(movie *models.Movie, fileResults []models.FileMatchInfo, downloadEnabled bool, ctx *template.Context, folderPath string) string {
 	return r.resolveImagePath(r.cfg.FanartFormat, "fanart", movie, fileResults, downloadEnabled, ctx, folderPath)
 }
 
 // ResolveTrailerPath computes the trailer filename and joins it with folderPath.
-// Returns empty string if downloadEnabled is false or the movie has no trailer URL.
-// The file extension is derived from the trailer URL (defaulting to .mp4).
 func (r *MediaPathResolver) ResolveTrailerPath(movie *models.Movie, downloadEnabled bool, ctx *template.Context, folderPath string) string {
 	if !downloadEnabled {
 		return ""
@@ -145,7 +124,6 @@ func isSafeASCIIExt(ext string) bool {
 }
 
 // ResolveScreenshotNames computes screenshot filenames (without directory).
-// Returns empty slice if downloadEnabled is false or the movie has no screenshots.
 func (r *MediaPathResolver) ResolveScreenshotNames(movie *models.Movie, downloadEnabled bool, ctx *template.Context) []string {
 	screenshots := []string{}
 	if !downloadEnabled || len(movie.Screenshots) == 0 {
@@ -183,9 +161,6 @@ type screenshotDownload struct {
 	url, filename string
 }
 
-// planScreenshotDownloads resolves each destination beside its source before
-// any download starts. The preview resolves names with the same naming rule
-// without allocating the pairing it does not need.
 func (r *MediaPathResolver) planScreenshotDownloads(movie *models.Movie, ctx *template.Context) []screenshotDownload {
 	downloads := make([]screenshotDownload, len(movie.Screenshots))
 	for i, url := range movie.Screenshots {

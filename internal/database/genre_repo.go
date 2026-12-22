@@ -22,8 +22,7 @@ func newGenreRepository(db *DB) *GenreRepository {
 	}
 }
 
-// FindOrCreate returns the existing genre with the given name, or creates
-// one when none exists.
+// FindOrCreate returns the existing genre with the given name, or creates one when none exists.
 func (r *GenreRepository) FindOrCreate(ctx context.Context, name string) (*models.Genre, error) {
 	var genre models.Genre
 	err := r.GetDB().WithContext(ctx).FirstOrCreate(&genre, models.Genre{Name: name}).Error

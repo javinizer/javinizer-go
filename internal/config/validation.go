@@ -14,10 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/ssrf"
 )
 
-// validateUILanguage checks that lang is "auto" or a syntactically valid BCP 47
-// tag. It does NOT reject unsupported-but-valid tags: runtimes resolve an exact
-// supported tag, then a supported base language, then English. Empty is treated
-// as "auto" for backward compatibility with old configs lacking the field.
 func validateUILanguage(lang string) error {
 	lang = strings.TrimSpace(lang)
 	if lang == "" || strings.EqualFold(lang, "auto") {
@@ -29,23 +25,14 @@ func validateUILanguage(lang string) error {
 	return nil
 }
 
-// ConfigWarning represents a non-blocking validation warning about a
-// potentially misconfigured setting. Warnings are surfaced via the API
-// and WebUI but do not block config loading or scraping.
+// ConfigWarning represents a non-blocking validation warning about a potentially misconfigured setting.
 type ConfigWarning struct {
 	Field    string   `json:"field"`
 	Scrapers []string `json:"scrapers"`
 	Message  string   `json:"message"`
 }
 
-// ValidatePriorityOverrides checks per-field metadata priority overrides
-// and returns warnings when an override points exclusively at scrapers
-// that are all disabled. A warning is generated only when ALL known
-// scrapers in the override are disabled (if at least one is enabled, the
-// field can still get data). Unknown scrapers (not in Overrides) are
-// skipped — they may be registered later. The __skip__ sentinel and
-// empty [] overrides are also skipped (intentional suppression / inherit
-// global). Results are sorted by field name for deterministic ordering.
+// ValidatePriorityOverrides checks per-field metadata priority overrides and returns warnings when an override points exclusively at scrapers that are all disabled.
 func ValidatePriorityOverrides(cfg *Config) []ConfigWarning {
 	if cfg == nil || cfg.Metadata.Priority.Fields == nil {
 		return nil
@@ -63,7 +50,6 @@ func ValidatePriorityOverrides(cfg *Config) []ConfigWarning {
 		if len(scrapers) == 0 {
 			continue
 		}
-		// Skip exact __skip__ sentinel.
 		if len(scrapers) == 1 && scrapers[0] == "__skip__" {
 			continue
 		}
@@ -102,7 +88,6 @@ func ValidatePriorityOverrides(cfg *Config) []ConfigWarning {
 	return warnings
 }
 
-// validateHTTPBaseURL validates that a URL has an http or https scheme and a host.
 func validateHTTPBaseURL(path, raw string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -114,15 +99,11 @@ func validateHTTPBaseURL(path, raw string) error {
 	return nil
 }
 
-// validateProxyProfileConfig is the internal implementation for ValidateProxyProfiles.
 func validateProxyProfileConfig(c *Config) error {
 	if c == nil {
 		return nil
 	}
 
-	// Ensure Overrides is populated before validation.
-	// This must be called here (not just in Validate()) so that direct calls
-	// to validateProxyProfileConfig pick up any flat config modifications.
 	if c.Scrapers.Overrides == nil {
 		c.Scrapers.Normalize()
 	}
@@ -139,13 +120,10 @@ func validateProxyProfileConfig(c *Config) error {
 		}
 	}
 
-	// CONF-04: Generic scraper proxy profile validation — iterates Overrides map.
-	// NO hardcoded scraper-name branches.
 	if err := c.validateScraperProxyProfiles(); err != nil {
 		return err
 	}
 
-	// Validate output.download_proxy (not a scraper, special case)
 	if c.Output.Download.DownloadTimeout < 0 {
 		return fmt.Errorf("output.download_timeout must be >= 0 (0 = no idle timeout, rely on worker context)")
 	}
@@ -156,10 +134,7 @@ func validateProxyProfileConfig(c *Config) error {
 	return nil
 }
 
-// validateScraperProxyProfiles validates per-scraper proxy configuration.
-// Uses c.Scrapers.Overrides map — NO hardcoded scraper-name branches.
 func (c *Config) validateScraperProxyProfiles() error {
-	// Always re-normalize to pick up any modifications.
 	c.Scrapers.Normalize()
 
 	for name, sc := range c.Scrapers.Overrides {
@@ -185,8 +160,6 @@ func validateProxyProfileRef(path string, proxyCfg *models.ProxyConfig, profiles
 		return nil
 	}
 
-	// enabled=true with empty profile means "inherit" mode - valid, no profile needed
-	// enabled=true with non-empty profile means "specific" mode - profile is required
 	if proxyCfg.Enabled && proxyCfg.Profile != "" {
 		if _, ok := profiles[proxyCfg.Profile]; !ok {
 			return fmt.Errorf("%s.profile references unknown profile %q", path, proxyCfg.Profile)
@@ -195,18 +168,12 @@ func validateProxyProfileRef(path string, proxyCfg *models.ProxyConfig, profiles
 	return nil
 }
 
-// ValidateProxyProfiles validates proxy profile configuration including global and
-// per-scraper proxy settings. It checks that enabled proxies reference existing profiles,
-// and that per-scraper proxy and download_proxy references are valid.
+// ValidateProxyProfiles validates proxy profile configuration including global and per-scraper proxy settings.
 func ValidateProxyProfiles(c *Config) error {
 	return validateProxyProfileConfig(c)
 }
 
-// ValidateScraperOverrides validates per-scraper overrides against their
-// effective (resolved) settings, so sparse overrides — including those
-// omitting `enabled` — are validated as the runtime will see them. Requires
-// Finalize to have populated per-scraper ValidateFns; without a resolver,
-// scraper-specific checks are skipped.
+// ValidateScraperOverrides validates per-scraper overrides against their effective (resolved) settings, so sparse overrides — including those omitting `enabled` — are validated as the runtime will see them.
 func ValidateScraperOverrides(c *Config) error {
 	if c == nil {
 		return nil
@@ -237,9 +204,6 @@ func ValidateScraperOverrides(c *Config) error {
 	return nil
 }
 
-// validateTranslationProviderExcludingCredentials checks provider structure but
-// allows credentials to be supplied later by runtime environment overrides.
-// When translation is disabled, all checks are skipped.
 func validateTranslationProviderExcludingCredentials(c *Config) error {
 	if c == nil {
 		return nil
@@ -344,16 +308,10 @@ func validateConfigExcludingTranslationCredentials(cfg *Config) error {
 	return validateTranslationProviderExcludingCredentials(cfg)
 }
 
-// validateConfigStructure runs the shared checks in their first-error order.
-// Callers must pass a clone: delegated scraper validators may normalize it.
-// Translation validation follows separately so persistence can omit credentials.
 func validateConfigStructure(cfg *Config) error {
-	// --- Structural / field-level checks ---
 
-	// Validate database settings
 	dbType := strings.ToLower(strings.TrimSpace(cfg.Database.Type))
 	if dbType == "" {
-		// Backward compatibility: treat empty type as sqlite default.
 		dbType = dbTypeSQLite
 	}
 	if dbType != dbTypeSQLite {
@@ -364,7 +322,6 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("database.dsn is required")
 	}
 
-	// Validate scraper timeouts
 	if cfg.Scrapers.TimeoutSeconds < 1 || cfg.Scrapers.TimeoutSeconds > 300 {
 		return fmt.Errorf("scrapers.timeout_seconds must be between 1 and 300")
 	}
@@ -372,12 +329,10 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("scrapers.request_timeout_seconds must be between 1 and 600")
 	}
 
-	// Validate FlareSolverr config (global)
 	if err := cfg.Scrapers.FlareSolverr.Validate("scrapers.flaresolverr"); err != nil {
 		return err
 	}
 
-	// Validate Browser config (global)
 	if err := cfg.Scrapers.Browser.Validate("scrapers.browser"); err != nil {
 		return err
 	}
@@ -385,10 +340,8 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("scrapers.trusted_media_cidrs: %w", err)
 	}
 
-	// Validate referer URL format
 	referer := strings.TrimSpace(cfg.Scrapers.Referer)
 	if referer == "" {
-		// Backward compatibility with old configs that omitted referer.
 		referer = dmmBaseURL
 	}
 	u, err := url.Parse(referer)
@@ -396,7 +349,6 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("scrapers.referer must be a valid http(s) URL with a host")
 	}
 
-	// Validate performance settings
 	if cfg.Performance.MaxWorkers < 1 || cfg.Performance.MaxWorkers > 100 {
 		return fmt.Errorf("performance.max_workers must be between 1 and 100")
 	}
@@ -407,8 +359,6 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("performance.update_interval must be between 10 and 5000")
 	}
 
-	// Validate update settings
-	// Allow 0 to mean "use default" (handled by DefaultConfig and migrations)
 	if cfg.System.VersionCheckIntervalHours != 0 && (cfg.System.VersionCheckIntervalHours < 1 || cfg.System.VersionCheckIntervalHours > 168) {
 		return fmt.Errorf("system.version_check_interval_hours must be between 1 and 168 (1 week), or 0 for default")
 	}
@@ -445,7 +395,6 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("logging.format must be one of: text, json")
 	}
 
-	// Validate logging rotation settings
 	if cfg.Logging.MaxSizeMB < 0 {
 		return fmt.Errorf("logging.max_size_mb must be >= 0")
 	}
@@ -464,15 +413,10 @@ func validateConfigStructure(cfg *Config) error {
 		}
 	}
 
-	// ui.language: "auto" or a syntactically valid BCP 47 tag. An unsupported
-	// but valid tag must not be rejected — runtimes fall back to English.
 	if err := validateUILanguage(cfg.UI.Language); err != nil {
 		return err
 	}
 
-	// Operation mode feeds workflow construction; a config typo must fail closed
-	// instead of silently defaulting to organize (which would run the wrong
-	// file-operation mode). Empty is allowed (defaults to organize elsewhere).
 	if rawMode := strings.TrimSpace(string(cfg.Output.Operation.OperationMode)); rawMode != "" {
 		if _, err := operationmode.ParseOperationMode(rawMode); err != nil {
 			return fmt.Errorf("output.operation_mode is invalid: %w", err)
@@ -513,8 +457,6 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("metadata.r18dev_dump.max_age_days must be non-negative")
 	}
 
-	// --- Cross-field validators ---
-
 	if err := ValidateOfflineScrapeEvidence(cfg.Metadata.OfflineScrapeEvidence); err != nil {
 		return err
 	}
@@ -538,8 +480,6 @@ func ValidateTranslationProvider(c *Config) error {
 	return validateTranslationProviderInternal(c)
 }
 
-// validateTranslationProviderInternal checks structure before credentials so
-// missing API keys never hide a malformed provider configuration.
 func validateTranslationProviderInternal(c *Config) error {
 	if err := validateTranslationProviderExcludingCredentials(c); err != nil {
 		return err
@@ -547,8 +487,6 @@ func validateTranslationProviderInternal(c *Config) error {
 	return validateTranslationCredentials(c)
 }
 
-// validateTranslationCredentials is the runtime-only tail. The provider's
-// structural settings must have been validated before calling it.
 func validateTranslationCredentials(c *Config) error {
 	t := c.Metadata.Translation
 	if !t.Enabled {
@@ -561,7 +499,6 @@ func validateTranslationCredentials(c *Config) error {
 	}
 	googleMode := models.GoogleMode(strings.ToLower(strings.TrimSpace(string(t.Google.Mode))))
 
-	// REGV-04: Validate API key presence at config time
 	switch provider {
 	case translationProviderOpenAI:
 		if strings.TrimSpace(t.OpenAI.APIKey) == "" {
@@ -572,12 +509,10 @@ func validateTranslationCredentials(c *Config) error {
 			return fmt.Errorf("metadata.translation.deepl.api_key is required when provider=deepl")
 		}
 	case "google": //nolint:goconst // provider key literal kept inline for readability
-		// Google free mode doesn't require API key; paid mode does
 		if googleMode == models.GoogleModePaid && strings.TrimSpace(t.Google.APIKey) == "" {
 			return fmt.Errorf("metadata.translation.google.api_key is required when provider=google and mode=paid")
 		}
 	case "openai-compatible":
-		// API key is optional for self-hosted endpoints
 	case "anthropic":
 		if strings.TrimSpace(t.Anthropic.APIKey) == "" {
 			return fmt.Errorf("metadata.translation.anthropic.api_key is required when provider=anthropic")
@@ -587,9 +522,6 @@ func validateTranslationCredentials(c *Config) error {
 	return nil
 }
 
-// scraperInPriority checks if a scraper name is in the scraper priority list.
-// If the priority list is empty, all scrapers are considered in priority
-// (the default order is applied by the registry at runtime).
 func scraperInPriority(priority []string, name string) bool {
 	if len(priority) == 0 {
 		return true

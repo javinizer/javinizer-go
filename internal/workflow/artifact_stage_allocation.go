@@ -15,8 +15,6 @@ import (
 	"github.com/spf13/afero"
 )
 
-// Stage on the filesystem selected by the real destination plan. Private
-// in-place execution never renames the staging directory into the library.
 func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, finalRoot string, cmd ApplyCmd, plan *organizer.OrganizePlan) (string, error) {
 	inPlace := cmd.OperationMode == operationmode.OperationModeInPlace || cmd.OperationMode == operationmode.OperationModeInPlaceNoRenameFolder
 	if cmd.Organize.Skip || (cmd.OperationMode != "" && cmd.OperationMode != operationmode.OperationModeOrganize && !inPlace) {
@@ -39,9 +37,6 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 	if !inPlace && (relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return "", fmt.Errorf("artifact staging destination is outside library: %s", plan.TargetDir)
 	}
-	// An already-organized, artifact-free operation need not write its movie
-	// folder. Preserve no-op applies to read-only folders without allowing
-	// this placement for any primary, subtitle, multipart, or metadata output.
 	if !cmd.Download && !cmd.GenerateNFO && plan.SourcePath != "" &&
 		(filepath.Clean(plan.SourcePath) == filepath.Clean(plan.TargetPath) ||
 			(inPlace && !cmd.Organize.MoveFiles && artifactSameRegularFile(o.fs, plan.SourcePath, plan.TargetPath))) {
@@ -52,8 +47,6 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 		hasSiblings := o.organizer != nil && len(o.organizer.PlanSubtitleMoves(plan)) != 0
 		for _, entry := range entries {
 			if !entry.IsDir() && isStagedArtifactVideoSibling(filepath.Base(plan.SourcePath), entry.Name()) {
-				// In-place copied multipart videos already at their final names
-				// are resident sources too; their verified publisher writes nothing.
 				source := filepath.Join(filepath.Dir(plan.SourcePath), entry.Name())
 				target := filepath.Join(plan.TargetDir, stagedArtifactSiblingName(filepath.Base(plan.SourcePath), filepath.Base(plan.TargetPath), entry.Name()))
 				if !inPlace || (filepath.Clean(source) != filepath.Clean(target) &&
@@ -70,15 +63,8 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 		}
 	}
 	if inPlace {
-		// The in-place strategy selects the existing source directory or a
-		// sibling beneath its existing parent. A retained source directory may
-		// itself be mounted, so its parent cannot determine rename compatibility.
 		return allocateArtifactStage(o.fs, plan.TargetDir)
 	}
-	// The movie folder or any existing ancestor can be a separate mount,
-	// even when the library root is writable and device IDs are equal.
-	// Stage in the deepest existing destination directory, without creating
-	// final folders before publication or falling back outside that mount.
 	for parent := filepath.Join(finalRoot, rel); parent != filepath.Clean(finalRoot); parent = filepath.Dir(parent) {
 		info, statErr := o.fs.Stat(parent)
 		if errors.Is(statErr, os.ErrNotExist) {
@@ -90,7 +76,6 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 		if !info.IsDir() {
 			return "", fmt.Errorf("artifact staging destination is not a directory: %s", parent)
 		}
-		// Also reap authenticated residue from earlier root-based allocation.
 		sweepArtifactStaging(o.fs, filepath.Dir(finalRoot))
 		sweepArtifactStaging(o.fs, finalRoot)
 		return allocateArtifactStageAt(o.fs, parent, "")
@@ -100,12 +85,8 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 
 func allocateArtifactStage(fs afero.Fs, finalRoot string) (string, error) {
 	parent := filepath.Dir(finalRoot)
-	// Reap authenticated residue from runs before this destination existed.
 	sweepArtifactStaging(fs, parent)
 	fallback := finalRoot
-	// An existing destination can be a mount point or a symlink into another
-	// filesystem even when its parent is writable. Stage within it first:
-	// equal device IDs alone do not rule out an EXDEV boundary at a bind mount.
 	if info, err := fs.Stat(finalRoot); err == nil && info.IsDir() {
 		fallback = ""
 		parent = finalRoot

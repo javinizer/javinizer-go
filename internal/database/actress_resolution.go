@@ -11,8 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// ResolutionOutcome reports how a scraped actress resolved against the
-// identity catalog.
+// ResolutionOutcome reports how a scraped actress resolved against the identity catalog.
 type ResolutionOutcome int
 
 // Resolution outcomes for a scraped actress against the identity catalog.
@@ -99,8 +98,6 @@ func findVerifiedByAliasTx(tx *gorm.DB, japaneseName, firstName, lastName string
 				matched = append(matched, a)
 				seenIDs[a.ID] = struct{}{}
 			case fl:
-				// Alias agrees only with the swapped field order; exact-order
-				// candidates win, so this is a fallback.
 				reversed = append(reversed, a)
 				seenIDs[a.ID] = struct{}{}
 			}
@@ -125,10 +122,6 @@ func findVerifiedByNameTx(tx *gorm.DB, japaneseName, firstName, lastName string)
 		return nil, err
 	}
 	targetJP := models.NormalizeActressNameKey(japaneseName)
-	// Older JavLibrary scrapes put native text into FirstName/LastName.
-	// Bridge only that layout for native JapaneseName-only input. Keep the
-	// original parser's first+last order and collect all owners below rather
-	// than preferring a legacy row over canonical or curated-alias evidence.
 	legacyNativeInput := hasJP && !hasFirst && !hasLast && strings.ContainsFunc(targetJP, func(r rune) bool {
 		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
 	})
@@ -147,9 +140,6 @@ func findVerifiedByNameTx(tx *gorm.DB, japaneseName, firstName, lastName string)
 			continue
 		}
 		if hasBoth {
-			// Exact field order always wins: two actresses can legitimately have
-			// swapped romanized parts, and matching both as equal would turn an
-			// unambiguous scrape into an ambiguous one.
 			storedLF := models.NormalizeActressNameKey(a.LastName + " " + a.FirstName)
 			storedFL := models.NormalizeActressNameKey(a.FirstName + " " + a.LastName)
 			switch {
@@ -170,7 +160,6 @@ func findVerifiedByNameTx(tx *gorm.DB, japaneseName, firstName, lastName string)
 		}
 	}
 	if len(matched) == 0 && len(reversed) > 0 {
-		// Only fall back to swapped romanized order when nothing matched exactly.
 		matched = reversed
 	}
 	return matched, nil
@@ -206,9 +195,6 @@ func findCandidateByNameEvidence(tx *gorm.DB, incoming *models.Actress, allowQua
 		return nil, gorm.ErrRecordNotFound
 	}
 
-	// Load the complete candidate set. A candidate may intentionally be keyless
-	// (positive DMM evidence), or its indexed primary key may differ while an
-	// alternate JP/LF/FL representation matches the incoming evidence.
 	var candidates []models.Actress
 	if err := tx.Where("verified = ?", false).Order("id").Find(&candidates).Error; err != nil {
 		return nil, err
@@ -230,8 +216,6 @@ func findCandidateByNameEvidence(tx *gorm.DB, incoming *models.Actress, allowQua
 		if !matched {
 			continue
 		}
-		// IDs are the identity boundary. Map assignment keeps the union
-		// deduplicated even if its query shape later gains overlapping arms.
 		matches[candidate.ID] = *candidate
 	}
 	if len(matches) > 1 {
@@ -339,9 +323,7 @@ func quarantinePositiveDMMNameMatchTx(tx *gorm.DB, scraped *models.Actress) (*mo
 	return candidate, ResolutionAmbiguous, nil
 }
 
-// ResolveActressIdentityTx is the standalone resolution boundary. It finalizes
-// candidate quarantine exactly once and rolls all identity mutations back when
-// finalization fails.
+// ResolveActressIdentityTx is the standalone resolution boundary.
 func ResolveActressIdentityTx(tx *gorm.DB, scraped *models.Actress) (resolved *models.Actress, outcome ResolutionOutcome, err error) {
 	err = retryOnLocked(func() error {
 		return tx.Transaction(func(scoped *gorm.DB) error {
@@ -367,8 +349,6 @@ func ResolveActressIdentityTx(tx *gorm.DB, scraped *models.Actress) (resolved *m
 	return resolved, outcome, err
 }
 
-// resolveActressIdentityDeferredTx does not maintain candidate quarantine.
-// Its outer transaction owner must finalize the projection once before commit.
 func resolveActressIdentityDeferredTx(tx *gorm.DB, scraped *models.Actress, exactCandidate *bool) (*models.Actress, ResolutionOutcome, error) {
 	if scraped == nil {
 		return nil, ResolutionMatched, fmt.Errorf("resolve actress identity: scraped actress must not be nil")

@@ -27,8 +27,6 @@ func NewWordReplacementRepository(db *DB) *WordReplacementRepository {
 	}
 }
 
-// normalizeMatchMode validates and normalizes the entry's match mode:
-// empty normalizes to literal; unknown values are rejected. (#228)
 func normalizeMatchMode(replacement *models.WordReplacement) error {
 	if replacement.MatchMode == "" {
 		replacement.MatchMode = models.MatchModeLiteral
@@ -49,9 +47,6 @@ func (r *WordReplacementRepository) Create(ctx context.Context, replacement *mod
 }
 
 // Upsert inserts the word replacement or updates the existing record matched by its original text.
-// The stored mode is the (normalized) incoming mode: import-style callers that
-// omit a mode write literal; the API update path preserves-on-omit is handled
-// at the handler level, not here. (#228)
 func (r *WordReplacementRepository) Upsert(ctx context.Context, replacement *models.WordReplacement) error {
 	if err := normalizeMatchMode(replacement); err != nil {
 		return err
@@ -84,7 +79,7 @@ func (r *WordReplacementRepository) Delete(ctx context.Context, original string)
 	return r.deleteByOriginal(ctx, original)
 }
 
-// GetReplacementEntries returns all stored entries including their match mode. (#228)
+// GetReplacementEntries returns all stored entries including their match mode.
 func (r *WordReplacementRepository) GetReplacementEntries(ctx context.Context) ([]models.WordReplacement, error) {
 	return r.List(ctx)
 }

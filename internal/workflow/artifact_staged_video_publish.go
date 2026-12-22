@@ -20,9 +20,6 @@ var stagedVideoBeforePublish = (*downloader.ReplacementBatch).BeforePublish
 var stagedVideoBindPublish = (*downloader.ReplacementBatch).SetRollbackOriginBound
 var stagedVideoConfirmPublish = (*downloader.ReplacementBatch).ConfirmPublish
 
-// registerStagedVideoOutputs follows admitted source artifacts through the
-// stage's rename/rehome. Extension alone never enrolls downloaded trailers or
-// other generated media in this lane.
 func (s *artifactStage) registerStagedVideoOutputs(stagedVideo, primary string) {
 	s.stagedVideoOutputs = make(map[string]bool)
 	s.stagedVideoSources = make(map[string]artifactSibling)
@@ -42,9 +39,6 @@ func (s *artifactStage) registerStagedVideoOutputs(stagedVideo, primary string) 
 	}
 }
 
-// A case-only organizer no-op can leave the staged directory entry spelled
-// differently from its reported output. Recover that output's exact admission
-// key only through strong no-follow identity, never by folding names alone.
 func (s *artifactStage) stagedVideoOutput(path string) (key string, primary, video bool, err error) {
 	path = filepath.Clean(path)
 	if primary, ok := s.stagedVideoOutputs[path]; ok {
@@ -57,21 +51,14 @@ func (s *artifactStage) stagedVideoOutput(path string) (key string, primary, vid
 		if artifactSameRegularFile(s.fs, registered, path) {
 			return registered, primary, true, nil
 		}
-		// An indeterminate spelling alias must not fall back to the generic
-		// replacement lane, even when its identity cannot be recovered.
 		return "", false, false, fmt.Errorf("cannot prove staged video spelling alias %s: %w", path, errArtifactSourceChanged)
 	}
 	return "", false, false, nil
 }
 
-// An already-normalized in-place source needs no publication at all. Prove
-// that its final name still holds the admitted source; matching bytes alone
-// cannot grant ownership of a foreign file or authorize a delete intent.
 func (s *artifactStage) stagedVideoResident(staged, target string, primary bool) (bool, error) {
 	source, admitted := s.sourcePath, s.sourceIdentity
 	if !primary {
-		// Bind each multipart output to its own admitted source. An alias of
-		// another admitted part cannot satisfy this output's no-op contract.
 		sibling, ok := s.stagedVideoSources[filepath.Clean(staged)]
 		if !ok {
 			return false, nil
@@ -84,10 +71,6 @@ func (s *artifactStage) stagedVideoResident(staged, target string, primary bool)
 		}
 		return true, s.revalidateAdmittedSource(target, admitted)
 	}
-	// A distinct hardlink or case-only alias can already name the admitted
-	// source. Only a strong eager key may establish that; metadata or byte
-	// equality cannot. Keep the lookup no-follow, and revalidate the original
-	// name before accepting the alias.
 	if admitted.hasDevIno {
 		info, err := lstatArtifactSource(s.fs, target)
 		if os.IsNotExist(err) {
@@ -111,11 +94,6 @@ func (s *artifactStage) stagedVideoResident(staged, target string, primary bool)
 	return false, nil
 }
 
-// publishStagedVideo preserves the source-video no-replace contract at the
-// final tree boundary. A requested primary may first displace a journaled
-// occupant under ForceUpdate; automatically included multipart files never
-// acquire that authority. The actual install is always atomic no-replace,
-// including a late arrival after the replacement arm.
 func (s *artifactStage) publishStagedVideo(source, target string, allowReplace bool) error {
 	if s.publishBatch == nil {
 		return fmt.Errorf("staged video publication requires an armed batch")
@@ -150,8 +128,6 @@ func (s *artifactStage) publishStagedVideo(source, target string, allowReplace b
 		if !admitted.matches(s.fs, source, pinned) {
 			return fmt.Errorf("%w: staged video %s", errArtifactSourceChanged, source)
 		}
-		// Intent alone cannot delete a same-content foreign winner. It is
-		// sealed only after the verified move proves this apply installed.
 		if err := s.publishVideoLog.RecordDeleteIntent(s.publishCtx, s.publishVideoOpID, []models.DeleteEntry{{Path: target, CopySize: pinned.Size(), CopyPartialSHA256: partial}}); err != nil {
 			return fmt.Errorf("journal staged video intent: %w", err)
 		}
@@ -169,14 +145,10 @@ func (s *artifactStage) publishStagedVideo(source, target string, allowReplace b
 		}
 		return nil
 	}
-	// Same-volume staging stays a rename, rather than copying a large video
-	// again. The verified move returns the identity of its own output.
 	installed, moveErr := stagedVideoMove(s.fs, source, target, proof, info.Mode().Perm())
 	if fsutil.PublishSuccessorUnproven(moveErr) || (moveErr != nil && installed == nil) {
 		return fmt.Errorf("publish staged video %s: %w", target, moveErr)
 	}
-	// Empty rollback origin means removal of our exact install. A later
-	// confirmation never replaces this bound identity with a name-only one.
 	if err := stagedVideoBindPublish(s.publishBatch, target, "", installed); err != nil {
 		return fmt.Errorf("bind staged video %s: %w", target, err)
 	}

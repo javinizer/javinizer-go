@@ -16,23 +16,13 @@ import (
 	"github.com/spf13/afero"
 )
 
-// pathResolverFromConfig constructs a MediaPathResolver from PreviewPathConfig.
-// Per DEEP-5: extracted so the preview orchestrator only depends on the narrow
-// PreviewPathConfig, not the full *organizer.Config.
 func pathResolverFromConfig(pathCfg PreviewPathConfig, engine template.EngineInterface) *downloader.MediaPathResolver {
 	return downloader.NewMediaPathResolver(pathCfg.MediaFormatConfig, engine)
 }
 
-// previewOrchestrator is the internal interface for the Preview phase.
-// Unexported — only the composition root (Workflow) uses it.
 type previewOrchestrator interface {
 	Execute(ctx context.Context, cmd PreviewCmd) (*PreviewResult, error)
 }
-
-// Path encoding has been deepened into OrganizePlan.EncodePaths().
-// the pathEncoder interface was removed because path encoding
-// is a property of the organize plan, not a separate strategy. The organizer
-// package owns the encoding logic; the preview orchestrator reads the results.
 
 type previewOrchImpl struct {
 	fs             afero.Fs
@@ -69,7 +59,6 @@ func newPreviewOrchestrator(
 }
 
 func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*PreviewResult, error) {
-	// Normalize nil context — consistent with Apply, Compare, and Scrape orchestrators.
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -88,7 +77,6 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	skipNFO := cmd.SkipNFO
 	skipDownload := cmd.SkipDownload
 
-	// Resolve operation mode: command override wins, else config default.
 	if operationMode == "" {
 		operationMode = o.previewCfg.OpMode
 	}
@@ -115,7 +103,6 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 		return nil, err
 	}
 
-	// Detect source path characteristics and select the appropriate encoding.
 	sourcePath := ""
 	for _, result := range fileResults {
 		if result.Path != "" {
@@ -135,8 +122,6 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	encodingInfo := organizer.DetectPathEncodingInfo(sourcePath, destination)
 
 	preview := runner.executePreview(ctx, movie, fileResults, destination, operationMode, skipNFO, skipDownload, sharedEngine, strategy, encodingInfo)
-	// A canceled planning phase returns an empty preview, not permission to start
-	// another planning pass for collision inspection.
 	select {
 	case <-ctx.Done():
 		return &PreviewResult{OperationMode: operationMode}, nil
@@ -209,9 +194,6 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	return preview, nil
 }
 
-// mediaPathsResult holds the resolved media paths for a preview operation.
-// Per W-4: extracted from executePreview so that the media path resolution
-// is testable independently of the plan computation.
 type mediaPathsResult struct {
 	FolderName      string
 	FileName        string
@@ -228,9 +210,6 @@ type mediaPathsResult struct {
 	SourcePath      string
 }
 
-// resolveMediaPaths computes the media output paths from an already-computed
-// primary plan and encoded paths. Per W-4: this isolates the NFO/poster/fanart/
-// trailer path resolution from the plan computation and result assembly.
 func (o *previewOrchImpl) resolveMediaPaths(
 	movie *models.Movie,
 	fileResults []models.FileMatchInfo,
@@ -246,8 +225,6 @@ func (o *previewOrchImpl) resolveMediaPaths(
 	folderName := primaryPlan.FolderName
 	fileName := primaryPlan.BaseFileName
 
-	// Build a template context with GroupActress/GroupActressName set so that
-	// preview paths match the actual output (e.g., @Group folder naming).
 	previewTmplCtx := organizer.RenderOptionsFromMediaFormat(o.previewCfg.PathCfg.MediaFormatConfig, o.previewCfg.UseCreditedName).NewContext(movie)
 
 	var nfoPath string
@@ -295,13 +272,6 @@ func (o *previewOrchImpl) resolveMediaPaths(
 	}
 }
 
-// executePreview is the unified pipeline for both UNC and non-UNC paths.
-// Path encoding is delegated to OrganizePlan.EncodePaths().
-//
-// Per W-4: the pipeline is now a 3-step orchestrator:
-//  1. Compute plans (strategy.Plan for each file result)
-//  2. Resolve media paths (NFO, poster, fanart, trailer)
-//  3. Build result (validate path lengths, assemble PreviewResult)
 func (o *previewOrchImpl) executePreview(
 	ctx context.Context,
 	movie *models.Movie,
@@ -348,13 +318,10 @@ func (o *previewOrchImpl) executePreview(
 		videoFiles = append(videoFiles, encoded.TargetPath)
 	}
 
-	// Check for cancellation before proceeding to NFO/poster generation.
 	if ctx.Err() != nil {
 		return &PreviewResult{OperationMode: operationMode}
 	}
 
-	// Fallback: if no plan was produced, try the first valid file result
-	// or synthesize a models.FileMatchInfo from the movie ID.
 	if primaryPlan == nil {
 		first := models.FirstValidFileResult(fileResults)
 		if first != nil {
@@ -387,13 +354,9 @@ func (o *previewOrchImpl) executePreview(
 		}
 	}
 
-	// Every successful planning path above supplies and encodes a plan;
-	// failed fallback planning returns before media resolution.
-	// Step 2: Resolve media paths.
 	encoded := primaryPlan.EncodePaths(primaryEncoding)
 	mediaPaths := o.resolveMediaPaths(movie, fileResults, primaryPlan, encoded, videoFiles, operationMode, skipNFO, skipDownload)
 
-	// Step 3: Validate path lengths and build result.
 	validatePathLengths(o.logger, o.previewCfg.MaxPathLength, sharedEngine, mediaPaths.VideoFiles, mediaPaths.NFOPath, mediaPaths.NFOPaths, mediaPaths.PosterPath, mediaPaths.FanartPath, mediaPaths.ExtrafanartPath, mediaPaths.Screenshots)
 
 	var firstVideo string
@@ -420,16 +383,9 @@ func (o *previewOrchImpl) executePreview(
 }
 
 func (o *previewOrchImpl) createPreviewStrategy(operationMode operationmode.OperationMode) (organizer.OperationStrategy, error) {
-	// Per DEEP-5: delegate to the strategy resolver function provided by the
-	// factory, instead of carrying the full *organizer.Config and calling
-	// ResolveStrategy directly. This decouples the preview orchestrator from
-	// organizer config changes that don't affect path computation.
 	if o.previewCfg.ResolveStrategy != nil {
 		return o.previewCfg.ResolveStrategy(operationMode), nil
 	}
-	// Fallback: construct a minimal strategy if no resolver was provided.
-	// This preserves backward compatibility for tests that construct
-	// PreviewConfig without a ResolveStrategy function.
 	if o.fs == nil {
 		return nil, fmt.Errorf("filesystem not configured")
 	}
@@ -437,8 +393,6 @@ func (o *previewOrchImpl) createPreviewStrategy(operationMode operationmode.Oper
 	return organizer.ResolveStrategy(o.fs, strategyCfg, o.matcher, o.templateEngine), nil
 }
 
-// noOpPreviewOrchestrator returns an error when Preview is called on a Workflow
-// that was not configured for preview (e.g., scan-only mode via WorkflowFactory).
 type noOpPreviewOrchestrator struct{}
 
 var _ previewOrchestrator = (*noOpPreviewOrchestrator)(nil)

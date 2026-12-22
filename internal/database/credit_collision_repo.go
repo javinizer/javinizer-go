@@ -11,8 +11,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// CreditCollisionRepository persists and queries credit collision records
-// across their lifecycle: recording, deduplication, resolution, and transfer.
+// CreditCollisionRepository persists and queries credit collision records across their lifecycle: recording, deduplication, resolution, and transfer.
 type CreditCollisionRepository struct {
 	*BaseRepository[models.CreditCollision, uint]
 }
@@ -21,8 +20,7 @@ func creditCollisionLabel(c models.CreditCollision) string {
 	return fmt.Sprintf("%d/%s", c.CreditID, c.Field)
 }
 
-// NewCreditCollisionRepository constructs a CreditCollisionRepository backed
-// by the given DB.
+// NewCreditCollisionRepository constructs a CreditCollisionRepository backed by the given DB.
 func NewCreditCollisionRepository(db *DB) *CreditCollisionRepository {
 	return &CreditCollisionRepository{
 		BaseRepository: NewBaseRepository[models.CreditCollision, uint](
@@ -33,8 +31,6 @@ func NewCreditCollisionRepository(db *DB) *CreditCollisionRepository {
 	}
 }
 
-// recordDeferredTx mutates collision evidence without maintaining candidate
-// quarantine. Its outer transaction owner must finalize once before commit.
 func (r *CreditCollisionRepository) recordDeferredTx(tx *gorm.DB, collision *models.CreditCollision, source string) error {
 	var existing models.CreditCollision
 	err := tx.First(&existing,
@@ -172,8 +168,7 @@ func (r *CreditCollisionRepository) resolveDeferredTx(tx *gorm.DB, collisionID u
 	return nil
 }
 
-// Reopen re-opens a resolved collision and marks it user-pinned so
-// automated reconciliation cannot re-close it.
+// Reopen re-opens a resolved collision and marks it user-pinned so automated reconciliation cannot re-close it.
 func (r *CreditCollisionRepository) Reopen(ctx context.Context, collisionID uint) error {
 	updates := map[string]interface{}{
 		colStatus:     models.CollisionStatusOpen,
@@ -236,9 +231,7 @@ func (r *CreditCollisionRepository) CloseByCredit(ctx context.Context, creditID 
 	})
 }
 
-// CountOpenByMovieBatch returns per-movie open-collision counts attached to
-// current, unsuppressed credits. The collision's movie_content_id is historical
-// evidence; use the live credit's movie to match the final publication fence.
+// CountOpenByMovieBatch returns per-movie open-collision counts attached to current, unsuppressed credits.
 func (r *CreditCollisionRepository) CountOpenByMovieBatch(ctx context.Context, movieIDs []string) (map[string]int64, error) {
 	type row struct {
 		MovieContentID string

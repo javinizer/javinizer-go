@@ -116,8 +116,6 @@ func (a applyAudit) warnings() []string {
 	return out
 }
 
-// recordFileHistory gives the history row its own detached budget, separate
-// from the one the file's eventlog rows share, so neither sink can starve the other.
 func recordFileHistory(h models.History, repo database.HistoryRepositoryInterface) {
 	ctx, cancel := applyAuditCtx()
 	defer cancel()

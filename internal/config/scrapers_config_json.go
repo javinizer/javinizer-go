@@ -10,9 +10,7 @@ import (
 )
 
 // UnmarshalJSON implements custom JSON unmarshaling for ScrapersConfig.
-// Uses json.RawMessage to preserve original bytes and avoid re-encoding.
 func (s *ScrapersConfig) UnmarshalJSON(data []byte) error {
-	// Always reset map state on unmarshal.
 	s.Overrides = make(map[string]*models.ScraperSettings)
 
 	var raw map[string]json.RawMessage
@@ -79,9 +77,6 @@ func (s *ScrapersConfig) UnmarshalJSON(data []byte) error {
 				return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
 			}
 
-			// ScraperSettings handles numeric presence and legacy aliases. Keep
-			// unknown-field validation here because custom decoding bypasses
-			// json.Decoder.DisallowUnknownFields on the outer decoder.
 			for k := range scraperRaw {
 				if !scraperSettingsYAMLKeys[strings.ToLower(k)] {
 					return fmt.Errorf("unknown field %q in scraper %q", k, key)

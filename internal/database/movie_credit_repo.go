@@ -70,8 +70,6 @@ func (r *MovieCreditRepository) FindByCreditID(ctx context.Context, creditID uin
 	return &credit, nil
 }
 
-// upsertDeferredTx mutates a credit without maintaining candidate quarantine.
-// Its outer transaction owner must finalize the projection once before commit.
 func (r *MovieCreditRepository) upsertDeferredTx(tx *gorm.DB, credit *models.MovieCredit) error {
 	var existing models.MovieCredit
 	err := tx.First(&existing, "movie_content_id = ? AND actress_id = ?", credit.MovieContentID, credit.ActressID).Error
@@ -123,7 +121,6 @@ func (r *MovieCreditRepository) deleteDeferredTx(tx *gorm.DB, movieContentID str
 	return nil
 }
 
-// UpdateOverride sets a per-movie display override on a credit and marks it user-owned.
 func (r *MovieCreditRepository) mutateCreditRenderInputs(ctx context.Context, creditID uint, mutate func(*gorm.DB) error) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		contentID, err := movieContentIDForCreditTx(tx, creditID)
@@ -173,8 +170,7 @@ func (r *MovieCreditRepository) SetDisplayForceCanonical(ctx context.Context, cr
 	})
 }
 
-// ReassignCredit moves a credit to a different identity within one transaction,
-// applying the D12 collision field rules.
+// ReassignCredit moves a credit to a different identity within one transaction, applying the D12 collision field rules.
 func (r *MovieCreditRepository) ReassignCredit(ctx context.Context, credit *models.MovieCredit, targetActressID uint) error {
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var source models.MovieCredit

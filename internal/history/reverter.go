@@ -23,7 +23,6 @@ import (
 )
 
 // BatchReverter is the narrow interface for batch revert operations.
-// The concrete *Reverter satisfies this interface implicitly.
 type BatchReverter interface {
 	RevertBatch(ctx context.Context, batchJobID string) (*RevertBatchResult, error)
 	RevertScrape(ctx context.Context, batchJobID string, movieID string) (*RevertBatchResult, error)
@@ -31,24 +30,23 @@ type BatchReverter interface {
 
 // RevertBatchResult summarizes the outcome of a batch-level revert.
 type RevertBatchResult struct {
-	Total     int                // Total operations processed
-	Succeeded int                // Successfully reverted
-	Skipped   int                // Skipped (e.g., anchor missing)
-	Failed    int                // Failed to revert
-	Outcomes  []RevertFileResult // Per-operation outcomes (includes skipped and failed)
+	Total     int
+	Succeeded int
+	Skipped   int
+	Failed    int
+	Outcomes  []RevertFileResult
 }
 
 // RevertFileResult records a per-operation revert outcome with reason tracking.
 type RevertFileResult struct {
-	OperationID  uint   // BatchFileOperation.ID
-	MovieID      string // Movie identifier
+	OperationID  uint
+	MovieID      string
 	OriginalPath string
 	NewPath      string
-	Outcome      models.RevertOutcomeEnum // RevertOutcome: reverted, skipped, or failed
-	Reason       models.RevertReasonEnum  // RevertReason: why the outcome occurred (empty for success)
-	Error        string                   // Error message for failed outcomes
+	Outcome      models.RevertOutcomeEnum
+	Reason       models.RevertReasonEnum
+	Error        string
 
-	// orderRetryable marks order rejections retried once blockers consume entries.
 	orderRetryable bool
 }
 
@@ -58,33 +56,24 @@ var (
 	// ErrNoOperationsFound is returned when no operations exist for the given batch.
 	ErrNoOperationsFound = errors.New("no operations found for batch")
 
-	// canonicalizeNFOPathFunc is a test seam for the soft NFO restore fallback.
 	canonicalizeNFOPathFunc = fsutil.CanonicalizePath
 )
 
-// fileSystemReverter abstracts filesystem revert operations behind a test seam.
 type fileSystemReverter interface {
-	// revertPrimaryFile moves the primary file back to its original location.
 	revertPrimaryFile(ctx context.Context, op *models.BatchFileOperation) (*RevertFileResult, error)
 	cleanupGeneratedFiles(op *models.BatchFileOperation, stopAt string)
 	cleanupEmptyDir(dirPath string, stopAt string)
-	// restoreNFO returns a warning string (soft failure) or failed result (hard failure).
 	restoreNFO(ctx context.Context, op *models.BatchFileOperation, hardFailure bool) (string, *RevertFileResult)
 }
 
 // Reverter handles reverting file organization operations.
-// It reads BatchFileOperation records from the database, performs inverse file
-// operations via afero, and tracks per-operation revert status.
 type Reverter struct {
 	fs              afero.Fs
 	batchFileOpRepo database.BatchFileOperationRepositoryInterface
 	fsReverter      fileSystemReverter
-	sweeper         *ReplacementSweeper // crash-window sweep before revert
+	sweeper         *ReplacementSweeper
 }
 
-// failRevert records a failed revert in the database and returns a RevertFileResult
-// with the given reason and error message. The DB status update is best-effort;
-// a DB failure is logged but does not override the revert result.
 func failRevert(ctx context.Context, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, reason models.RevertReasonEnum, errMsg string) *RevertFileResult {
 	if dbErr := batchFileOpRepo.UpdateRevertStatus(ctx, op.ID, models.RevertStatusFailed); dbErr != nil {
 		logging.Warnf("Failed to update revert status for op %d: %v", op.ID, dbErr)
@@ -100,9 +89,6 @@ func failRevert(ctx context.Context, batchFileOpRepo database.BatchFileOperation
 	}
 }
 
-// skipRevert returns a RevertFileResult indicating the revert was skipped with
-// the given reason. No DB status update is performed — skipped operations remain
-// in their current status so they can be retried if the anchor reappears.
 func (r *Reverter) skipRevert(op *models.BatchFileOperation, reason models.RevertReasonEnum) *RevertFileResult {
 	return &RevertFileResult{
 		OperationID:  op.ID,
@@ -127,7 +113,6 @@ func NewReverter(fs afero.Fs, batchFileOpRepo database.BatchFileOperationReposit
 	return r
 }
 
-// aferoFSReverter implements fileSystemReverter using afero.
 type aferoFSReverter struct {
 	fs              afero.Fs
 	batchFileOpRepo database.BatchFileOperationRepositoryInterface
@@ -149,16 +134,11 @@ func (a *aferoFSReverter) restoreNFO(ctx context.Context, op *models.BatchFileOp
 	return restoreNFOFS(ctx, a.fs, a.batchFileOpRepo, op, hardFailure)
 }
 
-// operationRevertLockRegistry serializes the complete revert flow for one
-// operation, including journal replay and the primary file move. The keyed
-// registry keeps unrelated operations parallel; active is only contention
-// accounting because it is incremented before the keyed lock is acquired.
 type operationRevertLockRegistry struct {
 	registry *fsutil.KeyedLockRegistry
 	mu       sync.Mutex
 	active   map[string]int
 
-	// Optional hooks for deterministic concurrency tests.
 	afterActiveIncrement func(key string)
 	afterAcquire         func(key string, waited bool)
 }
@@ -194,16 +174,12 @@ func (r *operationRevertLockRegistry) acquire(key string) (func(), bool) {
 	}, waited
 }
 
-// revertOperationLocks is process-wide so separate Reverter instances (for
-// example, concurrent API requests) still serialize the same operation.
 var revertOperationLocks = newOperationRevertLockRegistry()
 
 func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation) (*RevertFileResult, error) {
 	release, _ := revertOperationLocks.acquire(fmt.Sprintf("rev-op:%d", op.ID))
 	defer release()
 
-	// Re-read after acquiring the keyed lock: active is incremented before
-	// registry.Acquire, so another caller may have modified the row first.
 	fresh, err := r.batchFileOpRepo.FindByID(ctx, op.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to re-read operation %d after acquiring revert lock: %w", op.ID, err)
@@ -220,9 +196,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		return result, err
 	}
 
-	// Atomically arbitrate with the write-ahead publication checkpoint. A
-	// read-only pending check is insufficient: publication could commit after
-	// that read while this invocation is already on its way to filesystem I/O.
 	if err := r.admitUndo(ctx, op); err != nil {
 		return primaryUndoFailure(op, err), nil
 	}
@@ -232,9 +205,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 
 	residentDirectoryRestored := false
 	ledgerBefore, _ := models.ParseGeneratedFiles(op.GeneratedFiles)
-	// Directory compensation and resident admission exclude primary ownership.
-	// Reject contradictory recovery journals before even inspecting directory
-	// locations, without overwriting a concurrent primary Undo terminal status.
 	if ledgerBefore.PrimaryUndo != nil && (ledgerBefore.PrimaryResident || ledgerBefore.DirectoryMove != nil) {
 		return primaryUndoFailure(op, fmt.Errorf("conflicting resident and primary Undo ownership; manual recovery required")), nil
 	}
@@ -248,8 +218,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		}
 		residentDirectoryRestored = location == ledgerBefore.DirectoryMove.Original
 	}
-	// Hydrate deferred-move endpoints before replay so replacement restore
-	// never overwrites the freshly moved destination with its old backup.
 	hydratedPendingIntent := false
 	if op.NewPath == "" && op.OperationType == models.OperationTypeMove {
 		pendingMoveIntentAnchor(op)
@@ -260,9 +228,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 
 	primaryUndoComplete := false
 	if ledger, err := models.ParseGeneratedFiles(op.GeneratedFiles); err == nil && ledger.PrimaryUndo != nil {
-		// A resumed primary can consume the library anchor before reaching
-		// the ordinary primary leg. Preserve failed-publication admission
-		// checks here as well as the original later pre/post checks.
 		if err := checkPublicationRecovery(r.fs, ledger, false); err != nil {
 			return primaryUndoFailure(op, err), nil
 		}
@@ -272,8 +237,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		primaryUndoComplete = true
 	}
 
-	// Replay the replacement journal before anchor checks so a deleted primary
-	// never strands recoverable overwritten media (especially for copy ops).
 	primaryReplacement := op.OperationType == models.OperationTypeMove && replacementJournalContainsDestination(op, op.NewPath)
 	restored, rejErr := r.restoreReplacementJournalWhere(ctx, op, func(destination string) bool {
 		return !primaryReplacement || filepath.Clean(destination) != filepath.Clean(op.NewPath)
@@ -286,16 +249,10 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 		logging.Debugf("Reverted %d journaled replacement(s) for op %d ahead of the %s leg", len(restored), op.ID, op.OperationType)
 	}
 
-	// Only after the journal replay may an unexecuted intent settle a no-op,
-	// because a crash-severed overwrite has already restored its prior bytes by
-	// now — destination-absent + source-present proves the move never ran.
 	if !primaryUndoComplete && hydratedPendingIntent && op.OperationType == models.OperationTypeMove {
 		_, dstErr := r.fs.Stat(op.NewPath)
-		// Use Lstat so a dangling symlink at source counts as present.
 		_, srcErr := lstatRestoreSource(r.fs, op.OriginalPath)
 		if os.IsNotExist(dstErr) && srcErr == nil {
-			// Absent dest + present source proves publish never ran; restore any
-			// excluded forced-overwrite backup before settling as no-op.
 			if primaryReplacement {
 				if res := r.restorePrimaryReplacementJournal(ctx, op, restored); res != nil {
 					return res, nil
@@ -308,15 +265,10 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 			return &RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeSkipped, Reason: models.RevertReasonAnchorMissing}, nil
 		}
 		if dstErr == nil && srcErr == nil {
-			// Present dest + any source entry (including dangling symlink) is a
-			// conflict; retain both sides rather than letting rename overwrite it.
 			return failRevert(ctx, r.batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("pending move intent retains both copies: source path %s is occupied (destination conflict)", op.OriginalPath)), nil
 		}
 	}
 
-	// Journal replay may have refreshed a stale caller snapshot. Re-check the
-	// status before touching the primary path so a request that entered just
-	// after another request finished cannot run the primary revert twice.
 	if result, err := r.guardDoubleRevert(ctx, op); result != nil || err != nil {
 		return result, err
 	}
@@ -331,8 +283,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 	primaryResident := ledger.PrimaryResident
 	isUpdate := op.OperationType == models.OperationTypeUpdate
 
-	// Anchor checks apply only to move/update; copy/link ops retained their
-	// source, so a deleted installed primary must not block artifact cleanup.
 	primaryMissingRestored := false
 	if !primaryUndoComplete && !primaryResident && (op.OperationType == models.OperationTypeMove || isUpdate) {
 		if primaryReplacement {
@@ -389,8 +339,6 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 			r.fsReverter.cleanupEmptyDir(filepath.Dir(op.NewPath), destRoot)
 		}
 	case models.OperationTypeCopy, models.OperationTypeHardlink, models.OperationTypeSymlink:
-		// Non-destructive ops keep both source and installed primary; delete
-		// only their generated artifacts regardless of primary anchor presence.
 		r.fsReverter.cleanupGeneratedFiles(op, filepath.Dir(filepath.Dir(op.NewPath)))
 	default:
 		return failRevert(ctx, r.batchFileOpRepo, op, models.RevertReasonUnexpectedPathState, fmt.Sprintf("unknown operation type %q cannot be reverted", op.OperationType)), nil
@@ -441,7 +389,6 @@ func (r *Reverter) guardDoubleRevert(ctx context.Context, op *models.BatchFileOp
 		return nil, ErrBatchAlreadyReverted
 	}
 
-	// Completed no-op rows are terminal with an empty NewPath; reject like reverted.
 	if op.RevertStatus == models.RevertStatusNoOp {
 		return nil, ErrBatchAlreadyReverted
 	}
@@ -453,11 +400,6 @@ func (r *Reverter) guardDoubleRevert(ctx context.Context, op *models.BatchFileOp
 	return nil, nil
 }
 
-// pendingMoveIntentAnchor recovers a move row's primary destination from its
-// pending MoveBack intent ledger and stamps the row's column-shaped fields, so
-// later revert legs (checkAnchor, revertPrimaryFile, cleanup) see a coherent
-// operation. Only the intent whose source matches the row's OriginalPath can
-// pose as the primary move.
 func pendingMoveIntentAnchor(op *models.BatchFileOperation) string {
 	if op.OriginalPath == "" || op.GeneratedFiles == "" {
 		return ""
@@ -519,18 +461,14 @@ func (r *Reverter) checkAnchor(ctx context.Context, op *models.BatchFileOperatio
 	return nil, nil
 }
 
-// revertPrimaryPaths computes the source path and target directory for reverting
-// a primary file move, without touching the filesystem. This separation makes the
-// path logic testable independently of FS operations.
 type revertPrimaryPaths struct {
-	SourcePath      string // file to rename/move back
-	TargetDir       string // directory that must exist before the rename
-	OriginalDirPath string // for InPlaceRenamed: the original directory path to restore
-	CurrentDir      string // for InPlaceRenamed: the current directory path being renamed
-	DestRoot        string // boundary for empty-dir cleanup
+	SourcePath      string
+	TargetDir       string
+	OriginalDirPath string
+	CurrentDir      string
+	DestRoot        string
 }
 
-// computeRevertPrimaryPaths calculates the paths needed to revert a primary file move.
 func computeRevertPrimaryPaths(op *models.BatchFileOperation) revertPrimaryPaths {
 	if op.InPlaceRenamed && op.OriginalDirPath != "" {
 		currentDir := filepath.Dir(op.NewPath)
@@ -550,7 +488,6 @@ func computeRevertPrimaryPaths(op *models.BatchFileOperation) revertPrimaryPaths
 	}
 }
 
-// hasBothCaseEntries checks if both case spellings exist simultaneously.
 func hasBothCaseEntries(fs afero.Fs, src, dst string) bool {
 	for {
 		srcBase, dstBase := filepath.Base(src), filepath.Base(dst)
@@ -647,9 +584,6 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 		if err != nil {
 			return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonUnexpectedPathState, fmt.Sprintf("failed to canonicalize directory path: %v", err)), nil
 		}
-		// CanonicalizePath deliberately strips drive letters for virtual path
-		// keys. A native absolute destination must keep its volume when creating
-		// the parent; otherwise Windows can create it on the working drive.
 		if filepath.IsAbs(targetDir) {
 			canonicalDir = filepath.Clean(targetDir)
 		}
@@ -678,7 +612,6 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 	return nil, nil
 }
 
-// restoreNFOFS restores the NFO snapshot for a reverted operation.
 func restoreNFOFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, hardFailure bool) (string, *RevertFileResult) {
 	if op.NFOSnapshot == "" {
 		return "", nil
@@ -692,9 +625,6 @@ func restoreNFOFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.Bat
 		return "", nil
 	}
 
-	// Older Windows snapshots could persist a rooted path after discarding its
-	// volume. The original video's volume cannot prove the NFO's old volume.
-	// Refuse that ambiguous native record before either restore mode writes.
 	if filepath.IsAbs(op.OriginalPath) && filepath.VolumeName(op.OriginalPath) != "" &&
 		filepath.VolumeName(nfoPath) == "" && os.IsPathSeparator(nfoPath[0]) {
 		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, "NFO snapshot path has no volume; cannot safely restore a legacy native path")
@@ -752,18 +682,15 @@ func restoreNFOSoftFailure(fs afero.Fs, op *models.BatchFileOperation, nfoPath s
 	return "", nil
 }
 
-// cleanupEmptyDirFS removes dirPath and empty parents up to stopAt (best-effort).
 func cleanupEmptyDirFS(fs afero.Fs, dirPath string, stopAt string) {
 	current := filepath.Clean(dirPath)
 	stop := filepath.Clean(stopAt)
 
 	for current != "" && current != "." && current != "/" && current != filepath.ToSlash(filepath.VolumeName(current)+"/") && current != stop {
-		// Stop at a filesystem root using native path semantics before filesystem I/O.
 		parent := filepath.Dir(current)
 		if parent == current {
 			return
 		}
-		// Stop at the first nonempty, unreadable, or unremovable directory.
 		if !fsutil.TryRemoveEmptyDir(fs, current) {
 			return
 		}
@@ -771,10 +698,6 @@ func cleanupEmptyDirFS(fs afero.Fs, dirPath string, stopAt string) {
 	}
 }
 
-// cleanupGeneratedFilesFS executes Delete, PlannedDeletes, and MoveBack entries
-// on op (best-effort) and prunes empty parent directories up to stopAt.
-// MoveBack rename-back is restricted to move-mode rows; legacy MoveBack entries
-// on non-move rows delete NewPath only so retained originals are never overwritten.
 func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt string) {
 	if op.GeneratedFiles == "" {
 		return
@@ -808,21 +731,16 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 		}
 	}
 	dirsToCheck := make(map[string]bool)
-	// Delete holds only op-created paths; replacements live in Replacements.
 	for _, path := range gf.Delete {
 		if err := fs.Remove(path); err != nil && !os.IsNotExist(err) {
 			logging.Debugf("cleanupGeneratedFiles: failed to remove %s: %v", path, err)
 		}
 		dirsToCheck[filepath.Dir(path)] = true
 	}
-	// MoveBack supersedes any pinned PlannedDelete for the same target even when
-	// source is present, since we cannot tell unconsumed moves from recreated sources.
 	moveBackTargets := make(map[string]bool, len(gf.MoveBack))
 	for _, fm := range gf.MoveBack {
 		moveBackTargets[fm.NewPath] = true
 	}
-	// Suppress rename-back if original exists (or state is uncertain) using
-	// Lstat so dangling symlinks are treated as occupants and never overwritten.
 	moveMode := op.OperationType == models.OperationTypeMove
 	renameSuppressed := make(map[string]bool, len(gf.MoveBack))
 	if moveMode {
@@ -835,16 +753,12 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			}
 		}
 	}
-	// PlannedDeletes delete only while dest still matches the pinned payload.
-	// Dispatch: LinkTarget (readlink), identity tuple (hard link), interim copy
-	// (retain-only without sealed SHA256), then full SHA256. None follows symlinks.
 	for _, entry := range gf.PlannedDeletes {
 		path := entry.Path
 		if moveBackTargets[path] {
 			continue
 		}
 		if entry.LinkTarget != "" {
-			// Symlink pin: retain any non-symlink occupant.
 			linkInfo, linkLstatErr := lstatRestoreSource(fs, path)
 			if os.IsNotExist(linkLstatErr) {
 				dirsToCheck[filepath.Dir(path)] = true
@@ -858,7 +772,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 				logging.Debugf("cleanupGeneratedFiles: pending symlink delete %s is not the pinned link object (mode %v) — retained", path, linkInfo.Mode())
 				continue
 			}
-			// Re-verify link target after vacate so concurrent swaps are restored.
 			if err := fsutil.UnlinkSymlinkVerified(fs, path, entry.LinkTarget); err != nil {
 				if errors.Is(err, fsutil.ErrTakeAsideVanished) {
 					dirsToCheck[filepath.Dir(path)] = true
@@ -871,8 +784,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			continue
 		}
 		if entry.SHA256 == "" && entry.HasIdentityPin() {
-			// Hard-link pin: verify regular file, size/mtime, and (for strong pins)
-			// dev/inode without degrading if kernel identity is unavailable.
 			idInfo, idLstatErr := lstatRestoreSource(fs, path)
 			if os.IsNotExist(idLstatErr) {
 				dirsToCheck[filepath.Dir(path)] = true
@@ -901,7 +812,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 				logging.Debugf("cleanupGeneratedFiles: pending identity delete %s no longer matches the pinned identity tuple — retained", path)
 				continue
 			}
-			// Bound unlink re-checks identity after vacate to protect against swaps.
 			if err := fsutil.UnlinkVerified(fs, path, idInfo); err != nil {
 				if errors.Is(err, fsutil.ErrTakeAsideVanished) {
 					dirsToCheck[filepath.Dir(path)] = true
@@ -914,8 +824,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			continue
 		}
 		if entry.SHA256 == "" && entry.CopyPartialSHA256 != "" {
-			// Unsealed copy pin: retain-only because partial head/tail digests
-			// cannot detect mid-file edits; only a sealed SHA256 authorizes unlink.
 			if _, interimLstatErr := lstatRestoreSource(fs, path); interimLstatErr == nil {
 				logging.Debugf("cleanupGeneratedFiles: pending interim copy delete %s carries no sealed full digest — retained (the unsealed size+edge proof is not deletion authorization)", path)
 				continue
@@ -926,7 +834,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			dirsToCheck[filepath.Dir(path)] = true
 			continue
 		}
-		// Lstat without following symlinks so a symlink targeting matching bytes is retained.
 		info, lstatErr := lstatRestoreSource(fs, path)
 		if os.IsNotExist(lstatErr) {
 			dirsToCheck[filepath.Dir(path)] = true
@@ -949,7 +856,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			logging.Debugf("cleanupGeneratedFiles: pending delete probe failed for %s: %v", path, openErr)
 			continue
 		}
-		// Capture identity from the open handle so unlink binds to the hashed object.
 		pinned, pinnedErr := file.Stat()
 		h := sha256.New()
 		_, copyErr := io.Copy(h, file)
@@ -966,7 +872,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 			logging.Debugf("cleanupGeneratedFiles: pending delete %s no longer carries the pinned bytes — retained", path)
 			continue
 		}
-		// Bound unlink vacates and re-verifies identity so concurrent swaps stay intact.
 		if err := fsutil.UnlinkVerified(fs, path, pinned); err != nil {
 			if errors.Is(err, fsutil.ErrTakeAsideVanished) {
 				dirsToCheck[filepath.Dir(path)] = true
@@ -978,11 +883,9 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 		dirsToCheck[filepath.Dir(path)] = true
 	}
 
-	// Execute MoveBack (no-replace for move-mode because PlannedDeletes hashing
-	// creates a TOCTOU gap after the vacancy probe; delete-only for non-move modes).
 	for _, fm := range gf.MoveBack {
 		if fm.NewPath == op.NewPath && fm.OriginalPath == op.OriginalPath {
-			continue // already reverted by primary move leg
+			continue
 		}
 		if !moveMode {
 			if err := fs.Remove(fm.NewPath); err != nil && !os.IsNotExist(err) {
@@ -999,8 +902,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 		}
 		dirsToCheck[filepath.Dir(fm.NewPath)] = true
 	}
-	// Clean up empty parent directories left behind after file deletion/move.
-	// Validate each directory is inside the batch tree before removing.
 	batchRoot := filepath.Clean(stopAt)
 	for dir := range dirsToCheck {
 		cleanDir := filepath.Clean(dir)
@@ -1016,8 +917,6 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 	}
 }
 
-// isDescendant checks if path is inside parentDir (or equal to it).
-// Returns true if path has parentDir as a prefix when both are cleaned.
 func isDescendant(path string, parentDir string) bool {
 	normPath := filepath.ToSlash(filepath.Clean(path))
 	normParent := filepath.ToSlash(filepath.Clean(parentDir))
@@ -1030,7 +929,6 @@ func isDescendant(path string, parentDir string) bool {
 	return false
 }
 
-// cleanupEmptyDirDownwardFS removes empty directories walking up to stopAt.
 func cleanupEmptyDirDownwardFS(fs afero.Fs, dirPath string, stopAt string) {
 	current := filepath.Clean(dirPath)
 	stop := filepath.Clean(stopAt)
@@ -1057,13 +955,7 @@ func cleanupEmptyDirDownwardFS(fs afero.Fs, dirPath string, stopAt string) {
 	}
 }
 
-// revertOperations processes a slice of operations using the given revert function,
-// tracking per-operation outcomes. Each operation is processed independently
-// (best-effort: individual failures don't abort the batch). Returns the ordered
-// list of per-operation results.
 func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileOperation, revertFn func(ctx context.Context, op *models.BatchFileOperation) (*RevertFileResult, error)) []RevertFileResult {
-	// DestSeq is only comparable per destination, so iterate to a fixpoint:
-	// order rejections retry as long as a pass reverts or consumes entries.
 	remaining := append([]models.BatchFileOperation(nil), ops...)
 	var outcomes []RevertFileResult
 	for {
@@ -1074,7 +966,6 @@ func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileO
 		var retryNext []models.BatchFileOperation
 		for i := range remaining {
 			op := &remaining[i]
-			// Count journal consumption as progress so skipped blockers still unwind chains.
 			journaledBefore := len(mustJournal(op))
 			res, sysErr := revertFn(ctx, op)
 			if journaledAfter := len(mustJournal(op)); journaledAfter < journaledBefore {
@@ -1104,8 +995,6 @@ func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileO
 			break
 		}
 		if !progressed {
-			// No blocker reverted this pass — re-run once so the standing
-			// rejection is reported as a normal (final) outcome.
 			for i := range retryNext {
 				op := &retryNext[i]
 				res, sysErr := revertFn(ctx, op)
@@ -1123,8 +1012,6 @@ func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileO
 	return outcomes
 }
 
-// mustJournal optimistically parses an op's replacement journal (zero on
-// malformed/absent).
 func mustJournal(op *models.BatchFileOperation) []models.ReplacementEntry {
 	gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
 	if err != nil {
@@ -1133,8 +1020,6 @@ func mustJournal(op *models.BatchFileOperation) []models.ReplacementEntry {
 	return gf.Replacements
 }
 
-// summarizeOutcomes computes aggregate succeeded/skipped/failed counts from
-// per-operation outcomes.
 func summarizeOutcomes(outcomes []RevertFileResult) (succeeded, skipped, failed int) {
 	for _, o := range outcomes {
 		switch o.Outcome {
@@ -1149,8 +1034,6 @@ func summarizeOutcomes(outcomes []RevertFileResult) (succeeded, skipped, failed 
 	return
 }
 
-// collectDestRoots extracts destination root directories from operations for
-// batch-level empty-dir cleanup after revert.
 func collectDestRoots(ops []models.BatchFileOperation) map[string]bool {
 	destRoots := make(map[string]bool)
 	for i := range ops {
@@ -1161,8 +1044,7 @@ func collectDestRoots(ops []models.BatchFileOperation) map[string]bool {
 	return destRoots
 }
 
-// RevertBatch reverts all operations in a batch using best-effort processing
-// and sweeps empty destination directories when all operations succeed.
+// RevertBatch reverts all operations in a batch using best-effort processing and sweeps empty destination directories when all operations succeed.
 func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertBatchResult, error) {
 	ops, err := r.batchFileOpRepo.FindByBatchJobID(ctx, batchJobID)
 	if err != nil {
@@ -1173,7 +1055,6 @@ func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertB
 		return nil, ErrNoOperationsFound
 	}
 
-	// Skip terminal reverted and no-op rows; an all-noop batch succeeds empty.
 	var processable []models.BatchFileOperation
 	revertedCount := 0
 	noopCount := 0
@@ -1188,7 +1069,6 @@ func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertB
 		}
 	}
 
-	// If no processable ops, determine which result/error to return
 	if len(processable) == 0 {
 		if revertedCount > 0 {
 			return nil, ErrBatchAlreadyReverted
@@ -1213,7 +1093,6 @@ func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID 
 		return nil, ErrNoOperationsFound
 	}
 
-	// Filter to matching movieID AND processable status
 	var matching []models.BatchFileOperation
 	var matchedCount, noopMatching, revertedMatching int
 	for i := range ops {
@@ -1221,7 +1100,6 @@ func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID 
 			continue
 		}
 		matchedCount++
-		// No-op rows are terminal and yield a success-shaped empty result.
 		switch ops[i].RevertStatus {
 		case models.RevertStatusNoOp:
 			noopMatching++
@@ -1236,8 +1114,6 @@ func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID 
 		if noopMatching > 0 {
 			return &RevertBatchResult{}, nil
 		}
-		// Only report a repeat when every matching row was actually reverted.
-		// Unrelated and unknown states retain their existing verdicts.
 		if matchedCount > 0 && revertedMatching == matchedCount {
 			return nil, ErrBatchAlreadyReverted
 		}
@@ -1260,13 +1136,9 @@ func (e *movieOperationsNotFoundError) Unwrap() error {
 	return ErrNoOperationsFound
 }
 
-// revertSelectedOperations runs the shared revert pipeline for a nonempty
-// selection. Refresh only those IDs after the sweep: returned row order, status,
-// and movie changes must not reselect or reorder the caller's work.
 func (r *Reverter) revertSelectedOperations(ctx context.Context, selected []models.BatchFileOperation) *RevertBatchResult {
 	r.sweepJournaledDestinations(ctx, selected)
 
-	// Re-read rows after the sweep so we don't chase backups it already consumed.
 	fresh, freshErr := r.batchFileOpRepo.FindByBatchJobID(ctx, selected[0].BatchJobID)
 	if freshErr == nil {
 		byID := make(map[uint]models.BatchFileOperation, len(fresh))
@@ -1283,7 +1155,6 @@ func (r *Reverter) revertSelectedOperations(ctx context.Context, selected []mode
 	outcomes := r.revertOperations(ctx, selected, r.revertFile)
 	succeeded, skipped, failed := summarizeOutcomes(outcomes)
 
-	// Sweep empty ancestors past destRoot; stops automatically at non-empty dirs.
 	for dirPath := range successfulDestRoots(selected, outcomes) {
 		r.fsReverter.cleanupEmptyDir(filepath.Clean(dirPath), "")
 	}
@@ -1297,9 +1168,6 @@ func (r *Reverter) revertSelectedOperations(ctx context.Context, selected []mode
 	}
 }
 
-// admitUndo runs inside the existing whole-operation Undo lock. Its durable
-// monotonic marker also arbitrates with publication in another process. Retried
-// Undo remains admitted; failed/skipped attempts must never reopen publication.
 func (r *Reverter) admitUndo(ctx context.Context, op *models.BatchFileOperation) error {
 	return admitOperationUndo(ctx, r.batchFileOpRepo, op)
 }
@@ -1326,8 +1194,6 @@ func admitOperationUndo(ctx context.Context, repo database.BatchFileOperationRep
 	if err != nil {
 		return err
 	}
-	// Admission excludes every Apply writer before we refresh metadata. A read
-	// taken before waiting for the transaction could still contain old paths.
 	fresh, err := repo.FindByID(ctx, op.ID)
 	if err != nil {
 		return fmt.Errorf("reload admitted Undo operation: %w", err)
@@ -1339,9 +1205,6 @@ func admitOperationUndo(ctx context.Context, repo database.BatchFileOperationRep
 	return nil
 }
 
-// Failed admission must not escape through batch-level ancestor cleanup. A
-// successful sibling can share an ancestor with a held operation, so defer the
-// entire optional ancestor sweep whenever any operation remains unresolved.
 func successfulDestRoots(ops []models.BatchFileOperation, outcomes []RevertFileResult) map[string]bool {
 	for _, outcome := range outcomes {
 		if outcome.Outcome != models.RevertOutcomeReverted {

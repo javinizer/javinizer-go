@@ -7,10 +7,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ReplaceFile atomically replaces dst with src: MoveFileEx +
-// MOVEFILE_REPLACE_EXISTING for OsFs; virtual filesystems fall back to the
-// shared rename leg (replacefile.go), which keeps the filesystem's own error
-// unwrap-reachable next to ErrReplaceUnsupported.
+// ReplaceFile atomically replaces dst with src: MoveFileEx + MOVEFILE_REPLACE_EXISTING for OsFs; virtual filesystems fall back to the shared rename leg (replacefile.go), which keeps the filesystem's own error unwrap-reachable next to ErrReplaceUnsupported.
 func ReplaceFile(fs afero.Fs, src, dst string) error {
 	if _, ok := fs.(*afero.OsFs); ok {
 		srcPtr, err := windows.UTF16PtrFromString(src)

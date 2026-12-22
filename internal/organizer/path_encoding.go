@@ -5,51 +5,34 @@ import (
 	"strings"
 )
 
-// PathEncoding specifies how paths in an OrganizePlan should be encoded
-// for the consumer. Different source path characteristics (POSIX, Windows
-// local, Windows UNC) require different path representations in the output.
+// PathEncoding specifies how paths in an OrganizePlan should be encoded for the consumer.
 type PathEncoding int
 
 const (
 	// PathEncodingPOSIX leaves paths as-is (POSIX/Unix style).
 	PathEncodingPOSIX PathEncoding = iota
-	// PathEncodingWindows converts forward slashes to backslashes for
-	// Windows local paths (e.g. C:\Users\...).
+	// PathEncodingWindows converts forward slashes to backslashes for Windows local paths (e.g. C:\Users\...).
 	PathEncodingWindows
-	// PathEncodingUNC reconstructs UNC paths from the plan using the
-	// original source and destination paths.
+	// PathEncodingUNC reconstructs UNC paths from the plan using the original source and destination paths.
 	PathEncodingUNC
 )
 
-// EncodedPaths holds the platform-appropriate path representations derived
-// from an OrganizePlan. Populated by OrganizePlan.EncodePaths().
+// EncodedPaths holds the platform-appropriate path representations derived from an OrganizePlan.
 type EncodedPaths struct {
-	// TargetPath is the full target file path with platform encoding.
-	TargetPath string
-	// TargetDir is the target directory with platform encoding.
-	TargetDir string
-	// SourcePath is the source path with platform encoding.
-	SourcePath string
-	// SubfolderPath is the subfolder path with platform encoding.
+	TargetPath    string
+	TargetDir     string
+	SourcePath    string
 	SubfolderPath string
 }
 
-// PathEncodingInfo carries the information needed to encode plan paths
-// for a specific source path context.
+// PathEncodingInfo carries the information needed to encode plan paths for a specific source path context.
 type PathEncodingInfo struct {
-	// Encoding selects the path encoding strategy.
-	Encoding PathEncoding
-	// OriginalSource is the original source path (before POSIX conversion).
-	// Used only for UNC encoding.
+	Encoding       PathEncoding
 	OriginalSource string
-	// Destination is the original destination path (before POSIX conversion).
-	// Used only for UNC encoding.
-	Destination string
+	Destination    string
 }
 
-// DetectPathEncodingInfo inspects a source path and determines the
-// appropriate path encoding strategy. Returns PathEncodingInfo with
-// POSIX encoding for empty or non-Windows paths.
+// DetectPathEncodingInfo inspects a source path and determines the appropriate path encoding strategy.
 func DetectPathEncodingInfo(sourcePath string, destination string) PathEncodingInfo {
 	if sourcePath == "" {
 		return PathEncodingInfo{Encoding: PathEncodingPOSIX}
@@ -67,9 +50,7 @@ func DetectPathEncodingInfo(sourcePath string, destination string) PathEncodingI
 	return PathEncodingInfo{Encoding: PathEncodingPOSIX}
 }
 
-// PrepareMatchPath transforms a source file path before passing it to
-// the organizer's Plan method. For UNC paths, this converts to POSIX
-// so the organizer can work with it. For other paths, returns as-is.
+// PrepareMatchPath transforms a source file path before passing it to the organizer's Plan method.
 func (info PathEncodingInfo) PrepareMatchPath(path string) string {
 	if info.Encoding == PathEncodingUNC {
 		return toPosixPath(path)
@@ -77,8 +58,7 @@ func (info PathEncodingInfo) PrepareMatchPath(path string) string {
 	return path
 }
 
-// PrepareDestination transforms a destination path before passing it to
-// the organizer's Plan method. For UNC paths, this converts to POSIX.
+// PrepareDestination transforms a destination path before passing it to the organizer's Plan method.
 func (info PathEncodingInfo) PrepareDestination(dest string) string {
 	if info.Encoding == PathEncodingUNC {
 		return toPosixPath(dest)
@@ -87,8 +67,6 @@ func (info PathEncodingInfo) PrepareDestination(dest string) string {
 }
 
 // EncodePaths produces platform-encoded versions of the plan's key paths.
-// Call this after Plan() returns to get the correct path representation
-// for the consumer (preview display, API response, etc.).
 func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 	switch info.Encoding {
 	case PathEncodingUNC:
@@ -112,7 +90,7 @@ func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 			SourcePath:    toBackslashPath(p.SourcePath),
 			SubfolderPath: toBackslashPath(p.SubfolderPath),
 		}
-	default: // POSIX
+	default:
 		return EncodedPaths{
 			TargetPath:    p.TargetPath,
 			TargetDir:     p.TargetDir,
@@ -122,13 +100,11 @@ func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 	}
 }
 
-// rebuildUNCPath reconstructs a UNC target path from the organize plan.
 func rebuildUNCPath(plan *OrganizePlan, originalSource string, destination string) string {
 	targetDir := rebuildUNCTargetDir(plan, originalSource, destination)
 	return joinPathUNC(targetDir, plan.TargetFile)
 }
 
-// rebuildUNCTargetDir reconstructs a UNC target directory from the organize plan.
 func rebuildUNCTargetDir(plan *OrganizePlan, originalSource string, destination string) string {
 	sourceDir := pathDir(originalSource)
 
@@ -168,7 +144,6 @@ func rebuildUNCTargetDir(plan *OrganizePlan, originalSource string, destination 
 	return pathBase
 }
 
-// toPosixPath converts Windows-style backslash paths to POSIX forward slashes.
 func toPosixPath(path string) string {
 	if !IsWindowsPathLike(path) && !strings.Contains(path, `\`) {
 		return path
@@ -176,7 +151,6 @@ func toPosixPath(path string) string {
 	return strings.ReplaceAll(path, `\`, `/`)
 }
 
-// toBackslashPath converts forward slashes to backslashes.
 func toBackslashPath(path string) string {
 	if path == "" {
 		return ""
@@ -184,25 +158,16 @@ func toBackslashPath(path string) string {
 	return strings.ReplaceAll(path, `/`, `\`)
 }
 
-// IsWindowsPathLike returns true if the path looks like a Windows path
-// (drive letter or UNC prefix).
-// IsWindowsPathLike returns true if the path looks like a Windows path
-// (drive letter or UNC prefix).
+// IsWindowsPathLike returns true if the path looks like a Windows path (drive letter or UNC prefix).
 func IsWindowsPathLike(path string) bool {
 	return (len(path) >= 2 && path[1] == ':') || strings.HasPrefix(path, `\\`)
 }
 
-// JoinPath joins path elements, detecting Windows-style base paths
-// and using backslash joining when appropriate. This is the exported
-// equivalent of joinPathUNC, used by consumers (e.g., the preview
-// orchestrator) that need platform-aware path joining without
-// duplicating the Windows/POSIX detection logic.
+// JoinPath joins path elements, detecting Windows-style base paths and using backslash joining when appropriate.
 func JoinPath(base string, elems ...string) string {
 	return joinPathUNC(base, elems...)
 }
 
-// joinPathUNC joins path elements, detecting Windows-style base paths
-// and using backslash joining when appropriate.
 func joinPathUNC(base string, elems ...string) string {
 	if base == "" {
 		return filepath.Join(elems...)
@@ -216,7 +181,6 @@ func joinPathUNC(base string, elems ...string) string {
 		return filepath.Join(parts...)
 	}
 
-	// Windows-style path joining using backslashes.
 	var buf strings.Builder
 	buf.WriteString(trimTrailingSeparator(base))
 	for _, elem := range elems {
@@ -230,8 +194,6 @@ func joinPathUNC(base string, elems ...string) string {
 	return buf.String()
 }
 
-// pathDir returns the directory component of a path, handling both
-// POSIX and Windows-style paths including UNC shares.
 func pathDir(path string) string {
 	trimmed := trimTrailingSeparator(path)
 	if trimmed == "" {

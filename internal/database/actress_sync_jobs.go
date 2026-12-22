@@ -10,9 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ClaimOfflineNameSync grants one bounded lease or replaces an expired lease
-// with a strictly larger fence. Time and worker identity must be server supplied.
-// Expiry has millisecond precision. No task is created implicitly by claiming.
+// ClaimOfflineNameSync grants one bounded lease or replaces an expired lease with a strictly larger fence.
 func (r *ActressRepository) ClaimOfflineNameSync(ctx context.Context, jobID, owner string, now time.Time, ttl time.Duration) (*ActressSyncLease, error) {
 	if !syncOpaque(owner) || !syncClockValid(now) || ttl < time.Millisecond || ttl > 24*time.Hour {
 		return nil, ErrActressSyncLease
@@ -55,8 +53,7 @@ func (r *ActressRepository) ClaimOfflineNameSync(ctx context.Context, jobID, own
 	return lease, nil
 }
 
-// CancelOfflineNameSync durably fences pending/leased work. If an apply commits
-// first, its receipt remains; cancellation never rolls back committed changes.
+// CancelOfflineNameSync durably fences pending/leased work.
 func (r *ActressRepository) CancelOfflineNameSync(ctx context.Context, jobID string) error {
 	return retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -72,11 +69,7 @@ func (r *ActressRepository) CancelOfflineNameSync(ctx context.Context, jobID str
 	})
 }
 
-// ApplyOfflineNameSync atomically fences a lease, revalidates the explicitly
-// confirmed identity/evidence/ownership, performs the canonical name change and
-// records its result. A wrong snapshot returns an error without consuming work.
-// Expired evidence is a durable skipped outcome. There are no network/file reads
-// or background workers here; callers pin/reload the exact immutable snapshot.
+// ApplyOfflineNameSync atomically fences a lease, revalidates the explicitly confirmed identity/evidence/ownership, performs the canonical name change and records its result.
 func (r *ActressRepository) ApplyOfflineNameSync(ctx context.Context, lease ActressSyncLease, snapshot *actresscache.Snapshot, now time.Time) (*ActressSyncTask, error) {
 	if lease.TaskID == 0 || lease.Generation <= 0 || !syncOpaque(lease.Owner) || !syncClockValid(now) {
 		return nil, ErrActressSyncLease
@@ -84,8 +77,6 @@ func (r *ActressRepository) ApplyOfflineNameSync(ctx context.Context, lease Actr
 	var receipt ActressSyncTask
 	err := retryOnLocked(func() error {
 		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// This CAS acquires write admission before any identity reads. Concurrent
-			// cancel/edit/merge either committed first (fencing us) or runs after commit.
 			result := tx.Model(&ActressSyncTask{}).Where("id = ? AND status = 'leased' AND lease_generation = ? AND lease_owner = ? AND lease_until_ms > ? AND job_id IN (SELECT id FROM actress_sync_jobs WHERE cancelled = 0)", lease.TaskID, lease.Generation, lease.Owner, now.UnixMilli()).Update(colStatus, "applying")
 			if result.Error != nil {
 				return result.Error
@@ -148,8 +139,6 @@ func (r *ActressRepository) ApplyOfflineNameSync(ctx context.Context, lease Actr
 					status = "applied"
 				}
 			}
-			// Every terminal outcome retires this one-shot grant. A new reviewed
-			// confirmation, not automatic refresh, is required for future work.
 			return finish(status, reason, "consumed")
 		})
 	})
@@ -160,7 +149,6 @@ func (r *ActressRepository) ApplyOfflineNameSync(ctx context.Context, lease Actr
 }
 
 func finishOfflineNameTaskTx(tx *gorm.DB, task ActressSyncTask, lease ActressSyncLease, status, reason, bindingStatus string, now time.Time) error {
-	// A mismatched/newer binding revision is not ours to consume or revoke.
 	if err := tx.Model(&actressSyncBinding{}).Where("id = ? AND revision = ?", task.BindingID, task.BindingRevision).Update(colStatus, bindingStatus).Error; err != nil {
 		return err
 	}

@@ -12,22 +12,6 @@ import (
 
 const replacementBusyLiveSuffix = ",released=0"
 
-// markReplacementBusyReleased records irrevocable explicit release when a
-// Windows reader prevents the ordinary take-aside. Only newly generated tokens
-// have the fixed slot: legacy markers remain read-compatible but are never
-// extended or truncated. One byte is either unwritten or the complete status1,
-// so a short write cannot leave an ambiguous appended status prefix.
-//
-// The original filesystem supplies the nontruncating handle. Both the exact
-// token and strong creation identity are proved through that handle; the final
-// metadata check refuses a change observed during the read. A legitimate new
-// claimant always creates a new object with O_EXCL. This does not promise to
-// preserve arbitrary hostile concurrent edits to the *same* owned inode.
-//
-// visible means WriteAt reported that the status byte was written, NOT that it
-// is durable. Sync/Close errors are returned even when visible is true. Such a
-// complete release may already be seen by other processes and is safe because
-// invocation of the owner's release capability has ended its authority.
 func markReplacementBusyReleased(fs afero.Fs, path, token string, claimed *BoundInstallIdentity) (visible bool, err error) {
 	if !strings.HasSuffix(token, replacementBusyLiveSuffix) {
 		return false, fmt.Errorf("replacement busy token has no fixed release slot")
@@ -52,9 +36,6 @@ func markReplacementBusyReleased(fs afero.Fs, path, token string, claimed *Bound
 	if err != nil {
 		return false, fmt.Errorf("stat owned busy marker for release: %w", err)
 	}
-	// Windows may finalize the original write timestamp after its handle closes.
-	// Rebind only metadata, never the creation-bound kernel identity; exact bytes
-	// are still required below before any write.
 	observed := newBoundInstallIdentity(info, device, inode, true)
 	if err := VerifiedSourceProofFromBoundInstallIdentity(fs, observed, handle)(path, info); err != nil {
 		return false, fmt.Errorf("prove owned busy marker for release: %w", err)

@@ -30,17 +30,11 @@ func NewScrapePhase() *ScrapePhase {
 	return &ScrapePhase{}
 }
 
-// scrapeFileOutcome captures the result of scraping a single file.
-// Collected by the errgroup goroutine, then aggregated by trackScrapeResults.
-//
-// Result carries the un-persisted scrape output (cmd.SkipPersist=true in the
-// batch path). The dedicated persist pool reads Result.Movie to persist off
-// the per-goroutine critical path. It is nil for the failed/error/panic paths.
 type scrapeFileOutcome struct {
 	FilePath      string
 	MovieID       string
 	Success       bool
-	Failed        bool // true if scrape failed (not panic)
+	Failed        bool
 	Panic         bool
 	Cancelled     bool
 	WithheldMovie bool
@@ -50,8 +44,7 @@ type scrapeFileOutcome struct {
 	Meta          *workflow.OrchestrationMeta
 }
 
-// Run executes the scrape phase: setup errgroup → iterate files → dispatch
-// scrapeFile → collect outcomes → track results → mark lifecycle.
+// Run executes the scrape phase: setup errgroup → iterate files → dispatch scrapeFile → collect outcomes → track results → mark lifecycle.
 func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files []string, cfg ScrapePhaseConfig) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -71,21 +64,9 @@ func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files [
 
 	outcomes := fanout.BoundedFanOut(ctx, inputs.Concurrency.MaxWorkers, files,
 		func(egCtx context.Context, filePath string) scrapeFileOutcome {
-			// scrapeFile does NOT persist to the database: buildScrapeCmd sets
-			// cmd.SkipPersist=true when inputs.MovieRepo is wired, so the workflow's
-			// scrape orchestrator skips its inline DB persist (step 3). Persistence
-			// runs after all scrape goroutines drain (see persistScrapeOutcomes
-			// below) — off the errgroup-gated critical path, so SQLite's
-			// single-writer lock never serializes the per-file scrape workers
-			// (root cause of the 5→1 worker degradation).
 			fmi := inputs.FileMatchInfo[filePath]
 			cmd, origin := buildScrapeCmd(filePath, fmi, inputs, cfg)
 			outcome := scrapeFile(egCtx, filePath, fmi, cmd, origin, inputs, cfg)
-			// Broadcast per-file scrape progress over WebSocket so the frontend's
-			// messagesByFile populates and ProgressModal shows live per-file status.
-			// Mirrors main's realtime.ProgressAdapter which forwarded per-task
-			// scrape updates to the WS hub (deleted in this refactor with no
-			// replacement — restored here via the hook seam).
 			if outcome.Success && cfg.OnFileScraped != nil {
 				cfg.OnFileScraped(filePath, outcome.MovieID, fmt.Sprintf("Scraped %s successfully", outcome.MovieID))
 			} else if outcome.Failed && cfg.OnFileScrapeFailed != nil {
@@ -102,29 +83,11 @@ func (p *ScrapePhase) Run(ctx context.Context, inputs scrapePhaseInputs, files [
 		return
 	}
 
-	// Persist successful scrape results OFF the per-goroutine critical path.
-	// This runs AFTER all errgroup-gated scrape goroutines have drained, so the
-	// scrape workers never blocked on the DB write during scraping. A small
-	// dedicated pool (independent of eg.SetLimit(MaxWorkers)) bounds total
-	// persist latency. Only the batch scrape path opts out of the workflow's
-	// inline persist (cmd.SkipPersist=true via buildScrapeCmd); single-scrape
-	// callers (CLI/API/rescrape) still persist inline inside Workflow.Scrape.
-	// Must complete before MarkCompleted so job-state persistence (deferred at
-	// the top of Run) captures Persisted=true and any surfacable persist errors.
 	var recorded map[string]bool
 	if inputs.MovieRepo != nil {
-		// Pass cfg.OnFileScrapeFailed so a persist failure can correct the
-		// per-file WS status: the scrape worker already emitted a terminal
-		// "success" ProgressMessage for this file (OnFileScraped), but persist
-		// runs later in a separate pool and can fail. Re-firing the per-file
-		// failure hook overwrites messagesByFile[filePath] so the frontend
-		// never shows a stale "success" for a file whose persist failed.
 		recorded = persistScrapeOutcomePool(ctx, outcomes, inputs, cfg.OnFileScrapeFailed)
 	}
 
-	// ctx can be canceled while the persist pool is draining. After it returns,
-	// re-check cancellation before MarkCompleted so a canceled job finishes as
-	// Cancelled rather than being marked Completed with a partially-persisted set.
 	if err := ctx.Err(); err != nil {
 		trackScrapeResults(inputs, outcomes, recorded)
 		inputs.Lifecycle.MarkCancelled()
@@ -146,19 +109,11 @@ const (
 
 var bareScrapeID = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*$`)
 
-// isManualURLInput reports whether a manual input looks like an http(s) URL.
-// Mirrors rescrape_phase.go's manual-search URL detection. Post Phase-2
-// validation only http(s) URLs reach the scrape path (non-http schemes and
-// unhandleable URLs are rejected with 400), so this prefix check is a safe
-// proxy for matcher.ParseInput's IsURL at this seam.
 func isManualURLInput(raw string) bool {
 	lower := strings.ToLower(raw)
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-// buildScrapeCmd constructs a scrape.ScrapeCmd for a single file.
-// It resolves the movie ID (from override or matcher), determines scrapers
-// to use, and builds the command.
 func buildScrapeCmd(
 	filePath string,
 	fmi models.FileMatchInfo,
@@ -173,14 +128,9 @@ func buildScrapeCmd(
 		movieID, rawInput, manualURL = resolveManualInput(raw)
 	}
 	if movieID == "" {
-		// MovieIDOverride (per-file rescrape override) takes precedence over the
-		// validated FileMatchInfo.MovieID, then the matcher fallback.
 		if override, ok := cfg.MovieIDOverride[filePath]; ok {
 			movieID = override
 		} else if fmi.MovieID != "" {
-			// Prefer the directory-validated FileMatchInfo.MovieID (set by the scan/match
-			// phase, e.g. a restored E/Z catalog suffix) over the matcher's unvalidated
-			// heuristic — keeps the scrape ID consistent with the validated match result.
 			movieID = fmi.MovieID
 			origin = scrapeIDMatched
 		} else {
@@ -208,17 +158,10 @@ func buildScrapeCmd(
 		ForceRefresh:     cfg.Force,
 		SelectedScrapers: scrapersToUse,
 		PriorityOverride: cfg.PriorityOverride,
-		// Batch scrape opts out of the workflow's inline DB persist so the
-		// errgroup-gated scrape workers don't block on SQLite's single-writer
-		// lock. Persistence runs in a dedicated pool off the critical path —
-		// see Run(). Single-scrape callers (CLI/API/rescrape) leave this false.
-		SkipPersist: inputs.MovieRepo != nil,
+		SkipPersist:      inputs.MovieRepo != nil,
 	}, origin
 }
 
-// interpretScrapeResult processes the workflow.Scrape result/error into a
-// scrapeFileOutcome. It handles error and nil-result cases, poster generation,
-// result tracking, provenance, and broadcast events.
 func interpretScrapeResult(
 	filePath string,
 	fmi models.FileMatchInfo,
@@ -296,9 +239,6 @@ func interpretScrapeResult(
 	fileResult, prov := scrapeResultToMovieResult(fmi, result, meta, preserveMovieID)
 	fileResult.StartedAt = startTime
 
-	// Poster generation — moved from the workflow's scrape orchestrator
-	// to the worker phase so that ScrapeCmd stays a pure query and
-	// the side-effect (filesystem write) is owned by the orchestration layer.
 	if inputs.PosterGen != nil && fileResult.Movie != nil {
 		posterErr := inputs.PosterGen.GeneratePoster(taskCtx, inputs.JobID.String(), fileResult.Movie)
 		if posterErr != nil {
@@ -308,33 +248,18 @@ func interpretScrapeResult(
 		fileResult.PosterGenerated = true
 	}
 
-	// Evidence admission does not turn a cancelled scrape/poster stage into
-	// success. Leave the default-off path's established behavior unchanged.
 	if prov != nil && prov.OfflineEvidence != nil && taskCtx.Err() != nil {
 		return interpretScrapeResult(filePath, fmi, cmd, startTime, taskCtx, inputs, nil, nil, taskCtx.Err(), preserveMovieID)
 	}
 
-	// Establish the scraped poster state as the Reset baseline so the review
-	// UI's Reset returns to what this scrape produced. Done after poster
-	// generation so the generated CroppedPosterURL is captured too. Mirrors the
-	// rescrape path (establishScrapedBaseline) for full symmetry — without it,
-	// Original* stays empty until the first manual edit snapshots it lazily via
-	// backupPosterOriginals, which is inconsistent with the rescrape baseline.
 	if fileResult.Movie != nil {
 		establishScrapedBaseline(fileResult.Movie, fileResult.Movie)
 	}
 
-	// A forced candidate's identity constraint is operation-only and cannot
-	// survive public/job JSON. Keep it private in outcome.Result until the
-	// transaction accepts it; cancellation, persistence errors, or a process
-	// restart must never turn it into unconstrained review/save input.
 	if cmd.SkipPersist && cmd.ForceRefresh {
 		fileResult.Movie = nil
 		outcome.WithheldMovie = true
 	}
-	// Batch DB writes happen in the bounded persistence pool. Do not expose a
-	// successful evidence report until that authoritative write has succeeded.
-	// The operation-owned report remains in outcome.Result, not the Movie.
 	if cmd.SkipPersist && prov != nil && prov.OfflineEvidence != nil {
 		prov = prov.Clone()
 		prov.OfflineEvidence = nil
@@ -356,8 +281,6 @@ func interpretScrapeResult(
 	return outcome
 }
 
-// scrapeFile handles the per-file scrape logic: build ScrapeCmd, execute workflow.Scrape,
-// interpret result. Error handling, panic recovery, and result tracking are performed here.
 func scrapeFile(
 	egCtx context.Context,
 	filePath string,
@@ -408,12 +331,7 @@ func scrapeFile(
 		return interpretScrapeResult(filePath, fmi, cmd, startTime, taskCtx, inputs, nil, nil, errors.New("could not identify movie from filename; enter a manual ID or URL"), false)
 	}
 
-	// Step 2: Execute the scrape.
 	reporter := makeProgressReporter(inputs.Broadcaster, inputs.JobID, cmd.MovieID, JobEventPhaseScrape)
-	// Wrap the in-process reporter so each step update also reaches the WS
-	// hub (with FilePath), restoring main's realtime.ProgressAdapter live
-	// per-file step text in ProgressModal. The base reporter still drives the
-	// in-process Broadcaster (TUI/CLI).
 	if cfg.OnScrapeStepProgress != nil {
 		wsHook := cfg.OnScrapeStepProgress
 		base := reporter
@@ -426,9 +344,6 @@ func scrapeFile(
 	return interpretScrapeResult(filePath, fmi, cmd, startTime, taskCtx, inputs, result, meta, err, movieIDFromMatcher)
 }
 
-// trackScrapeResults processes collected scrapeFileOutcomes.
-// The actual Updater/Broadcaster calls are already done inside scrapeFile;
-// this function is a seam for future aggregation (e.g., counters, logging).
 func trackScrapeResults(inputs scrapePhaseInputs, outcomes []scrapeFileOutcome, recordedSuccesses map[string]bool) {
 	for _, o := range outcomes {
 		if o.Cancelled {
@@ -444,15 +359,6 @@ func trackScrapeResults(inputs scrapePhaseInputs, outcomes []scrapeFileOutcome, 
 	}
 }
 
-// persistScrapeOutcomePool fans persist work for a batch of scrape outcomes out
-// across a small dedicated goroutine pool. The pool is sized independently of
-// eg.SetLimit(MaxWorkers) (the scrape worker limit) and runs AFTER the scrape
-// goroutines have drained, so the SQLite single-writer lock never serializes
-// the per-file scrape workers — the root cause of the 5→1 worker degradation
-// reported by QuickLion (see /tmp/concurrency-investigation-results.md).
-//
-// Only successful scrapes with a movie are persisted; the failed/no-result/panic
-// paths are already reflected on the in-memory result and have nothing to write.
 func persistScrapeOutcomePool(ctx context.Context, outcomes []scrapeFileOutcome, inputs scrapePhaseInputs, onFileFailed func(filePath, movieID, errMsg string)) map[string]bool {
 	recorded := make(map[string]bool)
 	var recordedMu sync.Mutex
@@ -484,9 +390,6 @@ func persistScrapeOutcomePool(ctx context.Context, outcomes []scrapeFileOutcome,
 	return recorded
 }
 
-// persistScrapeOutcomes drains a channel of scrape outcomes and persists each
-// successful one. Used by persistScrapeOutcomePool to fan persist work across
-// the pool goroutines.
 func persistScrapeOutcomes(ctx context.Context, ch <-chan scrapeFileOutcome, inputs scrapePhaseInputs, onFileFailed func(filePath, movieID, errMsg string)) map[string]bool {
 	recorded := make(map[string]bool)
 	for o := range ch {
@@ -527,18 +430,7 @@ func persistScrapeOutcomes(ctx context.Context, ch <-chan scrapeFileOutcome, inp
 	return recorded
 }
 
-// persistScrapeOutcome persists a single successful scrape's movie off the
-// per-goroutine critical path. Ordinary MovieResult.Movie payloads are already
-// set by interpretScrapeResult; constrained forced candidates stay private.
-// Persist publishes the DB-saved movie and updates the Persisted flag via
-// AtomicUpdateFileResult so API/UI readers observe a consistent snapshot.
-// Persist failures surface on the MovieResult, preserving the original
-// error semantics (persist error → Status=Failed).
 func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrapePhaseInputs, onFileFailed func(filePath, movieID, errMsg string)) (handled bool) {
-	// Clone before persisting: UpsertWithTranslations mutates its input movie in
-	// place (resets association slices to reapply associations). The in-memory
-	// MovieResult.Movie shares the result.Movie pointer, so mutating it here
-	// would race with concurrent API/UI readers under -race.
 	if requiresPersistBeforeExpose(o) && ctx.Err() != nil {
 		markUnpersistedEvidenceCancelled(inputs.Updater, o.FilePath, ctx.Err())
 		return true
@@ -578,12 +470,6 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 			Message:   fmt.Sprintf("Scrape persist failed: %v", err),
 			Timestamp: time.Now(),
 		})
-		// Correct the per-file WS status: the scrape worker already emitted a
-		// terminal "success" ProgressMessage (OnFileScraped) for this file before
-		// persist ran. The JobEvent broadcast above is job-level (no FilePath),
-		// so it never reaches the frontend's messagesByFile — re-fire the
-		// per-file failure hook so messagesByFile[filePath] flips from success
-		// to error instead of leaving a stale "success".
 		if onFileFailed != nil {
 			onFileFailed(o.FilePath, o.MovieID, fmt.Sprintf("persist failed: %v", err))
 		}
@@ -623,8 +509,6 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 			return true
 		}
 		if err != nil {
-			// A legacy/unavailable atomic publisher may expose saved metadata,
-			// but never attach a report with a separate provenance write.
 			_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 				current.Persisted = true
 				if saved != nil {
@@ -634,9 +518,6 @@ func persistScrapeOutcome(ctx context.Context, o scrapeFileOutcome, inputs scrap
 			})
 		}
 	} else {
-		// Refresh the in-memory movie with the DB-saved version (DB-assigned IDs,
-		// normalized associations) and flip Persisted. AtomicUpdateFileResult clones
-		// under lock, so no shared-pointer mutation leaks to readers.
 		_ = inputs.Updater.AtomicUpdateFileResult(o.FilePath, func(current *resultstore.MovieResult) (*resultstore.MovieResult, error) {
 			current.Persisted = true
 			if saved != nil {

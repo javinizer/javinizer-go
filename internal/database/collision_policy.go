@@ -35,8 +35,7 @@ type PolicyDecision struct {
 	CreateAlias  bool
 }
 
-// ApplyFieldCollisionPolicy decides whether a field collision may be
-// auto-resolved under the given policy and trusted-source set.
+// ApplyFieldCollisionPolicy decides whether a field collision may be auto-resolved under the given policy and trusted-source set.
 func ApplyFieldCollisionPolicy(policy CollisionPolicy, collision *models.CreditCollision, winningSource string, trustedSources map[string]bool) PolicyDecision {
 	if collision == nil {
 		return PolicyDecision{}

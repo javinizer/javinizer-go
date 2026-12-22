@@ -12,16 +12,12 @@ import (
 	"github.com/spf13/afero"
 )
 
-// SweepOnStartup runs the replacement sweep for synchronous callers such as
-// the CLI. API servers should use SweepOnStartupWithContext so the sweep is
-// tied to the server lifetime.
+// SweepOnStartup runs the replacement sweep for synchronous callers such as the CLI.
 func SweepOnStartup(fs afero.Fs, repo database.BatchFileOperationRepositoryInterface) {
 	SweepOnStartupWithContext(context.Background(), fs, repo)
 }
 
-// SweepOnStartupWithContext runs the replacement sweep with the caller's
-// lifetime context. Failures are politely logged — startup availability must
-// never hinge on sweep progress.
+// SweepOnStartupWithContext runs the replacement sweep with the caller's lifetime context.
 func SweepOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface) {
 	sweeper := NewReplacementSweeper(fs, repo)
 	healed, err := sweeper.Sweep(ctx)
@@ -34,12 +30,7 @@ func SweepOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.B
 	}
 }
 
-// SweepRootsOnStartupWithContext runs the replacement sweep over the given
-// roots ONLY (codex P2 CLI bound): the pre-revert sweep heals the directories
-// the target batch can touch, not every journaled root, so an unrelated hung
-// network share cannot block the revert. Failures are politely logged — the
-// revert never aborts on sweep progress; ctx cancellation (the caller's
-// deadline) simply ends the sweep early.
+// SweepRootsOnStartupWithContext runs the replacement sweep over the given roots ONLY (codex P2 CLI bound): the pre-revert sweep heals the directories the target batch can touch, not every journaled root, so an unrelated hung network share cannot block the revert.
 func SweepRootsOnStartupWithContext(ctx context.Context, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, roots []string) {
 	sweeper := NewReplacementSweeper(fs, repo)
 	healed, err := sweeper.SweepDirs(ctx, roots)
@@ -52,17 +43,7 @@ func SweepRootsOnStartupWithContext(ctx context.Context, fs afero.Fs, repo datab
 	}
 }
 
-// OperationSweepRoots computes the unique, sorted set of directories a revert
-// of ops can touch — every place a leftover replacement backup from an
-// interrupted apply of THIS batch could sit. Sources span both the row
-// columns and the generated-files ledger:
-//   - original/new/NFO paths and the recorded original directory;
-//   - delete-listed artifacts and move-back pairs;
-//   - Begin-seeded destination roots;
-//   - replacement destinations AND their backups.
-//
-// Rows whose ledger is unparseable still contribute their column paths (the
-// sweep must not lose scope to the same corruption it exists to heal).
+// OperationSweepRoots computes the unique, sorted set of directories a revert of ops can touch — every place a leftover replacement backup from an interrupted apply of THIS batch could sit.
 func OperationSweepRoots(ops []models.BatchFileOperation) []string {
 	seen := map[string]bool{}
 	var roots []string

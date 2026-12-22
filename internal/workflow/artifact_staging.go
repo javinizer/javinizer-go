@@ -26,66 +26,54 @@ import (
 
 var observeBoundSidecarPublish = (*downloader.ReplacementBatch).ObservePublishResultBound
 
-// Package-level seam so the non-successor error leg stays testable.
 var observeBoundPrimaryPublish = (*downloader.ReplacementBatch).ObservePublishResultBound
 
-// videoStagingDeferred reports whether the source video was deferred out of
-// staging so publication moves or copies it directly from its real path.
 func (s *artifactStage) videoStagingDeferred() bool { return s != nil && s.videoDeferred }
 
 type artifactSibling struct {
 	sourcePath string
 	stagedPath string
 	identity   artifactSourceIdentity
-	// subtitle records configured admission independently of execution results.
-	subtitle bool
-	// deferred marks a multipart video sibling installed directly from its real
-	// source via the verified move lane, avoiding multi-GB staging copies.
-	deferred bool
+	subtitle   bool
+	deferred   bool
 }
 
 type artifactStage struct {
-	fs                 afero.Fs
-	fencer             database.ApplyArtifactPublicationFencer
-	root               string
-	finalRoot          string
-	sourcePath         string
-	sourceIdentity     artifactSourceIdentity
-	sourceDirIdentity  artifactStageDirIdentity
-	directoryMove      *artifactInPlaceDirectoryMove
-	stagedSource       string
-	siblings           []artifactSibling
-	inPlace            bool
-	inPlaceResident    bool
-	videoDeferred      bool
-	original           ApplyCmd
-	rejected           bool
-	duplicatePlan      *organizer.OrganizePlan
-	publishBatch       *downloader.ReplacementBatch
-	publishCtx         context.Context
-	completedBatch     *downloader.ReplacementBatch
-	unresolvedBatch    *downloader.ReplacementBatch
-	sourceCleanupArmed bool
-	directOriginArmed  bool
-	sharedClaims       []SharedArtifactClaim
-	sharedConsumers    []SharedArtifactClaim
-	sharedPublishBegan bool
-	sharedPoisoned     bool
-	// unownedSkips tracks destinations this stage did not publish (e.g. preserved
-	// or identical files) so the revert delete ledger never claims ownership.
-	unownedSkips map[string]bool
-	// Staged subtitle inputs handled by the initial organizer must not publish
-	// again during tree publication.
+	fs                           afero.Fs
+	fencer                       database.ApplyArtifactPublicationFencer
+	root                         string
+	finalRoot                    string
+	sourcePath                   string
+	sourceIdentity               artifactSourceIdentity
+	sourceDirIdentity            artifactStageDirIdentity
+	directoryMove                *artifactInPlaceDirectoryMove
+	stagedSource                 string
+	siblings                     []artifactSibling
+	inPlace                      bool
+	inPlaceResident              bool
+	videoDeferred                bool
+	original                     ApplyCmd
+	rejected                     bool
+	duplicatePlan                *organizer.OrganizePlan
+	publishBatch                 *downloader.ReplacementBatch
+	publishCtx                   context.Context
+	completedBatch               *downloader.ReplacementBatch
+	unresolvedBatch              *downloader.ReplacementBatch
+	sourceCleanupArmed           bool
+	directOriginArmed            bool
+	sharedClaims                 []SharedArtifactClaim
+	sharedConsumers              []SharedArtifactClaim
+	sharedPublishBegan           bool
+	sharedPoisoned               bool
+	unownedSkips                 map[string]bool
 	excludedStagedSubtitleInputs map[string]bool
 	stagedSubtitleOutputs        map[string]int
 	stagedSubtitleResults        []organizer.SubtitleResult
-	// Admitted source videos only; value marks primary vs auto-included parts.
-	stagedVideoOutputs map[string]bool
-	stagedVideoSources map[string]artifactSibling
-	publishVideoLog    RevertLog
-	publishVideoOpID   OperationID
+	stagedVideoOutputs           map[string]bool
+	stagedVideoSources           map[string]artifactSibling
+	publishVideoLog              RevertLog
+	publishVideoOpID             OperationID
 
-	// Resident primary ownership stays separate from unresolved sidecar moves.
 	residentSidecarMutation bool
 	residentPrimary         bool
 	sameFilePrimary         bool
@@ -183,8 +171,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging requires a source path")
 		}
-		// No-follow admission: symlinks fail the regularity gate so deferred
-		// publication only moves the admitted regular directory entry.
 		sourceInfo, statErr := lstatArtifactSource(o.fs, sourcePath)
 		if statErr != nil {
 			stage.cleanup()
@@ -194,7 +180,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			stage.cleanup()
 			return nil, cmd, fmt.Errorf("artifact staging blocked for non-regular source %s", cmd.Match.Path)
 		}
-		// Pin identity so deferred publication re-proves sourcePath before moving or copying.
 		stage.sourceIdentity = captureArtifactSourceIdentity(o.fs, sourcePath, sourceInfo)
 		if inPlace && cmd.Organize.MoveFiles {
 			dir := filepath.Dir(sourcePath)
@@ -217,7 +202,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 				return nil, cmd, err
 			}
 		} else {
-			// Defer the video so same-volume moves stay renames instead of copying through staging.
 			stage.videoDeferred = true
 		}
 		entries, readErr := afero.ReadDir(o.fs, filepath.Dir(sourcePath))
@@ -240,7 +224,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 				(!selectedSubtitles[filepath.Clean(sibling)] && !isStagedArtifactVideoSibling(base, entry.Name())) {
 				continue
 			}
-			// No-follow: skip symlinked siblings instead of pinning them.
 			siblingInfo, siblingErr := lstatArtifactSource(o.fs, sibling)
 			if siblingErr != nil {
 				stage.cleanup()
@@ -251,8 +234,6 @@ func (o *applyOrchImpl) prepareArtifact(ctx context.Context, cmd ApplyCmd) (*art
 			}
 			admitted := artifactSibling{sourcePath: sibling, identity: captureArtifactSourceIdentity(o.fs, sibling, siblingInfo), subtitle: selectedSubtitles[filepath.Clean(sibling)]}
 			if cmd.Organize.MoveFiles && isStagedArtifactVideoExtension(strings.ToLower(filepath.Ext(entry.Name()))) {
-				// Defer multipart video siblings on move flows to avoid staging copies;
-				// copy/link flows keep staged copies because sources must remain intact.
 				admitted.deferred = true
 				stage.siblings = append(stage.siblings, admitted)
 				continue
@@ -386,8 +367,6 @@ func (s *artifactStage) cleanup() {
 	}
 	s.root = quarantine
 	if !artifactStageDirMatches(s.fs, s.root, stagedIdentity) || artifactStageDirStillNamed(s.fs, originalRoot) {
-		// Path-derived inodes (e.g. mergerfs default hybrid-hash) change on rename
-		// and are indistinguishable from a replant, so retain the tree and proof.
 		logging.Warnf("artifact staging cleanup retained %s: directory identity changed during the rename (path-derived inode; remount the filesystem with inodecalc=devino-hash to allow cleanup)", s.root)
 		return
 	}
@@ -482,11 +461,9 @@ func (s *artifactStage) publish(ctx context.Context, o *applyOrchImpl, state *ap
 		}
 		return s.publishUnderFence(ctx, o, state.operationID, state, steps)
 	})
-	// Only a never-persisted movie may use the legacy publication path.
 	if errors.Is(returnErr, database.ErrNotFound) && !s.original.PersistedMovie {
 		returnErr = s.publishUnderFence(ctx, o, state.operationID, state, steps)
 	}
-	// Compensate already-journaled FS mutations if finalization rejects the result.
 	if returnErr != nil && s.completedBatch != nil {
 		rollbackErr := s.completedBatch.Rollback(context.WithoutCancel(ctx))
 		if s.residentPrimary {
@@ -551,7 +528,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			} else {
 				s.clearRestoredResidentSidecars()
 				if s.directOriginArmed {
-					// Rollback restored the video onto sourcePath before publication completed.
 					s.sourceCleanupArmed = false
 					s.directOriginArmed = false
 				}
@@ -569,20 +545,11 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 	videoInstalledByTree := false
 	sidecarIntentTargets := []string{}
 	copiedSidecarTargets := map[string]bool{}
-	// Publish-time destination identities for copy-installed sidecars; bound
-	// directly so observation never re-resolves an unlocked destination name.
 	copiedSidecarIdentities := map[string]*fsutil.BoundInstallIdentity{}
-	// Resident aliases are user-owned; neither replacement nor delete/inverse intents claim them.
 	primaryResident := false
-	// primaryPinRecorded tracks any pre-execute pin on the deferred primary
-	// (reconcile runs even without sidecars); primaryPinCopyPartial narrows it
-	// to the copy lane's interim partial pin later sealed by the stream digest.
 	primaryPinRecorded := false
 	primaryPinCopyPartial := false
-	// Set when bound observation proves another writer replaced the primary so
-	// later legs skip confirmation and never arm rollback against foreign bytes.
 	primarySuccessorRefused := false
-	// True whenever execute moves the real source (including LinkModeNone).
 	publishMove := s.original.Organize.MoveFiles || s.original.Organize.LinkMode == organizer.LinkModeNone
 	if s.videoDeferred {
 		publishMove = s.original.Organize.MoveFiles
@@ -615,7 +582,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		match.Name = filepath.Base(match.Path)
 		organizeCmd := organizer.OrganizeCmd{Match: match, Movie: s.original.Movie, DestDir: s.finalRoot, ForceUpdate: s.original.Organize.ForceUpdate, MoveFiles: s.original.Organize.MoveFiles, LinkMode: s.original.Organize.LinkMode, OperationMode: s.original.OperationMode, ForceRenameFile: s.original.Organize.ForceRenameFile}
 		if s.inPlace && !s.videoDeferred {
-			// Keep execution inside the stage; fenced tree publication applies the move.
 			organizeCmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
 			organizeCmd.StagingFinalDir = s.finalRoot
 		}
@@ -647,18 +613,14 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		if err := batch.Preflight(append([]string{plan.TargetPath}, artifactDestinations...)); err != nil {
 			return err
 		}
-		// A stationary exact-path move owns no primary. Directory relocation
-		// remains owned work and must retain its existing inverse.
 		stationaryPrimary := s.original.Organize.MoveFiles && s.directoryMove == nil && filepath.Clean(plan.SourcePath) == filepath.Clean(plan.TargetPath)
 		if s.videoDeferred && filepath.Clean(plan.SourcePath) == filepath.Clean(s.sourcePath) && (stationaryPrimary || ((!s.inPlace || s.original.Organize.MoveFiles) && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath))) {
 			primaryResident, err = s.stagedVideoResident("", plan.TargetPath, true)
 			if err != nil {
 				return err
 			}
-			// Directory checkpoint froze primary ownership; forbid changing it mid-publish.
 			if s.directoryMove != nil && s.inPlaceResident != primaryResident {
 				if !s.inPlaceResident {
-					// Preserve relocated source anchor if directory rollback is blocked.
 					state.organizeResult = &organizer.OrganizeResult{OriginalPath: s.sourcePath, NewPath: s.sourcePath, FolderPath: plan.TargetDir, Moved: true}
 					s.annotateInPlaceDirectory(state.organizeResult)
 				}
@@ -667,7 +629,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if primaryResident {
 				s.residentPrimary = true
 				plan.BindResidentSource(s.deferredSourceProof())
-				// Checkpoint before sidecar intents so crash recovery knows this row has no primary anchor.
 				if o.revertLog != nil && opID != "" {
 					resident := &organizer.OrganizeResult{PrimaryResident: true, OriginalPath: s.sourcePath, FolderPath: plan.TargetDir}
 					if err := o.revertLog.Complete(ctx, opID, &ApplyResult{OrganizeResult: resident, Movie: state.movie, OperationID: opID, PublicationPending: true}); err != nil {
@@ -691,8 +652,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			if armErr != nil {
 				return armErr
 			}
-			// Hand off the non-reentrant destination lock and drop overwrite authority
-			// after vacating the journaled occupant so late claimants hit no-replace.
 			organizeCmd.ForceUpdate = false
 			guardedPlan, planErr := o.organizer.PlanOrganize(ctx, organizeCmd)
 			if planErr != nil {
@@ -707,21 +666,15 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		if s.inPlace && s.videoDeferred {
 			plan.InPlace, plan.RenameFolder = false, false
 		}
-		// Freeze prepare-time subtitle admission before probes rescan the source dir,
-		// so late-arriving files never enter the deferred real-source plan unproven.
 		if s.videoDeferred && filepath.Clean(plan.SourcePath) == filepath.Clean(s.sourcePath) {
 			plan.BindSubtitleAdmissionSet(s.admittedSubtitleSources())
 		}
-		// Journal pending move inverse before consuming the real source so a crash
-		// in the rename->record window still leaves a MoveBack trail.
 		if s.videoDeferred && publishMove && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && o.revertLog != nil && opID != "" {
 			if !primaryResident {
 				if err := o.revertLog.RecordMoveIntent(ctx, opID, s.directoryOriginalPath(plan.SourcePath), plan.TargetPath); err != nil {
 					return fmt.Errorf("persist inverse before direct video publication: %w", err)
 				}
 			}
-			// First-wins per normalized destination: duplicate sources are skipped by
-			// the organizer, and a second intent would suppress the winner's move-back.
 			journaledSubtitleEndpoints := map[string]bool{}
 			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
 				if journaledSubtitleEndpoints[filepath.Clean(mv.NewPath)] {
@@ -733,10 +686,7 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				}
 			}
 		}
-		// When the primary plan is a no-op, subtitles are reported without installing.
 		if s.videoDeferred && !publishMove && plan.WillMove {
-			// Arm copy/link sidecars before execute; first-wins per normalized
-			// destination avoids colliding with the first source's live claim.
 			armedSidecarEndpoints := map[string]bool{}
 			for _, mv := range o.organizer.PlanSubtitleMoves(plan) {
 				if armedSidecarEndpoints[filepath.Clean(mv.NewPath)] {
@@ -747,7 +697,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 					return fmt.Errorf("arm copy-installed sidecar %s: %w", mv.NewPath, err)
 				}
 				sidecarIntentTargets = append(sidecarIntentTargets, mv.NewPath)
-				// Pin the source digest before execute for crash-window recovery.
 				if o.revertLog != nil && opID != "" {
 					digest, digestErr := artifactDigest(s.fs, mv.OriginalPath)
 					if digestErr != nil {
@@ -757,12 +706,8 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 						return fmt.Errorf("record copy-installed sidecar intent %s: %w", mv.NewPath, err)
 					}
 				}
-				// Hand off the destination lock to the organizer's subtitle lane.
 				batch.YieldToLockedPublisher(mv.NewPath)
 			}
-			// Pin deferred primary intent before execute without a second full-file
-			// hash pass (see deferredPrimaryDeleteEntry for link-mode proof shapes).
-			// Reconciled away after confirmed publish since installed primaries are user-owned.
 			if !primaryResident && filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && !finalReplaced && o.revertLog != nil && opID != "" {
 				entry, pinErr := s.deferredPrimaryDeleteEntry(plan)
 				if pinErr != nil {
@@ -775,27 +720,19 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				primaryPinCopyPartial = entry.CopyPartialSHA256 != ""
 			}
 		}
-		// Fail closed if any real source changed during merge/download/NFO.
 		if err := s.revalidateDirectSources(o.organizer, plan); err != nil {
 			return err
 		}
-		// Bind admitted identities into the deferred real-source plan to close
-		// the validation->consume TOCTOU window across move, copy, and link lanes.
 		if s.videoDeferred && filepath.Clean(plan.SourcePath) == filepath.Clean(s.sourcePath) {
 			if proof := s.deferredSourceProof(); proof != nil {
 				plan.BindVerifiedSource(proof)
-				// Preserve admitted source permissions instead of the umask-masked staging default.
 				plan.BindCopySourcePerm(s.sourceIdentity.perm)
-				// Tee full sha256 off the copy publish stream to seal the interim pin without a second read.
 				plan.BindCopyDigestCapture()
 			}
-			// Bind admitted subtitle identities keyed by real source path.
 			plan.BindVerifiedSubtitleSources(s.siblingSourceProofs())
 		}
 		finalResult, err = o.organizer.ExecuteOrganizePlan(plan, publishMove, s.original.Organize.LinkMode)
 		if primaryResident && finalResult != nil {
-			// A later failure must report final resident/sidecar outcomes, not
-			// the temporary staging result still held by the pipeline.
 			state.organizeResult = finalResult
 			for _, sr := range finalResult.Subtitles {
 				if publishMove && (sr.Moved || fsutil.PublishCompleted(sr.Error)) {
@@ -805,16 +742,11 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 		s.annotateInPlaceDirectory(finalResult)
 		if filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) && (err == nil || fsutil.PublishCompleted(err)) {
-			// Skip observation on ErrPublishSuccessorUnproven so rollback retains the
-			// foreign occupant instead of unlinking it.
 			if !primaryResident && !fsutil.PublishSuccessorUnproven(err) {
-				// Bind to the identity publish proved it installed because execute
-				// released its destination lock; divergence retains the occupant uninstalled.
 				if finalResult != nil && finalResult.InstalledIdentity != nil {
 					if oerr := observeBoundPrimaryPublish(batch, plan.TargetPath, finalResult.InstalledIdentity); oerr != nil {
 						if fsutil.PublishSuccessorUnproven(oerr) {
 							logging.Warnf("deferred primary %s holds an explicitly unproven successor — retained byte-intact and never armed for rollback deletion: %v", plan.TargetPath, oerr)
-							// Release uninstalled so the confirmation step below skips re-statting a rejected occupant.
 							_ = batch.ReleaseUninstalled(plan.TargetPath)
 							primarySuccessorRefused = true
 						} else {
@@ -825,8 +757,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 					batch.ObservePublishResult(plan.TargetPath)
 				}
 			}
-			// Confirm only proven installs; PublishCompleted subtitle errors still count
-			// as installed so rollback/revert tracks them instead of stranding bytes.
 			if finalResult != nil {
 				for _, sr := range finalResult.Subtitles {
 					if sr.NewPath != "" && (sr.Copied || fsutil.PublishCompleted(sr.Error)) {
@@ -839,18 +769,14 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 			for _, target := range sidecarIntentTargets {
 				if !copiedSidecarTargets[filepath.Clean(target)] {
-					// Release the armed .dlbusy claim without deleting any occupant.
 					_ = batch.ReleaseUninstalled(target)
 					continue
 				}
 				if identity := copiedSidecarIdentities[filepath.Clean(target)]; identity != nil {
-					// Bind to the verified copy's identity; divergence releases uninstalled
-					// so rollback never unlinks a foreign writer's replacement.
 					if oerr := observeBoundSidecarPublish(batch, target, identity); oerr != nil {
 						if fsutil.PublishSuccessorUnproven(oerr) {
 							logging.Warnf("copy-installed sidecar %s holds an explicitly unproven successor — retained byte-intact and never armed for rollback deletion: %v", target, oerr)
 							_ = batch.ReleaseUninstalled(target)
-							// Retract durable ownership too so completion never adds the successor to Delete.
 							retractCopiedSidecarOwnership(finalResult, copiedSidecarTargets, copiedSidecarIdentities, target)
 							continue
 						}
@@ -864,7 +790,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				}
 			}
 			if !primaryResident && s.videoDeferred && publishMove && !primarySuccessorRefused && finalResult != nil {
-				// Arm rollback bound to the moved identity before any later fallible step.
 				s.sourceCleanupArmed = true
 				s.directOriginArmed = true
 				if finalResult.InstalledIdentity == nil {
@@ -889,7 +814,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			return fmt.Errorf("publish organized video returned no result")
 		}
 		if filepath.Clean(plan.SourcePath) != filepath.Clean(plan.TargetPath) {
-			// Never confirm a refused primary: ConfirmPublish re-stats the path and would re-adopt it.
 			if primarySuccessorRefused {
 				logging.Warnf("deferred primary %s left unconfirmed — its occupant is not this apply's install", plan.TargetPath)
 			} else if !primaryResident {
@@ -897,15 +821,11 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 					return err
 				}
 			}
-			// Seal the interim partial pin after every batch leg observes its install so
-			// recovery retains unsealed rows and only removes against the full teed sha256.
 			if primaryPinCopyPartial && finalResult != nil && finalResult.PrimaryCopySHA256 != "" && o.revertLog != nil && opID != "" {
 				if sealErr := o.revertLog.FinalizeDeleteIntentCopyDigest(ctx, opID, plan.TargetPath, finalResult.PrimaryCopySHA256); sealErr != nil {
 					return fmt.Errorf("seal deferred primary copy pin %s: %w", plan.TargetPath, sealErr)
 				}
 			}
-			// Retract the confirmed primary pin (installed copy/link primaries are user-owned)
-			// and any unconfirmed sidecar pins so revert never hash-matches foreign bytes.
 			if s.videoDeferred && !publishMove && o.revertLog != nil && opID != "" && (primaryPinRecorded || len(sidecarIntentTargets) > 0) {
 				keep := make([]string, 0, len(sidecarIntentTargets))
 				for _, target := range sidecarIntentTargets {
@@ -923,25 +843,18 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 		finalResult.OriginalPath = s.directoryOriginalPath(s.sourcePath)
 	}
-	// A deferred move may consume the primary or just its subtitles when the
-	// primary is resident. Settle their actual inverses before a later leg fails.
 	directSourceConsumed := s.videoDeferred && !s.original.Organize.Skip && publishMove && s.sourcePath != "" && finalResult != nil && filepath.Clean(s.sourcePath) != filepath.Clean(finalResult.NewPath)
 	if directSourceConsumed {
-		// Primary rollback is already armed above; register moved subtitles with the batch.
 		for _, sr := range finalResult.Subtitles {
-			// PublishCompleted subtitle move errors landed bytes before cleanup refused;
-			// arm them like clean moves (no-replace / vacancy-gated compensation).
 			installed := sr.Moved || fsutil.PublishCompleted(sr.Error)
 			if !installed || sr.OriginalPath == "" || sr.NewPath == "" {
 				continue
 			}
-			// Bind in-process rollback to the subtitle move lane's carried identity.
 			if sr.InstalledIdentity == nil {
 				_ = batch.SetRollbackOriginBound(sr.NewPath, sr.OriginalPath, nil)
 				return fmt.Errorf("arm subtitle rollback %s: missing bound installed identity", sr.NewPath)
 			}
 			if err := batch.SetRollbackOriginBound(sr.NewPath, sr.OriginalPath, sr.InstalledIdentity); err != nil {
-				// Restore only the carried identity onto a vacant source so we never clobber a successor.
 				if _, statErr := s.fs.Stat(sr.OriginalPath); os.IsNotExist(statErr) {
 					proof := fsutil.VerifiedSourceProofFromBoundInstallIdentity(s.fs, sr.InstalledIdentity)
 					mode := fsutil.StagingFileMode()
@@ -956,7 +869,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 		}
 		if o.revertLog != nil && opID != "" {
-			// Keep only confirmed (and PublishCompleted) moves; retract skipped ones.
 			keep := make([]models.FileMove, 0, len(finalResult.Subtitles)+1)
 			if !primaryResident && !primarySuccessorRefused {
 				keep = append(keep, models.FileMove{OriginalPath: s.directoryOriginalPath(s.sourcePath), NewPath: finalResult.NewPath})
@@ -973,7 +885,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		if o.revertLog != nil && opID != "" {
 			partial := &ApplyResult{OrganizeResult: finalResult, Movie: state.movie, OperationID: opID}
 			if primarySuccessorRefused {
-				// Omit the refused move so the ledger never names a foreign successor as NewPath.
 				settled := *finalResult
 				settled.Moved = false
 				settled.NewPath = ""
@@ -984,8 +895,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 			}
 		}
 	}
-	// Admitted subtitles publish only through their dedicated planned lanes, never
-	// via generic rehoming. Result-based exclusions also cover untyped stage records.
 	if !s.videoDeferred || !s.original.Organize.MoveFiles {
 		excluded := s.refusedSidecarExcludedSiblings(finalResult)
 		for staged := range s.installedSidecarExcludedSiblings(finalResult) {
@@ -1015,8 +924,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 	if videoInstalledByTree {
 		installSkipVideo = ""
 	}
-	// Journal delete intent after claims settle (excluding consumer/skipped/replaced
-	// destinations) and before any install touches the final tree.
 	journalDeleteIntent := func(entries []models.DeleteEntry) error {
 		if len(entries) == 0 || o.revertLog == nil || opID == "" {
 			return nil
@@ -1038,7 +945,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 	if err != nil {
 		return err
 	}
-	// Map in-place staging paths to final paths before source cleanup and inverse persistence.
 	if finalResult != nil && s.inPlace {
 		for _, path := range [...]*string{&finalResult.NewPath, &finalResult.FolderPath} {
 			if *path != "" {
@@ -1080,7 +986,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		steps.PosterVerified = false
 	}
 	if !s.original.Organize.Skip && s.original.Organize.MoveFiles && s.sourcePath != "" && filepath.Clean(s.sourcePath) != filepath.Clean(finalResult.NewPath) {
-		// Deferred multipart videos only; subtitles never fall back to generic copy/cleanup.
 		failed := map[string]bool{}
 		if s.videoDeferred && finalResult != nil {
 			for _, sr := range finalResult.Subtitles {
@@ -1100,8 +1005,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 				continue
 			}
 			target := filepath.Join(filepath.Dir(finalResult.NewPath), stagedArtifactSiblingName(filepath.Base(s.sourcePath), filepath.Base(finalResult.NewPath), filepath.Base(sibling.sourcePath)))
-			// Mirror the deferred primary: re-prove identity, journal MoveBack pre-move,
-			// and bind rollback to the identity produced by the verified move lane.
 			if _, statErr := lstatArtifactSource(s.fs, target); statErr == nil {
 				if artifactSameRegularFile(s.fs, sibling.sourcePath, target) {
 					continue
@@ -1154,16 +1057,13 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 		}
 
 		if s.videoDeferred {
-			// Direct publication already journaled the inverse and consumed the source.
 		} else {
-			// Persist final-path inverse before deleting the original source.
 			if o.revertLog != nil && opID != "" {
 				partial := &ApplyResult{OrganizeResult: finalResult, Movie: state.movie, DownloadPaths: state.downloadPaths, NFOPath: state.nfoPath, FoundNFOPath: state.foundNFOPath, Merged: state.merged, OperationID: opID}
 				if err := o.revertLog.Complete(ctx, opID, partial); err != nil {
 					return fmt.Errorf("persist inverse before source cleanup: %w", err)
 				}
 			}
-			// Refuse deleting a source replaced since admission.
 			if err := s.revalidateAdmittedSource(s.sourcePath, s.sourceIdentity); err != nil {
 				return err
 			}
@@ -1192,9 +1092,6 @@ func (s *artifactStage) publishUnderFence(ctx context.Context, o *applyOrchImpl,
 	return nil
 }
 
-// refusedSidecarExcludedSiblings returns staged sibling paths excluded because
-// the organizer skipped or failed their subtitle source. Matched by source path
-// since language normalization may alter the target name.
 func (s *artifactStage) refusedSidecarExcludedSiblings(finalResult *organizer.OrganizeResult) map[string]bool {
 	if !s.videoDeferred || s.original.Organize.MoveFiles || s.original.Organize.LinkMode != organizer.LinkModeNone || finalResult == nil {
 		return nil
@@ -1217,9 +1114,6 @@ func (s *artifactStage) refusedSidecarExcludedSiblings(finalResult *organizer.Or
 	return excluded
 }
 
-// installedSidecarExcludedSiblings returns staged sibling paths already
-// delivered by the organizer lane so rehoming never republishes over them
-// (including after a post-publish error or foreign swap). Matched by source path.
 func (s *artifactStage) installedSidecarExcludedSiblings(finalResult *organizer.OrganizeResult) map[string]bool {
 	if !s.videoDeferred || s.original.Organize.MoveFiles || s.original.Organize.LinkMode != organizer.LinkModeNone || finalResult == nil {
 		return nil
@@ -1248,9 +1142,6 @@ func (s *artifactStage) installedSidecarExcludedSiblings(finalResult *organizer.
 	return excluded
 }
 
-// retractCopiedSidecarOwnership drops in-process and durable ownership claims
-// for a copied subtitle replaced by another writer. Copied stays true so
-// installPaths continues excluding the staged duplicate.
 func retractCopiedSidecarOwnership(result *organizer.OrganizeResult, targets map[string]bool, identities map[string]*fsutil.BoundInstallIdentity, target string) {
 	key := filepath.Clean(target)
 	delete(targets, key)
@@ -1422,7 +1313,6 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 	plans := make([]installPath, 0, len(paths))
 	preserved := false
 
-	// Preflight deterministic path/type checks before any publication writes.
 	for _, source := range paths {
 		target, err := s.publicationPath(source, stagedArtifactDir, finalArtifactDir)
 		if err != nil {
@@ -1501,7 +1391,6 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 				return false, errors.Join(fmt.Errorf("%w: staged video destination %s", fsutil.ErrPublishCollision, target), &videocollision.ConflictError{Code: "VIDEO_COLLISION_REFRESHED", Collision: videocollision.Collision{Source: originalSource, Destination: target, Kind: "multipart"}})
 			}
 			if digestEq, eqErr := sameBytes(s.fs, source, target); !plan.video && eqErr == nil && digestEq {
-				// Record skip so pre-existing identical bytes stay outside delete-ledger ownership.
 				plan.skip = true
 				s.markUnownedSkipped(target)
 				plans = append(plans, plan)
@@ -1553,7 +1442,6 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 			continue
 		}
 
-		// Journal based on BeforePublish's actual outcome rather than preflight's snapshot.
 		replaced := false
 		if s.publishBatch != nil {
 			var prepErr error
@@ -1567,8 +1455,6 @@ func (s *artifactStage) installPaths(paths, preserve []string, stagedArtifactDir
 			}
 			replaced = true
 		}
-		// Pin non-replacement installs to the staged digest before renaming so
-		// revert only deletes matching bytes.
 		if journalDeleteIntent != nil && !replaced {
 			digest, digestErr := artifactDigest(s.fs, plan.source)
 			if digestErr != nil {
@@ -1605,8 +1491,6 @@ func (s *artifactStage) publicationPath(path, stagedArtifactDir, finalArtifactDi
 	return filepath.Join(finalArtifactDir, rel), nil
 }
 
-// sameBytes reports whether two files hold identical content, surfacing any
-// read failure as an error (the caller treats that as not-equal).
 func sameBytes(fs afero.Fs, a, b string) (bool, error) {
 	da, errA := artifactDigest(fs, a)
 	if errA != nil {
@@ -1619,14 +1503,8 @@ func sameBytes(fs afero.Fs, a, b string) (bool, error) {
 	return da == db, nil
 }
 
-// Test seam over organizer.SymlinkLinkTarget for relative-path failure injection.
 var symlinkLinkTargetFn = organizer.SymlinkLinkTarget
 
-// deferredPrimaryDeleteEntry builds the durable delete-intent pin for a
-// deferred primary without a full-file hash pass: symlinks pin LinkTarget,
-// hard links pin the admitted identity tuple, and copies record an interim
-// partial digest that FinalizeDeleteIntentCopyDigest seals with the teed
-// full sha256 (unsealed interim pins retain the file on recovery).
 func (s *artifactStage) deferredPrimaryDeleteEntry(plan *organizer.OrganizePlan) (models.DeleteEntry, error) {
 	switch s.original.Organize.LinkMode {
 	case organizer.LinkModeSoft:
@@ -1730,7 +1608,6 @@ func containsPath(paths []string, path string) bool {
 	return false
 }
 
-// Re-prove admitted source identities before clearing a resident-only sidecar mutation.
 func (s *artifactStage) clearRestoredResidentSidecars() {
 	if !s.residentSidecarMutation {
 		return

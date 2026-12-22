@@ -10,15 +10,9 @@ import (
 )
 
 // Config holds the subset of application configuration needed by the Downloader.
-// Proxy profiles are pre-resolved by the bridge function so the downloader
-// never imports internal/config for proxy resolution.
 type Config struct {
-	// MediaFormatConfig controls media filename templates and actress grouping.
-	// Embedded so downstream code can access fields directly while also passing
-	// the unit to helpers that share the same fields as organizer.Config.
 	organizer.MediaFormatConfig
 
-	// Download toggles
 	DownloadCover       bool
 	DownloadPoster      bool
 	DownloadExtrafanart bool
@@ -26,34 +20,25 @@ type Config struct {
 	DownloadActress     bool
 	DownloadTimeout     int
 
-	// Poster cropping cap (px); 0 = no cap, preserve source resolution.
 	MaxPosterHeight    int
-	PosterFallbackMode string // Automatic fallback only; empty is legacy.
+	PosterFallbackMode string
 
-	// Downloaded image limits (0 = none): resolution box, file size, and the
-	// JPEG quality used whenever an image is re-encoded to meet them.
 	MaxImageWidth  int
 	MaxImageHeight int
 	MaxImageSizeKB int
 	ImageQuality   int
 
-	// HTTP client settings
-	UserAgent string // From Scrapers.UserAgent, resolved by bridge
+	UserAgent string
 
-	// Actor name formatting (from NFO config, resolved by bridge)
 	ActorJapaneseNames  bool
 	ActorFirstNameOrder bool
 	UseCreditedName     bool
-	ActressDelimiter    string                    // Delimiter between actress names when no DELIM= modifier is present (default: ", ")
-	UnknownActressMode  models.UnknownActressMode // "skip" or "fallback" — controls how unknown actresses are handled
-	UnknownActressText  string                    // Display text for unknown actresses when mode is "fallback"
+	ActressDelimiter    string
+	UnknownActressMode  models.UnknownActressMode
+	UnknownActressText  string
 }
 
 // ConfigFromAppConfig extracts Downloader-relevant fields from the application config.
-// nameCfg is the pre-constructed NFONameConfig shared across nfo, organizer, and
-// downloader bridges — constructed once in extractDomainConfigs so that overlapping
-// fields (FirstNameOrder, GroupActress, GroupActressName) are read from the monolith
-// config exactly once.
 //
 // Config-bridge reads: cfg.Output.MediaFormat.PosterFormat, cfg.Output.MediaFormat.FanartFormat, cfg.Output.MediaFormat.TrailerFormat,
 // cfg.Output.MediaFormat.ScreenshotFormat, cfg.Output.MediaFormat.ScreenshotFolder, cfg.Output.MediaFormat.ScreenshotPadding,
@@ -114,12 +99,10 @@ func ConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig) *Config 
 }
 
 // HTTPClientConfig holds the pre-resolved HTTP client configuration.
-// The bridge function resolves all proxy profiles so the downloader
-// never imports internal/config for proxy resolution.
 type HTTPClientConfig struct {
 	Timeout           time.Duration
-	DownloadProxy     *models.ProxyProfile           // Pre-resolved explicit download proxy (nil = not configured)
-	ProxyResolvers    []models.DownloadProxyResolver // Pre-collected from registry
-	GlobalProxy       *models.ProxyProfile           // Pre-resolved global scraper proxy
-	GlobalProxyConfig *models.ProxyConfig            // For per-request scraper proxy resolution (profile lookup)
+	DownloadProxy     *models.ProxyProfile
+	ProxyResolvers    []models.DownloadProxyResolver
+	GlobalProxy       *models.ProxyProfile
+	GlobalProxyConfig *models.ProxyConfig
 }

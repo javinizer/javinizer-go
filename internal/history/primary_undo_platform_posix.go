@@ -36,7 +36,6 @@ func primaryUndoSyncDir(path string) error {
 	}
 }
 
-// POSIX FileInfo eagerly carries the opened object's native dev/inode pair.
 func primaryUndoObjectKey(_ afero.File, info os.FileInfo) (uint64, uint64, string, bool) {
 	dev, ino, strong := fsutil.BoundObjectIdentity(nil, "", info)
 	return dev, ino, "", strong

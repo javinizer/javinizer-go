@@ -23,8 +23,6 @@ func normalizeActressSort(sortBy, sortOrder string) (string, string, error) {
 	}
 }
 
-// actressOrderClauses returns GORM order clauses for actress sorting.
-// Builds multi-column ORDER BY clauses with consistent tiebreaking on id.
 func actressOrderClauses(sortBy, sortOrder string) []string {
 	switch sortBy {
 	case "id":

@@ -5,9 +5,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// RecoverySnapshot describes remaining ownership after Rollback. Armed but
-// uninstalled paths and proven foreign successors contribute no recovery act.
-// An unavailable lookup retains the old, bound proof, never a new occupant.
+// RecoverySnapshot describes remaining ownership after Rollback.
 func (b *ReplacementBatch) RecoverySnapshot() *models.PublicationRecovery {
 	recovery := &models.PublicationRecovery{Managed: append([]string(nil), b.released...)}
 	for _, leg := range append(append([]*replacementBatchLeg(nil), b.legs...), b.unarmedRecovery...) {
@@ -22,7 +20,6 @@ func (b *ReplacementBatch) RecoverySnapshot() *models.PublicationRecovery {
 		recovery.Unresolved = true
 		proof := models.DeleteEntry{Path: leg.destination, RecoveryUnproven: true}
 		if target := leg.installedID.LinkTarget(); target != "" {
-			// Link payload alone cannot distinguish a same-target successor.
 			proof = models.DeleteEntry{Path: leg.destination, RecoveryUnproven: true}
 		} else if info := leg.installedID.FileInfo(); info != nil {
 			if dev, ino, strong := leg.installedID.ObjectIdentity(); strong {

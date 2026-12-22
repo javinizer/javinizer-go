@@ -14,9 +14,6 @@ var (
 	ErrActressMergeInvalidDecision = errors.New("invalid merge resolution")
 )
 
-// mergeFieldDecision validates and normalizes a merge field decision.
-// Empty/whitespace or "target" returns "target", "source" returns "source".
-// Empty/whitespace or "target" returns "target", colSource returns colSource.
 func mergeFieldDecision(decision string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(decision)) {
 	case "", "target":
@@ -28,8 +25,6 @@ func mergeFieldDecision(decision string) (string, error) {
 	}
 }
 
-// normalizeMergeResolutions normalizes merge resolution map by validating
-// field names and decision values. Returns normalized map or error.
 func normalizeMergeResolutions(resolutions map[string]string) (map[string]string, error) {
 	normalized := make(map[string]string)
 	allowed := map[string]bool{
@@ -59,17 +54,14 @@ func normalizeMergeResolutions(resolutions map[string]string) (map[string]string
 }
 
 // NormalizeActressMergeResolutions returns validated canonical field decisions.
-// Callers adding defaults must normalize first so explicit choices retain precedence.
 func NormalizeActressMergeResolutions(resolutions map[string]string) (map[string]string, error) {
 	return normalizeMergeResolutions(resolutions)
 }
 
-// nonEmptyString returns true if the string has non-whitespace content.
 func nonEmptyString(v string) bool {
 	return strings.TrimSpace(v) != ""
 }
 
-// appendConflict adds a conflict to the list with the given field and values.
 func appendConflict(conflicts []ActressMergeConflict, field string, targetValue, sourceValue any) []ActressMergeConflict {
 	conflicts = append(conflicts, ActressMergeConflict{
 		Field:             field,
@@ -80,8 +72,6 @@ func appendConflict(conflicts []ActressMergeConflict, field string, targetValue,
 	return conflicts
 }
 
-// buildActressMergeConflicts compares target and source actresses and returns
-// a list of conflicting fields (where both have values that differ).
 func buildActressMergeConflicts(target, source *models.Actress) []ActressMergeConflict {
 	conflicts := make([]ActressMergeConflict, 0)
 
@@ -104,8 +94,6 @@ func buildActressMergeConflicts(target, source *models.Actress) []ActressMergeCo
 	return conflicts
 }
 
-// defaultResolutionsFromConflicts creates a resolution map where all conflicts
-// default to "target" (keep target value).
 func defaultResolutionsFromConflicts(conflicts []ActressMergeConflict) map[string]string {
 	resolutions := make(map[string]string, len(conflicts))
 	for _, conflict := range conflicts {
@@ -114,8 +102,6 @@ func defaultResolutionsFromConflicts(conflicts []ActressMergeConflict) map[strin
 	return resolutions
 }
 
-// canonicalActressName returns the canonical name for an actress.
-// Priority: JapaneseName > FullName().
 func canonicalActressName(actress *models.Actress) string {
 	if nonEmptyString(actress.JapaneseName) {
 		return strings.TrimSpace(actress.JapaneseName)
@@ -123,8 +109,6 @@ func canonicalActressName(actress *models.Actress) string {
 	return strings.TrimSpace(actress.FullName())
 }
 
-// splitAliasList splits a pipe-separated alias string into individual aliases.
-// Empty strings are filtered out.
 func splitAliasList(raw string) []string {
 	parts := strings.Split(raw, "|")
 	out := make([]string, 0, len(parts))
@@ -138,8 +122,6 @@ func splitAliasList(raw string) []string {
 	return out
 }
 
-// collectActressAliasCandidates collects all possible alias candidates from an actress.
-// Includes explicit aliases, JapaneseName, and name variations.
 func collectActressAliasCandidates(actress *models.Actress) []string {
 	candidates := make([]string, 0, 8)
 	candidates = append(candidates, splitAliasList(actress.Aliases)...)
@@ -162,8 +144,6 @@ func collectActressAliasCandidates(actress *models.Actress) []string {
 	return candidates
 }
 
-// mergeAliasValues merges source alias candidates into target aliases.
-// Returns merged alias string, count of added aliases, and list of added aliases.
 func mergeAliasValues(targetAliases string, sourceCandidates []string, canonicalName string) (string, int, []string) {
 	seen := make(map[string]bool)
 	merged := make([]string, 0)
@@ -195,8 +175,6 @@ func mergeAliasValues(targetAliases string, sourceCandidates []string, canonical
 	return strings.Join(merged, "|"), addedCount, addedFromSource
 }
 
-// sourceAliasesForUpsert filters source candidates to return only aliases that
-// should be upserted (excluding canonical name and duplicates).
 func sourceAliasesForUpsert(sourceCandidates []string, canonicalName string) []string {
 	canonicalKey := strings.ToLower(strings.TrimSpace(canonicalName))
 	seen := make(map[string]bool)

@@ -13,30 +13,14 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
-// jobController owns the phase-launch orchestration for a BatchJob.
-// Per DEEP-1: BatchJob is a pure state container (lifecycle, results, cfg, deps,
-// events); jobController owns StartScrape/StartApply/Rescrape + resolveDeps +
-// markStarted + setDepsFromConfig. The phaseControllerImpl closures are built
-// by jobController rather than capturing *BatchJob directly.
-//
-// Construction: created in newBatchJob alongside the BatchJob. The controller
-// holds a back-reference to *BatchJob for state access (lifecycle, results, cfg,
-// deps). Callers that need phase execution should use the PhaseController
-// interface obtained via BatchJob.Controller() or BatchJobInterface.
 type jobController struct {
 	job *BatchJob
 }
 
-// newJobController creates a jobController for the given BatchJob.
-// Called once during BatchJob construction — the controller is immutable
-// after creation (only the job's state changes).
 func newJobController(job *BatchJob) *jobController {
 	return &jobController{job: job}
 }
 
-// StartScrape begins the scrape phase for the given files.
-// Returns an error if the job cannot start (e.g., missing workflow dependency).
-// Per DEEP-6: reads WF and BatchCfg from job.deps directly — no per-call overrides.
 func (c *jobController) StartScrape(ctx context.Context, files []string, cfg ScrapePhaseConfig) error {
 	wf := c.resolveWF()
 	batchCfg := c.resolveBatchCfg()
@@ -53,29 +37,23 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 		c.job.results.SetFileMatchInfoMap(cfg.FileMatchInfo)
 	}
 
-	// codex r46 P2: atomic launch claim — markStarted CAS-claims the
-	// lifecycle (Pending→Running + marker) BEFORE any phase admission, so a
-	// duplicate/cancelled queued launch never registers pendingPhase behind
-	// the winner's lease.
 	if c.job.admission.IsGone() {
-		return ErrJobGone // gone check first (admit-before-state contract)
+		return ErrJobGone
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pd, _, err := c.markStarted(models.JobStatusPending, JobPhaseScrape, cancel)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			cancel()
-			return nil // cancelled before the claim — nothing runs
+			return nil
 		}
 		cancel()
-		return err // CAS loser: duplicate launch rejected up-front
+		return err
 	}
 	entry, err := c.job.admission.BeginPhase(ctx)
 	if err != nil {
 		cancel()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			// claimed-but-never-launched: legacy-observable Cancelled, marker
-			// cleared BEFORE the durable persist (codex r36/r37/r45).
 			c.job.lifecycle.Cancel()
 			c.job.lifecycle.SetCurrentPhase("")
 			close(pd)
@@ -88,20 +66,15 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 		}
 		c.job.lifecycle.MarkFailed()
 		close(pd)
-		return err // ErrJobGone when deleted mid-wait
+		return err
 	}
 	release := entry.Downgrade()
 	if persistFn != nil {
-		// D16 fail-closed: the current_phase marker must be durable before
-		// any scrape work begins; a failed marker persist aborts the start.
 		if err := persistFn(); err != nil {
 			release()
 			cancel()
 			c.job.lifecycle.MarkFailed()
-			close(pd) // no phase goroutine will run; Wait() joins on phaseDone
-			// codex P8: the terminal failure must ALSO be durable — a single
-			// best-effort retry so the DB row doesn't stay pending until
-			// restart reconverges it.
+			close(pd)
 			if err2 := persistFn(); err2 != nil {
 				logging.Warnf("[Scrape] post-abort persist failed for job %s: %v", c.job.ID.String(), err2)
 			}
@@ -110,23 +83,10 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 	}
 
 	go func() {
-		// Admission lease spans goroutine start through the FINAL envelope
-		// persist (Run's defer) so DeleteJob's exclusive drain can never
-		// reclaim the job mid-flush (D1/D16).
-		// codex r44 P2: close phaseDone LAST — Wait() must join the ENTIRE
-		// quiesced defer stack (marker-clear persist + lease release), not fire
-		// while the final persist still runs. Defers execute LIFO, so register
-		// the close FIRST.
 		defer close(pd)
 		defer release()
-		// Clear the phase marker only after the worker's final write — a
-		// cancelled Running phase stays fenced until its last flush (codex r38).
 		defer func() {
 			c.job.lifecycle.SetCurrentPhase("")
-			// codex P2-I: persist the cleared marker too — the in-Run defer
-			// carries the marker SET into the final database row; without this
-			// second persist, a restart restores the stale marker and every edit
-			// on the terminated job is rejected by the admission guard.
 			if persistFn != nil {
 				if err := persistFn(); err != nil {
 					logging.Warnf("[BatchJob] %s marker-clear persist on phase end failed: %v", c.job.ID.String(), err)
@@ -141,9 +101,6 @@ func (c *jobController) StartScrape(ctx context.Context, files []string, cfg Scr
 	return nil
 }
 
-// StartApply begins the apply (organize) phase.
-// Returns an error if the job cannot start (e.g., missing workflow dependency).
-// Per DEEP-6: reads WF and BatchCfg from job.deps directly — no per-call overrides.
 func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) error {
 	wf := cfg.Workflow
 	if wf == nil {
@@ -264,7 +221,7 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 			cancel()
 			rollbackApplyGeneration()
 			c.job.lifecycle.MarkFailed()
-			close(pd) // no phase goroutine will run; Wait() joins on phaseDone
+			close(pd)
 			if err2 := persistFn(); err2 != nil {
 				logging.Warnf("[Apply] post-abort persist failed for job %s: %v", c.job.ID.String(), err2)
 			}
@@ -272,24 +229,15 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 		}
 	}
 
-	// Publish this request's exact claim only after admission persistence has
-	// succeeded, before any callbacks run. Failed/canceled starts have no proof.
 	if cfg.ApplyGenerationRef != nil {
 		atomic.StoreUint64(cfg.ApplyGenerationRef, applyGeneration)
 	}
 
 	go func() {
-		// Admission lease spans through Run's deferred final persist (D1/D16).
-		// codex r44 P2: close phaseDone LAST (register first — LIFO) so Wait()
-		// joins the whole quiesced stack incl. the marker-clear persist.
 		defer close(pd)
 		defer release()
 		defer func() {
 			c.job.lifecycle.SetCurrentPhase("")
-			// codex P2-I: persist the cleared marker too — the in-Run defer
-			// carries the marker SET into the final database row; without this
-			// second persist, a restart restores the stale marker and every edit
-			// on the terminated job is rejected by the admission guard.
 			if persistFn != nil {
 				if err := persistFn(); err != nil {
 					logging.Warnf("[BatchJob] %s marker-clear persist on phase end failed: %v", c.job.ID.String(), err)
@@ -305,8 +253,6 @@ func (c *jobController) StartApply(ctx context.Context, cfg ApplyPhaseConfig) er
 	return nil
 }
 
-// Rescrape re-scrapes a single movie within the job.
-// Per DEEP-6: reads WF and BatchCfg from job.deps directly — no per-call overrides.
 func (c *jobController) Rescrape(ctx context.Context, cmd RescrapeCmd) (*RescrapeResult, error) {
 	wf := c.resolveWF()
 	batchCfg := c.resolveBatchCfg()
@@ -369,13 +315,6 @@ func (c *jobController) FinalizeRescrapes(batchID string) {
 	}
 }
 
-// "Fully settles" means the phase goroutine has RETURNED, including its
-// deferred persistence — not merely that a terminal status was set. Run
-// marks the terminal status (closing lifecycle.done) before its deferred
-// persister.Persist() executes, so joining on done alone would let waiters
-// (teardown drains, CLI phase chains) race the final DB writes. When no
-// phase was ever started, phaseDone is nil and done (terminal status) is
-// the join point instead.
 func (c *jobController) Wait() error {
 	c.job.lifecycle.mu.RLock()
 	pd := c.job.lifecycle.phaseDone
@@ -400,18 +339,6 @@ func (c *jobController) Wait() error {
 	}
 }
 
-// markStarted transitions the job from expectedFrom to running state and creates
-// fresh Done/phaseDone channels, returning the phaseDone channel and the apply
-// generation captured under the same lock. The phase goroutine must close the
-// channel when it fully returns. It performs a compare-and-swap:
-// if the lifecycle status is not expectedFrom when the lock is acquired, it
-// returns an error without modifying state.
-// This prevents the TOCTOU race where an API handler checks status == Completed but
-// another concurrent request transitions the job before this call acquires the lock.
-// codex r47-followup P1: the claim installs the phase's cancel handle in the
-// SAME critical section — a cancellation racing claim→bind previously marked
-// the job Cancelled while leaving this launch's ctx unbound, so BeginPhase
-// would start work after cancellation.
 type startClaim struct {
 	phaseDone       chan struct{}
 	applyGeneration uint64
@@ -492,10 +419,6 @@ func (c *jobController) markStartedWithFences(
 	return claim, nil
 }
 
-// setDepsFromConfig applies JobConfig fields to the job's deps.
-// Shared by all 3 construction paths (newBatchJob, createJob, reconstructBatchJob).
-// Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure state
-// container and does not own dependency wiring.
 func (c *jobController) setDepsFromConfig(cfg *JobConfig) {
 	if cfg == nil {
 		return
@@ -542,11 +465,6 @@ func (c *jobController) setDepsFromConfig(cfg *JobConfig) {
 	}
 }
 
-// buildScrapeInputs constructs scrapePhaseInputs directly from the job's
-// sub-managers. Per DEEP-7: eliminates the intermediate batchJobInputs struct
-// that mixed copied values and shared pointers. The controller owns the
-// sub-managers for the duration of the phase, so there is no snapshot-vs-pointer
-// ambiguity — the inputs are constructed inline from live state.
 func (c *jobController) buildScrapeInputs(wf workflow.WorkflowInterface, batchCfg BatchJobConfig, persistFn func() error) scrapePhaseInputs {
 	c.job.mu.RLock()
 	m := c.job.deps.Matcher
@@ -582,8 +500,6 @@ func (c *jobController) buildScrapeInputs(wf workflow.WorkflowInterface, batchCf
 	return inputs
 }
 
-// buildApplyInputs constructs applyPhaseInputs directly from the job's
-// sub-managers. Per DEEP-7: same rationale as buildScrapeInputs.
 func (c *jobController) buildApplyInputs(wf workflow.WorkflowInterface, batchCfg BatchJobConfig, cfg ApplyPhaseConfig, persistFn func() error) applyPhaseInputs {
 	c.job.batchJobEventSource.mu.RLock()
 	broadcaster := c.job.eventBroadcaster
@@ -631,8 +547,6 @@ func (c *jobController) buildApplyInputs(wf workflow.WorkflowInterface, batchCfg
 	}
 }
 
-// buildRescrapeInputs constructs rescrapePhaseInputs directly from the job's
-// sub-managers. Per DEEP-7: same rationale as buildScrapeInputs.
 func (c *jobController) buildRescrapeInputs(wf workflow.WorkflowInterface, batchCfg BatchJobConfig) rescrapePhaseInputs {
 	c.job.mu.RLock()
 	pg := c.job.deps.PosterGen
@@ -659,10 +573,6 @@ func (c *jobController) buildRescrapeInputs(wf workflow.WorkflowInterface, batch
 	}
 }
 
-// resolveWF reads the workflow from job.deps under the mutex.
-// Per DEEP-6: replaced the old resolveDeps (which accepted per-call WF overrides)
-// with this simpler method that only reads from job.deps. API handlers set
-// deps.WF via SetWorkflow before calling phase methods on reconstructed jobs.
 func (c *jobController) resolveWF() workflow.WorkflowInterface {
 	c.job.mu.RLock()
 	wf := c.job.deps.WF
@@ -670,10 +580,6 @@ func (c *jobController) resolveWF() workflow.WorkflowInterface {
 	return wf
 }
 
-// resolveBatchCfg reads the BatchJobConfig from job.deps under the mutex.
-// Per DEEP-6: replaced the old resolveAndStoreBatchCfg (which accepted per-call
-// overrides and had store-back logic) with this simpler method. BatchCfg is
-// set at construction time via JobConfig.BatchJobDeps.BatchCfg.
 func (c *jobController) resolveBatchCfg() BatchJobConfig {
 	c.job.mu.RLock()
 	cfg := c.job.deps.BatchCfg
@@ -681,41 +587,18 @@ func (c *jobController) resolveBatchCfg() BatchJobConfig {
 	return cfg
 }
 
-// SetWorkflow sets the workflow seam on the job's deps.
-// Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure state
-// container and does not own dependency mutation.
-// Per DEEP-6: API handlers use this to inject a fresh WF per request on
-// reconstructed jobs (loaded from DB with nil deps.WF) before calling
-// phase methods. Freshly-created jobs already have deps.WF set at
-// construction time via JobConfig.BatchJobDeps.WF.
-//
-// Callers must ensure no phase is actively using the old workflow when calling
-// this — the mutex protects concurrent SetWorkflow calls, but does not prevent
-// a running phase from seeing an inconsistent workflow mid-execution.
 func (c *jobController) SetWorkflow(wf workflow.WorkflowInterface) {
 	c.job.mu.Lock()
 	c.job.deps.WF = wf
 	c.job.mu.Unlock()
 }
 
-// SetBatchCfg sets the batch configuration on the job's deps.
-// Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure state
-// container and does not own dependency mutation.
-// Per DEEP-6: replaces the per-call BatchCfg overrides that were previously
-// on ScrapePhaseConfig and ApplyPhaseConfig. BatchCfg is set on job.deps
-// at construction time or via this method before phase calls.
-// Not goroutine-safe — callers must serialize with phase execution.
 func (c *jobController) SetBatchCfg(cfg BatchJobConfig) {
 	c.job.mu.Lock()
 	c.job.deps.BatchCfg = cfg
 	c.job.mu.Unlock()
 }
 
-// SetJobStatus sets the job status directly. Per DEEP-1: moved from *BatchJob
-// to jobController — lifecycle transitions are a controller concern.
-// This is a test helper that bypasses the normal lifecycle (Done channel,
-// CancelFunc). Tests that need Wait() to return should use
-// MarkCompleted/MarkFailed/MarkCancelled instead.
 func (c *jobController) SetJobStatus(status models.JobStatus) {
 	c.job.lifecycle.mu.Lock()
 	c.job.lifecycle.Status = status
@@ -739,12 +622,6 @@ func (c *jobController) SetJobStatus(status models.JobStatus) {
 	}
 }
 
-// SetOperationModeOverride sets the operation mode for the job.
-// Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure state
-// container and does not own config mutation.
-// This is the public escape hatch for callers that need to restore
-// operationMode after DB reconstruction, when StartApply has not yet
-// been called. Returns error for invalid values instead of panicking.
 func (c *jobController) SetOperationModeOverride(mode operationmode.OperationMode) error {
 	if mode != "" && !mode.IsValid() {
 		return fmt.Errorf("SetOperationModeOverride: invalid operation mode %q", mode)
@@ -797,10 +674,6 @@ func (c *jobController) SetProfileID(profileID string) error {
 	return nil
 }
 
-// SetPersistError sets the persist error message on the job.
-// Per DEEP-1: moved from *BatchJob to jobController — BatchJob is a pure
-// state container and does not own mutation. The persistError field is
-// an output written by the persistence layer and read via GetPersistError().
 func (c *jobController) SetPersistError(msg string) {
 	c.job.mu.Lock()
 	defer c.job.mu.Unlock()
@@ -808,10 +681,6 @@ func (c *jobController) SetPersistError(msg string) {
 }
 
 // Controller returns the PhaseController for this job.
-// Per DEEP-1: callers that need phase execution (StartScrape, StartApply,
-// Rescrape, Wait) should use this controller rather than calling methods on
-// *BatchJob directly. BatchJob is a pure state container — phase orchestration
-// is owned by jobController.
 func (job *BatchJob) Controller() PhaseController {
 	return job.controller
 }

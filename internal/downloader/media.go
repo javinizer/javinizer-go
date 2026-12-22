@@ -23,11 +23,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
-// maxPosterVerifyBytes caps manual-crop verification reads (var for tests).
 var maxPosterVerifyBytes int64 = 64 << 20
 
-// readVerificationBound reads at most maxPosterVerifyBytes+1 bytes so the
-// cap is enforced while streaming rather than via a racy pre-Stat.
 func readVerificationBound(r io.Reader) ([]byte, error) {
 	lr := &io.LimitedReader{R: r, N: maxPosterVerifyBytes + 1}
 	data, err := io.ReadAll(lr)
@@ -93,9 +90,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 	bounds := movie.Poster.PosterCropBounds
 	manualIntent := bounds != nil && movie.Poster.PosterCropSourceFull
 	geometryUsable := manualIntent && bounds.Valid()
-	// Clearing the poster URL leaves only the cover as a fallback source. New
-	// modes must render it even if an earlier native poster cleared the crop
-	// flag; retain the historical direct-download behavior for legacy mode.
 	autoFallback := movie.Poster.ShouldCropPoster || (sourceWasCover &&
 		(d.config.PosterFallbackMode == "center" || d.config.PosterFallbackMode == "fit"))
 
@@ -151,9 +145,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 			return result, result.Error
 		}
 	} else if info, err := d.fs.Stat(destPath); err == nil {
-		// Existing artwork is never replaced outside overwrite mode, even with
-		// pending manual crop geometry: downloaded paths feed the revert
-		// delete-list, so replacing here would leave NO poster after a revert.
 		result.LocalPath = destPath
 		result.Size = info.Size()
 		result.Duration = time.Since(startTime)
@@ -174,10 +165,7 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}
 
-	// One GET feeds all poster paths so single-use/signed URLs are not fetched twice.
 	fullPath := uniqueTempPath(destPath, "full.tmp")
-	// stagedRetained skips cleanup for a candidate path that may now hold a
-	// foreign occupant; other scratch unlinks remain identity-bound.
 	stagedRetained := ""
 	var fullIdentity installedDestIdentity
 	defer func() {
@@ -186,8 +174,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		}
 	}()
 
-	// The crop source keeps its original bytes: manual crop bounds are bound
-	// to its fingerprint, and the cropped poster is re-encoded anyway.
 	fullResult, err := d.downloadWithRetry(ctx, posterURL, fullPath, MediaTypePoster, overwriteExisting, nil, ledger, skipImageCompression{})
 	if !manualIntent && shouldFallbackPosterToCover(ctx, err, sourceWasCover, posterURL, movie.Poster.CoverURL) {
 		logging.Warnf("downloadPoster: poster download failed for %s (%v), falling back to cover", movie.ID, err)
@@ -200,7 +186,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		fullResult.Duration = time.Since(startTime)
 		return fullResult, err
 	}
-	// Use the producer's post-publish identity rather than re-statting fullPath.
 	fullIdentity = fullResult.producerIdentity
 	var verifiedSource []byte
 	if manualIntent {
@@ -250,7 +235,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 }
 
 func (d *Downloader) verifyPosterSource(fullPath string, bounds *models.CropBounds) ([]byte, *PosterRecropRequiredError) {
-	// Read with a fixed byte cap so a same-URL swap cannot allocate unbounded memory.
 	verifier, openErr := d.fs.Open(fullPath)
 	if openErr != nil {
 		return nil, &PosterRecropRequiredError{Reason: SourceIdentityUnavailable, Bounds: *bounds, Cause: fmt.Errorf("measure downloaded poster: %w", openErr)}
@@ -282,8 +266,6 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 		}
 	}
 	if !cropped && autoFallback {
-		// Consume verifiedSource when present so a scratch swap between verify
-		// and crop cannot reach the published output.
 		var cropInfo os.FileInfo
 		var cropErr error
 		if verifiedSource != nil {
@@ -299,7 +281,6 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 		cropIdentity = installedIdentityFromFileInfo(cropInfo)
 	}
 
-	// Compress the cropped output (keeping the original crop source untouched).
 	if candidate == cropPath && cropIdentity.known && d.shouldCompressImage(MediaTypePoster, nil) {
 		if fitted, _, fittedIdentity := d.compressDownloadedImage(cropPath, destPath, cropIdentity.size, posterURL); fitted != cropPath {
 			cropPath, candidate, cropIdentity = fitted, fitted, fittedIdentity
@@ -327,7 +308,6 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 	skipped, replaced, instErr := d.installOverwriting(ctx, candidate, destPath, ledger, provenance)
 	switch {
 	case instErr != nil:
-		// Retain candidate on substitution so a foreign file is never unlinked.
 		if errors.Is(instErr, errStagedInputSubstituted) {
 			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between crop and install); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
 			result.Error = instErr
@@ -337,8 +317,6 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 			result.Duration = time.Since(startTime)
 			return candidate, result.Error
 		}
-		// ErrPublishCompleted means dest has the new bytes, while candidate may
-		// now address a foreign object and must be retained.
 		if fsutil.PublishCompleted(instErr) {
 			logging.Warnf("downloadPoster: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, candidate)
 			result.Downloaded = true
@@ -354,8 +332,6 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 		result.Duration = time.Since(startTime)
 		return "", result.Error
 	case skipped:
-		// Ledger-less destructive overwrite refused: keep existing artwork,
-		// report skip (reuse the existing path for downstream state).
 		result.Skipped = true
 		result.Downloaded = false
 		result.LocalPath = destPath
@@ -374,7 +350,6 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 	outcome, promoteErr := promotePosterCandidateNoReplace(d.fs, candidate, destPath, producerIdentity)
 	switch outcome {
 	case promotePosterCandidateCollision:
-		// Reset to existing-artwork outcome so a racing file never enters CreatedPaths.
 		result.Downloaded = false
 		result.Replaced = false
 		if info, serr := d.fs.Stat(destPath); serr == nil {
@@ -390,9 +365,6 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 		result.Duration = time.Since(startTime)
 		return candidate, nil
 	case promotePosterCandidateRetained:
-		// Substitution (errStagedInputSubstituted) or both-fail refusal
-		// (errCandidateProvenanceUnprobeable): the candidate name is
-		// possibly foreign — preserve it byte-intact for manual cleanup.
 		result.Error = promoteErr
 		result.Downloaded = false
 		result.Replaced = false
@@ -400,8 +372,6 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 		result.Duration = time.Since(startTime)
 		return candidate, result.Error
 	case promotePosterCandidateFailed:
-		// A plain publish failure — the candidate is provably ours, so the
-		// deferred cleanup reaps both scratch names; surface the error.
 		result.Downloaded = false
 		result.Replaced = false
 		result.LocalPath = ""
@@ -409,7 +379,7 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 		result.Error = promoteErr
 		result.Duration = time.Since(startTime)
 		return "", result.Error
-	default: // promotePosterCandidateSucceeded
+	default:
 		result.Downloaded = true
 		result.Replaced = existed
 		d.finalizePosterResult(result, destPath)
@@ -418,8 +388,6 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 	}
 }
 
-// removeScratchIfStillOurs unlinks path only while it still matches id;
-// unknown or substituted objects are left intact for manual cleanup.
 func removeScratchIfStillOurs(fs afero.Fs, path string, id installedDestIdentity, what string) {
 	if destStillHoldsInstalledObject(fs, path, id) {
 		_ = fs.Remove(path)
@@ -430,8 +398,6 @@ func removeScratchIfStillOurs(fs afero.Fs, path string, id installedDestIdentity
 	}
 }
 
-// finalizePosterResult points result at the promoted poster, or clears the
-// location fields so a caller can never see a dangling (removed) temp path.
 func (d *Downloader) finalizePosterResult(result *DownloadResult, destPath string) {
 	result.LocalPath = ""
 	result.Size = 0
@@ -441,8 +407,6 @@ func (d *Downloader) finalizePosterResult(result *DownloadResult, destPath strin
 	}
 }
 
-// cropDownloadedPoster crops source to dst using bounds, returning the output's
-// post-write identity on success or false to fall back when bounds do not apply.
 func (d *Downloader) cropDownloadedPoster(source []byte, dst string, bounds *models.CropBounds) (bool, installedDestIdentity) {
 	cfg, _, derr := image.DecodeConfig(bytes.NewReader(source))
 	w, h := cfg.Width, cfg.Height
@@ -451,9 +415,6 @@ func (d *Downloader) cropDownloadedPoster(source []byte, dst string, bounds *mod
 		return false, installedDestIdentity{}
 	}
 
-	// Aspect guard: the geometry was normalized against the review-time
-	// source; if the downloaded image no longer matches that aspect, the
-	// geometry targets a different image — refuse and fall back.
 	if bounds.SourceAspect > 0 {
 		got := float64(w) / float64(h)
 		diff := math.Abs(got - bounds.SourceAspect)
@@ -463,9 +424,6 @@ func (d *Downloader) cropDownloadedPoster(source []byte, dst string, bounds *mod
 		}
 	}
 
-	// Valid() guarantees unit-square containment, so no clamping is needed:
-	// rounding stays within [0,w]×[0,h] (the 1e-9 tolerance cannot edge over a
-	// pixel boundary) — only degenerate rounding needs a guard.
 	fw, fh := float64(w), float64(h)
 	left := int(math.Round(bounds.X * fw))
 	top := int(math.Round(bounds.Y * fh))
@@ -484,9 +442,6 @@ func (d *Downloader) cropDownloadedPoster(source []byte, dst string, bounds *mod
 	return true, installedIdentityFromFileInfo(cropInfo)
 }
 
-// downloadExtrafanart downloads screenshots to the extrafanart subdirectory.
-// Extrafanart is used by media centers like Kodi/Plex for background images.
-// Note: In the original Javinizer, screenshots and extrafanart are the same thing.
 func (d *Downloader) downloadExtrafanart(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, enabled bool, options ...any) ([]DownloadResult, error) {
 	overwriteExisting, dedup := resolveDownloadOptions(options)
 	if !enabled || len(movie.Screenshots) == 0 {

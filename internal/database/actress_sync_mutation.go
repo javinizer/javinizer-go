@@ -8,8 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// revokeActressSyncNameTx records explicit manual intent independently of import
-// provenance. Even a same-value clear/edit fences outstanding confirmations.
 func revokeActressSyncNameTx(tx *gorm.DB, id uint) error {
 	if err := tx.Exec("INSERT INTO actress_sync_name_guards (actress_id, protected) VALUES (?, 1) ON CONFLICT(actress_id) DO UPDATE SET protected = 1", id).Error; err != nil {
 		return err
@@ -20,8 +18,7 @@ func revokeActressSyncNameTx(tx *gorm.DB, id uint) error {
 	return tx.Model(&ActressSyncTask{}).Where("actress_id = ? AND status IN ?", id, []string{syncTaskPending, syncTaskLeased}).Updates(map[string]any{colStatus: "invalidated", syncColReason: "manual_protection"}).Error
 }
 
-// ProtectOfflineSyncName records manual protection without requiring a value
-// change. It never grants or restores ownership, and cannot be undone by rebinding.
+// ProtectOfflineSyncName records manual protection without requiring a value change.
 func (r *ActressRepository) ProtectOfflineSyncName(ctx context.Context, id uint) error {
 	if id == 0 {
 		return ErrActressSyncProtected
@@ -35,9 +32,6 @@ func (r *ActressRepository) ProtectOfflineSyncName(ctx context.Context, id uint)
 	})
 }
 
-// applyConfirmedJapaneseNameTx is the sync-specific canonical mutation boundary.
-// The caller already holds write admission and a validated, fenced task. It does
-// not promote, change identity IDs, import source aliases or restore projections.
 func applyConfirmedJapaneseNameTx(tx *gorm.DB, actor *models.Actress, name string) error {
 	contentIDs, err := movieContentIDsForActressesTx(tx, actor.ID)
 	if err != nil {
@@ -75,8 +69,6 @@ func applyConfirmedJapaneseNameTx(tx *gorm.DB, actor *models.Actress, name strin
 	if err := invalidateChangedMovieRenderInputsTx(tx, before, contentIDs); err != nil {
 		return err
 	}
-	// Only this validated transaction may restore the before-state revoked by
-	// its own Japanese-name UPDATE. No generic import restores sync entitlements.
 	if err := restoreImportNameProvenanceTx(tx, actor.ID, importNamesManaged, actor.Origin); err != nil {
 		return err
 	}

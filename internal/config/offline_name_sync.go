@@ -7,9 +7,7 @@ import (
 	"strings"
 )
 
-// OfflineNameSyncConfig controls explicitly confirmed offline Japanese-name
-// jobs. All settings and the local artifact snapshot are pinned at API startup;
-// saving or hot-reloading configuration does not change the running service.
+// OfflineNameSyncConfig controls explicitly confirmed offline Japanese-name jobs.
 type OfflineNameSyncConfig struct {
 	Enabled           bool    `yaml:"enabled" json:"enabled"`
 	ArtifactDirectory string  `yaml:"artifact_directory" json:"artifact_directory"`
@@ -27,11 +25,7 @@ func defaultOfflineNameSyncConfig() OfflineNameSyncConfig {
 	}
 }
 
-// Effective supplies the disabled defaults only for an entirely absent legacy
-// programmatic config. Partial settings remain unchanged and validate strictly.
-// YAML overlays defaults, so an individual zero is rejected; an entirely zero
-// disabled object is indistinguishable from legacy absence and receives defaults.
-// This fallback can never enable the service.
+// Effective supplies the disabled defaults only for an entirely absent legacy programmatic config.
 func (s OfflineNameSyncConfig) Effective() OfflineNameSyncConfig {
 	if s == (OfflineNameSyncConfig{}) {
 		return defaultOfflineNameSyncConfig()
@@ -40,8 +34,6 @@ func (s OfflineNameSyncConfig) Effective() OfflineNameSyncConfig {
 }
 
 // ValidateOfflineNameSync checks bounds without accessing the artifact directory.
-// Disabled services still require valid policy bounds, but need no configured
-// artifact or enabled actress database to expose durable job history/cancel.
 func ValidateOfflineNameSync(c ActressDatabaseConfig) error {
 	const prefix = "metadata.actress_database.offline_name_sync."
 	s := c.OfflineNameSync.Effective()

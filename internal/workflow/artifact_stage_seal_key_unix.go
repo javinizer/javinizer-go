@@ -8,7 +8,6 @@ import (
 	"syscall"
 )
 
-// O_NONBLOCK lets us reject FIFOs before a read-only open can wait for a writer.
 const artifactSweepKeyReadFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 
 var (
@@ -16,11 +15,6 @@ var (
 	secureArtifactSweepSecret = secureArtifactSweepSecretPOSIX
 )
 
-// secureArtifactSweepSecretPOSIX refuses unsafe or unverifiable metadata.
-// Never repair an existing key: restricting it now cannot undo past exposure.
-// In particular, chmod refusal is not evidence that an ACL protects the key.
-// Owner-only mode is necessary, but independent ACL privacy remains a trusted
-// private-cache deployment assumption (see artifact_stage_seal.go).
 func secureArtifactSweepSecretPOSIX(path string, info os.FileInfo) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || st == nil {

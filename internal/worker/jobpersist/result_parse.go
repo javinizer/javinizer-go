@@ -9,30 +9,16 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// ParsedJobResults holds the parsed results and provenance from a job's
-// persisted Results JSON column. Returned by ParseResultsJSON.
+// ParsedJobResults holds the parsed results and provenance from a job's persisted Results JSON column.
 type ParsedJobResults struct {
 	ApplyRetryFailures map[string]ApplyRetryFailure
 	Results            map[string]*resultstore.MovieResult
 	Provenance         map[string]*resultstore.ProvenanceData
-	// CurrentPhase is the durable phase marker stored on new-format envelopes
-	// ("" for legacy formats, which conservatively reads as busy on Running
-	// rows — POSTER-WRITE-HARDENING D16/R18-3).
-	CurrentPhase    string
-	ApplyGeneration uint64
+	CurrentPhase       string
+	ApplyGeneration    uint64
 }
 
-// ParseResultsJSON parses the Results JSON column from the database,
-// handling all three persistence formats:
-//
-//  1. New envelope format {"domain": ..., "provenance": ...}
-//  2. Legacy FileResult format with "data_type" key and "data" field
-//  3. Old MovieResult format with nested "file_match_info"
-//
-// This function centralizes the format-detection logic that was previously
-// duplicated between reconstructBatchJob and parseAndConvertJobResults.
-// Both callers should use this function and then convert the output to
-// their target type.
+// ParseResultsJSON parses the Results JSON column from the database, handling all three persistence formats.
 func ParseResultsJSON(raw []byte) (*ParsedJobResults, error) {
 	if len(raw) == 0 {
 		return &ParsedJobResults{
@@ -41,24 +27,11 @@ func ParseResultsJSON(raw []byte) (*ParsedJobResults, error) {
 		}, nil
 	}
 
-	// Probe top-level keys instead of substring matching. Substring matching
-	// with bytes.Contains can false-positive when "domain" or "data_type"
-	// appear as values inside nested fields (e.g. a movie title), causing
-	// silent data loss via incorrect format routing.
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &probe); err == nil {
-		// Format 1: envelope format has a top-level "domain" key.
 		if _, ok := probe["domain"]; ok {
 			return parseEnvelopeFormat(raw)
 		}
-		// Formats 2 & 3 are both maps of file-path → object. Distinguish by
-		// checking whether ANY value object has a "data_type" key (legacy
-		// FileResult format) versus "file_match_info"/"movie" (old MovieResult).
-		// Scan past nil/non-data_type entries rather than breaking on the first
-		// parsed value: Go map iteration order is randomized, and a null entry
-		// unmarshals to a nil map (no error, no data_type key), which would
-		// prematurely break and misroute a legacy payload to
-		// parseOldMovieResultFormat, losing legacy "data" decoding.
 		hasLegacyDataType := false
 		for _, v := range probe {
 			var valueProbe map[string]json.RawMessage
@@ -74,11 +47,9 @@ func ParseResultsJSON(raw []byte) (*ParsedJobResults, error) {
 		}
 	}
 
-	// Format 3: Old MovieResult format with nested "file_match_info"
 	return parseOldMovieResultFormat(raw)
 }
 
-// parseEnvelopeFormat parses the new envelope format {"domain": ..., "provenance": ...}.
 func parseEnvelopeFormat(raw []byte) (*ParsedJobResults, error) {
 	var envelope JobResultsEnvelope
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -93,7 +64,6 @@ func parseEnvelopeFormat(raw []byte) (*ParsedJobResults, error) {
 	return &ParsedJobResults{ApplyRetryFailures: envelope.ApplyRetryFailures, Results: envelope.Domain, Provenance: envelope.Provenance, CurrentPhase: envelope.CurrentPhase, ApplyGeneration: envelope.ApplyGeneration}, nil
 }
 
-// parseLegacyFileResultFormat parses the legacy FileResult format with "data_type" key.
 func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 	type legacyFileResult struct {
 		FilePath           string            `json:"file_path"`
@@ -145,7 +115,6 @@ func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 				TranslationWarning: lfr.TranslationWarning,
 			},
 		}
-		// Map legacy "data" field to Movie
 		if lfr.Data != nil {
 			var m models.Movie
 			if err := json.Unmarshal(lfr.Data, &m); err == nil {
@@ -163,25 +132,23 @@ func parseLegacyFileResultFormat(raw []byte) (*ParsedJobResults, error) {
 	return &ParsedJobResults{Results: results, Provenance: provenance}, nil
 }
 
-// parseOldMovieResultFormat parses the old MovieResult format with nested "file_match_info".
 func parseOldMovieResultFormat(raw []byte) (*ParsedJobResults, error) {
 	type oldMovieResult struct {
-		FileMatchInfo  models.FileMatchInfo `json:"file_match_info"`
-		Movie          *models.Movie        `json:"movie,omitempty"`
-		Revision       uint64               `json:"revision"`
-		Status         models.JobStatus     `json:"status"`
-		Error          string               `json:"error,omitempty"`
-		FieldSources   map[string]string    `json:"field_sources,omitempty"`
-		ActressSources map[string]string    `json:"actress_sources,omitempty"`
-		ResultID       string               `json:"result_id"`
-		StartedAt      time.Time            `json:"started_at"`
-		EndedAt        *time.Time           `json:"ended_at,omitempty"`
-		// Orchestration fields — same shape as OrchestrationState but flat in old format.
-		DisplayTitleApplied bool    `json:"display_title_applied,omitempty"`
-		PosterGenerated     bool    `json:"poster_generated,omitempty"`
-		Persisted           bool    `json:"persisted,omitempty"`
-		PosterError         *string `json:"poster_error,omitempty"`
-		TranslationWarning  *string `json:"translation_warning,omitempty"`
+		FileMatchInfo       models.FileMatchInfo `json:"file_match_info"`
+		Movie               *models.Movie        `json:"movie,omitempty"`
+		Revision            uint64               `json:"revision"`
+		Status              models.JobStatus     `json:"status"`
+		Error               string               `json:"error,omitempty"`
+		FieldSources        map[string]string    `json:"field_sources,omitempty"`
+		ActressSources      map[string]string    `json:"actress_sources,omitempty"`
+		ResultID            string               `json:"result_id"`
+		StartedAt           time.Time            `json:"started_at"`
+		EndedAt             *time.Time           `json:"ended_at,omitempty"`
+		DisplayTitleApplied bool                 `json:"display_title_applied,omitempty"`
+		PosterGenerated     bool                 `json:"poster_generated,omitempty"`
+		Persisted           bool                 `json:"persisted,omitempty"`
+		PosterError         *string              `json:"poster_error,omitempty"`
+		TranslationWarning  *string              `json:"translation_warning,omitempty"`
 	}
 
 	var oldResults map[string]*oldMovieResult

@@ -10,8 +10,6 @@ import (
 )
 
 // CanonicalizePath resolves a path to its absolute, cleaned, and normalized form.
-// It combines filepath.Abs, filepath.Clean, and NormalizePath into a
-// single operation used by revert_log and reverter for cross-platform path handling.
 func CanonicalizePath(p string) (string, error) {
 	abs, err := filepath.Abs(filepath.Clean(p))
 	if err != nil {

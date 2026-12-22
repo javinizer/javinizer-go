@@ -7,17 +7,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// actressDMMIDLookup adapts an actress repository to models.ActressDMMIDLookup.
 type actressDMMIDLookup struct {
 	repo interface {
 		FindByDMMID(ctx context.Context, dmmID int) (*models.Actress, error)
 	}
 }
 
-// NewActressDMMIDLookup returns a lookup that reports an unknown DMM ID as
-// (nil, nil), so callers can tell "no such actress" from a failed query.
-// A nil repo, including a typed nil, yields a nil lookup so callers' nil
-// checks skip the lookup instead of panicking.
+// NewActressDMMIDLookup returns a lookup that reports an unknown DMM ID as (nil, nil), so callers can tell "no such actress" from a failed query.
 func NewActressDMMIDLookup(repo interface {
 	FindByDMMID(ctx context.Context, dmmID int) (*models.Actress, error)
 }) models.ActressDMMIDLookup {

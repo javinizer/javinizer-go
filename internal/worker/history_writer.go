@@ -59,8 +59,6 @@ func historyAuditContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
 }
 
-// auditScrapeFailure writes a failed scrape history row for a non-cancellation error or panic.
-// It is called from trackScrapeResults for outcomes that were NOT handled by persistScrapeOutcome.
 func auditScrapeFailure(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 	if inputs.HistoryRepo == nil || o.Cancelled {
 		return
@@ -84,8 +82,6 @@ func auditScrapeFailure(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 	})
 }
 
-// auditScrapeSuccess writes a success scrape history row for outcomes NOT already handled by persist.
-// Called from trackScrapeResults when recordedSuccesses does not contain the file path.
 func auditScrapeSuccess(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 	if inputs.HistoryRepo == nil || o.Cancelled || !o.Success {
 		return
@@ -120,7 +116,6 @@ func auditRescrapeSuccess(inputs rescrapePhaseInputs, movieID, filePath string) 
 	})
 }
 
-// auditRescrapeFailure writes a failed scrape history row for a non-cancellation rescrape failure.
 func auditRescrapeFailure(inputs rescrapePhaseInputs, movieID, filePath string, err error) {
 	if inputs.HistoryRepo == nil {
 		return

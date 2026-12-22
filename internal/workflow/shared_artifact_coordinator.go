@@ -19,11 +19,9 @@ type SharedArtifactCompletionDisposition uint8
 const (
 	// SharedArtifactPublished means the owner durably published the claimed bytes.
 	SharedArtifactPublished SharedArtifactCompletionDisposition = iota
-	// SharedArtifactSafeToPromote means publication did not occur or every mutation
-	// was successfully compensated back to the preclaim state.
+	// SharedArtifactSafeToPromote means publication did not occur or every mutation was successfully compensated back to the preclaim state.
 	SharedArtifactSafeToPromote
-	// SharedArtifactPoisoned means destination state is uncertain and no contender
-	// may publish or consume this bucket for the remainder of the apply scope.
+	// SharedArtifactPoisoned means destination state is uncertain and no contender may publish or consume this bucket for the remainder of the apply scope.
 	SharedArtifactPoisoned
 )
 
@@ -48,7 +46,6 @@ type sharedArtifactPath struct {
 }
 
 // SharedArtifactClaim is the immutable identity of one publication claim.
-// Its canonical destination key is derived exactly once and reused for completion.
 type SharedArtifactClaim struct {
 	coordinator *SharedArtifactCoordinator
 	destination string
@@ -78,9 +75,7 @@ func newSharedArtifactCoordinator(contenders []string, resolver sharedArtifactKe
 	}
 }
 
-// Claim returns an immutable claim that either owns publication or may consume
-// an identical result. The final destination becomes absolute before the
-// coordinator's job-local resolver freezes its filesystem posture.
+// Claim returns an immutable claim that either owns publication or may consume an identical result.
 func (c *SharedArtifactCoordinator) Claim(ctx context.Context, destination, digest, contender string) (SharedArtifactClaim, error) {
 	if c == nil {
 		return SharedArtifactClaim{destination: destination, contender: contender, digest: digest, owner: true}, nil
@@ -100,8 +95,6 @@ func (c *SharedArtifactCoordinator) Claim(ctx context.Context, destination, dige
 		c.mu.Unlock()
 		return SharedArtifactClaim{}, fmt.Errorf("shared artifact contender is already done: %s", contender)
 	}
-	// DestKeyResolver is intentionally guarded by the coordinator mutex: its
-	// resolver-local posture map is mutable and is not documented as concurrent.
 	key := c.resolver.Key(absolute)
 	claim := SharedArtifactClaim{coordinator: c, destination: absolute, requested: filepath.Clean(destination), key: key, contender: contender, digest: digest}
 	path := c.paths[key]
@@ -165,8 +158,7 @@ func (c *SharedArtifactCoordinator) Claim(ctx context.Context, destination, dige
 	}
 }
 
-// Complete broadcasts an explicit owner publication outcome. Promotion is legal
-// only when the caller proves that the destination is back at its preclaim state.
+// Complete broadcasts an explicit owner publication outcome.
 func (c *SharedArtifactCoordinator) Complete(claim SharedArtifactClaim, disposition SharedArtifactCompletionDisposition) {
 	if c == nil {
 		return
@@ -190,7 +182,6 @@ func (c *SharedArtifactCoordinator) Complete(claim SharedArtifactClaim, disposit
 	case SharedArtifactPoisoned:
 		path.poisoned = true
 	default:
-		// Unknown or incomplete outcomes fail closed.
 		path.poisoned = true
 	}
 }
@@ -217,8 +208,6 @@ func (c *SharedArtifactCoordinator) Done(contender string) {
 		}
 	}
 	if len(c.done) == len(c.rank) {
-		// The coordinator is job-scoped. Once every registered contender has
-		// retired, release per-path candidate maps and the resolver posture cache.
 		c.paths = nil
 		c.rank = nil
 		c.done = nil

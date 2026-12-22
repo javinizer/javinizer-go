@@ -10,16 +10,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// recoverableOutcome is a minimal interface for panic-recovery mutation.
-// Both applyFileOutcome and scrapeFileOutcome implement this so that
-// withFileRecovery can set the shared fields without knowing the concrete type.
 type recoverableOutcome interface {
 	setPanic(msg string)
 }
 
-// recoveryContext carries the data needed to update file results on panic.
-// It decouples the recovery logic from the specific phase inputs, so both
-// applyFile and scrapeFile can share it.
 type recoveryContext struct {
 	filePath   string
 	fmi        models.FileMatchInfo
@@ -31,20 +25,6 @@ type recoveryContext struct {
 	startTime  time.Time
 }
 
-// withFileRecovery wraps a business-logic function with panic recovery.
-// If the business function panics, it:
-//  1. Formats the panic via panicutil
-//  2. Logs the error
-//  3. Updates the file result to failed
-//  4. Optionally broadcasts a JobEvent (if rc.broadcast is set)
-//  5. Sets outcome.Panic/PanicMsg/Failed via the recoverableOutcome interface
-//
-// The caller should defer the returned function at the top of the worker func:
-//
-//	outcome := &myOutcome{}
-//	rc := recoveryContext{...}
-//	defer withFileRecovery(rc, outcome)()
-//	// ... business logic ...
 func withFileRecovery(rc recoveryContext, outcome recoverableOutcome) func() {
 	return func() {
 		if r := recover(); r != nil {
@@ -65,19 +45,8 @@ func applyRecoveryContext(inputs applyPhaseInputs, filePath string, fileResult *
 	}
 }
 
-// publishRecoveryFailure is the write-back + broadcast half of the panic
-// recovery body, extracted so a recoverable NON-panic per-file failure the
-// phase detects directly — the apply phase's per-file priming budget
-// exhaustion (codex P2, PR #241 F1) — publishes the IDENTICAL failure shape
-// (same lock/fence/merge write-back, same broadcast) without pretending a
-// panic occurred. The caller owns the logging line and the outcome mutation
-// (panic paths go through setPanic; the priming timeout sets Failed only).
 func publishRecoveryFailure(rc recoveryContext, msg string) {
 	now := time.Now()
-	// Live-session merge on the failure path too (codex P6-B): an edit
-	// committed mid-phase must beat the frozen pre-phase movie for
-	// review-editable fields, while phase-side state stays intact.
-	// Falls back to whole-struct write when no prior result exists.
 	fallback := &resultstore.MovieResult{FileMatchInfo: rc.fmi, Movie: rc.movie, Status: models.JobStatusFailed, Error: msg}
 	if !rc.startTime.IsZero() {
 		fallback.StartedAt = rc.startTime
@@ -109,24 +78,18 @@ func publishRecoveryFailure(rc recoveryContext, msg string) {
 	}
 }
 
-// setPanic implements recoverableOutcome for applyFileOutcome.
 func (o *applyFileOutcome) setPanic(msg string) {
 	o.Panic = true
 	o.PanicMsg = msg
 	o.Failed = true
 }
 
-// setPanic implements recoverableOutcome for scrapeFileOutcome.
 func (o *scrapeFileOutcome) setPanic(msg string) {
 	o.Panic = true
 	o.PanicMsg = msg
 	o.Failed = true
 }
 
-// broadcastFailure returns a broadcast function that sends a StepFailed
-// JobEvent when a worker goroutine panics. The phase and label parameters
-// distinguish scrape-phase vs apply-phase events (e.g. phase=JobEventPhaseScrape,
-// label="Scrape") so the progress UI can attribute the failure correctly.
 func broadcastFailure(broadcaster progressBroadcaster, jobID models.JobID, movieID string, phase JobEventPhase, label string) func(panicErr string) {
 	return func(panicErr string) {
 		broadcaster.Send(JobEvent{

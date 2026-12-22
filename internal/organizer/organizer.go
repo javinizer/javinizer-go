@@ -22,8 +22,6 @@ var videoExtensions = map[string]bool{
 	".mpg": true, ".mpeg": true, ".m2ts": true, ".ts": true,
 }
 
-// resolveFileName generates the target filename from the template, falling back
-// to the match ID (then original filename) when sanitization yields an empty string.
 func resolveFileName(cfg *Config, engine template.EngineInterface, ctx *template.Context, match models.FileMatchInfo) (string, error) {
 	fileName, err := engine.Execute(cfg.FileFormat, ctx)
 	if err != nil {
@@ -109,10 +107,6 @@ func applyTitleTruncation(engine template.EngineInterface, ctx *template.Context
 	}
 }
 
-// checkTargetConflict classifies the destination with no-follow Lstat so
-// dangling symlinks are detected. Force update suppresses only ConflictFile;
-// directories, symlinks, and non-alias conflicts remain fatal.
-// Execute-time occupancy (not plan-time classification) drives overwrite audit crumbs.
 func checkTargetConflict(fs afero.Fs, sourcePath, targetPath string, forceUpdate, willMove bool) []PlanConflict {
 	conflicts := make([]PlanConflict, 0)
 	if !willMove {
@@ -125,19 +119,16 @@ func checkTargetConflict(fs afero.Fs, sourcePath, targetPath string, forceUpdate
 			target, targetErr = info, nil
 		} else {
 			target, targetErr = fs.Stat(targetPath)
-			// Without a true Lstat, Stat misses dangling symlinks; symlinkObjectExists closes that gap.
 		}
 	} else {
 		target, targetErr = fs.Stat(targetPath)
 	}
 	if targetErr != nil {
-		// Dangling symlinks are invisible to Stat and never safe to overwrite.
 		if symlinkObjectExists(fs, targetPath) {
 			conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictSymlink})
 		}
 		return conflicts
 	}
-	// Confirm via symlinkObjectExists when fallback Stat skipped Lstat.
 	if target.Mode()&os.ModeSymlink != 0 || symlinkObjectExists(fs, targetPath) {
 		conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictSymlink})
 		return conflicts
@@ -146,7 +137,6 @@ func checkTargetConflict(fs afero.Fs, sourcePath, targetPath string, forceUpdate
 		conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictDirectory})
 		return conflicts
 	}
-	// Same-inode alias of the source is not a conflict (idempotent no-op).
 	sourceStat, sourceErr := fs.Stat(sourcePath)
 	if sourceErr == nil && os.SameFile(sourceStat, target) {
 		return conflicts
@@ -204,20 +194,16 @@ func buildPlanContext(cfg *Config, engine template.EngineInterface, movie *model
 
 // OrganizeCmd carries all parameters for the single-method Organize seam.
 type OrganizeCmd struct {
-	Match       models.FileMatchInfo
-	Movie       *models.Movie
-	DestDir     string
-	ForceUpdate bool
-	MoveFiles   bool     // true = move files, false = copy/link
-	LinkMode    LinkMode // Only relevant when MoveFiles=false
-	DryRun      bool
-	// OperationMode overrides the organizer config's mode for this command when non-empty.
-	OperationMode   operationmode.OperationMode
-	ForceRenameFile bool
-	// StagingFinalDir is the validated final directory for an in-place copy stage;
-	// it preserves the final path-length budget while allowing staging overhead.
-	StagingFinalDir string
-	// DuplicateTracker enables intra-batch duplicate-destination preflight; nil disables it.
+	Match            models.FileMatchInfo
+	Movie            *models.Movie
+	DestDir          string
+	ForceUpdate      bool
+	MoveFiles        bool
+	LinkMode         LinkMode
+	DryRun           bool
+	OperationMode    operationmode.OperationMode
+	ForceRenameFile  bool
+	StagingFinalDir  string
 	DuplicateTracker *DuplicateTracker
 }
 
@@ -260,58 +246,36 @@ func NewOrganizer(fs afero.Fs, cfg *Config, engine template.EngineInterface, m m
 
 // OrganizeResult represents the result of organizing a file
 type OrganizeResult struct {
-	// PrimaryResident marks an admission-proven pre-existing primary. NewPath
-	// is for display/artifact placement only and grants no Undo ownership.
-	DirectoryMove   *models.DirectoryMove
-	PrimaryResident bool
-	OriginalPath    string
-	NewPath         string
-	FolderPath      string
-	FileName        string
-	Moved           bool
-	Error           error
-	// InstalledIdentity is the destination object identity proved at publish time
-	// (captured while holding the destination lock) so compensation binds that
-	// object rather than re-resolving the name later. Nil on unverified/replace lanes.
-	InstalledIdentity *fsutil.BoundInstallIdentity
-	// Warnings carries non-fatal per-file advisories (e.g. authorized intra-batch duplicates).
-	Warnings []string
-	// DuplicateSkipped is true when an authorized intra-batch duplicate was skipped.
-	// NewPath names the winner's destination for display only; revert journaling
-	// must record no primary move for it.
-	DuplicateSkipped bool
-	// PrePublication marks a strategy failure without fsutil.PublishCompleted
-	// (or an in-place failure with no surviving rename), so NewPath/FolderPath
-	// are intended targets only and revert journaling must finalize it as a no-op.
+	DirectoryMove          *models.DirectoryMove
+	PrimaryResident        bool
+	OriginalPath           string
+	NewPath                string
+	FolderPath             string
+	FileName               string
+	Moved                  bool
+	Error                  error
+	InstalledIdentity      *fsutil.BoundInstallIdentity
+	Warnings               []string
+	DuplicateSkipped       bool
 	PrePublication         bool
 	Subtitles              []SubtitleResult
-	InPlaceRenamed         bool   // Whether an in-place directory rename SURVIVES on disk (rename happened and was never rolled back)
-	OldDirectoryPath       string // Original directory path (for updating subsequent file paths)
-	NewDirectoryPath       string // New directory path after in-place rename
-	ShouldGenerateMetadata bool   // Whether NFO/media should be generated for this result
-	// PrimaryCopySHA256 carries the sha256 teed off the verified copy stream
-	// when copy-digest capture is bound, avoiding a second read of the payload.
-	PrimaryCopySHA256 string
+	InPlaceRenamed         bool
+	OldDirectoryPath       string
+	NewDirectoryPath       string
+	ShouldGenerateMetadata bool
+	PrimaryCopySHA256      string
 }
 
 // SubtitleResult records the outcome for one matched subtitle file.
 type SubtitleResult struct {
 	models.SubtitleMove
-	Skipped bool
-	Planned bool
-	Error   error
-	// InstalledIdentity is the destination identity proved inside the install
-	// lock so rollback binds that object instead of re-resolving the name.
-	// Nil unless a verified install succeeded.
+	Skipped           bool
+	Planned           bool
+	Error             error
 	InstalledIdentity *fsutil.BoundInstallIdentity
-	// SuccessorRefused marks a copied seat whose destination was replaced by
-	// another writer; omit it from revert deletions while keeping Copied set
-	// so staging excludes the duplicate.
-	SuccessorRefused bool
+	SuccessorRefused  bool
 }
 
-// strategyType is an internal enum identifying the operation strategy.
-// It is unexported — external consumers use behavior flags on OrganizePlan instead.
 type strategyType int
 
 const (
@@ -339,42 +303,23 @@ type OrganizePlan struct {
 	SubfolderPath     string
 	BaseFileName      string
 
-	// Behavior flags for external consumers (replace direct strategyType checks).
-	PreserveSourcePath bool // true = metadata-artwork or in-place-norenamefolder: keep files in original directory
-	RenameFolder       bool // true = in-place with dedicated folder: rename the folder, not just the file
+	PreserveSourcePath bool
+	RenameFolder       bool
 
-	strategy        strategyType
-	executeStrategy OperationStrategy
-	LinkMode        LinkMode
-	moveFiles       bool // true = move (rename); false = copy/link — determines which branch strategy.Execute takes
-	// overwriteAuthorized allows replacing an existing destination file (cmd.ForceUpdate).
-	// When false, execution refuses late-appearing targets (TOCTOU guard).
-	overwriteAuthorized bool
-	// subtitleProbeOccupied pins destinations found occupied at PlanSubtitleMoves
-	// time so execution refuses them even if vacated before execute (unjournaled).
-	subtitleProbeOccupied map[string]bool
-	// subtitleProbeAdmitted freezes every subtitle source enumerated by the first
-	// PlanSubtitleMoves probe; latecomers are refused at execute as unjournaled.
-	// Nil until the first probe (un-probed plans rescan at execute).
-	subtitleProbeAdmitted map[string]bool
-	// subtitleAdmissionSet pins the prepare-time admitted subtitle sources
-	// (cleaned paths) so probe enumeration drops post-snapshot arrivals before
-	// journaling. Nil disables filtering.
-	subtitleAdmissionSet map[string]bool
-	// verifiedSourceProof binds video-source consumption (move/copy/hard-link) to
-	// the admitted object identity; nil keeps legacy by-name consumption.
-	verifiedSourceProof fsutil.VerifiedSourceProof
-	residentSourceProof fsutil.VerifiedSourceProof
-	// verifiedSubtitleProofs maps cleaned admitted subtitle source paths to their
-	// identity proofs so rename-swapped sources are refused at install time.
+	strategy               strategyType
+	executeStrategy        OperationStrategy
+	LinkMode               LinkMode
+	moveFiles              bool
+	overwriteAuthorized    bool
+	subtitleProbeOccupied  map[string]bool
+	subtitleProbeAdmitted  map[string]bool
+	subtitleAdmissionSet   map[string]bool
+	verifiedSourceProof    fsutil.VerifiedSourceProof
+	residentSourceProof    fsutil.VerifiedSourceProof
 	verifiedSubtitleProofs map[string]fsutil.VerifiedSourceProof
-	// copyDigestCapture tees the sha256 off the verified copy stream so callers
-	// can seal partial hash pins without re-reading the payload.
-	copyDigestCapture bool
-	// copySourcePerm preserves the admitted source's mode bits on verified
-	// streaming legs instead of using fsutil.StagingFileMode().
-	copySourcePerm    os.FileMode
-	copySourcePermSet bool
+	copyDigestCapture      bool
+	copySourcePerm         os.FileMode
+	copySourcePermSet      bool
 }
 
 // BindVerifiedSource pins video-source consumption to the admission identity proof.
@@ -382,9 +327,7 @@ func (p *OrganizePlan) BindVerifiedSource(proof fsutil.VerifiedSourceProof) {
 	p.verifiedSourceProof = proof
 }
 
-// BindResidentSource freezes an already-resident primary as a no-op. Both
-// names must still pass the admission proof at execution; a vanished alias
-// must never become an unjournaled install. Subtitles retain their normal lane.
+// BindResidentSource freezes an already-resident primary as a no-op.
 func (p *OrganizePlan) BindResidentSource(proof fsutil.VerifiedSourceProof) {
 	p.residentSourceProof = proof
 }
@@ -395,7 +338,6 @@ func (p *OrganizePlan) BindVerifiedSubtitleSources(proofs map[string]fsutil.Veri
 }
 
 // BindSubtitleAdmissionSet pins the prepare-time admitted subtitle sources.
-// A nil slice unbinds; an empty non-nil slice admits no subtitles.
 func (p *OrganizePlan) BindSubtitleAdmissionSet(sources []string) {
 	if sources == nil {
 		p.subtitleAdmissionSet = nil
@@ -408,8 +350,7 @@ func (p *OrganizePlan) BindSubtitleAdmissionSet(sources []string) {
 	p.subtitleAdmissionSet = set
 }
 
-// BindCopyDigestCapture tees the sha256 of streamed bytes onto the result
-// for verified copy legs.
+// BindCopyDigestCapture tees the sha256 of streamed bytes onto the result for verified copy legs.
 func (p *OrganizePlan) BindCopyDigestCapture() {
 	p.copyDigestCapture = true
 }
@@ -420,7 +361,6 @@ func (p *OrganizePlan) BindCopySourcePerm(perm os.FileMode) {
 	p.copySourcePermSet = true
 }
 
-// copyStagingMode returns the bound source mode or fsutil.StagingFileMode().
 func (p *OrganizePlan) copyStagingMode() os.FileMode {
 	if p.copySourcePermSet {
 		return p.copySourcePerm
@@ -461,8 +401,6 @@ func (o *Organizer) strategyFromType(st strategyType) OperationStrategy {
 	}
 }
 
-// executionStrategy preserves the plan's strategy, including per-command
-// configuration. A caller-constructed plan may only specify a strategy type.
 func (o *Organizer) executionStrategy(plan *OrganizePlan) OperationStrategy {
 	if plan.executeStrategy != nil {
 		return plan.executeStrategy
@@ -472,7 +410,6 @@ func (o *Organizer) executionStrategy(plan *OrganizePlan) OperationStrategy {
 
 func (o *Organizer) plan(match models.FileMatchInfo, movie *models.Movie, destDir string, forceUpdate bool, modeOverride operationmode.OperationMode) (*OrganizePlan, error) {
 	strategy := o.resolveStrategy()
-	// Shallow-copy config so per-command mode overrides reach ResolveStrategy and Plan().
 	if modeOverride != "" && modeOverride != o.config.OperationMode {
 		overrideCfg := *o.config
 		overrideCfg.OperationMode = modeOverride
@@ -555,8 +492,6 @@ func (o *Organizer) execute(plan *OrganizePlan) (*OrganizeResult, error) {
 	}
 
 	if o.config.MoveSubtitles {
-		// Copy mode preserves sidecars only for organize-to-destination copies;
-		// in-place renames move subtitles so they track the renamed video.
 		install := subtitleMoveInstall
 		if _, isOrganize := strategy.(*organizeStrategy); !plan.moveFiles && isOrganize {
 			install = subtitleCopyInstall
@@ -589,17 +524,12 @@ func (o *Organizer) subtitleFileInfo(plan *OrganizePlan) models.FileMatchInfo {
 }
 
 // PlanSubtitleMoves enumerates subtitle moves without modifying the filesystem.
-// Endpoints occupied at probe time are omitted and recorded on plan so execute
-// refuses them even if vacated later (no durable intent covers them).
 func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove {
 	if plan == nil {
 		return nil
 	}
 	result := &OrganizeResult{}
 	o.handleSubtitles(plan, result, subtitleInstall{})
-	// Drop non-regular sources (e.g. symlinks) before freezing/journaling so
-	// unverified move legs never relocate symlink objects. Failed lookups stay
-	// advisory here and are re-proven at consumption if admission-bound.
 	regular := make([]SubtitleResult, 0, len(result.Subtitles))
 	for _, sr := range result.Subtitles {
 		if !probeSubtitleSourceRegular(o.fs, sr.OriginalPath) {
@@ -608,8 +538,6 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 		regular = append(regular, sr)
 	}
 	result.Subtitles = regular
-	// Drop regular sources that materialized after the admission snapshot
-	// before freezing/journaling, since they carry no identity proof.
 	if plan.subtitleAdmissionSet != nil {
 		admitted := make([]SubtitleResult, 0, len(result.Subtitles))
 		for _, sr := range result.Subtitles {
@@ -620,7 +548,6 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 		}
 		result.Subtitles = admitted
 	}
-	// Freeze executed sources on the first probe so post-probe arrivals stay refused.
 	if plan.subtitleProbeAdmitted == nil {
 		plan.subtitleProbeAdmitted = make(map[string]bool, len(result.Subtitles))
 		for _, sr := range result.Subtitles {
@@ -630,13 +557,10 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 	moves := make([]models.SubtitleMove, 0, len(result.Subtitles))
 	for _, sr := range result.Subtitles {
 		if !plan.subtitleProbeAdmitted[filepath.Clean(sr.OriginalPath)] {
-			// Appeared after the probe freeze; execution will refuse it.
 			continue
 		}
-		// Skip already-occupied destinations so no MoveBack intent targets foreign bytes.
 		exists, statErr := pathExistsBestEffort(o.fs, sr.NewPath)
 		if statErr == nil && exists {
-			// Fail closed even if the occupant vacates before execute (unjournaled).
 			if plan.subtitleProbeOccupied == nil {
 				plan.subtitleProbeOccupied = make(map[string]bool)
 			}
@@ -648,9 +572,6 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 	return moves
 }
 
-// probeSubtitleSourceRegular reports whether path is a regular file using
-// no-follow lookup when supported. Lookup errors return true so the probe
-// stays advisory and admission-bound consumption re-proves pinned entries.
 func probeSubtitleSourceRegular(fs afero.Fs, path string) bool {
 	var info os.FileInfo
 	var err error
@@ -669,16 +590,13 @@ func probeSubtitleSourceRegular(fs afero.Fs, path string) bool {
 	return info.Mode().IsRegular()
 }
 
-// subtitleInstall selects how handleSubtitles delivers files; op == nil plans only.
 type subtitleInstall struct {
 	op       func(afero.Fs, string, string) error
 	verified func(afero.Fs, string, string, fsutil.VerifiedSourceProof) error
-	// install returns the publish-time destination identity when the lane proves it.
-	install func(afero.Fs, string, string, fsutil.VerifiedSourceProof) (*fsutil.BoundInstallIdentity, error)
-	copied  bool
+	install  func(afero.Fs, string, string, fsutil.VerifiedSourceProof) (*fsutil.BoundInstallIdentity, error)
+	copied   bool
 }
 
-// run delivers one subtitle, using the verified/identity-returning composite when proof != nil.
 func (install subtitleInstall) run(fs afero.Fs, source, dest string, proof fsutil.VerifiedSourceProof) (*fsutil.BoundInstallIdentity, error) {
 	if proof != nil {
 		if install.install != nil {
@@ -703,8 +621,6 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 	}
 
 	subtitleResults := make([]SubtitleResult, len(subtitles))
-	// endpointAttempts enforces first-wins per normalized destination; true means
-	// the winning attempt failed pre-publication (endpoint still vacant).
 	endpointAttempts := map[string]bool{}
 	for i, subtitle := range subtitles {
 		videoNameWithoutExt := strings.TrimSuffix(plan.TargetFile, filepath.Ext(plan.TargetFile))
@@ -733,17 +649,12 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 			},
 		}
 
-		// Shared parent-directory lock + per-subtitle file lock: child writes stay
-		// parallel per file, but a directory rename elsewhere drains us before moving.
 		err := withDestDirSharedLock(plan.TargetDir, func() error {
 			return withDestFileLock(newPath, func() error {
-				// Refuse sources created after the probe freeze (unjournaled).
 				if plan.subtitleProbeAdmitted != nil && !plan.subtitleProbeAdmitted[filepath.Clean(subtitle.OriginalPath)] {
 					sr.Skipped = true
 					return nil
 				}
-				// First-wins per normalized destination: only the first planned source
-				// is journaled/hash-pinned, so later duplicates skip even if it failed.
 				if vacant, attempted := endpointAttempts[filepath.Clean(newPath)]; attempted {
 					if vacant {
 						logging.Warnf("[organizer] skipping duplicate subtitle %s → %s: the shared destination's first-planned source already attempted it and did not install", subtitle.OriginalPath, newPath)
@@ -751,23 +662,16 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 					sr.Skipped = true
 					return nil
 				}
-				// pathExistsBestEffort also sees dangling symlink objects: a filesystem whose
-				// Stat follows links (no true Lstat) would otherwise let this op replace one.
 				exists, statErr := pathExistsBestEffort(o.fs, newPath)
 				if statErr != nil {
 					return fmt.Errorf("failed to check subtitle destination: %w", statErr)
 				}
-				// A probe-omitted endpoint is refused even when its occupant
-				// vacated post-probe: no intent was journaled for it, so this
-				// install would be invisible to crash recovery.
 				if exists || plan.subtitleProbeOccupied[filepath.Clean(newPath)] {
 					sr.Skipped = true
 					return nil
 				}
-				// Claim endpoint as vacant until install completes or reports PublishCompleted.
 				endpointKey := filepath.Clean(newPath)
 				endpointAttempts[endpointKey] = true
-				// Capture destination identity while still holding the destination lock.
 				identity, err := install.run(o.fs, subtitle.OriginalPath, newPath, plan.verifiedSubtitleProofs[filepath.Clean(subtitle.OriginalPath)])
 				if identity != nil {
 					sr.InstalledIdentity = identity
@@ -776,11 +680,9 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 					endpointAttempts[endpointKey] = false
 				}
 				if err != nil && fsutil.PublishCompleted(err) {
-					// Both copies exist: report error so revert never moves stale bytes over the retained source.
 					return fmt.Errorf("subtitle published but source cleanup refused — both copies retained (%w)", err)
 				}
 				if err != nil && fsutil.PublishRefusal(err) {
-					// Occupancy or unsupported no-replace leaves foreign bytes untouched; treat as skip.
 					sr.Skipped = true
 					return nil
 				}
@@ -802,8 +704,6 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 	result.Subtitles = subtitleResults
 }
 
-// withForceRename returns a cloned planner with RenameFile enabled when forceRename
-// is true. Shared by Organize and PlanOrganize so priming and execution agree.
 func (o *Organizer) withForceRename(forceRename bool) *Organizer {
 	if forceRename && o.config != nil && !o.config.RenameFile {
 		clone := *o
@@ -815,9 +715,6 @@ func (o *Organizer) withForceRename(forceRename bool) *Organizer {
 	return o
 }
 
-// withStagingPathBudget preserves the final filename budget when a validated
-// in-place copy plan is executed inside a longer (or shorter) private directory.
-// Clone only the per-command planner; never relax the shared configuration.
 func (o *Organizer) withStagingPathBudget(cmd OrganizeCmd) *Organizer {
 	if cmd.StagingFinalDir == "" || cmd.OperationMode != operationmode.OperationModeInPlaceNoRenameFolder || o.config == nil || o.config.MaxPathLength <= 0 {
 		return o
@@ -829,9 +726,7 @@ func (o *Organizer) withStagingPathBudget(cmd OrganizeCmd) *Organizer {
 	return &clone
 }
 
-// PlanOrganize computes cmd's organization plan without validating, registering
-// duplicate claims, or executing. Shared planner selection keeps primed claims
-// aligned with Organize.
+// PlanOrganize computes cmd's organization plan without validating, registering duplicate claims, or executing.
 func (o *Organizer) PlanOrganize(ctx context.Context, cmd OrganizeCmd) (*OrganizePlan, error) {
 	select {
 	case <-ctx.Done():
@@ -841,8 +736,7 @@ func (o *Organizer) PlanOrganize(ctx context.Context, cmd OrganizeCmd) (*Organiz
 	return o.withForceRename(cmd.ForceRenameFile).withStagingPathBudget(cmd).plan(cmd.Match, cmd.Movie, cmd.DestDir, cmd.ForceUpdate, cmd.OperationMode)
 }
 
-// PlanSourceExists reports whether plan's source file exists (IsNotExist-only,
-// matching validatePlan) so priming avoids claiming keys for missing sources.
+// PlanSourceExists reports whether plan's source file exists (IsNotExist-only, matching validatePlan) so priming avoids claiming keys for missing sources.
 func (o *Organizer) PlanSourceExists(plan *OrganizePlan) bool {
 	_, err := o.fs.Stat(plan.SourcePath)
 	return !os.IsNotExist(err)
@@ -855,7 +749,6 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 		return nil, err
 	}
 
-	// Release any owned claim on panic so waiters promote instead of deadlocking.
 	defer func() {
 		if r := recover(); r != nil {
 			cmd.DuplicateTracker.release(plan)
@@ -865,14 +758,11 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 
 	dupWarnings, dupSkip := applyDuplicatePreflight(ctx, plan, cmd.DuplicateTracker, cmd.ForceUpdate)
 
-	// Recheck ctx after a possible preflight wait; release if cancelled as owner.
 	if err := ctx.Err(); err != nil {
 		cmd.DuplicateTracker.release(plan)
 		return nil, err
 	}
 
-	// Release a parked resident whose source vanished before execute (covers
-	// ForceUpdate, which skips validatePlan) so waiters can promote.
 	if !plan.WillMove && plan.TargetPath != "" {
 		if _, err := o.fs.Stat(plan.SourcePath); os.IsNotExist(err) {
 			cmd.DuplicateTracker.release(plan)
@@ -882,7 +772,6 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 
 	if !cmd.ForceUpdate {
 		if issues := o.validatePlan(plan); len(issues) > 0 {
-			// Release only if this plan owns the claim so waiters can promote.
 			cmd.DuplicateTracker.release(plan)
 			return nil, fmt.Errorf("organization validation failed: %v", issues)
 		}
@@ -898,7 +787,6 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 		return nil, fmt.Errorf("conflicts detected: %s", joinPlanConflictPaths(plan.Conflicts))
 	}
 
-	// Dry runs settle the owner's claim and preserve DuplicateSkipped for summary counts.
 	if cmd.DryRun {
 		cmd.DuplicateTracker.settle(plan)
 		return &OrganizeResult{
@@ -913,7 +801,6 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 		}, nil
 	}
 
-	// Authorized intra-batch duplicate: skip so only the primed winner publishes.
 	if dupSkip {
 		return &OrganizeResult{
 			OriginalPath:           plan.SourcePath,
@@ -931,12 +818,9 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 	strategyResult, err := strategy.Execute(plan)
 	if err != nil {
 		if fsutil.PublishCompleted(err) {
-			// Partial publish: bytes landed at destination; settle so no waiter overwrites them.
 			cmd.DuplicateTracker.settle(plan)
 			return strategyResult, err
 		}
-		// Surviving in-place rename is publication-equivalent: settle instead of releasing.
-		// Otherwise nothing landed on disk, so mark PrePublication and release.
 		if plan.InPlace && strategyResult != nil && strategyResult.InPlaceRenamed {
 			cmd.DuplicateTracker.settle(plan)
 			return strategyResult, err
@@ -949,7 +833,6 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 	}
 	strategyResult.Warnings = append(strategyResult.Warnings, dupWarnings...)
 
-	// Settle before subtitle work so waiters do not block behind sidecars.
 	cmd.DuplicateTracker.settle(plan)
 
 	if o.config.MoveSubtitles {
@@ -964,11 +847,9 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 	return strategyResult, nil
 }
 
-// validatePlan checks if a plan is valid and safe to execute
 func (o *Organizer) validatePlan(plan *OrganizePlan) []string {
 	issues := make([]string, 0)
 
-	// Dedupe rendered conflict paths without altering plan.Conflicts.
 	issues = append(issues, distinctConflictRenders(plan.Conflicts)...)
 
 	if _, err := o.fs.Stat(plan.SourcePath); os.IsNotExist(err) {

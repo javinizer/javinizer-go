@@ -5,9 +5,6 @@ import (
 	"path/filepath"
 )
 
-// Failed completion is authoritative for batch-managed paths. Ordinary
-// completion may already have promoted pins into plain Delete/MoveBack entries;
-// remove those claims and retain only rollback's carried ownership proofs.
 func reconcilePublicationRecovery(ledger models.GeneratedFilesJSON, recovery *models.PublicationRecovery) models.GeneratedFilesJSON {
 	managed := map[string]bool{}
 	for _, path := range recovery.Managed {

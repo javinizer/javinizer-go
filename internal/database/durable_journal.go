@@ -11,9 +11,7 @@ import (
 
 type durableJournalContextKey struct{}
 
-// WithDurableJournal opts a filesystem recovery proof into a FULL synchronous
-// WAL commit on the transaction's pinned connection. It does not change the
-// pool's defaults. Currently only the copy-first PrimaryUndo journal opts in.
+// WithDurableJournal opts a filesystem recovery proof into a FULL synchronous WAL commit on the transaction's pinned connection.
 func WithDurableJournal(ctx context.Context) context.Context {
 	return context.WithValue(ctx, durableJournalContextKey{}, true)
 }
@@ -44,9 +42,6 @@ func (c nativeDurableJournalConnection) discard() error {
 	return c.conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
-// The caller installs restore BEFORE BEGIN; its transaction rollback defer must
-// run first. Restoration uses a fresh bounded context even after cancellation.
-// A connection whose previous setting cannot be restored is never re-pooled.
 func prepareDurableJournal(ctx context.Context, c durableJournalConnection) (restore func() error, err error) {
 	mode, err := c.journalMode(ctx)
 	if err != nil {
@@ -82,7 +77,7 @@ func prepareDurableJournal(ctx context.Context, c durableJournalConnection) (res
 		}
 		return nil
 	}
-	target := 2 // FULL; preserve an already stronger EXTRA setting.
+	target := 2
 	if previous > target {
 		target = previous
 	}

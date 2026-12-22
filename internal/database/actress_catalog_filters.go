@@ -9,14 +9,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// actressSearchCondition matches partial names, full names in either order,
-// Japanese names and partial decimal DMM identifiers. COALESCE preserves a
-// single available name when legacy rows have a NULL in the other name column.
 const actressSearchCondition = "(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) LIKE ? OR (COALESCE(last_name, '') || ' ' || COALESCE(first_name, '')) LIKE ? OR japanese_name LIKE ? OR CAST(dmm_id AS TEXT) LIKE ?"
 
 const missingActressThumbnailClause = "javinizer_missing_actress_thumbnail(COALESCE(thumb_url,'')) = 1"
 
-// actressFilterClauses contains fixed SQL predicates, never caller-supplied SQL.
 var actressFilterClauses = map[string]string{
 	"missing_dmm":           "COALESCE(dmm_id, 0) <= 0",
 	"has_dmm":               "COALESCE(dmm_id, 0) > 0",
@@ -32,10 +28,6 @@ func ValidActressFilter(filter string) (string, bool) {
 	return clause, ok
 }
 
-// resolveActressFilter maps a caller filter to its SQL clause. An empty
-// filter means no constraint; an unknown non-empty filter is rejected rather
-// than silently dropped — an unfiltered page would masquerade as a filtered
-// one and mislead API callers.
 func resolveActressFilter(filter string) (string, error) {
 	if strings.TrimSpace(filter) == "" {
 		return "", nil
@@ -47,8 +39,7 @@ func resolveActressFilter(filter string) (string, error) {
 	return clause, nil
 }
 
-// ActressCatalogQuery combines optional search, filter, sort, and pagination parameters
-// for querying the verified actress catalog.
+// ActressCatalogQuery combines optional search, filter, sort, and pagination parameters for querying the verified actress catalog.
 type ActressCatalogQuery struct {
 	Query     string
 	Filter    string

@@ -49,8 +49,6 @@ func (s *artifactStage) relocateInPlaceDirectory(ctx context.Context, o *applyOr
 	if artifactDirectoryPath(oldDir, ".", plan.TargetDir) != plan.TargetDir {
 		return fmt.Errorf("cannot move in-place source directory into itself")
 	}
-	// Residency must be known before the first directory checkpoint. The
-	// target filename currently lives in the admitted directory, before relocation.
 	resident := false
 	if filepath.Clean(s.sourcePath) != filepath.Join(oldDir, filepath.Base(plan.TargetPath)) {
 		resident, err = s.stagedVideoResident("", filepath.Join(oldDir, filepath.Base(plan.TargetPath)), true)
