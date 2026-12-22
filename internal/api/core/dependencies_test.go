@@ -2254,3 +2254,29 @@ func TestAPIRuntime_LockReload_SerializesSnapshot(t *testing.T) {
 		t.Fatal("Snapshot did not complete after LockReload released")
 	}
 }
+
+func TestAPIDeps_GetConfig(t *testing.T) {
+	t.Run("returns config when set", func(t *testing.T) {
+		cfg := &config.Config{ConfigVersion: 1}
+		deps := &APIDeps{}
+		rt := NewAPIRuntime(deps)
+		rt.SetConfig(cfg)
+
+		got := deps.CoreDeps.GetConfig()
+		assert.Equal(t, cfg, got)
+	})
+
+	t.Run("panics when CoreDeps is nil", func(t *testing.T) {
+		deps := &APIDeps{}
+		assert.PanicsWithValue(t, "commandutil: GetConfig() called with nil CoreDeps — this is a construction bug", func() {
+			deps.CoreDeps.GetConfig()
+		})
+	})
+}
+
+func TestAPIDeps_NilCoreDeps_Panics(t *testing.T) {
+	deps := &APIDeps{}
+	assert.PanicsWithValue(t, "commandutil: GetRegistry() called with nil CoreDeps — this is a construction bug", func() {
+		deps.CoreDeps.GetRegistry()
+	})
+}
