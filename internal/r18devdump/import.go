@@ -48,10 +48,12 @@ var ErrDumpNoRows = errors.New("dump import yielded no recognized rows")
 const importBatchSize = 40
 
 var tableSchema = map[string]struct {
-	create  string
-	columns []string
+	sqliteName string
+	create     string
+	columns    []string
 }{
 	derivedVideoTable: {
+		sqliteName: videosTable,
 		create: `CREATE TABLE videos (
 			content_id        TEXT NOT NULL,
 			dvd_id            TEXT,
@@ -79,6 +81,7 @@ var tableSchema = map[string]struct {
 		columns: []string{contentIDColumn, "dvd_id", dvdIDNormColumn, "title_en", "title_ja", "comment_en", "comment_ja", "runtime_mins", "release_date", "sample_url", "maker_id", "label_id", "series_id", "jacket_full_url", "jacket_thumb_url", "gallery_full_first", "gallery_full_last", "gallery_thumb_first", "gallery_thumb_last", "site_id", serviceCodeColumn},
 	},
 	"derived_actress": {
+		sqliteName: "actresses",
 		create: `CREATE TABLE actresses (
 			id           TEXT NOT NULL PRIMARY KEY,
 			name_romaji  TEXT,
@@ -89,84 +92,55 @@ var tableSchema = map[string]struct {
 		columns: []string{"id", "name_romaji", "image_url", "name_kanji", "name_kana"},
 	},
 	"derived_maker": {
-		create: `CREATE TABLE makers (
-			id      TEXT NOT NULL PRIMARY KEY,
-			name_en TEXT,
-			name_ja TEXT
-		)`,
-		columns: []string{"id", nameENColumn, nameJAColumn},
+		sqliteName: "makers",
+		create:     `CREATE TABLE makers (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
+		columns:    []string{"id", nameENColumn, nameJAColumn},
 	},
 	"derived_label": {
-		create: `CREATE TABLE labels (
-			id      TEXT NOT NULL PRIMARY KEY,
-			name_en TEXT,
-			name_ja TEXT
-		)`,
-		columns: []string{"id", nameENColumn, nameJAColumn},
+		sqliteName: "labels",
+		create:     `CREATE TABLE labels (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
+		columns:    []string{"id", nameENColumn, nameJAColumn},
 	},
 	"derived_series": {
-		create: `CREATE TABLE series (
-			id      TEXT NOT NULL PRIMARY KEY,
-			name_en TEXT,
-			name_ja TEXT
-		)`,
-		columns: []string{"id", nameENColumn, nameJAColumn},
+		sqliteName: seriesTable,
+		create:     `CREATE TABLE series (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
+		columns:    []string{"id", nameENColumn, nameJAColumn},
 	},
 	"derived_director": {
-		create: `CREATE TABLE directors (
-			id          TEXT NOT NULL PRIMARY KEY,
-			name_kanji  TEXT,
-			name_kana   TEXT,
-			name_romaji TEXT
-		)`,
-		columns: []string{"id", "name_kanji", "name_kana", "name_romaji"},
+		sqliteName: "directors",
+		create:     `CREATE TABLE directors (id TEXT NOT NULL PRIMARY KEY, name_kanji TEXT, name_kana TEXT, name_romaji TEXT)`,
+		columns:    []string{"id", "name_kanji", "name_kana", "name_romaji"},
 	},
 	"derived_category": {
-		create: `CREATE TABLE categories (
-			id      TEXT NOT NULL PRIMARY KEY,
-			name_en TEXT,
-			name_ja TEXT
-		)`,
-		columns: []string{"id", nameENColumn, nameJAColumn},
+		sqliteName: "categories",
+		create:     `CREATE TABLE categories (id TEXT NOT NULL PRIMARY KEY, name_en TEXT, name_ja TEXT)`,
+		columns:    []string{"id", nameENColumn, nameJAColumn},
 	},
 	derivedVideoActressTable: {
-		create: `CREATE TABLE video_actresses (
-			content_id  TEXT NOT NULL,
-			actress_id  TEXT NOT NULL,
-			ordinality  INTEGER,
-			release_date TEXT,
-			PRIMARY KEY (content_id, actress_id)
-		)`,
-		columns: []string{contentIDColumn, "actress_id", "ordinality", "release_date"},
+		sqliteName: videoActressesTable,
+		create:     `CREATE TABLE video_actresses (content_id TEXT NOT NULL, actress_id TEXT NOT NULL, ordinality INTEGER, release_date TEXT, PRIMARY KEY (content_id, actress_id))`,
+		columns:    []string{contentIDColumn, "actress_id", "ordinality", "release_date"},
 	},
 	derivedVideoCategoryTable: {
-		create: `CREATE TABLE video_categories (
-			content_id   TEXT NOT NULL,
-			category_id  TEXT NOT NULL,
-			release_date TEXT,
-			PRIMARY KEY (content_id, category_id)
-		)`,
-		columns: []string{contentIDColumn, "category_id", "release_date"},
+		sqliteName: videoCategoriesTable,
+		create:     `CREATE TABLE video_categories (content_id TEXT NOT NULL, category_id TEXT NOT NULL, release_date TEXT, PRIMARY KEY (content_id, category_id))`,
+		columns:    []string{contentIDColumn, "category_id", "release_date"},
 	},
 	derivedVideoDirectorTable: {
-		create: `CREATE TABLE video_directors (
-			content_id TEXT NOT NULL,
-			director_id TEXT NOT NULL,
-			PRIMARY KEY (content_id, director_id)
-		)`,
-		columns: []string{contentIDColumn, "director_id"},
+		sqliteName: videoDirectorsTable,
+		create:     `CREATE TABLE video_directors (content_id TEXT NOT NULL, director_id TEXT NOT NULL, PRIMARY KEY (content_id, director_id))`,
+		columns:    []string{contentIDColumn, "director_id"},
 	},
 	"source_dmm_trailer": {
-		create: `CREATE TABLE trailers (
-			content_id TEXT NOT NULL PRIMARY KEY,
-			url        TEXT
-		)`,
-		columns: []string{contentIDColumn, "url"},
+		sqliteName: "trailers",
+		create:     `CREATE TABLE trailers (content_id TEXT NOT NULL PRIMARY KEY, url TEXT)`,
+		columns:    []string{contentIDColumn, "url"},
 	},
 }
 
 const (
 	videosTable          = "videos"
+	seriesTable          = "series"
 	dvdIDNormColumn      = "dvd_id_norm"
 	serviceCodeColumn    = "service_code"
 	videoActressesTable  = "video_actresses"
@@ -175,32 +149,10 @@ const (
 )
 
 func sqliteTableName(dumpName string) string {
-	switch dumpName {
-	case derivedVideoTable:
-		return videosTable
-	case "derived_actress":
-		return "actresses"
-	case "derived_maker":
-		return "makers"
-	case "derived_label":
-		return "labels"
-	case "derived_series":
-		return "series"
-	case "derived_director":
-		return "directors"
-	case "derived_category":
-		return "categories"
-	case "derived_video_actress":
-		return videoActressesTable
-	case "derived_video_category":
-		return videoCategoriesTable
-	case "derived_video_director":
-		return videoDirectorsTable
-	case "source_dmm_trailer":
-		return "trailers"
-	default:
-		return dumpName
+	if s, ok := tableSchema[dumpName]; ok {
+		return s.sqliteName
 	}
+	return dumpName
 }
 
 // Import streams a pg_dump from r, builds a fresh sidecar database at path (via a .tmp file + atomic rename), and returns the number of video rows imported.
@@ -466,40 +418,24 @@ func mapDumpRow(row DumpRow, storedCols []string) []string {
 }
 
 func insertBatch(ctx context.Context, tx *sql.Tx, dumpTable string, batch []DumpRow) (int64, error) {
-	schema := tableSchema[dumpTable]
-	cols := schema.columns
-	tableName := sqliteTableName(dumpTable)
+	cols := tableSchema[dumpTable].columns
+	rowPH := "(" + strings.TrimSuffix(strings.Repeat("?,", len(cols)), ",") + ")"
+	var q strings.Builder
+	q.WriteString("INSERT OR IGNORE INTO ")
+	q.WriteString(sqliteTableName(dumpTable))
+	q.WriteString(" (")
+	q.WriteString(strings.Join(cols, ","))
+	q.WriteString(") VALUES ")
+	q.WriteString(strings.TrimSuffix(strings.Repeat(rowPH+",", len(batch)), ","))
 
-	var b []byte
-	b = append(b, "INSERT OR IGNORE INTO "...)
-	b = append(b, tableName...)
-	b = append(b, " ("...)
-	for i, c := range cols {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		b = append(b, c...)
-	}
-	b = append(b, ") VALUES "...)
 	args := make([]any, 0, len(batch)*len(cols))
-	for i, row := range batch {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		b = append(b, '(')
-		for j := range cols {
-			if j > 0 {
-				b = append(b, ',')
-			}
-			b = append(b, '?')
-		}
-		b = append(b, ')')
+	for _, row := range batch {
 		for _, v := range row.Values {
 			args = append(args, nullableValue(v))
 		}
 	}
 
-	res, err := tx.ExecContext(ctx, string(b), args...)
+	res, err := tx.ExecContext(ctx, q.String(), args...)
 	if err != nil {
 		return 0, fmt.Errorf("exec batch (%s, %d rows): %w", dumpTable, len(batch), err)
 	}

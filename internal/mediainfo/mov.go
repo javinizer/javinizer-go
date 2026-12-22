@@ -58,82 +58,32 @@ func (p *movProber) Probe(_ context.Context, f FileReader) (*VideoInfo, error) {
 	return info, nil
 }
 
+var movVideoCodecs = map[string]string{
+	"apch": "prores_422_hq", "apcn": "prores_422", "apcs": "prores_422_lt",
+	"apco": "prores_422_proxy", "ap4h": "prores_4444", "ap4x": "prores_4444_xq",
+	"dvcp": "dvcpro", "dvpp": "dvcpro", "dvc ": "dv", "dvsd": "dv",
+	"dvh5": "dvcpro_hd", "dvh6": "dvcpro_hd", "mjp2": "jpeg2000", "jpeg": codecMJPEG,
+	"png ": "png", "rle ": "quicktime_rle", "rpza": "quicktime_rpza", "smc ": "quicktime_smc",
+	"SVQ1": "sorenson_video_1", "SVQ3": "sorenson_video_3", "mp4v": codecMPEG4,
+}
+
+var movAudioCodecs = map[string]string{
+	"sowt": "pcm_s16le", "twos": "pcm_s16be", "in24": "pcm_s24le", "in32": "pcm_s32le",
+	"fl32": "pcm_f32le", "fl64": "pcm_f64le", "ulaw": "pcm_mulaw", "alaw": "pcm_alaw",
+	"ima4": "adpcm_ima_qt", "MAC3": "mace3", "MAC6": "mace6",
+	"Qclp": "qcelp", "QDM2": "qdm2", "QDMC": "qdmc", "alac": "alac",
+}
+
 func mapMOVVideoCodec(codec string) string {
-	switch codec {
-	case "apch":
-		return "prores_422_hq"
-	case "apcn":
-		return "prores_422"
-	case "apcs":
-		return "prores_422_lt"
-	case "apco":
-		return "prores_422_proxy"
-	case "ap4h":
-		return "prores_4444"
-	case "ap4x":
-		return "prores_4444_xq"
-	case "dvcp", "dvpp":
-		return "dvcpro"
-	case "dvc ", "dvsd":
-		return "dv"
-	case "dvh5", "dvh6":
-		return "dvcpro_hd"
-	case "mjp2":
-		return "jpeg2000"
-	case "jpeg":
-		return "mjpeg"
-	case "png ":
-		return "png"
-	case "rle ":
-		return "quicktime_rle"
-	case "rpza":
-		return "quicktime_rpza"
-	case "smc ":
-		return "quicktime_smc"
-	case "SVQ1":
-		return "sorenson_video_1"
-	case "SVQ3":
-		return "sorenson_video_3"
-	case "mp4v":
-		return codecMPEG4
-	default:
-		return codec
+	if mapped, ok := movVideoCodecs[codec]; ok {
+		return mapped
 	}
+	return codec
 }
 
 func mapMOVAudioCodec(codec string) string {
-	switch codec {
-	case "sowt":
-		return "pcm_s16le"
-	case "twos":
-		return "pcm_s16be"
-	case "in24":
-		return "pcm_s24le"
-	case "in32":
-		return "pcm_s32le"
-	case "fl32":
-		return "pcm_f32le"
-	case "fl64":
-		return "pcm_f64le"
-	case "ulaw":
-		return "pcm_mulaw"
-	case "alaw":
-		return "pcm_alaw"
-	case "ima4":
-		return "adpcm_ima_qt"
-	case "MAC3":
-		return "mace3"
-	case "MAC6":
-		return "mace6"
-	case "Qclp":
-		return "qcelp"
-	case "QDM2":
-		return "qdm2"
-	case "QDMC":
-		return "qdmc"
-	case "alac":
-		return "alac"
-	default:
-		return codec
+	if mapped, ok := movAudioCodecs[codec]; ok {
+		return mapped
 	}
+	return codec
 }

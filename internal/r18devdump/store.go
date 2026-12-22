@@ -362,83 +362,51 @@ func (s *Store) scanMovie(ctx context.Context, key string, row *sql.Row) (*model
 	m.SiteID = siteID.String
 	m.ServiceCode = serviceCode.String
 
-	joins := []struct {
+	namedJoin := func(table string, id sql.NullString, dst **models.DumpNamedEntity) func() error {
+		return func() error {
+			e, err := s.lookupNamedEntity(ctx, table, id)
+			if err == nil {
+				*dst = e
+			}
+			return err
+		}
+	}
+	for _, j := range []struct {
 		name string
 		fn   func() error
 	}{
-		{
-			name: "maker",
-			fn: func() error {
-				e, err := s.lookupNamedEntity(ctx, "makers", makerID)
-				if err == nil {
-					m.Maker = e
-				}
-				return err
-			},
-		},
-		{
-			name: "label",
-			fn: func() error {
-				e, err := s.lookupNamedEntity(ctx, "labels", labelID)
-				if err == nil {
-					m.Label = e
-				}
-				return err
-			},
-		},
-		{
-			name: "series",
-			fn: func() error {
-				e, err := s.lookupNamedEntity(ctx, "series", seriesID)
-				if err == nil {
-					m.Series = e
-				}
-				return err
-			},
-		},
-		{
-			name: "director",
-			fn: func() error {
-				d, err := s.lookupDirector(ctx, m.ContentID)
-				if err == nil {
-					m.Director = d
-				}
-				return err
-			},
-		},
-		{
-			name: "actresses",
-			fn: func() error {
-				a, err := s.lookupActresses(ctx, m.ContentID)
-				if err == nil {
-					m.Actresses = a
-				}
-				return err
-			},
-		},
-		{
-			name: "categories",
-			fn: func() error {
-				c, err := s.lookupCategories(ctx, m.ContentID)
-				if err == nil {
-					m.Categories = c
-				}
-				return err
-			},
-		},
-		{
-			name: "trailer",
-			fn: func() error {
-				t, err := s.lookupTrailer(ctx, m.ContentID)
-				if err == nil {
-					m.TrailerURL = t
-				}
-				return err
-			},
-		},
-	}
-
-	for _, j := range joins {
+		{"maker", namedJoin("makers", makerID, &m.Maker)},
+		{"label", namedJoin("labels", labelID, &m.Label)},
+		{seriesTable, namedJoin(seriesTable, seriesID, &m.Series)},
+		{"director", func() error {
+			d, err := s.lookupDirector(ctx, m.ContentID)
+			if err == nil {
+				m.Director = d
+			}
+			return err
+		}},
+		{"actresses", func() error {
+			a, err := s.lookupActresses(ctx, m.ContentID)
+			if err == nil {
+				m.Actresses = a
+			}
+			return err
+		}},
+		{"categories", func() error {
+			c, err := s.lookupCategories(ctx, m.ContentID)
+			if err == nil {
+				m.Categories = c
+			}
+			return err
+		}},
+		{"trailer", func() error {
+			t, err := s.lookupTrailer(ctx, m.ContentID)
+			if err == nil {
+				m.TrailerURL = t
+			}
+			return err
+		}},
+	} {
 		if err := j.fn(); err != nil {
 			s.logJoinDegraded(m.ContentID, j.name, err)
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

@@ -59,28 +59,11 @@ func (fp *folderPickerModal) View() string {
 }
 
 func (fp *folderPickerModal) ViewLocalized(loc *localization.Localizer) string {
-	l := func(id string, template ...map[string]any) string {
-		if loc == nil {
-			return id
-		}
-		return loc.Localize(id, template...)
-	}
+	l := func(id string, template ...map[string]any) string { return localizeOrKey(loc, id, template...) }
 	width := fp.deps.Width()
 	height := fp.deps.Height()
-	modalWidth := width - 20
-	if modalWidth > 80 {
-		modalWidth = 80
-	}
-	if modalWidth < 20 {
-		modalWidth = 20
-	}
-	modalHeight := height - 10
-	if modalHeight > 25 {
-		modalHeight = 25
-	}
-	if modalHeight < 10 {
-		modalHeight = 10
-	}
+	modalWidth := max(20, min(80, width-20))
+	modalHeight := max(10, min(25, height-10))
 	var b strings.Builder
 	pickerTitle := l("TUIFolderPickerSourceTitle")
 	if fp.mode == "dest" {

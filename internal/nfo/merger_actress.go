@@ -165,6 +165,12 @@ func deduplicateActresses(scraped, nfo []models.Actress) []actressMatch {
 	return matches
 }
 
+func mergeActressString(dst *string, src string, preferNFO bool) {
+	if src != "" && (preferNFO || *dst == "") {
+		*dst = src
+	}
+}
+
 func applyActressMergeStrategy(matches []actressMatch, preferNFO bool) []models.Actress {
 	result := make([]models.Actress, 0, len(matches))
 
@@ -173,38 +179,16 @@ func applyActressMergeStrategy(matches []actressMatch, preferNFO bool) []models.
 			result = append(result, m.actress)
 			continue
 		}
-
-		if m.fromScraper {
-			merged := m.actress
-			nfoActress := *m.partner
-			if preferNFO {
-				if nfoActress.JapaneseName != "" {
-					merged.JapaneseName = nfoActress.JapaneseName
-				}
-				if nfoActress.FirstName != "" {
-					merged.FirstName = nfoActress.FirstName
-				}
-				if nfoActress.LastName != "" {
-					merged.LastName = nfoActress.LastName
-				}
-			} else {
-				if merged.JapaneseName == "" && nfoActress.JapaneseName != "" {
-					merged.JapaneseName = nfoActress.JapaneseName
-				}
-				if merged.FirstName == "" && nfoActress.FirstName != "" {
-					merged.FirstName = nfoActress.FirstName
-				}
-				if merged.LastName == "" && nfoActress.LastName != "" {
-					merged.LastName = nfoActress.LastName
-				}
-			}
-			if merged.ThumbURL == "" && nfoActress.ThumbURL != "" {
-				merged.ThumbURL = nfoActress.ThumbURL
-			}
-			result = append(result, merged)
-		} else {
+		if !m.fromScraper {
 			continue
 		}
+		merged := m.actress
+		nfoActress := *m.partner
+		mergeActressString(&merged.JapaneseName, nfoActress.JapaneseName, preferNFO)
+		mergeActressString(&merged.FirstName, nfoActress.FirstName, preferNFO)
+		mergeActressString(&merged.LastName, nfoActress.LastName, preferNFO)
+		mergeActressString(&merged.ThumbURL, nfoActress.ThumbURL, false)
+		result = append(result, merged)
 	}
 
 	return result

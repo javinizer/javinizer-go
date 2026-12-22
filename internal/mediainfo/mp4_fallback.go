@@ -82,19 +82,11 @@ func (mr *mp4BoxReader) skipBox(box *mp4Box) error {
 }
 
 func findBox(data []byte, target string) []byte {
-	off := 0
-	for off+8 <= len(data) {
-		size := int(binary.BigEndian.Uint32(data[off : off+4]))
-		btype := string(data[off+4 : off+8])
-		if size < 8 || off+size > len(data) {
-			return nil
-		}
-		if btype == target {
-			return data[off+8 : off+size]
-		}
-		off += size
+	boxes := findBoxes(data, target)
+	if len(boxes) == 0 {
+		return nil
 	}
-	return nil
+	return boxes[0]
 }
 
 func findBoxes(data []byte, target string) [][]byte {
@@ -114,37 +106,25 @@ func findBoxes(data []byte, target string) [][]byte {
 	return results
 }
 
-func parseMvhd(data []byte) (timescale uint32, duration uint64) {
-	if len(data) < 100 {
+func parseVersionedTimescaleDuration(data []byte, minLen int) (timescale uint32, duration uint64) {
+	if len(data) < minLen {
 		return 0, 0
 	}
-	version := data[0]
-	if version == 0 {
-		timescale = binary.BigEndian.Uint32(data[12:16])
-		duration = uint64(binary.BigEndian.Uint32(data[16:20]))
-	} else {
-		timescale = binary.BigEndian.Uint32(data[20:24])
-		duration = binary.BigEndian.Uint64(data[24:32])
+	if data[0] == 0 {
+		return binary.BigEndian.Uint32(data[12:16]), uint64(binary.BigEndian.Uint32(data[16:20]))
 	}
-	return
+	if len(data) < 32 {
+		return 0, 0
+	}
+	return binary.BigEndian.Uint32(data[20:24]), binary.BigEndian.Uint64(data[24:32])
+}
+
+func parseMvhd(data []byte) (timescale uint32, duration uint64) {
+	return parseVersionedTimescaleDuration(data, 100)
 }
 
 func parseMdhd(data []byte) (timescale uint32, duration uint64) {
-	if len(data) < 24 {
-		return 0, 0
-	}
-	version := data[0]
-	if version == 0 {
-		timescale = binary.BigEndian.Uint32(data[12:16])
-		duration = uint64(binary.BigEndian.Uint32(data[16:20]))
-	} else {
-		if len(data) < 32 {
-			return 0, 0
-		}
-		timescale = binary.BigEndian.Uint32(data[20:24])
-		duration = binary.BigEndian.Uint64(data[24:32])
-	}
-	return
+	return parseVersionedTimescaleDuration(data, 24)
 }
 
 func parseHdlr(data []byte) string {
@@ -203,12 +183,7 @@ func analyzeMP4Fallback(f FileReader) (*VideoInfo, error) {
 		Container: mp4Format,
 	}
 
-	var fileSize int64
-	if stat, ok := f.(fileReaderStat); ok {
-		if fi, err := stat.Stat(); err == nil {
-			fileSize = fi.Size()
-		}
-	}
+	fileSize := fileSizeFromReader(f)
 
 	_, _ = f.Seek(0, io.SeekStart)
 	mr := newMP4BoxReader(f)
@@ -323,13 +298,7 @@ func analyzeMP4Fallback(f FileReader) (*VideoInfo, error) {
 		info.Duration = float64(movieDuration) / float64(movieTimescale)
 	}
 
-	if info.Duration > 0 && fileSize > 0 {
-		info.Bitrate = int((float64(fileSize) * 8) / info.Duration / 1000)
-	}
-
-	if info.Width > 0 && info.Height > 0 {
-		info.AspectRatio = float64(info.Width) / float64(info.Height)
-	}
+	finalizeVideoMetrics(info, fileSize)
 
 	if info.VideoCodec == "" && info.AudioCodec == "" && info.Duration == 0 {
 		return nil, fmt.Errorf("failed to extract MP4/MOV metadata: no usable data found")

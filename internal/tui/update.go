@@ -128,7 +128,7 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "tab":
+	case keyTab:
 		m.viewMgr.cycle()
 		return m, nil
 	}
@@ -159,27 +159,59 @@ func (m *Model) handleBrowserKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "m":
 		return m.handleManualSearchOpen()
 	case "M", "shift+m":
-		return m.handleActressMergeOpen()
+		m.actressMerge.open()
 	case "f":
-		return m.handleSourceFolderPicker()
+		m.folderPicker.open(m.browserState.sourcePath, "source")
 	case "o":
-		return m.handleDestFolderPicker()
+		destPath := m.browserState.destPath
+		if destPath == "" {
+			destPath = m.browserState.sourcePath
+		}
+		m.folderPicker.open(destPath, "dest")
 	case "up", "k":
-		return m.handleBrowserCursorUp()
+		if m.state.Cursor > 0 {
+			m.state.Cursor--
+		}
+		if m.browser != nil {
+			m.browser.CursorUp()
+		}
 	case "down", "j":
-		return m.handleBrowserCursorDown()
-	case " ", "space":
-		return m.handleToggleCurrentFile()
+		if m.state.Cursor < len(m.browserState.files)-1 {
+			m.state.Cursor++
+		}
+		if m.browser != nil {
+			m.browser.CursorDown()
+		}
+	case " ", keySpace:
+		if m.state.Cursor < len(m.browserState.files) {
+			m.ToggleFileSelection(m.browserState.files[m.state.Cursor].Path)
+		}
 	case "a":
-		return m.handleSelectAll()
+		m.browserState.selectAll()
+		if m.browser != nil {
+			m.browser.SelectAll()
+		}
 	case "A":
-		return m.handleDeselectAll()
-	case "enter":
+		m.browserState.deselectAll()
+		if m.browser != nil {
+			m.browser.DeselectAll()
+		}
+	case keyEnter:
 		return m.handleStartProcessing()
 	case "p":
-		return m.handlePauseResume()
+		if m.taskTracker.isProcessing.Load() {
+			m.state.IsPaused = !m.state.IsPaused
+			if m.state.IsPaused {
+				m.AddLog("info", m.loc("TUILogPaused"))
+			} else {
+				m.AddLog("info", m.loc("TUILogResumed"))
+			}
+		}
 	case "r":
-		return m.handleBrowserRefresh()
+		if m.browserState.sourcePath != "" {
+			m.AddLog("info", m.loc("TUILogRefreshing"))
+			return m, func() tea.Msg { return rescanMsg{Path: m.browserState.sourcePath} }
+		}
 	}
 
 	return m, nil
@@ -188,7 +220,7 @@ func (m *Model) handleBrowserKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *Model) handlePathEditing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	switch msg.String() {
-	case "enter":
+	case keyEnter:
 		m.state.EditingPath = false
 		newPath := m.browserState.pathInput.Value()
 		if newPath != "" && newPath != m.browserState.sourcePath {
@@ -229,68 +261,6 @@ func (m *Model) handleManualSearchOpen() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) handleActressMergeOpen() (tea.Model, tea.Cmd) {
-	m.actressMerge.open()
-	return m, nil
-}
-
-func (m *Model) handleSourceFolderPicker() (tea.Model, tea.Cmd) {
-	m.folderPicker.open(m.browserState.sourcePath, "source")
-	return m, nil
-}
-
-func (m *Model) handleDestFolderPicker() (tea.Model, tea.Cmd) {
-	destPath := m.browserState.destPath
-	if destPath == "" {
-		destPath = m.browserState.sourcePath
-	}
-	m.folderPicker.open(destPath, "dest")
-	return m, nil
-}
-
-func (m *Model) handleBrowserCursorUp() (tea.Model, tea.Cmd) {
-	if m.state.Cursor > 0 {
-		m.state.Cursor--
-	}
-	if m.browser != nil {
-		m.browser.CursorUp()
-	}
-	return m, nil
-}
-
-func (m *Model) handleBrowserCursorDown() (tea.Model, tea.Cmd) {
-	if m.state.Cursor < len(m.browserState.files)-1 {
-		m.state.Cursor++
-	}
-	if m.browser != nil {
-		m.browser.CursorDown()
-	}
-	return m, nil
-}
-
-func (m *Model) handleToggleCurrentFile() (tea.Model, tea.Cmd) {
-	if m.state.Cursor < len(m.browserState.files) {
-		m.ToggleFileSelection(m.browserState.files[m.state.Cursor].Path)
-	}
-	return m, nil
-}
-
-func (m *Model) handleSelectAll() (tea.Model, tea.Cmd) {
-	m.browserState.selectAll()
-	if m.browser != nil {
-		m.browser.SelectAll()
-	}
-	return m, nil
-}
-
-func (m *Model) handleDeselectAll() (tea.Model, tea.Cmd) {
-	m.browserState.deselectAll()
-	if m.browser != nil {
-		m.browser.DeselectAll()
-	}
-	return m, nil
-}
-
 func (m *Model) handleStartProcessing() (tea.Model, tea.Cmd) {
 	if m.browserState.selectedCount() == 0 {
 		m.AddLog("warn", m.loc("TUILogNoFilesSelected"))
@@ -301,28 +271,6 @@ func (m *Model) handleStartProcessing() (tea.Model, tea.Cmd) {
 		ctx := context.Background()
 		if err := m.StartProcessing(ctx); err != nil {
 			m.AddLog("error", m.loc("TUILogStartProcessingFailed", map[string]any{"Error": err.Error()}))
-		}
-	}
-	return m, nil
-}
-
-func (m *Model) handlePauseResume() (tea.Model, tea.Cmd) {
-	if m.taskTracker.isProcessing.Load() {
-		m.state.IsPaused = !m.state.IsPaused
-		if m.state.IsPaused {
-			m.AddLog("info", m.loc("TUILogPaused"))
-		} else {
-			m.AddLog("info", m.loc("TUILogResumed"))
-		}
-	}
-	return m, nil
-}
-
-func (m *Model) handleBrowserRefresh() (tea.Model, tea.Cmd) {
-	if m.browserState.sourcePath != "" {
-		m.AddLog("info", m.loc("TUILogRefreshing"))
-		return m, func() tea.Msg {
-			return rescanMsg{Path: m.browserState.sourcePath}
 		}
 	}
 	return m, nil
@@ -376,7 +324,7 @@ func (m *Model) handleSettingsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.applyLanguageCycle(1)
 		}
 
-	case " ", "space", "enter":
+	case " ", keySpace, keyEnter:
 		if m.settingsMgr.cursor == settingLanguageRow {
 			return m, m.applyLanguageCycle(1)
 		}

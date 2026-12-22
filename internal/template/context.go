@@ -3,6 +3,8 @@ package template
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -205,27 +207,10 @@ func (c *Context) Clone() *Context {
 		mediaInfoError:          c.mediaInfoError,
 	}
 
-	if c.Actresses != nil {
-		clone.Actresses = make([]string, len(c.Actresses))
-		copy(clone.Actresses, c.Actresses)
-	}
-
-	if c.ActressDetails != nil {
-		clone.ActressDetails = make([]ActressDetail, len(c.ActressDetails))
-		copy(clone.ActressDetails, c.ActressDetails)
-	}
-
-	if c.Genres != nil {
-		clone.Genres = make([]string, len(c.Genres))
-		copy(clone.Genres, c.Genres)
-	}
-
-	if c.Translations != nil {
-		clone.Translations = make(map[string]models.MovieTranslation, len(c.Translations))
-		for k, v := range c.Translations {
-			clone.Translations[k] = v
-		}
-	}
+	clone.Actresses = slices.Clone(c.Actresses)
+	clone.ActressDetails = slices.Clone(c.ActressDetails)
+	clone.Genres = slices.Clone(c.Genres)
+	clone.Translations = maps.Clone(c.Translations)
 
 	return &clone
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -19,73 +20,34 @@ func NewCommand() *cobra.Command {
 		Long:  `Manage custom tags for individual movies (stored in database, appear in NFO files)`,
 	}
 
-	tagAddCmd := &cobra.Command{
-		Use:   "add <movie_id> <tag> [tag2] [tag3]...",
-		Short: "Add tag(s) to a movie",
-		Long: `Add one or more tags to a specific movie. Tags will appear in the movie's NFO file.
+	tagAddCmd := cliutil.ConfigCmd("add <movie_id> <tag> [tag2] [tag3]...", "Add tag(s) to a movie", cobra.MinimumNArgs(2), runAdd)
+	tagAddCmd.Long = `Add one or more tags to a specific movie. Tags will appear in the movie's NFO file.
 
 Examples:
   javinizer tag add IPX-535 "Favorite" "Uncensored"
-  javinizer tag add ABC-123 "Collection: Summer 2023"`,
-		Args: cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runAdd(cmd, args, configFile)
-		},
-	}
+  javinizer tag add ABC-123 "Collection: Summer 2023"`
 
-	tagListCmd := &cobra.Command{
-		Use:   "list [movie_id]",
-		Short: "List tags for a movie or all tag mappings",
-		Long: `List tags for a specific movie, or show all tag mappings if no movie ID provided.
+	tagListCmd := cliutil.ConfigCmd("list [movie_id]", "List tags for a movie or all tag mappings", cobra.MaximumNArgs(1), runList)
+	tagListCmd.Long = `List tags for a specific movie, or show all tag mappings if no movie ID provided.
 
 Examples:
   javinizer tag list              # Show all tag mappings
-  javinizer tag list IPX-535      # Show tags for IPX-535`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runList(cmd, args, configFile)
-		},
-	}
+  javinizer tag list IPX-535      # Show tags for IPX-535`
 
-	tagRemoveCmd := &cobra.Command{
-		Use:   "remove <movie_id> [tag]",
-		Short: "Remove tag(s) from a movie",
-		Long: `Remove a specific tag from a movie, or all tags if no tag specified.
+	tagRemoveCmd := cliutil.ConfigCmd("remove <movie_id> [tag]", "Remove tag(s) from a movie", cobra.RangeArgs(1, 2), runRemove)
+	tagRemoveCmd.Long = `Remove a specific tag from a movie, or all tags if no tag specified.
 
 Examples:
   javinizer tag remove IPX-535 "Favorite"    # Remove one tag
-  javinizer tag remove IPX-535               # Remove all tags`,
-		Args: cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runRemove(cmd, args, configFile)
-		},
-	}
+  javinizer tag remove IPX-535               # Remove all tags`
 
-	tagSearchCmd := &cobra.Command{
-		Use:   "search <tag>",
-		Short: "Find all movies with a specific tag",
-		Long: `Search for all movies that have been tagged with the specified tag.
+	tagSearchCmd := cliutil.ConfigCmd("search <tag>", "Find all movies with a specific tag", cobra.ExactArgs(1), runSearch)
+	tagSearchCmd.Long = `Search for all movies that have been tagged with the specified tag.
 
 Example:
-  javinizer tag search "Favorite"`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runSearch(cmd, args, configFile)
-		},
-	}
+  javinizer tag search "Favorite"`
 
-	tagAllTagsCmd := &cobra.Command{
-		Use:   "tags",
-		Short: "List all unique tags in database",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runAllTags(cmd, args, configFile)
-		},
-	}
+	tagAllTagsCmd := cliutil.ConfigCmd("tags", "List all unique tags in database", nil, runAllTags)
 
 	tagCmd.AddCommand(tagAddCmd, tagListCmd, tagRemoveCmd, tagSearchCmd, tagAllTagsCmd)
 	return tagCmd

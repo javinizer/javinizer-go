@@ -108,25 +108,29 @@ type actressMergeResultMsg struct {
 	token  uint64
 }
 
+func (am *actressMergeModal) resolveMergeInputs(targetVal, sourceVal string) (database.ActressRepositoryInterface, uint, uint, error) {
+	repo := am.deps.ActressRepo()
+	if repo == nil {
+		return nil, 0, 0, fmt.Errorf("actress repository not initialized")
+	}
+	targetID, err := parseActressMergeID(targetVal)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("target ID: %w", err)
+	}
+	sourceID, err := parseActressMergeID(sourceVal)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("source ID: %w", err)
+	}
+	return repo, targetID, sourceID, nil
+}
+
 func (am *actressMergeModal) loadPreviewCmd() tea.Cmd {
 	am.preview = nil
-	targetVal := am.targetInput.Value()
-	sourceVal := am.sourceInput.Value()
-	policy := am.policy
-	resolutions := maps.Clone(am.resolutions)
-	token := am.nextMergeToken()
+	targetVal, sourceVal, policy, resolutions, token := am.targetInput.Value(), am.sourceInput.Value(), am.policy, maps.Clone(am.resolutions), am.nextMergeToken()
 	return func() tea.Msg {
-		repo := am.deps.ActressRepo()
-		if repo == nil {
-			return actressPreviewResultMsg{err: fmt.Errorf("actress repository not initialized"), token: token}
-		}
-		targetID, err := parseActressMergeID(targetVal)
+		repo, targetID, sourceID, err := am.resolveMergeInputs(targetVal, sourceVal)
 		if err != nil {
-			return actressPreviewResultMsg{err: fmt.Errorf("target ID: %w", err), token: token}
-		}
-		sourceID, err := parseActressMergeID(sourceVal)
-		if err != nil {
-			return actressPreviewResultMsg{err: fmt.Errorf("source ID: %w", err), token: token}
+			return actressPreviewResultMsg{err: err, token: token}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), actressMergeOpTimeout)
 		defer cancel()
@@ -139,30 +143,15 @@ func (am *actressMergeModal) loadPreviewCmd() tea.Cmd {
 }
 
 func (am *actressMergeModal) applyCmd() tea.Cmd {
-	targetVal := am.targetInput.Value()
-	sourceVal := am.sourceInput.Value()
-	resolutionsCopy := make(map[string]string, len(am.resolutions))
-	for k, v := range am.resolutions {
-		resolutionsCopy[k] = v
-	}
-	policy := am.policy
-	token := am.nextMergeToken()
+	targetVal, sourceVal, policy, resolutions, token := am.targetInput.Value(), am.sourceInput.Value(), am.policy, maps.Clone(am.resolutions), am.nextMergeToken()
 	return func() tea.Msg {
-		repo := am.deps.ActressRepo()
-		if repo == nil {
-			return actressMergeResultMsg{err: fmt.Errorf("actress repository not initialized"), token: token}
-		}
-		targetID, err := parseActressMergeID(targetVal)
+		repo, targetID, sourceID, err := am.resolveMergeInputs(targetVal, sourceVal)
 		if err != nil {
-			return actressMergeResultMsg{err: fmt.Errorf("target ID: %w", err), token: token}
-		}
-		sourceID, err := parseActressMergeID(sourceVal)
-		if err != nil {
-			return actressMergeResultMsg{err: fmt.Errorf("source ID: %w", err), token: token}
+			return actressMergeResultMsg{err: err, token: token}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), actressMergeOpTimeout)
 		defer cancel()
-		result, err := database.ApplyActressMerge(ctx, repo, targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutionsCopy})
+		result, err := database.ApplyActressMerge(ctx, repo, targetID, sourceID, database.ActressMergeOptions{Policy: policy, Resolutions: resolutions})
 		if err != nil {
 			return actressMergeResultMsg{err: err, token: token}
 		}
@@ -262,14 +251,14 @@ func (am *actressMergeModal) updateInputStep(msg tea.KeyMsg) (tea.Model, tea.Cmd
 	case "p":
 		am.togglePolicy()
 		return am, nil
-	case "tab", "up", "down":
+	case keyTab, "up", "down":
 		if am.focus == 0 {
 			am.setFocus(1)
 		} else {
 			am.setFocus(0)
 		}
 		return am, nil
-	case "enter":
+	case keyEnter:
 		if am.focus == 0 {
 			am.setFocus(1)
 			return am, nil
@@ -328,7 +317,7 @@ func (am *actressMergeModal) updateConflictStep(msg tea.KeyMsg) (tea.Model, tea.
 			am.resolutions[conflict.Field] = "source"
 		}
 		return am, nil
-	case " ", "space":
+	case " ", keySpace:
 		if conflict := am.currentConflict(); conflict != nil {
 			current := am.resolutions[conflict.Field]
 			if current == "" {
@@ -341,7 +330,7 @@ func (am *actressMergeModal) updateConflictStep(msg tea.KeyMsg) (tea.Model, tea.
 			}
 		}
 		return am, nil
-	case "enter":
+	case keyEnter:
 		if am.preview == nil {
 			return am, nil
 		}
@@ -353,7 +342,7 @@ func (am *actressMergeModal) updateConflictStep(msg tea.KeyMsg) (tea.Model, tea.
 
 func (am *actressMergeModal) updateResultStep(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "esc", "q", "enter":
+	case "esc", "q", keyEnter:
 		am.close()
 		return am, nil
 	case "r":
@@ -370,13 +359,15 @@ func (am *actressMergeModal) View() string {
 	return am.ViewLocalized(nil)
 }
 
-func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
-	l := func(id string, template ...map[string]any) string {
-		if loc == nil {
-			return id
-		}
-		return loc.Localize(id, template...)
+func (am *actressMergeModal) effectiveDecision(conflict database.ActressMergeConflict) string {
+	if decision := am.resolutions[conflict.Field]; decision != "" {
+		return decision
 	}
+	return conflict.DefaultResolution
+}
+
+func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
+	l := func(id string, template ...map[string]any) string { return localizeOrKey(loc, id, template...) }
 	decisionLabel := func(decision string) string {
 		switch decision {
 		case "target":
@@ -392,19 +383,15 @@ func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
 	width := am.deps.Width()
 	height := am.deps.Height()
 	modalWidth := 78
-	if width > 0 && width-4 < modalWidth {
-		modalWidth = width - 4
+	if width > 0 {
+		modalWidth = min(modalWidth, width-4)
 	}
-	if modalWidth < 50 {
-		modalWidth = 50
-	}
+	modalWidth = max(50, modalWidth)
 	modalHeight := 24
-	if height > 0 && height-4 < modalHeight {
-		modalHeight = height - 4
+	if height > 0 {
+		modalHeight = min(modalHeight, height-4)
 	}
-	if modalHeight < 14 {
-		modalHeight = 14
-	}
+	modalHeight = max(14, modalHeight)
 	amModalStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("63")).Padding(1, 2).Width(modalWidth).Height(modalHeight)
 	amTitleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("63")).MarginBottom(1)
 	amErrorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
@@ -434,37 +421,24 @@ func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
 			lines = append(lines, l("TUIActressMergeNoPreview"), "", muted.Render(l("TUIActressMergeNoPreviewHint")))
 			break
 		}
+		fields := am.previewFields()
 		lines = append(lines,
 			l("TUIActressMergeMerging", map[string]any{"Source": am.preview.Source.ID, "Target": am.preview.Target.ID}),
-			l("TUIActressMergeConflictsCount", map[string]any{"Count": len(am.previewFields())}),
+			l("TUIActressMergeConflictsCount", map[string]any{"Count": len(fields)}),
 			"")
-		if len(am.previewFields()) == 0 {
+		if len(fields) == 0 {
 			lines = append(lines, l("TUIActressMergeNoConflicts"), "", muted.Render(l("TUIActressMergeConflictHint")))
 			break
 		}
-		for i, conflict := range am.previewFields() {
+		for i, conflict := range fields {
 			cursor := "  "
 			if i == am.conflictCursor {
 				cursor = "▸ "
 			}
-			decision := am.resolutions[conflict.Field]
-			if decision == "" {
-				decision = conflict.DefaultResolution
-			}
-			lines = append(lines, fmt.Sprintf("%s%s [%s]", cursor, conflict.Field, decisionLabel(decision)))
+			lines = append(lines, fmt.Sprintf("%s%s [%s]", cursor, conflict.Field, decisionLabel(am.effectiveDecision(conflict))))
 		}
 		if conflict := am.currentConflict(); conflict != nil {
-			decision := am.resolutions[conflict.Field]
-			if decision == "" {
-				decision = conflict.DefaultResolution
-			}
-			lines = append(lines, "", l("TUIActressMergeField", map[string]any{"Field": conflict.Field, "Decision": decisionLabel(decision)}), "  "+l("TUIActressMergeTargetValueLabel")+" "+formatConflictValue(conflict.TargetValue), "  "+l("TUIActressMergeSourceValueLabel")+" "+formatConflictValue(conflict.SourceValue))
-		}
-		if conflict := am.currentConflict(); conflict != nil {
-			decision := am.resolutions[conflict.Field]
-			if decision == "" {
-				decision = conflict.DefaultResolution
-			}
+			decision := am.effectiveDecision(*conflict)
 			result := conflict.TargetValue
 			if decision == database.MergeResolutionSource {
 				result = conflict.SourceValue
@@ -472,7 +446,12 @@ func (am *actressMergeModal) ViewLocalized(loc *localization.Localizer) string {
 					result = strings.TrimSpace(text)
 				}
 			}
-			lines = append(lines, "  "+l("TUIActressMergeResultValue")+" "+formatConflictValue(result))
+			lines = append(lines, "",
+				l("TUIActressMergeField", map[string]any{"Field": conflict.Field, "Decision": decisionLabel(decision)}),
+				"  "+l("TUIActressMergeTargetValueLabel")+" "+formatConflictValue(conflict.TargetValue),
+				"  "+l("TUIActressMergeSourceValueLabel")+" "+formatConflictValue(conflict.SourceValue),
+				"  "+l("TUIActressMergeResultValue")+" "+formatConflictValue(result),
+			)
 		}
 		lines = append(lines, l("TUIActressMergeSourceDeletion"), "", muted.Render(l("TUIActressMergeConflictNavHint")))
 	case actressMergeStepResult:

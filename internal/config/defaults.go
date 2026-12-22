@@ -46,13 +46,11 @@ func defaultAPIConfig() APIConfig {
 
 func defaultScraperConfig(priorities []string, defaults map[string]*models.ScraperSettings) ScrapersConfig {
 	return ScrapersConfig{
-		UserAgent:             "",
 		Referer:               dmmBaseURL,
 		TimeoutSeconds:        30,
 		RequestTimeoutSeconds: 180,
 		Priority:              priorities,
 		FlareSolverr: models.FlareSolverrConfig{
-			Enabled:    false,
 			URL:        "http://localhost:8191/v1",
 			Timeout:    30,
 			MaxRetries: 3,
@@ -60,26 +58,19 @@ func defaultScraperConfig(priorities []string, defaults map[string]*models.Scrap
 		},
 		ScrapeActress: true,
 		Browser: models.BrowserConfig{
-			Enabled:      false,
-			BinaryPath:   "",
 			Timeout:      30,
 			MaxRetries:   3,
 			Headless:     true,
 			StealthMode:  true,
 			WindowWidth:  1920,
 			WindowHeight: 1080,
-			SlowMo:       0,
 			BlockImages:  true,
-			BlockCSS:     false,
-			UserAgent:    "",
-			DebugVisible: false,
 		},
 		Proxy: models.ProxyConfig{
-			Enabled:        false,
 			DefaultProfile: "main",
 			Profiles: map[string]models.ProxyProfile{
-				"main":   {URL: "", Username: "", Password: ""},
-				"backup": {URL: "", Username: "", Password: ""},
+				"main":   {},
+				"backup": {},
 			},
 		},
 		Overrides: defaults,
@@ -89,7 +80,6 @@ func defaultScraperConfig(priorities []string, defaults map[string]*models.Scrap
 func defaultTranslationConfig() TranslationConfig {
 	thinkingDisabled := false
 	return TranslationConfig{
-		Enabled:                 false,
 		Provider:                translationProviderOpenAI,
 		SourceLanguage:          "ja",
 		TargetLanguage:          "en",
@@ -107,67 +97,29 @@ func defaultTranslationConfig() TranslationConfig {
 			Genres:        true,
 			Actresses:     true,
 		},
-		OpenAI: OpenAITranslationConfig{
-			BaseURL: "https://api.openai.com/v1",
-			APIKey:  "",
-			Model:   "gpt-4o-mini",
-		},
-		DeepL: DeepLTranslationConfig{
-			Mode:    models.DeepLModeFree,
-			BaseURL: "",
-			APIKey:  "",
-		},
-		Google: GoogleTranslationConfig{
-			Mode:    models.GoogleModeFree,
-			BaseURL: "",
-			APIKey:  "",
-		},
-		OpenAICompatible: OpenAICompatibleTranslationConfig{
-			BaseURL:        "http://localhost:11434/v1",
-			APIKey:         "",
-			Model:          "",
-			EnableThinking: &thinkingDisabled,
-		},
-		Anthropic: AnthropicTranslationConfig{
-			BaseURL: "https://api.anthropic.com",
-			APIKey:  "",
-			Model:   "claude-sonnet-4-20250514",
-		},
+		OpenAI:           OpenAITranslationConfig{BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini"},
+		DeepL:            DeepLTranslationConfig{Mode: models.DeepLModeFree},
+		Google:           GoogleTranslationConfig{Mode: models.GoogleModeFree},
+		OpenAICompatible: OpenAICompatibleTranslationConfig{BaseURL: "http://localhost:11434/v1", EnableThinking: &thinkingDisabled},
+		Anthropic:        AnthropicTranslationConfig{BaseURL: "https://api.anthropic.com", Model: "claude-sonnet-4-20250514"},
 	}
 }
 
 func defaultMetadataConfig() MetadataConfig {
 	return MetadataConfig{
 		OfflineScrapeEvidence: defaultOfflineScrapeEvidenceConfig(),
-		Priority: PriorityConfig{
-			Priority: nil,
-		},
 		ActressDatabase: ActressDatabaseConfig{
 			Enabled:                true,
 			AutoAdd:                true,
-			ConvertAlias:           false,
 			CandidateRetentionDays: 30,
 			OfflineNameSync:        defaultOfflineNameSyncConfig(),
 		},
-		GenreReplacement: GenreReplacementConfig{
-			Enabled: true,
-			AutoAdd: true,
-		},
-		WordReplacement: WordReplacementConfig{
-			Enabled: false,
-		},
-		TagDatabase: tagDatabaseConfig{
-			Enabled: false,
-		},
-		R18DevDump: R18DevDumpConfig{
-			Enabled:        true,
-			Path:           "data/r18dev/r18dev_dump.db",
-			LookupStrategy: "balanced",
-		},
-		Translation:  defaultTranslationConfig(),
-		IgnoreGenres: []string{},
-		NFO:          defaultNFOConfig(),
-		Completeness: defaultCompletenessConfig(),
+		GenreReplacement: GenreReplacementConfig{Enabled: true, AutoAdd: true},
+		R18DevDump:       R18DevDumpConfig{Enabled: true, Path: "data/r18dev/r18dev_dump.db", LookupStrategy: "balanced"},
+		Translation:      defaultTranslationConfig(),
+		IgnoreGenres:     []string{},
+		NFO:              defaultNFOConfig(),
+		Completeness:     defaultCompletenessConfig(),
 	}
 }
 
@@ -175,47 +127,27 @@ func defaultNFOConfig() NFOConfig {
 	return NFOConfig{
 		Feature: NFOFeatureConfig{
 			Enabled:              true,
-			PerFile:              false,
 			IncludeFanart:        true,
 			IncludeTrailer:       true,
-			IncludeStreamDetails: false,
-			IncludeOriginalPath:  false,
-			ActressAsTag:         false,
-			AddGenericRole:       false,
-			AltNameRole:          false,
-			UseCreditedName:      false,
 			IncludeActressImages: true,
 		},
 		Format: NFOFormatConfig{
 			DisplayTitle:       "<TITLE>",
 			FilenameTemplate:   "<ID>.nfo",
 			FirstNameOrder:     true,
-			ActressLanguageJA:  false,
 			RatingSource:       getFirstScraperPriorityStatic(),
-			Tagline:            "",
 			UnknownActressMode: models.UnknownActressModeSkip,
 			UnknownActressText: "Unknown",
 		},
-		Extra: NFOExtraConfig{},
 	}
 }
 
 func defaultCompletenessConfig() completenessConfig {
 	return completenessConfig{
-		Enabled: false,
 		Tiers: completenessTierConfig{
-			Essential: completenessTierDefinition{
-				Weight: 50,
-				Fields: []string{"title", "poster_url", "cover_url", "actresses", "genres"},
-			},
-			Important: completenessTierDefinition{
-				Weight: 35,
-				Fields: []string{"description", "maker", "release_date", "director", "runtime", "trailer_url", "screenshot_urls"},
-			},
-			NiceToHave: completenessTierDefinition{
-				Weight: 15,
-				Fields: []string{"label", "series", "rating_score", "original_title", "translations"},
-			},
+			Essential:  completenessTierDefinition{Weight: 50, Fields: []string{"title", "poster_url", "cover_url", "actresses", "genres"}},
+			Important:  completenessTierDefinition{Weight: 35, Fields: []string{"description", "maker", "release_date", "director", "runtime", "trailer_url", "screenshot_urls"}},
+			NiceToHave: completenessTierDefinition{Weight: 15, Fields: []string{"label", "series", "rating_score", "original_title", "translations"}},
 		},
 	}
 }
@@ -230,27 +162,17 @@ func defaultOutputConfig() OutputConfig {
 			ActressSortOrder: "original",
 			MaxTitleLength:   100,
 			MaxPathLength:    240,
-			FirstNameOrder:   false,
 		},
 		Operation: OutputOperationConfig{
-			OperationMode:           "",
 			RenameFile:              true,
-			AllowRevert:             false,
-			GroupActress:            false,
 			GroupActressMin:         2,
 			GroupActressName:        "@Group",
 			GroupUnknownActressName: "@Unknown",
-			MoveSubtitles:           false,
-			MoveFiles:               false,
 			SubtitleExtensions:      []string{".srt", ".ass", ".ssa", ".smi", ".vtt"},
 		},
 		MediaFormat: OutputMediaFormatConfig{
 			PosterFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-poster.jpg",
 			PosterFallbackMode: "legacy",
-			MaxPosterHeight:    0,
-			MaxImageWidth:      0,
-			MaxImageHeight:     0,
-			MaxImageSizeKB:     0,
 			ImageQuality:       85,
 			FanartFormat:       "<ID><IF:MULTIPART>-pt<PART></IF>-fanart.jpg",
 			TrailerFormat:      "<ID>-trailer.mp4",
@@ -267,9 +189,6 @@ func defaultOutputConfig() OutputConfig {
 			DownloadTrailer:     true,
 			DownloadActress:     true,
 			DownloadTimeout:     120,
-			DownloadProxy: models.ProxyConfig{
-				Enabled: false,
-			},
 		},
 	}
 }
@@ -281,7 +200,6 @@ func defaultLoggingConfig() LoggingConfig {
 		Output:     "stdout,data/logs/javinizer.log",
 		MaxSizeMB:  10,
 		MaxBackups: 5,
-		MaxAgeDays: 0,
 		Compress:   true,
 	}
 }

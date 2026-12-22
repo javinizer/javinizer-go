@@ -13,94 +13,55 @@ type ebmlElement struct {
 	data []byte
 }
 
-func readElementID(r io.Reader) (uint32, int, error) {
-	buf := make([]byte, 1)
-	if _, err := io.ReadFull(r, buf); err != nil {
+func readLeadingVint(r io.Reader, maxLen int, stripMarker bool, invalidFmt string) (uint64, int, error) {
+	var buf [1]byte
+	if _, err := io.ReadFull(r, buf[:]); err != nil {
 		return 0, 0, err
 	}
 	b := buf[0]
-
-	var length int
-	switch {
-	case b&0x80 != 0:
-		length = 1
-	case b&0x40 != 0:
-		length = 2
-	case b&0x20 != 0:
-		length = 3
-	case b&0x10 != 0:
-		length = 4
-	default:
-		return 0, 0, fmt.Errorf("unsupported element ID length (byte: 0x%02x)", b)
+	length := 0
+	var mask byte
+	for i := 0; i < maxLen; i++ {
+		bit := byte(0x80 >> i)
+		if b&bit != 0 {
+			length = i + 1
+			mask = bit - 1
+			break
+		}
 	}
-
-	value := uint32(b)
+	if length == 0 {
+		return 0, 0, fmt.Errorf(invalidFmt, b)
+	}
+	val := uint64(b)
+	if stripMarker {
+		val = uint64(b & mask)
+	}
 	if length > 1 {
 		rest := make([]byte, length-1)
 		if _, err := io.ReadFull(r, rest); err != nil {
 			return 0, 0, err
 		}
 		for _, rb := range rest {
-			value = (value << 8) | uint32(rb)
+			val = (val << 8) | uint64(rb)
 		}
 	}
+	return val, length, nil
+}
 
-	return value, length, nil
+func readElementID(r io.Reader) (uint32, int, error) {
+	val, length, err := readLeadingVint(r, 4, false, "unsupported element ID length (byte: 0x%02x)")
+	return uint32(val), length, err
 }
 
 func readVintSize(r io.Reader) (int64, int, error) {
-	buf := make([]byte, 1)
-	if _, err := io.ReadFull(r, buf); err != nil {
+	val, length, err := readLeadingVint(r, 8, true, "invalid vint size leading byte: 0x%02x")
+	if err != nil {
 		return 0, 0, err
 	}
-	b := buf[0]
-
-	var length int
-	var value int64
-	switch {
-	case b&0x80 != 0:
-		length = 1
-		value = int64(b & 0x7F)
-	case b&0x40 != 0:
-		length = 2
-		value = int64(b & 0x3F)
-	case b&0x20 != 0:
-		length = 3
-		value = int64(b & 0x1F)
-	case b&0x10 != 0:
-		length = 4
-		value = int64(b & 0x0F)
-	case b&0x08 != 0:
-		length = 5
-		value = int64(b & 0x07)
-	case b&0x04 != 0:
-		length = 6
-		value = int64(b & 0x03)
-	case b&0x02 != 0:
-		length = 7
-		value = int64(b & 0x01)
-	case b&0x01 != 0:
-		length = 8
-		value = 0
-	default:
-		return 0, 0, fmt.Errorf("invalid vint size leading byte: 0x%02x", b)
-	}
-
-	if length > 1 {
-		rest := make([]byte, length-1)
-		if _, err := io.ReadFull(r, rest); err != nil {
-			return 0, 0, err
-		}
-		for _, rb := range rest {
-			value = (value << 8) | int64(rb)
-		}
-	}
-
-	if value == (int64(1)<<uint(7*length))-1 {
+	if int64(val) == (int64(1)<<uint(7*length))-1 {
 		return -1, length, nil
 	}
-
-	return value, length, nil
+	return int64(val), length, nil
 }
 
 type ebmlReader struct {

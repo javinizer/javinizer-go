@@ -18,78 +18,57 @@ func (s *ScrapersConfig) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("failed to unmarshal scrapers config: %w", err)
 	}
 
+	staticFields := map[string]struct {
+		dst    any
+		errFmt string
+	}{
+		"user_agent":              {&s.UserAgent, "user_agent must be a string: %w"},
+		"referer":                 {&s.Referer, "referer must be a string: %w"},
+		"timeout_seconds":         {&s.TimeoutSeconds, "timeout_seconds must be an integer: %w"},
+		"request_timeout_seconds": {&s.RequestTimeoutSeconds, "request_timeout_seconds must be an integer: %w"},
+		priorityKey:               {&s.Priority, "priority must be an array of strings: %w"},
+		"proxy":                   {&s.Proxy, "failed to unmarshal proxy: %w"},
+		"flaresolverr":            {&s.FlareSolverr, "failed to unmarshal flaresolverr: %w"},
+		"scrape_actress":          {&s.ScrapeActress, "scrape_actress must be a boolean: %w"},
+		"browser":                 {&s.Browser, "failed to unmarshal browser: %w"},
+		"trusted_media_cidrs":     {&s.TrustedMediaCIDRs, "trusted_media_cidrs must be an array of strings: %w"},
+	}
+
 	for key, rawVal := range raw {
-		switch key {
-		case "user_agent":
-			if err := json.Unmarshal(rawVal, &s.UserAgent); err != nil {
-				return fmt.Errorf("user_agent must be a string: %w", err)
+		if field, ok := staticFields[key]; ok {
+			if err := json.Unmarshal(rawVal, field.dst); err != nil {
+				return fmt.Errorf(field.errFmt, err)
 			}
-		case "referer":
-			if err := json.Unmarshal(rawVal, &s.Referer); err != nil {
-				return fmt.Errorf("referer must be a string: %w", err)
-			}
-		case "timeout_seconds":
-			if err := json.Unmarshal(rawVal, &s.TimeoutSeconds); err != nil {
-				return fmt.Errorf("timeout_seconds must be an integer: %w", err)
-			}
-		case "request_timeout_seconds":
-			if err := json.Unmarshal(rawVal, &s.RequestTimeoutSeconds); err != nil {
-				return fmt.Errorf("request_timeout_seconds must be an integer: %w", err)
-			}
-		case priorityKey:
-			if err := json.Unmarshal(rawVal, &s.Priority); err != nil {
-				return fmt.Errorf("priority must be an array of strings: %w", err)
-			}
-		case "proxy":
-			if err := json.Unmarshal(rawVal, &s.Proxy); err != nil {
-				return fmt.Errorf("failed to unmarshal proxy: %w", err)
-			}
-		case "flaresolverr":
-			if err := json.Unmarshal(rawVal, &s.FlareSolverr); err != nil {
-				return fmt.Errorf("failed to unmarshal flaresolverr: %w", err)
-			}
-		case "scrape_actress":
-			if err := json.Unmarshal(rawVal, &s.ScrapeActress); err != nil {
-				return fmt.Errorf("scrape_actress must be a boolean: %w", err)
-			}
-		case "browser":
-			if err := json.Unmarshal(rawVal, &s.Browser); err != nil {
-				return fmt.Errorf("failed to unmarshal browser: %w", err)
-			}
-		case "trusted_media_cidrs":
-			if err := json.Unmarshal(rawVal, &s.TrustedMediaCIDRs); err != nil {
-				return fmt.Errorf("trusted_media_cidrs must be an array of strings: %w", err)
-			}
-		default:
-			trimmed := bytes.TrimSpace(rawVal)
-			if bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
-				continue
-			}
-
-			if s.resolver != nil && !s.resolver.IsRegistered(key) {
-				return fmt.Errorf("unknown scraper %q", key)
-			}
-
-			var ss models.ScraperSettings
-
-			var scraperRaw map[string]json.RawMessage
-			if err := json.Unmarshal(rawVal, &scraperRaw); err != nil {
-				return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
-			}
-
-			for k := range scraperRaw {
-				if !scraperSettingsYAMLKeys[strings.ToLower(k)] {
-					return fmt.Errorf("unknown field %q in scraper %q", k, key)
-				}
-			}
-			if err := json.Unmarshal(rawVal, &ss); err != nil {
-				return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
-			}
-			_, explicitEnabled := scraperRaw["enabled"]
-			ss.SetEnabledPresence(explicitEnabled)
-
-			s.Overrides[key] = &ss
+			continue
 		}
+		trimmed := bytes.TrimSpace(rawVal)
+		if bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
+			continue
+		}
+
+		if s.resolver != nil && !s.resolver.IsRegistered(key) {
+			return fmt.Errorf("unknown scraper %q", key)
+		}
+
+		var ss models.ScraperSettings
+
+		var scraperRaw map[string]json.RawMessage
+		if err := json.Unmarshal(rawVal, &scraperRaw); err != nil {
+			return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
+		}
+
+		for k := range scraperRaw {
+			if !scraperSettingsYAMLKeys[strings.ToLower(k)] {
+				return fmt.Errorf("unknown field %q in scraper %q", k, key)
+			}
+		}
+		if err := json.Unmarshal(rawVal, &ss); err != nil {
+			return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
+		}
+		_, explicitEnabled := scraperRaw["enabled"]
+		ss.SetEnabledPresence(explicitEnabled)
+
+		s.Overrides[key] = &ss
 	}
 
 	return nil

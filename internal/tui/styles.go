@@ -1,8 +1,37 @@
 package tui
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
+
+type panelBase struct {
+	width     int
+	height    int
+	localizer *localization.Localizer
+}
+
+func (p *panelBase) SetSize(width, height int)              { p.width, p.height = width, height }
+func (p *panelBase) SetLocalizer(l *localization.Localizer) { p.localizer = l }
+func (p *panelBase) Init() tea.Cmd                          { return nil }
+
+//nolint:unparam // variadic for API consistency with other components
+func (p *panelBase) loc(id string, template ...map[string]any) string {
+	return localizeOrKey(p.localizer, id, template...)
+}
+
+func localizeOrKey(loc *localization.Localizer, id string, template ...map[string]any) string {
+	if loc == nil {
+		return id
+	}
+	return loc.Localize(id, template...)
+}
+
+func fgStyle(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+func fgBoldStyle(c lipgloss.Color) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(c).Bold(true)
+}
 
 var (
 	colorPrimary    = lipgloss.Color("#8B5CF6")
@@ -19,138 +48,40 @@ var (
 )
 
 var (
-	headerStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(colorPrimary).
-			Background(colorBackground).
-			Padding(0, 1)
+	headerStyle         = fgBoldStyle(colorPrimary).Background(colorBackground).Padding(0, 1)
+	statusStyle         = fgStyle(colorMuted).Padding(0, 1)
+	borderStyle         = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorBorder).Padding(0, 1)
+	panelStyle          = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colorBorder).Padding(1, 2)
+	titleStyle          = fgBoldStyle(colorPrimary).MarginBottom(1)
+	selectedItemStyle   = fgBoldStyle(colorPrimary).PaddingLeft(2)
+	unselectedItemStyle = fgStyle(colorForeground).PaddingLeft(2)
+	progressBarStyle    = fgStyle(colorPrimary)
+	progressEmptyStyle  = fgStyle(colorMuted)
 
-	statusStyle = lipgloss.NewStyle().
-			Foreground(colorMuted).
-			Padding(0, 1)
+	successBadge       = fgBoldStyle(colorSuccess)
+	errorBadge         = fgBoldStyle(colorError)
+	warningBadge       = fgBoldStyle(colorWarning)
+	infoBadge          = fgBoldStyle(colorInfo)
+	runningBadge       = fgBoldStyle(colorPrimary)
+	logDebugStyle      = fgStyle(colorMuted)
+	logInfoStyle       = fgStyle(colorInfo)
+	logWarnStyle       = fgStyle(colorWarning)
+	logErrorStyle      = errorBadge
+	helpKeyStyle       = runningBadge
+	helpDescStyle      = logDebugStyle
+	helpSeparatorStyle = fgStyle(colorBorder)
+	dimmedStyle        = logDebugStyle
+	highlightStyle     = runningBadge
+	errorStyle         = errorBadge
+	successStyle       = successBadge
 
-	borderStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder).
-			Padding(0, 1)
-
-	titleStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(colorPrimary).
-			MarginBottom(1)
-
-	selectedItemStyle = lipgloss.NewStyle().
-				Foreground(colorPrimary).
-				Bold(true).
-				PaddingLeft(2)
-
-	unselectedItemStyle = lipgloss.NewStyle().
-				Foreground(colorForeground).
-				PaddingLeft(2)
-
-	progressBarStyle = lipgloss.NewStyle().
-				Foreground(colorPrimary)
-
-	progressEmptyStyle = lipgloss.NewStyle().
-				Foreground(colorMuted)
-
-	successBadge = lipgloss.NewStyle().
-			Foreground(colorSuccess).
-			Bold(true)
-
-	errorBadge = lipgloss.NewStyle().
-			Foreground(colorError).
-			Bold(true)
-
-	warningBadge = lipgloss.NewStyle().
-			Foreground(colorWarning).
-			Bold(true)
-
-	infoBadge = lipgloss.NewStyle().
-			Foreground(colorInfo).
-			Bold(true)
-
-	runningBadge = lipgloss.NewStyle().
-			Foreground(colorPrimary).
-			Bold(true)
-
-	logDebugStyle = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	logInfoStyle = lipgloss.NewStyle().
-			Foreground(colorInfo)
-
-	logWarnStyle = lipgloss.NewStyle().
-			Foreground(colorWarning)
-
-	logErrorStyle = lipgloss.NewStyle().
-			Foreground(colorError).
-			Bold(true)
-
-	helpKeyStyle = lipgloss.NewStyle().
-			Foreground(colorPrimary).
-			Bold(true)
-
-	helpDescStyle = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	helpSeparatorStyle = lipgloss.NewStyle().
-				Foreground(colorBorder)
-
-	dimmedStyle = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	highlightStyle = lipgloss.NewStyle().
-			Foreground(colorPrimary).
-			Bold(true)
-
-	errorStyle = lipgloss.NewStyle().
-			Foreground(colorError).
-			Bold(true)
-
-	successStyle = lipgloss.NewStyle().
-			Foreground(colorSuccess).
-			Bold(true)
-
-	tabStyle = lipgloss.NewStyle().
-			Foreground(colorMuted).
-			Background(colorTab).
-			Padding(0, 2).
-			MarginRight(1)
-
-	activeTabStyle = lipgloss.NewStyle().
-			Foreground(colorForeground).
-			Background(colorTabActive).
-			Padding(0, 2).
-			MarginRight(1).
-			Bold(true)
-
-	panelStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder).
-			Padding(1, 2)
+	tabStyle       = fgStyle(colorMuted).Background(colorTab).Padding(0, 2).MarginRight(1)
+	activeTabStyle = fgBoldStyle(colorForeground).Background(colorTabActive).Padding(0, 2).MarginRight(1)
 )
 
-func success(text string) string {
-	return successStyle.Render(text)
-}
-
-func errorStyled(text string) string {
-	return errorStyle.Render(text)
-}
-
-func warning(text string) string {
-	return warningBadge.Render(text)
-}
-
-func dimmed(text string) string {
-	return dimmedStyle.Render(text)
-}
-
-func highlight(text string) string {
-	return highlightStyle.Render(text)
-}
-
-func title(text string) string {
-	return titleStyle.Render(text)
-}
+func success(text string) string     { return successStyle.Render(text) }
+func errorStyled(text string) string { return errorStyle.Render(text) }
+func warning(text string) string     { return warningBadge.Render(text) }
+func dimmed(text string) string      { return dimmedStyle.Render(text) }
+func highlight(text string) string   { return highlightStyle.Render(text) }
+func title(text string) string       { return titleStyle.Render(text) }

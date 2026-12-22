@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -20,52 +21,34 @@ func NewCommand() *cobra.Command {
 		Long:  `View and manage the history of scrape, organize, download, and NFO operations`,
 	}
 
-	historyListCmd := &cobra.Command{
-		Use:   "list",
-		Short: "List recent operations",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runHistoryList(cmd, args, configFile)
-		},
-	}
+	historyListCmd := cliutil.ConfigCmd("list", "List recent operations", nil, runHistoryList)
 	historyListCmd.Flags().IntP("limit", "n", 20, "Number of records to show")
 	historyListCmd.Flags().StringP("operation", "o", "", "Filter by operation type (scrape, organize, download, nfo)")
 	historyListCmd.Flags().StringP("status", "s", "", "Filter by status (success, failed, reverted)")
 	historyListCmd.Flags().StringP("batch", "b", "", "Show batch job details and operations for a specific batch ID")
 
-	historyStatsCmd := &cobra.Command{
-		Use:   "stats",
-		Short: "Show operation statistics",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runHistoryStats(cmd, args, configFile)
-		},
-	}
-
-	historyMovieCmd := &cobra.Command{
-		Use:   "movie <id>",
-		Short: "Show history for a specific movie",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runHistoryMovie(cmd, args, configFile)
-		},
-	}
-
-	historyCleanCmd := &cobra.Command{
-		Use:   "clean",
-		Short: "Clean up old history records",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runHistoryClean(cmd, args, configFile)
-		},
-	}
+	historyCleanCmd := cliutil.ConfigCmd("clean", "Clean up old history records", nil, runHistoryClean)
 	historyCleanCmd.Flags().IntP("days", "d", 30, "Delete records older than this many days")
 
-	revertCmd := NewRevertCommand()
-
-	historyCmd.AddCommand(historyListCmd, historyStatsCmd, historyMovieCmd, historyCleanCmd, revertCmd)
+	historyCmd.AddCommand(
+		historyListCmd,
+		cliutil.ConfigCmd("stats", "Show operation statistics", nil, runHistoryStats),
+		cliutil.ConfigCmd("movie <id>", "Show history for a specific movie", cobra.ExactArgs(1), runHistoryMovie),
+		historyCleanCmd,
+		NewRevertCommand(),
+	)
 	return historyCmd
+}
+
+func historyStatusIcon(status models.HistoryStatus) string {
+	switch status {
+	case models.HistoryStatusFailed:
+		return "❌"
+	case models.HistoryStatusReverted:
+		return "↩️"
+	default:
+		return "✅"
+	}
 }
 
 func runHistoryList(cmd *cobra.Command, args []string, configFile string) error {
@@ -118,13 +101,7 @@ func runHistoryList(cmd *cobra.Command, args []string, configFile string) error 
 
 			timeStr := record.CreatedAt.Format("2006-01-02 15:04:05")
 
-			statusIcon := "✅"
-			switch record.Status {
-			case models.HistoryStatusFailed:
-				statusIcon = "❌"
-			case models.HistoryStatusReverted:
-				statusIcon = "↩️"
-			}
+			statusIcon := historyStatusIcon(record.Status)
 
 			fmt.Printf("%-6d %-10s %-12s %s %-9s %-8s %-20s %s\n",
 				record.ID,
@@ -196,13 +173,7 @@ func runHistoryMovie(cmd *cobra.Command, args []string, configFile string) error
 		fmt.Printf("=== History for %s ===\n\n", movieID)
 
 		for _, record := range records {
-			statusIcon := "✅"
-			switch record.Status {
-			case models.HistoryStatusFailed:
-				statusIcon = "❌"
-			case models.HistoryStatusReverted:
-				statusIcon = "↩️"
-			}
+			statusIcon := historyStatusIcon(record.Status)
 
 			fmt.Printf("%s %s - %s (%s)\n",
 				statusIcon,
@@ -356,8 +327,5 @@ func truncatePath(path string, maxLen int) string {
 }
 
 func percentage(part, total int64) float64 {
-	if total == 0 {
-		return 0
-	}
-	return float64(part) / float64(total) * 100
+	return cliutil.Percentage(part, total)
 }

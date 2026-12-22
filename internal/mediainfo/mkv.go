@@ -11,8 +11,10 @@ const (
 	codecH264  = "h264"
 	codecHEVC  = "hevc"
 	codecH265  = "h265"
+	codecVP8   = "vp8"
 	codecVP9   = "vp9"
 	codecMPEG4 = "mpeg4"
+	codecMJPEG = "mjpeg"
 	codecAAC   = "aac"
 	codecMP3   = "mp3"
 	codecOPUS  = "opus"
@@ -66,17 +68,50 @@ const (
 	elemCues          uint32 = 0x1C53BB6B
 )
 
+func fileSizeFromReader(f FileReader) int64 {
+	if stat, ok := f.(fileReaderStat); ok {
+		if fi, err := stat.Stat(); err == nil {
+			return fi.Size()
+		}
+	}
+	return 0
+}
+
+func finalizeVideoMetrics(info *VideoInfo, fileSize int64) {
+	if info.Duration > 0 && fileSize > 0 {
+		info.Bitrate = int((float64(fileSize) * 8) / info.Duration / 1000)
+	}
+	if info.Width > 0 && info.Height > 0 {
+		info.AspectRatio = float64(info.Width) / float64(info.Height)
+	}
+}
+
+func walkEBMLChildren(er *ebmlReader, size int64, handle func(subER *ebmlReader, elem *ebmlElement) bool) {
+	if size <= 0 {
+		return
+	}
+	subER := er.subReader(size)
+	for {
+		elem, err := subER.readElement()
+		if err != nil {
+			return
+		}
+		if !handle(subER, elem) {
+			if elem.size > 0 && elem.data == nil {
+				if err := subER.skipBytes(elem.size); err != nil {
+					return
+				}
+			}
+		}
+	}
+}
+
 func analyzeMKVWithContext(ctx context.Context, f FileReader) (*VideoInfo, error) {
 	info := &VideoInfo{
 		Container: "mkv",
 	}
 
-	var fileSize int64
-	if stat, ok := f.(fileReaderStat); ok {
-		if fi, err := stat.Stat(); err == nil {
-			fileSize = fi.Size()
-		}
-	}
+	fileSize := fileSizeFromReader(f)
 
 	_, _ = f.Seek(0, io.SeekStart)
 
@@ -125,13 +160,7 @@ func analyzeMKVWithContext(ctx context.Context, f FileReader) (*VideoInfo, error
 	}
 
 done:
-	if info.Duration > 0 && fileSize > 0 {
-		info.Bitrate = int((float64(fileSize) * 8) / info.Duration / 1000)
-	}
-
-	if info.Width > 0 && info.Height > 0 {
-		info.AspectRatio = float64(info.Width) / float64(info.Height)
-	}
+	finalizeVideoMetrics(info, fileSize)
 
 	if info.VideoCodec == "" && info.Width == 0 && info.Height == 0 && info.Duration == 0 {
 		return nil, fmt.Errorf("failed to extract MKV metadata: no usable data found")
@@ -141,19 +170,7 @@ done:
 }
 
 func parseEBMLHeader(er *ebmlReader, size int64) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			return
-		}
-		_ = elem
-	}
+	walkEBMLChildren(er, size, func(_ *ebmlReader, _ *ebmlElement) bool { return true })
 }
 
 func parseSegmentWithContext(ctx context.Context, er *ebmlReader, size int64, info *VideoInfo) (bool, error) {
@@ -203,109 +220,62 @@ segLoop:
 }
 
 func parseSegmentInfo(er *ebmlReader, size int64, info *VideoInfo) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
 	var timecodeScale uint64 = 1000000
-
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			break
-		}
-
+	walkEBMLChildren(er, size, func(_ *ebmlReader, elem *ebmlElement) bool {
 		switch elem.id {
 		case elemTimecodeScale:
 			if elem.data != nil {
 				timecodeScale = parseUint(elem.data)
 			}
+			return true
 		case elemDuration:
 			if elem.data != nil {
-				duration := parseFloatEBML(elem.data)
-				if duration > 0 {
+				if duration := parseFloatEBML(elem.data); duration > 0 {
 					info.Duration = duration * float64(timecodeScale) / 1000000000.0
 				}
 			}
-		default:
-			if elem.size > 0 && elem.data == nil {
-				if err := subER.skipBytes(elem.size); err != nil {
-					return
-				}
-			}
+			return true
 		}
-	}
+		return false
+	})
 }
 
 func parseTracks(er *ebmlReader, size int64, info *VideoInfo) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			return
-		}
-
-		switch elem.id {
-		case elemTrackEntry:
+	walkEBMLChildren(er, size, func(subER *ebmlReader, elem *ebmlElement) bool {
+		if elem.id == elemTrackEntry {
 			parseTrackEntry(subER, elem.size, info)
-
-		default:
-			if elem.size > 0 && elem.data == nil {
-				if err := subER.skipBytes(elem.size); err != nil {
-					return
-				}
-			}
+			return true
 		}
-	}
+		return false
+	})
 }
 
 func parseTrackEntry(er *ebmlReader, size int64, info *VideoInfo) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
-	var trackType uint64
+	var trackType, pixelWidth, pixelHeight, channels uint64
 	var codecID string
-	var pixelWidth, pixelHeight uint64
 	var samplingFreq float64
-	var channels uint64
 
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			break
-		}
-
+	walkEBMLChildren(er, size, func(subER *ebmlReader, elem *ebmlElement) bool {
 		switch elem.id {
 		case elemTrackType:
 			if elem.data != nil {
 				trackType = parseUint(elem.data)
 			}
+			return true
 		case elemCodecID:
 			if elem.data != nil {
 				codecID = parseString(elem.data)
 			}
+			return true
 		case elemVideo:
 			parseVideoElement(subER, elem.size, &pixelWidth, &pixelHeight)
+			return true
 		case elemAudio:
 			parseAudioElement(subER, elem.size, &samplingFreq, &channels)
-		default:
-			if elem.size > 0 && elem.data == nil {
-				if err := subER.skipBytes(elem.size); err != nil {
-					break
-				}
-			}
+			return true
 		}
-	}
+		return false
+	})
 
 	switch trackType {
 	case trackTypeVideo:
@@ -325,67 +295,39 @@ func parseTrackEntry(er *ebmlReader, size int64, info *VideoInfo) {
 }
 
 func parseVideoElement(er *ebmlReader, size int64, pixelWidth, pixelHeight *uint64) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			return
-		}
-
+	walkEBMLChildren(er, size, func(_ *ebmlReader, elem *ebmlElement) bool {
 		switch elem.id {
 		case elemPixelWidth:
 			if elem.data != nil {
 				*pixelWidth = parseUint(elem.data)
 			}
+			return true
 		case elemPixelHeight:
 			if elem.data != nil {
 				*pixelHeight = parseUint(elem.data)
 			}
-		default:
-			if elem.size > 0 && elem.data == nil {
-				if err := subER.skipBytes(elem.size); err != nil {
-					return
-				}
-			}
+			return true
 		}
-	}
+		return false
+	})
 }
 
 func parseAudioElement(er *ebmlReader, size int64, samplingFreq *float64, channels *uint64) {
-	if size <= 0 {
-		return
-	}
-
-	subER := er.subReader(size)
-
-	for {
-		elem, err := subER.readElement()
-		if err != nil {
-			return
-		}
-
+	walkEBMLChildren(er, size, func(_ *ebmlReader, elem *ebmlElement) bool {
 		switch elem.id {
 		case elemSamplingFreq:
 			if elem.data != nil {
 				*samplingFreq = parseFloatEBML(elem.data)
 			}
+			return true
 		case elemChannels:
 			if elem.data != nil {
 				*channels = parseUint(elem.data)
 			}
-		default:
-			if elem.size > 0 && elem.data == nil {
-				if err := subER.skipBytes(elem.size); err != nil {
-					return
-				}
-			}
+			return true
 		}
-	}
+		return false
+	})
 }
 
 func mapMKVVideoCodec(codecID string) string {
@@ -401,7 +343,7 @@ func mapMKVVideoCodec(codecID string) string {
 		return codecVP9
 	}
 	if strings.Contains(codecID, "VP8") {
-		return "vp8"
+		return codecVP8
 	}
 	if strings.Contains(codecID, "AV1") {
 		return "av1"

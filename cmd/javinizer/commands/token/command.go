@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/api/token"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -24,52 +25,32 @@ func NewCommand() *cobra.Command {
 	}
 
 	tokenCmd.PersistentFlags().Bool("json", false, "Output in JSON format")
-
-	tokenCmd.AddCommand(newCreateCommand())
-	tokenCmd.AddCommand(newRevokeCommand())
-	tokenCmd.AddCommand(newListCommand())
-
+	tokenCmd.AddCommand(newCreateCommand(), newRevokeCommand(), newListCommand())
 	return tokenCmd
 }
 
 func newCreateCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "create",
-		Short: "Create a new API token",
-		Long:  `Create a new API token and display the full token value. The token value will only be shown once.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runCreate(cmd, configFile)
-		},
-	}
+	cmd := cliutil.ConfigCmd("create", "Create a new API token", nil, func(cmd *cobra.Command, _ []string, configFile string) error {
+		return runCreate(cmd, configFile)
+	})
+	cmd.Long = `Create a new API token and display the full token value. The token value will only be shown once.`
 	cmd.Flags().String("name", "", "Optional name for the token")
 	return cmd
 }
 
 func newRevokeCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "revoke <id-or-prefix>",
-		Short: "Revoke an API token",
-		Long:  `Revoke an API token by its UUID or prefix (e.g., jv_abc12345). The token will be immediately invalidated.`,
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runRevoke(cmd, configFile, args[0])
-		},
-	}
+	cmd := cliutil.ConfigCmd("revoke <id-or-prefix>", "Revoke an API token", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, configFile string) error {
+		return runRevoke(cmd, configFile, args[0])
+	})
+	cmd.Long = `Revoke an API token by its UUID or prefix (e.g., jv_abc12345). The token will be immediately invalidated.`
 	return cmd
 }
 
 func newListCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List all active API tokens",
-		Long:  `List all active (non-revoked) API tokens with their names, creation dates, and last used timestamps.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runList(cmd, configFile)
-		},
-	}
+	cmd := cliutil.ConfigCmd("list", "List all active API tokens", nil, func(cmd *cobra.Command, _ []string, configFile string) error {
+		return runList(cmd, configFile)
+	})
+	cmd.Long = `List all active (non-revoked) API tokens with their names, creation dates, and last used timestamps.`
 	return cmd
 }
 
@@ -129,36 +110,18 @@ func runCreate(cmd *cobra.Command, configFile string) error {
 		displayName = "(unnamed)"
 	}
 
-	w := cmd.OutOrStdout()
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  Token created successfully!\n\n"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  Name:    %s\n", displayName); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  ID:      %s\n", shortID(result.ID)); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "\n"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  Token:   %s\n", result.Token); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "\n"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "⚠️  This token value will NOT be shown again. Store it securely.\n"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-
-	return nil
+	return cliutil.WriteLines(cmd.OutOrStdout(),
+		"",
+		"  Token created successfully!",
+		"",
+		fmt.Sprintf("  Name:    %s", displayName),
+		fmt.Sprintf("  ID:      %s", shortID(result.ID)),
+		"",
+		fmt.Sprintf("  Token:   %s", result.Token),
+		"",
+		"⚠️  This token value will NOT be shown again. Store it securely.",
+		"",
+	)
 }
 
 // RunRevoke revokes an API token by its UUID or prefix and returns the result.
@@ -220,24 +183,14 @@ func runRevoke(cmd *cobra.Command, configFile string, idOrPrefix string) error {
 		return printJSON(cmd, result)
 	}
 
-	w := cmd.OutOrStdout()
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  Token revoked successfully!\n\n"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  ID:      %s\n", shortID(result.ID)); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "  Prefix:  jv_%s\n", result.Prefix); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-
-	return nil
+	return cliutil.WriteLines(cmd.OutOrStdout(),
+		"",
+		"  Token revoked successfully!",
+		"",
+		fmt.Sprintf("  ID:      %s", shortID(result.ID)),
+		fmt.Sprintf("  Prefix:  jv_%s", result.Prefix),
+		"",
+	)
 }
 
 // RunList returns all active (non-revoked) API tokens as list entries.
@@ -299,9 +252,7 @@ func writeTokenListTable(output io.Writer, entries []tokenListEntry) error {
 			if name == "" {
 				name = "(unnamed)"
 			}
-			if runes := []rune(name); len(runes) > 30 {
-				name = string(runes[:27]) + "..."
-			}
+			name = cliutil.TruncateRunes(name, 30)
 
 			lastUsed := "never"
 			if t.LastUsedAt != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -20,16 +21,10 @@ func NewCommand() *cobra.Command {
 		Long:  "Manage actress records and merge duplicated actresses",
 	}
 
-	mergeCmd := &cobra.Command{
-		Use:   "merge",
-		Short: "Merge duplicated actresses",
-		Long:  "Merge a source actress into a target actress with field-level conflict resolution",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runMerge(cmd, configFile)
-		},
-	}
-
+	mergeCmd := cliutil.ConfigCmd("merge", "Merge duplicated actresses", nil, func(cmd *cobra.Command, _ []string, configFile string) error {
+		return runMerge(cmd, configFile)
+	})
+	mergeCmd.Long = "Merge a source actress into a target actress with field-level conflict resolution"
 	mergeCmd.Flags().Uint("target", 0, "Target actress ID to keep")
 	mergeCmd.Flags().Uint("source", 0, "Source actress ID to merge and delete")
 	mergeCmd.Flags().Bool("non-interactive", false, "Do not prompt; apply a global preference to all conflicts")
@@ -41,27 +36,10 @@ func NewCommand() *cobra.Command {
 	_ = mergeCmd.MarkFlagRequired("target")
 	_ = mergeCmd.MarkFlagRequired("source")
 
-	exportCmd := &cobra.Command{
-		Use:   "export [output.json]",
-		Short: "Export actresses",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runActressExport(cmd, args, configFile)
-		},
-	}
+	exportCmd := cliutil.ConfigCmd("export [output.json]", "Export actresses", cobra.MaximumNArgs(1), runActressExport)
 
-	importCmd := &cobra.Command{
-		Use:   "import <input.json>",
-		Short: "Import actresses from JSON",
-		Long:  "Import actresses from JSON. Inline pipe-separated aliases are stored metadata, not trusted identity mappings.",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runActressImport(cmd, args, configFile)
-		},
-	}
-
+	importCmd := cliutil.ConfigCmd("import <input.json>", "Import actresses from JSON", cobra.ExactArgs(1), runActressImport)
+	importCmd.Long = "Import actresses from JSON. Inline pipe-separated aliases are stored metadata, not trusted identity mappings."
 	importCmd.Flags().Bool("overwrite-names", false, "Replace managed import-owned names; legacy records remain protected")
 	importCmd.Flags().Bool("overwrite-legacy-names", false, "Also overwrite ambiguous legacy import names for this invocation only; requires --overwrite-names (back up and review first)")
 

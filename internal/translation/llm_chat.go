@@ -140,6 +140,26 @@ type openAIChatAdapter struct {
 	thinkingEnabled  bool
 }
 
+func resolveBaseURL(raw, fallback string) string {
+	if baseURL := strings.TrimRight(strings.TrimSpace(raw), "/"); baseURL != "" {
+		return baseURL
+	}
+	return fallback
+}
+
+func newJSONPostRequest(ctx context.Context, targetURL string, payload any, headers map[string]string) (*http.Request, error) {
+	body, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
+}
+
 func (a *openAIChatAdapter) BuildRequest(ctx context.Context, baseURL, model string, systemPrompt, userPrompt string, textCount int) (*http.Request, error) {
 	request := openAIChatRequest{
 		Model:       model,
@@ -155,17 +175,7 @@ func (a *openAIChatAdapter) BuildRequest(ctx context.Context, baseURL, model str
 	if a.thinkingStrategy != "" {
 		request = applyOpenAICompatibleThinkingStrategy(request, a.thinkingStrategy, a.thinkingEnabled)
 	}
-	body, _ := json.Marshal(request)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range a.headers {
-		req.Header.Set(key, value)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	return req, nil
+	return newJSONPostRequest(ctx, baseURL+"/chat/completions", request, a.headers)
 }
 
 func (a *openAIChatAdapter) DecodeResponse(providerName string, respBody []byte, textCount int) (*translationResult, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -18,56 +19,13 @@ func NewCommand() *cobra.Command {
 		Long:  `Manage genre name replacements for customizing genre names from scrapers`,
 	}
 
-	genreAddCmd := &cobra.Command{
-		Use:   "add <original> <replacement>",
-		Short: "Add a genre replacement",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runAdd(cmd, args, configFile)
-		},
-	}
-
-	genreListCmd := &cobra.Command{
-		Use:   "list",
-		Short: "List all genre replacements",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runList(cmd, args, configFile)
-		},
-	}
-
-	genreRemoveCmd := &cobra.Command{
-		Use:   "remove <original>",
-		Short: "Remove a genre replacement",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runRemove(cmd, args, configFile)
-		},
-	}
-
-	genreExportCmd := &cobra.Command{
-		Use:   "export [output.json]",
-		Short: "Export genre replacements",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runGenreExport(cmd, args, configFile)
-		},
-	}
-
-	genreImportCmd := &cobra.Command{
-		Use:   "import <input.json>",
-		Short: "Import genre replacements from JSON",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runGenreImport(cmd, args, configFile)
-		},
-	}
-
-	genreCmd.AddCommand(genreAddCmd, genreListCmd, genreRemoveCmd, genreExportCmd, genreImportCmd)
+	genreCmd.AddCommand(
+		cliutil.ConfigCmd("add <original> <replacement>", "Add a genre replacement", cobra.ExactArgs(2), runAdd),
+		cliutil.ConfigCmd("list", "List all genre replacements", nil, runList),
+		cliutil.ConfigCmd("remove <original>", "Remove a genre replacement", cobra.ExactArgs(1), runRemove),
+		cliutil.ConfigCmd("export [output.json]", "Export genre replacements", cobra.MaximumNArgs(1), runGenreExport),
+		cliutil.ConfigCmd("import <input.json>", "Import genre replacements from JSON", cobra.ExactArgs(1), runGenreImport),
+	)
 	return genreCmd
 }
 

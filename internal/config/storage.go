@@ -38,8 +38,7 @@ func Load(path string) (*Config, error) {
 	return defaultStorage().Load(path)
 }
 
-// Load reads configuration from a YAML file using the configured filesystem.
-func (cs *ConfigStorage) Load(path string) (*Config, error) {
+func (cs *ConfigStorage) loadWith(path string, decode func([]byte) (*Config, error)) (*Config, error) {
 	data, err := afero.ReadFile(cs.fs, path)
 	if err != nil {
 		if isNotExist(err) {
@@ -47,12 +46,12 @@ func (cs *ConfigStorage) Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
+	return decode(data)
+}
 
-	cfg, err := decodeConfig(data)
-	if err != nil {
-		return nil, err
-	}
-	return cfg, nil
+// Load reads configuration from a YAML file using the configured filesystem.
+func (cs *ConfigStorage) Load(path string) (*Config, error) {
+	return cs.loadWith(path, decodeConfig)
 }
 
 // LoadForMigration reads configuration from a YAML file, allowing legacy schema versions to bypass strict v3 scraper validation so they can reach migration.
@@ -62,14 +61,7 @@ func LoadForMigration(path string) (*Config, error) {
 
 // LoadForMigration reads configuration from a YAML file using the configured filesystem, allowing legacy schema versions to bypass strict v3 validation.
 func (cs *ConfigStorage) LoadForMigration(path string) (*Config, error) {
-	data, err := afero.ReadFile(cs.fs, path)
-	if err != nil {
-		if isNotExist(err) {
-			return DefaultConfig(nil, nil), nil
-		}
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-	return decodeConfigForMigrationBytes(data)
+	return cs.loadWith(path, decodeConfigForMigrationBytes)
 }
 
 // Save writes the configuration to a YAML file.
@@ -137,22 +129,25 @@ func buildSparseSaveContextWithScrapers(names []string, scraperDefaults map[stri
 	return SparseSaveContext{Defaults: defaults, Schema: schema, KnownScraperNames: known, ScraperDefaults: scraperDefaults}, nil
 }
 
-// Save writes the configuration to a YAML file using the configured filesystem.
-func (cs *ConfigStorage) Save(cfg *Config, path string) error {
-	dir := filepath.Dir(path)
-	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
+func (cs *ConfigStorage) withLockedConfigDir(path string, fn func() error) error {
+	if err := cs.fs.MkdirAll(filepath.Dir(path), DirPerm); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
-
 	unlock, err := cs.acquireLock(path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	return fn()
+}
 
-	return cs.writeConfigLocked(cfg, path, func(path string) ([]byte, error) {
-		return afero.ReadFile(cs.fs, path)
-	}, configToYAMLDocument, defaultYAMLEncoderFactory)
+// Save writes the configuration to a YAML file using the configured filesystem.
+func (cs *ConfigStorage) Save(cfg *Config, path string) error {
+	return cs.withLockedConfigDir(path, func() error {
+		return cs.writeConfigLocked(cfg, path, func(path string) ([]byte, error) {
+			return afero.ReadFile(cs.fs, path)
+		}, configToYAMLDocument, defaultYAMLEncoderFactory)
+	})
 }
 
 func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile func(string) ([]byte, error), toYAMLDoc func(*Config) (*yaml.Node, error), factory func(io.Writer) yamlEncoder) error {
@@ -185,18 +180,9 @@ func (cs *ConfigStorage) writeConfigLocked(cfg *Config, path string, readFile fu
 
 // SaveFresh writes the configuration to a YAML file using the configured filesystem without merging into any existing file on disk.
 func (cs *ConfigStorage) SaveFresh(cfg *Config, path string) error {
-	dir := filepath.Dir(path)
-	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	unlock, err := cs.acquireLock(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	return cs.writeConfigFreshLocked(cfg, path, configToYAMLDocument, defaultYAMLEncoderFactory)
+	return cs.withLockedConfigDir(path, func() error {
+		return cs.writeConfigFreshLocked(cfg, path, configToYAMLDocument, defaultYAMLEncoderFactory)
+	})
 }
 
 func (cs *ConfigStorage) writeConfigFreshLocked(cfg *Config, path string, toYAMLDoc func(*Config) (*yaml.Node, error), factory func(io.Writer) yamlEncoder) error {
@@ -402,16 +388,9 @@ func (cs *ConfigStorage) SaveSparse(cfg *Config, path string, ctx SparseSaveCont
 type encodeYAMLDocFunc func(*yaml.Node) ([]byte, error)
 
 func (cs *ConfigStorage) saveSparseWith(cfg *Config, path string, ctx SparseSaveContext, toDocument configDocumentFunc, encode encodeYAMLDocFunc) error {
-	dir := filepath.Dir(path)
-	if err := cs.fs.MkdirAll(dir, DirPerm); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-	unlock, err := cs.acquireLock(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return cs.saveSparseLockedWith(cfg, path, ctx, toDocument, encode)
+	return cs.withLockedConfigDir(path, func() error {
+		return cs.saveSparseLockedWith(cfg, path, ctx, toDocument, encode)
+	})
 }
 
 func (cs *ConfigStorage) saveSparseLockedWith(cfg *Config, path string, ctx SparseSaveContext, toDocument configDocumentFunc, encode encodeYAMLDocFunc) error {
@@ -584,6 +563,17 @@ func decodeConfig(data []byte) (*Config, error) {
 	return cfg, nil
 }
 
+func splitTrimmedNonEmpty(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func applyInitDefaultsFromEnv(cfg *Config, envLookup ...func(key string) string) bool {
 	lookup := os.Getenv
 	if len(envLookup) > 0 && envLookup[0] != nil {
@@ -601,34 +591,14 @@ func applyInitDefaultsFromEnv(cfg *Config, envLookup ...func(key string) string)
 		changed = true
 	}
 
-	if rawDirs := strings.TrimSpace(lookup("JAVINIZER_INIT_ALLOWED_DIRECTORIES")); rawDirs != "" {
-		parts := strings.Split(rawDirs, ",")
-		dirs := make([]string, 0, len(parts))
-		for _, part := range parts {
-			dir := strings.TrimSpace(part)
-			if dir != "" {
-				dirs = append(dirs, dir)
-			}
-		}
-		if len(dirs) > 0 {
-			cfg.API.Security.AllowedDirectories = dirs
-			changed = true
-		}
+	if dirs := splitTrimmedNonEmpty(strings.TrimSpace(lookup("JAVINIZER_INIT_ALLOWED_DIRECTORIES"))); len(dirs) > 0 {
+		cfg.API.Security.AllowedDirectories = dirs
+		changed = true
 	}
 
-	if rawOrigins := strings.TrimSpace(lookup("JAVINIZER_INIT_ALLOWED_ORIGINS")); rawOrigins != "" {
-		parts := strings.Split(rawOrigins, ",")
-		origins := make([]string, 0, len(parts))
-		for _, part := range parts {
-			origin := strings.TrimSpace(part)
-			if origin != "" {
-				origins = append(origins, origin)
-			}
-		}
-		if len(origins) > 0 {
-			cfg.API.Security.AllowedOrigins = origins
-			changed = true
-		}
+	if origins := splitTrimmedNonEmpty(strings.TrimSpace(lookup("JAVINIZER_INIT_ALLOWED_ORIGINS"))); len(origins) > 0 {
+		cfg.API.Security.AllowedOrigins = origins
+		changed = true
 	}
 
 	return changed

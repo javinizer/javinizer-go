@@ -1,7 +1,6 @@
 package translation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -72,10 +71,7 @@ func translateWithGooglePaid(ctx context.Context, httpClient httpclient.HTTPClie
 		return &translationResult{}, nil
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(cfg.Google.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://translation.googleapis.com"
-	}
+	baseURL := resolveBaseURL(cfg.Google.BaseURL, "https://translation.googleapis.com")
 
 	requestBody := googlePaidTranslateRequest{
 		Q:      texts,
@@ -86,17 +82,14 @@ func translateWithGooglePaid(ctx context.Context, httpClient httpclient.HTTPClie
 		requestBody.Source = sourceLang
 	}
 
-	body, _ := json.Marshal(requestBody)
-
 	translateURL := baseURL + "/language/translate/v2?key=" + url.QueryEscape(apiKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, translateURL, bytes.NewReader(body))
+	req, err := newJSONPostRequest(ctx, translateURL, requestBody, nil)
 	if err != nil {
 		return nil, &translationError{
 			Kind:    TranslationErrorProvider,
 			Message: "google paid translation request construction failed",
 		}
 	}
-	req.Header.Set("Content-Type", "application/json")
 
 	respBody, err := executeTranslationRequest(httpClient, req, "google paid")
 	if err != nil {
@@ -124,10 +117,7 @@ type googleFreeResult struct {
 }
 
 func translateWithGoogleFree(ctx context.Context, httpClient httpclient.HTTPClient, cfg Config, sourceLang, targetLang string, texts []string) (*translationResult, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(cfg.Google.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://translate.googleapis.com"
-	}
+	baseURL := resolveBaseURL(cfg.Google.BaseURL, "https://translate.googleapis.com")
 
 	if len(texts) == 0 {
 		return &translationResult{}, nil
